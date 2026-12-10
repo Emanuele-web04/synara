@@ -17,11 +17,7 @@ import {
 import { Effect, Schema } from "effect";
 
 import { describeMateScope } from "../mates/matePrompts.ts";
-import type {
-  MateCaller,
-  MateDelegationOutcome,
-  MateServiceShape,
-} from "../mates/Services/MateService.ts";
+import type { MateCaller, MateServiceShape } from "../mates/Services/MateService.ts";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import { ToolInputError, errorText, readStringArg } from "./toolInput.ts";
 import {
@@ -53,20 +49,6 @@ const readPathsArg = (value: unknown): readonly string[] =>
         .filter(Boolean)
         .slice(0, 16)
     : [];
-
-/** What the model tells the user next, by how the hand-off went out. */
-const delegationNote = (delegation: MateDelegationOutcome): string => {
-  if (delegation.state === "awaiting-start") {
-    return "This mate asks before starting: the user sees Start / Not now. Tell the user it waits for their Start.";
-  }
-  if (delegation.startedIn) {
-    return `Started its task in ${delegation.startedIn.projectName}. The result comes back as a Mates report; tell the user in one line who is on it.`;
-  }
-  if (delegation.sentToChat === "no-repository") {
-    return "It has no repository in its scope, so the brief went to its chat. The result comes back as a Mates report; tell the user in one line who is on it.";
-  }
-  return "Sent. The result comes back as a Mates report; tell the user in one line who is on it.";
-};
 
 export function makeMateTools(dependencies: {
   readonly mates: MateServiceShape;
@@ -137,7 +119,7 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_delegate",
       description:
-        "Hand work to another mate. By default (mode \"do\") Synara starts that mate's task at once in its repository, with your brief plus the user's original request; pass projectId when the mate works in several repositories. Mode \"ask\" sends the brief to its chat instead: for questions, or work that needs its judgement before any task. A mate without a repository, or one that asks before starting, always gets the chat. Without mateId, pass projectId (and paths) and Synara picks the mate that owns that work. Synara reports the result back to you as a 'Mates report' message: do not poll. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
+        "Hand work to another mate. It receives your brief plus the user's original request as a message in its chat, starts the work itself in its own tasks, and Synara reports the result back to you as a 'Mates report' message: do not poll. Pass projectId (and baseRef) to name the project and branch it works in. Without mateId, pass projectId (and paths) and Synara picks the mate that owns that work. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
       inputSchema: {
         type: "object",
         properties: {
@@ -154,18 +136,15 @@ export function makeMateTools(dependencies: {
             type: "string",
             description: "Your idempotency key for this hand-off (for example a short slug).",
           },
-          mode: {
-            type: "string",
-            enum: ["do", "ask"],
-            description: 'Default "do": start its task now. "ask": message its chat first.',
-          },
           projectId: {
             type: "string",
-            description: "The project the work runs in; it must be in the mate's scope.",
+            description:
+              "The project the work runs in, named in the brief; also picks the mate without mateId.",
           },
           baseRef: {
             type: "string",
-            description: "The branch its task starts from, to build on an earlier task's work.",
+            description:
+              "The branch its task should start from, named in the brief, to build on an earlier task's work.",
           },
           paths: {
             type: "array",
@@ -187,19 +166,15 @@ export function makeMateTools(dependencies: {
           const mateId = readStringArg(args, "mateId")?.trim() || null;
           const brief = readStringArg(args, "brief", { required: true })!;
           const requestId = readStringArg(args, "requestId", { required: true })!;
-          const mode = readStringArg(args, "mode");
           const projectId = readStringArg(args, "projectId")?.trim();
           const baseRef = readStringArg(args, "baseRef")?.trim();
           const paths = readPathsArg(args.paths);
           if (!brief.trim()) return yield* Effect.fail(new ToolInputError("The brief is empty."));
-          if (mode !== undefined && mode !== "do" && mode !== "ask")
-            return yield* Effect.fail(new ToolInputError('mode must be "do" or "ask".'));
           const delegation = yield* mates.delegate({
             caller,
             targetMateId: mateId ? ProjectId.makeUnsafe(mateId) : null,
             brief,
             requestId,
-            ...(mode ? { mode } : {}),
             ...(projectId ? { projectId: ProjectId.makeUnsafe(projectId) } : {}),
             ...(baseRef ? { baseRef } : {}),
             ...(paths.length > 0 ? { paths } : {}),
@@ -208,8 +183,10 @@ export function makeMateTools(dependencies: {
             delegationId: delegation.id,
             mateId: delegation.toMateId,
             state: delegation.state,
-            ...(delegation.taskIds.length > 0 ? { taskIds: delegation.taskIds } : {}),
-            note: delegationNote(delegation),
+            note:
+              delegation.state === "awaiting-start"
+                ? "This mate asks before starting: the user sees Start / Not now. Tell the user it waits for their Start."
+                : "Sent. The result comes back as a Mates report; tell the user in one line who is on it.",
           };
         }),
       ),

@@ -3039,220 +3039,48 @@ const frontendItems = Effect.gen(function* () {
 });
 
 it.effect(
-  "a do hand-off starts the target's task in its only repository, with the user's provenance",
-  () => {
-    const world = makeWorld();
-    return Effect.gen(function* () {
-      yield* seed;
-      userTurn(world);
-      yield* giveProjects(world, FRONTEND, [
-        { id: "proj-app", title: "app" },
-        { id: "proj-notes", title: "notes", repo: false },
-      ]);
-      const mates = yield* MateService;
-      const caller = yield* mainCaller(mates);
-      const delegation = yield* mates.delegate({
-        caller,
-        targetMateId: FRONTEND.projectId,
-        brief: "Add multiply() and its tests",
-        requestId: "multiply",
-        baseRef: "feature-x",
-      });
-      assert.strictEqual(delegation.state, "working");
-      assert.deepStrictEqual(delegation.startedIn, {
-        projectId: ProjectId.makeUnsafe("proj-app"),
-        projectName: "app",
-      });
-      // No turn of the target was needed to start it.
-      assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 0);
-      const items = yield* frontendItems;
-      assert.strictEqual(items.length, 1);
-      const task = items[0]!;
-      assert.deepStrictEqual(delegation.taskIds, [task.id]);
-      assert.strictEqual(task.targetProjectId, "proj-app");
-      assert.strictEqual(task.sourceThreadId, FRONTEND.threadId);
-      assert.strictEqual(task.creationSpec.environment, "worktree");
-      assert.strictEqual(task.creationSpec.runtimeMode, "full-access");
-      assert.strictEqual(task.creationSpec.baseRef, "feature-x");
-      assert.include(task.creationSpec.prompt, "Add multiply() and its tests");
-      assert.include(task.creationSpec.prompt, "SynMate handed this to Frontend");
-      assert.deepStrictEqual(
-        task.sourceMessages.map((source) => source.messageId),
-        ["msg-user"],
-      );
-      // The target's chat shows the hand-off as today, from its delegation message.
-      const imported = world.dispatched.filter(
-        (command): command is Extract<OrchestrationCommand, { type: "thread.messages.import" }> =>
-          command.type === "thread.messages.import" && command.threadId === FRONTEND.threadId,
-      );
-      assert.strictEqual(imported.length, 1);
-      assert.strictEqual(imported[0]!.messages[0]!.messageId, delegationMessage(delegation.id));
-      assert.strictEqual(imported[0]!.messages[0]!.role, "user");
-      assert.strictEqual(imported[0]!.messages[0]!.dispatchOrigin, "agent");
-      assert.include(
-        imported[0]!.messages[0]!.text,
-        'Synara started your task "Add multiply() and its tests" in app',
-      );
-      const activities = world.dispatched.filter(
-        (command) => command.type === "thread.activity.append",
-      );
-      assert.strictEqual(activities.length, 2);
-
-      // A retry replays the same hand-off and the same task.
-      const replay = yield* mates.delegate({
-        caller,
-        targetMateId: FRONTEND.projectId,
-        brief: "Add multiply() and its tests",
-        requestId: "multiply",
-        baseRef: "feature-x",
-      });
-      assert.strictEqual(replay.id, delegation.id);
-      assert.strictEqual((yield* frontendItems).length, 1);
-    }).pipe(Effect.provide(makeLayer(world)));
-  },
-);
-
-it.effect(
-  "a do hand-off settles when its task ends and the Hub's wake answers, then reports",
+  "a hand-off is a message: the target's turn starts on it and the target starts the work",
   () => {
     const world = makeWorld();
     return Effect.gen(function* () {
       yield* seed;
       userTurn(world);
       yield* giveProjects(world, FRONTEND, [{ id: "proj-app", title: "app" }]);
+      yield* giveProjects(world, QA, [{ id: "proj-qa", title: "qa-repo" }]);
       const mates = yield* MateService;
       const caller = yield* mainCaller(mates);
-      const delegation = yield* mates.delegate({
+
+      const sent = yield* mates.delegate({
         caller,
         targetMateId: FRONTEND.projectId,
         brief: "Add multiply() and its tests",
         requestId: "multiply",
+        projectId: ProjectId.makeUnsafe("proj-app"),
+        baseRef: "feature-x",
       });
-      // Still running: nothing to report.
-      yield* mates.evaluateDelegations({});
-      assert.strictEqual(reportsTo(world, MAIN.threadId).length, 0);
+      assert.strictEqual(sent.state, "sent");
+      // Synara starts no task itself: the target's turn reads the brief and decides.
+      assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 1);
+      assert.strictEqual((yield* frontendItems).length, 0);
+      // The brief names the project and branch the asker gave.
       assert.strictEqual(
-        (yield* (yield* MateRepository).getDelegation(delegation.id))?.state,
-        "working",
+        sent.brief,
+        "Add multiply() and its tests\n\nProject: app. Start from branch feature-x.",
       );
 
-      const hub = yield* HubWorkRepository;
-      const task = (yield* frontendItems)[0]!;
-      yield* hub.save({
-        record: {
-          ...task,
-          state: "completed",
-          resultSummary: "Added multiply() with tests.",
-          revision: task.revision + 1,
-          updatedAt: minutesAgo(0),
-        },
-        expectedRevision: task.revision,
+      // QA asks before starting: its Start card decides, and nothing starts yet.
+      const waiting = yield* mates.delegate({
+        caller,
+        targetMateId: QA.projectId,
+        brief: "Check the release",
+        requestId: "qa",
       });
-      frontendWake(world, "turn-wake", 0, "Multiply is in, tests pass.");
-      yield* mates.evaluateDelegations({});
-      yield* mates.evaluateDelegations({});
-      const reports = reportsTo(world, MAIN.threadId);
-      assert.strictEqual(reports.length, 1);
-      assert.include(reports[0]!.message.text, "Added multiply() with tests.");
-      assert.include(reports[0]!.message.text, "Multiply is in, tests pass.");
-      const settled = yield* (yield* MateRepository).getDelegation(delegation.id);
-      assert.strictEqual(settled?.state, "completed");
-      assert.deepStrictEqual(settled?.taskIds, [task.id]);
+      assert.strictEqual(waiting.state, "awaiting-start");
+      assert.strictEqual(turnStarts(world, QA.threadId).length, 0);
+      assert.strictEqual((yield* (yield* HubWorkRepository).list(QA.projectId)).length, 0);
     }).pipe(Effect.provide(makeLayer(world)));
   },
 );
-
-it.effect("ask mode, a mate without a repository and a mate that asks first get the chat", () => {
-  const world = makeWorld();
-  return Effect.gen(function* () {
-    yield* seed;
-    userTurn(world);
-    yield* giveProjects(world, FRONTEND, [{ id: "proj-app", title: "app" }]);
-    yield* giveProjects(world, QA, [{ id: "proj-qa", title: "qa-repo" }]);
-    const mates = yield* MateService;
-    const caller = yield* mainCaller(mates);
-
-    const asked = yield* mates.delegate({
-      caller,
-      targetMateId: FRONTEND.projectId,
-      brief: "Which test runner do we use?",
-      requestId: "ask",
-      mode: "ask",
-      projectId: ProjectId.makeUnsafe("proj-app"),
-      baseRef: "feature-x",
-    });
-    assert.strictEqual(asked.state, "sent");
-    assert.strictEqual(asked.sentToChat, "asked");
-    assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 1);
-    // The chat brief names the project and branch the asker gave.
-    assert.strictEqual(
-      asked.brief,
-      "Which test runner do we use?\n\nProject: app. Start from branch feature-x.",
-    );
-
-    // QA asks before starting: its Start card decides, as before.
-    const waiting = yield* mates.delegate({
-      caller,
-      targetMateId: QA.projectId,
-      brief: "Check the release",
-      requestId: "qa",
-    });
-    assert.strictEqual(waiting.state, "awaiting-start");
-    assert.strictEqual(waiting.sentToChat, "asks-before-starting");
-    assert.strictEqual((yield* (yield* HubWorkRepository).list(QA.projectId)).length, 0);
-    assert.strictEqual((yield* frontendItems).length, 0);
-  }).pipe(Effect.provide(makeLayer(world)));
-});
-
-it.effect("falls back to the chat without a repository and needs a project among several", () => {
-  const world = makeWorld();
-  return Effect.gen(function* () {
-    yield* seed;
-    userTurn(world);
-    yield* giveProjects(world, FRONTEND, [{ id: "proj-notes", title: "notes", repo: false }]);
-    const mates = yield* MateService;
-    const caller = yield* mainCaller(mates);
-    const chat = yield* mates.delegate({
-      caller,
-      targetMateId: FRONTEND.projectId,
-      brief: "Tidy the notes",
-      requestId: "notes",
-    });
-    assert.strictEqual(chat.sentToChat, "no-repository");
-    assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 1);
-
-    yield* giveProjects(world, FRONTEND, [
-      { id: "proj-app", title: "app" },
-      { id: "proj-site", title: "site" },
-    ]);
-    const refused = yield* mates
-      .delegate({ caller, targetMateId: FRONTEND.projectId, brief: "Fix it", requestId: "fix" })
-      .pipe(Effect.flip);
-    assert.strictEqual(
-      refused.message,
-      "Frontend works in several repositories; pass projectId with one of: app (proj-app), site (proj-site).",
-    );
-    const outside = yield* mates
-      .delegate({
-        caller,
-        targetMateId: FRONTEND.projectId,
-        brief: "Fix it",
-        requestId: "fix",
-        projectId: ProjectId.makeUnsafe("proj-other"),
-      })
-      .pipe(Effect.flip);
-    assert.match(outside.message, /^Frontend does not work in project proj-other\./u);
-    const chosen = yield* mates.delegate({
-      caller,
-      targetMateId: FRONTEND.projectId,
-      brief: "Fix it",
-      requestId: "fix",
-      projectId: ProjectId.makeUnsafe("proj-site"),
-    });
-    assert.strictEqual(chosen.startedIn?.projectName, "site");
-    assert.strictEqual((yield* frontendItems)[0]?.targetProjectId, "proj-site");
-  }).pipe(Effect.provide(makeLayer(world)));
-});
 
 it.effect("a hand-off without a mateId goes to the mate that owns the project", () => {
   const world = makeWorld();
@@ -3272,7 +3100,8 @@ it.effect("a hand-off without a mateId goes to the mate that owns the project", 
       projectId: ProjectId.makeUnsafe("proj-app"),
     });
     assert.strictEqual(routed.toMateId, FRONTEND.projectId);
-    assert.strictEqual(routed.startedIn?.projectName, "app");
+    assert.strictEqual(routed.brief, "Fix the picker\n\nProject: app.");
+    assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 1);
 
     // Nobody owns proj-free (QA's "all" scope fits everywhere alike): SynMate keeps it.
     world.projects.set("proj-free", {
@@ -3305,7 +3134,6 @@ it.effect("a hand-off without a mateId goes to the mate that owns the project", 
       projectId: ProjectId.makeUnsafe("proj-free"),
     });
     assert.strictEqual(toMain.toMateId, MAIN.projectId);
-    assert.strictEqual(toMain.sentToChat, "asked");
     assert.strictEqual(toMain.brief, "Fix it\n\nProject: free.");
     const missing = yield* mates
       .delegate({ caller, targetMateId: null, brief: "Fix it", requestId: "none" })

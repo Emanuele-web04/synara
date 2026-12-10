@@ -93,12 +93,10 @@ A window closed on the Mates page reopens there, on the same mate.
    may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
    asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
    at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
-   A hand-off starts the other mate's task at once, in its repository (or the one the asking mate
-   names, from the branch it names), with the brief, the mate's scope and pinned skills; the
-   mate's chat shows **Message from \<mate\>** and the task card. A question, or work that needs
-   the mate's judgement first, goes to its chat instead, and so does work for a mate with no
-   repository or one that asks before starting. A mate that works in several repositories is
-   asked which one.
+   A hand-off is a message: the brief (with your original request, and the project and branch the
+   asking mate names) lands in the other mate's chat as **Message from \<mate\>**, and that mate
+   reads it and starts the work itself, in its own tasks. A mate that asks before starting shows
+   Start / Not now first.
 3. Work goes to its owner by fixed rules: a mate whose folders (such as `apps/web/**`) cover the
    files involved, the narrowest first, else the mate whose scope names the project. A scope of
    all projects owns nothing on its own. When two mates fit equally, or none does, SynMate keeps

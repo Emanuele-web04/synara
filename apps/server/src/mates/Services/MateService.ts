@@ -78,14 +78,6 @@ export interface MateCaller {
   readonly sourceMessages: readonly HubWorkSourceMessage[];
 }
 
-/** A hand-off and how it went out (absent on a replay of one already sent). */
-export type MateDelegationOutcome = MateDelegation & {
-  /** Synara started the target's task in this project ("do" mode). */
-  readonly startedIn?: { readonly projectId: ProjectId; readonly projectName: string };
-  /** Why the brief went to the target's chat instead of a task. */
-  readonly sentToChat?: "asked" | "asks-before-starting" | "no-repository";
-};
-
 export interface MateServiceShape {
   // ── Client API (user principal) ──────────────────────────────────
   readonly snapshot: () => Effect.Effect<MatesSnapshot, MateServiceError>;
@@ -146,22 +138,21 @@ export interface MateServiceShape {
   }) => Effect.Effect<string, never>;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
   /**
-   * Hands work to another mate. In "do" mode (the default) Synara starts the target's Hub task
-   * itself when the target's scope gives it one repository (or `projectId` names one); "ask",
-   * a target that asks before starting, or a target without a repository get the brief in their
-   * chat instead. Without `targetMateId` the owner of `projectId` (and `paths`) gets the work.
+   * Hands work to another mate: the brief goes to the target's chat as a message and starts its
+   * turn, and the target starts the work itself (a target that asks before starting shows the
+   * user Start / Not now first). `projectId` and `baseRef` name where to work in the brief.
+   * Without `targetMateId` the owner of `projectId` (and `paths`) gets the work.
    */
   readonly delegate: (input: {
     readonly caller: MateCaller;
     readonly targetMateId: ProjectId | null;
     readonly brief: string;
     readonly requestId: string;
-    readonly mode?: "do" | "ask";
     readonly projectId?: ProjectId;
     readonly baseRef?: string;
     /** Repository paths the work touches, used only to pick the owner without a mateId. */
     readonly paths?: readonly string[];
-  }) => Effect.Effect<MateDelegationOutcome, MateServiceError>;
+  }) => Effect.Effect<MateDelegation, MateServiceError>;
   readonly listDelegationsFor: (
     caller: MateCaller,
   ) => Effect.Effect<readonly MateDelegation[], MateServiceError>;

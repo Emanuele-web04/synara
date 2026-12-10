@@ -6887,7 +6887,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           if (config.pausedAt !== null || config.archivedAt !== null) return;
           if (eligible.length > 0 && config.automationId) {
             // A mate's wake gets the mate prompt before it runs, and runs again when failures
-            // stopped it, even if no chat turn came first (a hand-off starts its task directly).
+            // stopped it, even if no chat turn came first.
             if (yield* isMateHub(projectId)) {
               yield* ensureProjectBotHeartbeat(config).pipe(Effect.catch(() => Effect.void));
             }

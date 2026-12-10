@@ -1,12 +1,8 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId, ThreadId } from "@synara/contracts";
+import { ProjectId, ThreadId, type MateDelegation } from "@synara/contracts";
 import { Effect } from "effect";
 
-import {
-  MateServiceError,
-  type MateDelegationOutcome,
-  type MateServiceShape,
-} from "../mates/Services/MateService.ts";
+import { MateServiceError, type MateServiceShape } from "../mates/Services/MateService.ts";
 import { makeMateTools } from "./mateTools.ts";
 import type { McpToolCallResult } from "./protocol.ts";
 import type { ToolContext } from "./toolRuntime.ts";
@@ -95,7 +91,7 @@ const delegation = {
 };
 
 /** The delegate tool over a service that records what it was asked. */
-function delegateTool(outcome: Partial<MateDelegationOutcome> = {}) {
+function delegateTool(outcome: Partial<MateDelegation> = {}) {
   const calls: Array<Parameters<MateServiceShape["delegate"]>[0]> = [];
   const mates = {
     resolveCaller: () => Effect.succeed({ mate: { id: "mate-main" } }),
@@ -111,36 +107,33 @@ function delegateTool(outcome: Partial<MateDelegationOutcome> = {}) {
   return { tool, calls };
 }
 
-it("describes do and ask, routing by projectId, and makes mateId optional", () => {
+it("describes a hand-off as a message, routing by projectId, and makes mateId optional", () => {
   const { definition } = delegateTool().tool;
   assert.match(
     definition.description ?? "",
-    /By default \(mode "do"\) Synara starts that mate's task at once/u,
+    /It receives your brief plus the user's original request as a message in its chat, starts the work itself/u,
   );
-  assert.match(definition.description ?? "", /Mode "ask" sends the brief to its chat instead/u);
+  assert.notMatch(definition.description ?? "", /mode/u);
   assert.match(
     definition.description ?? "",
     /Without mateId, pass projectId \(and paths\) and Synara picks the mate that owns that work\./u,
   );
   const schema = definition.inputSchema as {
     readonly required: readonly string[];
-    readonly properties: Record<string, { readonly enum?: readonly string[] }>;
+    readonly properties: Record<string, unknown>;
   };
   assert.deepStrictEqual(schema.required, ["brief", "requestId"]);
-  assert.deepStrictEqual(schema.properties.mode?.enum, ["do", "ask"]);
+  assert.notProperty(schema.properties, "mode");
   assert.containsAllKeys(schema.properties, ["mateId", "projectId", "baseRef", "paths"]);
 });
 
-it.effect("passes mode, project, branch and paths through and says where the task started", () =>
+it.effect("passes project, branch and paths through and says the mate is on it", () =>
   Effect.gen(function* () {
-    const { tool, calls } = delegateTool({
-      startedIn: { projectId: ProjectId.makeUnsafe("proj-app"), projectName: "app" },
-    });
+    const { tool, calls } = delegateTool();
     const result = yield* tool.handler(
       {
         brief: "Fix it",
         requestId: "fix",
-        mode: "do",
         projectId: "proj-app",
         baseRef: " feature-x ",
         paths: ["apps/web/x.ts", " ", 3],
@@ -149,27 +142,20 @@ it.effect("passes mode, project, branch and paths through and says where the tas
     );
     assert.isUndefined(result.isError);
     assert.strictEqual(calls[0]?.targetMateId, null);
-    assert.strictEqual(calls[0]?.mode, "do");
     assert.strictEqual(calls[0]?.projectId, "proj-app");
     assert.strictEqual(calls[0]?.baseRef, "feature-x");
     assert.deepStrictEqual(calls[0]?.paths, ["apps/web/x.ts"]);
-    assert.match(textOf(result), /Started its task in app\./u);
+    assert.match(textOf(result), /Sent\. The result comes back as a Mates report/u);
     assert.match(textOf(result), /"mateId": "mate-frontend"/u);
   }),
 );
 
-it.effect("refuses an unknown mode and explains a chat fallback", () =>
+it.effect("tells the model when the mate waits for the user's Start", () =>
   Effect.gen(function* () {
-    const refused = yield* delegateTool().tool.handler(
-      { mateId: "mate-frontend", brief: "Fix it", requestId: "fix", mode: "later" },
-      turnContext,
-    );
-    assert.strictEqual(refused.isError, true);
-    assert.match(textOf(refused), /mode must be "do" or "ask"/u);
-    const chat = yield* delegateTool({ sentToChat: "no-repository", taskIds: [] }).tool.handler(
+    const result = yield* delegateTool({ state: "awaiting-start" }).tool.handler(
       { mateId: "mate-frontend", brief: "Fix it", requestId: "fix" },
       turnContext,
     );
-    assert.match(textOf(chat), /no repository in its scope, so the brief went to its chat/u);
+    assert.match(textOf(result), /This mate asks before starting/u);
   }),
 );

@@ -97,11 +97,12 @@ describe("renderMateContextSection", () => {
     expect(text).toMatch(/Do such work yourself only when the user asks you to\./u);
   });
 
-  it("says a hand-off starts the mate's task at once, and when to ask instead", () => {
+  it("says a hand-off is a message the other mate acts on", () => {
     const text = section();
     expect(text).toMatch(
-      /synara_mate_delegate \{mateId, brief, requestId\}: Synara starts its task at once \(pass projectId when it works in several repositories, baseRef to build on a branch\)\. Use mode "ask" for a question or work that needs its judgement before any task\./u,
+      /synara_mate_delegate \{mateId, brief, requestId\}: it gets your brief as a message in its chat and starts the work itself \(pass projectId to name the project, baseRef to build on a branch\)\./u,
     );
+    expect(text).not.toMatch(/mode "ask"/u);
     // Only SynMate routes by owner.
     expect(text).not.toMatch(/owns <project>/u);
   });
@@ -674,17 +675,5 @@ describe("renderDelegationMessage", () => {
     const text = renderDelegationMessage(base);
     expect(text).toMatch(/start tasks for it with synara_create_threads/u);
     expect(text).toContain('"text":"Fix it"');
-  });
-
-  it("records a direct hand-off whose task Synara already started", () => {
-    const text = renderDelegationMessage({
-      ...base,
-      startedTask: { title: "Fix the picker", projectName: "synara" },
-    });
-    expect(text).toContain(
-      'Synara started your task "Fix the picker" in synara for it; do not start it again.',
-    );
-    expect(text).not.toMatch(/synara_create_threads/u);
-    expect(text).toMatch(/Synara reports it back to SynMate\./u);
   });
 });
