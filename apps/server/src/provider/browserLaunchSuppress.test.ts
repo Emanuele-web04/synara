@@ -46,7 +46,10 @@ describe("provider browser launch suppression", () => {
     const shims = await prepareProviderBrowserLaunchShims(await makeDirectory());
     const once = suppressProviderBrowserLaunch({ PATH: "/usr/bin:/bin" }, shims, "linux");
     expect(once.PATH).toBe(`${shims}:/usr/bin:/bin`);
-    expect(suppressProviderBrowserLaunch(once, shims, "linux").PATH).toBe(once.PATH);
+    expect(once.BROWSER).toBe(join(shims, "xdg-open"));
+    const twice = suppressProviderBrowserLaunch(once, shims, "linux");
+    expect(twice.PATH).toBe(once.PATH);
+    expect(twice.BROWSER).toBe(once.BROWSER);
   });
 
   it("keeps the inherited path when there is none, and leaves Windows alone", async () => {
@@ -62,8 +65,6 @@ it("wins over a real launcher later on PATH", async () => {
   const shims = await prepareProviderBrowserLaunchShims(join(root, "shims"));
   const realBin = join(root, "real-bin");
   const marker = join(root, "opened.txt");
-  await mkdtemp(join(root, "unused-")); // ensure parent exists
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(realBin, { recursive: true });
   const realLauncher = join(realBin, "xdg-open");
   writeFileSync(realLauncher, `#!/bin/sh\necho "$1" > ${marker}\n`, { mode: 0o700 });

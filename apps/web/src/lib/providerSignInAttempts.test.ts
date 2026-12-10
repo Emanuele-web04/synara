@@ -99,7 +99,7 @@ describe("sign-in start decision", () => {
     expect(signInStartDecision({ record, nowMs: now + 30_000, automatic: true })).toBe("start");
   });
 
-  it("does not keep a cooldown running against a clock that moved backward", () => {
+  it("caps a future timestamp at the maximum cooldown", () => {
     const storage = memoryStorage();
     storage.setItem(
       "synara.provider-sign-in-attempt.codex",
@@ -107,8 +107,8 @@ describe("sign-in start decision", () => {
     );
     const now = 1_000;
     const record = readSignInAttempt(storage, "codex");
-    expect(signInStartDecision({ record, nowMs: now, automatic: true })).toBe("start");
-    const next = recordSignInAttempt(storage, "codex", now);
-    expect(signInStartDecision({ record: next, nowMs: now + 1, automatic: true })).toBe("cooldown");
+    expect(signInCooldownRemainingMs(record, now)).toBe(60 * 60_000);
+    expect(signInStartDecision({ record, nowMs: now, automatic: true })).toBe("cooldown");
+    expect(signInStartDecision({ record, nowMs: now, automatic: false })).toBe("start");
   });
 });

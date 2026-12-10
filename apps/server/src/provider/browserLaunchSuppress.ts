@@ -64,5 +64,6 @@ export function suppressProviderBrowserLaunch(
   return {
     ...env,
     [pathKey]: [shimDirectory, ...entries.filter((entry) => entry !== shimDirectory)].join(":"),
+    BROWSER: join(shimDirectory, "xdg-open"),
   };
 }

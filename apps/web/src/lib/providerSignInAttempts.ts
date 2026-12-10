@@ -59,11 +59,11 @@ export function signInCooldownRemainingMs(
   record: SignInAttemptRecord | null,
   nowMs: number,
 ): number {
-  // A backward clock adjustment invalidates the saved deadline. The next
-  // attempt records the new clock, so that cooldown can expire normally.
-  if (!record || record.lastAttemptAtMs > nowMs) return 0;
+  if (!record) return 0;
   const backoff = BACKOFF_MS[Math.min(record.attempts, BACKOFF_MS.length) - 1]!;
-  return Math.max(0, record.lastAttemptAtMs + backoff - nowMs);
+  // A future timestamp (clock moved backward, or a valid but absurd record) must
+  // not disable the cooldown forever; cap the wait at the maximum backoff.
+  return Math.min(Math.max(0, record.lastAttemptAtMs + backoff - nowMs), BACKOFF_MS.at(-1)!);
 }
 
 /** Whether a sign-in may start now; only automatic (non-click) starts respect the cooldown. */
