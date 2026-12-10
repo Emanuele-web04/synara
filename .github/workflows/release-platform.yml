@@ -339,7 +339,7 @@ jobs:
           if [[ -d "$out" ]]; then
             echo "SYNARA_HEX_ENGINE_DIR=$out" >> "$GITHUB_ENV"
           else
-            echo "No pinned Hex helper for ${hex_platform}-${{ inputs.arch }}; this artifact will fall back to cloud dictation."
+            echo "No pinned Hex helper for ${hex_platform}-${{ inputs.arch }}; this artifact ships without a bundled on-device dictation helper."
           fi
 
       - id: build_artifact
