@@ -295,6 +295,7 @@ export default defineConfig({
       "@pierre/diffs/worker/worker.js",
       "shiki/core",
       "shiki/engine/javascript",
+      "react-icons/gr",
     ],
   },
   define: {

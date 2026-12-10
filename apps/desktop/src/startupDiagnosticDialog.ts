@@ -2,7 +2,7 @@ import { dialog, clipboard, type MessageBoxOptions, type MessageBoxReturnValue }
 import type { BetaDiagnostics } from "./betaDiagnostics";
 import { t } from "./i18n";
 
-/** Preserve every recovery choice while letting Beta users copy the queued report ID. */
+/** Preserve every recovery choice while letting Remote users copy the queued report ID. */
 export async function showDiagnosticStartupDialog(
   options: MessageBoxOptions,
   id: string | null,

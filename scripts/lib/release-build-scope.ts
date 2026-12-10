@@ -52,7 +52,7 @@ export function resolveReleaseBuildScope(
   stage = "artifact",
   publish = false,
   cuaBenchmarkBaseline = "",
-  flavor: "production" | "beta" | "remote" = "production",
+  flavor: "production" | "remote" = "production",
   lane: "bridge" | "clean" = "clean",
 ) {
   if (!["artifact", "native", "icon", "js", "preflight"].includes(stage))

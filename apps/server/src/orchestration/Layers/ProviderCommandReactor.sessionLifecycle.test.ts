@@ -3939,6 +3939,152 @@ describe("ProviderCommandReactor", () => {
     expect(harness.respondToRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("interrupts the exact approval turn when the response decision is cancel", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-approval-cancel");
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.makeUnsafe("cmd-session-set-for-approval-cancel"),
+        threadId,
+        session: {
+          threadId,
+          status: "running",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: turnId,
+          lastError: null,
+          updatedAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+    harness.setRuntimeSessionTurnState({
+      threadId: "thread-1",
+      status: "running",
+      activeTurnId: turnId,
+    });
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe("cmd-approval-cancel-request"),
+        threadId,
+        activity: {
+          id: EventId.makeUnsafe("activity-approval-cancel-request"),
+          tone: "approval",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          payload: {
+            requestId: "approval-cancel-request-1",
+            requestKind: "command",
+            lifecycleGeneration: "approval-generation-1",
+          },
+          turnId,
+          createdAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.approval.respond",
+        commandId: CommandId.makeUnsafe("cmd-approval-cancel"),
+        threadId,
+        requestId: asApprovalRequestId("approval-cancel-request-1"),
+        lifecycleGeneration: "approval-generation-1",
+        decision: "cancel",
+        createdAt: now,
+      }),
+    );
+
+    await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+    expect(harness.respondToRequest.mock.calls[0]?.[0]).toEqual({
+      threadId: "thread-1",
+      requestId: "approval-cancel-request-1",
+      lifecycleGeneration: "approval-generation-1",
+      decision: "cancel",
+    });
+    expect(harness.interruptTurn.mock.calls[0]?.[0]).toEqual({
+      threadId: "thread-1",
+      turnId: "turn-approval-cancel",
+      controlRequestId: "approval-cancel:cmd-approval-cancel",
+      expectedLifecycleGeneration: null,
+    });
+  });
+
+  it("does not interrupt replacement work when a late approval cancel arrives", async () => {
+    const harness = await createHarness();
+    const now = new Date().toISOString();
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const approvalTurnId = asTurnId("turn-approval-stale");
+    const replacementTurnId = asTurnId("turn-replacement-live");
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.makeUnsafe("cmd-session-set-for-stale-approval-cancel"),
+        threadId,
+        session: {
+          threadId,
+          status: "running",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: replacementTurnId,
+          lastError: null,
+          updatedAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+    harness.setRuntimeSessionTurnState({
+      threadId: "thread-1",
+      status: "running",
+      activeTurnId: replacementTurnId,
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.makeUnsafe("cmd-stale-approval-cancel-request"),
+        threadId,
+        activity: {
+          id: EventId.makeUnsafe("activity-stale-approval-cancel-request"),
+          tone: "approval",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          payload: {
+            requestId: "stale-approval-cancel-request-1",
+            requestKind: "command",
+            lifecycleGeneration: "approval-generation-1",
+          },
+          turnId: approvalTurnId,
+          createdAt: now,
+        },
+        createdAt: now,
+      }),
+    );
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.approval.respond",
+        commandId: CommandId.makeUnsafe("cmd-stale-approval-cancel"),
+        threadId,
+        requestId: asApprovalRequestId("stale-approval-cancel-request-1"),
+        lifecycleGeneration: "approval-generation-1",
+        decision: "cancel",
+        createdAt: now,
+      }),
+    );
+    await harness.drain();
+
+    expect(harness.respondToRequest).toHaveBeenCalledTimes(1);
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+  });
+
   it("reacts to thread.user-input.respond by forwarding structured user input answers", async () => {
     const harness = await createHarness();
     const now = new Date().toISOString();

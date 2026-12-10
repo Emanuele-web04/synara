@@ -1,3 +1,11 @@
+import { MateService, MateServiceError, type MateServiceShape } from "./mates/Services/MateService";
+import {
+  CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+  ChatRecapService,
+  ChatRecapServiceError,
+  type ChatRecapServiceShape,
+} from "./chatRecaps/Services/ChatRecapService";
+import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
@@ -55,6 +63,8 @@ import {
   WsCompatibilityError,
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
+  WsMatesRpcGroup,
+  WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsRpcError,
@@ -358,6 +368,8 @@ const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
+  .merge(WsMatesRpcGroup)
+  .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
 // Relative subdirectories scaffolded under a freshly created chat container workspace root.
@@ -460,6 +472,35 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
     return new WsRpcError({
       message: cause.message,
       code: "ORCHESTRATION_COMMAND_REJECTED",
+      retryable: false,
+      cause,
+    });
+  }
+  // Mates and chat recaps gates: hosts without them refuse with FEATURE_UNAVAILABLE; Stable
+  // without Alto refuses with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
+  if (cause instanceof MateServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (cause instanceof ChatRecapServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (
+    (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) &&
+    cause.code === "subscription-required"
+  ) {
+    return new WsRpcError({
+      message: cause.message,
+      code: "SUBSCRIPTION_REQUIRED",
       retryable: false,
       cause,
     });
@@ -573,6 +614,24 @@ const makeWsRpcHandlersLayer = () =>
       const todoService = yield* TodoService;
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
+      // Mates (Beta). Optional so hosts and tests built without it answer "unavailable".
+      const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+      const withMates = <A>(use: (mates: MateServiceShape) => Effect.Effect<A, unknown>) =>
+        mateService
+          ? use(mateService)
+          : Effect.fail(
+              new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+            );
+      // Inbox chat recaps. Optional for the same reason; the service refuses Stable without Alto.
+      const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
+      const chatRecapsUnavailable = () =>
+        new ChatRecapServiceError({
+          message: CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+          code: "unavailable",
+        });
+      const withChatRecaps = <A>(
+        use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
+      ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
       // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
       let editorLanguagesDisposed = false;
@@ -1604,8 +1663,8 @@ const makeWsRpcHandlersLayer = () =>
         });
       const whenTasksEnabled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         tasksEnabled ? effect : Effect.fail(tasksUnavailableError());
-      // Beta only, like the gateway tool that publishes them: a Stable server
-      // serves no visual documents even if one is somehow on disk.
+      // Gated like the gateway tool that publishes them: a server with the
+      // feature off serves no visual documents even if one is somehow on disk.
       const inlineVisualsEnabled = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
       const toProjectProvisionRpcError = (cause: unknown) =>
@@ -3742,6 +3801,157 @@ const makeWsRpcHandlersLayer = () =>
               .streamEvents(input)
               .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
           ),
+        [WS_METHODS.matesList]: () =>
+          rpcEffect(
+            withMates((mates) => mates.snapshot()),
+            "Failed to load mates",
+          ),
+        [WS_METHODS.matesEnsureMain]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.ensureMain(input)),
+            "Failed to set up Mates",
+          ),
+        [WS_METHODS.matesCreate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.create(input)),
+            "Failed to create the mate",
+          ),
+        [WS_METHODS.matesUpdate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.update(input)),
+            "Failed to update the mate",
+          ),
+        // A mate is a Hub: removing it deletes that Hub, which only the owner session may do
+        // (as `projectAgentDeleteGroup`).
+        [WS_METHODS.matesRemove]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.remove(input)),
+                "Failed to remove the mate",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateSettings]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateSettings(input)),
+            "Failed to save Mates settings",
+          ),
+        [WS_METHODS.matesCardAction]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cardAction(input)),
+            "Failed to answer the card",
+          ),
+        [WS_METHODS.matesSuggest]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.suggest(input)),
+            "Failed to suggest mates",
+          ),
+        [WS_METHODS.matesCancelDelegation]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cancelDelegation(input)),
+            "Failed to stop the delegation",
+          ),
+        [WS_METHODS.matesMergeProof]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.mergeProof(input)),
+            "Failed to check the merge proof",
+          ),
+        // Merging is the user's decision: only the owner session may press Merge.
+        [WS_METHODS.matesMerge]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.merge(input)),
+                "Failed to merge",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateBranch]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateBranch(input)),
+            "Failed to update the branch",
+          ),
+        [WS_METHODS.matesApplyLocal]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.applyLocal(input)),
+            "Failed to apply the task locally",
+          ),
+        [WS_METHODS.matesStopAll]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.stopAll(input)),
+            "Failed to stop the mates",
+          ),
+        [WS_METHODS.matesReact]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.react(input)),
+            "Failed to save the reaction",
+          ),
+        [WS_METHODS.matesMarkRead]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.markRead(input)),
+            "Failed to update the read mark",
+          ),
+        // A rule approves commands without asking: only the owner session may make one. Removing
+        // one only takes a permission back, so any session the mates answer may.
+        [WS_METHODS.matesAddRule]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.addRule(input)),
+                "Failed to add the rule",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesRemoveRule]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.removeRule(input)),
+            "Failed to remove the rule",
+          ),
+        [WS_METHODS.subscribeMatesEvents]: (_, { clientId }) =>
+          mateService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "mates.events" },
+                mateService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
+                  ),
+              )
+            : Stream.fail(
+                toWsRpcError(
+                  new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+                  MATES_UNAVAILABLE_MESSAGE,
+                ),
+              ),
+        [WS_METHODS.inboxRecapsList]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.list(input)),
+            "Failed to list the chat recaps",
+          ),
+        [WS_METHODS.inboxRecapsMarkRead]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markRead(input)),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.inboxRecapsMarkAllRead]: () =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markAllRead()),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.subscribeInboxRecapsEvents]: (_, { clientId }) =>
+          chatRecapService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "inbox.recaps.events" },
+                chatRecapService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Chat recap stream failed")),
+                  ),
+              )
+            : Stream.fail(toWsRpcError(chatRecapsUnavailable(), CHAT_RECAPS_UNAVAILABLE_MESSAGE)),
         [WS_METHODS.subscribeAutomationEvents]: (_, { clientId }) =>
           streamAdmission.guard(
             clientId,

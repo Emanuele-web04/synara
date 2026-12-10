@@ -139,7 +139,7 @@ export class ReliabilityReporter {
     if (this.disposed || !this.enabled) return;
     try {
       if (!Schema.is(ReliabilityInput)(input)) return;
-      // Filter before spooling so a non-Beta client never retains these codes.
+      // Filter before spooling so codes reserved for the retired Beta channel are never retained.
       if (!isReliabilityCodeAllowedForChannel(input.code, this.channel)) return;
       const record: ReliabilityRecord = {
         v: 1,

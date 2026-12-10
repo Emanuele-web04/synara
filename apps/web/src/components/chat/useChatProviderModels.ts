@@ -41,7 +41,10 @@ import {
   threadHasProviderLockingActivity,
 } from "../ChatView.logic";
 import { getComposerProviderState } from "./composerProviderRegistry";
-import { resolveRuntimeModelDescriptor } from "./runtimeModelCapabilities";
+import {
+  matchesPersistedClaudeModel,
+  resolveRuntimeModelDescriptor,
+} from "./runtimeModelCapabilities";
 const EMPTY_PROVIDER_STATUSES: ServerProviderStatus[] = [];
 interface ChatProviderModelsInput {
   threadId: ThreadId;
@@ -299,10 +302,18 @@ export function useChatProviderModels({
   const persistedClaudeSupportsAutoMode =
     selectedProvider === "claudeAgent"
       ? draftModelSelectionForSelectedProvider?.provider === "claudeAgent" &&
-        draftModelSelectionForSelectedProvider.model === selectedModel
+        matchesPersistedClaudeModel(
+          draftModelSelectionForSelectedProvider.model,
+          selectedModel,
+          selectedInstanceModelOptionsByProvider.claudeAgent,
+        )
         ? draftModelSelectionForSelectedProvider.supportsAutoMode
         : activeThread?.modelSelection.provider === "claudeAgent" &&
-            activeThread.modelSelection.model === selectedModel
+            matchesPersistedClaudeModel(
+              activeThread.modelSelection.model,
+              selectedModel,
+              selectedInstanceModelOptionsByProvider.claudeAgent,
+            )
           ? activeThread.modelSelection.supportsAutoMode
           : undefined
       : undefined;
