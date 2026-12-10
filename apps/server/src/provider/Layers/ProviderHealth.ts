@@ -2317,11 +2317,8 @@ export const checkAntigravityProviderStatus = (
     // `agy models` prints a plain "Please sign in" error when logged out: read it as a
     // definitive unauthenticated answer instead of unknown, so the composer fallback and
     // the send path do not treat a signed-out provider as usable.
-    const probeOutput =
-      Result.isSuccess(models) && Option.isSome(models.success)
-        ? `${models.success.value.stdout}
-${models.success.value.stderr}`
-        : "";
+    const probeOutput = `${modelsResult.stdout}
+${modelsResult.stderr}`;
     const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
       probeOutput,
     );
