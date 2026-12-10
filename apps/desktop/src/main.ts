@@ -696,7 +696,7 @@ const browserVault = new BrowserVault(Path.join(BASE_DIR, "browser-vault"), brow
  */
 const browserExtensionHost = new BrowserExtensionHost({
   dataDir: BASE_DIR,
-  port: defaultRelayPort(desktopFlavor === "beta" ? "beta" : "stable"),
+  port: defaultRelayPort(desktopFlavor === "production" ? "stable" : "beta"),
   log: (event, fields) =>
     writeDesktopLogHeader(
       `browser extension ${event}${fields ? ` ${JSON.stringify(fields)}` : ""}`,
