@@ -2263,6 +2263,62 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect("skips a deferred gated run once the host lost watch-gate access", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-deferred");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-deferred-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://deferred.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = () =>
+        Effect.sync(() => ({ ok: true as const, value: { status, body: "abc" } }));
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+      const turnStarts = () =>
+        dispatchedCommands.filter(
+          (command) => command.type === "thread.turn.start" && command.threadId === targetThreadId,
+        ).length;
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      const woke = yield* tick("2026-06-16T10:05:00.000Z");
+      assert.strictEqual(woke.length, 1);
+      // The next change finds the target busy with that run: it is deferred.
+      status = "500";
+      const deferred = (yield* tick("2026-06-16T10:10:00.000Z"))[0]?.run;
+      assert.isNotNull(deferred?.deferredUntil ?? null);
+      const startsBefore = turnStarts();
+
+      matesHost.enabled = false;
+      yield* tick(deferred!.deferredUntil!);
+      const after = Option.getOrUndefined(yield* repository.getRunById({ id: deferred!.id }));
+
+      assert.strictEqual(turnStarts(), startsBefore);
+      assert.strictEqual(after?.status, "skipped");
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
   it.effect("refuses to set a watch gate on a host without Mates", () =>
     Effect.gen(function* () {
       resetHarness();

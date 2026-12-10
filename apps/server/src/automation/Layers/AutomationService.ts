@@ -3865,6 +3865,17 @@ export const AutomationServiceLive = Layer.effect(
         if (!definition.enabled) {
           return Option.none<AutomationRunNowResult>();
         }
+        // A gated watch's deferred run delivers a gate change: like the scheduled tick, it never
+        // wakes the model once this host lost watch-gate access (Mates off, or Alto revoked).
+        if (
+          definition.mode === "heartbeat" &&
+          definition.watchGate &&
+          !(yield* hasWatchGateAccess)
+        ) {
+          yield* markScheduledRunSkipped(run, WATCH_GATE_UNAVAILABLE_MESSAGE, now);
+          yield* completeDeferredOneShotDefinition(definition, now);
+          return Option.none<AutomationRunNowResult>();
+        }
         const disabledReason = yield* providerDisabledReason(definition);
         if (disabledReason) {
           const deferred = yield* automationRepository
