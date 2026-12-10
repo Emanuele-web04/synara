@@ -45,6 +45,11 @@ only the primary working directory when the list was omitted. Synara forwards ad
 from explicit local Devin session-start inputs on both creation and recovery after negotiation.
 The project-level provider allowlist still governs multi-folder project chats.
 
+Devin 3000.16.16 accepted `_cognition.ai/revert/listSteps` with `{ sessionId }` after
+the probe advertised `cognition.ai/revert`. An empty disposable session returned
+`{ "steps": [] }`. The method without the leading underscore returned `-32601`.
+Step records, preview, and execution still need verification with real session history.
+
 ## Configuration and modes
 
 | Capability                    | Version    | Support observed                                                                                  | Evidence | Consequence for Synara                                                    |

@@ -3190,17 +3190,22 @@ export function makeDevinAdapter(
             providerDevinOptions?.binaryPath?.trim() || devinSettings.binaryPath,
             { env: providerEnvironment },
           );
-          const effectiveModel = yield* resolveDevinStartModel({
-            explicitModel: devinSettings.model,
-            modelSelection: devinModelSelection,
-            discoverModels: () =>
-              discoverDevinModels(discoveryBinaryPath, {
-                ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
-                ...(Object.keys(configuredEnvironment).length > 0
-                  ? { environment: configuredEnvironment }
-                  : {}),
-              }),
-          });
+          // Cloud ignores the local spawn model. Its live ACP catalog resolves
+          // the selection on the first turn, without first running local discovery.
+          const effectiveModel =
+            providerDevinOptions?.execution === "cloud"
+              ? undefined
+              : yield* resolveDevinStartModel({
+                  explicitModel: devinSettings.model,
+                  modelSelection: devinModelSelection,
+                  discoverModels: () =>
+                    discoverDevinModels(discoveryBinaryPath, {
+                      ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
+                      ...(Object.keys(configuredEnvironment).length > 0
+                        ? { environment: configuredEnvironment }
+                        : {}),
+                    }),
+                });
           const effectiveDevinSettings: DevinAcpRuntimeSettings = {
             ...(devinSettings.binaryPath !== undefined
               ? { binaryPath: devinSettings.binaryPath }
@@ -4996,7 +5001,11 @@ export function makeDevinAdapter(
                     : {}),
                 }),
             }));
-          if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
+          const currentModel =
+            liveModelOption?.type === "select" && liveEnumValues.length > 0
+              ? liveModelOption.currentValue
+              : ctx.activeNativeModel;
+          if (resolvedTurnModel !== undefined && resolvedTurnModel !== currentModel) {
             yield* ctx.acp.setModel(resolvedTurnModel).pipe(
               Effect.mapError(
                 (error) =>
@@ -5007,6 +5016,8 @@ export function makeDevinAdapter(
                   }),
               ),
             );
+          }
+          if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
             ctx.activeNativeModel = resolvedTurnModel;
             ctx.session = {
               ...ctx.session,

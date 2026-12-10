@@ -1109,7 +1109,7 @@ function buildHumanSummary(report: JsonObject): string {
     `Devin ACP probe: ${String(report.status)}`,
     `agent=${String(agentInfo.name ?? "unknown")} version=${String(agentInfo.version ?? "unknown")} protocol=${String(initializeSummary.protocolVersion ?? "unknown")}`,
     `session=${String(sessionSummary.sessionId ?? "unavailable")} commands=${String(commands.count ?? 0)} configOptions=${Array.isArray(sessionSummary.configOptions) ? sessionSummary.configOptions.length : 0}`,
-    `methods: fork=${outcomeErrorLabel(methodProbes["session/fork"] as ProbeOutcome | undefined)}; set_model=${outcomeErrorLabel(methodProbes["session/set_model"] as ProbeOutcome | undefined)}; share=${outcomeErrorLabel(methodProbes["session/share"] as ProbeOutcome | undefined)}; revert=${outcomeErrorLabel(methodProbes["session/revert"] as ProbeOutcome | undefined)}`,
+    `methods: fork=${outcomeErrorLabel(methodProbes["session/fork"] as ProbeOutcome | undefined)}; set_model=${outcomeErrorLabel(methodProbes["session/set_model"] as ProbeOutcome | undefined)}; share=${outcomeErrorLabel(methodProbes["session/share"] as ProbeOutcome | undefined)}; revert listSteps=${outcomeErrorLabel(methodProbes["_cognition.ai/revert/listSteps"] as ProbeOutcome | undefined)}`,
     `session/list count=${String(sessionList.count ?? "unavailable")}; teardown=${String(cleanup.teardown ?? "unknown")}; temp=${String(cleanup.tempCwdRemoved === true ? "removed" : "not removed")}`,
   ];
   if (probe.outputPath) lines.push(`report written to ${String(probe.outputPath)}`);
@@ -1178,6 +1178,7 @@ async function runProbe(
           "cognition.ai/fastContext": true,
           "cognition.ai/contextUsage": true,
           "cognition.ai/sessionStats": true,
+          "cognition.ai/revert": true,
         },
       },
     };
@@ -1234,7 +1235,7 @@ async function runProbe(
         ["session/fork", { sessionId, cwd, mcpServers: [] }],
         ["session/set_model", { sessionId, modelId }],
         ["session/share", { sessionId }],
-        ["session/revert", { sessionId }],
+        ["_cognition.ai/revert/listSteps", { sessionId }],
       ];
       for (const [method, params] of probes) {
         methodProbeInputs[method] = params;

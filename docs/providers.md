@@ -387,7 +387,8 @@ prompt support.
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or
 `summarizer`) at spawn time. Cloud execution ignores the agent type and the spawn-time
-model flag; Synara omits the ignored model flag and rejects cloud sessions that also set
+model flag. Synara skips local model discovery on cloud startup, resolves the requested
+model against the live cloud session when sending a turn, and rejects cloud sessions that set
 a specialized agent type, an explicit local process model, or the local sandbox. The
 empirical protocol surface these behaviors build on is recorded in
 [devin-acp-capabilities.md](devin-acp-capabilities.md).

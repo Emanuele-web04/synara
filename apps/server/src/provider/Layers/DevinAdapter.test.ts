@@ -3147,6 +3147,7 @@ describe("Devin resume model pinning", () => {
     });
     expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
     expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    expect(spawns[0]?.devinSettings?.model).toBeUndefined();
     expect(spawns[0]?.additionalDirectories).toBeUndefined();
     expect(spawns[0]?.newSessionMeta).toBeUndefined();
   });
@@ -5810,56 +5811,73 @@ describe("Devin live model switch", () => {
     );
   });
 
-  it("does not call setModel when the selection resolves to the active model", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
-    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
-    const handles = makeDevinFeatureRuntime({
-      prompt: () => Deferred.await(prompt),
-    });
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* DevinAdapter;
-        const threadId = ThreadId.makeUnsafe("thread-devin-model-same");
-        yield* adapter.startSession({
-          provider: "devin",
-          threadId,
-          runtimeMode: "full-access",
-          cwd: process.cwd(),
-          modelSelection: {
+  it.each(["local", "cloud"] as const)(
+    "does not call setModel when the %s selection resolves to the active model",
+    async (execution) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        prompt: () => Deferred.await(prompt),
+        ...(execution === "cloud"
+          ? {
+              configOptions: [
+                {
+                  type: "select" as const,
+                  id: "model",
+                  name: "Model",
+                  currentValue: "gpt-6-astra-xhigh-priority",
+                  options: [{ value: "gpt-6-astra-xhigh-priority", name: "Model" }],
+                },
+              ],
+            }
+          : {}),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-model-same");
+          yield* adapter.startSession({
             provider: "devin",
-            model: "gpt-6-astra",
-            options: { modelVariant: "gpt-6-astra-xhigh-priority" },
-          },
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "same model",
-          attachments: [],
-          modelSelection: {
-            provider: "devin",
-            model: "gpt-6-astra",
-            options: { modelVariant: "gpt-6-astra-xhigh-priority" },
-          },
-        });
-        yield* flushTimers();
-        expect(handles.calls.filter((call) => call.method === "setModel")).toHaveLength(0);
-        expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
-        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-        yield* advanceTimers(100);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          makeDevinAdapterTestLayer(
-            handles.runtime,
-            handles.completeProcessedEvent,
-            DEVIN_FEATURE_TEST_TIMEOUTS,
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            providerOptions: { devin: { execution } },
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+              options: { modelVariant: "gpt-6-astra-xhigh-priority" },
+            },
+          });
+          yield* adapter.sendTurn({
+            threadId,
+            input: "same model",
+            attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+              options: { modelVariant: "gpt-6-astra-xhigh-priority" },
+            },
+          });
+          yield* flushTimers();
+          expect(handles.calls.filter((call) => call.method === "setModel")).toHaveLength(0);
+          expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          yield* advanceTimers(100);
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
           ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
   it("fails the turn with a validation error and never prompts when setModel fails", async () => {
     vi.useFakeTimers();
