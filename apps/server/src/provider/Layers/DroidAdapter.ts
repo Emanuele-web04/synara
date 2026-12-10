@@ -108,6 +108,8 @@ import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntime
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -209,7 +211,7 @@ function isDroidAcpDebugEnabled(): boolean {
   );
 }
 
-export interface DroidAdapterLiveOptions {
+export interface DroidAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
@@ -1763,17 +1765,20 @@ export function makeDroidAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: DROID_TURN_IDLE_TIMEOUT_MS,
-          currentIdleTimeoutMs: () =>
-            ctx.activeNestedTaskToolCallIds.size > 0
-              ? DROID_NESTED_TASK_IDLE_TIMEOUT_MS
-              : DROID_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: DROID_TURN_WATCHDOG_INTERVAL_MS,
-          onIdleTimeout: (idleMs) => failDroidTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, DROID_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            currentIdleTimeoutMs: () =>
+              ctx.activeNestedTaskToolCallIds.size > 0
+                ? Math.max(idleTimeoutMs, DROID_NESTED_TASK_IDLE_TIMEOUT_MS)
+                : idleTimeoutMs,
+            checkIntervalMs: DROID_TURN_WATCHDOG_INTERVAL_MS,
+            onIdleTimeout: (idleMs) => failDroidTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

@@ -24,6 +24,7 @@ import {
   ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterValidationError,
+  ProviderValidationError,
 } from "../../provider/Errors.ts";
 import { PersistenceSqlError } from "../../persistence/Errors.ts";
 import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/OrchestrationEventDeliveries.ts";
@@ -443,6 +444,83 @@ describe("ProviderCommandReactor", () => {
       threadId: ThreadId.makeUnsafe("thread-direct-failure-child"),
       input: "recover this queued child",
     });
+  });
+
+  it("keeps a replacement running when a delegation Stop reaches the reactor late", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const handoff = asTurnId("turn-handoff");
+    const replacement = asTurnId("turn-replacement");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff",
+      status: "running",
+      activeTurnId: handoff,
+      at: now,
+    });
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff"),
+        threadId,
+        turnId: handoff,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: replacement });
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+    expect(harness.stopRuntimeSession).not.toHaveBeenCalled();
+  });
+
+  it("retries a durable delegation Stop after provider lifecycle lock contention", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const turnId = asTurnId("turn-handoff-lock-contention");
+    const now = new Date().toISOString();
+    await setHarnessSession(harness, {
+      commandId: "cmd-session-handoff-lock-contention",
+      status: "running",
+      activeTurnId: turnId,
+      at: now,
+    });
+    harness.setRuntimeSessionTurnState({ threadId, status: "running", activeTurnId: turnId });
+    harness.interruptTurn.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderValidationError({
+          operation: "ProviderService.interruptTurn",
+          issue: "The provider lifecycle is busy.",
+          reason: "lifecycle-busy",
+        }),
+      ),
+    );
+    const dispatched = await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.interrupt",
+        commandId: CommandId.makeUnsafe("mates:exact-turn-stop:handoff-lock-contention"),
+        threadId,
+        turnId,
+        requestedBy: "user",
+        createdAt: now,
+      }),
+    );
+    await harness.startReactor();
+    await harness.drain();
+
+    expect(harness.interruptTurn).toHaveBeenCalledTimes(2);
+    expect(harness.interruptTurn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId, turnId, exactTurnId: true }),
+    );
+    const delivery = await Effect.runPromise(
+      harness.deliveryRepository.getDelivery({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: dispatched.sequence,
+      }),
+    );
+    expect(Option.getOrThrow(delivery)).toMatchObject({ state: "succeeded", attemptCount: 2 });
   });
 
   it("promotes a queued turn immediately when the provider turn already settled", async () => {

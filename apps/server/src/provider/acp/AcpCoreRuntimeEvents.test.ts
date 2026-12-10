@@ -129,6 +129,7 @@ describe("AcpCoreRuntimeEvents", () => {
       payload: {
         requestType: "exec_command_approval",
         detail: "cat package.json",
+        toolCallId: "tool-1",
       },
     });
 
@@ -147,6 +148,7 @@ describe("AcpCoreRuntimeEvents", () => {
       payload: {
         requestType: "exec_command_approval",
         decision: "accept",
+        toolCallId: "tool-1",
       },
     });
   });
