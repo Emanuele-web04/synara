@@ -4,6 +4,7 @@ import nodePath from "node:path";
 
 import Mime from "@effect/platform-node/Mime";
 import {
+  ATTACHMENT_THUMBNAIL_MAX_BYTES,
   AuthBootstrapInput,
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
@@ -18,6 +19,7 @@ import {
 } from "@synara/contracts";
 import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
+  ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
@@ -90,6 +92,10 @@ import {
   persistReservedManagedAttachment,
   reserveManagedAttachmentUpload,
 } from "./managedAttachmentStore";
+import {
+  persistManagedAttachmentThumbnail,
+  readManagedAttachmentThumbnail,
+} from "./managedAttachmentThumbnails";
 import { ManagedAttachmentRepository } from "./persistence/Services/ManagedAttachments";
 import { ComputerService } from "./computer/Services/ComputerService";
 import {
@@ -1147,6 +1153,34 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
     return HttpServerResponse.jsonUnsafe(attachment, { status: 201, headers: corsHeaders });
   }
 
+  if (url.pathname === ATTACHMENT_THUMBNAIL_ROUTE_PATH) {
+    const threadId = url.searchParams.get("threadId")?.trim() ?? "";
+    const attachmentId = url.searchParams.get("attachmentId")?.trim() ?? "";
+    if (!threadId || !/^att_v2_[0-9a-f]{32}$/u.test(attachmentId)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Attachment thumbnail metadata is invalid." },
+        { status: 400, headers: corsHeaders },
+      );
+    }
+    const declaredLength = Number(request.headers["content-length"] ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > ATTACHMENT_THUMBNAIL_MAX_BYTES) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Request body too large." },
+        { status: 413, headers: corsHeaders },
+      );
+    }
+    const bytes = yield* readEffectBinary(request, ATTACHMENT_THUMBNAIL_MAX_BYTES);
+    yield* persistManagedAttachmentThumbnail({
+      attachmentId,
+      threadId,
+      bytes,
+      attachmentsDir: config.attachmentsDir,
+      principal: attachmentPrincipal,
+      repository: yield* ManagedAttachmentRepository,
+    });
+    return HttpServerResponse.empty({ status: 204, headers: corsHeaders });
+  }
+
   if (url.pathname === ATTACHMENT_CANCEL_ROUTE_PATH) {
     const payload = yield* readEffectJson(request, "Invalid attachment cancellation payload.");
     const attachmentId =
@@ -1435,6 +1469,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
 export const binaryUploadEffectRouteLayer = Layer.mergeAll(
   HttpRouter.add("*", ATTACHMENT_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", ATTACHMENT_CANCEL_ROUTE_PATH, binaryUploadEffectHandler),
+  HttpRouter.add("*", ATTACHMENT_THUMBNAIL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", LIBRARY_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
 );
@@ -1515,6 +1550,28 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
+    // Attachment access is session/token gated and attachments are mutable
+    // lifecycle resources: deletion or session revocation must take effect on
+    // the next request, including when a shared proxy is present.
+    const lifecycleHeaders = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
+
+    // Transcript thumbnails ask for the small sidecar; an image without one
+    // (older messages, clients that never upload one) falls back to the original.
+    if (
+      Option.isSome(managedBlob) &&
+      managedBlob.value.kind === "image" &&
+      url.searchParams.get("variant") === "thumbnail"
+    ) {
+      const thumbnail = yield* Effect.promise(() => readManagedAttachmentThumbnail(filePath));
+      if (thumbnail) {
+        return HttpServerResponse.uint8Array(thumbnail.bytes, {
+          status: 200,
+          contentType: thumbnail.mimeType,
+          headers: { ...lifecycleHeaders, "X-Content-Type-Options": "nosniff" },
+        });
+      }
+    }
+
     // Mirror local-image serving instead of using HttpServerResponse.file; the Effect
     // route stack used by the desktop server can miss that helper's file services.
     return streamedFileResponse({
@@ -1522,12 +1579,8 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
       path: filePath,
       sizeBytes: Number(fileInfo.size),
       range: request.headers.range,
-      // Attachment access is session/token gated and attachments are mutable
-      // lifecycle resources: deletion or session revocation must take effect on
-      // the next request, including when a shared proxy is present.
       headers: {
-        "Cache-Control": "private, no-store",
-        Pragma: "no-cache",
+        ...lifecycleHeaders,
         ...(nodePath.extname(filePath).toLowerCase() === ".svg"
           ? SVG_DOCUMENT_SECURITY_HEADERS
           : {}),

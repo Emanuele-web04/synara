@@ -882,6 +882,7 @@ describe("AcpRuntimeModel", () => {
         title: "`cat package.json`",
         kind: "execute",
         status: "pending",
+        _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
         content: [
           {
             type: "content",
@@ -902,6 +903,7 @@ describe("AcpRuntimeModel", () => {
         kind: "execute",
         status: "pending",
         command: "cat package.json",
+        metadata: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
       },
     });
   });

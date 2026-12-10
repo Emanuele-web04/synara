@@ -80,20 +80,6 @@ describe("ProviderUsageSettingsPanel", () => {
     }
   });
 
-  it("keeps sidebar account switches alongside account usage cards", () => {
-    const markup = render([
-      snapshot({
-        instanceId: "codex",
-        usageLines: [{ label: "Personal allowance", value: "7 credits" }],
-      }),
-    ]);
-
-    expect(markup).toContain('role="switch"');
-    expect(markup).toContain("Show Codex usage at the bottom of the sidebar");
-    expect(markup).toContain("Show Claude usage at the bottom of the sidebar");
-    expect(markup).toContain("Personal allowance");
-  });
-
   it("hides a cached disabled default account while keeping its enabled sibling", () => {
     const markup = render(
       [

@@ -1,7 +1,7 @@
 // FILE: groupsBetaGate.ts
 // Purpose: Applies the shared Hubs feature policy. When disabled, group APIs
 //          and background work are refused and saved group threads stay readable.
-//          Hubs is currently enabled in Stable and Beta.
+//          Hubs is currently enabled in all builds.
 // Layer: Runtime gate (wraps ProjectAgentService; read by wsRpc and the gateway)
 // Exports: GROUPS_BETA_ONLY_MESSAGE, isServerGroupsEnabled, isGroupProjectCommand,
 //          gateProjectAgentServiceForStable
@@ -98,5 +98,6 @@ export function gateProjectAgentServiceForStable(
     assertCallerMayDriveManagedThread: () => Effect.void,
     onProjectDeleted: service.onProjectDeleted,
     streamEvents: () => Stream.empty,
+    streamWorkItemEvents: () => Stream.empty,
   };
 }

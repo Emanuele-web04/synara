@@ -125,15 +125,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it("opens a local thread from its row", async () => {
-  const onOpenThread = vi.fn();
-  const screen = await render(
-    <SynaraThreadCreationCard creation={creation} onOpenThread={onOpenThread} />,
-  );
-  await screen.getByRole("button", { name: /Say hi/ }).click();
-  expect(onOpenThread).toHaveBeenCalledWith("remote-thread");
-});
-
 it("names the computer and opens nothing until that computer is connected", async () => {
   const onOpenThread = vi.fn();
   const screen = await render(

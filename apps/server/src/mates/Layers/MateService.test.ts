@@ -1,0 +1,2113 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  ApprovalRequestId,
+  MATE_CARD_RESOLVED_ACTIVITY_KIND,
+  MATE_RULE_ALLOWED_ACTIVITY_KIND,
+  MATE_DELEGATION_MESSAGE_PREFIX,
+  MateCard,
+  MATE_REPORT_MESSAGE_PREFIX,
+  DEFAULT_PROJECT_AGENT_LIMITS,
+  DEFAULT_SERVER_SETTINGS,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TurnId,
+  type HubWorkRecord,
+  type ModelSelection,
+  type OrchestrationCommand,
+  type ProjectAgentConfig,
+} from "@synara/contracts";
+import { Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { beforeEach, vi } from "vitest";
+
+import { ServerConfig } from "../../config.ts";
+import { GitCore } from "../../git/Services/GitCore.ts";
+import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
+import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
+import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
+import { QueuedTurnPromotionRepositoryLive } from "../../persistence/Layers/QueuedTurnPromotions.ts";
+import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
+import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
+import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
+import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
+import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { MateService, type MateServiceShape } from "../Services/MateService.ts";
+import { MateServiceLive } from "./MateService.ts";
+
+/**
+ * The Alto gate as these tests see it. A Vitest worker has no desktop flavor, which the real gate
+ * treats as a host that requires Alto; tests run as a free host unless they say otherwise, and
+ * count the entitlement checks that reach the Account API.
+ */
+const gate = vi.hoisted(() => ({
+  requiresAlto: false,
+  granted: true,
+  checks: 0,
+  /** While set, every entitlement check waits for it, as a slow Account API would. */
+  hold: null as Promise<void> | null,
+  /** Listeners for a lost grant; `revoke()` tells them all, as a sign-out would. */
+  listeners: new Set<() => void>(),
+  revoke() {
+    for (const listener of [...this.listeners]) listener();
+  },
+}));
+vi.mock("../matesGate.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../matesGate.ts")>();
+  return {
+    ...actual,
+    requiresServerAlto: () => gate.requiresAlto,
+    onServerAltoAccessRevoked: (listener: () => void) => {
+      gate.listeners.add(listener);
+      return () => gate.listeners.delete(listener);
+    },
+    checkServerAltoAccess: async () => {
+      if (!gate.requiresAlto) return true;
+      gate.checks += 1;
+      if (gate.hold) await gate.hold;
+      return gate.granted;
+    },
+  };
+});
+
+beforeEach(() => {
+  gate.requiresAlto = false;
+  gate.granted = true;
+  gate.checks = 0;
+  gate.hold = null;
+  gate.listeners.clear();
+});
+
+const now = "2026-11-05T10:00:00.000Z";
+const model = { provider: "codex", model: "gpt-6-luna" } as unknown as ModelSelection;
+
+interface Fixture {
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId;
+  readonly name: string;
+  readonly kind: "main" | "mate";
+  readonly autonomy?: "auto" | "ask";
+}
+
+const MAIN: Fixture = {
+  projectId: ProjectId.makeUnsafe("mate-main"),
+  threadId: ThreadId.makeUnsafe("thread-main"),
+  name: "SynMate",
+  kind: "main",
+};
+const FRONTEND: Fixture = {
+  projectId: ProjectId.makeUnsafe("mate-frontend"),
+  threadId: ThreadId.makeUnsafe("thread-frontend"),
+  name: "Frontend",
+  kind: "mate",
+};
+const QA: Fixture = {
+  projectId: ProjectId.makeUnsafe("mate-qa"),
+  threadId: ThreadId.makeUnsafe("thread-qa"),
+  name: "QA",
+  kind: "mate",
+  autonomy: "ask",
+};
+
+/** Mutable world the mocks read: turns, messages and shells per thread. */
+function makeWorld() {
+  const dispatched: OrchestrationCommand[] = [];
+  const turns = new Map<string, Array<Record<string, unknown>>>();
+  const messages = new Map<string, Array<Record<string, unknown>>>();
+  const shells = new Map<string, Record<string, unknown>>();
+  for (const fixture of [MAIN, FRONTEND, QA]) {
+    shells.set(fixture.threadId, {
+      id: fixture.threadId,
+      projectId: fixture.projectId,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      session: null,
+      latestTurn: null,
+      lastKnownPr: null,
+    });
+    turns.set(fixture.threadId, []);
+    messages.set(fixture.threadId, []);
+  }
+  /** Holds the settle sweep inside its read of one thread's turns, to order it against Stop. */
+  const gate: {
+    current: {
+      readonly threadId: ThreadId;
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    } | null;
+  } = { current: null };
+  /** Turn starts fail while set, as when the engine cannot take the command. */
+  const failTurnStarts = { current: false };
+  const failInterrupts = { current: false };
+  /**
+   * The projection's pending turn start per thread: one slot, as in ProjectionTurns. Dispatched
+   * turn starts fill it only while `projectPendingStarts` is set; a test clears it the way a
+   * provider turn that starts running does.
+   */
+  const pendingStarts = new Map<string, string>();
+  const projectPendingStarts = { current: false };
+  return {
+    dispatched,
+    turns,
+    messages,
+    shells,
+    gate,
+    failTurnStarts,
+    failInterrupts,
+    pendingStarts,
+    projectPendingStarts,
+  };
+}
+
+type World = ReturnType<typeof makeWorld>;
+
+function makeLayer(world: World) {
+  const snapshot = Layer.succeed(ProjectionSnapshotQuery, {
+    getThreadShellById: (threadId: ThreadId) =>
+      Effect.succeed(Option.fromNullishOr(world.shells.get(threadId)) as never),
+    getThreadDetailWithoutActivitiesById: (threadId: ThreadId) =>
+      Effect.succeed(
+        Option.some({ id: threadId, messages: world.messages.get(threadId) ?? [] }) as never,
+      ),
+    getThreadDetailById: (threadId: ThreadId) =>
+      Effect.succeed(
+        Option.some({
+          id: threadId,
+          messages: world.messages.get(threadId) ?? [],
+          // The activities the service appended to this thread, as the projection would hold them.
+          activities: world.dispatched.flatMap((command) =>
+            command.type === "thread.activity.append" && command.threadId === threadId
+              ? [command.activity]
+              : [],
+          ),
+        }) as never,
+      ),
+    getProjectShellById: () => Effect.succeed(Option.none()),
+    getProjectShellsByIds: () => Effect.succeed([]),
+    getShellSnapshot: () => Effect.succeed({ projects: [], threads: [], spaces: [] } as never),
+  } as unknown as ProjectionSnapshotQuery["Service"]);
+  const turnsLayer = Layer.succeed(ProjectionTurnRepository, {
+    listByThreadId: (input: { threadId: string }) =>
+      Effect.gen(function* () {
+        const gate = world.gate.current;
+        if (gate && gate.threadId === input.threadId) {
+          yield* Deferred.succeed(gate.reached, undefined);
+          yield* Deferred.await(gate.release);
+        }
+        return world.turns.get(input.threadId) ?? [];
+      }),
+    getPendingTurnStartByThreadId: (input: { threadId: string }) =>
+      Effect.sync(() => {
+        const messageId = world.pendingStarts.get(input.threadId);
+        return messageId === undefined
+          ? Option.none()
+          : Option.some({ threadId: input.threadId, messageId } as never);
+      }),
+    getByTurnId: (input: { threadId: string; turnId: string }) =>
+      Effect.succeed(
+        Option.fromNullishOr(
+          (world.turns.get(input.threadId) ?? []).find(
+            (turn) => turn.turnId === input.turnId,
+          ) as never,
+        ),
+      ),
+  } as unknown as ProjectionTurnRepository["Service"]);
+  const engine = Layer.succeed(OrchestrationEngineService, {
+    dispatch: (command: OrchestrationCommand) =>
+      (command.type === "thread.turn.start" && world.failTurnStarts.current) ||
+      (command.type === "thread.turn.interrupt" && world.failInterrupts.current)
+        ? Effect.fail({ _tag: "EngineUnavailable", message: "The engine is busy." })
+        : Effect.sync(() => {
+            world.dispatched.push(command);
+            if (command.type === "thread.turn.start" && world.projectPendingStarts.current) {
+              world.pendingStarts.set(command.threadId, command.message.messageId);
+            }
+            return { sequence: world.dispatched.length };
+          }),
+  } as unknown as OrchestrationEngineService["Service"]);
+  const projectAgent = Layer.succeed(ProjectAgentService, {
+    streamWorkItemEvents: () => Stream.never,
+    linkProject: () => Effect.void,
+    unlinkProject: () => Effect.void,
+    pauseGroup: () => Effect.void,
+  } as unknown as ProjectAgentService["Service"]);
+  return MateServiceLive.pipe(
+    Layer.provide(snapshot),
+    Layer.provide(turnsLayer),
+    Layer.provide(engine),
+    Layer.provide(projectAgent),
+    Layer.provide(
+      Layer.succeed(ServerSettingsService, {
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      } as unknown as ServerSettingsService["Service"]),
+    ),
+    Layer.provide(
+      Layer.succeed(ProviderHealth, {
+        getStatuses: Effect.succeed([]),
+        refresh: Effect.succeed([]),
+      } as unknown as ProviderHealth["Service"]),
+    ),
+    Layer.provide(Layer.succeed(GitCore, {} as unknown as GitCore["Service"])),
+    Layer.provideMerge(MateRepositoryLive),
+    Layer.provideMerge(ProjectAgentRepositoryLive),
+    Layer.provideMerge(HubWorkRepositoryLive),
+    Layer.provideMerge(QueuedTurnPromotionRepositoryLive),
+    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mates-" })),
+    Layer.provideMerge(NodeServices.layer),
+  );
+}
+
+const seed = Effect.gen(function* () {
+  const configs = yield* ProjectAgentRepository;
+  const mates = yield* MateRepository;
+  for (const fixture of [MAIN, FRONTEND, QA]) {
+    const config: ProjectAgentConfig = {
+      projectId: fixture.projectId,
+      coordinatorThreadId: fixture.threadId,
+      coordinatorName: fixture.name,
+      coordinatorModelSelection: model,
+      limits: { ...DEFAULT_PROJECT_AGENT_LIMITS, maxConcurrentWorkers: 1 },
+      captureEnabled: true,
+      enabled: true,
+      automationId: null,
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+      disabledAt: null,
+    };
+    yield* configs.saveConfig(config, null);
+    yield* mates.upsertProfile({
+      projectId: fixture.projectId,
+      kind: fixture.kind,
+      role: fixture.name,
+      mascot: { shape: fixture.kind === "main" ? "synara" : "circle", color: "#1a80fa" },
+      scope: { projects: "all", paths: [] },
+      autonomy: fixture.autonomy ?? "auto",
+      pinnedSkills: [],
+      pinned: false,
+      revision: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+});
+
+/** The user typed in SynMate's chat: a human message started turn `turn-user`. */
+function userTurn(world: World) {
+  world.messages.get(MAIN.threadId)!.push({
+    id: MessageId.makeUnsafe("msg-user"),
+    role: "user",
+    text: "Add multiply to the frontend and test it",
+    attachments: [],
+    turnId: TurnId.makeUnsafe("turn-user"),
+    streaming: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+  world.turns.get(MAIN.threadId)!.push({
+    threadId: MAIN.threadId,
+    turnId: TurnId.makeUnsafe("turn-user"),
+    pendingMessageId: MessageId.makeUnsafe("msg-user"),
+    state: "running",
+    requestedAt: now,
+    completedAt: null,
+    assistantMessageId: null,
+  });
+}
+
+/** SynMate's caller for the user's turn that `userTurn` starts. */
+const mainCaller = (mates: MateServiceShape) =>
+  mates
+    .resolveCaller({ threadId: MAIN.threadId, turnId: "turn-user" })
+    .pipe(Effect.map((caller) => caller!));
+
+const turnStarts = (world: World, threadId: ThreadId) =>
+  world.dispatched.filter(
+    (command): command is Extract<OrchestrationCommand, { type: "thread.turn.start" }> =>
+      command.type === "thread.turn.start" && command.threadId === threadId,
+  );
+
+it.effect("delegates from a user request with provenance, then settles and reports once", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const caller = yield* mates.resolveCaller({ threadId: MAIN.threadId, turnId: "turn-user" });
+    assert.ok(caller);
+    assert.strictEqual(caller.humanRooted, true);
+    assert.deepStrictEqual(caller.chain, [MAIN.projectId]);
+
+    const delegation = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply() and its tests",
+      requestId: "multiply",
+    });
+    assert.strictEqual(delegation.state, "sent");
+    assert.strictEqual(delegation.depth, 1);
+    // Retrying the same hand-off replays it.
+    const replay = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply() and its tests",
+      requestId: "multiply",
+    });
+    assert.strictEqual(replay.id, delegation.id);
+    const starts = turnStarts(world, FRONTEND.threadId);
+    assert.strictEqual(starts.length, 1);
+    const messageId = delegationMessage(delegation.id);
+    assert.strictEqual(starts[0]!.message.messageId, messageId);
+    assert.strictEqual(starts[0]!.dispatchOrigin, "agent");
+    assert.include(starts[0]!.message.text, "Add multiply to the frontend and test it");
+    const activities = world.dispatched.filter(
+      (command) => command.type === "thread.activity.append",
+    );
+    assert.strictEqual(activities.length, 2);
+
+    // Hub work started from the delegation message is authorized by the user's message.
+    const sources = yield* mates.delegatedSources(messageId);
+    assert.deepStrictEqual(
+      sources?.map((source) => source.messageId),
+      ["msg-user"],
+    );
+
+    // The target's turn finishes with a reply: the delegation settles and the requester wakes.
+    world.messages.get(FRONTEND.threadId)!.push({
+      id: MessageId.makeUnsafe("reply-frontend"),
+      role: "assistant",
+      text: "Added multiply() with tests; PR #7.",
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    world.turns.get(FRONTEND.threadId)!.push({
+      threadId: FRONTEND.threadId,
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      pendingMessageId: MessageId.makeUnsafe(messageId),
+      state: "completed",
+      requestedAt: now,
+      completedAt: now,
+      assistantMessageId: MessageId.makeUnsafe("reply-frontend"),
+    });
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    const reports = turnStarts(world, MAIN.threadId);
+    assert.strictEqual(reports.length, 1);
+    assert.ok(reports[0]!.message.messageId.startsWith(MATE_REPORT_MESSAGE_PREFIX));
+    assert.include(reports[0]!.message.text, "Added multiply() with tests; PR #7.");
+    const snapshot = yield* mates.snapshot();
+    assert.strictEqual(snapshot.delegations[0]?.state, "completed");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("work that ends while Alto has lapsed settles, and reports once Alto is back", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const caller = yield* mainCaller(mates);
+    const delegation = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply() and its tests",
+      requestId: "multiply",
+    });
+    const messageId = delegationMessage(delegation.id);
+    world.messages.get(FRONTEND.threadId)!.push({
+      id: MessageId.makeUnsafe("reply-frontend"),
+      role: "assistant",
+      text: "Added multiply() with tests.",
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    world.turns.get(FRONTEND.threadId)!.push({
+      threadId: FRONTEND.threadId,
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      pendingMessageId: MessageId.makeUnsafe(messageId),
+      state: "completed",
+      requestedAt: now,
+      completedAt: now,
+      assistantMessageId: MessageId.makeUnsafe("reply-frontend"),
+    });
+
+    gate.requiresAlto = true;
+    gate.granted = false;
+    yield* mates.evaluateDelegations({});
+    const settled = yield* (yield* MateRepository).getDelegation(delegation.id);
+    assert.strictEqual(settled?.state, "completed");
+    // Waking the asker is new work: it waits for Alto.
+    assert.strictEqual(turnStarts(world, MAIN.threadId).length, 0);
+
+    gate.granted = true;
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    assert.strictEqual(turnStarts(world, MAIN.threadId).length, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("retries an unaccepted report using the original delivery id", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "multiply",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(delegation.id), "Done.");
+
+    world.failTurnStarts.current = true;
+    yield* mates.evaluateDelegations({});
+    const staged = yield* repository.getDelegation(delegation.id);
+    assert.isNull(staged?.reportedAt);
+    assert.isString(staged?.reportMessageId);
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+
+    world.failTurnStarts.current = false;
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    const reports = reportsTo(world, MAIN.threadId);
+    assert.lengthOf(reports, 1);
+    assert.strictEqual(reports[0]?.message.messageId, staged?.reportMessageId);
+    assert.isString((yield* repository.getDelegation(delegation.id))?.reportedAt);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("starts a second hand-off to one mate only after the first turn start is taken", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    world.projectPendingStarts.current = true;
+    const mates = yield* MateService;
+    const caller = yield* mates.resolveCaller({ threadId: MAIN.threadId, turnId: "turn-user" });
+    assert.ok(caller);
+
+    const first = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Part one",
+      requestId: "part-1",
+    });
+    const firstMessageId = delegationMessage(first.id);
+    assert.strictEqual(world.pendingStarts.get(FRONTEND.threadId), firstMessageId);
+
+    // While the first start still holds the thread's pending slot, starting the second would
+    // replace it and attribute the first turn to the second message: the second waits.
+    const second = yield* Effect.forkChild(
+      mates.delegate({
+        caller,
+        targetMateId: FRONTEND.projectId,
+        brief: "Part two",
+        requestId: "part-2",
+      }),
+    );
+    yield* TestClock.adjust("500 millis");
+    assert.strictEqual(turnStarts(world, FRONTEND.threadId).length, 1);
+
+    // The first turn starts running, which clears the slot; the second start goes out.
+    world.pendingStarts.delete(FRONTEND.threadId);
+    yield* TestClock.adjust("100 millis");
+    const secondDelegation = yield* Fiber.join(second);
+    assert.deepStrictEqual(
+      turnStarts(world, FRONTEND.threadId).map((start) => start.message.messageId as string),
+      [firstMessageId, delegationMessage(secondDelegation.id)],
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("enforces the chain rules and asks before starting when the mate says so", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const caller = yield* mainCaller(mates);
+    const self = yield* Effect.flip(
+      mates.delegate({ caller, targetMateId: MAIN.projectId, brief: "x", requestId: "self" }),
+    );
+    assert.include(self.message, "itself");
+
+    const asked = yield* mates.delegate({
+      caller,
+      targetMateId: QA.projectId,
+      brief: "Review the change",
+      requestId: "qa",
+    });
+    assert.strictEqual(asked.state, "awaiting-start");
+    assert.strictEqual(turnStarts(world, QA.threadId).length, 0);
+
+    // A mate in the chain cannot be asked again.
+    const chained = { ...caller, chain: [MAIN.projectId, FRONTEND.projectId], depth: 1 };
+    const cycle = yield* Effect.flip(
+      mates.delegate({
+        caller: chained,
+        targetMateId: FRONTEND.projectId,
+        brief: "x",
+        requestId: "c",
+      }),
+    );
+    assert.include(cycle.message, "already in this delegation chain");
+    const deep = { ...caller, chain: [MAIN.projectId], depth: 3 };
+    const tooDeep = yield* Effect.flip(
+      mates.delegate({
+        caller: deep,
+        targetMateId: FRONTEND.projectId,
+        brief: "x",
+        requestId: "d",
+      }),
+    );
+    assert.strictEqual(tooDeep.code, "limit");
+    const noSources = { ...caller, sourceMessages: [] };
+    const unauthorized = yield* Effect.flip(
+      mates.delegate({
+        caller: noSources,
+        targetMateId: FRONTEND.projectId,
+        brief: "x",
+        requestId: "e",
+      }),
+    );
+    assert.strictEqual(unauthorized.code, "forbidden");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("grants full control only to user-rooted mate turns while the setting is on", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    world.shells.set(MAIN.threadId, {
+      ...world.shells.get(MAIN.threadId),
+      session: { activeTurnId: TurnId.makeUnsafe("turn-user") },
+    });
+    const mates = yield* MateService;
+    const target = ThreadId.makeUnsafe("thread-user-chat");
+    const granted = yield* mates.fullControlFor({
+      callerThreadId: MAIN.threadId,
+      targetThreadId: target,
+    });
+    assert.strictEqual(granted?.mateName, "SynMate");
+    yield* mates.updateSettings({ controlWithoutAsking: false });
+    const refused = yield* mates.fullControlFor({
+      callerThreadId: MAIN.threadId,
+      targetThreadId: target,
+    });
+    assert.strictEqual(refused, null);
+    const notABot = yield* mates.fullControlFor({
+      callerThreadId: target,
+      targetThreadId: MAIN.threadId,
+    });
+    assert.strictEqual(notABot, null);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("stops one mate's turn and the work handed to it, or every mate", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const caller = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    const toQa = yield* mates.delegate({
+      caller,
+      targetMateId: QA.projectId,
+      brief: "Review the change",
+      requestId: "qa",
+    });
+    for (const fixture of [MAIN, FRONTEND]) {
+      world.shells.set(fixture.threadId, {
+        ...world.shells.get(fixture.threadId),
+        session: { activeTurnId: TurnId.makeUnsafe(`turn-${fixture.name}`) },
+      });
+    }
+    const one = yield* mates.stopAll({ mateId: FRONTEND.projectId });
+    assert.deepStrictEqual(one.cancelledDelegationIds, [toFrontend.id]);
+    assert.deepStrictEqual(one.interruptedThreadIds, [FRONTEND.threadId]);
+    // SynMate's own turn and its hand-off to QA keep going.
+    assert.notInclude(interruptedThreads(world), MAIN.threadId);
+    const afterOne = yield* mates.snapshot();
+    assert.strictEqual(
+      afterOne.delegations.find((delegation) => delegation.id === toQa.id)?.state,
+      "awaiting-start",
+    );
+
+    const missing = yield* Effect.flip(
+      mates.stopAll({ mateId: ProjectId.makeUnsafe("mate-gone") }),
+    );
+    assert.strictEqual(missing.code, "not-found");
+
+    const all = yield* mates.stopAll();
+    assert.deepStrictEqual(all.cancelledDelegationIds, [toQa.id]);
+    assert.include(all.interruptedThreadIds, MAIN.threadId);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+/** A task of Frontend's as its Hub stores it. */
+function frontendTask(
+  id: string,
+  taskIndex: number,
+  state: HubWorkRecord["state"],
+  workerThreadId: ThreadId | null,
+): HubWorkRecord {
+  return {
+    id,
+    projectId: FRONTEND.projectId,
+    targetProjectId: FRONTEND.projectId,
+    sourceThreadId: FRONTEND.threadId,
+    sourceMessageId: null,
+    title: `Task ${id}`,
+    workerThreadId,
+    state,
+    queueReason: null,
+    resultSummary: null,
+    progress: null,
+    requestId: "frontend-work",
+    scopeKey: "frontend-source",
+    fingerprint: "frontend-plan",
+    taskIndex,
+    creationSpec: { prompt: `Task ${id}`, target: model },
+    sourceMessages: [],
+    slotHeld: workerThreadId !== null,
+    admittedAt: workerThreadId === null ? null : now,
+    admissionCommandId: null,
+    admissionMessageId: null,
+    admissionPreviousState: null,
+    admissionPreviousSlotHeld: false,
+    revision: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+const interruptedThreads = (world: World) =>
+  world.dispatched.flatMap((command) =>
+    command.type === "thread.turn.interrupt" ? [command.threadId] : [],
+  );
+
+it.effect("stops active tasks, including approvals, and preserves finished worker chats", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const waitingWorker = ThreadId.makeUnsafe("worker-waiting");
+    const workingWorker = ThreadId.makeUnsafe("worker-working");
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [
+        frontendTask("work-waiting", 0, "waiting", waitingWorker),
+        frontendTask("work-working", 1, "working", workingWorker),
+        frontendTask("work-done", 2, "completed", ThreadId.makeUnsafe("worker-done")),
+        {
+          ...frontendTask("work-finished", 3, "idle", ThreadId.makeUnsafe("worker-finished")),
+          admittedAt: null,
+          slotHeld: false,
+        },
+      ],
+    });
+    const mates = yield* MateService;
+    // A task waiting on an approval makes the mate wait on the user: the UI offers Stop.
+    const before = yield* mates.snapshot();
+    assert.strictEqual(
+      before.mates.find((mate) => mate.id === FRONTEND.projectId)?.status,
+      "waiting",
+    );
+
+    const stopped = yield* mates.stopAll({ mateId: FRONTEND.projectId });
+    assert.sameMembers([...stopped.interruptedThreadIds], [waitingWorker, workingWorker]);
+    assert.sameMembers(interruptedThreads(world), [waitingWorker, workingWorker]);
+    assert.deepStrictEqual(stopped.cancelledTaskIds, []);
+    const after = yield* mates.snapshot();
+    assert.strictEqual(
+      after.tasks.find(({ task }) => task.id === "work-finished")?.task.state,
+      "idle",
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("cancelling a hand-off stops its task even while it waits on the user", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const waitingWorker = ThreadId.makeUnsafe("worker-waiting");
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [frontendTask("work-waiting", 0, "waiting", waitingWorker)],
+    });
+    const mates = yield* MateService;
+    const caller = yield* mainCaller(mates);
+    const delegation = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    // Frontend started the task for this hand-off; the task now waits on an approval.
+    const repository = yield* MateRepository;
+    const record = (yield* repository.getDelegation(delegation.id))!;
+    yield* repository.saveDelegation({ ...record, state: "waiting", taskIds: ["work-waiting"] });
+
+    const cancelled = yield* mates.cancelDelegation({ delegationId: delegation.id });
+    assert.strictEqual(cancelled.state, "cancelled");
+    assert.include(interruptedThreads(world), waitingWorker);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+/** A turn in a mate's thread, started by `pendingMessageId`; a reply when it has completed. */
+function putTurn(
+  world: World,
+  threadId: ThreadId,
+  turnId: string,
+  pendingMessageId: string,
+  reply: string | null,
+) {
+  const turns = world.turns.get(threadId)!;
+  const index = turns.findIndex((turn) => turn.turnId === turnId);
+  const assistantMessageId = reply === null ? null : MessageId.makeUnsafe(`reply-${turnId}`);
+  if (reply !== null) {
+    world.messages.get(threadId)!.push({
+      id: assistantMessageId,
+      role: "assistant",
+      text: reply,
+      turnId: TurnId.makeUnsafe(turnId),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  const next = {
+    threadId,
+    turnId: TurnId.makeUnsafe(turnId),
+    pendingMessageId: MessageId.makeUnsafe(pendingMessageId),
+    state: reply === null ? "running" : "completed",
+    requestedAt: now,
+    completedAt: reply === null ? null : now,
+    assistantMessageId,
+  };
+  if (index === -1) turns.push(next);
+  else turns[index] = next;
+}
+
+const delegationMessage = (delegationId: string) =>
+  `${MATE_DELEGATION_MESSAGE_PREFIX}${delegationId}`;
+
+const reportsTo = (world: World, threadId: ThreadId) =>
+  turnStarts(world, threadId).filter((command) =>
+    command.message.messageId.startsWith(MATE_REPORT_MESSAGE_PREFIX),
+  );
+
+it.effect("reports a hand-off only once the work its mate handed on has come back", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply() and have it tested",
+      requestId: "frontend",
+    });
+    // Frontend's turn hands the testing on to QA, then ends.
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(toFrontend.id), null);
+    const frontend = (yield* mates.resolveCaller({
+      threadId: FRONTEND.threadId,
+      turnId: "turn-frontend",
+    }))!;
+    const toQa = yield* mates.delegate({
+      caller: frontend,
+      targetMateId: QA.projectId,
+      brief: "Test multiply()",
+      requestId: "qa",
+    });
+    assert.strictEqual(toQa.depth, 2);
+    putTurn(
+      world,
+      FRONTEND.threadId,
+      "turn-frontend",
+      delegationMessage(toFrontend.id),
+      "QA is on it.",
+    );
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0, "Frontend only handed the work on");
+
+    // QA finishes: its report wakes Frontend, and SynMate still waits.
+    putTurn(world, QA.threadId, "turn-qa", delegationMessage(toQa.id), "3 of 3 tests pass.");
+    yield* mates.evaluateDelegations({});
+    const toFrontendReport = reportsTo(world, FRONTEND.threadId);
+    assert.lengthOf(toFrontendReport, 1);
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0, "the report has not woken Frontend yet");
+
+    // Frontend answers QA's report: SynMate gets one report, with that answer.
+    putTurn(
+      world,
+      FRONTEND.threadId,
+      "turn-frontend-report",
+      toFrontendReport[0]!.message.messageId,
+      "multiply() is in, and QA passed it.",
+    );
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    const toMain = reportsTo(world, MAIN.threadId);
+    assert.lengthOf(toMain, 1);
+    assert.include(toMain[0]!.message.text, "multiply() is in, and QA passed it.");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a Stop pressed while the settle sweep reads the hand-off stays stopped", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const delegation = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(delegation.id), null);
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId),
+      session: { activeTurnId: TurnId.makeUnsafe("turn-frontend") },
+    });
+
+    // The sweep reads the hand-off as running, and is held there.
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    world.gate.current = { threadId: FRONTEND.threadId, reached, release };
+    const sweep = yield* Effect.forkChild(mates.evaluateDelegations({}));
+    yield* Deferred.await(reached);
+    world.gate.current = null;
+    // The user presses Stop meanwhile; the sweep then finishes with what it read.
+    const stop = yield* Effect.forkChild(mates.cancelDelegation({ delegationId: delegation.id }));
+    for (let step = 0; step < 20; step += 1) yield* Effect.yieldNow;
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(sweep);
+    const stopped = yield* Fiber.join(stop);
+
+    assert.strictEqual(stopped.state, "cancelled");
+    const snapshot = yield* mates.snapshot();
+    assert.strictEqual(
+      snapshot.delegations.find((entry) => entry.id === delegation.id)?.state,
+      "cancelled",
+    );
+    assert.include(interruptedThreads(world), FRONTEND.threadId);
+    // Stopped by the user: SynMate is not woken.
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a hand-off whose delivery failed is delivered when the mate asks again", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const ask = mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    world.failTurnStarts.current = true;
+    yield* Effect.flip(ask);
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
+
+    world.failTurnStarts.current = false;
+    const retried = yield* ask;
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 1);
+    assert.strictEqual(retried.state, "sent");
+    assert.isNotNull(retried.startedAt);
+    // Once delivered, asking again changes nothing.
+    yield* ask;
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("removing a mate fails the work handed to it back to the asker", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    // QA asks before starting, so this hand-off waits for a Start that will never come.
+    const toQa = yield* mates.delegate({
+      caller: main,
+      targetMateId: QA.projectId,
+      brief: "Review the change",
+      requestId: "qa",
+    });
+    assert.strictEqual(toQa.state, "awaiting-start");
+
+    yield* mates.remove({ id: QA.projectId });
+    const snapshot = yield* mates.snapshot();
+    const ended = snapshot.delegations.find((entry) => entry.id === toQa.id);
+    assert.strictEqual(ended?.state, "failed");
+    assert.strictEqual(ended?.resultSummary, "QA was removed.");
+    const reports = reportsTo(world, MAIN.threadId);
+    assert.lengthOf(reports, 1, "SynMate is told");
+    assert.notOk(snapshot.mates.some((mate) => mate.id === QA.projectId));
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("keeps a running hand-off cancellable when the engine rejects its Stop", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    const turnId = TurnId.makeUnsafe("turn-frontend");
+    putTurn(world, FRONTEND.threadId, turnId, delegationMessage(delegation.id), null);
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId),
+      session: { activeTurnId: turnId },
+    });
+
+    world.failInterrupts.current = true;
+    const denied = yield* mates
+      .cancelDelegation({ delegationId: delegation.id })
+      .pipe(Effect.result);
+    assert.strictEqual(denied._tag, "Failure");
+    assert.isNull((yield* repository.getDelegation(delegation.id))?.settledAt);
+
+    world.failInterrupts.current = false;
+    const retried = yield* mates.cancelDelegation({ delegationId: delegation.id });
+    assert.strictEqual(retried.state, "cancelled");
+    assert.deepStrictEqual(
+      world.dispatched
+        .filter((command) => command.type === "thread.turn.interrupt")
+        .map((command) => [command.threadId, command.turnId]),
+      [[FRONTEND.threadId, turnId]],
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("stopping a hand-off leaves the target's unrelated turn running", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const delegation = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    // The user chats with Frontend directly; the hand-off's message waits in its queue.
+    putTurn(world, FRONTEND.threadId, "turn-own", "msg-own", null);
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId),
+      session: { activeTurnId: TurnId.makeUnsafe("turn-own") },
+    });
+
+    const sql = yield* SqlClient.SqlClient;
+    const queue = yield* QueuedTurnPromotionRepository;
+    const messageId = delegationMessage(delegation.id);
+    const enqueue = (messageId: string, version: number) =>
+      Effect.gen(function* () {
+        const [event] = yield* sql<{ sequence: number }>`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, command_id, actor_kind, payload_json, metadata_json
+          ) VALUES (
+            ${`queued-event-${version}`}, 'thread', ${FRONTEND.threadId}, ${version},
+            'thread.turn-queued', ${now}, ${`queued-command-${version}`}, 'server', '{}', '{}'
+          )
+          RETURNING sequence
+        `;
+        yield* queue.enqueue({
+          queuedEventSequence: event!.sequence,
+          threadId: FRONTEND.threadId,
+          messageId,
+          dispatchMode: "queue",
+          createdAt: now,
+        });
+      });
+    yield* enqueue(messageId, 1);
+    yield* enqueue("unrelated-queued-message", 2);
+
+    const stopped = yield* mates.cancelDelegation({ delegationId: delegation.id });
+    assert.strictEqual(stopped.state, "cancelled");
+    assert.notInclude(interruptedThreads(world), FRONTEND.threadId);
+    assert.isFalse(yield* queue.hasPendingMessage({ threadId: FRONTEND.threadId, messageId }));
+
+    // A provider event replay must not bring the cancelled hand-off back.
+    yield* enqueue(messageId, 3);
+    const claimed = yield* queue.claimNext({
+      threadId: FRONTEND.threadId,
+      claimOwner: "test",
+      claimedAt: now,
+      claimExpiresAt: "2099-01-01T00:00:00.000Z",
+    });
+    assert.strictEqual(Option.getOrThrow(claimed).messageId, "unrelated-queued-message");
+    assert.isFalse(yield* queue.hasPendingMessage({ threadId: FRONTEND.threadId, messageId }));
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a Start card stays answerable however long the names and the brief", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const longName = { ...main, mate: { ...main.mate, name: "N".repeat(200) } };
+    const asked = yield* mates.delegate({
+      caller: longName,
+      targetMateId: QA.projectId,
+      brief: "Review ".repeat(100),
+      requestId: "qa",
+    });
+    const cardId = `mates:card:start:${asked.id}`;
+    const posted = world.dispatched.find(
+      (command) =>
+        command.type === "thread.activity.append" &&
+        (command.activity.payload as { id?: string }).id === cardId,
+    );
+    assert.ok(posted?.type === "thread.activity.append");
+    const card = Schema.decodeUnknownSync(MateCard)(posted.activity.payload);
+    assert.isAtMost(card.title.length, 400);
+
+    const answer = yield* mates.cardAction({ threadId: QA.threadId, cardId, optionId: "start" });
+    assert.strictEqual(answer.optionId, "start");
+    assert.lengthOf(turnStarts(world, QA.threadId), 1, "Start delivers the hand-off");
+    world.dispatched.push({
+      type: "thread.activity.append",
+      threadId: QA.threadId,
+      activity: {
+        id: `${cardId}:resolved`,
+        kind: "mates.card.resolved",
+        payload: { cardId },
+      },
+    } as unknown as OrchestrationCommand);
+    const again = yield* Effect.flip(
+      mates.cardAction({ threadId: QA.threadId, cardId, optionId: "not-now" }),
+    );
+    assert.strictEqual(again.code, "conflict");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Not now on a Start card stops the hand-off without waking the asker", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const asked = yield* mates.delegate({
+      caller: main,
+      targetMateId: QA.projectId,
+      brief: "Review the change",
+      requestId: "qa",
+    });
+    const cardId = `mates:card:start:${asked.id}`;
+    const unknown = yield* Effect.flip(
+      mates.cardAction({ threadId: QA.threadId, cardId, optionId: "maybe" }),
+    );
+    assert.strictEqual(unknown.code, "invalid");
+
+    yield* mates.cardAction({ threadId: QA.threadId, cardId, optionId: "not-now" });
+    const snapshot = yield* mates.snapshot();
+    assert.strictEqual(
+      snapshot.delegations.find((entry) => entry.id === asked.id)?.state,
+      "cancelled",
+    );
+    assert.lengthOf(turnStarts(world, QA.threadId), 0);
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("allows four hand-offs per turn and refuses a fifth", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    for (const requestId of ["a", "b", "c", "d"]) {
+      yield* mates.delegate({
+        caller: main,
+        targetMateId: FRONTEND.projectId,
+        brief: `Part ${requestId}`,
+        requestId,
+      });
+    }
+    const fifth = yield* Effect.flip(
+      mates.delegate({ caller: main, targetMateId: QA.projectId, brief: "Part e", requestId: "e" }),
+    );
+    assert.strictEqual(fifth.code, "limit");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("cancelling an intermediate hand-off also stops its downstream child hand-off", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Build and test",
+      requestId: "frontend",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(toFrontend.id), null);
+    const frontend = (yield* mates.resolveCaller({
+      threadId: FRONTEND.threadId,
+      turnId: "turn-frontend",
+    }))!;
+    const toQa = yield* mates.delegate({
+      caller: frontend,
+      targetMateId: QA.projectId,
+      brief: "Run QA",
+      requestId: "qa",
+    });
+    putTurn(world, QA.threadId, "turn-qa", delegationMessage(toQa.id), null);
+    world.shells.set(QA.threadId, {
+      ...world.shells.get(QA.threadId),
+      session: { activeTurnId: TurnId.makeUnsafe("turn-qa") },
+    });
+
+    yield* mates.cancelDelegation({ delegationId: toFrontend.id });
+    const snapshot = yield* mates.snapshot();
+    assert.strictEqual(
+      snapshot.delegations.find((entry) => entry.id === toFrontend.id)?.state,
+      "cancelled",
+    );
+    assert.strictEqual(
+      snapshot.delegations.find((entry) => entry.id === toQa.id)?.state,
+      "cancelled",
+    );
+    assert.include(interruptedThreads(world), QA.threadId);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect(
+  "an abandoned failed sibling delivery does not block completed siblings from recapping",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      userTurn(world);
+      const mates = yield* MateService;
+      yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+      const main = yield* mainCaller(mates);
+      const ok = yield* mates.delegate({
+        caller: main,
+        targetMateId: FRONTEND.projectId,
+        brief: "Frontend part",
+        requestId: "frontend",
+      });
+      world.failTurnStarts.current = true;
+      yield* Effect.flip(
+        mates.delegate({
+          caller: main,
+          targetMateId: QA.projectId,
+          brief: "QA part",
+          requestId: "qa",
+        }),
+      );
+      world.failTurnStarts.current = false;
+      // Requester turn ended without retrying the failed sibling.
+      world.shells.set(MAIN.threadId, {
+        ...world.shells.get(MAIN.threadId),
+        session: { activeTurnId: null },
+      });
+      putTurn(
+        world,
+        FRONTEND.threadId,
+        "turn-frontend",
+        delegationMessage(ok.id),
+        "Frontend done.",
+      );
+      yield* mates.evaluateDelegations({});
+      assert.lengthOf(reportsTo(world, MAIN.threadId), 1);
+      // The abandoned one is settled, not left open for every sweep to re-read.
+      const snapshot = yield* mates.snapshot();
+      const failed = snapshot.delegations.find((entry) => entry.toMateId === QA.projectId);
+      assert.strictEqual(failed?.state, "failed");
+      assert.isNotNull(failed?.settledAt);
+      yield* mates.evaluateDelegations({});
+      assert.lengthOf(reportsTo(world, MAIN.threadId), 1);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect("stopAll suppresses already-settled-but-unreported delegations", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    const main = yield* mainCaller(mates);
+    const d1 = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Part 1",
+      requestId: "d1",
+    });
+    yield* mates.delegate({
+      caller: main,
+      targetMateId: QA.projectId,
+      brief: "Part 2",
+      requestId: "d2",
+    });
+    // d1 settles while d2 is still open (so d1 is settledAt != null, reportedAt == null).
+    putTurn(world, FRONTEND.threadId, "turn-fe", delegationMessage(d1.id), "Done.");
+    yield* mates.evaluateDelegations({ threadId: FRONTEND.threadId });
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+
+    yield* mates.stopAll({});
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("proposing the same mate again after Not now creates a fresh answerable card", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const draft = {
+      name: "Docs",
+      role: "Documentation",
+      scope: { projects: "all" as const, paths: [] },
+    };
+    const first = yield* mates.propose({ caller: main, draft });
+    yield* mates.cardAction({
+      threadId: MAIN.threadId,
+      cardId: first.cardId,
+      optionId: "dismiss",
+    });
+    const second = yield* mates.propose({ caller: main, draft });
+    assert.notStrictEqual(second.cardId, first.cardId);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+// ── The Alto gate ────────────────────────────────────────────────────
+
+it.effect("turns in chats that are not mates never reach the Alto check", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    // A plain Hub: a coordinator thread with no mate profile.
+    const hubThread = ThreadId.makeUnsafe("thread-plain-hub");
+    yield* (yield* ProjectAgentRepository).saveConfig(
+      {
+        projectId: ProjectId.makeUnsafe("plain-hub"),
+        coordinatorThreadId: hubThread,
+        coordinatorName: "Hub",
+        coordinatorModelSelection: model,
+        limits: DEFAULT_PROJECT_AGENT_LIMITS,
+        captureEnabled: true,
+        enabled: true,
+        automationId: null,
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+        disabledAt: null,
+      },
+      null,
+    );
+    gate.requiresAlto = true;
+    gate.granted = false;
+    const mates = yield* MateService;
+    for (const threadId of [ThreadId.makeUnsafe("thread-user-chat"), hubThread]) {
+      assert.strictEqual(yield* mates.formatContextForTurn({ threadId, messageId: "m-1" }), "");
+      assert.strictEqual(yield* mates.resolveCaller({ threadId, turnId: null }), null);
+      assert.strictEqual(
+        yield* mates.fullControlFor({ callerThreadId: threadId, targetThreadId: MAIN.threadId }),
+        null,
+      );
+      yield* mates.noteControl({
+        callerThreadId: threadId,
+        targetThreadId: MAIN.threadId,
+        action: "send",
+      } as never);
+    }
+    assert.strictEqual(gate.checks, 0);
+
+    // A mate's own chat is checked, and refused with the reason.
+    assert.strictEqual(
+      yield* mates.formatContextForTurn({ threadId: MAIN.threadId, messageId: "m-1" }),
+      "",
+    );
+    const locked = yield* Effect.flip(
+      mates.resolveCaller({ threadId: MAIN.threadId, turnId: null }),
+    );
+    assert.strictEqual(locked.code, "subscription-required");
+    assert.isAbove(gate.checks, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("the settle sweep makes no Alto check while no delegation concerns it", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    gate.requiresAlto = true;
+    gate.granted = false;
+    const mates = yield* MateService;
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({ threadId: FRONTEND.threadId });
+    assert.strictEqual(gate.checks, 0);
+
+    gate.granted = true;
+    const main = yield* mainCaller(mates);
+    yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "x",
+      requestId: "x",
+    });
+    gate.checks = 0;
+    // An event in a chat no delegation involves costs nothing either.
+    yield* mates.evaluateDelegations({ threadId: ThreadId.makeUnsafe("thread-user-chat") });
+    assert.strictEqual(gate.checks, 0);
+    yield* mates.evaluateDelegations({});
+    assert.strictEqual(gate.checks, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+/** Fails if `effect` has not finished within `ms` of real time (the test clock stays put). */
+const within = <A, E, R>(ms: number, effect: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(
+    effect,
+    Effect.promise(() => new Promise((resolve) => setTimeout(resolve, ms))).pipe(
+      Effect.andThen(Effect.die(new Error(`did not finish within ${ms} ms`))),
+    ),
+  );
+
+it.effect("after Alto lapses, Stop, cancel and Not now still work; starting work does not", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Build it",
+      requestId: "frontend",
+    });
+    const toQa = yield* mates.delegate({
+      caller: main,
+      targetMateId: QA.projectId,
+      brief: "Check it",
+      requestId: "qa",
+    });
+    const proposal = yield* mates.propose({
+      caller: main,
+      draft: { name: "Docs", role: "Docs", scope: { projects: "all", paths: [] } },
+    });
+    const accept = yield* mates.propose({
+      caller: main,
+      draft: { name: "Ops", role: "Ops", scope: { projects: "all", paths: [] } },
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(toFrontend.id), null);
+    world.shells.set(FRONTEND.threadId, {
+      ...world.shells.get(FRONTEND.threadId),
+      session: { activeTurnId: TurnId.makeUnsafe("turn-frontend") },
+    });
+
+    gate.requiresAlto = true;
+    gate.granted = false;
+    // A slow Account API: a sweep stuck on the check must not hold up Stop.
+    let release!: () => void;
+    gate.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sweep = yield* Effect.forkChild(mates.evaluateDelegations({}));
+    for (let spin = 0; spin < 1_000 && gate.checks === 0; spin += 1) yield* Effect.yieldNow;
+    assert.strictEqual(gate.checks, 1);
+
+    const cancelled = yield* within(2_000, mates.cancelDelegation({ delegationId: toQa.id }));
+    assert.strictEqual(cancelled.state, "cancelled");
+    const stopped = yield* within(2_000, mates.stopAll({ mateId: FRONTEND.projectId }));
+    assert.deepStrictEqual(stopped.cancelledDelegationIds, [toFrontend.id]);
+    assert.include(interruptedThreads(world), FRONTEND.threadId);
+    const dismissed = yield* mates.cardAction({
+      threadId: MAIN.threadId,
+      cardId: proposal.cardId,
+      optionId: "dismiss",
+    });
+    assert.deepStrictEqual(dismissed.createdMateIds, []);
+    assert.strictEqual(gate.checks, 1);
+
+    release();
+    yield* Fiber.join(sweep);
+    // Accepting or starting work stays locked.
+    const created = yield* Effect.flip(
+      mates.cardAction({ threadId: MAIN.threadId, cardId: accept.cardId, optionId: "create:0" }),
+    );
+    assert.strictEqual(created.code, "subscription-required");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("stopping one mate leaves what it handed on running and reports every id", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Build and test",
+      requestId: "frontend",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(toFrontend.id), null);
+    const frontend = (yield* mates.resolveCaller({
+      threadId: FRONTEND.threadId,
+      turnId: "turn-frontend",
+    }))!;
+    const toQa = yield* mates.delegate({
+      caller: frontend,
+      targetMateId: QA.projectId,
+      brief: "Run QA",
+      requestId: "qa",
+    });
+
+    const one = yield* mates.stopAll({ mateId: FRONTEND.projectId });
+    assert.deepStrictEqual(one.cancelledDelegationIds, [toFrontend.id]);
+    const after = yield* mates.snapshot();
+    assert.strictEqual(after.delegations.find((entry) => entry.id === toQa.id)?.state, "sent");
+    const all = yield* mates.stopAll();
+    assert.deepStrictEqual(all.cancelledDelegationIds, [toQa.id]);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("cancelling a hand-off leaves a same-root hand-off from another turn running", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Build it",
+      requestId: "frontend",
+    });
+    putTurn(world, FRONTEND.threadId, "turn-frontend", delegationMessage(toFrontend.id), null);
+    const parent = (yield* repository.getDelegation(toFrontend.id))!;
+    // Frontend handed this on from another turn: another branch of the same root reached it.
+    const other = {
+      ...parent,
+      id: "d-other-branch",
+      requestId: `${FRONTEND.threadId}:turn-elsewhere`,
+      depth: 3,
+      fromMateId: FRONTEND.projectId,
+      fromThreadId: FRONTEND.threadId,
+      fromTurnId: "turn-elsewhere",
+      toMateId: QA.projectId,
+      toThreadId: QA.threadId,
+      messageId: delegationMessage("d-other-branch"),
+      state: "sent" as const,
+      startedAt: parent.createdAt,
+    };
+    yield* repository.insertDelegation(other);
+
+    yield* mates.cancelDelegation({ delegationId: toFrontend.id });
+    const snapshot = yield* mates.snapshot();
+    assert.strictEqual(snapshot.delegations.find((entry) => entry.id === other.id)?.state, "sent");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("stopping a task whose chat is still being created says so", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [frontendTask("work-starting", 0, "starting", null)],
+    });
+    const mates = yield* MateService;
+    const refused = yield* Effect.flip(mates.stopAll({ taskId: "work-starting" }));
+    assert.strictEqual(refused.code, "conflict");
+    assert.include(refused.message, "still starting");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("stopping a task this host does not have, or another mate's, is refused", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [frontendTask("work-queued", 0, "queued", null)],
+    });
+    const mates = yield* MateService;
+    const missing = yield* Effect.flip(mates.stopAll({ taskId: "work-missing" }));
+    assert.strictEqual(missing.code, "not-found");
+    const otherMate = yield* Effect.flip(
+      mates.stopAll({ mateId: QA.projectId, taskId: "work-queued" }),
+    );
+    assert.strictEqual(otherMate.code, "not-found");
+    const own = yield* mates.stopAll({ mateId: FRONTEND.projectId, taskId: "work-queued" });
+    assert.deepStrictEqual(own.cancelledTaskIds, ["work-queued"]);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("an open SynMate stream ends with SUBSCRIPTION_REQUIRED once Alto access is gone", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    gate.requiresAlto = true;
+    gate.granted = true;
+    const mates = yield* MateService;
+    const collect = () =>
+      Effect.forkChild(
+        mates.streamEvents().pipe(
+          Stream.runCollect,
+          Effect.map((events) => ({ ok: true as const, events })),
+          Effect.catch((error) => Effect.succeed({ ok: false as const, code: error.code })),
+        ),
+      );
+
+    // Sign-out ends it at once.
+    const signedOut = yield* collect();
+    for (let spin = 0; spin < 1_000 && gate.checks === 0; spin += 1) yield* Effect.yieldNow;
+    yield* Effect.yieldNow;
+    gate.revoke();
+    assert.deepStrictEqual(yield* Fiber.join(signedOut), {
+      ok: false,
+      code: "subscription-required",
+    });
+
+    // So does a lapse found by its periodic re-check.
+    const lapsed = yield* collect();
+    for (let spin = 0; spin < 1_000 && gate.checks < 2; spin += 1) yield* Effect.yieldNow;
+    gate.granted = false;
+    yield* TestClock.adjust("5 minutes");
+    assert.deepStrictEqual(yield* Fiber.join(lapsed), {
+      ok: false,
+      code: "subscription-required",
+    });
+
+    // A host that does not require Alto keeps its stream.
+    gate.requiresAlto = false;
+    const free = yield* collect();
+    yield* Effect.yieldNow;
+    gate.revoke();
+    yield* TestClock.adjust("10 minutes");
+    yield* Effect.yieldNow;
+    assert.isUndefined(free.pollUnsafe());
+    yield* Fiber.interrupt(free);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("proposing an accepted mate again answers with the same card, not a second mate", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const main = yield* mainCaller(mates);
+    const draft = {
+      name: "Docs",
+      role: "Documentation",
+      scope: { projects: "all" as const, paths: [] },
+    };
+    const first = yield* mates.propose({ caller: main, draft });
+    // The user pressed Create mate (recorded as the card's answer; creating the Hub is out of
+    // this fixture's reach).
+    world.dispatched.push({
+      type: "thread.activity.append",
+      threadId: MAIN.threadId,
+      activity: {
+        id: `${first.cardId}:resolved`,
+        kind: MATE_CARD_RESOLVED_ACTIVITY_KIND,
+        payload: { cardId: first.cardId, optionId: "create:0" },
+      },
+    } as never);
+    const again = yield* mates.propose({ caller: main, draft });
+    assert.strictEqual(again.cardId, first.cardId);
+    const answered = yield* Effect.flip(
+      mates.cardAction({ threadId: MAIN.threadId, cardId: again.cardId, optionId: "create:0" }),
+    );
+    assert.strictEqual(answered.code, "conflict");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a sibling still being dispatched is not taken for an abandoned one", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    yield* mates.update({ id: QA.projectId, autonomy: "auto" });
+    const main = yield* mainCaller(mates);
+    const toFrontend = yield* mates.delegate({
+      caller: main,
+      targetMateId: FRONTEND.projectId,
+      brief: "Frontend part",
+      requestId: "frontend",
+    });
+    // QA's thread still holds another pending start, so this dispatch waits for it.
+    world.pendingStarts.set(QA.threadId, "msg-earlier");
+    const toQa = yield* Effect.forkChild(
+      mates.delegate({
+        caller: main,
+        targetMateId: QA.projectId,
+        brief: "QA part",
+        requestId: "qa",
+      }),
+    );
+    yield* TestClock.adjust("200 millis");
+    assert.lengthOf(turnStarts(world, QA.threadId), 0);
+
+    // The asker's turn has ended and Frontend finished: QA is mid-dispatch, not abandoned.
+    putTurn(world, FRONTEND.threadId, "turn-fe", delegationMessage(toFrontend.id), "Done.");
+    yield* mates.evaluateDelegations({});
+    assert.lengthOf(reportsTo(world, MAIN.threadId), 0);
+    const during = yield* mates.snapshot();
+    assert.strictEqual(
+      during.delegations.find((entry) => entry.toMateId === QA.projectId)?.state,
+      "sent",
+    );
+
+    world.pendingStarts.delete(QA.threadId);
+    yield* TestClock.adjust("200 millis");
+    const qa = yield* Fiber.join(toQa);
+    assert.lengthOf(turnStarts(world, QA.threadId), 1);
+    putTurn(world, QA.threadId, "turn-qa", delegationMessage(qa.id), "Checked.");
+    yield* mates.evaluateDelegations({});
+    const reports = reportsTo(world, MAIN.threadId);
+    assert.lengthOf(reports, 1);
+    assert.include(reports[0]!.message.text, "Checked.");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("the user's reactions toggle on mate chat messages, capped per message", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const key = { threadId: MAIN.threadId, messageId: "msg-user" };
+    const events = yield* mates
+      .streamEvents()
+      .pipe(Stream.take(3), Stream.runCollect, Effect.forkChild);
+    yield* Effect.yieldNow;
+
+    assert.deepStrictEqual(yield* mates.react({ ...key, emoji: "👍", on: true }), {
+      ...key,
+      emoji: ["👍"],
+    });
+    // Adding it again changes nothing; taking it back removes it.
+    assert.deepStrictEqual((yield* mates.react({ ...key, emoji: "👍", on: true })).emoji, ["👍"]);
+    yield* mates.react({ ...key, emoji: "🎉", on: true });
+    assert.deepStrictEqual((yield* mates.react({ ...key, emoji: "👍", on: false })).emoji, ["🎉"]);
+
+    const streamed = Array.from(yield* Fiber.join(events));
+    assert.strictEqual(streamed[0]?.type, "snapshot");
+    assert.deepStrictEqual(
+      streamed
+        .slice(1)
+        .map((event) => (event.type === "reactions-updated" ? event.reactions : null)),
+      [
+        { ...key, emoji: ["👍"] },
+        { ...key, emoji: ["👍", "🎉"] },
+      ],
+    );
+    assert.deepStrictEqual((yield* mates.snapshot()).reactions, [{ ...key, emoji: ["🎉"] }]);
+
+    // Text, a chat that is not a mate's, and a message the chat does not have are refused.
+    const notEmoji = yield* Effect.flip(mates.react({ ...key, emoji: "ok", on: true }));
+    assert.strictEqual(notEmoji.code, "invalid");
+    const notMate = yield* Effect.flip(
+      mates.react({
+        threadId: ThreadId.makeUnsafe("thread-other"),
+        messageId: "m",
+        emoji: "👍",
+        on: true,
+      }),
+    );
+    assert.strictEqual(notMate.code, "not-found");
+    const missing = yield* Effect.flip(
+      mates.react({ threadId: MAIN.threadId, messageId: "msg-gone", emoji: "👍", on: true }),
+    );
+    assert.strictEqual(missing.code, "not-found");
+
+    for (const emoji of ["😂", "❤️", "👎", "🚀", "👀", "✅", "🔥"]) {
+      yield* mates.react({ ...key, emoji, on: true });
+    }
+    const full = yield* Effect.flip(mates.react({ ...key, emoji: "🙏", on: true }));
+    assert.strictEqual(full.code, "limit");
+    assert.lengthOf((yield* mates.snapshot()).reactions?.[0]?.emoji ?? [], 8);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("marking a mate read or unread is kept on the mate and published", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const mates = yield* MateService;
+    const before = (yield* mates.snapshot()).mates.find((mate) => mate.id === FRONTEND.projectId);
+    assert.isUndefined(before?.readAt);
+    assert.isUndefined(before?.markedUnread);
+
+    const read = yield* mates.markRead({ mateId: FRONTEND.projectId, unread: false });
+    assert.isString(read.readAt);
+    assert.strictEqual(read.markedUnread, false);
+    const unread = yield* mates.markRead({ mateId: FRONTEND.projectId, unread: true });
+    assert.strictEqual(unread.markedUnread, true);
+    const listed = (yield* mates.snapshot()).mates.find((mate) => mate.id === FRONTEND.projectId);
+    assert.strictEqual(listed?.markedUnread, true);
+    assert.strictEqual(listed?.readAt, unread.readAt);
+    // Other mates keep no mark.
+    assert.isUndefined(
+      (yield* mates.snapshot()).mates.find((mate) => mate.id === QA.projectId)?.readAt,
+    );
+
+    const gone = yield* Effect.flip(
+      mates.markRead({ mateId: ProjectId.makeUnsafe("mate-gone"), unread: false }),
+    );
+    assert.strictEqual(gone.code, "not-found");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("removing a mate drops its chat's reactions and read mark", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    world.messages.get(FRONTEND.threadId)!.push({ id: "msg-frontend", role: "assistant" });
+    const mates = yield* MateService;
+    const repository = yield* MateRepository;
+    yield* mates.react({
+      threadId: FRONTEND.threadId,
+      messageId: "msg-frontend",
+      emoji: "🎉",
+      on: true,
+    });
+    yield* mates.markRead({ mateId: FRONTEND.projectId, unread: true });
+    yield* mates.remove({ id: FRONTEND.projectId });
+    assert.deepStrictEqual(yield* repository.listReactions(), []);
+    assert.isNull(yield* repository.getReadMark(FRONTEND.projectId));
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+// ── Approval rules ───────────────────────────────────────────────────
+
+/** A Codex command approval, as its `request.opened` event carries it. */
+const codexCommand = (threadId: ThreadId, requestId: string, command: string) => ({
+  threadId,
+  requestId,
+  provider: "codex",
+  requestType: "command_execution_approval",
+  args: { threadId: "codex-thread", turnId: "codex-turn", itemId: "item-1", command, cwd: "/repo" },
+});
+
+const approvalAnswers = (world: World) =>
+  world.dispatched.filter(
+    (command): command is Extract<OrchestrationCommand, { type: "thread.approval.respond" }> =>
+      command.type === "thread.approval.respond",
+  );
+
+const ruleLines = (world: World) =>
+  world.dispatched.flatMap((command) =>
+    command.type === "thread.activity.append" &&
+    command.activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND
+      ? [command]
+      : [],
+  );
+
+it.effect(
+  "Always allow keeps the exact command as the mate's rule, from the request itself",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      const mates = yield* MateService;
+      const requestId = ApprovalRequestId.makeUnsafe("req-1");
+      yield* mates.noteApprovalOpened(
+        codexCommand(FRONTEND.threadId, "req-1", "  bun run test \n"),
+      );
+      yield* mates.noteApprovalRequested({
+        threadId: FRONTEND.threadId,
+        requestId,
+        turnId: TurnId.makeUnsafe("turn-1"),
+      });
+      // No rule yet: the request asks the user.
+      assert.lengthOf(approvalAnswers(world), 0);
+
+      const mate = yield* mates.addRule({ threadId: FRONTEND.threadId, requestId });
+      assert.deepStrictEqual(
+        mate.rules?.map((rule) => [rule.kind, rule.command]),
+        [["command", "bun run test"]],
+      );
+      // Making the rule does not answer the request; the user's own approval does.
+      assert.lengthOf(approvalAnswers(world), 0);
+      // Other mates have none, and the snapshot carries them.
+      const snapshot = yield* mates.snapshot();
+      assert.deepStrictEqual(snapshot.mates.find((entry) => entry.id === QA.projectId)?.rules, []);
+      assert.lengthOf(
+        snapshot.mates.find((entry) => entry.id === FRONTEND.projectId)?.rules ?? [],
+        1,
+      );
+
+      // Only a request the provider raised can become a rule: never a made-up id.
+      const unknown = yield* Effect.flip(
+        mates.addRule({
+          threadId: FRONTEND.threadId,
+          requestId: ApprovalRequestId.makeUnsafe("x"),
+        }),
+      );
+      assert.strictEqual(unknown.code, "invalid");
+
+      const removed = yield* mates.removeRule({
+        mateId: FRONTEND.projectId,
+        command: "bun run test",
+      });
+      assert.deepStrictEqual(removed.rules, []);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect("a rule approves its exact command once, in the mate's chat and its tasks", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const repository = yield* MateRepository;
+    yield* repository.addRule({
+      projectId: FRONTEND.projectId,
+      kind: "command",
+      command: "bun run test",
+      createdAt: now,
+    });
+    const worker = ThreadId.makeUnsafe("worker-frontend");
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records: [frontendTask("work-1", 0, "working", worker)],
+    });
+    const mates = yield* MateService;
+
+    // The activity first, then the provider's request (either order works).
+    yield* mates.noteApprovalRequested({
+      threadId: FRONTEND.threadId,
+      requestId: ApprovalRequestId.makeUnsafe("req-chat"),
+      turnId: TurnId.makeUnsafe("turn-chat"),
+      lifecycleGeneration: "gen-1",
+    });
+    yield* mates.noteApprovalOpened(codexCommand(FRONTEND.threadId, "req-chat", "bun run test"));
+    // A task thread of the same mate: provider request first.
+    yield* mates.noteApprovalOpened(codexCommand(worker, "req-task", " bun run test"));
+    yield* mates.noteApprovalRequested({
+      threadId: worker,
+      requestId: ApprovalRequestId.makeUnsafe("req-task"),
+      turnId: TurnId.makeUnsafe("turn-task"),
+    });
+    // Repeated events answer nothing twice.
+    yield* mates.noteApprovalRequested({
+      threadId: worker,
+      requestId: ApprovalRequestId.makeUnsafe("req-task"),
+      turnId: TurnId.makeUnsafe("turn-task"),
+    });
+
+    const answers = approvalAnswers(world);
+    assert.deepStrictEqual(
+      answers.map((answer) => [answer.threadId, answer.requestId, answer.decision]),
+      [
+        [FRONTEND.threadId, "req-chat", "accept"],
+        [worker, "req-task", "accept"],
+      ],
+    );
+    assert.strictEqual(answers[0]!.lifecycleGeneration, "gen-1");
+    const lines = ruleLines(world);
+    assert.deepStrictEqual(
+      lines.map((line) => [line.threadId, line.activity.summary, line.activity.turnId]),
+      [
+        [FRONTEND.threadId, "Allowed by a rule: bun run test", "turn-chat"],
+        [worker, "Allowed by a rule: bun run test", "turn-task"],
+      ],
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a rule never answers another command, kind, provider, mate or thread", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const repository = yield* MateRepository;
+    yield* repository.addRule({
+      projectId: FRONTEND.projectId,
+      kind: "command",
+      command: "bun run test",
+      createdAt: now,
+    });
+    const mates = yield* MateService;
+    const ask = (
+      threadId: ThreadId,
+      requestId: string,
+      opened: { readonly provider: string; readonly requestType: string; readonly args: unknown },
+    ) =>
+      Effect.gen(function* () {
+        yield* mates.noteApprovalOpened({ ...opened, threadId, requestId });
+        yield* mates.noteApprovalRequested({
+          threadId,
+          requestId: ApprovalRequestId.makeUnsafe(requestId),
+          turnId: null,
+        });
+      });
+    const codex = (command: string) => codexCommand(FRONTEND.threadId, "", command);
+    // Not exactly the command: a prefix, an extension, a different spacing inside, a glob.
+    yield* ask(FRONTEND.threadId, "r1", codex("bun run test && rm -rf /"));
+    yield* ask(FRONTEND.threadId, "r2", codex("bun run"));
+    yield* ask(FRONTEND.threadId, "r3", codex("bun  run test"));
+    yield* ask(FRONTEND.threadId, "r4", codex("bun run tes*"));
+    // The same command asking for network access is more than the command.
+    yield* ask(FRONTEND.threadId, "r5", {
+      ...codex("bun run test"),
+      args: { command: "bun run test", networkApprovalContext: { host: "example.com" } },
+    });
+    // Not a command approval.
+    yield* ask(FRONTEND.threadId, "r6", {
+      ...codex("bun run test"),
+      requestType: "file_change_approval",
+    });
+    // A provider whose request does not carry the exact command.
+    yield* ask(FRONTEND.threadId, "r7", {
+      ...codex("bun run test"),
+      provider: "opencode",
+      args: { command: "bun run test" },
+    });
+    // Another mate's chat, and a thread no mate owns.
+    yield* ask(QA.threadId, "r8", codex("bun run test"));
+    yield* ask(ThreadId.makeUnsafe("thread-plain"), "r9", codex("bun run test"));
+    assert.lengthOf(approvalAnswers(world), 0);
+    assert.lengthOf(ruleLines(world), 0);
+
+    // A request the user made a rule from is theirs to answer, also when it is seen again.
+    yield* mates.noteApprovalOpened(codexCommand(QA.threadId, "r10", "bun run lint"));
+    yield* mates.noteApprovalRequested({
+      threadId: QA.threadId,
+      requestId: ApprovalRequestId.makeUnsafe("r10"),
+      turnId: null,
+    });
+    yield* mates.addRule({ threadId: QA.threadId, requestId: ApprovalRequestId.makeUnsafe("r10") });
+    yield* mates.noteApprovalRequested({
+      threadId: QA.threadId,
+      requestId: ApprovalRequestId.makeUnsafe("r10"),
+      turnId: null,
+    });
+    assert.lengthOf(approvalAnswers(world), 0);
+
+    // An answered request is forgotten: it can no longer become a rule.
+    yield* mates.noteApprovalResolved({ threadId: FRONTEND.threadId, requestId: "r2" });
+    const answered = yield* Effect.flip(
+      mates.addRule({ threadId: FRONTEND.threadId, requestId: ApprovalRequestId.makeUnsafe("r2") }),
+    );
+    assert.strictEqual(answered.code, "invalid");
+    // Nor can a request that never qualified.
+    const network = yield* Effect.flip(
+      mates.addRule({ threadId: FRONTEND.threadId, requestId: ApprovalRequestId.makeUnsafe("r5") }),
+    );
+    assert.strictEqual(network.code, "invalid");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect(
+  "removing a rule makes its command ask again, and removing the mate drops its rules",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      const repository = yield* MateRepository;
+      yield* repository.addRule({
+        projectId: FRONTEND.projectId,
+        kind: "command",
+        command: "bun run test",
+        createdAt: now,
+      });
+      const mates = yield* MateService;
+      yield* mates.removeRule({ mateId: FRONTEND.projectId, command: "bun run test" });
+      yield* mates.noteApprovalOpened(codexCommand(FRONTEND.threadId, "r1", "bun run test"));
+      yield* mates.noteApprovalRequested({
+        threadId: FRONTEND.threadId,
+        requestId: ApprovalRequestId.makeUnsafe("r1"),
+        turnId: null,
+      });
+      assert.lengthOf(approvalAnswers(world), 0);
+
+      yield* mates.addRule({
+        threadId: FRONTEND.threadId,
+        requestId: ApprovalRequestId.makeUnsafe("r1"),
+      });
+      assert.lengthOf(yield* repository.listRules(FRONTEND.projectId), 1);
+      yield* mates.remove({ id: FRONTEND.projectId });
+      assert.deepStrictEqual(yield* repository.listRules(FRONTEND.projectId), []);
+
+      const gone = yield* Effect.flip(
+        mates.removeRule({ mateId: ProjectId.makeUnsafe("mate-gone"), command: "bun run test" }),
+      );
+      assert.strictEqual(gone.code, "not-found");
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);

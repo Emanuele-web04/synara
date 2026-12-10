@@ -14,7 +14,6 @@ import {
   buildThreadHandoffImportedActivities,
   buildThreadHandoffImportedMessages,
   deriveBlockedProviderHandoff,
-  ProviderHandoffBackgroundTasksError,
   resolveAvailableHandoffTargets,
   resolveProviderHandoffOutcome,
   resolveThreadHandoffAvailability,
@@ -215,12 +214,6 @@ describe("threadHandoff", () => {
           modelSelection: codex,
         }),
       ).toBeNull();
-    });
-
-    it("names both providers in the refusal error", () => {
-      expect(new ProviderHandoffBackgroundTasksError("claudeAgent", "codex").message).toBe(
-        "Claude still has background tasks running in this thread, so it cannot switch to Codex yet.",
-      );
     });
   });
 

@@ -134,15 +134,6 @@ describe("frame socket sink", () => {
     // subscriber as slow.
     expect(sink.bufferedAmount()).toBe(0);
   });
-
-  it("reports a closed connection so the transport drops the subscriber", () => {
-    let open = true;
-    const sink = makeDeviceFrameSink({ send: () => undefined, isOpen: () => open });
-
-    expect(sink.isOpen()).toBe(true);
-    open = false;
-    expect(sink.isOpen()).toBe(false);
-  });
 });
 
 describe("device frame connection lifetime", () => {

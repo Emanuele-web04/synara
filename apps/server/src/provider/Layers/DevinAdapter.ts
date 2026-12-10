@@ -149,6 +149,8 @@ import {
 } from "../acp/AcpNativeLogging.ts";
 import {
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -411,7 +413,7 @@ export function resolveDevinAdapterTimeouts(
   };
 }
 
-interface DevinAdapterLiveOptions {
+interface DevinAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
   readonly makeAcpRuntime?: typeof makeDevinAcpRuntime;
@@ -2084,7 +2086,15 @@ function readDevinPermissionToolName(toolCall: AcpToolCallState | undefined): st
       }
     }
   }
-  return undefined;
+  const permissionRule = toolCall?.metadata?.["cognition.ai/permissionRule"];
+  // MCP permission rules are exact tool identities. Exec rules are only the
+  // executable (`Exec(python3)`), so they are not a narrow enough cache key or
+  // card label here; the provider's own session grant covers that case.
+  return typeof permissionRule === "string" &&
+    permissionRule.trim().startsWith("mcp__") &&
+    permissionRule.trim().length > 0
+    ? permissionRule.trim()
+    : undefined;
 }
 
 // Approval cards read their label from `detail` in the same "name: {args}"
@@ -2122,8 +2132,10 @@ export function summarizeDevinPermissionToolCall(toolCall: AcpToolCallState | un
   }
   const detail =
     toolCall?.command ??
-    (toolName !== undefined && paramsPreview !== undefined
-      ? `${toolName}: ${paramsPreview}`
+    (toolName !== undefined
+      ? paramsPreview !== undefined
+        ? `${toolName}: ${paramsPreview}`
+        : toolName
       : (meaningfulTitle ?? meaningfulDetail));
   return {
     ...(detail !== undefined ? { detail } : {}),
@@ -5019,14 +5031,25 @@ export function makeDevinAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpAdapterTurnIdleWatchdog({
-          context: ctx,
-          turnId,
-          idleTimeoutMs: timeouts.turnIdleMs,
-          currentIdleTimeoutMs: () => resolveDevinCurrentIdleTimeoutMs(ctx, timeouts),
-          checkIntervalMs: watchdogIntervalMs,
-          onIdleTimeout: (idleMs) => failDevinTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, timeouts.turnIdleMs);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpAdapterTurnIdleWatchdog({
+            context: ctx,
+            turnId,
+            idleTimeoutMs,
+            currentIdleTimeoutMs: () =>
+              resolveDevinCurrentIdleTimeoutMs(ctx, {
+                ...timeouts,
+                turnIdleMs: idleTimeoutMs,
+                toolIdleMs:
+                  idleTimeoutMs === timeouts.turnIdleMs
+                    ? timeouts.toolIdleMs
+                    : Math.max(idleTimeoutMs, timeouts.toolIdleMs),
+              }),
+            checkIntervalMs: watchdogIntervalMs,
+            onIdleTimeout: (idleMs) => failDevinTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

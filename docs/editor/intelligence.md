@@ -1,6 +1,6 @@
 # Native editor intelligence
 
-The native editor is available in Stable and Beta builds from current `main` (see [BETA.md](../../BETA.md)). Both use the Code OSS editing engine for files, editable diffs and editable previews, expose the `editor.*` RPCs, and include editor commands in the Shortcuts sheet and Settings → Keybindings. Existing published Stable builds retain their previous editor until updated.
+The native editor is available in every build from current `main`, including Stable. It uses the Code OSS editing engine for files, editable diffs and editable previews, exposes the `editor.*` RPCs, and includes editor commands in the Shortcuts sheet and Settings → Keybindings. Existing published Stable builds retain their previous editor until updated.
 
 Synara keeps its Files, Changes, file headers, chat, search, Git, terminal, and document sessions. Editable previews, file editors, docked editors, and editable diffs use the native document session as their shared buffer. Monaco-backed surfaces share one text model for that session. There is no Code-OSS workbench, alternate IDE mode, new explorer, extension host, or second disk writer in this change.
 
@@ -40,7 +40,7 @@ Packaged desktop builds retain TypeScript’s `lib*.d.ts` standard libraries as 
 
 - `monaco-editor` **0.57.0**, MIT: the standalone Code-OSS editor engine, not the workbench. The editing features listed in `editorRuntime.ts` are bundled with the base worker and the JSON, CSS and HTML language workers; the engine's language grammars, TypeScript worker, command palette, quick-open pickers, context menu and inline rename box are not. The dependency is lazy-loaded by editing surfaces. Existing Pierre read-only rendering remains intact. Stable and Beta both use Monaco for the intelligent editing surfaces; the gated Pierre alternative remains available in the codebase.
 - `typescript`: the repository's existing catalog range and lockfile resolution (**5.9.3** in this candidate), Apache-2.0. Promoted from server development-only to a server runtime dependency; no compiler upgrade.
-- `microsoft/vscode-js-debug` **1.140.0**, MIT, standalone `js-debug-dap-v1.140.0.tar.gz`; SHA-256 `27dab92937ec1ab35821ae955aac867544fe06a1b6307229049f2d789af10968`. Downloaded only on explicit debugging into the current Stable/Beta data directory. License files are retained from the verified archive.
+- `microsoft/vscode-js-debug` **1.140.0**, MIT, standalone `js-debug-dap-v1.140.0.tar.gz`; SHA-256 `27dab92937ec1ab35821ae955aac867544fe06a1b6307229049f2d789af10968`. Downloaded only on explicit debugging into the running app's data directory. License files are retained from the verified archive.
 
 Pierre 1.3.5 exposes edit/history and marker APIs but not the public folding, semantic-token and inlay-hint integration required here. Reimplementing those against private renderer internals would be less maintainable than using the standalone editor. Only the internal editable engine changes; there is no imported application chrome. Monaco's version-specific package paths are isolated in `codeEditor`.
 

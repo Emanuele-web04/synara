@@ -115,13 +115,14 @@ last `200` the running API process returned, without a request to the container.
 It is kept per runtime-configuration fingerprint and dropped whenever the
 container starts, so it is exactly as fresh as the process it describes.
 
-| Setting                                 | Runs on               | Default and rollout use                                                                                                                                                                            |
-| --------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SYNARA_ACCOUNT_URL`                    | Remote execution host | Set explicitly to the canonical account API origin for the actual Remote deployment. Match the intended account/host authority; do not copy a trial URL or infer it from a generic UI fallback.    |
-| `SYNARA_REMOTE_BILLING_POLICY_REQUIRED` | Remote execution host | `false` during current preparation. Set to `true` only as part of the approved manual paid rollout. It requires fresh policy proof before admitting unverified Remote sessions, even before login. |
-| `POLAR_REMOTE_ACCESS_ENFORCED`          | Account API           | `false` now. The future paid rollout sets it to `true` with configured billing; beta/test enrollment cannot override it.                                                                           |
-| `POLAR_PROFILE_ACCESS_ENFORCED`         | Account API           | `false` by default. `true` (with configured billing) makes public profiles an Alto feature: publishing needs a fresh check and pages of owners without stored access answer 404.                   |
-| `POLAR_PRODUCTION_PAYMENTS_ENABLED`     | Account API           | `false` now. Production billing separately requires explicit `true`, production credentials, expected catalog and approved return origins.                                                         |
+| Setting                                 | Runs on               | Default and rollout use                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SYNARA_ACCOUNT_URL`                    | Remote execution host | Set explicitly to the canonical account API origin for the actual Remote deployment. Match the intended account/host authority; do not copy a trial URL or infer it from a generic UI fallback.                                                                                                                                   |
+| `SYNARA_ACCOUNT_ISSUER`                 | Remote execution host | Unset by default. Set to the API issuer (`<origin>/api/v1`, the API's `API_PUBLIC_URL`) only when `SYNARA_ACCOUNT_URL` is a new address for a service that kept an older issuer. Sign-ins then store the issuer's origin, so existing credentials, host links and pairings stay valid, while requests go to `SYNARA_ACCOUNT_URL`. |
+| `SYNARA_REMOTE_BILLING_POLICY_REQUIRED` | Remote execution host | `false` during current preparation. Set to `true` only as part of the approved manual paid rollout. It requires fresh policy proof before admitting unverified Remote sessions, even before login.                                                                                                                                |
+| `POLAR_REMOTE_ACCESS_ENFORCED`          | Account API           | `false` now. The future paid rollout sets it to `true` with configured billing; beta/test enrollment cannot override it.                                                                                                                                                                                                          |
+| `POLAR_PROFILE_ACCESS_ENFORCED`         | Account API           | `false` by default. `true` (with configured billing) makes public profiles an Alto feature: publishing needs a fresh check and pages of owners without stored access answer 404.                                                                                                                                                  |
+| `POLAR_PRODUCTION_PAYMENTS_ENABLED`     | Account API           | `false` now. Production billing separately requires explicit `true`, production credentials, expected catalog and approved return origins.                                                                                                                                                                                        |
 
 With strict host policy enabled, an unknown policy or first-read outage holds
 Remote closed while positive local desktop use remains available. A verified
@@ -435,6 +436,12 @@ backs both:
 Both converge on the same token pair, so everything downstream — workspace
 scoping, credential storage, refresh — is one code path.
 
+In Synara production, a session expires after **7 days without a successful
+refresh**. For example, an iPhone that goes a week without refreshing its session
+will prompt for sign-in even if its paired Mac stays online. Access tokens last
+5 minutes. Both values are configured in the production AuthKit application's
+[session settings](https://workos.com/docs/authkit/sessions#configuring-sessions).
+
 Refresh follows WorkOS's
 [session-resilience contract](https://workos.com/docs/authkit/session-resilience):
 refresh tokens rotate, a replay of the just-used token within 30 seconds returns
@@ -498,7 +505,7 @@ renewal fault does not fail unrelated requests on the connection.
 
 ### Private saved Inbox recaps
 
-Signed-in computers in Stable, Beta and Remote save snapshots automatically with
+Signed-in computers in Stable and Remote save snapshots automatically with
 `POST /api/v1/inbox/recaps/sync`. **Save privately** sends an immediate
 `PUT /api/v1/inbox/recaps`. Both accept `{ sourceHostId, day, timezone, recap }`, where
 `recap` is `StatsGetRecapResult` and the window runs from 04:00 on `day` to the

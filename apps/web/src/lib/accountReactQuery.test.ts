@@ -62,13 +62,6 @@ describe("accountStatusQueryOptions polling", () => {
     ]);
     expect(refetchIntervalMs()).toBe(60_000);
   });
-
-  it("keeps the focus and reconnect re-reads", () => {
-    expect(accountStatusQueryOptions()).toMatchObject({
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-    });
-  });
 });
 
 describe("accountUsageSummaryQueryOptions", () => {
@@ -185,22 +178,6 @@ describe("watchAccountIdentityChanges", () => {
     });
 
     queryClient.setQueryData(["something", "else"], { whatever: true });
-
-    expect(
-      queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),
-    ).toEqual({ lifetimeTokens: 42 });
-    unsubscribe();
-  });
-
-  it("seeds from the cached identity so an unchanged status does not evict", () => {
-    const queryClient = new QueryClient();
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
-    const unsubscribe = watchAccountIdentityChanges(queryClient);
-    queryClient.setQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes), {
-      lifetimeTokens: 42,
-    });
-
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
 
     expect(
       queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),

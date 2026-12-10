@@ -8,6 +8,7 @@ export async function readAuthorizedFileBytes(
   cwd: string,
   roots: readonly string[],
   maxBytes: number,
+  options?: { readonly allowEmpty?: boolean },
 ): Promise<Buffer | null> {
   const realCwd = await fs.realpath(cwd).catch(() => null);
   if (!realCwd) return null;
@@ -29,7 +30,8 @@ export async function readAuthorizedFileBytes(
   )
     return null;
   const before = await fs.stat(realSource).catch(() => null);
-  if (!before?.isFile() || before.size <= 0 || before.size > maxBytes) return null;
+  if (!before?.isFile() || (before.size <= 0 && !options?.allowEmpty) || before.size > maxBytes)
+    return null;
   const handle = await fs.open(realSource, "r");
   try {
     const opened = await handle.stat();

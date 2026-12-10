@@ -1,16 +1,23 @@
-# Beta and Remote diagnostics
+# Remote diagnostics
 
-Beta and Remote use the same content-exclusion boundary. No automatic telemetry
+Synara Remote is the only supported app that sends release diagnostics. Installed
+Synara Beta apps may keep uploading. Once the updated Worker is deployed, it
+answers those Beta-flavor batches with `200` and discards them. Diagnostics already
+collected from Beta follow the existing retention policy and stay readable in the
+dashboard. Product analytics and reliability reporting use their own consent
+and ingestion paths.
+
+Remote diagnostics and the retained Beta history use the same content-exclusion
+boundary. No automatic telemetry
 includes prompts, replies, chat or file contents, credentials, project names,
 paths, error prose, function/file names, log excerpts or raw process memory.
 Regex redaction alone is not sufficient to enforce this rule.
 
-Stable never constructs the release-diagnostics sender. Beta release diagnostics
-remain automatic; their existing collection policy is separate from the
-product-analytics switch. Remote release diagnostics follow **Share usage and
-diagnostics** in Settings → General → Privacy. Turning sharing off aborts pending
-requests where possible and removes unsent diagnostics and local context.
-Beta/Remote homes and their random installation identities remain separate.
+Stable never constructs the release-diagnostics sender. Remote release diagnostics
+follow **Share usage and diagnostics** in Settings → General → Privacy. Turning
+sharing off aborts pending requests where possible and removes unsent diagnostics
+and local context. Remote's home and random installation identity are separate
+from every other flavor's.
 
 ## Technical fields
 
@@ -21,7 +28,8 @@ Beta/Remote homes and their random installation identities remain separate.
 | `app.renderer-crash`, `app.child-process-crash`                                             | Fixed process/reason categories; backend exit reasons accept only numeric exit codes and fixed signal names                   |
 | `update.check`, `update.available`, `update.downloaded`, `update.installed`, `update.error` | Check/download/install stage, outcome, bounded duration, release version and fixed failure reason; no failure message         |
 | `usage.daily`                                                                               | Project and active-thread health counts only; no provider, model, execution or token fields                                   |
-| `beta.installed`, `beta.left`                                                               | Fixed import/fresh-install or keep/trash outcome                                                                              |
+| `beta.installed`                                                                            | Historical name: sent once by Remote on first launch, always with the fixed outcome `fresh`                                   |
+| `beta.left` (retired)                                                                       | Belonged to the retired leave-Beta flow; no longer ingested, stored keep/trash rows stay readable                             |
 
 Every envelope has an event UUID, random installation UUID, build flavor,
 platform/architecture category, release version and normalized timestamp. Payload
@@ -62,7 +70,8 @@ and flush cleanup also remove only regular files matching this queue's interrupt
 are preserved.
 
 The Cloudflare Worker independently applies the same technical boundary to
-Beta, Remote, old clients and handcrafted requests. D1 stores only reconstructed
+Remote, old clients and handcrafted requests. The updated Worker discards
+Beta-flavor release diagnostics without storing them. D1 stores only reconstructed
 fields. Dashboard reads sanitize historical error text and keys while storage
 cleanup is pending. Historical categorical metadata and release versions are
 normalized before facets, grouping and limits, with issue detail using the same
@@ -105,10 +114,11 @@ drain timeouts, restart reconciliation failures, uncertain chat delivery, accoun
 renewal failures, revoked device enrollment, billing redirects, migration startup
 blocks/recovery failures, provider turn-start failures, and event retries/quarantine.
 They also include handled remote-ingress/tunnel socket errors and event-loop stalls.
-With explicit consent, Desktop Beta also reports refused remote admissions, failed host
-authorization reads (outage, ownership denial or missing subscription), failed tunnel
-provisioning and unexpected tunnel connector exits. The sender and receiver restrict
-those six codes to Beta. Peer-driven socket and admission reports are limited to one
+With explicit consent, the retired Desktop Beta also reported refused remote admissions,
+failed host authorization reads (outage, ownership denial or missing subscription), failed
+tunnel provisioning and unexpected tunnel connector exits. The sender and receiver restrict
+those six codes to the Beta channel, so no current build sends them; the receiver still
+decodes them from installed Beta apps. Peer-driven socket and admission reports are limited to one
 per category per thirty seconds in each backend, and authorization, provisioning and
 connector reports to one per category per ten minutes, so connection churn and retry
 loops cannot flood desktop IPC or its durable spool.
@@ -139,8 +149,10 @@ incident reconstruction is available from these anonymous aggregates. See the
 
 ### Product event collection
 
-Desktop Settings → General → Privacy offers **Share product analytics**, off by
-default in Stable and Beta. Event consent belongs to the controlling installation, not the account. Host
+Desktop Settings → General → Privacy offers **Share product analytics**. It is
+**on by default in Stable and Remote**. Stable shows a
+one-time notice about the data it sends while sharing is on; turning the switch
+off persists across updates. Event consent belongs to the controlling installation, not the account. Host
 execution aggregates follow the execution host’s own local product choice,
 including work requested by connected phones and other controllers. Browser/CLI clients do not expose this
 desktop sender. iPhone/iPad provide their own local consent control.
@@ -165,7 +177,7 @@ fixed enums and bounded durations/token counts, including the fixed provider cat
 `codex`, `claude` and `other`. No account identifiers or account-derived hashes, custom model
 names, task/project/repository names, paths, URL routes, URLs, hostnames, IP addresses,
 prompts, chat content, files, credentials or error text enter this path. The random UUID is independent of login,
-billing and the Beta diagnostics identity.
+billing and the release diagnostics identity.
 
 Events go to the Cloudflare Worker `/v1/product-events` and a separate D1
 `product_events` table, viewed through its authenticated Product dashboard.
@@ -189,12 +201,13 @@ Release dependency: deploy additive migration `0010_product_host_usage.sql` and
 the receiving Worker before shipping the host-usage client. Apply additive migration
 `0014_product_turn_failures.sql` before deploying the Worker that writes turn
 failure categories. Apply `0015_product_connection_detail.sql` before the Worker that writes
-connection network and route. Ship updated iPhone/iPad clients and Desktop Beta after
+connection network and route. Ship updated iPhone/iPad clients after
 that Worker. An older receiver rejects the new mobile connection failure values
-and the new Desktop Beta reliability codes. See
+and the host reliability codes the retired Desktop Beta sent. See
 [analytics deployment order](../apps/analytics/README.md#deployment). `/v1/crash` remains
-retired with HTTP 410 in every flavor. `/v1/events` accepts Beta and
-Remote diagnostics; Remote events follow the sharing switch.
+retired with HTTP 410 in every flavor. After the receiver update, `/v1/events`
+stores Remote diagnostics, which follow the sharing switch, and acknowledges
+without storing Beta-flavor batches.
 
 ### Synara Remote
 
@@ -237,8 +250,8 @@ source changes alone do not update a deployed service or installed app.
 
 The desktop server reuses the existing projection snapshot/grouper, and the same
 product sender posts a separate closed `hostUsage` payload to `/v1/product-events`.
-Stable never constructs a diagnostics sender. Stable/Beta remain default-off and
-Remote keeps its existing default and explicit off choice. The local product
+Stable never constructs a diagnostics sender. Stable and Remote keep their existing
+product-sharing defaults and explicit off choice. The local product
 policy records a sharing generation and resume timestamp; generation and upload
 are gated by that policy. Re-enabling starts a fresh cutoff and excludes turns
 requested while sharing was off. Restart preserves the cutoff and daily receipts.

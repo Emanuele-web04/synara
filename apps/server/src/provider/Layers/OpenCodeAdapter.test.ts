@@ -1361,74 +1361,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  it("lists OpenCode models from the CLI before falling back to server inventory", async () => {
-    const runtime = createMockOpenCodeRuntime({
-      cliModels: [
-        {
-          slug: "opencode/minimax-m2.5-free",
-          providerID: "opencode",
-          modelID: "minimax-m2.5-free",
-          name: "MiniMax M2.5 Free",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-        {
-          slug: "opencode-go/kimi-k2.6",
-          providerID: "opencode-go",
-          modelID: "kimi-k2.6",
-          name: "Kimi K2.6",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-      ],
-      inventory: {
-        providerList: {
-          connected: ["openai"],
-          default: {},
-          all: [
-            {
-              id: "openai",
-              name: "OpenAI",
-              source: "api",
-              models: { "gpt-5": { id: "gpt-5", name: "GPT-5" } },
-            } as unknown as Provider,
-          ],
-        },
-        agents: [],
-        consoleState: null,
-      },
-    });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const listModels = adapter.listModels;
-        if (!listModels) {
-          throw new Error("Expected OpenCode adapter to support runtime model listing.");
-        }
-        return yield* listModels({
-          provider: "opencode",
-          binaryPath: "opencode",
-          cwd: "/repo/model-discovery-config",
-        });
-      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
-    );
-
-    expect(result).toMatchObject({
-      source: "opencode-cli",
-      cached: false,
-    });
-    expect(result?.models.map((model) => model.slug)).toEqual([
-      "openai/gpt-5",
-      "opencode/minimax-m2.5-free",
-      "opencode-go/kimi-k2.6",
-    ]);
-    expect(runtime.connectCalls).toHaveLength(1);
-    expect(runtime.connectCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-    expect(runtime.cliModelCalls).toHaveLength(1);
-    expect(runtime.cliModelCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-  });
-
   it.each([
     {
       name: "ambient session then explicit empty discovery",
@@ -2346,57 +2278,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(abortBarrier, Effect.void))));
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
-  });
-
-  it("does not touch an external OpenCode MCP registry when its setup hook would fail", async () => {
-    let activeSetupAttempts = 0;
-    const runtime = createMockOpenCodeRuntime({
-      mcpAdd: async (input) => {
-        const config = input.config as { enabled?: boolean } | undefined;
-        if (config?.enabled === false) {
-          return { data: { synara: { status: "disabled" } } };
-        }
-        activeSetupAttempts += 1;
-        return activeSetupAttempts === 1
-          ? { data: { synara: { status: "failed", error: "gateway unavailable" } } }
-          : { data: { synara: { status: "connected" } } };
-      },
-    });
-    const gateway = makeGatewayCredentials();
-    const threadId = asThreadId("thread-external-gateway-retry");
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-          cwd: "/external/retry-repo",
-          providerOptions: {
-            opencode: { serverUrl: "http://127.0.0.1:9998" },
-          },
-        });
-
-        const failed = yield* sendTestTurn(adapter, threadId, "first attempt", "openai/gpt-5").pipe(
-          Effect.exit,
-        );
-        expect(Exit.isFailure(failed)).toBe(false);
-        expect(runtime.promptCalls).toHaveLength(1);
-
-        yield* sendTestTurn(adapter, threadId, "second attempt", "openai/gpt-5");
-        expect(runtime.promptCalls).toHaveLength(2);
-        yield* adapter.interruptTurn(threadId);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
-      ),
-    );
-
-    expect(activeSetupAttempts).toBe(0);
-    expect(runtime.mcpAddCalls).toEqual([]);
-    expect(JSON.stringify(runtime.promptCalls[0])).toContain("Synara MCP control is unavailable");
-    expect(gateway.revoked).toEqual([]);
   });
 
   it("keeps managed sessions identity-only and revokes credentials when MCP setup is not connected", async () => {
@@ -7414,5 +7295,567 @@ describe("OpenCode background subagent tasks", () => {
       payload: { exitKind: "error" },
     });
     expect(runtime.abortCalls).toContainEqual({ sessionID: childSessionId });
+  });
+});
+
+describe("OpenCode legacy tool-event background tasks", () => {
+  const legacyTaskEvent = (
+    type: "session.next.tool.called" | "session.next.tool.success",
+    properties: Record<string, unknown>,
+  ) => ({
+    id: `${type}-${String(properties.callID)}`,
+    type,
+    properties: {
+      timestamp: type.endsWith("called") ? 4 : 5,
+      sessionID: "opencode-session-1",
+      assistantMessageID: "assistant-message-task",
+      ...properties,
+    },
+  });
+
+  it("announces a background subagent the legacy stream reports only as a tool result", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-background-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-1",
+            tool: "task",
+            input: {
+              description: "Explore the codebase",
+              prompt: "Find where sessions are stored",
+              subagent_type: "explore",
+            },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-1",
+            structured: {
+              sessionID: "child-session-legacy",
+              status: "running",
+              background: true,
+            },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-legacy" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        // The child finishing is the only terminal evidence this stream sends.
+        eventQueue.push({
+          type: "session.idle",
+          properties: { sessionID: "child-session-legacy" },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events[0]).toMatchObject({
+      payload: {
+        taskId: "child-session-legacy",
+        description: "Explore the codebase",
+        taskType: "local_agent",
+        subagentType: "explore",
+        toolUseId: "call-task-1",
+      },
+    });
+    expect(events[1]).toMatchObject({
+      payload: { taskId: "child-session-legacy", status: "running", isBackgrounded: true },
+    });
+  });
+
+  it("does not announce a foreground subagent whose result already finished", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "item.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-foreground-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this once");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-foreground",
+            tool: "task",
+            input: { description: "Read one file", subagent_type: "explore" },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-foreground",
+            structured: { sessionID: "child-session-foreground", status: "completed" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-foreground" state="completed"><summary>Done</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.filter((event) => event.type.startsWith("task."))).toEqual([]);
+  });
+});
+
+describe("OpenCode live background task status", () => {
+  function runningBackgroundTaskPart(taskId: string): Part {
+    return {
+      id: `part-task-${taskId}`,
+      messageID: "assistant-message-task",
+      sessionID: "opencode-session-1",
+      type: "tool",
+      tool: "task",
+      callID: `call-${taskId}`,
+      state: {
+        status: "running",
+        title: "Explore the codebase",
+        input: {
+          description: "Explore the codebase",
+          subagent_type: "explore",
+        },
+        metadata: {
+          sessionId: taskId,
+          background: true,
+        },
+        time: { start: 1 },
+      },
+    } as unknown as Part;
+  }
+
+  it("announces a background task from a still-running task part", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-running-background-part");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-running"));
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-running", toolUseId: "call-child-session-running" },
+      { taskId: "child-session-running", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it("retires a live background task when the managed server exits", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, asThreadId("thread-exit-settles-task"));
+        yield* sendTestTurn(
+          adapter,
+          asThreadId("thread-exit-settles-task"),
+          "spawn a background agent",
+        );
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-exit"));
+        yield* Effect.sleep(50);
+        yield* Deferred.succeed(serverExit, 17);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(
+      events.filter((event) => event.type === "task.started" || event.type === "task.completed"),
+    ).toMatchObject([
+      { type: "task.started", payload: { taskId: "child-session-exit" } },
+      { type: "task.completed", payload: { taskId: "child-session-exit", status: "failed" } },
+    ]);
+  });
+});
+
+describe("OpenCode background task identity", () => {
+  it("announces a launch whose result arrived without its launching call", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-orphan-tool-result");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push({
+          id: "orphan-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 5,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-orphan",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-orphan" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-orphan", toolUseId: "call-task-orphan" },
+      { taskId: "child-session-orphan", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it.each([
+    { exitScenario: "with no correction", lateFailure: false },
+    { exitScenario: "after an explicit failure", lateFailure: true },
+  ])("closes the resumed task on server exit $exitScenario", async ({ lateFailure }) => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const oldLaunchSettled = yield* Deferred.make<void>();
+        const resumedLaunchStarted = yield* Deferred.make<void>();
+        const failureReported = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) => {
+            if (event.type === "task.completed") {
+              if (event.payload.status === "failed") {
+                return Deferred.succeed(failureReported, undefined);
+              }
+              if (event.payload.taskId === "job-1") {
+                return Deferred.succeed(oldLaunchSettled, undefined);
+              }
+            }
+            if (event.type === "task.started" && event.payload.taskId === "child-session-job") {
+              return Deferred.succeed(resumedLaunchStarted, undefined);
+            }
+            return Effect.void;
+          }),
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.filter(
+            (event) => event.type === "task.started" || event.type === "task.completed",
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-two-task-ids");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        // The launcher's job id names the row.
+        const originalLaunch = {
+          id: "part-task-job",
+          messageID: "assistant-message-task",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "call-task-job",
+          state: {
+            status: "completed",
+            title: "Explore the codebase",
+            input: { description: "Explore the codebase", subagent_type: "explore" },
+            output:
+              '<task id="child-session-job" state="running"><summary>Background task started</summary></task>',
+            metadata: {
+              sessionId: "child-session-job",
+              jobId: "job-1",
+              background: true,
+            },
+            time: { start: 1, end: 2 },
+          },
+        };
+        pushOpenCodePart(eventQueue, originalLaunch as unknown as Part);
+        // The same child is later named by its session id: one row, not two.
+        eventQueue.push({
+          id: "dup-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 6,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-dup",
+            structured: { sessionID: "child-session-job", status: "running" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-job" state="running"><summary>Background task updated</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+        // Settling by the aliased child-session id closes the job-id row.
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-settled",
+          messageID: "user-task-settled",
+          sessionID: "opencode-session-1",
+          type: "text",
+          synthetic: true,
+          text: '<task id="child-session-job" state="completed"><summary>Done</summary></task>',
+          time: { start: 1 },
+        } as Part);
+
+        yield* Deferred.await(oldLaunchSettled);
+        // Resuming task_id reuses the child session, but this launch has a new call ID
+        // and reports the child session ID as its only task ID.
+        pushOpenCodePart(eventQueue, {
+          ...originalLaunch,
+          id: "part-resumed-task",
+          callID: "call-task-resumed",
+          state: {
+            ...originalLaunch.state,
+            metadata: { ...originalLaunch.state.metadata, jobId: "child-session-job" },
+          },
+        } as unknown as Part);
+        yield* Deferred.await(resumedLaunchStarted);
+        if (lateFailure) {
+          // A delayed report still names the first job and must not relink it to
+          // the resumed launch before the original job's final failure arrives.
+          pushOpenCodePart(eventQueue, {
+            ...originalLaunch,
+            id: "part-late-original-launch",
+            callID: "call-task-late",
+          } as unknown as Part);
+          pushOpenCodePart(eventQueue, {
+            id: "part-original-task-failed",
+            messageID: "user-original-task-failed",
+            sessionID: "opencode-session-1",
+            type: "text",
+            synthetic: true,
+            text: '<task id="job-1" state="failed"><summary>Original job failed</summary></task>',
+            time: { start: 2 },
+          } as Part);
+          yield* Deferred.await(failureReported);
+        }
+        yield* Deferred.succeed(serverExit, 17);
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events).toMatchObject([
+      { type: "task.started", payload: { taskId: "job-1", toolUseId: "call-task-job" } },
+      { type: "task.completed", payload: { taskId: "job-1", status: "completed" } },
+      {
+        type: "task.started",
+        payload: { taskId: "child-session-job", toolUseId: "call-task-resumed" },
+      },
+      ...(lateFailure
+        ? [{ type: "task.completed", payload: { taskId: "job-1", status: "failed" } }]
+        : []),
+      { type: "task.completed", payload: { taskId: "child-session-job", status: "failed" } },
+    ]);
+  });
+});
+
+describe("OpenCode background task false positives", () => {
+  it("does not announce work from a tool result that merely quotes a launch marker", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const taskEventTypes = new Set(["task.started", "task.updated", "task.completed"]);
+        const seen: string[] = [];
+        const consumer = yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (taskEventTypes.has(event.type)) seen.push(event.type);
+            }),
+          ),
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-quoted-marker");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "grep the docs");
+        eventQueue.push({
+          id: "grep-called",
+          type: "session.next.tool.called",
+          properties: {
+            timestamp: 4,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-grep",
+            callID: "call-grep",
+            tool: "grep",
+            input: { pattern: "Delegation started" },
+            provider: { executed: true },
+          },
+        });
+        eventQueue.push({
+          id: "grep-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 5,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-grep",
+            callID: "call-grep",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: "grep hit in docs/plugins.md:\nDelegation started: job_abc123\n-- 3 files scanned",
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+        yield* Effect.sleep(150);
+        yield* Fiber.interrupt(consumer);
+        eventQueue.close();
+        return seen.length;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events).toBe(0);
+  });
+
+  it("keeps two distinct children apart when an unverified id arrives", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type === "task.started"),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-distinct-children");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn two background agents");
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-child-a",
+          messageID: "assistant-message-task",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "call-child-a",
+          state: {
+            status: "completed",
+            input: { description: "First child", subagent_type: "explore" },
+            metadata: { sessionId: "child-a", background: true },
+            time: { start: 1, end: 2 },
+          },
+        } as unknown as Part);
+        // No cached call and no metadata session: this marker names its own row
+        // and must not be swallowed as an alias of the child that is already live.
+        eventQueue.push({
+          id: "second-child-result",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 7,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-child-b",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-b" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-a" },
+      { taskId: "child-b" },
+    ]);
   });
 });

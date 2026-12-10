@@ -34,6 +34,7 @@ import {
   EnvironmentId,
   MAX_PINNED_PROJECTS,
   ProjectId,
+  REMOTE_THREAD_HANDOFF_CAPABILITY,
   ThreadId,
   type AutomationRun,
   WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
@@ -48,6 +49,11 @@ import {
   readNativeApiServerCapability,
 } from "../../nativeApi";
 import { provisionGitHubProjectOnHost } from "../../lib/hosts/githubProjectCreation";
+import {
+  listHandoffModels,
+  listHandoffProviders,
+  refreshHandoffThread,
+} from "../../lib/hosts/remoteThreadHandoff";
 import { createOrRecoverProjectFromPath } from "../../lib/projectCreation";
 import { deleteProjectFromClient } from "../../lib/projectDelete";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
@@ -79,6 +85,7 @@ import {
   workspaceRoute,
   type WorkspaceFrameElement,
   type WorkspaceConnectionRecovery,
+  type WorkspaceMateNotice,
   type WorkspaceNavigation,
   type WorkspaceSidebarActions,
 } from "../../lib/hosts/workspaceFrame";
@@ -100,6 +107,24 @@ import { useTerminalStateStore } from "../../terminalStateStore";
 import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
 import { t } from "~/i18n";
+import { CHAT_RECAPS_ON, MATES_ON } from "~/betaFeatures";
+import {
+  markAllChatRecapsRead,
+  markChatRecapsRead,
+  replyToChat,
+} from "~/chatRecaps/chatRecapsStore";
+import { useFrameChatRecaps } from "~/chatRecaps/frameChatRecaps";
+import { useMateEditor } from "~/components/mates/editor/mateEditorStore";
+import { useFrameMateSummaries } from "~/mates/mateSummaries";
+import {
+  type MatesNotify,
+  askToRemoveMate,
+  setMatePinned,
+  setMateUnread,
+  stopMates,
+} from "~/mates/matesActions";
+import { mateById } from "~/mates/matesState.logic";
+import { useMatesStore } from "~/mates/matesStore";
 
 /**
  * Sends a project pin change while it is marked pending. A failed write restores the
@@ -127,6 +152,16 @@ async function persistProjectPin(
   } finally {
     pending.delete(projectId);
   }
+}
+
+/** Runs a mate action here and hands its toasts back to the window that asked: this frame may
+ * be hidden behind another page. */
+async function collectMateNotices(
+  run: (notify: MatesNotify) => Promise<void>,
+): Promise<WorkspaceMateNotice[]> {
+  const notices: WorkspaceMateNotice[] = [];
+  await run((notice) => notices.push(notice));
+  return notices;
 }
 
 function hasUnsentProjectDraft(projectId: ProjectId): boolean {
@@ -475,6 +510,8 @@ export function WorkspaceFrameNavigation() {
     readServerGitHubProvisioningCapability,
   );
   const { data: automationData } = useAutomationList();
+  const mates = useFrameMateSummaries();
+  const chatRecaps = useFrameChatRecaps();
   const automations = useMemo(() => {
     const latestRuns = new Map<string, AutomationRun>();
     for (const run of automationData?.runs ?? []) {
@@ -569,6 +606,7 @@ export function WorkspaceFrameNavigation() {
   const newChatRef = useRef(newChat);
   const projectAdditionLockRef = useRef(false);
   const [state, setState] = useState<WsTransportState>("connecting");
+  const [remoteThreadHandoff, setRemoteThreadHandoff] = useState(false);
   const stateRef = useRef(state);
   // Latest values for the frame's bridge callbacks, published after each commit.
   useLayoutEffect(() => {
@@ -579,6 +617,15 @@ export function WorkspaceFrameNavigation() {
     stateRef.current = state;
   });
   useEffect(() => addWsTransportStateListener(setState, { replayCurrent: true }), []);
+  useEffect(
+    () =>
+      onNativeApiServerCapabilitiesChange(
+        () =>
+          setRemoteThreadHandoff(readNativeApiServerCapability(REMOTE_THREAD_HANDOFF_CAPABILITY)),
+        { replayCurrent: true },
+      ),
+    [],
+  );
   useEffect(() => {
     if (!frame || !hydrated) return;
     const available = () =>
@@ -652,7 +699,72 @@ export function WorkspaceFrameNavigation() {
         throw new Error("This project is no longer available on this computer.");
       return actions();
     };
+    const mateOnThisComputer = (mateId: string) => {
+      if (!available())
+        throw new Error("This computer is no longer available. Reconnect before making changes.");
+      const mate = mateById(useMatesStore.getState().data, mateId);
+      if (!mate) throw new Error("This mate is no longer on this computer.");
+      return mate;
+    };
     const navigation: WorkspaceNavigation = {
+      handoffDestination: {
+        providers: async (projectId) => {
+          projectExists(projectId);
+          const providers = await listHandoffProviders();
+          projectExists(projectId);
+          return providers;
+        },
+        models: async (projectId, provider) => {
+          projectExists(projectId);
+          const project = useStore.getState().projects.find((item) => item.id === projectId)!;
+          const models = await listHandoffModels(project.cwd, provider);
+          projectExists(projectId);
+          return models;
+        },
+        hasThread: (projectId, threadId) =>
+          refreshHandoffThread(projectId, threadId, () => {
+            projectExists(projectId);
+          }),
+      },
+      ...(CHAT_RECAPS_ON
+        ? {
+            chatRecaps: {
+              markRead: async (threadIds) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markChatRecapsRead(threadIds);
+              },
+              markAllRead: async () => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markAllChatRecapsRead();
+              },
+              reply: async (threadId, text) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await replyToChat(threadId, text);
+              },
+            },
+          }
+        : {}),
+      ...(MATES_ON
+        ? {
+            mates: {
+              setPinned: (mateId, pinned) =>
+                collectMateNotices((notify) =>
+                  setMatePinned(mateOnThisComputer(mateId), pinned, notify),
+                ),
+              setUnread: (mateId, unread) =>
+                collectMateNotices((notify) =>
+                  setMateUnread(mateOnThisComputer(mateId), unread, notify),
+                ),
+              stop: (mateId) =>
+                collectMateNotices((notify) => stopMates(mateOnThisComputer(mateId), notify)),
+              edit: (mateId) => useMateEditor.getState().openEdit(mateOnThisComputer(mateId).id),
+              remove: (mateId) => askToRemoveMate(mateOnThisComputer(mateId)),
+            },
+          }
+        : {}),
       prepareAutomation: (draft) => {
         actions();
         return prepareWorkspaceAutomation(draft);
@@ -819,11 +931,14 @@ export function WorkspaceFrameNavigation() {
     const pinnedProjectIdSet = new Set(pinnedProjectIds);
     frame.publish({
       ...(automations ? { automations } : {}),
+      ...(mates ? { mates } : {}),
+      ...(chatRecaps ? { chatRecaps } : {}),
       projects: projects.map((project) => ({
         id: project.id,
         kind: project.kind,
         name: project.name,
         cwd: project.cwd,
+        defaultModelSelection: project.defaultModelSelection,
         ...(project.appearance !== undefined ? { appearance: project.appearance } : {}),
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
@@ -838,16 +953,20 @@ export function WorkspaceFrameNavigation() {
       ...(activeProjectId ? { activeProjectId } : {}),
       threads,
       path,
+      remoteThreadHandoff,
       state,
     });
   }, [
     automations,
+    mates,
+    chatRecaps,
     drafts,
     frame,
     hydrated,
     path,
     paths,
     projects,
+    remoteThreadHandoff,
     pinnedProjectIds,
     shell,
     state,

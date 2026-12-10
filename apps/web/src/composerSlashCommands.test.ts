@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { THREAD_GOAL_MAX_CHARS } from "@synara/contracts";
 
 import {
-  buildDesignSlashCommandPrompt,
   buildGoalSlashCommandPrompt,
   buildReviewPrompt,
   buildSubagentsPrompt,
@@ -663,11 +662,5 @@ describe("composerSlashCommands", () => {
         availableAppCommands: new Set(["fork", "goal"]),
       }),
     ).toBe(false);
-  });
-
-  it("turns a /design brief into a request for a new Synara Design", () => {
-    expect(buildDesignSlashCommandPrompt("  a pricing page for a bike shop \n")).toBe(
-      "Make a new Synara Design from this brief:\n\na pricing page for a bike shop",
-    );
   });
 });

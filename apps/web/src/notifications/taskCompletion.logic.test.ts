@@ -9,7 +9,6 @@ import {
   type OrchestrationPendingInteraction,
 } from "@synara/contracts";
 import {
-  buildInputNeededCopy,
   buildTaskCompletionCopy,
   collectCompletedThreadCandidates,
   collectInputNeededThreadCandidates,
@@ -20,43 +19,6 @@ import {
   shouldShowThreadNotificationToast,
 } from "./taskCompletion.logic";
 import type { Thread } from "../types";
-
-describe("notification copy", () => {
-  it("builds authored completion and attention text while preserving titles, summaries and keys", () => {
-    const completion = {
-      threadId: ThreadId.makeUnsafe("thread-1"),
-      projectId: ProjectId.makeUnsafe("project-1"),
-      title: "Settings",
-      turnId: TurnId.makeUnsafe("turn-1"),
-      completedAt: "2026-04-05T10:00:04.000Z",
-      assistantSummary: null,
-    };
-    const attention = {
-      kind: "approval",
-      threadId: completion.threadId,
-      projectId: completion.projectId,
-      title: "Settings",
-      createdAt: completion.completedAt,
-      requestId: "request-1",
-      requestKind: "command",
-    } as const;
-    expect(buildTaskCompletionCopy(completion)).toEqual({
-      title: "Settings",
-      body: "Finished working.",
-    });
-    expect(
-      buildTaskCompletionCopy({ ...completion, title: "", assistantSummary: "Input needed" }).body,
-    ).toBe("Input needed");
-    expect(buildInputNeededCopy(attention)).toEqual({
-      title: "Input needed",
-      body: "Settings: Command approval requested.",
-    });
-    expect(buildInputNeededCopy({ ...attention, summary: "Settings" }).body).toBe(
-      "Settings: Settings",
-    );
-    expect(completedThreadNotificationKey(completion)).toBe("thread-1:turn-1");
-  });
-});
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {

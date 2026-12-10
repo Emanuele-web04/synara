@@ -53,7 +53,6 @@ import {
   normalizeDevinLiveSessionSelection,
   parseDevinCliModelList,
   pruneDevinToolCallTurnIds,
-  resolveDevinAdapterTimeouts,
   resolveDevinOptionalTimeoutMs,
   resolveDevinLiveSessionModelUid,
   resolveDevinStartModel,
@@ -280,17 +279,6 @@ function makeWedgeTestLayer(factory: ReturnType<typeof makeWedgeRuntimeFactory>)
     Layer.provideMerge(NodeServices.layer),
   );
 }
-
-describe("resolveDevinAdapterTimeouts", () => {
-  it("uses valid environment overrides", () => {
-    expect(
-      resolveDevinAdapterTimeouts({
-        SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS: "1234",
-        SYNARA_DEVIN_TOOL_IDLE_TIMEOUT_MS: "5678",
-      }),
-    ).toEqual({ turnIdleMs: 1234, toolIdleMs: 5678 });
-  });
-});
 
 describe("resolveDevinOptionalTimeoutMs", () => {
   it("falls back to the default when unset or invalid", () => {
@@ -3447,6 +3435,39 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
         expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(6);
+
+        // Devin's sparse MCP permission requests can carry only the stable
+        // permissionRule metadata. It is still an exact tool identity, so the
+        // card is labeled and a session grant sticks to that same tool.
+        const sparseMcp = yield* handles
+          .requestPermission(
+            makePermissionParams("call-9", {
+              _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+            }),
+          )
+          .pipe(Effect.forkChild);
+        yield* flushTimers();
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
+        const sparseOpened = runtimeEvents.findLast((event) => event.type === "request.opened");
+        expect(sparseOpened?.payload?.detail).toBe("mcp__synara__synara_wait_for_threads");
+        yield* adapter.respondToRequest(
+          threadId,
+          sparseOpened!.requestId as never,
+          "acceptForSession",
+        );
+        expect(yield* Fiber.join(sparseMcp)).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+
+        const sameSparseMcp = yield* handles.requestPermission(
+          makePermissionParams("call-10", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+          }),
+        );
+        expect(sameSparseMcp).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -3582,6 +3603,19 @@ describe("Devin permission requests", () => {
           makePermissionParams("call-gw", { kind: null }),
         );
         expect(gateway).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        });
+        expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
+
+        // Devin's real reverse request can be sparse apart from its stable
+        // permissionRule metadata; that exact catalog rule is enough for the
+        // coordinator's gateway auto-approval.
+        const sparseGateway = yield* handles.requestPermission(
+          makePermissionParams("call-gw-sparse", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
+          }),
+        );
+        expect(sparseGateway).toEqual({
           outcome: { outcome: "selected", optionId: "allow-once" },
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);

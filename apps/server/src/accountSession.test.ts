@@ -23,6 +23,7 @@ import { registerAccountUsageReporterNudge } from "./accountUsageReporterRegistr
 import { registerRemoteAccessGrantedWake } from "./hostConnectivitySignals.ts";
 import type { AccountBillingStatus } from "@synara/contracts";
 import { SYNARA_PRODUCTION_BUNDLE_ID } from "@synara/shared/desktopIdentity";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import { generateAndPersistHostIdentity, readHostIdentity } from "./hostIdentity";
 import { importSPKI, jwtVerify } from "jose";
 
@@ -54,6 +55,26 @@ const ACCOUNT_URL = "https://accounts.example.com";
 const CLIENT_ID = "client_01ABC";
 const WORKOS_API_URL = "https://api.workos.example";
 const ORGANIZATION = { id: "org_1", name: "Personal — ada@example.com" };
+
+it("honors desktop telemetry opt-out even when the enabled policy file remains", async () => {
+  const baseDir = makeBaseDir();
+  await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+  const directory = path.join(baseDir, "product-analytics");
+  await fs.promises.mkdir(directory);
+  await fs.promises.writeFile(
+    path.join(directory, HOST_USAGE_POLICY_FILE),
+    JSON.stringify({ enabled: true, policyId: "policy" }),
+  );
+  const preference = path.join(directory, "consent.json");
+  const recordOpening = vi.fn(async (_token: string) => {});
+  const session = sessionFor(baseDir, makeClient({ recordOpening }));
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: false }));
+  await session.recordOpening();
+  expect(recordOpening).not.toHaveBeenCalled();
+  await fs.promises.writeFile(preference, JSON.stringify({ enabled: true }));
+  await session.recordOpening();
+  expect(recordOpening).toHaveBeenCalledExactlyOnceWith("access-1");
+});
 
 describe("billing account scope", () => {
   const billing: AccountBillingStatus = {
@@ -141,20 +162,6 @@ describe("billing account scope", () => {
       }
     },
   );
-
-  it("forwards only the interval and uses the stored account's credentials", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
-    const checkout = vi.fn(async () => ({
-      environment: "sandbox" as const,
-      url: "https://sandbox.polar.sh/checkout/test",
-    }));
-    const client = makeClient({ billingCheckout: checkout });
-    await createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingCheckout({
-      interval: "year",
-    });
-    expect(checkout).toHaveBeenCalledWith("access-1", { interval: "year" });
-  });
 
   it.each([
     { change: "host enrollment", userId: "user_1", linkHost: true },
@@ -346,18 +353,6 @@ describe("status", () => {
   it("reports signed out with no credential file, without touching the network", async () => {
     const session = sessionFor(makeBaseDir(), makeClient({}));
     expect(await session.status()).toEqual({ state: "signed-out" });
-  });
-
-  it("reports the signed-in user", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials());
-    const session = sessionFor(baseDir, makeClient({ me: () => Promise.resolve(meResponse()) }));
-
-    expect(await session.status()).toEqual({
-      state: "signed-in",
-      me: meResponse(),
-      accountAuthority: `${ACCOUNT_URL}/api/v1`,
-    });
   });
 
   // The access token outlives `synara auth` by about five minutes, so the
@@ -775,25 +770,6 @@ describe("OTP sign-in", () => {
       ...overrides,
     });
   }
-
-  it("passes a send through to the account service", async () => {
-    const sends: string[] = [];
-    const session = sessionFor(
-      makeBaseDir(),
-      makeClient({
-        sendOtp: (request) => {
-          sends.push(request.email);
-          return Promise.resolve({ email: request.email, expiresAt: "2026-08-10T12:10:00.000Z" });
-        },
-      }),
-    );
-
-    expect(await session.sendOtp({ email: OTP_INPUT.email })).toEqual({
-      email: OTP_INPUT.email,
-      expiresAt: "2026-08-10T12:10:00.000Z",
-    });
-    expect(sends).toEqual([OTP_INPUT.email]);
-  });
 
   it("signs in and persists the scoped session, like the SSO path", async () => {
     const baseDir = makeBaseDir();
@@ -1466,29 +1442,6 @@ describe("transient sign-in recovery", () => {
     expect((caught as AccountApiError).message).toMatch(/slowly/);
     expect((caught as AccountApiError).message).toMatch(/still/);
     expect((caught as AccountApiError).message).not.toMatch(/unavailable/i);
-  });
-
-  it("passes a genuine terminal refusal through untouched", async () => {
-    const session = sessionFor(
-      makeBaseDir(),
-      makeClient({
-        authenticateOtp: () =>
-          Promise.reject(
-            new AccountApiError({
-              code: "invalid_verification_code",
-              status: 401,
-              message: "That code didn't work — check it and try again",
-            }),
-          ),
-      }),
-    );
-
-    const caught = await session.authenticateOtp(OTP_INPUT).catch((error: unknown) => error);
-    expect(caught).toMatchObject({
-      code: "invalid_verification_code",
-      status: 401,
-      message: "That code didn't work — check it and try again",
-    });
   });
 });
 

@@ -674,6 +674,7 @@ export function parsePermissionRequest(params: Acp.RequestPermissionRequest): Ac
       rawOutput: params.toolCall.rawOutput,
       content: params.toolCall.content,
       locations: params.toolCall.locations,
+      metadata: params.toolCall._meta,
     },
     { fallbackStatus: "pending" },
   );

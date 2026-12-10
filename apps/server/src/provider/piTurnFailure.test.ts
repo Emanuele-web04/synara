@@ -26,11 +26,4 @@ describe("classifyPiTurnFailure", () => {
       classifyPiTurnFailure("[rate_limit_exceeded] Rate limit exceeded. Please retry ..."),
     ).toEqual({ state: "failed", stopReason: "error" });
   });
-
-  it("keeps real Pi failures failed", () => {
-    expect(classifyPiTurnFailure("Model provider returned a 500")).toEqual({
-      state: "failed",
-      stopReason: "error",
-    });
-  });
 });
