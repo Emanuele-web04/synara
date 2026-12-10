@@ -22,6 +22,7 @@ function makeInMemoryAgentSpawner(
   setConfigOption?: (
     request: OfficialAcp.SetSessionConfigOptionRequest,
   ) => OfficialAcp.SetSessionConfigOptionResponse,
+  configOptions?: OfficialAcp.SessionConfigOption[],
 ) {
   const clientToAgent = Effect.runSync(Queue.unbounded<Uint8Array>());
   const agentToClient = Effect.runSync(Queue.unbounded<Uint8Array>());
@@ -49,6 +50,7 @@ function makeInMemoryAgentSpawner(
     }))
     .onRequest(OfficialAcp.methods.agent.session.new, () => ({
       sessionId: FINAL_SESSION_ID,
+      ...(configOptions ? { configOptions } : {}),
     }));
   if (setConfigOption) {
     agentApp.onRequest(OfficialAcp.methods.agent.session.setConfigOption, ({ params }) =>
@@ -161,6 +163,66 @@ describe("AcpSessionRuntime session epoch transition", () => {
       );
     },
   );
+
+  it("retains other options when an empty reply is confirmed by a later sparse update", async () => {
+    const effort = {
+      id: "thought_level",
+      name: "Effort",
+      type: "select",
+      currentValue: "high",
+      options: [{ value: "high", name: "High" }],
+    } satisfies OfficialAcp.SessionConfigOption;
+    const speed = {
+      id: "speed",
+      name: "Speed",
+      type: "select",
+      currentValue: "standard",
+      options: [
+        { value: "standard", name: "Standard" },
+        { value: "ultrafast", name: "Ultrafast" },
+      ],
+    } satisfies OfficialAcp.SessionConfigOption;
+    const confirmedSpeed = { ...speed, currentValue: "ultrafast" };
+    const requestReceived = Deferred.makeUnsafe<void>();
+    const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner(() => {
+      Effect.runSync(Deferred.succeed(requestReceived, undefined));
+      // Older agents can acknowledge a write with an empty JSON-RPC result.
+      return {} as OfficialAcp.SetSessionConfigOptionResponse;
+    }, [effort, speed]);
+    const layer = AcpSessionRuntime.layer({
+      spawn: { command: "in-memory-acp-agent", args: [] },
+      cwd: process.cwd(),
+      clientInfo: { name: "synara-test", version: "0.0.0" },
+      authPolicy: "on-demand",
+      teardownProcessTree: async () => ({ escalated: false, signalErrors: [] }),
+    }).pipe(Layer.provide(spawnerLayer));
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime;
+        yield* runtime.start();
+        expect(yield* runtime.getConfigOptions).toEqual([effort, speed]);
+
+        const write = yield* runtime.setConfigOption("speed", "ultrafast").pipe(Effect.forkChild);
+        yield* Deferred.await(requestReceived);
+        yield* Effect.promise(() => flushTransport());
+        yield* Effect.promise(() =>
+          getAgentConnection().client.notify(OfficialAcp.methods.client.session.update, {
+            sessionId: FINAL_SESSION_ID,
+            update: { sessionUpdate: "config_option_update", configOptions: [confirmedSpeed] },
+          }),
+        );
+
+        const response = yield* Fiber.join(write);
+        const cached = yield* runtime.getConfigOptions;
+        expect(response.configOptions?.map((option) => option.id)).toEqual(
+          expect.arrayContaining(["thought_level", "speed"]),
+        );
+        expect(response.configOptions).toEqual(cached);
+        expect(cached).toEqual(expect.arrayContaining([effort, confirmedSpeed]));
+      }).pipe(Effect.provide(layer), Effect.scoped),
+    );
+  });
 
   it("applies a session/update that arrives during the setSessionEpoch transition window exactly once", async () => {
     const { spawnerLayer, getAgentConnection } = makeInMemoryAgentSpawner();

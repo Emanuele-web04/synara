@@ -6789,6 +6789,7 @@ const makeDevinConfigFixture = (
     type: "select",
     currentValue: effort,
     options: [
+      { value: "low", name: "Low" },
       { value: "medium", name: "Medium" },
       { value: "high", name: "High" },
     ],
@@ -6806,6 +6807,77 @@ const makeDevinConfigFixture = (
 ];
 
 describe("Devin independent model config axes", () => {
+  it.each([false, true])(
+    "blocks the prompt when a config response omits the requested effort (after speed=%s)",
+    async (afterSpeed) => {
+      const configOptions: Acp.SessionConfigOption[] = [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-1-medium",
+          options: [{ value: "swe-2-1-medium", name: "SWE 2.1" }],
+        },
+        ...makeDevinConfigFixture(),
+      ];
+      const handles = makeDevinFeatureRuntime({ configOptions });
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "thought_level" && afterSpeed
+              ? makeDevinConfigFixture("high")
+              : makeDevinConfigFixture("medium", "ultrafast").filter(
+                  (option) => option.id === "speed",
+                ),
+        }),
+      );
+      const modelSelection = {
+        provider: "devin" as const,
+        model: "swe-2.1",
+        options: { modelVariant: "swe-2-1-medium" },
+      };
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-missing-config-ack");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            modelSelection,
+          });
+          return yield* adapter
+            .sendTurn({
+              threadId,
+              input: "check settings",
+              attachments: [],
+              modelSelection: {
+                ...modelSelection,
+                options: { ...modelSelection.options, thought_level: "high", speed: "ultrafast" },
+              },
+            })
+            .pipe(Effect.result);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              { ...handles.runtime, setConfigOption },
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { issue: "Devin did not confirm 'high' for the 'thought_level' config option." },
+      });
+      expect(setConfigOption).toHaveBeenCalledTimes(afterSpeed ? 2 : 1);
+      expect(handles.calls).toEqual([]);
+    },
+  );
+
   it.each([true, false])(
     "uses the advertised option IDs and verifies earlier writes (confirmed=%s)",
     async (confirmed) => {
@@ -6849,137 +6921,62 @@ describe("Devin independent model config axes", () => {
   );
 
   it("applies advertised thought_level and speed values through config options", async () => {
-    const writes: Array<[string, string]> = [];
-    const runtime = {
-      getConfigOptions: Effect.succeed([
-        {
-          id: "thought_level",
-          type: "select",
-          currentValue: "max",
-          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
-        },
-        {
-          id: "speed",
-          type: "select",
-          currentValue: "standard",
-          options: [{ value: "standard" }, { value: "ultrafast" }],
-        },
-      ] as never),
-      setConfigOption: (configId: string, value: string) =>
-        Effect.sync(() => {
-          writes.push([configId, value]);
-          return { configOptions: [] };
-        }),
-    } as never;
+    const setConfigOption = vi.fn((id: string, value: string | boolean) =>
+      Effect.succeed({
+        configOptions:
+          id === "thought_level"
+            ? makeDevinConfigFixture(String(value))
+            : makeDevinConfigFixture("high", String(value)),
+      }),
+    );
 
     await Effect.runPromise(
       applyDevinModelConfigOptions({
-        runtime,
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
         options: { thought_level: "high", speed: "ultrafast" },
         operation: "test",
       }),
     );
-    expect(writes).toEqual([
+    expect(setConfigOption.mock.calls).toEqual([
       ["thought_level", "high"],
       ["speed", "ultrafast"],
     ]);
   });
 
-  it("maps a valid legacy reasoningEffort onto the thought_level axis", async () => {
-    // Non-fusion selections persist effort as generic 'reasoningEffort'; the
-    // live session only understands thought_level. A valid legacy value must
-    // apply through that axis instead of being silently dropped.
-    const writes: Array<[string, string]> = [];
-    const runtime = {
-      getConfigOptions: Effect.succeed([
-        {
-          id: "thought_level",
-          type: "select",
-          currentValue: "max",
-          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
-        },
-      ] as never),
-      setConfigOption: (configId: string, value: string) =>
-        Effect.sync(() => {
-          writes.push([configId, value]);
-          return { configOptions: [] };
-        }),
-    } as never;
+  it.each([
+    { options: { reasoningEffort: "low" }, effort: "low" },
+    { options: { thought_level: "high", reasoningEffort: "low" }, effort: "high" },
+  ])("resolves the legacy or explicit effort to $effort", async ({ options, effort }) => {
+    const setConfigOption = vi.fn((_id: string, value: string | boolean) =>
+      Effect.succeed({ configOptions: makeDevinConfigFixture(String(value)) }),
+    );
 
     await Effect.runPromise(
       applyDevinModelConfigOptions({
-        runtime,
-        options: { reasoningEffort: "low" },
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
+        options,
         operation: "test",
       }),
     );
-    expect(writes).toEqual([["thought_level", "low"]]);
+    expect(setConfigOption.mock.calls).toEqual([["thought_level", effort]]);
   });
 
-  it("prefers explicit thought_level over legacy reasoningEffort", async () => {
-    const writes: Array<[string, string]> = [];
-    const runtime = {
-      getConfigOptions: Effect.succeed([
-        {
-          id: "thought_level",
-          type: "select",
-          currentValue: "max",
-          options: ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
-        },
-      ] as never),
-      setConfigOption: (configId: string, value: string) =>
-        Effect.sync(() => {
-          writes.push([configId, value]);
-          return { configOptions: [] };
-        }),
-    } as never;
+  it.each([
+    { fastMode: true, speed: "ultrafast" },
+    { fastMode: false, speed: "standard" },
+  ])("resolves legacy fastMode to $speed", async ({ fastMode, speed }) => {
+    const setConfigOption = vi.fn((_id: string, value: string | boolean) =>
+      Effect.succeed({ configOptions: makeDevinConfigFixture("medium", String(value)) }),
+    );
 
     await Effect.runPromise(
       applyDevinModelConfigOptions({
-        runtime,
-        options: { thought_level: "high", reasoningEffort: "low" },
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
+        options: { fastMode },
         operation: "test",
       }),
     );
-    expect(writes).toEqual([["thought_level", "high"]]);
-  });
-
-  it("maps legacy fastMode onto the independent speed axis", async () => {
-    const writes: Array<[string, string]> = [];
-    const runtime = {
-      getConfigOptions: Effect.succeed([
-        {
-          id: "speed",
-          type: "select",
-          currentValue: "standard",
-          options: [{ value: "standard" }, { value: "ultrafast" }],
-        },
-      ] as never),
-      setConfigOption: (configId: string, value: string) =>
-        Effect.sync(() => {
-          writes.push([configId, value]);
-          return { configOptions: [] };
-        }),
-    } as never;
-
-    await Effect.runPromise(
-      applyDevinModelConfigOptions({
-        runtime,
-        options: { fastMode: true },
-        operation: "test",
-      }),
-    );
-    expect(writes).toEqual([["speed", "ultrafast"]]);
-
-    writes.length = 0;
-    await Effect.runPromise(
-      applyDevinModelConfigOptions({
-        runtime,
-        options: { fastMode: false },
-        operation: "test",
-      }),
-    );
-    expect(writes).toEqual([["speed", "standard"]]);
+    expect(setConfigOption.mock.calls).toEqual([["speed", speed]]);
   });
 
   it.each(["first write was ignored", "second write reset the first"] as const)(

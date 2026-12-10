@@ -145,6 +145,12 @@ Those sessions did not advertise a speed selector. Tests with an ACP fixture
 cover speed and effort under alternate option IDs, along with validation before
 any write when a requested selector is absent or empty.
 
+Synara checks every applied effort and speed value before sending the prompt.
+An explicit config response that omits an applied option fails confirmation.
+When a reply is empty and an ACP notification confirms the write, Synara checks
+the updated catalog, including previously known options carried forward from
+partial notifications.
+
 ## Model uid namespaces (verified 2026-12-02)
 
 The live session enum and the CLI discovery catalog (`devin models list`) use

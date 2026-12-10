@@ -2061,10 +2061,7 @@ export function applyDevinModelConfigOptions(input: {
       // A later write can also change settings that were already applied.
       for (const [appliedId, requested] of writes.slice(0, index + 1)) {
         const reported = findSessionConfigOption(response.configOptions, appliedId);
-        if (
-          reported &&
-          (reported.type !== "select" || reported.currentValue.trim() !== requested)
-        ) {
+        if (reported?.type !== "select" || reported.currentValue.trim() !== requested) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
             operation: input.operation,

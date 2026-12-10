@@ -1576,13 +1576,14 @@ const makeAcpSessionRuntime = (
     const acp = yield* makeOfficialSdkClient(child, runtimeScope, options);
 
     const resolveConfigOptionUpdateWaiters = (
+      changes: ReadonlyArray<Acp.SessionConfigOption>,
       configOptions: ReadonlyArray<Acp.SessionConfigOption>,
     ): Effect.Effect<void> =>
       Ref.modify(configOptionUpdateWaitersRef, (waiters) => {
         const resolved: ConfigOptionUpdateWaiter[] = [];
         const pending: ConfigOptionUpdateWaiter[] = [];
         for (const waiter of waiters) {
-          const configOption = findSessionConfigOption(configOptions, waiter.configId);
+          const configOption = findSessionConfigOption(changes, waiter.configId);
           if (configOption && configOptionCurrentValueMatches(configOption, waiter.value)) {
             resolved.push(waiter);
           } else {
@@ -1821,17 +1822,20 @@ const makeAcpSessionRuntime = (
               return runLoggedRequest(
                 "session/set_config_option",
                 requestPayload,
-                acp.raw
-                  .request("session/set_config_option", requestPayload)
-                  .pipe(
-                    Effect.flatMap((response) =>
-                      decodeSetSessionConfigOptionResponse(
-                        response,
-                        waitForConfigOptionUpdate(configId, value),
-                      ),
-                    ),
-                  ),
-              ).pipe(Effect.tap((response) => updateConfigOptions(response)));
+                acp.raw.request("session/set_config_option", requestPayload).pipe(
+                  Effect.flatMap((response) => {
+                    const decoded = decodeSetSessionConfigOptionResponse(
+                      response,
+                      waitForConfigOptionUpdate(configId, value),
+                    );
+                    // A notification has already updated the cache. Reapplying its
+                    // snapshot could overwrite a more recent notification.
+                    return isEmptyRecord(response)
+                      ? decoded
+                      : decoded.pipe(Effect.tap(updateConfigOptions));
+                  }),
+                ),
+              );
             }),
           ),
         ),
@@ -2528,6 +2532,7 @@ const processSessionUpdate = ({
   readonly retainReplayToolState: boolean;
   readonly assistantItemScope?: AcpSessionRuntimeOptions["assistantItemScope"];
   readonly resolveConfigOptionUpdateWaiters: (
+    changes: ReadonlyArray<Acp.SessionConfigOption>,
     configOptions: ReadonlyArray<Acp.SessionConfigOption>,
   ) => Effect.Effect<void>;
   readonly params: Acp.SessionNotification;
@@ -2547,10 +2552,10 @@ const processSessionUpdate = ({
 
     if (update.sessionUpdate === "config_option_update") {
       if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-      yield* Ref.update(configOptionsRef, (currentOptions) =>
+      const configOptions = yield* Ref.updateAndGet(configOptionsRef, (currentOptions) =>
         mergeSessionConfigOptions(currentOptions, update.configOptions),
       );
-      yield* resolveConfigOptionUpdateWaiters(update.configOptions);
+      yield* resolveConfigOptionUpdateWaiters(update.configOptions, configOptions);
       return;
     }
 
