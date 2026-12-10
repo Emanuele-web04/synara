@@ -1147,6 +1147,10 @@ hashes the literal path, which differs between macOS and Linux `runner.temp`.
 The version also hashes the compression method; cross-OS cache restore is
 therefore unproven, and if it misses, the 30-day artifact serves the same key.
 
+Since December 11 the macOS packaging legs no longer `need` these jobs; the
+one-source rule moved to the publishers (see
+[macOS legs start at preflight](#macos-legs-start-at-preflight-december-11)).
+
 Changing `find-cua-artifact.mjs` changes every Cua cache key. Its push to `main`
 triggers the producer; let that run finish before the next tag, or that release
 compiles Cua from source once.
@@ -1264,14 +1268,15 @@ Every packaging leg had `needs: build_portable`, so its checkout, install and Cu
 restore started only after the 185 s portable build. That setup measured about
 120 s on macOS x64 (checkout 13 s, install 76 s, Cua restore 20 s), 165 s on
 Windows (install 145 s) and 50 s on macOS arm64. The legs now need only
-preflight (and, on macOS, the icon catalog jobs), run that setup while
+preflight (and, on macOS until December 11, the icon catalog jobs), run that setup while
 `build_portable` builds, and wait in a step placed right before
 `Restore portable outputs`. `release` and `publish_cli` still need
 `build_portable` directly and require it to succeed.
 
 The removed Intel wait (`wait-for-release-job.ts`) polled the job list for one
 job name and failed the v2.0.0 release when GitHub listed two queued jobs with
-that name. This wait (`scripts/wait-for-portable-build.ts`) keys on this run's
+that name. This wait (`scripts/wait-for-portable-build.ts`, generalized on
+December 11 into `scripts/wait-for-run-artifact.ts`) keys on this run's
 `portable-build` artifact instead. On a first attempt that artifact alone
 decides: one is imported, two fail closed. The job list is only read while no
 artifact exists, to fail fast when `build_portable` has failed; duplicate names
@@ -1302,6 +1307,51 @@ they no longer depend on it. `release-smoke.ts` fails if packaging needs
 checkpoint guard, optional or unbounded, if the restore does not import its ID,
 or if a publisher stops awaiting `build_portable`. The saving is unmeasured on
 hosted runners until a build-only dispatch.
+
+### macOS legs start at preflight (December 11)
+
+The macOS legs still had `needs: [preflight, restore_mac_icon, build_mac_icon]`.
+In build-only run
+[48666930233](https://github.com/Emanuele-web04/synara/actions/runs/48666930233)
+(seconds from run start) the Linux icon restore sat 92 s in the runner queue and
+ended at +135, so the macOS x64 leg was created at +135 and started at +192,
+while the Linux and Windows legs were created at +16. Its setup (checkout 13 s,
+install 97 s, icon download 4 s, Cua restore 40 s, portable restore 14 s) put
+`Build desktop artifact` at about +375, 130 s after the portable artifact
+existed (+247). The arm64 leg was still queued for `macos-15` at +500.
+
+Both macOS legs now need only preflight and are created with the other legs.
+After Cua provisioning they wait for this attempt's `mac-icon-catalog` artifact
+with the portable-build machinery, generalized to an artifact name and its
+producer jobs (`scripts/wait-for-run-artifact.ts`,
+`scripts/lib/run-artifact-wait.ts`). The producers are `Restore macOS icon` (on
+an exact hit) and `Compile macOS icon` (after a miss). The rules are the
+portable-build wait's, per producer name: one artifact on a first attempt is
+imported and two fail closed; a producer that completes without success fails
+the wait at once, except that a skipped producer is not a failure while
+another can still upload; a rerun imports its own upload or, when every
+producer was carried over successfully, the newest earlier one. The download
+uses the resolved artifact ID from this run. The deadline (40 minutes) exceeds
+both producers' 10-minute timeouts one after the other; the step (45) and the
+job (75) back it up.
+
+`build_mac.if` used to enforce the one-source rule. `release` and `publish_cli`
+now need both icon jobs and require a successful restore with a hit and a
+skipped compile, or a successful restore with a miss and a successful compile.
+`publish_cli` therefore checks every result explicitly behind `!cancelled()`,
+because a skipped compile would otherwise skip it. `release-smoke.ts` evaluates
+both publishers for every restore result, hit and compile result and for
+`build_icon == 'false'`, fails if a macOS leg needs either icon job again, and
+checks the wait's arguments, guard, bound and the by-ID download.
+
+Expected effect on the x64 leg: it is created 119 s earlier (+16 instead of
++135). If its queue and setup match the measured run, it reaches the portable
+wait at about +223 and starts packaging after the portable restore at about
++261 instead of +375, about 114 s earlier; the portable artifact, not the icon,
+bounds it. None of this is measured on hosted runners yet. The arm64 leg joins
+the `macos-15` queue 119 s earlier; whether that shortens its queue is also
+unmeasured. On the miss path the compile's queue (3–339 s measured) now overlaps
+the leg's setup instead of preceding it.
 
 ### Release checkout depth
 
@@ -1650,8 +1700,8 @@ repeatable percentage to cache placement alone.
 In v1.6.6 the shared Cua preparation matrix delayed every installer. The
 Apple Silicon job was cancelled after 15 minutes without a runner, and even
 the completed Linux preparation jobs could not proceed to packaging. The
-release now provisions Cua inside each macOS or Linux packaging job once any
-required icon catalog is ready, while portable outputs are still building (see
+release now provisions Cua inside each macOS or Linux packaging job while
+portable outputs and the icon catalog are still being produced (see
 [the portable build wait](#portable-build-wait-in-the-packaging-job)). This removes a
 runner allocation and the same-run artifact transfer per platform. The
 separate native-only workflow stage still supports targeted qualification

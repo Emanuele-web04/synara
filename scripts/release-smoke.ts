@@ -245,6 +245,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     env?: Record<string, string>;
     with?: Record<string, string>;
     shell?: string;
+    background?: boolean;
+    wait?: string | string[];
     "timeout-minutes"?: number;
     "continue-on-error"?: boolean | string;
   };
@@ -364,7 +366,9 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   ) {
     throw new Error("Checkpoint lookup must run only on retries.");
   }
-  const restore = nativeSteps.find((step) => step.with?.["artifact-ids"]);
+  const restore = nativeSteps.find(
+    (step) => step.with?.["artifact-ids"] === "${{ steps.checkpoint_lookup.outputs.artifact_id }}",
+  );
   if (
     !restore ||
     restore.with?.["run-id"] !== "${{ github.run_id }}" ||
@@ -536,31 +540,30 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     needs: Record<string, unknown>,
     cancelled: () => boolean,
   ) => boolean;
-  const prerequisites = ["preflight", "restore_mac_icon", "build_mac_icon"];
+  const prerequisites = ["preflight"];
   const dependencies = macBuildJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
-  for (const name of prerequisites)
-    if (!dependencies.includes(name)) throw new Error(`Packaging does not await ${name}.`);
-  // Packaging installs and provisions while build_portable runs, then waits
-  // in-job for its artifact (checked below); `needs` would idle that setup.
+  if (dependencies.length !== 1 || dependencies[0] !== "preflight")
+    throw new Error("macOS packaging must depend only on preflight.");
+  // Packaging installs and provisions while the icon catalog and portable
+  // JavaScript are produced, then waits in-job for both artifacts (checked
+  // below); `needs` would idle that setup on a runner queue.
   for (const independentJob of [
     "quality",
     "web_tests",
     "server_tests",
     "prepare_cua",
     "build_portable",
-  ])
+    "restore_mac_icon",
+    "build_mac_icon",
+  ]) {
     if (dependencies.includes(independentJob))
       throw new Error(`Packaging unnecessarily waits for ${independentJob}.`);
-  if (predicate.includes("build_portable"))
-    throw new Error("macOS packaging admission must not read build_portable.");
-  // Baseline: an exact icon catalog miss compiled on macOS 26.
-  const successful: Record<string, { result: string; outputs?: Record<string, string> }> =
-    Object.fromEntries(prerequisites.map((name) => [name, { result: "success" }]));
-  successful.preflight = {
-    result: "success",
-    outputs: { package_artifacts: "true", build_icon: "true" },
+    if (predicate.includes(independentJob))
+      throw new Error(`macOS packaging admission must not read ${independentJob}.`);
+  }
+  const successful: Record<string, { result: string; outputs?: Record<string, string> }> = {
+    preflight: { result: "success", outputs: { package_artifacts: "true", build_icon: "true" } },
   };
-  successful.restore_mac_icon = { result: "success", outputs: { hit: "" } };
   if (!admits(successful, () => false)) throw new Error("Valid packaging is blocked.");
   if (admits(successful, () => true)) throw new Error("Cancelled release can package artifacts.");
   for (const name of prerequisites) {
@@ -569,23 +572,19 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         throw new Error(`Packaging admitted ${name}=${result}.`);
     }
   }
-  // An exact hit publishes the catalog from Linux and skips the macOS compile.
-  // The catalog must come from exactly one verified source; a hit never
-  // excuses a failed restore, and a miss never excuses a missing compile.
-  const restored = {
-    ...successful,
-    restore_mac_icon: { result: "success", outputs: { hit: "true" } },
-    build_mac_icon: { result: "skipped" },
-  };
-  if (!admits(restored, () => false)) throw new Error("A verified icon catalog hit is blocked.");
-  for (const result of ["success", "failure", "cancelled", ""])
-    if (admits({ ...restored, build_mac_icon: { result } }, () => false))
-      throw new Error(`Packaging admitted an icon hit with build_mac_icon=${result}.`);
-  for (const result of ["failure", "cancelled", "skipped", ""])
-    if (
-      admits({ ...restored, restore_mac_icon: { result, outputs: { hit: "true" } } }, () => false)
+  if (
+    admits(
+      {
+        ...successful,
+        preflight: {
+          result: "success",
+          outputs: { package_artifacts: "false", build_icon: "true" },
+        },
+      },
+      () => false,
     )
-      throw new Error(`Packaging admitted an icon hit from restore_mac_icon=${result}.`);
+  )
+    throw new Error("macOS packaging can start for a build-only stage without artifacts.");
   if (
     admits(
       {
@@ -625,60 +624,126 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       if (admitsNonMac({ ...nonMacNeeds, [job]: { ...successful[job], result } }, () => false))
         throw new Error(`Non-macOS packaging admitted ${job}=${result}.`);
   }
-  // Without `needs: build_portable`, packaging must wait for this attempt's
-  // portable-build artifact itself, keyed on the artifact rather than a job
-  // name, and import exactly the ID the wait resolved. The publishers below
-  // still await build_portable directly.
-  const portableProducer = (
-    parseYaml(workflow) as { jobs: Record<string, { name?: string; "timeout-minutes"?: number }> }
-  ).jobs.build_portable;
-  const waitSteps = nativeSteps.filter((step) =>
-    step.run?.includes("scripts/wait-for-portable-build.ts"),
-  );
-  const portableWait = waitSteps[0];
-  const waitMinutes = Number(portableWait?.run?.match(/--timeout-minutes (\d+)$/)?.[1]);
+  // Without `needs` on their producers, packaging must wait for this attempt's
+  // portable-build and (macOS) mac-icon-catalog artifacts itself, keyed on the
+  // artifact rather than a job name, and import exactly the ID each wait
+  // resolved. The publishers below still await every producer directly.
+  const producerJobs = (
+    parseYaml(workflow) as {
+      jobs: Record<string, { name?: string; if?: string; "timeout-minutes"?: number }>;
+    }
+  ).jobs;
+  const checkpointGuard = "steps.restore_checkpoint.outcome != 'success'";
+  const packagingMinutes = Object.values(platformDefinition.jobs)[0]!["timeout-minutes"];
+  const verifyArtifactWait = (options: {
+    readonly artifact: string;
+    readonly id: string;
+    readonly guard: string;
+    readonly producers: readonly string[];
+    readonly description: string;
+  }) => {
+    const waits = nativeSteps.filter((step) =>
+      step.run?.includes(`scripts/wait-for-run-artifact.ts --artifact ${options.artifact} `),
+    );
+    const wait = waits[0];
+    const producers = options.producers.map((job) => producerJobs[job]);
+    const minutes = Number(wait?.run?.match(/ --timeout-minutes (\d+)$/)?.[1]);
+    const producerArgs = producers.map((job) => ` --producer-job "${job?.name}"`).join("");
+    if (
+      waits.length !== 1 ||
+      producers.some((job) => !job?.name) ||
+      wait?.run !==
+        `node scripts/wait-for-run-artifact.ts --artifact ${options.artifact}${producerArgs} --timeout-minutes ${minutes}` ||
+      wait.id !== options.id ||
+      wait.shell !== "bash" ||
+      wait.env?.GH_TOKEN !== "${{ github.token }}" ||
+      wait.if !== options.guard ||
+      wait["continue-on-error"] !== undefined ||
+      wait.background !== undefined ||
+      !(verifyIndex < nativeSteps.indexOf(wait)) ||
+      nativeSteps.some((step) => step.with?.name === options.artifact)
+    )
+      throw new Error(
+        `Packaging must wait for this attempt's ${options.artifact} artifact (${options.description}).`,
+      );
+    // The deadline outlasts its producers one after the other; the step and the
+    // job outlast the deadline.
+    const producerMinutes = producers.map((job) => job!["timeout-minutes"]);
+    const stepMinutes = wait["timeout-minutes"];
+    if (
+      producerMinutes.some((value) => typeof value !== "number") ||
+      typeof stepMinutes !== "number" ||
+      typeof packagingMinutes !== "number" ||
+      !(minutes > producerMinutes.reduce<number>((sum, value) => sum + value!, 0)) ||
+      !(stepMinutes > minutes) ||
+      !(packagingMinutes > stepMinutes)
+    )
+      throw new Error(
+        `The ${options.artifact} wait must be bounded above its producers' timeouts.`,
+      );
+    return nativeSteps.indexOf(wait);
+  };
+  const waitIndex = verifyArtifactWait({
+    artifact: "portable-build",
+    id: "portable_build",
+    guard: checkpointGuard,
+    producers: ["build_portable"],
+    description: "build_portable",
+  });
   const portableRestores = nativeSteps.filter(
     (step) => step.uses === "./.github/actions/restore-portable-build",
   );
   const portableRestore = portableRestores[0];
-  const checkpointGuard = "steps.restore_checkpoint.outcome != 'success'";
-  const waitIndex = portableWait ? nativeSteps.indexOf(portableWait) : -1;
   const portableRestoreIndex = portableRestore ? nativeSteps.indexOf(portableRestore) : -1;
   if (
-    waitSteps.length !== 1 ||
     portableRestores.length !== 1 ||
-    !portableProducer?.name ||
-    portableWait?.run !==
-      `node scripts/wait-for-portable-build.ts --producer-job "${portableProducer.name}" --timeout-minutes ${waitMinutes}` ||
-    portableWait.id !== "portable_build" ||
-    portableWait.shell !== "bash" ||
-    portableWait.env?.GH_TOKEN !== "${{ github.token }}" ||
-    portableWait.if !== checkpointGuard ||
-    portableWait["continue-on-error"] !== undefined ||
     portableRestore?.if !== checkpointGuard ||
     portableRestore["continue-on-error"] !== undefined ||
     portableRestore.with?.["artifact-id"] !== "${{ steps.portable_build.outputs.artifact_id }}" ||
-    !(verifyIndex < waitIndex && waitIndex + 1 === portableRestoreIndex) ||
-    !(portableRestoreIndex < buildIndex) ||
-    nativeSteps.some((step) => step.with?.name === "portable-build")
+    waitIndex + 1 !== portableRestoreIndex ||
+    !(portableRestoreIndex < buildIndex)
   ) {
     throw new Error(
       "Packaging must wait for this attempt's portable-build artifact and import the ID it resolved.",
     );
   }
-  // The wait outlasts the producer's own timeout; the step and job outlast it.
-  const waitStepMinutes = portableWait["timeout-minutes"];
-  const packagingMinutes = Object.values(platformDefinition.jobs)[0]!["timeout-minutes"];
+  // The icon catalog has two producers: the Linux restore on an exact hit, the
+  // xcode-27 compile after a miss. The wait fails fast when either ends without
+  // success and the download imports the one ID it resolved, from this run.
+  const macGuard = `inputs.platform == 'mac' && ${checkpointGuard}`;
+  const iconWaitIndex = verifyArtifactWait({
+    artifact: "mac-icon-catalog",
+    id: "mac_icon",
+    guard: macGuard,
+    producers: ["restore_mac_icon", "build_mac_icon"],
+    description: "restore_mac_icon or build_mac_icon",
+  });
+  const iconDownload = nativeSteps[iconWaitIndex + 1];
+  const iconCatalogIndex = nativeSteps.findIndex((step) =>
+    step.run?.includes(
+      'echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"',
+    ),
+  );
+  const iconCatalog = nativeSteps[iconCatalogIndex];
   if (
-    typeof portableProducer["timeout-minutes"] !== "number" ||
-    typeof waitStepMinutes !== "number" ||
-    typeof packagingMinutes !== "number" ||
-    !(waitMinutes > portableProducer["timeout-minutes"]) ||
-    !(waitStepMinutes > waitMinutes) ||
-    !(packagingMinutes > waitStepMinutes)
-  ) {
-    throw new Error("The portable-build wait must be bounded above build_portable's timeout.");
-  }
+    iconDownload?.name !== "Download macOS icon catalog" ||
+    !iconDownload.uses?.startsWith("actions/download-artifact@") ||
+    iconDownload.if !== macGuard ||
+    iconDownload["continue-on-error"] !== undefined ||
+    iconDownload.with?.["artifact-ids"] !== "${{ steps.mac_icon.outputs.artifact_id }}" ||
+    iconDownload.with?.name !== undefined ||
+    iconDownload.with?.["run-id"] !== "${{ github.run_id }}" ||
+    iconDownload.with?.repository !== "${{ github.repository }}" ||
+    iconDownload.with?.path !== "${{ runner.temp }}/mac-icon" ||
+    !iconCatalog ||
+    iconCatalog.if !== macGuard ||
+    !iconCatalog.run?.includes('test -s "$RUNNER_TEMP/mac-icon/Assets.car"') ||
+    !(iconWaitIndex + 1 < iconCatalogIndex && iconCatalogIndex < buildIndex) ||
+    nativeSteps.filter((step) => step.run?.includes("SYNARA_MAC_ICON_CATALOG=")).length !== 1
+  )
+    throw new Error(
+      "macOS packaging must download only the mac-icon-catalog ID its wait resolved, before packaging.",
+    );
   // The restore action downloads by that ID when given one and by name only
   // for jobs that `need` build_portable; both feed the same verified import.
   const restoreAction = (
@@ -823,6 +888,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       "web_tests",
       "server_tests",
       "build_portable",
+      "restore_mac_icon",
+      "build_mac_icon",
       "build_mac",
       "build",
     ])
@@ -850,7 +917,10 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         publish_release: "true",
         is_prerelease: "false",
         build_server: buildServer,
+        build_icon: "true",
       };
+      // Baseline: an exact icon catalog miss compiled on xcode-27.
+      needs.restore_mac_icon!.outputs = { hit: "" };
       if (name === "release" && buildServer === "false") {
         needs.build_server_tarball!.result = "skipped";
         needs.build_ssh_runtime!.result = "skipped";
@@ -904,6 +974,34 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
             );
         }
     }
+    // The macOS legs import the icon catalog without `needs`, so publication
+    // carries the rule they used to: exactly one verified source, an exact
+    // restore with the compile skipped or a miss with a successful compile. A
+    // hit never excuses a failed restore, and a miss never excuses a missing
+    // compile.
+    const results = ["success", "failure", "cancelled", "skipped", ""];
+    for (const restoreResult of results)
+      for (const hit of ["true", ""])
+        for (const compileResult of results) {
+          const needs = successfulNeeds();
+          needs.restore_mac_icon = { result: restoreResult, outputs: { hit } };
+          needs.build_mac_icon = { result: compileResult, outputs: {} };
+          const oneSource =
+            restoreResult === "success" &&
+            ((hit === "true" && compileResult === "skipped") ||
+              (hit !== "true" && compileResult === "success"));
+          if (allows(needs) !== oneSource || allows(needs, true))
+            throw new Error(
+              `${name} admits restore_mac_icon=${restoreResult} (hit=${hit}) with build_mac_icon=${compileResult}.`,
+            );
+        }
+    // A scope without macOS (build_icon == 'false') skips both icon jobs and
+    // can never publish.
+    const withoutMac = successfulNeeds();
+    withoutMac.preflight!.outputs.build_icon = "false";
+    withoutMac.restore_mac_icon = { result: "skipped", outputs: {} };
+    withoutMac.build_mac_icon = { result: "skipped", outputs: {} };
+    if (allows(withoutMac)) throw new Error(`${name} publishes a scope without the icon catalog.`);
   }
   const serverJob = workflow.slice(
     workflow.indexOf("  build_server_tarball:\n"),

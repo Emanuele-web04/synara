@@ -340,7 +340,9 @@ jobs:
 
   # The default-branch producer (cua-release-cache.yml) compiles this catalog
   # for every icon source. A Linux runner restores the exact key and publishes
-  # it as this run's artifact; macOS 26 compiles only on a miss.
+  # it as this run's artifact; xcode-27 compiles only on a miss. The macOS legs
+  # do not `need` either job: they wait in-job for this run's mac-icon-catalog
+  # (release-platform.yml), and publication requires the one valid outcome.
   restore_mac_icon:
     name: Restore macOS icon
     if: needs.preflight.outputs.build_icon == 'true'
@@ -505,13 +507,15 @@ jobs:
 
   build_mac:
     name: Build ${{ matrix.label }}
-    # The icon catalog comes from exactly one source: a verified exact restore
-    # (compile skipped) or the macOS 26 compile after a successful miss.
-    # Packaging legs do not `need` build_portable: they install and provision
-    # while it builds, then wait in-job for its artifact (release-platform.yml).
-    # Publication still awaits build_portable directly.
-    needs: [preflight, restore_mac_icon, build_mac_icon]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) }}
+    # Packaging legs need only preflight: they install and provision while the
+    # icon catalog and portable JavaScript are produced, then wait in-job for
+    # this run's mac-icon-catalog and portable-build artifacts
+    # (release-platform.yml). The catalog comes from exactly one source, a
+    # verified exact restore (compile skipped) or the xcode-27 compile after a
+    # successful miss; GitHub and npm publication require that outcome and
+    # build_portable directly.
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -536,7 +540,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.label }}
-    # Non-macOS installers do not consume the Mac icon catalog, and wait for
+    # Non-macOS installers do not consume the Mac icon catalog; they wait for
     # the portable build in-job like the macOS legs.
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_non_mac == 'true' }}
@@ -552,9 +556,19 @@ jobs:
 
   publish_cli:
     name: Publish CLI to npm
-    # Prereleases never touch the npm `latest` dist-tag.
-    if: ${{ needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' }}
-    needs: [preflight, quality, web_tests, server_tests, build_mac, build, build_portable]
+    # Prereleases never touch the npm `latest` dist-tag. A skipped icon compile
+    # is the valid hit outcome, so every result is checked explicitly.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' && needs.build_portable.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) }}
+    needs:
+      - preflight
+      - quality
+      - web_tests
+      - server_tests
+      - build_portable
+      - restore_mac_icon
+      - build_mac_icon
+      - build_mac
+      - build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -705,13 +719,18 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' && needs.build_portable.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
+    # The macOS legs import the icon catalog without `needs`; only the one
+    # valid icon outcome (exact restore, or a miss and a successful compile) can
+    # publish what they packaged.
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.quality.result == 'success' && needs.web_tests.result == 'success' && needs.server_tests.result == 'success' && needs.build_portable.result == 'success' && needs.build_mac.result == 'success' && needs.build.result == 'success' && needs.restore_mac_icon.result == 'success' && ((needs.restore_mac_icon.outputs.hit == 'true' && needs.build_mac_icon.result == 'skipped') || (needs.restore_mac_icon.outputs.hit != 'true' && needs.build_mac_icon.result == 'success')) && ((needs.build_server_tarball.result == 'success' && needs.build_ssh_runtime.result == 'success') || (needs.preflight.outputs.build_server == 'false' && needs.build_server_tarball.result == 'skipped' && needs.build_ssh_runtime.result == 'skipped')) }}
     needs:
       - preflight
       - quality
       - web_tests
       - server_tests
       - build_portable
+      - restore_mac_icon
+      - build_mac_icon
       - build_mac
       - build
       - build_server_tarball

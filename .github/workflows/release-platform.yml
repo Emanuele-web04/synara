@@ -144,26 +144,17 @@ jobs:
             --expected-windows-publisher "$EXPECTED_WINDOWS_PUBLISHER" \
             --expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"
 
-      - name: Download macOS icon catalog
-        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: mac-icon-catalog
-          path: ${{ runner.temp }}/mac-icon
-
       - name: Select macOS native toolchain
         if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
         shell: bash
         run: |
           set -euo pipefail
           # The pinned apple-metal bridge requires the macOS 15 SDK.
-          # Icon Composer runs separately on macOS 26 to avoid AssetRuntime
+          # Icon Composer compiles separately on xcode-27 to avoid AssetRuntime
           # framework crashes on the older native-build host.
           native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer
           test -d "$native_developer_dir"
-          test -s "$RUNNER_TEMP/mac-icon/Assets.car"
           echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
-          echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
 
       - name: Report runner capacity
@@ -176,10 +167,46 @@ jobs:
         with:
           arch: ${{ inputs.arch }}
 
+      # The caller does not `need` the icon jobs, so the setup above runs while
+      # the catalog is restored or compiled. Exactly one of the two producers
+      # uploads this run's mac-icon-catalog; the wait fails fast when either
+      # ends without success (a compile skipped after an exact restore is not a
+      # failure) and the download imports exactly the ID it resolved (rerun
+      # rules: scripts/lib/run-artifact-wait.ts). The deadline covers both
+      # producers' 10-minute timeouts one after the other; the step timeout backs
+      # it up. Publication separately requires the icon jobs to have ended the
+      # one valid way (release.yml).
+      - name: Wait for this attempt's macOS icon catalog
+        id: mac_icon
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-for-run-artifact.ts --artifact mac-icon-catalog --producer-job "Restore macOS icon" --producer-job "Compile macOS icon" --timeout-minutes 40
+
+      - name: Download macOS icon catalog
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.mac_icon.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/mac-icon
+
+      - name: Use the macOS icon catalog
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/mac-icon/Assets.car"
+          echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"
+
       # The caller does not `need` build_portable, so the setup above runs while
       # it builds. The wait keys on this run's portable-build artifact, never on
       # a job name, and the restore below imports exactly the ID it resolved
-      # (rerun rules: scripts/lib/portable-build-wait.ts). The deadline covers
+      # (rerun rules: scripts/lib/run-artifact-wait.ts). The deadline covers
       # build_portable's 10-minute timeout; the step timeout backs it up.
       - name: Wait for this attempt's portable build
         id: portable_build
@@ -188,7 +215,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/wait-for-portable-build.ts --producer-job "Build portable JavaScript" --timeout-minutes 25
+        run: node scripts/wait-for-run-artifact.ts --artifact portable-build --producer-job "Build portable JavaScript" --timeout-minutes 25
 
       - name: Restore portable outputs
         if: steps.restore_checkpoint.outcome != 'success'

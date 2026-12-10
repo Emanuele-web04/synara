@@ -1,22 +1,27 @@
-// FILE: wait-for-portable-build.ts
-// Purpose: Blocks a packaging job until this run attempt's portable-build
-//          artifact is resolved, then writes its ID as the step output
+// FILE: wait-for-run-artifact.ts
+// Purpose: Blocks a packaging job until this run attempt's artifact with the
+//          given name is resolved, then writes its ID as the step output
 //          `artifact_id`. Uses only Node built-ins, so it can run before or
 //          after dependency installation.
-// Usage: node scripts/wait-for-portable-build.ts --producer-job "<build_portable job name>" [--timeout-minutes 25]
+// Usage: node scripts/wait-for-run-artifact.ts --artifact <name>
+//          --producer-job "<job name>" [--producer-job "<job name>" ...] [--timeout-minutes 25]
 import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { githubPortableBuildApi, waitForPortableBuild } from "./lib/portable-build-wait.ts";
+import { githubRunArtifactApi, waitForRunArtifact } from "./lib/run-artifact-wait.ts";
 import { serializeReleaseGithubOutput } from "./lib/release-github-output.ts";
 
 const { values } = parseArgs({
   options: {
-    "producer-job": { type: "string" },
+    artifact: { type: "string" },
+    "producer-job": { type: "string", multiple: true },
     "timeout-minutes": { type: "string", default: "25" },
   },
 });
-const producerJob = values["producer-job"]?.trim();
-if (!producerJob) throw new Error("--producer-job is required.");
+const artifactName = values.artifact?.trim();
+if (!artifactName) throw new Error("--artifact is required.");
+const producerJobs = (values["producer-job"] ?? []).map((name) => name.trim());
+if (producerJobs.length === 0 || producerJobs.some((name) => !name))
+  throw new Error("--producer-job is required and must not be empty.");
 const timeoutMinutes = Number(values["timeout-minutes"]);
 if (!Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0)
   throw new Error(`Invalid --timeout-minutes: ${values["timeout-minutes"]}`);
@@ -30,18 +35,20 @@ function required(name: string): string {
 const runAttempt = required("GITHUB_RUN_ATTEMPT");
 if (!/^[1-9][0-9]*$/.test(runAttempt)) throw new Error(`Invalid GITHUB_RUN_ATTEMPT: ${runAttempt}`);
 const githubOutput = required("GITHUB_OUTPUT");
-const api = githubPortableBuildApi({
+const api = githubRunArtifactApi({
   apiUrl: process.env.GITHUB_API_URL?.trim() || "https://api.github.com",
   repository: required("GITHUB_REPOSITORY"),
   runId: required("GITHUB_RUN_ID"),
   runAttempt,
+  artifactName,
   token: required("GH_TOKEN"),
   fetch: (url, init) => fetch(url, init),
 });
 
-const artifactId = await waitForPortableBuild({
+const artifactId = await waitForRunArtifact({
+  artifactName,
   runAttempt: Number(runAttempt),
-  producerJob,
+  producerJobs,
   ...api,
   timeoutMs: timeoutMinutes * 60_000,
   pollIntervalMs: 10_000,

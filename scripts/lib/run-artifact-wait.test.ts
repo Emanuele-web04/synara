@@ -1,21 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  decidePortableBuild,
-  githubPortableBuildApi,
-  waitForPortableBuild,
+  decideRunArtifact,
+  githubRunArtifactApi,
+  waitForRunArtifact,
   type ApiResult,
-  type PortableArtifact,
-  type PortableBuildState,
   type ReleaseJob,
-} from "./portable-build-wait.ts";
+  type RunArtifact,
+  type RunArtifactState,
+} from "./run-artifact-wait.ts";
 
 const PRODUCER = "Build portable JavaScript";
 // Attempt 1 ran from minute 0; attempt 2 started at minute 60.
 const minute = (n: number) => n * 60_000;
 const ATTEMPT_2 = minute(60);
 
-const artifact = (id: number, createdAt: number, expired = false): PortableArtifact => ({
+const artifact = (id: number, createdAt: number, expired = false): RunArtifact => ({
   id,
   name: "portable-build",
   expired,
@@ -35,35 +35,42 @@ const unavailable = <T>(reason: string, permanent = false): ApiResult<T> => ({
 });
 
 const first = (
-  artifacts: PortableArtifact[],
+  artifacts: RunArtifact[],
   jobs?: ApiResult<readonly ReleaseJob[]>,
-): PortableBuildState => ({ runAttempt: 1, producerJob: PRODUCER, artifacts, jobs });
+): RunArtifactState => ({
+  artifactName: "portable-build",
+  runAttempt: 1,
+  producerJobs: [PRODUCER],
+  artifacts,
+  jobs,
+});
 const rerun = (
-  artifacts: PortableArtifact[],
+  artifacts: RunArtifact[],
   jobs?: ApiResult<readonly ReleaseJob[]>,
-): PortableBuildState => ({
+): RunArtifactState => ({
+  artifactName: "portable-build",
   runAttempt: 2,
   attemptStartedAt: ATTEMPT_2,
-  producerJob: PRODUCER,
+  producerJobs: [PRODUCER],
   artifacts,
   jobs,
 });
 
-describe("decidePortableBuild", () => {
+describe("decideRunArtifact with one producer (portable-build)", () => {
   it("waits on a first attempt with no artifact yet, reading jobs only then", () => {
-    expect(decidePortableBuild(first([]))).toEqual({ kind: "need-jobs" });
-    expect(decidePortableBuild(first([], ok([job("in_progress")])))).toMatchObject({
+    expect(decideRunArtifact(first([]))).toEqual({ kind: "need-jobs" });
+    expect(decideRunArtifact(first([], ok([job("in_progress")])))).toMatchObject({
       kind: "wait",
     });
-    expect(decidePortableBuild(first([], ok([])))).toMatchObject({ kind: "wait" });
+    expect(decideRunArtifact(first([], ok([])))).toMatchObject({ kind: "wait" });
     // The producer succeeded but its upload is not listed yet.
     expect(
-      decidePortableBuild(first([], ok([job("completed", "success", minute(3))]))),
+      decideRunArtifact(first([], ok([job("completed", "success", minute(3))]))),
     ).toMatchObject({ kind: "wait" });
   });
 
   it("imports the artifact on a first attempt without reading jobs", () => {
-    expect(decidePortableBuild(first([artifact(7, minute(3))]))).toMatchObject({
+    expect(decideRunArtifact(first([artifact(7, minute(3))]))).toMatchObject({
       kind: "use",
       artifactId: 7,
     });
@@ -71,13 +78,13 @@ describe("decidePortableBuild", () => {
 
   it("fails closed on two artifacts in a first attempt", () => {
     expect(
-      decidePortableBuild(first([artifact(7, minute(3)), artifact(8, minute(3))])),
+      decideRunArtifact(first([artifact(7, minute(3)), artifact(8, minute(3))])),
     ).toMatchObject({ kind: "fail" });
   });
 
   it("ignores artifacts with another name", () => {
     const other = { ...artifact(9, minute(3)), name: "portable-build-extra" };
-    expect(decidePortableBuild(first([other]))).toEqual({ kind: "need-jobs" });
+    expect(decideRunArtifact(first([other]))).toEqual({ kind: "need-jobs" });
   });
 
   it("imports the earlier artifact when a partial rerun carried build_portable over", () => {
@@ -85,8 +92,8 @@ describe("decidePortableBuild", () => {
       [artifact(7, minute(3))],
       ok([job("completed", "success", minute(4)), job("queued", null, null, "Build macOS x64")]),
     );
-    expect(decidePortableBuild({ ...state, jobs: undefined })).toEqual({ kind: "need-jobs" });
-    expect(decidePortableBuild(state)).toMatchObject({ kind: "use", artifactId: 7 });
+    expect(decideRunArtifact({ ...state, jobs: undefined })).toEqual({ kind: "need-jobs" });
+    expect(decideRunArtifact(state)).toMatchObject({ kind: "use", artifactId: 7 });
   });
 
   it("picks the newest earlier artifact after several full attempts", () => {
@@ -98,7 +105,7 @@ describe("decidePortableBuild", () => {
       runAttempt: 3,
       attemptStartedAt: minute(120),
     };
-    expect(decidePortableBuild(state)).toMatchObject({ kind: "use", artifactId: 12 });
+    expect(decideRunArtifact(state)).toMatchObject({ kind: "use", artifactId: 12 });
   });
 
   it("waits for this attempt's upload on a full rerun with only the old artifact", () => {
@@ -108,7 +115,7 @@ describe("decidePortableBuild", () => {
       // Finished in this attempt, upload not listed yet.
       job("completed", "success", minute(64)),
     ])
-      expect(decidePortableBuild(rerun([artifact(7, minute(3))], ok([producer])))).toMatchObject({
+      expect(decideRunArtifact(rerun([artifact(7, minute(3))], ok([producer])))).toMatchObject({
         kind: "wait",
       });
   });
@@ -116,16 +123,16 @@ describe("decidePortableBuild", () => {
   it("imports this attempt's artifact on a full rerun, never the old one", () => {
     const state = rerun([artifact(7, minute(3)), artifact(12, minute(63))]);
     // The new upload is attributable without the job list.
-    expect(decidePortableBuild(state)).toMatchObject({ kind: "use", artifactId: 12 });
+    expect(decideRunArtifact(state)).toMatchObject({ kind: "use", artifactId: 12 });
     // Even if the job list is unreadable or ambiguous.
     expect(
-      decidePortableBuild({
+      decideRunArtifact({
         ...state,
         jobs: ok([job("completed", "success", minute(4)), job("in_progress")]),
       }),
     ).toMatchObject({ kind: "use", artifactId: 12 });
     expect(
-      decidePortableBuild(rerun([artifact(12, minute(63)), artifact(13, minute(64))])),
+      decideRunArtifact(rerun([artifact(12, minute(63)), artifact(13, minute(64))])),
     ).toMatchObject({ kind: "fail" });
   });
 
@@ -133,16 +140,16 @@ describe("decidePortableBuild", () => {
     "fails fast when the producer completes with %s",
     (conclusion) => {
       expect(
-        decidePortableBuild(first([], ok([job("completed", conclusion, minute(3))]))),
+        decideRunArtifact(first([], ok([job("completed", conclusion, minute(3))]))),
       ).toMatchObject({ kind: "fail" });
       expect(
-        decidePortableBuild(
+        decideRunArtifact(
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(63))])),
         ),
       ).toMatchObject({ kind: "fail" });
       // A carried-over producer that did not succeed cannot vouch for an old upload.
       expect(
-        decidePortableBuild(
+        decideRunArtifact(
           rerun([artifact(7, minute(3))], ok([job("completed", conclusion, minute(4))])),
         ),
       ).toMatchObject({ kind: "fail" });
@@ -155,21 +162,21 @@ describe("decidePortableBuild", () => {
       [job("completed", "failure", minute(3)), job("in_progress")],
       [job("completed", "success", minute(3)), job("completed", "failure", minute(3))],
     ])
-      expect(decidePortableBuild(first([], ok(jobs)))).toMatchObject({ kind: "wait" });
+      expect(decideRunArtifact(first([], ok(jobs)))).toMatchObject({ kind: "wait" });
     expect(
-      decidePortableBuild(first([artifact(7, minute(3))], ok([job("queued"), job("queued")]))),
+      decideRunArtifact(first([artifact(7, minute(3))], ok([job("queued"), job("queued")]))),
     ).toMatchObject({ kind: "use", artifactId: 7 });
   });
 
   it("classifies duplicate job names on a rerun only when they agree", () => {
     const old = [artifact(7, minute(3))];
     // Both entries belong to this attempt: wait for its upload.
-    expect(decidePortableBuild(rerun(old, ok([job("queued"), job("queued")])))).toMatchObject({
+    expect(decideRunArtifact(rerun(old, ok([job("queued"), job("queued")])))).toMatchObject({
       kind: "wait",
     });
     // Both carried over successfully: nothing in this attempt can upload.
     expect(
-      decidePortableBuild(
+      decideRunArtifact(
         rerun(
           old,
           ok([job("completed", "success", minute(4)), job("completed", "success", minute(4))]),
@@ -178,17 +185,17 @@ describe("decidePortableBuild", () => {
     ).toMatchObject({ kind: "use", artifactId: 7 });
     // One old, one current: ambiguous, so fail closed instead of guessing.
     expect(
-      decidePortableBuild(rerun(old, ok([job("completed", "success", minute(4)), job("queued")]))),
+      decideRunArtifact(rerun(old, ok([job("completed", "success", minute(4)), job("queued")]))),
     ).toMatchObject({ kind: "fail", reason: expect.stringContaining("re-run all jobs") });
   });
 
   it("fails on an expired artifact instead of falling back to another", () => {
-    expect(decidePortableBuild(first([artifact(7, minute(3), true)]))).toMatchObject({
+    expect(decideRunArtifact(first([artifact(7, minute(3), true)]))).toMatchObject({
       kind: "fail",
       reason: expect.stringContaining("expired"),
     });
     expect(
-      decidePortableBuild(
+      decideRunArtifact(
         rerun(
           [artifact(5, minute(1)), artifact(7, minute(3), true)],
           ok([job("completed", "success", minute(4))]),
@@ -199,25 +206,200 @@ describe("decidePortableBuild", () => {
 
   it("fails a partial rerun that has no earlier artifact or cannot order them", () => {
     const carried = ok([job("completed", "success", minute(4))]);
-    expect(decidePortableBuild(rerun([], carried))).toMatchObject({ kind: "fail" });
+    expect(decideRunArtifact(rerun([], carried))).toMatchObject({ kind: "fail" });
     expect(
-      decidePortableBuild(rerun([artifact(7, minute(3)), artifact(8, minute(3))], carried)),
+      decideRunArtifact(rerun([artifact(7, minute(3)), artifact(8, minute(3))], carried)),
     ).toMatchObject({ kind: "fail" });
   });
 
   it("waits, never imports, when the job list is unavailable", () => {
-    expect(decidePortableBuild(first([], unavailable("HTTP 502")))).toMatchObject({
+    expect(decideRunArtifact(first([], unavailable("HTTP 502")))).toMatchObject({
       kind: "wait",
     });
     expect(
-      decidePortableBuild(rerun([artifact(7, minute(3))], unavailable("HTTP 502"))),
+      decideRunArtifact(rerun([artifact(7, minute(3))], unavailable("HTTP 502"))),
     ).toMatchObject({ kind: "wait" });
   });
 
   it("refuses a rerun decision without the attempt's start", () => {
-    expect(() => decidePortableBuild({ ...rerun([]), attemptStartedAt: undefined })).toThrow(
+    expect(() => decideRunArtifact({ ...rerun([]), attemptStartedAt: undefined })).toThrow(
       "start time",
     );
+  });
+
+  it("refuses a decision without a producer", () => {
+    expect(() => decideRunArtifact({ ...first([]), producerJobs: [] })).toThrow("producer");
+  });
+});
+
+// The macOS icon catalog has two producers: the Linux restore uploads it on an
+// exact hit (the compile is then skipped), the compile uploads it after a miss.
+const RESTORE = "Restore macOS icon";
+const COMPILE = "Compile macOS icon";
+const icon = (id: number, createdAt: number, expired = false): RunArtifact => ({
+  ...artifact(id, createdAt, expired),
+  name: "mac-icon-catalog",
+});
+const restoreJob = (status: string, conclusion: string | null = null, at: number | null = null) =>
+  job(status, conclusion, at, RESTORE);
+const compileJob = (status: string, conclusion: string | null = null, at: number | null = null) =>
+  job(status, conclusion, at, COMPILE);
+const iconFirst = (
+  artifacts: RunArtifact[],
+  jobs?: ApiResult<readonly ReleaseJob[]>,
+): RunArtifactState => ({
+  artifactName: "mac-icon-catalog",
+  runAttempt: 1,
+  producerJobs: [RESTORE, COMPILE],
+  artifacts,
+  jobs,
+});
+const iconRerun = (
+  artifacts: RunArtifact[],
+  jobs?: ApiResult<readonly ReleaseJob[]>,
+): RunArtifactState => ({
+  ...iconFirst(artifacts, jobs),
+  runAttempt: 2,
+  attemptStartedAt: ATTEMPT_2,
+});
+
+describe("decideRunArtifact with two producers (mac-icon-catalog)", () => {
+  it("imports the restored catalog on an exact hit without reading jobs", () => {
+    expect(decideRunArtifact(iconFirst([icon(5, minute(2))]))).toMatchObject({
+      kind: "use",
+      artifactId: 5,
+    });
+    // A portable-build artifact never stands in for the catalog.
+    expect(decideRunArtifact(iconFirst([artifact(7, minute(3))]))).toEqual({
+      kind: "need-jobs",
+    });
+  });
+
+  it("fails closed when both producers uploaded a catalog", () => {
+    expect(decideRunArtifact(iconFirst([icon(5, minute(2)), icon(6, minute(3))]))).toMatchObject({
+      kind: "fail",
+    });
+  });
+
+  it("waits while either producer may still upload", () => {
+    for (const jobs of [
+      [],
+      [restoreJob("queued")],
+      [restoreJob("in_progress")],
+      // Hit: upload not listed yet, compile skipped.
+      [
+        restoreJob("completed", "success", minute(2)),
+        compileJob("completed", "skipped", minute(2)),
+      ],
+      // Miss: the compile is created only after the restore.
+      [restoreJob("completed", "success", minute(2))],
+      [restoreJob("completed", "success", minute(2)), compileJob("queued")],
+      [
+        restoreJob("completed", "success", minute(2)),
+        compileJob("completed", "success", minute(3)),
+      ],
+    ])
+      expect(decideRunArtifact(iconFirst([], ok(jobs)))).toMatchObject({ kind: "wait" });
+  });
+
+  it.each(["failure", "cancelled", "timed_out", null])(
+    "fails fast when either producer completes with %s",
+    (conclusion) => {
+      // A failed restore skips the compile; neither will upload.
+      expect(
+        decideRunArtifact(
+          iconFirst(
+            [],
+            ok([
+              restoreJob("completed", conclusion, minute(2)),
+              compileJob("completed", "skipped", minute(2)),
+            ]),
+          ),
+        ),
+      ).toMatchObject({ kind: "fail", reason: expect.stringContaining(RESTORE) });
+      // A miss whose compile failed or never got a runner.
+      expect(
+        decideRunArtifact(
+          iconFirst(
+            [],
+            ok([
+              restoreJob("completed", "success", minute(2)),
+              compileJob("completed", conclusion, minute(17)),
+            ]),
+          ),
+        ),
+      ).toMatchObject({ kind: "fail", reason: expect.stringContaining(COMPILE) });
+    },
+  );
+
+  it("fails when every producer was skipped", () => {
+    expect(
+      decideRunArtifact(
+        iconFirst(
+          [],
+          ok([
+            restoreJob("completed", "skipped", minute(1)),
+            compileJob("completed", "skipped", minute(1)),
+          ]),
+        ),
+      ),
+    ).toMatchObject({ kind: "fail" });
+  });
+
+  it("imports the carried-over catalog when a partial rerun repeats neither producer", () => {
+    // Hit in attempt 1: the restore uploaded, the compile was skipped.
+    expect(
+      decideRunArtifact(
+        iconRerun(
+          [icon(5, minute(2))],
+          ok([
+            restoreJob("completed", "success", minute(2)),
+            compileJob("completed", "skipped", minute(2)),
+          ]),
+        ),
+      ),
+    ).toMatchObject({ kind: "use", artifactId: 5 });
+    // Miss in attempt 1: the compile uploaded.
+    expect(
+      decideRunArtifact(
+        iconRerun(
+          [icon(6, minute(4))],
+          ok([
+            restoreJob("completed", "success", minute(2)),
+            compileJob("completed", "success", minute(4)),
+          ]),
+        ),
+      ),
+    ).toMatchObject({ kind: "use", artifactId: 6 });
+  });
+
+  it("waits for this attempt's compile when a rerun repeats only that producer", () => {
+    const jobs = ok([restoreJob("completed", "success", minute(2)), compileJob("queued")]);
+    expect(decideRunArtifact(iconRerun([], jobs))).toMatchObject({ kind: "wait" });
+    expect(decideRunArtifact(iconRerun([icon(12, minute(63))], jobs))).toMatchObject({
+      kind: "use",
+      artifactId: 12,
+    });
+  });
+
+  it("refuses a carried-over attempt in which a producer failed", () => {
+    for (const [restore, compile] of [
+      ["success", "failure"],
+      ["failure", "skipped"],
+      ["skipped", "skipped"],
+      ["cancelled", "skipped"],
+    ] as const)
+      expect(
+        decideRunArtifact(
+          iconRerun(
+            [icon(5, minute(2))],
+            ok([
+              restoreJob("completed", restore, minute(2)),
+              compileJob("completed", compile, minute(2)),
+            ]),
+          ),
+        ),
+      ).toMatchObject({ kind: "fail" });
   });
 });
 
@@ -229,7 +411,7 @@ function harness(
   responses: {
     readonly runAttempt?: number;
     readonly started?: readonly ApiResult<number>[];
-    readonly artifacts: readonly ApiResult<readonly PortableArtifact[]>[];
+    readonly artifacts: readonly ApiResult<readonly RunArtifact[]>[];
     readonly jobs?: readonly ApiResult<readonly ReleaseJob[]>[];
   },
   timeoutMs = 600_000,
@@ -238,9 +420,10 @@ function harness(
   const calls = { started: 0, artifacts: 0, jobs: 0 };
   const sleeps: number[] = [];
   const log: string[] = [];
-  const result = waitForPortableBuild({
+  const result = waitForRunArtifact({
+    artifactName: "portable-build",
     runAttempt: responses.runAttempt ?? 1,
-    producerJob: PRODUCER,
+    producerJobs: [PRODUCER],
     attemptStartedAt: async () => next(responses.started, calls.started++),
     listArtifacts: async () => next(responses.artifacts, calls.artifacts++),
     listJobs: async () => next(responses.jobs ?? [ok([job("in_progress")])], calls.jobs++),
@@ -256,7 +439,7 @@ function harness(
   return { result, log, calls, sleeps };
 }
 
-describe("waitForPortableBuild", () => {
+describe("waitForRunArtifact", () => {
   it("waits on a first attempt until the artifact appears", async () => {
     const run = harness({ artifacts: [ok([]), ok([]), ok([artifact(7, minute(3))])] });
     await expect(run.result).resolves.toBe(7);
@@ -265,7 +448,7 @@ describe("waitForPortableBuild", () => {
     // One line per state change, not per poll.
     expect(run.log).toEqual([
       `[portable-build-wait] no artifact yet; "${PRODUCER}" is in_progress`,
-      "[portable-build-wait] importing artifact 7 (uploaded by this attempt's build_portable)",
+      "[portable-build-wait] importing artifact 7 (uploaded by this attempt's producer)",
     ]);
   });
 
@@ -336,6 +519,36 @@ describe("waitForPortableBuild", () => {
     await expect(rerunJobs.result).rejects.toThrow("Cannot read this attempt's jobs: HTTP 404");
   });
 
+  it("fails fast with the artifact's name when the icon compile fails", async () => {
+    let clock = 0;
+    const log: string[] = [];
+    const result = waitForRunArtifact({
+      artifactName: "mac-icon-catalog",
+      runAttempt: 1,
+      producerJobs: [RESTORE, COMPILE],
+      attemptStartedAt: async () => ok(0),
+      listArtifacts: async () => ok([]),
+      listJobs: async () =>
+        clock === 0
+          ? ok([restoreJob("completed", "success", minute(2)), compileJob("in_progress")])
+          : ok([
+              restoreJob("completed", "success", minute(2)),
+              compileJob("completed", "failure", minute(3)),
+            ]),
+      timeoutMs: 600_000,
+      pollIntervalMs: 10_000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      log: (message) => log.push(message),
+    });
+    await expect(result).rejects.toThrow(`"${COMPILE}" completed with failure`);
+    expect(log).toEqual([
+      `[mac-icon-catalog-wait] no artifact yet; "${RESTORE}" is success; "${COMPILE}" is in_progress`,
+    ]);
+  });
+
   it("keeps waiting on a first attempt whose job list is unreadable", async () => {
     const run = harness({
       artifacts: [ok([]), ok([]), ok([]), ok([]), ok([artifact(7, minute(3))])],
@@ -354,12 +567,13 @@ const apiArtifact = (id: number, created_at: string, expired = false) => ({
   created_at,
 });
 
-describe("githubPortableBuildApi", () => {
+describe("githubRunArtifactApi", () => {
   const config = {
     apiUrl: "https://api.example.test",
     repository: "owner/repo",
     runId: "42",
     runAttempt: "3",
+    artifactName: "portable-build",
     token: "token",
   };
 
@@ -372,7 +586,7 @@ describe("githubPortableBuildApi", () => {
       },
       { total_count: 2, artifacts: [apiArtifact(12, "2026-12-10T11:00:00Z")] },
     ];
-    const api = githubPortableBuildApi({
+    const api = githubRunArtifactApi({
       ...config,
       fetch: async (url, init) => {
         urls.push(url);
@@ -393,9 +607,25 @@ describe("githubPortableBuildApi", () => {
     ]);
   });
 
+  it("lists only artifacts with the requested name", async () => {
+    const urls: string[] = [];
+    const api = githubRunArtifactApi({
+      ...config,
+      artifactName: "mac-icon-catalog",
+      fetch: async (url) => {
+        urls.push(url);
+        return respond(200, { total_count: 0, artifacts: [] });
+      },
+    });
+    expect(await api.listArtifacts()).toEqual(ok([]));
+    expect(urls).toEqual([
+      "https://api.example.test/repos/owner/repo/actions/runs/42/artifacts?name=mac-icon-catalog&per_page=100&page=1",
+    ]);
+  });
+
   it("reads this attempt's jobs and start", async () => {
     const urls: string[] = [];
-    const api = githubPortableBuildApi({
+    const api = githubRunArtifactApi({
       ...config,
       fetch: async (url) => {
         urls.push(url);
@@ -431,7 +661,7 @@ describe("githubPortableBuildApi", () => {
     [429, false],
     [502, false],
   ])("reports HTTP %i as unavailable (permanent: %s)", async (status, permanent) => {
-    const api = githubPortableBuildApi({ ...config, fetch: async () => respond(status, {}) });
+    const api = githubRunArtifactApi({ ...config, fetch: async () => respond(status, {}) });
     expect(await api.listArtifacts()).toEqual(unavailable(`HTTP ${status}`, permanent));
   });
 
@@ -449,12 +679,12 @@ describe("githubPortableBuildApi", () => {
     ],
     [{ total_count: 1, artifacts: [apiArtifact(7, "yesterday")] }, "malformed artifacts entry"],
   ])("never returns a partial or malformed listing (%#)", async (body, reason) => {
-    const api = githubPortableBuildApi({ ...config, fetch: async () => respond(200, body) });
+    const api = githubRunArtifactApi({ ...config, fetch: async () => respond(200, body) });
     expect(await api.listArtifacts()).toEqual(unavailable(reason));
   });
 
   it("rejects an attempt response for another attempt", async () => {
-    const api = githubPortableBuildApi({
+    const api = githubRunArtifactApi({
       ...config,
       fetch: async () => respond(200, { run_attempt: 2, run_started_at: "2026-12-10T11:00:00Z" }),
     });
@@ -462,7 +692,7 @@ describe("githubPortableBuildApi", () => {
   });
 
   it("reports a thrown or timed-out request as transient", async () => {
-    const api = githubPortableBuildApi({
+    const api = githubRunArtifactApi({
       ...config,
       fetch: async () => {
         throw new DOMException("The operation was aborted due to timeout", "TimeoutError");

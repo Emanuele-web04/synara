@@ -11,14 +11,18 @@ version, release notes and lockfile are final.
   - A pushed tag matching `v*.*.*` publishes after successful builds.
   - Manual publication requires the explicit `publish_release=true` input.
 - Runs lint, typecheck and every test in parallel with native preparation and
-  packaging. Packaging starts after exact-source preflight, installs and
+  packaging. Every packaging leg starts after exact-source preflight, installs and
   prepares its Cua input while portable JavaScript builds, and then waits in-job
   for this attempt's `portable-build` artifact (see
-  [CI setup](../.github/CI.md#portable-build-wait-in-the-packaging-job)). Only
-  macOS packaging waits for the icon catalog. Native packaging runs
-  independently of `quality`, `web_tests` and `server_tests`. Both GitHub and npm
-  publication depend directly on successful `quality`, `web_tests`, all
-  `server_tests` shards, `build_portable` and native artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
+  [CI setup](../.github/CI.md#portable-build-wait-in-the-packaging-job)). The
+  macOS legs also wait in-job for this attempt's `mac-icon-catalog` instead of
+  needing the icon jobs (see
+  [CI setup](../.github/CI.md#macos-legs-start-at-preflight-december-11)).
+  Native packaging runs independently of `quality`, `web_tests` and
+  `server_tests`. Both GitHub and npm publication depend directly on successful
+  `quality`, `web_tests`, all `server_tests` shards, `build_portable`, the icon
+  jobs (an exact restore with the compile skipped, or a miss and a successful
+  compile) and native artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
   and omit these full-suite gates.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
@@ -318,12 +322,13 @@ rerun the producer, or intentionally bump the `cua-v1` key schema when invalidat
 the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
 
-Portable JavaScript, the icon catalog and quality checks start after exact-source
-preflight. Once any required icon catalog is ready, each macOS and Linux
-packaging runner restores or builds its exact Cua helper and verifies it on that
-runner while portable JavaScript is still building. Every packaging runner then
-waits for the `portable-build` artifact and imports the artifact ID that wait
-resolved, so all legs of one attempt package the same portable output. A rerun
+Portable JavaScript, the icon catalog, quality checks and every packaging leg
+start after exact-source preflight. Each macOS and Linux packaging runner
+restores or builds its exact Cua helper and verifies it on that runner while
+portable JavaScript is still building. Every packaging runner then waits for
+the `portable-build` artifact and imports the artifact ID that wait resolved, so
+all legs of one attempt package the same portable output. The macOS legs wait
+the same way for `mac-icon-catalog`. A rerun
 imports the artifact its own `build_portable` uploads, or the earlier one when a
 partial rerun did not repeat that job. A helper cache miss affects only its platform.
 macOS-only symbol stripping code is included in the macOS Cua key. Packaging
@@ -421,9 +426,18 @@ recorded Xcode, catalog format and digest, and publishes it as this run's
 `mac-icon-catalog`. A corrupt hit fails the release instead of being replaced:
 delete that cache entry and the retained artifact with the same key, rerun the
 producer, then rerun the failed jobs. Only on a miss does `build_mac_icon`
-compile from the release checkout on `xcode-27`. Packaging accepts exactly one
-of the two. To warm a changed icon before a tag, dispatch the producer on
-`main`.
+compile from the release checkout on `xcode-27`. To warm a changed icon before a
+tag, dispatch the producer on `main`.
+
+The macOS packaging legs do not `need` either icon job. After Cua provisioning
+they wait for this attempt's `mac-icon-catalog` with
+`scripts/wait-for-run-artifact.ts` (the portable-build wait's rules, with two
+producers): the wait fails as soon as either job ends without success (a
+compile skipped after an exact restore is not a failure), fails closed on two
+catalogs, and the download imports exactly the artifact ID it resolved. GitHub
+and npm publication require exactly one source: a successful restore with a hit
+and a skipped compile, or a successful restore with a miss and a successful
+compile.
 
 Packaging still downloads only this run's `mac-icon-catalog` artifact.
 `SYNARA_MAC_ICON_CATALOG` points packaging at it; a missing file fails the build.

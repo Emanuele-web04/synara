@@ -1,13 +1,12 @@
-// FILE: portable-build-wait.ts
-// Purpose: Lets a packaging job run its setup while build_portable builds, then
-//          resolve the one portable-build artifact this run attempt must import.
-//          The artifact is the signal, never a job name: GitHub's job listing
-//          once showed two queued jobs with one name (.github/CI.md).
+// FILE: run-artifact-wait.ts
+// Purpose: Lets a packaging job run its setup while another job of the same run
+//          produces an input (portable-build, mac-icon-catalog), then resolve the
+//          one artifact of that name this run attempt must import. The artifact
+//          is the signal, never a job name: GitHub's job listing once showed two
+//          queued jobs with one name (.github/CI.md).
 // Layer: Release/build helper
 
-export const PORTABLE_BUILD_ARTIFACT = "portable-build";
-
-export interface PortableArtifact {
+export interface RunArtifact {
   readonly id: number;
   readonly name: string;
   readonly expired: boolean;
@@ -27,106 +26,165 @@ export type ApiResult<T> =
   | { readonly kind: "ok"; readonly value: T }
   | { readonly kind: "unavailable"; readonly reason: string; readonly permanent: boolean };
 
-export type PortableBuildDecision =
+export type RunArtifactDecision =
   | { readonly kind: "use"; readonly artifactId: number; readonly reason: string }
   | { readonly kind: "need-jobs" }
   | { readonly kind: "wait"; readonly reason: string }
   | { readonly kind: "fail"; readonly reason: string };
 
-export interface PortableBuildState {
+export interface RunArtifactState {
+  readonly artifactName: string;
   readonly runAttempt: number;
   /** When this attempt started (epoch ms). Required from the second attempt on. */
   readonly attemptStartedAt?: number | undefined;
-  /** The producer's job name, read only to fail fast and to classify reruns. */
-  readonly producerJob: string;
-  readonly artifacts: readonly PortableArtifact[];
+  /**
+   * Every job that can upload the artifact, read only to fail fast and to
+   * classify reruns. With several, a producer that ends `skipped` (the icon
+   * compile after an exact restore) is not a failure while another can upload.
+   */
+  readonly producerJobs: readonly string[];
+  readonly artifacts: readonly RunArtifact[];
   /** This attempt's job list; omitted until a decision asks for it. */
   readonly jobs?: ApiResult<readonly ReleaseJob[]> | undefined;
 }
 
-const fail = (reason: string): PortableBuildDecision => ({ kind: "fail", reason });
-const wait = (reason: string): PortableBuildDecision => ({ kind: "wait", reason });
-const ids = (artifacts: readonly PortableArtifact[]) =>
+const fail = (reason: string): RunArtifactDecision => ({ kind: "fail", reason });
+const wait = (reason: string): RunArtifactDecision => ({ kind: "wait", reason });
+const ids = (artifacts: readonly RunArtifact[]) =>
   artifacts.map((artifact) => artifact.id).join(", ");
+const quoted = (names: readonly string[]) => names.map((name) => `"${name}"`).join(", ");
 
-function use(artifact: PortableArtifact, source: string): PortableBuildDecision {
+function use(artifact: RunArtifact, source: string): RunArtifactDecision {
   if (artifact.expired)
     return fail(
-      `portable-build artifact ${artifact.id} (${source}) has expired; re-run all jobs so build_portable uploads a new one.`,
+      `${artifact.name} artifact ${artifact.id} (${source}) has expired; re-run all jobs so its producer uploads a new one.`,
     );
   return { kind: "use", artifactId: artifact.id, reason: `artifact ${artifact.id} (${source})` };
+}
+
+/**
+ * How one producer's entries ended. Pending while any entry may still upload
+ * (not completed, or succeeded with its upload not listed yet); skipped when
+ * every entry was skipped; failed otherwise. Duplicate names therefore never
+ * fail while one of them is still running or succeeded.
+ */
+function outcome(entries: readonly ReleaseJob[]): "pending" | "skipped" | "failed" {
+  if (entries.some((job) => job.status !== "completed" || job.conclusion === "success"))
+    return "pending";
+  return entries.every((job) => job.conclusion === "skipped") ? "skipped" : "failed";
 }
 
 /**
  * Decides from one snapshot of the run whether to import an artifact, keep
  * waiting or fail. It never returns an artifact it cannot attribute:
  *
- * - First attempt: the only artifact that can exist. Two fail closed.
+ * - First attempt: the only artifact that can exist. Two fail closed, so two
+ *   producers can never both supply it.
  * - Rerun: an artifact created after this attempt started can only come from
- *   this attempt's build_portable, so it wins whenever it exists. Otherwise the
- *   job list says whether build_portable runs again (wait for its upload, so a
- *   full rerun never mixes attempts) or was carried over by a partial rerun
- *   (import the newest earlier artifact, which that job uploaded).
+ *   this attempt's producers, so it wins whenever it exists. Otherwise the job
+ *   list says whether a producer runs again (wait for its upload, so a full
+ *   rerun never mixes attempts) or every producer was carried over by a partial
+ *   rerun (import the newest earlier artifact, which one of them uploaded).
  *
  * Job entries only ever fail fast or classify a rerun. Duplicate names make a
- * first attempt wait, never fail; a rerun whose entries disagree fails closed.
+ * first attempt wait, never fail; a rerun whose entries for one name disagree
+ * fails closed.
  */
-export function decidePortableBuild(state: PortableBuildState): PortableBuildDecision {
+export function decideRunArtifact(state: RunArtifactState): RunArtifactDecision {
+  if (state.producerJobs.length === 0) throw new Error("A run artifact needs a producer job.");
   const firstAttempt = state.runAttempt === 1;
   const startedAt = state.attemptStartedAt;
   if (!firstAttempt && startedAt === undefined)
     throw new Error("A rerun decision requires the attempt's start time.");
-  const artifacts = state.artifacts.filter((artifact) => artifact.name === PORTABLE_BUILD_ARTIFACT);
+  const name = state.artifactName;
+  const artifacts = state.artifacts.filter((artifact) => artifact.name === name);
   const fresh = firstAttempt
     ? artifacts
     : artifacts.filter((artifact) => artifact.createdAt >= startedAt!);
   if (fresh.length > 1)
-    return fail(`${fresh.length} portable-build artifacts (${ids(fresh)}) belong to this attempt.`);
-  if (fresh[0]) return use(fresh[0], "uploaded by this attempt's build_portable");
+    return fail(`${fresh.length} ${name} artifacts (${ids(fresh)}) belong to this attempt.`);
+  if (fresh[0]) return use(fresh[0], "uploaded by this attempt's producer");
 
   if (!state.jobs) return { kind: "need-jobs" };
   if (state.jobs.kind === "unavailable")
     return wait(`no artifact yet; job list unavailable (${state.jobs.reason})`);
-  const producers = state.jobs.value.filter((job) => job.name === state.producerJob);
-  if (producers.length === 0) return wait(`no artifact yet; "${state.producerJob}" not listed`);
+  const jobs = state.jobs.value;
   const carriedOver = (job: ReleaseJob) =>
     !firstAttempt &&
     job.status === "completed" &&
     job.completedAt !== null &&
     job.completedAt < startedAt!;
-  const current = producers.filter((job) => !carriedOver(job));
-  const earlier = producers.filter(carriedOver);
-  if (current.length > 0 && earlier.length > 0)
-    return fail(
-      `${producers.length} jobs are named "${state.producerJob}", some from an earlier attempt; re-run all jobs.`,
-    );
-  if (current.length > 0) {
-    if (current.every((job) => job.status === "completed" && job.conclusion !== "success"))
+  const producers = state.producerJobs.map((producer) => {
+    const entries = jobs.filter((job) => job.name === producer);
+    return {
+      name: producer,
+      current: entries.filter((job) => !carriedOver(job)),
+      earlier: entries.filter(carriedOver),
+    };
+  });
+  for (const producer of producers)
+    if (producer.current.length > 0 && producer.earlier.length > 0)
       return fail(
-        `"${state.producerJob}" completed with ${current.map((job) => job.conclusion ?? "no conclusion").join(", ")}; there is no portable build to import.`,
+        `${producer.current.length + producer.earlier.length} jobs are named "${producer.name}", some from an earlier attempt; re-run all jobs.`,
       );
-    return wait(
-      `no artifact yet; "${state.producerJob}" is ${current.map((job) => job.conclusion ?? job.status).join(", ")}`,
-    );
-  }
 
-  // A partial rerun did not repeat build_portable; its earlier upload is the input.
-  if (earlier.some((job) => job.conclusion !== "success"))
-    return fail(`"${state.producerJob}" did not succeed in the attempt this rerun carried over.`);
+  const current = producers.filter((producer) => producer.current.length > 0);
+  const failed = current.filter((producer) => outcome(producer.current) === "failed");
+  if (failed.length > 0)
+    return fail(
+      `${failed
+        .map(
+          (producer) =>
+            `"${producer.name}" completed with ${producer.current.map((job) => job.conclusion ?? "no conclusion").join(", ")}`,
+        )
+        .join("; ")}; there is no ${name} to import.`,
+    );
+  const pending = current.filter((producer) => outcome(producer.current) === "pending");
+  if (pending.length > 0)
+    return wait(
+      `no artifact yet; ${pending
+        .map(
+          (producer) =>
+            `"${producer.name}" is ${producer.current.map((job) => job.conclusion ?? job.status).join(", ")}`,
+        )
+        .join("; ")}`,
+    );
+  const unlisted = producers.filter(
+    (producer) => producer.current.length === 0 && producer.earlier.length === 0,
+  );
+  if (unlisted.length > 0)
+    return wait(`no artifact yet; ${quoted(unlisted.map((producer) => producer.name))} not listed`);
+
+  // Every producer was skipped in this attempt or carried over from an earlier one.
+  const earlier = producers.filter((producer) => producer.earlier.length > 0);
+  if (earlier.length === 0)
+    return fail(
+      `${quoted(state.producerJobs)} skipped in this attempt; there is no ${name} to import.`,
+    );
+  // A partial rerun did not repeat the producers; one of them uploaded the input.
+  const carried = earlier.flatMap((producer) => producer.earlier);
+  if (
+    carried.some((job) => job.conclusion !== "success" && job.conclusion !== "skipped") ||
+    carried.every((job) => job.conclusion === "skipped")
+  )
+    return fail(
+      `${quoted(earlier.map((producer) => producer.name))} did not succeed in the attempt this rerun carried over.`,
+    );
   const previous = artifacts
     .filter((artifact) => artifact.createdAt < startedAt!)
     .toSorted((a, b) => b.createdAt - a.createdAt);
-  if (!previous[0]) return fail("No portable-build artifact exists from an earlier attempt.");
+  if (!previous[0]) return fail(`No ${name} artifact exists from an earlier attempt.`);
   if (previous[1]?.createdAt === previous[0].createdAt)
-    return fail(`Earlier portable-build artifacts ${ids(previous)} cannot be ordered.`);
-  return use(previous[0], "carried over from an earlier attempt's build_portable");
+    return fail(`Earlier ${name} artifacts ${ids(previous)} cannot be ordered.`);
+  return use(previous[0], "carried over from an earlier attempt's producer");
 }
 
-export interface WaitForPortableBuildOptions {
+export interface WaitForRunArtifactOptions {
+  readonly artifactName: string;
   readonly runAttempt: number;
-  readonly producerJob: string;
+  readonly producerJobs: readonly string[];
   readonly attemptStartedAt: () => Promise<ApiResult<number>>;
-  readonly listArtifacts: () => Promise<ApiResult<readonly PortableArtifact[]>>;
+  readonly listArtifacts: () => Promise<ApiResult<readonly RunArtifact[]>>;
   readonly listJobs: () => Promise<ApiResult<readonly ReleaseJob[]>>;
   readonly timeoutMs: number;
   readonly pollIntervalMs: number;
@@ -140,12 +198,12 @@ const PERMANENT_FAILURE_LIMIT = 3;
 const MAX_BACKOFF_MS = 60_000;
 
 /**
- * Polls until decidePortableBuild resolves an artifact ID, and rejects when it
+ * Polls until decideRunArtifact resolves an artifact ID, and rejects when it
  * fails, when a required API keeps answering with a permanent error, or at the
  * deadline. A failed request is retried with backoff; it never counts as an
  * artifact.
  */
-export async function waitForPortableBuild(options: WaitForPortableBuildOptions): Promise<number> {
+export async function waitForRunArtifact(options: WaitForRunArtifactOptions): Promise<number> {
   const deadline = options.now() + options.timeoutMs;
   const firstAttempt = options.runAttempt === 1;
   let attemptStartedAt: number | undefined;
@@ -155,7 +213,7 @@ export async function waitForPortableBuild(options: WaitForPortableBuildOptions)
   const permanentFailures = new Map<string, number>();
   let lastState = "";
   const report = (state: string) => {
-    if (state !== lastState) options.log(`[portable-build-wait] ${state}`);
+    if (state !== lastState) options.log(`[${options.artifactName}-wait] ${state}`);
     lastState = state;
   };
   const unavailable = (
@@ -170,7 +228,7 @@ export async function waitForPortableBuild(options: WaitForPortableBuildOptions)
     report(`${what} unavailable (${result.reason}); retrying`);
   };
   for (;;) {
-    let decision: PortableBuildDecision | undefined;
+    let decision: RunArtifactDecision | undefined;
     pollFailed = false;
     if (!firstAttempt && attemptStartedAt === undefined) {
       const started = await options.attemptStartedAt();
@@ -183,18 +241,19 @@ export async function waitForPortableBuild(options: WaitForPortableBuildOptions)
       else {
         permanentFailures.set("this run's artifacts", 0);
         const state = {
+          artifactName: options.artifactName,
           runAttempt: options.runAttempt,
           attemptStartedAt,
-          producerJob: options.producerJob,
+          producerJobs: options.producerJobs,
           artifacts: artifacts.value,
         };
-        decision = decidePortableBuild(state);
+        decision = decideRunArtifact(state);
         if (decision.kind === "need-jobs") {
           const jobs = await options.listJobs();
           // A first attempt reads jobs only to fail fast; a rerun needs them.
           if (jobs.kind === "unavailable") unavailable("this attempt's jobs", jobs, !firstAttempt);
           else permanentFailures.set("this attempt's jobs", 0);
-          decision = decidePortableBuild({ ...state, jobs });
+          decision = decideRunArtifact({ ...state, jobs });
         }
       }
     }
@@ -211,7 +270,7 @@ export async function waitForPortableBuild(options: WaitForPortableBuildOptions)
         : Math.min(options.pollIntervalMs * 2 ** (failedPolls - 1), MAX_BACKOFF_MS);
     if (options.now() + delay > deadline)
       throw new Error(
-        `The portable build was not available within ${Math.round(options.timeoutMs / 60_000)} minutes (${lastState || "no response"}).`,
+        `${options.artifactName} was not available within ${Math.round(options.timeoutMs / 60_000)} minutes (${lastState || "no response"}).`,
       );
     await options.sleep(delay);
   }
@@ -230,7 +289,7 @@ function timestamp(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function parseArtifact(value: unknown): PortableArtifact | undefined {
+function parseArtifact(value: unknown): RunArtifact | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { id, name, expired, created_at } = value as Record<string, unknown>;
   const createdAt = timestamp(created_at);
@@ -251,15 +310,16 @@ function parseJob(value: unknown): ReleaseJob | undefined {
 }
 
 /**
- * Reads this run's portable-build artifacts, this attempt's jobs and this
+ * Reads this run's artifacts with one name, this attempt's jobs and this
  * attempt's start through the GitHub REST API. Any response that is not
  * complete and well formed is reported as unavailable.
  */
-export function githubPortableBuildApi(config: {
+export function githubRunArtifactApi(config: {
   readonly apiUrl: string;
   readonly repository: string;
   readonly runId: string;
   readonly runAttempt: string;
+  readonly artifactName: string;
   readonly token: string;
   readonly fetch: Fetch;
   readonly requestTimeoutMs?: number;
@@ -323,7 +383,11 @@ export function githubPortableBuildApi(config: {
       return { kind: "ok", value: startedAt };
     },
     listArtifacts: () =>
-      list(`${run}/artifacts?name=${PORTABLE_BUILD_ARTIFACT}`, "artifacts", parseArtifact),
+      list(
+        `${run}/artifacts?name=${encodeURIComponent(config.artifactName)}`,
+        "artifacts",
+        parseArtifact,
+      ),
     listJobs: () => list(`${run}/attempts/${config.runAttempt}/jobs`, "jobs", parseJob),
   };
 }
