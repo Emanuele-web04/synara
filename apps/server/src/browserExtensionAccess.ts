@@ -19,7 +19,7 @@ import { currentProEntitlement } from "./proEntitlementRegistry";
 export const BROWSER_EXTENSION_OPT_IN_ENV = "SYNARA_BROWSER_EXTENSION";
 export const BROWSER_EXTENSION_PRO_REQUIRED_CODE = "browser_extension_pro_required";
 export const BROWSER_EXTENSION_PRO_REQUIRED_MESSAGE =
-  "Synara Browser is part of Synara Pro. Upgrade in Settings › Subscription to let agents use your own Chrome.";
+  "Synara Browser is part of Synara Pro. Upgrade in Settings › Usage › Billing to let agents use your own Chrome.";
 
 /** Read on every call, so a test can stub the environment without reloading modules. */
 export function browserExtensionOptIn(env: NodeJS.ProcessEnv = process.env): boolean {
