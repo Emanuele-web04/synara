@@ -6537,8 +6537,10 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
   it.effect.each(["completed", "aborted"] as const)(
     "rotates a %s turn's retired gateway session before the next turn is sent",
-    (terminalState) =>
-      Effect.gen(function* () {
+    (terminalState) => {
+      const codex = makeFakeCodexAdapter();
+      const { layer } = makeSingleAdapterServiceLayers([codex.adapter]);
+      return Effect.gen(function* () {
         const provider = yield* ProviderService;
         const directory = yield* ProviderSessionDirectory;
         const threadId = asThreadId(`thread-proactive-terminal-gateway-rotation-${terminalState}`);
@@ -6553,12 +6555,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
         const initialBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
         const lifecycleGeneration = initialBinding?.lifecycleGeneration;
         assert.equal(typeof lifecycleGeneration, "string");
-        yield* routing.codex.waitForRuntimeSubscribers();
+        yield* codex.waitForRuntimeSubscribers();
         yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
 
-        const startsBeforeRotation = routing.codex.startSession.mock.calls.length;
-        const stopsBeforeRotation = routing.codex.stopSession.mock.calls.length;
-        routing.codex.emit({
+        const startsBeforeRotation = codex.startSession.mock.calls.length;
+        const stopsBeforeRotation = codex.stopSession.mock.calls.length;
+        codex.emit({
           type: `turn.${terminalState}`,
           eventId: asEventId(`proactive-terminal-rotation-turn-a-${terminalState}`),
           provider: "codex",
@@ -6586,8 +6588,8 @@ routing.layer("ProviderServiceLive routing", (it) => {
               Effect.map((binding) => {
                 const current = Option.getOrUndefined(binding);
                 return (
-                  routing.codex.stopSession.mock.calls.length === stopsBeforeRotation + 1 &&
-                  routing.codex.startSession.mock.calls.length === startsBeforeRotation + 1 &&
+                  codex.stopSession.mock.calls.length === stopsBeforeRotation + 1 &&
+                  codex.startSession.mock.calls.length === startsBeforeRotation + 1 &&
                   asRuntimePayloadRecord(current?.runtimePayload)
                     .agentGatewayCredentialRotationRequired === false
                 );
@@ -6599,20 +6601,21 @@ routing.layer("ProviderServiceLive routing", (it) => {
         );
 
         assert.deepEqual(
-          routing.codex.startSession.mock.calls.at(-1)?.[0].resumeCursor,
+          codex.startSession.mock.calls.at(-1)?.[0].resumeCursor,
           initialBinding?.resumeCursor,
         );
 
-        const startsBeforeB = routing.codex.startSession.mock.calls.length;
-        const stopsBeforeB = routing.codex.stopSession.mock.calls.length;
-        const sendsBeforeB = routing.codex.sendTurn.mock.calls.length;
+        const startsBeforeB = codex.startSession.mock.calls.length;
+        const stopsBeforeB = codex.stopSession.mock.calls.length;
+        const sendsBeforeB = codex.sendTurn.mock.calls.length;
         yield* provider.sendTurn({ threadId, input: "turn B", attachments: [] });
-        assert.equal(routing.codex.stopSession.mock.calls.length, stopsBeforeB);
-        assert.equal(routing.codex.startSession.mock.calls.length, startsBeforeB);
-        assert.equal(routing.codex.sendTurn.mock.calls.length, sendsBeforeB + 1);
+        assert.equal(codex.stopSession.mock.calls.length, stopsBeforeB);
+        assert.equal(codex.startSession.mock.calls.length, startsBeforeB);
+        assert.equal(codex.sendTurn.mock.calls.length, sendsBeforeB + 1);
 
         yield* provider.stopSession({ threadId });
-      }).pipe(Effect.timeout("2 seconds")),
+      }).pipe(Effect.timeout("2 seconds"), Effect.provide(layer));
+    },
   );
 
   it.effect(
@@ -9590,10 +9593,13 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
       Effect.gen(function* () {
         const provider = yield* ProviderService;
         const runtimeRepository = yield* ProviderSessionRuntimeRepository;
+        const threadId = asThreadId("thread-idle-persisted-cursor");
+        const stopCalls = () =>
+          idleCleanup.codex.stopSession.mock.calls.filter(([id]) => id === threadId);
 
-        const session = yield* provider.startSession(asThreadId("thread-idle-persisted-cursor"), {
+        const session = yield* provider.startSession(threadId, {
           provider: "codex",
-          threadId: asThreadId("thread-idle-persisted-cursor"),
+          threadId,
           runtimeMode: "full-access",
         });
 
@@ -9616,15 +9622,26 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
           payload: { state: "completed" },
         });
 
-        yield* waitUntil(
-          () => idleCleanup.codex.stopSession.mock.calls.length > 0,
+        yield* waitUntilEffect(
+          () =>
+            runtimeRepository
+              .getByThreadId({ threadId })
+              .pipe(
+                Effect.map((runtime) =>
+                  Option.exists(
+                    runtime,
+                    (row) =>
+                      asRuntimePayloadRecord(row.runtimePayload).lastRuntimeEvent ===
+                      "provider.stopRuntimeSession",
+                  ),
+                ),
+              ),
           500,
           20,
           "idle runtime stop",
         );
 
-        assert.equal(idleCleanup.codex.stopSession.mock.calls.length, 1);
-        assert.deepEqual(idleCleanup.codex.stopSession.mock.calls[0]?.[0], session.threadId);
+        assert.deepEqual(stopCalls(), [[threadId]]);
 
         const persistedAfter = yield* runtimeRepository.getByThreadId({
           threadId: session.threadId,
@@ -9809,7 +9826,6 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
       const runtimeRepository = yield* ProviderSessionRuntimeRepository;
       const threadId = asThreadId("thread-idle-superseded-generation");
 
-      idleCleanup.codex.stopSession.mockClear();
       yield* provider.startSession(threadId, {
         provider: "codex",
         threadId,
@@ -9828,14 +9844,21 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
         releaseIdleStop = resolve;
       });
       let idleStopParked = false;
-      idleCleanup.codex.hasSession.mockImplementationOnce((probedThreadId) =>
-        Effect.suspend(() => {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          releaseIdleStop();
+          idleCleanup.codex.hasSession.mockImplementation(defaultHasSession);
+        }).pipe(Effect.andThen(provider.stopSession({ threadId })), Effect.orDie),
+      );
+      idleCleanup.codex.hasSession.mockImplementation((probedThreadId) => {
+        if (probedThreadId !== threadId) return defaultHasSession(probedThreadId);
+        return Effect.suspend(() => {
           idleStopParked = true;
           return Effect.promise(() => parkedIdleStop).pipe(
             Effect.andThen(defaultHasSession(probedThreadId)),
           );
-        }),
-      );
+        });
+      });
 
       yield* idleCleanup.codex.waitForRuntimeSubscribers();
       idleCleanup.codex.emit({
@@ -9870,7 +9893,7 @@ idleCleanup.layer("ProviderServiceLive idle cleanup", (it) => {
 
       releaseIdleStop();
       yield* sleep(50);
-      assert.equal(idleCleanup.codex.stopSession.mock.calls.length, 0);
+      assert.isFalse(idleCleanup.codex.stopSession.mock.calls.some(([id]) => id === threadId));
       assert.equal(yield* idleCleanup.codex.hasSession(threadId), true);
 
       // The abandoned stop must leave the live runtime's generation intact:
