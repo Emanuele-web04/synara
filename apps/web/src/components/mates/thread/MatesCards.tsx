@@ -35,7 +35,7 @@ import { CapsuleButton, IconButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenMate } from "../matesNav";
 import { LETTERS, letterKeysFor } from "./cardKeys";
-import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
+import { ChoiceHead, ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
 import { MateBubble } from "./MateBubble";
 import { useTimeAgo } from "./CardParts";
 import { HandoffLine, type HandoffStart } from "./HandoffLine";
@@ -98,10 +98,7 @@ function MateChoiceCard({
       className={open ? (pair ? "choice choice--pair" : "choice") : "choice choice--done"}
       onKeyDown={open ? onKeyDown : undefined}
     >
-      <div className="choice__head">
-        <p className="choice__title">
-          <InlineText text={text.title} />
-        </p>
+      <ChoiceHead title={<InlineText text={text.title} />}>
         {close && open ? (
           <IconButton
             icon="close"
@@ -112,7 +109,7 @@ function MateChoiceCard({
             onClick={() => answer(close.id, text.labels.get(close.id) ?? close.label)}
           />
         ) : null}
-      </div>
+      </ChoiceHead>
       {card.body ? (
         <p className="choice__body">
           <InlineText text={card.body} />

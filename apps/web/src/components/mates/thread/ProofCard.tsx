@@ -22,12 +22,14 @@ import { errorCodeOf } from "~/mates/matesStore";
 
 import { describeMatesError, toastMatesError } from "../matesErrors";
 import { Alert, AlertDescription } from "../../ui/alert";
+import { Skeleton } from "../../ui/skeleton";
 import { toastManager } from "../../ui/toast";
 import { AlertDialog } from "../kit/Dialog";
 import { DiffStat } from "../../ui/diff-stat";
 import { CapsuleButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { StatusMark, type MarkShape, type MarkTone } from "./CardParts";
+import { ChoiceHead } from "./ChoiceParts";
 
 type LoadState =
   | { readonly kind: "loading" }
@@ -108,10 +110,10 @@ function ProofSkeleton() {
   return (
     <div className="choice proof-card proof-card--loading" aria-busy role="status">
       <span className="sr-only">{t("mates:proofLoading")}</span>
-      <span className="proof-card__bone proof-card__bone--title" aria-hidden />
-      <span className="proof-card__bone" aria-hidden />
-      <span className="proof-card__bone" aria-hidden />
-      <span className="proof-card__bone proof-card__bone--short" aria-hidden />
+      <Skeleton className="h-3.5 w-2/5 rounded-full" aria-hidden />
+      <Skeleton className="h-2.5 w-[72%] rounded-full" aria-hidden />
+      <Skeleton className="h-2.5 w-[72%] rounded-full" aria-hidden />
+      <Skeleton className="h-2.5 w-[48%] rounded-full" aria-hidden />
     </div>
   );
 }
@@ -193,7 +195,12 @@ export function ProofCard({
           <AlertDescription>{t("mates:proofUnavailable")}</AlertDescription>
         </Alert>
         <div className="choice__pair">
-          <CapsuleButton kind="ghost" compact disabled={busy !== null} onClick={() => load(false)}>
+          <CapsuleButton
+            kind="ghost"
+            loading={busy === "refresh"}
+            disabled={busy !== null}
+            onClick={() => load(false)}
+          >
             {t("mates:proof_refresh")}
           </CapsuleButton>
         </div>
@@ -241,14 +248,15 @@ export function ProofCard({
 
   return (
     <div className={open ? "choice proof-card" : "choice proof-card choice--done"}>
-      <div className="choice__head">
-        <p className="choice__title">
-          {proof.state === "merged"
+      <ChoiceHead
+        title={
+          proof.state === "merged"
             ? t("mates:proof_titleMerged")
             : proof.state === "closed"
               ? t("mates:proof_titleClosed")
-              : t("mates:proof_title")}
-        </p>
+              : t("mates:proof_title")
+        }
+      >
         <StatusChip
           tone={
             proof.ready
@@ -267,7 +275,7 @@ export function ProofCard({
                   : t("mates:proof_notReady")
           }
         />
-      </div>
+      </ChoiceHead>
       <p className="proof-card__meta">
         <a href={proof.prUrl} target="_blank" rel="noreferrer">
           {t("mates:pullNumber", { number: proof.prNumber })}
@@ -284,18 +292,28 @@ export function ProofCard({
         <div className="choice__pair" role="group" aria-label={t("mates:answers")}>
           <CapsuleButton
             kind="primary"
-            compact
+            loading={busy === "merge"}
             disabled={!proof.ready || busy !== null}
             onClick={() => setConfirming(true)}
           >
             {t("mates:proof_merge")}
           </CapsuleButton>
           {proof.behind ? (
-            <CapsuleButton kind="normal" compact disabled={busy !== null} onClick={updateBranch}>
+            <CapsuleButton
+              kind="normal"
+              loading={busy === "update"}
+              disabled={busy !== null}
+              onClick={updateBranch}
+            >
               {t("mates:proof_updateBranch")}
             </CapsuleButton>
           ) : null}
-          <CapsuleButton kind="ghost" compact disabled={busy !== null} onClick={() => load(false)}>
+          <CapsuleButton
+            kind="ghost"
+            loading={busy === "refresh"}
+            disabled={busy !== null}
+            onClick={() => load(false)}
+          >
             {t("mates:proof_refresh")}
           </CapsuleButton>
         </div>

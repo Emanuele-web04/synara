@@ -24,6 +24,7 @@ import { OPEN_TASK_STATES } from "~/mates/matesState.logic";
 import { deriveWorkLogEntries, type TimelineEntry } from "~/workLog";
 
 import { MateFace, taskMood } from "../MateFace";
+import { StatusDot } from "../../ui/status-chip";
 import { CapsuleButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenTask } from "../matesNav";
@@ -177,7 +178,11 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
       </button>
       {phase === "live" ? (
         <p className="task-card__live">
-          <span className="task-card__pulse" />
+          <StatusDot
+            aria-hidden
+            pulse
+            className="bg-[var(--hb-tone-active-text)] motion-reduce:animate-none"
+          />
           <span className="task-card__live-text">
             <InlineText text={liveText} />
           </span>

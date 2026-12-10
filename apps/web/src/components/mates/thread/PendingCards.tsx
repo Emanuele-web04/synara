@@ -13,7 +13,7 @@ import { useTranslation } from "~/i18n";
 
 import { CapsuleButton, IconButton } from "../kit/controls";
 import { letterKeysFor } from "./cardKeys";
-import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
+import { ChoiceHead, ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
 import type { ChatTranscriptSlotInput } from "../../chat/chatTranscriptSlot";
 
 export function QuestionCard({
@@ -47,10 +47,7 @@ export function QuestionCard({
   const skipAll = () => pending.onCancel();
   const onKeyDown = letterKeysFor(rows, !sending, choose);
   const head = (
-    <div className="choice__head">
-      <p className="choice__title">
-        <InlineText text={question.question} />
-      </p>
+    <ChoiceHead title={<InlineText text={question.question} />}>
       <IconButton
         icon="close"
         kind="ghost"
@@ -59,7 +56,7 @@ export function QuestionCard({
         disabled={sending}
         onClick={skipAll}
       />
-    </div>
+    </ChoiceHead>
   );
   // One question with two short answers: the question and two buttons (an answer with its own
   // description keeps the lettered rows, where the description shows).

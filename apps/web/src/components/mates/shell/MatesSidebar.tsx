@@ -104,7 +104,7 @@ import { StatusDot } from "../../ui/status-chip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { MateFace, mateMood } from "../MateFace";
 import { useMateEditor } from "../editor/mateEditorStore";
-import { CapsuleButton } from "../kit/controls";
+import { CapsuleButton, RetryButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenMate } from "../matesNav";
 import { useMateStatusLine } from "../useMateStatusLine";
@@ -895,9 +895,7 @@ export function MatesSidebar() {
     body = (
       <div className="conversations__none" role="alert">
         <span>{t("mates:loadFailed")}</span>
-        <CapsuleButton kind="normal" small onClick={retryMatesLoad}>
-          {t("common:common_retry")}
-        </CapsuleButton>
+        <RetryButton onClick={retryMatesLoad} />
       </div>
     );
   } else if (status !== "ready" && data.mates.length === 0) {

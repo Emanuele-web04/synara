@@ -1,19 +1,21 @@
 // FILE: controls.tsx
 // Purpose: The SynMate kit's small controls, thin wrappers over Synara's primitives: capsule
 //          buttons (ui/button; the primary one is an ink pill), round icon buttons
-//          (ui/icon-button), a capsule text field (ui/input), the status chip (ui/status-chip), HoloBot's
-//          dots, titled field, pane and a pane's top strip. Switches and choices are Synara's
-//          own (ui/switch, the settings controls).
+//          (ui/icon-button), a capsule text field (ui/input), the status chip
+//          (ui/status-chip), HoloBot's dots, titled field, pane and a pane's top strip.
+//          Switches and choices are Synara's own (ui/switch, the settings controls).
 // Layer: SynMate kit
-// Exports: CapsuleButton, ButtonKind, IconButton, StatusChip, Tone, Dot, DotTone, TextField, Field,
-//          Pane, Strip
+// Exports: CapsuleButton, ButtonKind, RetryButton, IconButton, StatusChip, Tone, Dot, DotTone,
+//          TextField, Field, Pane, Strip
 
 import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 
 import { Button } from "~/components/ui/button";
 import { IconButton as UiIconButton } from "~/components/ui/icon-button";
 import { Input } from "~/components/ui/input";
+import { LiveStatusSpinner } from "~/components/ui/spinner";
 import { StatusChip as SharedStatusChip } from "~/components/ui/status-chip";
+import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
 
 import { Icon, type IconName } from "./Icon";
@@ -42,6 +44,8 @@ export function CapsuleButton({
   chosen,
   compact,
   small,
+  loading,
+  disabled,
   className,
   children,
   ...rest
@@ -53,6 +57,8 @@ export function CapsuleButton({
   readonly compact?: boolean | undefined;
   /** A 24 px pill. */
   readonly small?: boolean | undefined;
+  /** Its action is under way: a spinner before the label, and it cannot be pressed again. */
+  readonly loading?: boolean | undefined;
   readonly ref?: Ref<HTMLButtonElement> | undefined;
   readonly children: ReactNode;
 }) {
@@ -72,10 +78,23 @@ export function CapsuleButton({
       )}
       data-chosen={chosen || undefined}
       data-kind={kind}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       {...rest}
     >
+      {loading ? <LiveStatusSpinner className="size-3.5" /> : null}
       {children}
     </Button>
+  );
+}
+
+/** Try again after something failed to load: one quiet capsule, one size, one word. */
+export function RetryButton({ onClick }: { readonly onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <CapsuleButton kind="normal" compact onClick={onClick}>
+      {t("common:common_retry")}
+    </CapsuleButton>
   );
 }
 

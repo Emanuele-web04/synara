@@ -175,7 +175,7 @@ function ApplyLocalRow({ threadId }: { readonly threadId: ThreadId }) {
       .finally(() => setBusy(false));
   };
   return (
-    <CapsuleButton kind="primary" compact disabled={busy} onClick={apply}>
+    <CapsuleButton kind="primary" compact loading={busy} onClick={apply}>
       {busy ? t("mates:apply_localApplying") : t("mates:apply_local")}
     </CapsuleButton>
   );

@@ -100,8 +100,6 @@
   --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --hb-arrive: 260ms;
   --hb-arrive-quick: 220ms;
-  /* One beat for everything that pulses while work runs. */
-  --hb-pulse: 1.4s;
   --hb-in: 150ms;
   --hb-out: 120ms;
   --hb-press: 90ms;

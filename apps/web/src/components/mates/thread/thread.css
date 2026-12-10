@@ -1139,31 +1139,6 @@
   min-height: 168px;
   gap: var(--hb-gap);
 }
-.hb .proof-card__bone {
-  display: block;
-  width: 72%;
-  height: 10px;
-  border-radius: var(--hb-pill);
-  background: var(--hb-card-hover);
-  animation: proof-bone var(--hb-pulse) ease-in-out infinite;
-}
-.hb .proof-card__bone--title {
-  width: 40%;
-  height: 14px;
-}
-.hb .proof-card__bone--short {
-  width: 48%;
-}
-@keyframes proof-bone {
-  50% {
-    opacity: 0.5;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb .proof-card__bone {
-    animation: none;
-  }
-}
 /* What changed: the app's shared DiffStat, then the file count, on one line. */
 .hb .diffstat {
   font-variant-numeric: tabular-nums;
@@ -1278,24 +1253,6 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--hb-gap-sm);
-}
-.hb .task-card__pulse {
-  flex-shrink: 0;
-  width: var(--hb-dot-sm);
-  height: var(--hb-dot-sm);
-  border-radius: var(--hb-pill);
-  background: var(--hb-tone-active-text);
-  animation: task-card-pulse var(--hb-pulse) ease-in-out infinite;
-}
-@keyframes task-card-pulse {
-  50% {
-    opacity: 0.3;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hb .task-card__pulse {
-    animation: none;
-  }
 }
 
 /* The mate answering (Typing): three dots rising in turn, and under it, small, the mate's face
