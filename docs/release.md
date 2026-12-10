@@ -28,9 +28,8 @@ version, release notes and lockfile are final.
     downloads it and runs the startup smoke on `macos-15-intel`: under
     Rosetta 2 the app took 135 seconds to over 180 seconds to start. That job
     installs only `@synara/scripts` and `@synara/cli`, the workspaces the smoke
-    imports. It starts with the packaging job, installs, and then waits for
-    that job of the same run attempt to succeed before downloading its
-    artifact (see [CI setup](../.github/CI.md#intel-qualification-starts-with-packaging)).
+    imports. After packaging succeeds, it downloads the artifact (see
+    [CI setup](../.github/CI.md#intel-qualification-after-packaging)).
     Publication downloads only the artifact ID recorded after Intel startup
     passes. Rerun Intel qualification after replacing a packaged x64 artifact.
   - Linux `x64` AppImage
