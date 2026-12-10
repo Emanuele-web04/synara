@@ -12,7 +12,7 @@
 //          OWN_TASK_RECAP_MAX_ATTEMPTS, OWN_TASK_RECAP_MAX_AGE_MS
 
 import { MATE_REPORT_MESSAGE_PREFIX, type HubWorkState } from "@synara/contracts";
-import { COORDINATOR_CHECKIN_SILENT_SENTINEL } from "@synara/shared/coordinatorCheckin";
+import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 
 import { stableGatewayDigest } from "../agentGateway/creationUtils.ts";
 import { DELEGATION_SETTLE_GRACE_MS } from "./delegationSettle.ts";
@@ -56,6 +56,8 @@ export interface OwnRecapTurn {
 }
 
 export interface OwnRecapMessage {
+  /** The message id; recognizes the messages Synara writes itself for one group. */
+  readonly id?: string;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly turnId: string | null;
@@ -69,7 +71,8 @@ export interface OwnRecapGroup {
   readonly ended: readonly OwnRecapItem[];
   readonly open: readonly OwnRecapItem[];
   /** The mate wrote a visible message in a turn that started after the last of these ended
-   * (so that turn's context already told it they had ended). */
+   * (so that turn's context already told it they had ended), or Synara wrote this group's own
+   * fallback message. */
   readonly spoken: boolean;
   /** The mate must say something this turn: nothing else for the request is still running, or
    * a task failed. Otherwise it may stay silent until the rest ends. */
@@ -88,12 +91,16 @@ export interface OwnRecapGroup {
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
-/** Whether a mate's reply is something the user sees (not empty, not a silent check-in). */
+/** Whether a mate's reply is something the user sees: not streaming, and not empty or a silent
+ * check-in (`SILENT`, `SILENT.`, ...), which the transcript hides. */
 function isVisibleReply(message: OwnRecapMessage): boolean {
   if (message.role !== "assistant" || message.streaming === true) return false;
-  const text = message.text.trim();
-  return text.length > 0 && text.toUpperCase() !== COORDINATOR_CHECKIN_SILENT_SENTINEL;
+  return !isSilentCoordinatorCheckinReply(message.text);
 }
+
+/** A message Synara wrote itself for one group: it settles that group only. */
+const isFallbackMessage = (message: OwnRecapMessage) =>
+  message.id?.startsWith(OWN_RECAP_FALLBACK_MESSAGE_PREFIX) === true;
 
 function setDigest(sourceMessageId: string | null, endedIds: readonly string[]): string {
   return stableGatewayDigest({ sourceMessageId, endedIds: endedIds.toSorted() }, 16);
@@ -158,10 +165,11 @@ export function evaluateOwnTaskRecap(input: {
     ),
   );
   // When the turn of each visible reply started (the reply's own time when its turn is unknown).
+  // A fallback message describes only its own group, so it does not count here.
   const lastVisibleReplyMs = Math.max(
     0,
     ...input.messages
-      .filter(isVisibleReply)
+      .filter((message) => isVisibleReply(message) && !isFallbackMessage(message))
       .map((message) =>
         Math.min(
           time(message.createdAt),
@@ -169,6 +177,13 @@ export function evaluateOwnTaskRecap(input: {
             time(message.createdAt),
         ),
       ),
+  );
+  const fallbackIds = new Set(
+    input.messages.flatMap((message) =>
+      message.id !== undefined && isFallbackMessage(message) && isVisibleReply(message)
+        ? [message.id]
+        : [],
+    ),
   );
   const busy =
     input.sessionActiveTurnId !== null ||
@@ -185,7 +200,8 @@ export function evaluateOwnTaskRecap(input: {
     const attemptPrefix = ownRecapMessageId({ sourceMessageId, endedIds, attempt: 0 }).slice(0, -1);
     const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
     const attempt = attempts.length;
-    const spoken = lastVisibleReplyMs >= lastEndedMs;
+    const fallbackMessageId = ownRecapFallbackMessageId({ sourceMessageId, endedIds });
+    const spoken = lastVisibleReplyMs >= lastEndedMs || fallbackIds.has(fallbackMessageId);
     const failed = ended.some((item) => item.state === "failed");
     const mustSpeak = !spoken && (open.length === 0 || failed);
     const settled = mustSpeak && !busy && input.nowMs - lastEndedMs >= graceMs;
@@ -202,7 +218,7 @@ export function evaluateOwnTaskRecap(input: {
       due,
       fallbackDue,
       nextMessageId: ownRecapMessageId({ sourceMessageId, endedIds, attempt }),
-      fallbackMessageId: ownRecapFallbackMessageId({ sourceMessageId, endedIds }),
+      fallbackMessageId,
     });
   }
   return result;

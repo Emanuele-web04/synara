@@ -120,6 +120,21 @@ describe("evaluateOwnTaskRecap", () => {
     expect(group).toMatchObject({ spoken: false, mustSpeak: true, due: true });
   });
 
+  it("does not count a SILENT reply with trailing punctuation, which the transcript hides", () => {
+    const wake = turn({
+      turnId: "turn-wake",
+      pendingMessageId: "message-wake",
+      requestedAt: at(110),
+    });
+    for (const text of ["SILENT.", "silent!", " Silent… "]) {
+      const [group] = evaluate({
+        turns: [turn(), wake],
+        messages: [reply(), reply({ turnId: "turn-wake", text, createdAt: at(120) })],
+      });
+      expect(group).toMatchObject({ spoken: false, mustSpeak: true, due: true });
+    }
+  });
+
   it("lets the mate stay silent while another task of the request still runs, unless one failed", () => {
     const running = item({
       id: "task-b",
@@ -212,11 +227,61 @@ describe("evaluateOwnTaskRecap", () => {
       turns: [turn(), recap(0), recap(1)],
       messages: [
         reply(),
-        reply({ text: "Fix the picker ended: PR #3.", turnId: null, createdAt: at(420) }),
+        reply({
+          id: both.fallbackMessageId,
+          text: "Fix the picker ended: PR #3.",
+          turnId: null,
+          createdAt: at(420),
+        }),
       ],
       nowSeconds: 500,
     })[0]!;
     expect(written).toMatchObject({ spoken: true, due: false, fallbackDue: false });
+  });
+
+  it("lets a fallback message settle only the group it describes", () => {
+    const taskA = item({ id: "task-a", delegationTurnId: "turn-user", updatedAt: at(100) });
+    const taskB = item({ id: "task-b", delegationTurnId: "turn-user", updatedAt: at(110) });
+    const recaps = ["task-a", "task-b"].flatMap((taskId) =>
+      [0, 1].map((attempt) =>
+        turn({
+          turnId: `turn-${taskId}-r${attempt}`,
+          pendingMessageId: ownRecapMessageId({
+            sourceMessageId: "message-user",
+            endedIds: [taskId],
+            attempt,
+          }),
+          requestedAt: at(170 + attempt),
+        }),
+      ),
+    );
+    const before = evaluate({
+      items: [taskA, taskB],
+      turns: [turn(), ...recaps],
+      recapMode: "task",
+      nowSeconds: 400,
+    });
+    expect(before.map((group) => group.fallbackDue)).toEqual([true, true]);
+    // The sweep wrote the fallback for the first group only (no turn, so its own time counts).
+    const after = evaluate({
+      items: [taskA, taskB],
+      turns: [turn(), ...recaps],
+      messages: [
+        reply(),
+        reply({
+          id: before[0]!.fallbackMessageId,
+          text: "Fix the picker ended: PR #3.",
+          turnId: null,
+          createdAt: at(420),
+        }),
+      ],
+      recapMode: "task",
+      nowSeconds: 500,
+    });
+    expect(after.map((group) => [group.ended[0]!.id, group.spoken, group.fallbackDue])).toEqual([
+      ["task-a", true, false],
+      ["task-b", false, true],
+    ]);
   });
 
   it("starts afresh when another task of the request ends later", () => {

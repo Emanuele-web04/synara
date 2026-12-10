@@ -2025,6 +2025,7 @@ const make = Effect.gen(function* () {
           requestedAt: turn.requestedAt,
         })),
         messages: messages.map((message) => ({
+          id: message.id,
           role: message.role,
           text: message.text,
           turnId: message.turnId,
