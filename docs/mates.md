@@ -108,7 +108,8 @@ A window closed on the Mates page reopens there, on the same mate.
    handed on is part of its own: it reports back to that mate first, so the asker hears the end
    of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line
    per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
-   Runtime failures are reported at once; removing a mate fails the work handed to it.
+   Runtime failures are reported at once; removing a mate fails the work handed to it. A
+   mate paused when its report arrives gets it once you resume it.
 6. Tasks a mate starts from its own chat end with a message too. Every turn of the mate lists the
    tasks that ended since it last wrote to you, with what Synara saw on them (PR, mergeability,
    checks, branch, last turn, a usage-limit pause and until when, error) next to the task's own

@@ -2536,6 +2536,9 @@ const make = Effect.gen(function* () {
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
+      // A paused requester keeps the report owed: its recap turn is the only place the result
+      // shows, so the report is delivered once it resumes (the sweep retries until then).
+      if (fromMate?.status === "paused") return;
       const now = isoNow();
       const notice: MateReportNotice = {
         messageId,
@@ -2558,8 +2561,8 @@ const make = Effect.gen(function* () {
             : `${records.length} delegations finished`,
         payload: notice,
       });
-      // A paused or removed requester keeps the report card but is not woken.
-      if (fromMate && fromMate.status !== "paused") {
+      // A removed requester keeps the report card but is not woken.
+      if (fromMate) {
         const entries = yield* reportFor(records);
         yield* awaitPendingTurnStartCleared(requester.fromThreadId);
         yield* dispatchTurn({

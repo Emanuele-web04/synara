@@ -608,6 +608,62 @@ it.effect("delegates from a user request with provenance, then settles and repor
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect("keeps a report owed while the asking mate is paused, and delivers it on resume", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    const mates = yield* MateService;
+    const caller = yield* mainCaller(mates);
+    const delegation = yield* mates.delegate({
+      caller,
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply() and its tests",
+      requestId: "multiply",
+    });
+    const configs = yield* ProjectAgentRepository;
+    const setPaused = (pausedAt: string | null) =>
+      Effect.gen(function* () {
+        const config = Option.getOrThrow(yield* configs.getConfig(MAIN.projectId));
+        yield* configs.saveConfig(
+          { ...config, pausedAt, revision: config.revision + 1 },
+          config.revision,
+        );
+      });
+    yield* setPaused(now);
+    world.messages.get(FRONTEND.threadId)!.push({
+      id: MessageId.makeUnsafe("reply-frontend"),
+      role: "assistant",
+      text: "Added multiply() with tests; PR #7.",
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    world.turns.get(FRONTEND.threadId)!.push({
+      threadId: FRONTEND.threadId,
+      turnId: TurnId.makeUnsafe("turn-frontend"),
+      pendingMessageId: MessageId.makeUnsafe(delegationMessage(delegation.id)),
+      state: "completed",
+      requestedAt: now,
+      completedAt: now,
+      assistantMessageId: MessageId.makeUnsafe("reply-frontend"),
+    });
+    yield* mates.evaluateDelegations({});
+    yield* mates.evaluateDelegations({});
+    assert.strictEqual(reportsTo(world, MAIN.threadId).length, 0);
+    const owed = yield* (yield* MateRepository).getDelegation(delegation.id);
+    assert.strictEqual(owed?.state, "completed");
+    assert.isNull(owed?.reportedAt ?? null);
+
+    yield* setPaused(null);
+    yield* mates.evaluateDelegations({});
+    const reports = reportsTo(world, MAIN.threadId);
+    assert.strictEqual(reports.length, 1);
+    assert.include(reports[0]!.message.text, "Added multiply() with tests; PR #7.");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
 it.effect("work that ends while Alto has lapsed settles, and reports once Alto is back", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
