@@ -13,6 +13,7 @@ import { shouldShowThreadNotificationToast } from "../notifications/taskCompleti
 import {
   mateCompletionNotice,
   matesNewlyWaiting,
+  matesSpokeWithoutTurn,
   mateWaitReason,
   isMateOnScreen,
   matesPageForThread,
@@ -199,6 +200,51 @@ describe("matesNewlyWaiting", () => {
     const now = [{ ...main, status: "waiting" } as Mate, { ...qa, status: "waiting" } as Mate];
     expect(matesNewlyWaiting(previous, now).map((mate) => mate.name)).toEqual(["SynMate"]);
     expect(matesNewlyWaiting(new Map(), now)).toEqual([]);
+  });
+});
+
+const at = (minute: number) => `2026-12-10T10:${String(minute).padStart(2, "0")}:00.000Z`;
+
+describe("matesSpokeWithoutTurn", () => {
+  const turn = (state: "running" | "completed", completedMinute: number | null) => ({
+    state,
+    requestedAt: at(0),
+    completedAt: completedMinute === null ? null : at(completedMinute),
+  });
+
+  it("lists a mate whose new word came after its chat's last turn ended (Synara's recap)", () => {
+    const previous = new Map<string, string | null>([[qa.id, at(1)]]);
+    const spoke = [{ ...qa, lastSpokeAt: at(9) } as Mate];
+    expect(matesSpokeWithoutTurn(previous, spoke, () => turn("completed", 5))).toEqual(spoke);
+  });
+
+  it("ignores a turn's own reply, a running turn, an unchanged word and a mate first seen now", () => {
+    const previous = new Map<string, string | null>([[qa.id, at(1)]]);
+    // A turn's reply is written before that turn completes: its completion notifies.
+    expect(
+      matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(4) } as Mate], () =>
+        turn("completed", 5),
+      ),
+    ).toEqual([]);
+    expect(
+      matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(9) } as Mate], () =>
+        turn("running", null),
+      ),
+    ).toEqual([]);
+    expect(
+      matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(1) } as Mate], () =>
+        turn("completed", 0),
+      ),
+    ).toEqual([]);
+    expect(
+      matesSpokeWithoutTurn(new Map(), [{ ...qa, lastSpokeAt: at(9) } as Mate], () =>
+        turn("completed", 5),
+      ),
+    ).toEqual([]);
+    // Unknown chat turn: never guessed.
+    expect(
+      matesSpokeWithoutTurn(previous, [{ ...qa, lastSpokeAt: at(9) } as Mate], () => null),
+    ).toEqual([]);
   });
 });
 

@@ -47,6 +47,7 @@ import { claimSnoozeReminder } from "./snoozeReminderReceipts";
 import {
   mateCompletionNotice,
   matesNewlyWaiting,
+  matesSpokeWithoutTurn,
   mateWaitReason,
   isMateOnScreen,
   matesPageForThread,
@@ -287,6 +288,8 @@ export function TaskCompletionNotifications() {
   const notifiedCompletionKeysRef = useRef(new Set<string>());
   const notifiedSnoozeKeysRef = useRef(new Set<string>());
   const previousMateStatusRef = useRef<ReadonlyMap<string, Mate["status"]> | null>(null);
+  const previousMateSpokeRef = useRef<ReadonlyMap<string, string | null> | null>(null);
+  const notifiedMateSpokeKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     const onMenuAction = window.desktopBridge?.onMenuAction;
@@ -390,6 +393,54 @@ export function TaskCompletionNotifications() {
         }
         if (systemEnabled) {
           void showSystemThreadNotification(copy, threadId, navigate, mate);
+        }
+      }
+    }, MATE_WAIT_SETTLE_MS);
+  }, [
+    navigate,
+    router,
+    settings.enableSystemTaskCompletionNotifications,
+    settings.enableTaskCompletionToasts,
+    matesMates,
+  ]);
+
+  // Mates (Beta): Synara's own recap, written when a mate's recap turns stayed silent, has no
+  // turn whose completion could notify; the mate's `lastSpokeAt` moving past its chat's last
+  // turn is the signal. Checked after a settle, so a turn's reply racing its turn's shell update
+  // never reads as turnless.
+  useEffect(() => {
+    if (!MATES_ON) return;
+    const previous = previousMateSpokeRef.current;
+    previousMateSpokeRef.current = new Map(
+      matesMates.map((mate) => [mate.id, mate.lastSpokeAt ?? null]),
+    );
+    if (!previous) return;
+    window.setTimeout(() => {
+      const data = useMatesStore.getState().data;
+      const spoke = matesSpokeWithoutTurn(
+        previous,
+        data.mates,
+        (threadId) => useStore.getState().threadTurnStateById?.[threadId]?.latestTurn,
+      );
+      if (spoke.length === 0) return;
+      const systemEnabled = shouldAttemptSystemTaskNotification({
+        enabled: settings.enableSystemTaskCompletionNotifications,
+        isWindowForeground: isWindowForeground(),
+      });
+      const pageThreadIds = matesPageThreadIdsAt(data, router.state.location);
+      for (const mate of spoke) {
+        const key = `${mate.id}:${mate.lastSpokeAt}`;
+        if (notifiedMateSpokeKeysRef.current.has(key)) continue;
+        notifiedMateSpokeKeysRef.current.add(key);
+        const copy = buildMateCompletionCopy(mate, {
+          assistantFirstLine: null,
+          assistantSummary: null,
+        });
+        if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageThreadIds)) {
+          showThreadToast(copy, mate.threadId, "success", navigate);
+        }
+        if (systemEnabled) {
+          void showSystemThreadNotification(copy, mate.threadId, navigate, mate);
         }
       }
     }, MATE_WAIT_SETTLE_MS);

@@ -5,13 +5,15 @@
 //          started a task stays quiet until that work settles, so the hand-off stays quiet and its
 //          report or recap notifies; a mate that starts waiting on the user notifies once, named
 //          by what it waits for (a Start, an approval, a question, a task). The mate's status is
-//          the signal for that: its chat's requests are not loaded unless its chat is open.
+//          the signal for that: its chat's requests are not loaded unless its chat is open. A
+//          message no turn wrote (Synara's recap after the mate stayed silent) notifies through
+//          the mate's `lastSpokeAt` moving past its chat's last turn.
 // Layer: Web domain logic (no React, no I/O)
 // Exports: matesPageSearch, matesPageForThread, mateForTaskThread, isMateOnScreen,
 //          turnStartedOpenWork, mateCompletionNotice, MateCompletionNotice, matesNewlyWaiting,
-//          mateWaitReason, MateWaitReason
+//          matesSpokeWithoutTurn, mateWaitReason, MateWaitReason
 
-import type { Mate, ThreadId, TurnId } from "@synara/contracts";
+import type { Mate, OrchestrationLatestTurn, ThreadId, TurnId } from "@synara/contracts";
 
 import {
   mateById,
@@ -117,6 +119,33 @@ export function matesNewlyWaiting(
   return mates.filter((mate) => {
     const before = previous.get(mate.id);
     return mate.status === "waiting" && before !== undefined && before !== "waiting";
+  });
+}
+
+/**
+ * Mates that spoke with no turn behind it since `previous` (their `lastSpokeAt` then): Synara's
+ * own recap after the mate's recap turns stayed silent. A turn's reply is written before that
+ * turn completes and notifies through the completion, so only a `lastSpokeAt` later than the
+ * chat's last turn (none running) counts. Mates first seen now, or whose chat's turn is
+ * unknown, never do.
+ */
+export function matesSpokeWithoutTurn(
+  previous: ReadonlyMap<string, string | null>,
+  mates: readonly Mate[],
+  latestTurnOf: (
+    threadId: ThreadId,
+  ) => Pick<OrchestrationLatestTurn, "state" | "requestedAt" | "completedAt"> | null | undefined,
+): readonly Mate[] {
+  return mates.filter((mate) => {
+    if (!previous.has(mate.id)) return false;
+    const before = previous.get(mate.id) ?? null;
+    const spokeAt = mate.lastSpokeAt ?? null;
+    if (spokeAt === null || (before !== null && Date.parse(spokeAt) <= Date.parse(before))) {
+      return false;
+    }
+    const turn = latestTurnOf(mate.threadId);
+    if (!turn || turn.state === "running") return false;
+    return Date.parse(spokeAt) > Date.parse(turn.completedAt ?? turn.requestedAt);
   });
 }
 
