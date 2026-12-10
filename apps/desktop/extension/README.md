@@ -2,7 +2,7 @@
 
 From the repository root, run `bun run --cwd apps/desktop build:extension`. On the Chromium extensions page, enable Developer mode and load `apps/desktop/dist-browser-extension` unpacked.
 
-In the Synara desktop app, open **Settings → Computer → Synara Browser** and select **Pair Extension**. Enter the code and port in the extension’s options on the same computer. The code expires and can be used once. A paired profile appears in desktop Settings, where **Revoke Access** disconnects it and removes its saved pairing.
+In the Synara desktop app, open **Settings → Computer use → Synara Browser** and select **Pair Extension**. Enter the code and port in the extension’s options on the same computer. The code expires and can be used once. A paired profile appears in desktop Settings, where **Revoke Access** disconnects it and removes its saved pairing.
 
 Stable and Beta listen on separate ports by default. Use the port shown by the app you are pairing.
 
