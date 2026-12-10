@@ -36,7 +36,7 @@ jobs:
         # Same runner and target pairs as the release Cua matrix.
         include:
           - { runner: macos-15, arch: arm64 }
-          - { runner: macos-15, arch: x64 }
+          - { runner: macos-15-intel, arch: x64 }
           - { runner: ubuntu-24.04, arch: x64 }
           - { runner: ubuntu-24.04-arm, arch: arm64 }
     runs-on: ${{ matrix.runner }}

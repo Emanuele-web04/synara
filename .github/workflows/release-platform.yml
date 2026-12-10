@@ -428,9 +428,8 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  # Rosetta 2 ran the cross-built Intel app too slowly to qualify it (startup
-  # took 135s, then over 180s). Launch it on real Intel hardware instead. The
-  # caller's publishers await this job through the reusable workflow's result.
+  # Qualify the Intel app on real Intel hardware. The caller's publishers await
+  # this job through the reusable workflow's result.
   #
   # GitHub's job API can return duplicate names for a queued packaging job.
   # Use the workflow dependency to wait for the actual producer instead.

@@ -22,8 +22,7 @@ version, release notes and lockfile are final.
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
   - macOS `arm64` DMG
-  - macOS `x64` DMG, cross-built on the same Apple Silicon runner type as
-    `arm64` (the Intel runner took 15-20 minutes for the same work). Every
+  - macOS `x64` DMG, built on a native Intel runner. Every
     Mach-O in the app must carry the `x86_64` slice. A `qualify_intel` job
     downloads it and runs the startup smoke on `macos-15-intel`: under
     Rosetta 2 the app took 135 seconds to over 180 seconds to start. That job

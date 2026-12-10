@@ -12,9 +12,8 @@ const platforms = [
   {
     id: "mac-x64",
     label: "macOS x64",
-    // Apple Silicon cross-builds Intel (the Intel runner took 15-20 minutes
-    // for arm64's ~10); release-platform.yml launches it on Intel to qualify.
-    runner: "macos-15",
+    // Build natively when GitHub's Apple Silicon runners have capacity limits.
+    runner: "macos-15-intel",
     platform: "mac",
     target: "dmg",
     arch: "x64",
