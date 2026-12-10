@@ -1125,7 +1125,32 @@ describe("store projection", () => {
     expect(threadsOf(next)[0]?.session?.lastError).toBeUndefined();
   });
 
-  it("resolves claude aliases when session provider is claudeAgent", () => {
+  it("resolves versioned claude aliases when session provider is claudeAgent", () => {
+    const initialState = makeState(makeThread());
+    const readModel = makeReadModel(
+      makeReadModelThread({
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "sonnet-4.6",
+        },
+        session: makeReadModelSession(
+          ThreadId.makeUnsafe("thread-1"),
+          "ready",
+          "claudeAgent",
+          "2026-02-27T00:00:00.000Z",
+          { runtimeMode: "approval-required" },
+        ),
+      }),
+    );
+
+    const next = syncServerReadModel(initialState, readModel);
+
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-4-6");
+  });
+
+  // Claude Code resolves a bare alias to its current release; the composer resolves
+  // it against discovery, so the store must not pin it to the static alias table.
+  it("keeps a bare claude alias for discovery to resolve", () => {
     const initialState = makeState(makeThread());
     const readModel = makeReadModel(
       makeReadModelThread({
@@ -1145,7 +1170,7 @@ describe("store projection", () => {
 
     const next = syncServerReadModel(initialState, readModel);
 
-    expect(threadsOf(next)[0]?.modelSelection.model).toBe("claude-sonnet-5");
+    expect(threadsOf(next)[0]?.modelSelection.model).toBe("sonnet");
   });
 
   it("preserves OpenCode as the active session provider", () => {

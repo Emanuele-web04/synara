@@ -222,6 +222,8 @@ export interface ProviderServiceShape {
       /** Internal conditional Stop authority; never part of the wire input. */
       readonly expectedLifecycleGeneration?: string | null;
       readonly controlRequestId?: string;
+      /** Refuse a different active turn even inside the same runtime generation. */
+      readonly exactTurnId?: boolean;
     },
   ) => Effect.Effect<void, ProviderServiceError>;
 

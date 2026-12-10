@@ -26,7 +26,7 @@ describe("codeEditorEngine", () => {
   it("uses the native engine in Stable and all other flavors", () => {
     for (const flavor of [
       "production",
-      "beta",
+      "remote",
       "canary",
       "cua",
       "development",

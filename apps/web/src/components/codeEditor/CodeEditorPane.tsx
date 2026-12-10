@@ -2,8 +2,8 @@ import { useTranslation } from "~/i18n";
 // FILE: CodeEditorPane.tsx
 // Purpose: The editable file surface: lazy engine load with a plain-text
 //          fallback, the configured save chord, and the shared props contract
-//          used by the preview, file editor and diff editor panes. Stable and
-//          Beta use the same native (Code OSS) engine.
+//          used by the preview, file editor and diff editor panes. All builds
+//          use the same native (Code OSS) engine.
 // Layer: Web editor UI
 // Exports: CodeEditorPane, CodeEditorPaneProps, EditorSurfaceBoundary,
 //          EditorSurfaceRetry, PierreEnginePane, useCodeEditorSaveKeyDownHandler

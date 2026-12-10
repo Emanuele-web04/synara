@@ -1,4 +1,3 @@
-import { FEATURE_TOUR_STORAGE_KEY } from "../featureTour/store";
 import {
   buildStalePendingRequestFailureDetail,
   pendingRequestInstanceKey,
@@ -113,7 +112,6 @@ import {
 } from "../test/effectRpcWebSocketMock";
 import { makeActivity, makeDomainEvent } from "../storeTestFixtures";
 import {
-  acknowledgeStartupAnnouncementsForTest,
   createBrowserTestServerConfig,
   createBrowserTestServerSettings,
   createFullscreenTestHost,
@@ -1393,7 +1391,7 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === WS_METHODS.automationList) {
     return { definitions: [], runs: [] };
   }
-  // The sidebar reads to-dos on Beta hosts; the `{}` fallback would fail to decode.
+  // The sidebar reads to-dos; the `{}` fallback would fail to decode.
   if (tag === WS_METHODS.todoList) {
     return { todos: [] };
   }
@@ -1711,6 +1709,8 @@ const worker = setupWorker(
         method === WS_METHODS.subscribeProjectDevServerEvents ||
         method === WS_METHODS.subscribeAutomationEvents ||
         method === WS_METHODS.subscribeTodoEvents ||
+        method === WS_METHODS.subscribeMatesEvents ||
+        method === WS_METHODS.subscribeInboxRecapsEvents ||
         // Left open like the rest: these are infinite subscriptions, and the
         // default below answers with an Exit, which a stream RPC reads as the
         // socket dying and answers with a full reconnect. That loops forever
@@ -2776,7 +2776,6 @@ describe("ChatView transcript geometry (full app)", () => {
     localStorage.clear();
     sessionStorage.clear();
     useOpenThreadTabsStore.setState({ threadIds: [] });
-    acknowledgeStartupAnnouncementsForTest(createBaseServerConfig());
     // Clearing localStorage does not reset the live Zustand dock state.
     useRightDockStore.setState({ dockStateByThreadId: {} });
     useProjectEnvironmentStore.setState({ envModeByProjectId: {} });
@@ -3752,36 +3751,22 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("offers the unseen app tour once on a configured installation and keeps chat usable after dismissal", async () => {
-    localStorage.removeItem(FEATURE_TOUR_STORAGE_KEY);
+  it("does not start the app tour by itself and replays it from Settings", async () => {
     const snapshot = createSnapshotWithLongAssistantResponse();
     const mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
-    try {
-      await expect
-        .element(page.getByRole("dialog", { name: "Start a chat with any agent" }))
-        .toBeVisible();
-      expect(document.querySelectorAll('[role="dialog"]').length).toBe(1);
-      await page.getByRole("button", { name: "Close tour" }).click();
-      expect(JSON.parse(localStorage.getItem(FEATURE_TOUR_STORAGE_KEY) ?? "[]")).toEqual([
-        createBaseServerConfig().worktreesDir,
-      ]);
-    } finally {
-      await mounted.cleanup();
-    }
-    const remounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
     try {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(document.querySelector("[data-feature-tour]")).toBeNull();
       await page.getByTestId("composer-editor").click();
       // The app tour lives under Settings › General › Getting started.
-      await remounted.router.navigate({ to: "/settings", search: { section: "general" } });
+      await mounted.router.navigate({ to: "/settings", search: { section: "general" } });
       await page.getByRole("button", { name: "Replay tour" }).click();
       await expect
         .element(page.getByRole("dialog", { name: "Start a chat with any agent" }))
         .toBeVisible();
       await page.getByRole("button", { name: "Close tour" }).click();
     } finally {
-      await remounted.cleanup();
+      await mounted.cleanup();
     }
   });
 
@@ -7508,7 +7493,7 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
-  it("shows Loading until ack, then keeps Thinking through the post-ack gap", async () => {
+  it("keeps Thinking and queues follow-ups in the post-ack gap", async () => {
     const restoreNativeApi = installDeterministicSendNativeApi();
     const initialSnapshot = createSnapshotForTargetUser({
       targetMessageId: "msg-user-thinking-bridge" as MessageId,
@@ -7604,6 +7589,11 @@ describe("ChatView transcript geometry (full app)", () => {
         { timeout: 4_000, interval: 16 },
       );
 
+      const followUp = "Queue this after the acknowledged turn";
+      await page.getByTestId("composer-editor").fill(followUp);
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByTestId("queued-follow-up-row")).toHaveTextContent(followUp);
+
       // Hold the gap briefly so a flicker/empty frame would be visible if the
       // bridge cleared too early.
       await new Promise<void>((resolve) => {
@@ -7612,6 +7602,12 @@ describe("ChatView transcript geometry (full app)", () => {
       expect(document.body.textContent).toContain("Thinking");
       expect(document.body.textContent).not.toContain("Loading");
       expect(document.querySelector("[data-turn-header='live']")).toBeNull();
+
+      expect(
+        wsRequests
+          .map(readDispatchedCommand)
+          .filter((command) => command?.type === "thread.turn.start"),
+      ).toHaveLength(1);
 
       syncActiveThread((thread) => ({
         ...thread,
