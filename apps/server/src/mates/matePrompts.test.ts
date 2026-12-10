@@ -15,6 +15,7 @@ import {
   renderMateGreeting,
   renderOwnTaskFallback,
   renderOwnTaskReport,
+  summarizeDelegationResult,
 } from "./matePrompts.ts";
 import { PROJECT_BOT_HEARTBEAT_PROMPT } from "../projectAgent/projectBotPlaybook.ts";
 
@@ -675,5 +676,50 @@ describe("renderDelegationMessage", () => {
     const text = renderDelegationMessage(base);
     expect(text).toMatch(/start tasks for it with synara_create_threads/u);
     expect(text).toContain('"text":"Fix it"');
+  });
+});
+
+describe("summarizeDelegationResult", () => {
+  const task = "Fix add() (branch fix-add): add() returns a + b, committed 708e39a.";
+
+  it("keeps only a reply written after the tasks ended: it already tells what they did", () => {
+    expect(
+      summarizeDelegationResult({
+        lastReply: "add() now returns a + b; committed 708e39a.",
+        lastReplyAt: "2026-12-10T22:13:25.385Z",
+        taskSummaries: [task],
+        tasksEndedAt: "2026-12-10T22:12:35.824Z",
+      }),
+    ).toBe("add() now returns a + b; committed 708e39a.");
+  });
+
+  it("puts the task outcomes first when the reply predates them", () => {
+    expect(
+      summarizeDelegationResult({
+        lastReply: "The fix is queued as a task.",
+        lastReplyAt: "2026-12-10T22:12:20.159Z",
+        taskSummaries: [task],
+        tasksEndedAt: "2026-12-10T22:12:35.824Z",
+      }),
+    ).toBe(`${task}\n\nThe fix is queued as a task.`);
+    // Without the times nothing says the reply covers the tasks.
+    expect(summarizeDelegationResult({ lastReply: "Done.", taskSummaries: [task] })).toBe(
+      `${task}\n\nDone.`,
+    );
+  });
+
+  it("drops a SILENT reply, and keeps a reply alone when there were no tasks", () => {
+    expect(
+      summarizeDelegationResult({
+        lastReply: "SILENT",
+        lastReplyAt: "2026-12-10T22:13:25.385Z",
+        taskSummaries: [task],
+        tasksEndedAt: "2026-12-10T22:12:35.824Z",
+      }),
+    ).toBe(task);
+    expect(summarizeDelegationResult({ lastReply: "Answered.", taskSummaries: [] })).toBe(
+      "Answered.",
+    );
+    expect(summarizeDelegationResult({ lastReply: null, taskSummaries: [] })).toBeNull();
   });
 });

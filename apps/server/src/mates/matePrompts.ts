@@ -720,18 +720,28 @@ export function renderDelegationReport(entries: readonly DelegationReportEntry[]
 }
 
 /**
- * The result kept on the delegation: what its tasks did, then the target mate's last reply. Task
- * outcomes come first because a mate's reply can predate the tasks it started.
+ * The result kept on the delegation. A reply the target mate wrote after its last task ended (its
+ * wake reply) already tells what the tasks did, so it stands alone. Otherwise the reply can
+ * predate the tasks it started ("queued"), so their outcomes come first, then the reply.
  */
 export function summarizeDelegationResult(input: {
   readonly lastReply: string | null;
+  /** When the last reply was written. */
+  readonly lastReplyAt?: string | null;
   readonly taskSummaries: readonly string[];
+  /** When the last of those tasks last changed (ended, once the delegation settles). */
+  readonly tasksEndedAt?: string | null;
 }): string | null {
-  const reply = input.lastReply?.trim();
+  const trimmed = input.lastReply?.trim();
+  const reply =
+    trimmed && trimmed.toUpperCase() !== COORDINATOR_CHECKIN_SILENT_SENTINEL ? trimmed : null;
   const tasks = input.taskSummaries.map((summary) => summary.trim()).filter(Boolean);
-  const parts = [
-    ...tasks,
-    ...(reply && reply.toUpperCase() !== COORDINATOR_CHECKIN_SILENT_SENTINEL ? [reply] : []),
-  ];
+  const replyAt = Date.parse(input.lastReplyAt ?? "");
+  const tasksEndedAt = Date.parse(input.tasksEndedAt ?? "");
+  const replyCoversTasks =
+    reply !== null && Number.isFinite(replyAt) && Number.isFinite(tasksEndedAt)
+      ? replyAt >= tasksEndedAt
+      : false;
+  const parts = replyCoversTasks ? [reply!] : [...tasks, ...(reply ? [reply] : [])];
   return parts.length > 0 ? clip(parts.join("\n\n"), 4_000) : null;
 }

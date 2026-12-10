@@ -2664,26 +2664,33 @@ const make = Effect.gen(function* () {
         result.state === "settled" ? (result.outcome ?? "completed") : result.state;
       const taskIds = result.itemIds.length > 0 ? result.itemIds : record.taskIds;
       if (state === record.state && taskIds.join() === record.taskIds.join()) return record;
-      const lastReply = result.lastAssistantMessageId
-        ? (messages.find((message) => message.id === result.lastAssistantMessageId)?.text ?? null)
-        : null;
+      const lastReplyMessage = result.lastAssistantMessageId
+        ? messages.find((message) => message.id === result.lastAssistantMessageId)
+        : undefined;
       const settled = result.state === "settled";
+      const tasks = items.filter((item) => taskIds.includes(item.id));
       const next: MateDelegationRecord = {
         ...record,
         state,
         taskIds,
         resultSummary: settled
           ? summarizeDelegationResult({
-              lastReply,
-              taskSummaries: yield* Effect.forEach(
-                items.filter((item) => taskIds.includes(item.id)),
-                (item) =>
-                  Effect.all([taskOutcome(item), workerShell(item)]).pipe(
-                    Effect.map(
-                      ([outcome, shell]) =>
-                        `${item.title}${shell?.branch ? ` (branch ${shell.branch})` : ""}: ${outcome ?? item.state}`,
-                    ),
+              lastReply: lastReplyMessage?.text ?? null,
+              lastReplyAt: lastReplyMessage?.createdAt ?? null,
+              tasksEndedAt:
+                tasks.length > 0
+                  ? tasks.reduce(
+                      (latest, item) => (item.updatedAt > latest ? item.updatedAt : latest),
+                      tasks[0]!.updatedAt,
+                    )
+                  : null,
+              taskSummaries: yield* Effect.forEach(tasks, (item) =>
+                Effect.all([taskOutcome(item), workerShell(item)]).pipe(
+                  Effect.map(
+                    ([outcome, shell]) =>
+                      `${item.title}${shell?.branch ? ` (branch ${shell.branch})` : ""}: ${outcome ?? item.state}`,
                   ),
+                ),
               ),
             })
           : record.resultSummary,

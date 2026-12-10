@@ -3082,6 +3082,74 @@ it.effect(
   },
 );
 
+it.effect(
+  "a hand-off's result is the mate's wake reply alone once it covers the ended task",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      userTurn(world);
+      const mates = yield* MateService;
+      const caller = yield* mainCaller(mates);
+      const delegation = yield* mates.delegate({
+        caller,
+        targetMateId: FRONTEND.projectId,
+        brief: "Fix add() in math.js",
+        requestId: "fix-add",
+      });
+      // Frontend's turn on the message starts a task and says it is queued.
+      const askedAt = minutesAgo(0);
+      world.messages.get(FRONTEND.threadId)!.push({
+        id: MessageId.makeUnsafe("reply-queued"),
+        role: "assistant",
+        text: "The fix is queued as a task.",
+        turnId: TurnId.makeUnsafe("turn-frontend"),
+        streaming: false,
+        createdAt: askedAt,
+        updatedAt: askedAt,
+      });
+      world.turns.get(FRONTEND.threadId)!.push({
+        threadId: FRONTEND.threadId,
+        turnId: TurnId.makeUnsafe("turn-frontend"),
+        pendingMessageId: MessageId.makeUnsafe(delegationMessage(delegation.id)),
+        state: "completed",
+        requestedAt: askedAt,
+        completedAt: askedAt,
+        assistantMessageId: MessageId.makeUnsafe("reply-queued"),
+      });
+      const endedAt = minutesAgo(0);
+      yield* (yield* HubWorkRepository).submit({
+        projectId: FRONTEND.projectId,
+        requestId: "frontend-work",
+        scopeKey: "frontend-source",
+        fingerprint: "frontend-plan",
+        records: [
+          {
+            ...frontendTask("work-add", 0, "completed", ThreadId.makeUnsafe("worker-work-add")),
+            delegationTurnId: TurnId.makeUnsafe("turn-frontend"),
+            resultSummary: "Fixed add(); committed 708e39a.",
+            createdAt: askedAt,
+            updatedAt: endedAt,
+          },
+        ],
+      });
+      // The Hub's wake after the task ended tells what it did.
+      frontendWake(world, "turn-wake", 0, "add() now returns a + b; committed 708e39a.");
+      yield* mates.evaluateDelegations({});
+      yield* mates.evaluateDelegations({});
+
+      const settled = yield* (yield* MateRepository).getDelegation(delegation.id);
+      assert.strictEqual(settled?.state, "completed");
+      assert.strictEqual(settled?.resultSummary, "add() now returns a + b; committed 708e39a.");
+      const reports = reportsTo(world, MAIN.threadId);
+      assert.strictEqual(reports.length, 1);
+      // The asker still sees the task itself, once.
+      assert.include(reports[0]!.message.text, 'Task "Task work-add": completed');
+      assert.notInclude(reports[0]!.message.text, "The fix is queued as a task.");
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
 it.effect("a hand-off without a mateId goes to the mate that owns the project", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
