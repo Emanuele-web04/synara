@@ -26,10 +26,8 @@ export interface HexEngineArtifact {
 }
 
 /**
- * Figures come from Hex 3.6.1's stable release manifest
- * (`https://anoma.ly/release/hex/desktop/stable.json`), which is also where the
- * download URLs point. An unsupported target ships without a bundled helper
- * rather than shipping an unverified binary.
+ * Figures pin Hex 3.6.1's content-addressed release artifacts. An unsupported
+ * target ships without a bundled helper rather than shipping an unverified binary.
  */
 export const HEX_ENGINE_ARTIFACTS: readonly HexEngineArtifact[] = [
   {
