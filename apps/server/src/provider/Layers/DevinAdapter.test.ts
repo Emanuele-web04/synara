@@ -2209,6 +2209,33 @@ describe("resolveDevinStartModel", () => {
     expect(model).toBe(expected);
   });
 
+  it("skips discovery when an ordinary spawn variant is already pinned", async () => {
+    const discoverModels = vi.fn(() =>
+      Effect.succeed({
+        models: [
+          {
+            slug: "swe-2.1",
+            name: "SWE 2.1",
+            defaultReasoningEffort: "medium",
+            modelVariants: [{ model: "swe-2-1-medium", reasoningEffort: "medium" }],
+          },
+        ],
+        source: "devin-cli",
+        cached: false,
+      }),
+    );
+    const model = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2.1", options: { modelVariant: " swe-2-1-high " } },
+        discoverModels,
+      }),
+    );
+
+    expect(model).toBe("swe-2-1-high");
+    expect(discoverModels).not.toHaveBeenCalled();
+  });
+
   it("discovers once and caches the next non-web trait selection", async () => {
     let discoveryCalls = 0;
     const cachedFlags: Array<boolean | undefined> = [];

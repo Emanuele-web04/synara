@@ -32,6 +32,12 @@ in 8.15–8.96 seconds (median 8.51). Both returned 161 models, and every run re
 session ID in 1.41–1.51 seconds. The sample did not establish a consistent startup gain from
 changing authentication order.
 
+For a pinned `swe-2-1-high` variant on the same Linux CLI, bypassing model discovery moved
+the time before launching ACP from 729–764 ms to 0.3–11.7 ms across three authenticated
+opens with each implementation. The first session in each disposable profile opened in 9.04 s and
+8.02 s, respectively. Every session reported `swe-2-1-medium` as its live model UID.
+The probes sent no prompts.
+
 ## Session and lifecycle
 
 | Capability                                     | Version    | Support observed                                                                     | Evidence                                                   | Consequence for Synara                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

@@ -1881,16 +1881,20 @@ export function resolveDevinStartModel<E, R>(input: {
 }): Effect.Effect<string | undefined, E | ProviderAdapterValidationError, R> {
   const modelSelection = input.modelSelection;
   const options = modelSelection?.options;
+  const explicitVariant = trimOrNull(options?.modelVariant);
+  const normalizedSelection =
+    normalizeModelSlug(modelSelection?.model, PROVIDER) ?? modelSelection?.model;
   const traitsNeedResolution =
     trimOrNull(options?.reasoningEffort) !== null ||
     options?.fastMode !== undefined ||
     options?.thinking !== undefined ||
     trimOrNull(options?.contextWindow) !== null ||
-    ((normalizeModelSlug(modelSelection?.model, PROVIDER) ?? modelSelection?.model) === "fusion" &&
-      trimOrNull(options?.modelVariant) !== null) ||
-    (trimOrNull(options?.modelVariant)?.includes("-sidekick-") ?? false);
+    (normalizedSelection === "fusion" && explicitVariant !== null) ||
+    (explicitVariant?.includes("-sidekick-") ?? false);
+  // A concrete non-Fusion pin already supplies the model UID for the CLI.
+  if (explicitVariant !== null && !traitsNeedResolution) return Effect.succeed(explicitVariant);
+
   const resolveVariant = (runtimeModel?: ProviderModelDescriptor) => {
-    const explicitVariant = trimOrNull(options?.modelVariant);
     const canonicalPairingVariant = resolveCanonicalDevinPairingVariant(
       runtimeModel,
       explicitVariant,
@@ -1908,7 +1912,7 @@ export function resolveDevinStartModel<E, R>(input: {
     }
     return resolveDevinModelVariant({
       model: modelSelection?.model,
-      modelVariant: canonicalPairingVariant ?? options?.modelVariant,
+      modelVariant: canonicalPairingVariant ?? explicitVariant,
       // Sparse selections persist no explicit effort when it matches the
       // default; without the descriptor default the variant gate never opens
       // and the resolver falls through to the bare family id, which the live
@@ -1917,7 +1921,7 @@ export function resolveDevinStartModel<E, R>(input: {
       // defaults beside it would filter the pin out of the match set.
       reasoningEffort:
         options?.reasoningEffort ??
-        ((canonicalPairingVariant ?? trimOrNull(options?.modelVariant)) === null
+        ((canonicalPairingVariant ?? explicitVariant) === null
           ? runtimeModel?.defaultReasoningEffort
           : undefined) ??
         undefined,
@@ -1925,7 +1929,7 @@ export function resolveDevinStartModel<E, R>(input: {
       thinking: options?.thinking,
       contextWindow:
         options?.contextWindow ??
-        ((canonicalPairingVariant ?? trimOrNull(options?.modelVariant)) === null
+        ((canonicalPairingVariant ?? explicitVariant) === null
           ? runtimeModel?.defaultContextWindow
           : undefined) ??
         undefined,
@@ -1950,8 +1954,6 @@ export function resolveDevinStartModel<E, R>(input: {
       // hard-failing turns that used to send.
       onFailure: (error) => (traitsNeedResolution ? Effect.fail(error) : Effect.succeed(resolve())),
       onSuccess: (result) => {
-        const normalizedSelection =
-          normalizeModelSlug(modelSelection.model, PROVIDER) ?? modelSelection.model;
         const runtimeModel = result.models.find((candidate) => {
           const normalizedCandidate =
             normalizeModelSlug(candidate.slug, PROVIDER) ?? candidate.slug;
