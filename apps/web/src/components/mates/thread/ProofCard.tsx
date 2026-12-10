@@ -25,9 +25,9 @@ import { Alert, AlertDescription } from "../../ui/alert";
 import { toastManager } from "../../ui/toast";
 import { AlertDialog } from "../kit/Dialog";
 import { DiffStat } from "../../ui/diff-stat";
-import { CapsuleButton } from "../kit/controls";
+import { CapsuleButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
-import { StatusChip, StatusMark, type MarkShape, type MarkTone } from "./CardParts";
+import { StatusMark, type MarkShape, type MarkTone } from "./CardParts";
 
 type LoadState =
   | { readonly kind: "loading" }

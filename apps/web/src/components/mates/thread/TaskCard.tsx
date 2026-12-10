@@ -24,12 +24,12 @@ import { OPEN_TASK_STATES } from "~/mates/matesState.logic";
 import { deriveWorkLogEntries, type TimelineEntry } from "~/workLog";
 
 import { MateFace, taskMood } from "../MateFace";
-import { CapsuleButton } from "../kit/controls";
+import { CapsuleButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenTask } from "../matesNav";
 import { ApprovalCard } from "./ApprovalCard";
 import { useStopAction } from "./useStopAction";
-import { CARD_FACE, CardHead, StatusChip, StatusMark, useTimeAgo } from "./CardParts";
+import { CARD_FACE, CardHead, StatusMark, useTimeAgo } from "./CardParts";
 import { InlineText } from "./ChoiceParts";
 import {
   liveStepWords,
@@ -237,7 +237,7 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
               </CapsuleButton>
             ) : null}
             {worker ? (
-              <CapsuleButton kind="card" small onClick={() => openTask(worker)}>
+              <CapsuleButton kind="normal" small onClick={() => openTask(worker)}>
                 {t("mates:open")}
                 <Icon name="arrow-right" size="xs" />
               </CapsuleButton>

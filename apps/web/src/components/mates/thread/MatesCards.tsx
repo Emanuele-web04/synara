@@ -31,7 +31,7 @@ import { useMatesStore } from "~/mates/matesStore";
 import type { WorkLogMatesNotice } from "~/workLog";
 
 import { MateFace } from "../MateFace";
-import { CapsuleButton, Chip, IconButton } from "../kit/controls";
+import { CapsuleButton, IconButton, StatusChip } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenMate } from "../matesNav";
 import { LETTERS, letterKeysFor } from "./cardKeys";
@@ -199,9 +199,7 @@ function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
           </span>
           {draft.role ? <span className="mate-created__role">{draft.role}</span> : null}
         </span>
-        <Chip tone="good" icon="check">
-          {t("mates:mateCreatedChip")}
-        </Chip>
+        <StatusChip tone="good" label={t("mates:mateCreatedChip")} />
       </div>
       <div className="mate-created__foot">
         <span className="mate-created__when">

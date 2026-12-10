@@ -1,11 +1,11 @@
 // FILE: controls.tsx
 // Purpose: The SynMate kit's small controls, thin wrappers over Synara's primitives: capsule
 //          buttons (ui/button; the primary one is an ink pill), round icon buttons
-//          (ui/icon-button), a capsule text field (ui/input), and HoloBot's chips, counts and
+//          (ui/icon-button), a capsule text field (ui/input), the status chip (ui/status-chip), HoloBot's
 //          dots, titled field, pane and a pane's top strip. Switches and choices are Synara's
 //          own (ui/switch, the settings controls).
 // Layer: SynMate kit
-// Exports: CapsuleButton, ButtonKind, IconButton, Chip, Tone, Dot, DotTone, TextField, Field,
+// Exports: CapsuleButton, ButtonKind, IconButton, StatusChip, Tone, Dot, DotTone, TextField, Field,
 //          Pane, Strip
 
 import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
@@ -13,6 +13,7 @@ import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Button } from "~/components/ui/button";
 import { IconButton as UiIconButton } from "~/components/ui/icon-button";
 import { Input } from "~/components/ui/input";
+import { StatusChip as SharedStatusChip } from "~/components/ui/status-chip";
 import { cn } from "~/lib/utils";
 
 import { Icon, type IconName } from "./Icon";
@@ -20,9 +21,8 @@ import "./holobot.css";
 
 // ── Buttons ──────────────────────────────────────────────────────────
 
-/** primary: an ink pill; normal, card: a quiet filled
- * capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
-export type ButtonKind = "primary" | "normal" | "danger" | "card" | "ghost";
+/** primary: an ink pill; normal: a quiet filled capsule; danger: red ink on the same fill; ghost: no fill until hovered. */
+export type ButtonKind = "primary" | "normal" | "danger" | "ghost";
 
 type ButtonVariant = ComponentProps<typeof Button>["variant"];
 
@@ -33,7 +33,6 @@ const KIND: Record<ButtonKind, { readonly variant: ButtonVariant; readonly class
     className: "bg-foreground text-background [:hover,[data-pressed]]:bg-foreground/88",
   },
   normal: { variant: "subtle" },
-  card: { variant: "subtle" },
   danger: { variant: "subtle", className: "text-destructive" },
   ghost: { variant: "ghost" },
 };
@@ -113,26 +112,30 @@ export function IconButton({
 
 // ── Chips, counts and dots ───────────────────────────────────────────
 
-/** Color family of a chip or a dot (holobot.css maps `data-tone`). */
+/** Color family of a status chip or a dot (holobot.css maps a dot's `data-tone`). */
 export type Tone = "muted" | "active" | "attention" | "good" | "bad";
 
-export function Chip({
-  tone,
-  dot,
-  icon,
-  children,
-}: {
-  readonly tone: Tone;
-  readonly dot?: boolean | undefined;
-  readonly icon?: IconName | undefined;
-  readonly children: ReactNode;
-}) {
+/** Each tone in the colors of Synara's own Tasks pills (TaskGlyphs' STATUS_TONE), except
+ * running work: the kit's blue, as the sidebar's working dot, not the theme accent. */
+const STATUS_PILL: Record<Tone, string> = {
+  muted: "bg-muted text-muted-foreground",
+  active: "bg-[var(--hb-tone-active-fill)] text-[var(--hb-tone-active-text)]",
+  attention: "bg-warning/14 text-warning",
+  good: "bg-success/12 text-success",
+  bad: "bg-status-failure/12 text-status-failure",
+};
+
+/** Where work stands, as Synara's shared status pill: a dot and the state, the dot pulsing
+ * while the work runs; a touch roomier than the shared one. The kit's one chip. */
+export function StatusChip({ tone, label }: { readonly tone: Tone; readonly label: string }) {
   return (
-    <span className="hb-chip" data-tone={tone}>
-      {dot ? <span className="hb-chip__dot" /> : null}
-      {icon ? <Icon name={icon} size="xs" /> : null}
-      <span className="hb-chip__label">{children}</span>
-    </span>
+    <SharedStatusChip
+      variant="pill"
+      pulse={tone === "active"}
+      className={cn("h-6 px-2.5", STATUS_PILL[tone])}
+    >
+      {label}
+    </SharedStatusChip>
   );
 }
 

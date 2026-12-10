@@ -29,18 +29,14 @@
   --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 82%, var(--background));
 
-  /* Tones: chips, dots and the proof checklist (fill, text). Synara's `*-foreground` colors
+  /* Tones: dots, tinted words and the proof checklist. Synara's `*-foreground` colors
      are the text ON a filled badge, so the tinted text mixes the tone with the foreground,
      enough of it that amber text stays readable on a light surface (about 5:1).
      Work in progress keeps HoloBot's blue (Synara's project blue), apart from amber waiting. */
-  --hb-tone-muted-fill: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
   --hb-tone-active-fill: color-mix(in srgb, var(--project-blue) 16%, transparent);
   --hb-tone-active-text: color-mix(in srgb, var(--project-blue) 80%, var(--foreground));
-  --hb-tone-attention-fill: color-mix(in srgb, var(--warning) 16%, transparent);
   --hb-tone-attention-text: color-mix(in srgb, var(--warning) 62%, var(--foreground));
-  --hb-tone-good-fill: color-mix(in srgb, var(--success) 14%, transparent);
   --hb-tone-good-text: color-mix(in srgb, var(--success) 78%, var(--foreground));
-  --hb-tone-bad-fill: color-mix(in srgb, var(--destructive) 13%, transparent);
   --hb-tone-bad-text: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
 
   /* Spacing */
@@ -138,27 +134,22 @@
   --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 35%, transparent);
 }
 
-/* Tones: one mapping for every `data-tone` (chips, dots, a hand-off's state): its fill, its
-   text, and a dot's color (amber waiting stays the warning color itself). */
+/* Tones: one mapping for every `data-tone` (dots, a hand-off's state): its text, and a dot's
+   color (amber waiting stays the warning color itself). */
 .hb [data-tone="muted"] {
-  --hb-tone-fill: var(--hb-tone-muted-fill);
   --hb-tone-text: var(--muted-foreground);
 }
 .hb [data-tone="active"] {
-  --hb-tone-fill: var(--hb-tone-active-fill);
   --hb-tone-text: var(--hb-tone-active-text);
 }
 .hb [data-tone="attention"] {
-  --hb-tone-fill: var(--hb-tone-attention-fill);
   --hb-tone-text: var(--hb-tone-attention-text);
   --hb-tone-dot: var(--warning);
 }
 .hb [data-tone="good"] {
-  --hb-tone-fill: var(--hb-tone-good-fill);
   --hb-tone-text: var(--hb-tone-good-text);
 }
 .hb [data-tone="bad"] {
-  --hb-tone-fill: var(--hb-tone-bad-fill);
   --hb-tone-text: var(--hb-tone-bad-text);
 }
 
@@ -399,36 +390,7 @@
   }
 }
 
-/* Chips, the count badge and status dots, in their `data-tone`. */
-.hb-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  max-width: 100%;
-  height: var(--hb-control-xs);
-  box-sizing: border-box;
-  padding: 0 var(--hb-chip-pad);
-  border-radius: var(--hb-pill);
-  background: var(--hb-tone-fill);
-  color: var(--hb-tone-text);
-  font-size: var(--app-font-size-ui-xs);
-  font-weight: var(--hb-weight-medium);
-  /* A line box as tall as the text's cap-to-baseline, so the label sits in the middle. */
-  line-height: normal;
-  white-space: nowrap;
-}
-.hb-chip__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.hb-chip__dot {
-  flex-shrink: 0;
-  width: var(--hb-gap-sm);
-  height: var(--hb-gap-sm);
-  border-radius: var(--hb-pill);
-  background: currentColor;
-}
+/* The count badge and status dots, in their `data-tone`. */
 .hb-dot {
   display: inline-block;
   flex-shrink: 0;
