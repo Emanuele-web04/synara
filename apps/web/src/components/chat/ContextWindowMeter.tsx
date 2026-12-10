@@ -6,6 +6,7 @@ import {
   inferContextWindowSelectionValue,
   formatCostUsd,
 } from "~/lib/contextWindow";
+import { useState } from "react";
 import { useNowMs } from "~/hooks/useNowMs";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ClaudeCacheDetails } from "./ClaudeCacheDetails";
@@ -64,7 +65,8 @@ export function ContextWindowMeter(props: {
   const { t } = useTranslation();
 
   const { usage, cumulativeCostUsd, activeWindowLabel, pendingWindowLabel } = props;
-  const open = props.open ?? false;
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = props.open ?? internalOpen;
   const nowMs = useNowMs(open && usage.claudeCache != null, 10_000);
   const display = deriveContextWindowMeterDisplay(usage);
   const breakdownRows = tokenBreakdownRows(usage);
@@ -82,6 +84,7 @@ export function ContextWindowMeter(props: {
     <Popover
       open={open}
       onOpenChange={(nextOpen) => {
+        setInternalOpen(nextOpen);
         props.onOpenChange?.(nextOpen);
       }}
     >
