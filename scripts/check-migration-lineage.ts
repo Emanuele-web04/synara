@@ -200,9 +200,9 @@ function currentMigrationLineageFamily(): MigrationLineageFamily {
 }
 
 /**
- * Every release in this database family, newest first. Stable and Beta share
- * migration history; Remote has its own isolated home and updater. Keep legacy
- * non-Remote tag shapes (including v0.0.18.1) in shared history.
+ * Every release in this database family, newest first. Stable history includes
+ * the retired Synara Beta tags; Remote has its own isolated home and updater.
+ * Keep legacy non-Remote tag shapes (including v0.0.18.1) in shared history.
  */
 export function resolveReleaseTags(
   listTags: (pattern: string) => readonly string[] = defaultListTags,

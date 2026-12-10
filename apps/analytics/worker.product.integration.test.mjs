@@ -421,12 +421,13 @@ describe("analytics ingest and D1 storage", () => {
     }
   });
 
-  it("excludes diagnostic content from Beta queues, legacy uploads and stored rows", async () => {
+  it("excludes diagnostic content from Remote queues, legacy uploads and stored rows", async () => {
     const root = mkdtempSync(join(tmpdir(), "diagnostic-canary-"));
     const canary = "violet kettle private draft";
     const diagnostics = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "1.2.3-beta.1",
+      appVersion: "1.2.3-remote.1",
+      flavor: "remote",
       platform: "darwin",
       arch: "arm64",
       env: {},
@@ -454,8 +455,8 @@ describe("analytics ingest and D1 storage", () => {
         id: crypto.randomUUID(),
         ts: new Date(now).toISOString(),
         installId: diagnostics.installId,
-        appVersion: "1.2.3-beta.1",
-        flavor: "beta",
+        appVersion: "1.2.3-remote.1",
+        flavor: "remote",
         platform: "darwin",
         arch: "arm64",
         event: "app.error",
@@ -506,7 +507,7 @@ describe("analytics ingest and D1 storage", () => {
         id: crypto.randomUUID(),
         ts: new Date(now).toISOString(),
         installId: "00000000-0000-4000-8000-000000000001",
-        appVersion: "1.2.3-beta.1",
+        appVersion: flavor === "remote" ? "1.2.3-remote.1" : "1.2.3-beta.1",
         flavor,
         platform: "darwin",
         arch: "arm64",
@@ -520,13 +521,25 @@ describe("analytics ingest and D1 storage", () => {
           fingerprint: "1234567812345678",
         },
       };
-      await worker.fetch(
+      const ingest = await worker.fetch(
         new Request("https://worker.invalid/v1/events", {
           method: "POST",
           body: JSON.stringify(event),
         }),
         env,
       );
+      expect(ingest.status).toBe(200);
+      if (flavor === "beta") {
+        // Retired Beta uploads are acknowledged but never stored; seed a deployed Beta row instead.
+        expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
+        const ts = new Date(now).toISOString();
+        db.database
+          .prepare(`INSERT INTO events
+          (ts, received_at, install_id, app_version, platform, arch, event, kind, source, flavor)
+          VALUES (?, ?, '00000000-0000-4000-8000-000000000001', '1.2.3-beta.1',
+           'darwin', 'arm64', 'app.error', 'error', 'renderer', 'beta')`)
+          .run(ts, ts);
+      }
       const stored = db.database.prepare("SELECT * FROM events").get();
       expect(JSON.stringify(stored)).not.toMatch(/violet|private draft/);
       // Existing deployed rows must stay safe before the cleanup migration is applied.
@@ -1625,7 +1638,7 @@ describe("analytics ingest and D1 storage", () => {
     });
   });
 
-  it("accepts Remote diagnostics and filters them apart from Beta", async () => {
+  it("accepts Remote diagnostics, discards retired Beta uploads and keeps Beta history filterable", async () => {
     const diagnostic = (flavor, installId) => ({
       v: 1,
       id: crypto.randomUUID(),
@@ -1638,13 +1651,15 @@ describe("analytics ingest and D1 storage", () => {
       event: "app.start",
       payload: { kind: "lifecycle" },
     });
+    const remoteId = "00000000-0000-4000-8000-0000000000b1";
+    const betaId = "00000000-0000-4000-8000-0000000000b2";
     const response = await worker.fetch(
       new Request("https://worker.invalid/v1/events", {
         method: "POST",
         headers: { "content-type": "application/x-ndjson" },
         body: [
           {
-            ...diagnostic("remote", "00000000-0000-4000-8000-0000000000b1"),
+            ...diagnostic("remote", remoteId),
             event: "app.error",
             payload: {
               kind: "error",
@@ -1655,7 +1670,23 @@ describe("analytics ingest and D1 storage", () => {
               fingerprint: "12345678",
             },
           },
-          diagnostic("beta", "00000000-0000-4000-8000-0000000000b2"),
+          {
+            ...diagnostic("remote", remoteId),
+            event: "beta.installed",
+            payload: { kind: "beta", outcome: "fresh" },
+          },
+          // beta.left belonged to the retired leave-Beta flow and is dropped for every flavor.
+          {
+            ...diagnostic("remote", remoteId),
+            event: "beta.left",
+            payload: { kind: "beta", outcome: "keep" },
+          },
+          diagnostic("beta", betaId),
+          {
+            ...diagnostic("beta", betaId),
+            event: "beta.installed",
+            payload: { kind: "beta", outcome: "imported" },
+          },
           { ...diagnostic("stable", "00000000-0000-4000-8000-0000000000b3") },
         ]
           .map((event) => JSON.stringify(event))
@@ -1663,21 +1694,27 @@ describe("analytics ingest and D1 storage", () => {
       }),
       env,
     );
-    expect(response.status).toBeLessThan(300);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 2, received: 6 });
     expect(
-      db.database
-        .prepare("SELECT flavor, COUNT(*) AS n FROM events GROUP BY flavor ORDER BY flavor")
-        .all(),
+      db.database.prepare("SELECT flavor, event, outcome FROM events ORDER BY id").all(),
     ).toEqual([
-      { flavor: "beta", n: 1 },
-      { flavor: "remote", n: 1 },
+      { flavor: "remote", event: "app.error", outcome: "ok" },
+      { flavor: "remote", event: "beta.installed", outcome: "fresh" },
     ]);
     expect(
       db.database
-        .prepare("SELECT message, stack, log_tail FROM events WHERE flavor = 'remote'")
+        .prepare("SELECT message, stack, log_tail FROM events WHERE event = 'app.error'")
         .get(),
     ).toEqual({ message: "Error at renderer:10:5", stack: "at renderer:10:5", log_tail: null });
 
+    // Already-stored Beta rows stay readable and filterable.
+    const ts = new Date(now).toISOString();
+    db.database
+      .prepare(`INSERT INTO events (ts, received_at, install_id, app_version, platform, arch,
+        event, kind, flavor) VALUES (?, ?, ?, '1.0.6-beta.1', 'darwin', 'arm64', 'app.start',
+        'lifecycle', 'beta')`)
+      .run(ts, ts, betaId);
     const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
     const filters = await worker.fetch(
       new Request("https://worker.invalid/api/filters", {
@@ -1686,6 +1723,48 @@ describe("analytics ingest and D1 storage", () => {
       env,
     );
     expect((await filters.json()).flavors).toEqual(["beta", "remote"]);
+  });
+
+  it("acknowledges an all-Beta diagnostics batch with 200 and stores nothing", async () => {
+    const installId = "00000000-0000-4000-8000-0000000000c1";
+    const event = (overrides) => ({
+      v: 1,
+      id: crypto.randomUUID(),
+      ts: new Date(now).toISOString(),
+      installId,
+      appVersion: "1.0.6-beta.1",
+      flavor: "beta",
+      platform: "darwin",
+      arch: "arm64",
+      event: "app.start",
+      payload: { kind: "lifecycle" },
+      ...overrides,
+    });
+    const response = await worker.fetch(
+      new Request("https://worker.invalid/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/x-ndjson" },
+        body: `${[
+          event({}),
+          event({
+            event: "usage.daily",
+            payload: { kind: "usage", projects: 3, activeThreads: 1 },
+          }),
+          event({ event: "beta.left", payload: { kind: "beta", outcome: "trash" } }),
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n")}\n`,
+      }),
+      env,
+    );
+    // Installed Beta apps treat any 2xx as delivered and clear their queue.
+    expect(response.ok).toBe(true);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 0, received: 3 });
+    expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
+    expect(db.database.prepare("SELECT COUNT(*) AS n FROM usage_providers").get()).toEqual({
+      n: 0,
+    });
   });
 
   it("preserves Remote updater reasons from the desktop queue through ingest into D1 aggregates", async () => {
