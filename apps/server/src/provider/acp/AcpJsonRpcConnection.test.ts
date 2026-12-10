@@ -761,6 +761,7 @@ describe("AcpSessionRuntime", () => {
       expect(yield* runtime.supportsSessionFork).toBe(true);
       yield* runtime.setMode("code");
       const commands = yield* runtime.getAvailableCommands;
+      expect(yield* runtime.awaitAvailableCommands).toEqual(commands);
       const forked = yield* runtime.forkSession({ cwd: process.cwd(), mcpServers: [] });
 
       expect(commands).toEqual([{ name: "compact", description: "Compact the current context" }]);

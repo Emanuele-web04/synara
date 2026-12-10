@@ -5911,12 +5911,14 @@ export function makeDevinAdapter(
             cwd,
           });
           yield* runtime.start();
-          let commands = yield* runtime.getAvailableCommands;
-          const startedAt = Date.now();
-          while (commands.length === 0 && Date.now() - startedAt < 500) {
-            yield* Effect.sleep(25);
-            commands = yield* runtime.getAvailableCommands;
-          }
+          const announced = yield* runtime.getAvailableCommands;
+          const commands =
+            announced.length > 0
+              ? announced
+              : yield* runtime.awaitAvailableCommands.pipe(
+                  Effect.timeoutOption(500),
+                  Effect.map(Option.getOrElse(() => [])),
+                );
           const result = {
             commands: mapDevinAcpCommands(commands),
             source: "devin-acp",

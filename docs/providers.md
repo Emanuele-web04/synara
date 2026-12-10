@@ -371,6 +371,7 @@ Model discovery runs independently of slash-command discovery, so a slow command
 does not delay the model catalog.
 For an open thread, Synara can reuse the command list advertised by its running Devin session
 when the account, workspace, executable, and environment match.
+A fresh discovery waits for the ACP command announcement with a bounded deadline.
 Call `synara_capabilities` from a Devin thread to inspect the available Orchestrator v2 targets
 and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for one call.
 **Approval required** keeps command approval for tracked shell calls when Devin omits the

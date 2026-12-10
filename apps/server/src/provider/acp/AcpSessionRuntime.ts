@@ -23,6 +23,7 @@ import {
   Scope,
   ServiceMap,
   Stream,
+  SubscriptionRef,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { spawnProviderProcess } from "../../platform/effectProcessRuntime.ts";
@@ -564,6 +565,10 @@ export interface AcpSessionRuntimeShape {
     AcpErrors.AcpError
   >;
   readonly getAvailableCommands: Effect.Effect<
+    ReadonlyArray<Acp.AvailableCommand>,
+    AcpErrors.AcpError
+  >;
+  readonly awaitAvailableCommands: Effect.Effect<
     ReadonlyArray<Acp.AvailableCommand>,
     AcpErrors.AcpError
   >;
@@ -1191,7 +1196,9 @@ const makeAcpSessionRuntime = (
       activeSessionId: Option.Option<string>;
     }>({ generation: 0, activeSessionId: Option.none() });
     const modeStateRef = yield* Ref.make<AcpSessionModeState | undefined>(undefined);
-    const availableCommandsRef = yield* Ref.make<ReadonlyArray<Acp.AvailableCommand>>([]);
+    const availableCommandsRef = yield* SubscriptionRef.make<ReadonlyArray<Acp.AvailableCommand>>(
+      [],
+    );
     const toolCallsRef = yield* Ref.make(new Map<string, AcpToolCallState>());
     const assistantSegmentRef = yield* Ref.make<AcpAssistantSegmentState>({ nextSegmentIndex: 0 });
     // Unique per runtime instance so assistant message ids never collide across
@@ -1251,7 +1258,16 @@ const makeAcpSessionRuntime = (
     const getModeState = awaitLoadReplayReady.pipe(Effect.andThen(Ref.get(modeStateRef)));
     const getConfigOptions = awaitLoadReplayReady.pipe(Effect.andThen(Ref.get(configOptionsRef)));
     const getAvailableCommands = awaitLoadReplayReady.pipe(
-      Effect.andThen(Ref.get(availableCommandsRef)),
+      Effect.andThen(SubscriptionRef.get(availableCommandsRef)),
+    );
+    const awaitAvailableCommands = awaitLoadReplayReady.pipe(
+      Effect.andThen(
+        SubscriptionRef.changes(availableCommandsRef).pipe(
+          Stream.filter((commands) => commands.length > 0),
+          Stream.runHead,
+          Effect.map(Option.getOrElse(() => [])),
+        ),
+      ),
     );
     // Counts processed, in-flight, or deliverable events after cleanup drops.
     // Plain mutable adjustments are fenced while session event offers are in
@@ -1353,7 +1369,7 @@ const makeAcpSessionRuntime = (
           configOptionsRef,
           sessionConfigOptionsFromSetup(sessionSetupResult, currentConfigOptions),
         );
-        yield* Ref.set(availableCommandsRef, []);
+        yield* SubscriptionRef.set(availableCommandsRef, []);
 
         if (resetState) {
           yield* Ref.set(toolCallsRef, new Map());
@@ -1967,7 +1983,7 @@ const makeAcpSessionRuntime = (
 
             // Reset bounded state derived from the discarded session so it cannot leak
             // into the final authenticated session.
-            yield* Ref.set(availableCommandsRef, []);
+            yield* SubscriptionRef.set(availableCommandsRef, []);
             yield* Ref.set(configOptionsRef, sessionConfigOptionsFromSetup(undefined));
             yield* Ref.set(modeStateRef, undefined);
             yield* Ref.set(toolCallsRef, new Map());
@@ -2254,6 +2270,7 @@ const makeAcpSessionRuntime = (
         ),
       getConfigOptions,
       getAvailableCommands,
+      awaitAvailableCommands,
       awaitLoadReplayReady,
       prompt: (payload, promptOptions) =>
         getStartedState.pipe(
@@ -2514,7 +2531,9 @@ const processSessionUpdate = ({
   readonly offer: (event: AcpParsedSessionEvent) => Effect.Effect<void>;
   readonly sessionId: string;
   readonly epoch: SessionEpoch;
-  readonly availableCommandsRef: Ref.Ref<ReadonlyArray<Acp.AvailableCommand>>;
+  readonly availableCommandsRef: SubscriptionRef.SubscriptionRef<
+    ReadonlyArray<Acp.AvailableCommand>
+  >;
   readonly configOptionsRef: Ref.Ref<ReadonlyArray<Acp.SessionConfigOption>>;
   readonly modeStateRef: Ref.Ref<AcpSessionModeState | undefined>;
   readonly toolCallsRef: Ref.Ref<Map<string, AcpToolCallState>>;
@@ -2537,7 +2556,7 @@ const processSessionUpdate = ({
     // Bounded state is always applied because it is not part of the transcript.
     if (update.sessionUpdate === "available_commands_update") {
       if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;
-      yield* Ref.set(availableCommandsRef, update.availableCommands);
+      yield* SubscriptionRef.set(availableCommandsRef, update.availableCommands);
       return;
     }
 

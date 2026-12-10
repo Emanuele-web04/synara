@@ -3374,6 +3374,43 @@ describe("Devin sandbox and discovery settings forwarding", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
   });
+
+  it("waits for the ACP command announcement after an empty initial snapshot", async () => {
+    const waiting = Effect.runSync(Deferred.make<void>());
+    const announced = Effect.runSync(Deferred.make<ReadonlyArray<Acp.AvailableCommand>>());
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: () =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            awaitAvailableCommands: Deferred.succeed(waiting, undefined).pipe(
+              Effect.andThen(Deferred.await(announced)),
+            ),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "devin-command-announce-" }),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const listing = yield* adapter.listCommands!({
+          provider: "devin",
+          cwd: process.cwd(),
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(waiting);
+        yield* Deferred.succeed(announced, [
+          { name: "recap", description: "Summarize the session" },
+        ]);
+        const result = yield* Fiber.join(listing);
+        expect(result.commands.map(({ name }) => name)).toEqual(["recap"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
 });
 
 function makePermissionRuntime(prompt: AcpSessionRuntimeShape["prompt"] = () => Effect.never) {
