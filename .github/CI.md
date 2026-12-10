@@ -1345,13 +1345,87 @@ both publishers for every restore result, hit and compile result and for
 checks the wait's arguments, guard, bound and the by-ID download.
 
 Expected effect on the x64 leg: it is created 119 s earlier (+16 instead of
-+135). If its queue and setup match the measured run, it reaches the portable
-wait at about +223 and starts packaging after the portable restore at about
-+261 instead of +375, about 114 s earlier; the portable artifact, not the icon,
++135). If its queue (57 s) and setup match the measured run, it finishes Cua
+provisioning at about +231, reaches the portable wait at about +235 and starts
+packaging after the portable restore at about +261 instead of +375, about 114 s
+earlier; the portable artifact, not the icon,
 bounds it. None of this is measured on hosted runners yet. The arm64 leg joins
 the `macos-15` queue 119 s earlier; whether that shortens its queue is also
 unmeasured. On the miss path the compile's queue (3–339 s measured) now overlaps
 the leg's setup instead of preceding it.
+
+### Desktop stage prepared during the input waits (December 11)
+
+On the v2.0.0 Intel leg, `Build desktop artifact` (444 s) began with stages
+that read none of the portable outputs: `appsnap-helper` 50 s (cold `swiftc`),
+`window-material-addon` 3 s, `cloudflared-provision` 2 s and
+`production-dependencies` 39 s (arm64: 23 / 1 / 1 / 9 s). Only then did
+`electron-packaging` (242 s) and the DMG notarization and update ZIP (87 s)
+run. With item 1 the leg reaches the portable wait before the portable artifact
+exists, so those stages can fill the wait.
+
+`scripts/build-desktop-artifact.ts --prepare-only --stage-dir DIR` now stages
+the desktop resources, Cua, the macOS native helpers, cloudflared, the frozen
+production install and the minified dependencies, writes
+`DIR/prepared-stage.json` (platform, arch, flavor, commit, lockfile digest) and
+stops. The same command with `--stage-dir DIR` and without `--prepare-only`
+checks that marker and that nothing was packaged yet, then verifies the
+portable outputs, copies them, stages the icons and runtime resources (icons
+read the macOS icon catalog, which can arrive later), writes the package
+manifest and packages as before. Prepare refuses `--signed`, a non-empty
+directory and a directory inside the repository, and still checks the exact
+source commit, lockfile and a clean worktree. A single run without these flags
+calls the same two functions in one process and is what local builds use.
+Every `[build-timing]` line, `--keep-stage`, the size budget and the signing
+inputs are unchanged; the stages stay serial, because the Swift build beside the
+production install was measured slower on Intel (see the rejected experiments).
+
+In `release-platform.yml` the macOS and Linux legs run `Prepare desktop stage`
+as a `background: true` step right after Cua provisioning, without any signing
+secret. The icon wait, the portable wait and the portable restore run in the
+foreground meanwhile; `Wait for the prepared desktop stage` sits directly before
+`Build desktop artifact`, so a prepare failure fails the job there and packaging
+never starts. A restored checkpoint skips the step like the build. Windows is
+unchanged. `release-smoke.ts` checks the step's admission for every platform
+and checkpoint outcome, its position after Cua and before both waits, the join
+before packaging, the absence of signing inputs, and that the prepare function
+in the build script reads no portable output, icon catalog or signing input.
+
+Local proof on an M5 Pro (unsigned macOS arm64, `--skip-build` on locally built
+portable outputs, one local Cua artifact and one precompiled `Assets.car` for
+every run). A `NODE_OPTIONS` preload outside the repository stopped each run
+where electron-builder would start, leaving the stage exactly as packaging
+reads it:
+
+```text
+Comparison (stage app/ tree: path, type, mode, bytes)     Entries    Result
+new two-phase vs new single run                            263,913    identical
+new two-phase vs base single run (fbce49187)               263,916    3 extra in base
+```
+
+The three are `node_modules/.bin/synara*`, links to the workspace CLI's bins
+that Bun creates only when `apps/server/dist` exists during the staged install.
+electron-builder never copies a top-level `node_modules/.bin`
+(`topLevelExcludedFiles` in `NodeModuleCopyHelper.js`). Packaging both stages
+completely confirmed it: all 2,351 files in `app.asar` are byte-identical. Only
+`node-pty`'s `pty.node` and `spawn-helper`, which `@electron/rebuild` compiles
+during packaging, differ, and with them the asar integrity hash in
+`Info.plist`; two runs of the base script differ in the same four entries
+(object timestamps and the absolute stage path in their debug symbols). A
+complete unsigned two-phase run produced the DMG, update ZIP and
+`latest-mac.yml`, passed the size budget and removed the stage afterwards.
+Prepare took 16–18 s and packaging 33–51 s locally; the timing lines sum to the
+same 20 stages as a single run.
+
+Expected effect on the x64 leg: the prepare stages (about 95 s on Intel) start
+when Cua provisioning ends (about +231 after item 1) instead of after the
+portable restore (+261). Packaging therefore starts when the later of the two
+finishes, about +330 instead of +261 + 95 = +356: about 30 s off at the measured
+timings, and up to the full 95 s when the portable artifact is later relative to
+the leg's setup. Not measured on hosted runners: the overlap itself, contention
+between prepare and the portable download and import, Intel and Linux prepare,
+signed packaging from a prepared stage, and `background`/`wait` behaviour in a
+reusable workflow.
 
 ### Release checkout depth
 

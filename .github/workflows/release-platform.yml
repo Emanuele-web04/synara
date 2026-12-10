@@ -167,6 +167,43 @@ jobs:
         with:
           arch: ${{ inputs.arch }}
 
+      # Stages everything the build reads besides the portable outputs, the
+      # icon catalog and signing inputs (scripts/build-desktop-artifact.ts
+      # --prepare-only: resources, Cua, native helpers, cloudflared and the
+      # frozen production install) while the waits below run. It receives no
+      # signing secret, its stages stay serial, and `Wait for the prepared
+      # desktop stage` fails the job before packaging if it failed. Windows keeps
+      # its single build step.
+      - name: Prepare desktop stage
+        id: prepare_stage
+        if: inputs.platform != 'win' && steps.restore_checkpoint.outcome != 'success'
+        background: true
+        shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          LOCKFILE_SHA256: ${{ inputs.lockfile_sha256 }}
+        run: |
+          set -euo pipefail
+          args=(
+            --prepare-only
+            --stage-dir "$RUNNER_TEMP/desktop-stage"
+            --platform "${{ inputs.platform }}"
+            --target "${{ inputs.target }}"
+            --arch "${{ inputs.arch }}"
+            --flavor "${{ inputs.desktop_flavor }}"
+            --build-version "${{ inputs.version }}"
+            --source-commit "$SOURCE_COMMIT"
+            --lockfile-sha256 "$LOCKFILE_SHA256"
+            --skip-build
+            --verbose
+          )
+          if [[ -n "$SOURCE_TAG" ]]; then
+            args+=(--source-tag "$SOURCE_TAG")
+          fi
+          bun run dist:desktop:artifact -- "${args[@]}"
+
       # The caller does not `need` the icon jobs, so the setup above runs while
       # the catalog is restored or compiled. Exactly one of the two producers
       # uploads this run's mac-icon-catalog; the wait fails fast when either
@@ -224,6 +261,9 @@ jobs:
           source-commit: ${{ inputs.source_commit }}
           artifact-id: ${{ steps.portable_build.outputs.artifact_id }}
 
+      - name: Wait for the prepared desktop stage
+        wait: prepare_stage
+
       - id: build_artifact
         name: Build desktop artifact
         if: steps.restore_checkpoint.outcome != 'success'
@@ -274,6 +314,11 @@ jobs:
 
           if [[ -n "$SOURCE_TAG" ]]; then
             args+=(--source-tag "$SOURCE_TAG")
+          fi
+
+          # macOS and Linux package the stage `Prepare desktop stage` built.
+          if [[ "${{ inputs.platform }}" != "win" ]]; then
+            args+=(--stage-dir "$RUNNER_TEMP/desktop-stage")
           fi
 
           has_all() {

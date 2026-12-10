@@ -26,6 +26,13 @@ version, release notes and lockfile are final.
   and omit these full-suite gates.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
+  On macOS and Linux, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
+  stages Cua, the native helpers, cloudflared and the production install while
+  the job still waits for the portable build and the icon catalog; packaging
+  then continues from that stage with `--stage-dir DIR` (see
+  [CI setup](../.github/CI.md#desktop-stage-prepared-during-the-input-waits-december-11)).
+  The prepare phase receives no signing input. Local builds keep using one
+  invocation.
 - Builds five artifacts in parallel:
   - macOS `arm64` DMG
   - macOS `x64` DMG, built on a native Intel runner (`macos-15-intel`). Every
@@ -359,7 +366,7 @@ installs, dependency patches and native ABI checks still run on each platform.
 
 The macOS jobs no longer retry the whole artifact command. Diagnose the
 failed stage and rerun only its platform. With `--keep-stage` (used by CI), the
-logged stage directory retains Apple submission IDs and exact payload hashes
+logged stage directory (`$RUNNER_TEMP/desktop-stage` on macOS and Linux) retains Apple submission IDs and exact payload hashes
 for same-run recovery; it is not uploaded or persisted across runners. A failed
 wait does not cancel Apple's processing. With the same credentials in the
 environment, resume finalization without re-signing the app:

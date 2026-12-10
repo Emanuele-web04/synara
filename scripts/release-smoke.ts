@@ -399,6 +399,14 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   // restored checkpoint skips the entire build; a cache miss keeps the full path.
   for (const platform of ["mac", "win", "linux"]) {
     for (const step of nativeSteps.slice(verifyIndex + 1, provenanceIndex + 1)) {
+      // A wait step takes no condition; it joins background steps that must
+      // carry the checkpoint guard themselves.
+      if (step.wait !== undefined) {
+        const joined = [step.wait].flat().map((id) => stepById(id));
+        if (step.if !== undefined || joined.some((background) => background.background !== true))
+          throw new Error(`${step.name} must join background steps without its own condition.`);
+        continue;
+      }
       const withOutcome = (outcome: string) =>
         evaluates(step, { inputs: { platform }, steps: { restore_checkpoint: { outcome } } });
       if (withOutcome("success"))
@@ -787,6 +795,49 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   const artifact = nativeSteps.find((step) => step.id === "build_artifact");
   if (!cua || !artifact || nativeSteps.indexOf(cua) >= nativeSteps.indexOf(artifact))
     throw new Error("Every Cua platform must verify its own helper before packaging.");
+  // The prepare phase stages everything that reads neither the portable
+  // outputs, the icon catalog nor signing inputs while the job waits for
+  // them, then packaging continues from its stage. Windows keeps one build step.
+  const prepare = stepById("prepare_stage");
+  const prepareIndex = nativeSteps.indexOf(prepare);
+  const joins = nativeSteps.filter((step) => step.wait !== undefined);
+  const prepareWaitIndex = joins[0] ? nativeSteps.indexOf(joins[0]) : -1;
+  const prepareRun = prepare.run ?? "";
+  if (
+    nativeSteps.filter((step) => step.background === true).length !== 1 ||
+    prepare.background !== true ||
+    prepare.if !== `inputs.platform != 'win' && ${checkpointGuard}` ||
+    prepare["continue-on-error"] !== undefined ||
+    !prepareRun.includes('bun run dist:desktop:artifact -- "${args[@]}"') ||
+    !prepareRun.includes("--prepare-only") ||
+    !prepareRun.includes('--stage-dir "$RUNNER_TEMP/desktop-stage"') ||
+    !prepareRun.includes("--skip-build") ||
+    /--signed|--check-size-budget|--output-dir|secrets\./.test(prepareRun) ||
+    Object.entries(prepare.env ?? {}).some(
+      ([key, value]) => /^(?:CSC_|APPLE_|AZURE_)/.test(key) || String(value).includes("secrets."),
+    ) ||
+    joins.length !== 1 ||
+    joins[0]!.wait !== "prepare_stage" ||
+    !(nativeSteps.indexOf(cua) < prepareIndex) ||
+    !(prepareIndex < iconWaitIndex && prepareIndex < waitIndex) ||
+    !(portableRestoreIndex < prepareWaitIndex && iconCatalogIndex < prepareWaitIndex) ||
+    prepareWaitIndex !== buildIndex - 1 ||
+    !stepById("build_artifact").run?.includes(
+      'if [[ "${{ inputs.platform }}" != "win" ]]; then\n  args+=(--stage-dir "$RUNNER_TEMP/desktop-stage")\nfi',
+    )
+  )
+    throw new Error(
+      "The prepare phase must overlap the input waits without signing inputs, and packaging must wait for it.",
+    );
+  for (const platform of ["mac", "linux", "win"])
+    for (const restored of ["success", "skipped"])
+      if (
+        evaluates(prepare, {
+          inputs: { platform },
+          steps: { restore_checkpoint: { outcome: restored } },
+        }) !== (platform !== "win" && restored !== "success")
+      )
+        throw new Error(`Incorrect prepare-phase admission for ${platform} / ${restored}.`);
   for (const platform of ["mac", "linux", "win"]) {
     for (const restored of ["success", "skipped"]) {
       const needsCua = platform !== "win" && restored !== "success";
@@ -1419,6 +1470,43 @@ function verifyDesktopStageLockAuthority(): void {
     "synaraWindowsPublisherSubject: resolvedBuildConfig.windowsPublisherSubject",
     "Expected signed Windows packages to carry the independently configured certificate subject DN.",
   );
+
+  // Release CI runs the prepare phase while the portable build, the icon
+  // catalog and the signing step are still ahead, so it must read none of them.
+  const prepareStart = buildScript.indexOf("const prepareDesktopStage = ");
+  const prepareEnd = buildScript.indexOf("const buildDesktopArtifact = ");
+  if (prepareStart < 0 || prepareEnd <= prepareStart)
+    throw new Error("Expected a separate desktop prepare phase before packaging.");
+  const preparePhase = buildScript.slice(prepareStart, prepareEnd);
+  for (const stage of [
+    '"cua-provision"',
+    '"appsnap-helper"',
+    '"window-material-addon"',
+    '"cloudflared-provision"',
+    '"production-dependencies"',
+  ])
+    assertContains(preparePhase, stage, `Expected the prepare phase to stage ${stage}.`);
+  for (const input of [
+    "dist-electron",
+    "serverDist",
+    "desktopDist",
+    "apps/server/dist",
+    "SYNARA_PORTABLE_BUILD_MANIFEST",
+    "verifyPortableBuild",
+    "assertPlatformBuildResources",
+    "SYNARA_MAC_ICON_CATALOG",
+    "createBuildConfig",
+    "signed",
+    "CSC_",
+    "APPLE_",
+    "AZURE_",
+    "electron-packaging",
+  ])
+    assertNotContains(
+      preparePhase,
+      input,
+      `The desktop prepare phase must not read ${input}; it runs before that input exists.`,
+    );
 
   const lockfile = readFileSync(resolve(repoRoot, RELEASE_LOCKFILE_PATH), "utf8");
   const packagesSectionOffset = lockfile.indexOf('\n  "packages": {');
