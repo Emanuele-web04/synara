@@ -57,6 +57,8 @@ export interface AgentTab {
   detached: boolean;
   /** Held by the person until they press Continue, including after a timeout. */
   paused: boolean;
+  /** True for a pre-existing tab the person lent from the browser toolbar. */
+  lent: boolean;
   pendingHandoffId: string | null;
   lastUsedAt: number;
   url: string;
@@ -70,6 +72,7 @@ export interface TabSummary {
   readonly title: string;
   readonly group: string;
   readonly profileId: string;
+  readonly lent: boolean;
 }
 
 export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected";
@@ -134,6 +137,12 @@ export class BrowserExtensionController {
       return;
     }
     if (tabId === undefined) return;
+    if (event.method === "debugger.attached") {
+      const existing = this.tabs.get(tabId);
+      if (existing?.profileId === link.profileId) existing.detached = false;
+      if (event.params.agent === false) this.trackLentTab(link, tabId, existing);
+      return;
+    }
     const tab = this.tabs.get(tabId);
     if (tab?.profileId !== link.profileId) return;
     if (event.method === "tabs.removed") {
@@ -198,6 +207,37 @@ export class BrowserExtensionController {
     }
   }
 
+  private trackLentTab(link: ExtensionLink, tabId: number, existing: AgentTab | undefined): void {
+    const now = Date.now();
+    const tab =
+      existing ??
+      ({
+        tabId,
+        profileId: link.profileId,
+        group: "Lent",
+        keepOpen: true,
+        openedAt: now,
+        lastUsedAt: now,
+        detached: false,
+        paused: false,
+        pendingHandoffId: null,
+        url: "",
+        title: "",
+        threadIds: new Set<string>(),
+        lent: true,
+      } satisfies AgentTab);
+    tab.lent = true;
+    if (!existing) this.tabs.set(tabId, tab);
+    void link
+      .call<{ url?: string }>("tabs.inspect", { tabId })
+      .then((location) => {
+        if (this.tabs.get(tabId) === tab && typeof location?.url === "string") {
+          tab.url = location.url;
+        }
+      })
+      .catch(() => undefined);
+  }
+
   forgetRevokedProfile(profileId: string): void {
     for (const [tabId, tab] of this.tabs) {
       if (tab.profileId !== profileId) continue;
@@ -211,7 +251,8 @@ export class BrowserExtensionController {
     if (idleMinutes <= 0) return;
     const deadline = Date.now() - idleMinutes * 60_000;
     for (const tab of [...this.tabs.values()]) {
-      if (tab.keepOpen || tab.pendingHandoffId !== null || tab.lastUsedAt > deadline) continue;
+      if (tab.lent || tab.keepOpen || tab.pendingHandoffId !== null || tab.lastUsedAt > deadline)
+        continue;
       const link = this.relay.link(tab.profileId);
       if (!link) continue;
       try {
@@ -233,7 +274,7 @@ export class BrowserExtensionController {
   private ownedTab(tabId: number | undefined, context: BrowserExtensionContext): AgentTab {
     if (tabId === undefined) {
       const candidates = [...this.tabs.values()].filter(
-        (tab) => context.threadId === undefined || tab.threadIds.has(context.threadId),
+        (tab) => context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId),
       );
       const only = candidates.length === 1 ? candidates[0] : undefined;
       if (!only) {
@@ -247,7 +288,10 @@ export class BrowserExtensionController {
       return only;
     }
     const tab = this.tabs.get(tabId);
-    if (!tab || (context.threadId !== undefined && !tab.threadIds.has(context.threadId))) {
+    if (
+      !tab ||
+      (!tab.lent && context.threadId !== undefined && !tab.threadIds.has(context.threadId))
+    ) {
       throw new BrowserExtensionError(
         "TabNotOwned",
         `Tab ${tabId} is not an agent tab this thread opened; Synara only drives tabs it opened or that were lent to it.`,
@@ -340,6 +384,7 @@ export class BrowserExtensionController {
         title: tab.title,
         group: tab.group,
         profileId: tab.profileId,
+        lent: tab.lent,
       })),
     };
   }
@@ -399,6 +444,7 @@ export class BrowserExtensionController {
       url: requested === "" ? "about:blank" : requested,
       title: "",
       threadIds: new Set(context.threadId ? [context.threadId] : []),
+      lent: false,
     };
     this.tabs.set(tabId, tab);
     this.ensureCleanup();
@@ -417,19 +463,23 @@ export class BrowserExtensionController {
       title: tab.title,
       group,
       profileId: tab.profileId,
+      lent: false,
       existed: false,
     };
   }
 
   list(context: BrowserExtensionContext): readonly TabSummary[] {
     return [...this.tabs.values()]
-      .filter((tab) => context.threadId === undefined || tab.threadIds.has(context.threadId))
+      .filter(
+        (tab) => context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId),
+      )
       .map((tab) => ({
         tabId: tab.tabId,
         url: tab.url,
         title: tab.title,
         group: tab.group,
         profileId: tab.profileId,
+        lent: tab.lent,
       }));
   }
 
@@ -457,6 +507,7 @@ export class BrowserExtensionController {
       title: page.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
       text: page.text,
       textTruncated: page.textTruncated,
       elements: page.elements,
@@ -486,6 +537,7 @@ export class BrowserExtensionController {
       title: page.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
     };
   }
 
@@ -524,6 +576,7 @@ export class BrowserExtensionController {
       title: page.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
     };
   }
 
@@ -572,6 +625,7 @@ export class BrowserExtensionController {
       title: page.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
       value: page.value,
     };
   }
@@ -600,6 +654,7 @@ export class BrowserExtensionController {
       title: tab.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
       data: shot.data,
     };
   }
@@ -673,6 +728,7 @@ export class BrowserExtensionController {
       title: tab.title,
       group: tab.group,
       profileId: tab.profileId,
+      lent: tab.lent,
       handoffId,
     };
     const settled = pending.then(async (stop) => {

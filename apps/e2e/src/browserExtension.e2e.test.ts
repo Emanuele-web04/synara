@@ -197,6 +197,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       });
       const continueButton = page!.getByRole("button", { name: "Continue" });
       await continueButton.waitFor({ timeout: 15_000 });
+      // A person must click into the page to sign in. During a handoff that click
+      // must not return the tab before Continue.
+      await page!.bringToFront();
       await page!.fill("#person-email", "person@example.com");
       await page!.fill("#person-password", "not-a-real-password");
       await page!.click("#person-go");
@@ -225,6 +228,32 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await expect(
         call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
       ).rejects.toThrow(/browser_ext_handoff/);
+
+      // 8. Outside a handoff, clicking into an agent-opened tab returns it to the person.
+      const clickedOpen = await call({
+        name: "browser_ext_open",
+        arguments: { url: `${site.origin}/` },
+      });
+      const clickedTabId = clickedOpen.tabId as number;
+      const clickedPage = context
+        .pages()
+        .find((candidate: Page) => candidate.url() === `${site.origin}/`);
+      expect(clickedPage).toBeDefined();
+      await clickedPage!.bringToFront();
+      await expect
+        .poll(
+          async () =>
+            (
+              (await call({ name: "browser_ext_status", arguments: {} })).agentTabs as Array<{
+                tabId: number;
+              }>
+            ).some((tab) => tab.tabId === clickedTabId),
+          { timeout: 10_000 },
+        )
+        .toBe(false);
+      await expect(
+        call({ name: "browser_ext_read", arguments: { tabId: clickedTabId } }),
+      ).rejects.toThrow(/not an agent tab/);
 
       host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
       await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(

@@ -61,6 +61,8 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = RETRY_MIN_MS;
 let connecting = false;
 const agentTabs = new Set<number>();
+/** Agent-controlled tabs the person lent from the toolbar rather than an agent opening. */
+const lentTabs = new Set<number>();
 const keepOpenTabs = new Set<number>();
 /** Attached tabs a handoff released: still the agent's, just not being driven right now. */
 const handedOffTabs = new Set<number>();
@@ -252,7 +254,7 @@ async function onWelcome(): Promise<void> {
 
 function announceTabs(): void {
   for (const tabId of agentTabs)
-    send({ method: "debugger.attached", params: { tabId, agent: true } });
+    send({ method: "debugger.attached", params: { tabId, agent: !lentTabs.has(tabId) } });
 }
 
 // ---- commands -------------------------------------------------------------------
@@ -299,6 +301,7 @@ async function run(method: string, params: Record<string, unknown> | undefined):
       await setTabBadge(tabId, "");
       if (!keep) {
         agentTabs.delete(tabId);
+        lentTabs.delete(tabId);
         keepOpenTabs.delete(tabId);
         handedOffTabs.delete(tabId);
         await ungroupTab(tabId);
@@ -324,6 +327,7 @@ async function run(method: string, params: Record<string, unknown> | undefined):
     case "tabs.remove": {
       const tabId = numberParam(params, "tabId");
       agentTabs.delete(tabId);
+      lentTabs.delete(tabId);
       await chrome.tabs.remove(tabId);
       return {};
     }
@@ -565,6 +569,17 @@ async function connect(): Promise<void> {
 
 // ---- toolbar, events, lifecycle ----------------------------------------------------
 
+async function returnAgentTab(tabId: number, reason: string): Promise<void> {
+  agentTabs.delete(tabId);
+  lentTabs.delete(tabId);
+  keepOpenTabs.delete(tabId);
+  handedOffTabs.delete(tabId);
+  await chrome.debugger.detach({ tabId }).catch(() => undefined);
+  await setTabBadge(tabId, "");
+  await ungroupTab(tabId).catch(() => undefined);
+  send({ method: "debugger.detached", params: { tabId, reason } });
+}
+
 chrome.action.onClicked.addListener((tab) => {
   const tabId = tab.id;
   if (tabId === undefined) return;
@@ -574,10 +589,7 @@ chrome.action.onClicked.addListener((tab) => {
   }
   void (async () => {
     if (agentTabs.has(tabId)) {
-      agentTabs.delete(tabId);
-      await chrome.debugger.detach({ tabId }).catch(() => undefined);
-      await setTabBadge(tabId, "");
-      send({ method: "debugger.detached", params: { tabId, reason: "lent-tab-returned" } });
+      await returnAgentTab(tabId, "lent-tab-returned");
       return;
     }
     try {
@@ -588,6 +600,7 @@ chrome.action.onClicked.addListener((tab) => {
       return;
     }
     agentTabs.add(tabId);
+    lentTabs.add(tabId);
     await setTabBadge(tabId, "S");
     send({ method: "debugger.attached", params: { tabId, agent: false } });
   })();
@@ -611,7 +624,10 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   // A handoff releases the debugger on purpose: the tab stays the agent's so it can
   // pick it up again once the person presses Continue.
   const keep = handedOffTabs.has(tabId);
-  if (!keep) agentTabs.delete(tabId);
+  if (!keep) {
+    agentTabs.delete(tabId);
+    lentTabs.delete(tabId);
+  }
   void setTabBadge(tabId, "");
   send({ method: "debugger.detached", params: { tabId, reason, ...(keep ? { keep: true } : {}) } });
 });
@@ -619,9 +635,17 @@ chrome.debugger.onDetach.addListener((source, reason) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (!agentTabs.has(tabId)) return;
   agentTabs.delete(tabId);
+  lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
   handedOffTabs.delete(tabId);
   send({ method: "tabs.removed", params: { tabId } });
+});
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  // Clicking into an agent-opened tab returns it to the person. Handed-off tabs are
+  // the exception: the person must be able to use the page and press Continue.
+  if (!agentTabs.has(tabId) || lentTabs.has(tabId) || handedOffTabs.has(tabId)) return;
+  void returnAgentTab(tabId, "agent-tab-clicked");
 });
 
 chrome.runtime.onMessage.addListener((message, sender) => {
