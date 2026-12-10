@@ -109,7 +109,7 @@ describe("verifyHexEngineBinary", () => {
     const { createHash } = await import("node:crypto");
     const { readFileSync } = await import("node:fs");
     const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
-    expect(verifyHexEngineBinary(executable, { sha256 }, "3.6.1")).toEqual({
+    expect(await verifyHexEngineBinary(executable, { sha256 }, "3.6.1")).toEqual({
       sha256,
       matchesPinnedArtifact: true,
       pinnedVersion: "3.6.1",
@@ -121,7 +121,7 @@ describe("verifyHexEngineBinary", () => {
     const { createHash } = await import("node:crypto");
     const { readFileSync } = await import("node:fs");
     const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
-    const verification = verifyHexEngineBinary(
+    const verification = await verifyHexEngineBinary(
       executable,
       { sha256: "0".repeat(64), executableSha256: sha256 },
       "3.6.1",
@@ -129,16 +129,20 @@ describe("verifyHexEngineBinary", () => {
     expect(verification.matchesPinnedArtifact).toBe(true);
   });
 
-  it("reports a different binary as unverified instead of trusting its path", () => {
+  it("reports a different binary as unverified instead of trusting its path", async () => {
     const executable = fakeExecutable("hex", "#!/bin/sh\necho 'hex 9.9.9'\n");
-    const verification = verifyHexEngineBinary(executable, { sha256: "0".repeat(64) }, "3.6.1");
+    const verification = await verifyHexEngineBinary(
+      executable,
+      { sha256: "0".repeat(64) },
+      "3.6.1",
+    );
     expect(verification.matchesPinnedArtifact).toBe(false);
     expect(verification.sha256).toHaveLength(64);
   });
 
-  it("reports unverified when the platform has no pinned artifact", () => {
+  it("reports unverified when the platform has no pinned artifact", async () => {
     const executable = fakeExecutable("hex", "#!/bin/sh\n");
-    expect(verifyHexEngineBinary(executable, null, null).matchesPinnedArtifact).toBe(false);
+    expect((await verifyHexEngineBinary(executable, null, null)).matchesPinnedArtifact).toBe(false);
   });
 });
 

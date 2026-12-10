@@ -188,18 +188,18 @@ export class LocalTranscription {
       return resolution;
     }
     this.probe = await probeHexEngine(resolution.command);
-    this.verification = this.verifyExecutable(resolution.executable);
+    this.verification = await this.verifyExecutable(resolution.executable);
     return resolution;
   }
 
   /** Hashes the helper once per resolved path; a failure leaves provenance unknown. */
-  private verifyExecutable(executable: string | null): HexEngineVerification | null {
+  private async verifyExecutable(executable: string | null): Promise<HexEngineVerification | null> {
     if (!executable) {
       return null;
     }
     try {
       const artifact = findHexEngineArtifact(this.options.platform ?? process.platform);
-      return verifyHexEngineBinary(executable, artifact, HEX_ENGINE_VERSION);
+      return await verifyHexEngineBinary(executable, artifact, HEX_ENGINE_VERSION);
     } catch {
       return null;
     }

@@ -5,7 +5,7 @@
 // Exports: resolveHexEngine, probeHexEngine, hexSupportDirectory, hexSettingsPath
 
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, createReadStream, existsSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 
 import { spawnProcess } from "@synara/shared/processRuntime";
@@ -213,12 +213,16 @@ export interface HexEngineVerification {
  * any binary, so the digest is compared to the release this build pins and the
  * result is reported instead of assumed.
  */
-export function verifyHexEngineBinary(
+export async function verifyHexEngineBinary(
   executable: string,
   artifact: { readonly sha256: string; readonly executableSha256?: string } | null,
   pinnedVersion: string | null,
-): HexEngineVerification {
-  const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
+): Promise<HexEngineVerification> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(executable)) {
+    hash.update(chunk);
+  }
+  const sha256 = hash.digest("hex");
   const pinnedSha256 = artifact?.executableSha256 ?? artifact?.sha256;
   return {
     sha256,
