@@ -119,7 +119,7 @@ export interface TranscribeLocalOptions {
 }
 
 const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 120_000;
-const DEFAULT_CATALOG_TTL_MS = 30_000;
+const DEFAULT_CATALOG_TTL_MS = 5 * 60_000;
 const CATALOG_QUERY_TIMEOUT_MS = 15_000;
 
 /**
@@ -241,7 +241,7 @@ export class LocalTranscription {
     };
   }
 
-  /** Lists installed models, caching the result so status polling never spawns helpers. */
+  /** Lists installed models, caching the result so idle polling rarely respawns helpers. */
   async listModels(force = false, signal?: AbortSignal): Promise<readonly LocalVoiceModelStatus[]> {
     const ttl = this.options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
     if (!force && this.catalog && Date.now() - this.catalog.at < ttl) {

@@ -40,7 +40,6 @@ function defaultEngine(stateDirectory: string, settings: VoiceSettings): LocalTr
     stateDirectory,
     enginePath: settings.enginePath.trim() || null,
     transcribeTimeoutMs: TRANSCRIBE_TIMEOUT_MS,
-    catalogTtlMs: 5_000,
   });
 }
 
