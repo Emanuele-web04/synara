@@ -56,12 +56,12 @@ afterEach(async () => {
     FS.rmSync(directory, { recursive: true, force: true });
 });
 
-it("uses different default ports for Stable and Beta and preserves the operator override", () => {
+it("uses a different default port per desktop flavor and preserves the operator override", () => {
   vi.stubEnv("SYNARA_BROWSER_EXTENSION_PORT", "");
-  expect(defaultRelayPort("stable")).not.toBe(defaultRelayPort("beta"));
+  const flavors = ["production", "remote", "canary", "cua", "development"] as const;
+  expect(new Set(flavors.map((flavor) => defaultRelayPort(flavor))).size).toBe(flavors.length);
   vi.stubEnv("SYNARA_BROWSER_EXTENSION_PORT", "19500");
-  expect(defaultRelayPort("stable")).toBe(19_500);
-  expect(defaultRelayPort("beta")).toBe(19_500);
+  for (const flavor of flavors) expect(defaultRelayPort(flavor)).toBe(19_500);
 });
 
 describe("pairing boundary", () => {
