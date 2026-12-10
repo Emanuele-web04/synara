@@ -116,6 +116,42 @@ describe("tab ownership", () => {
     },
     TEST_TIMEOUT_MS,
   );
+
+  it(
+    "lets any thread use a toolbar-lent tab, but never idle-closes it",
+    async () => {
+      const { relay, controller, browser } = await start();
+      const tabId = 77;
+      browser.attached.add(tabId);
+      browser.tabUrls.set(tabId, "https://example.test/");
+      browser.emit("debugger.attached", { tabId, agent: false });
+      await waitFor(() => controller.list({ threadId: "thread-1" }).length === 1);
+
+      expect(controller.list({ threadId: "thread-1" })[0]).toMatchObject({ tabId, lent: true });
+      await expect(controller.read({ tabId }, { threadId: "thread-1" })).resolves.toMatchObject({
+        tabId,
+        lent: true,
+      });
+      await expect(controller.read({ tabId }, { threadId: "thread-2" })).resolves.toMatchObject({
+        tabId,
+      });
+
+      relay.updateSettings({ idleMinutes: 1 });
+      const internal = controller as unknown as {
+        tabs: Map<number, { lastUsedAt: number }>;
+      };
+      internal.tabs.get(tabId)!.lastUsedAt = Date.now() - 60 * 60_000;
+      const removals = browser.commands.filter(
+        (command) => command.method === "tabs.remove",
+      ).length;
+      await controller.sweepIdle();
+      expect(browser.commands.filter((command) => command.method === "tabs.remove")).toHaveLength(
+        removals,
+      );
+      expect(controller.list({ threadId: "thread-1" })).toHaveLength(1);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
 
 describe("handoff", () => {
