@@ -9,7 +9,10 @@
 // Exports: planMemoryCapture, pendingCaptureMessages, acceptCapturedNotes, captureNoteBody,
 //          MEMORY_CAPTURE_* limits, CaptureMessage, MemoryCaptureCursor, CapturedNote
 
-import { MEMORY_NOTES_EXTRACTION_MAX } from "../git/textGenerationShared.ts";
+import {
+  MEMORY_NOTES_EXTRACTION_MAX,
+  memoryNotesMessagesInPrompt,
+} from "../git/textGenerationShared.ts";
 import { memoryNotesOverlap, normalizeMemoryNote } from "../projectAgent/memoryNotes.ts";
 
 /** A review waits until the chat has been quiet this long... */
@@ -18,7 +21,10 @@ export const MEMORY_CAPTURE_QUIET_MS = 2 * 60_000;
 export const MEMORY_CAPTURE_MIN_MESSAGES = 3;
 /** or runs right away once this many piled up. */
 export const MEMORY_CAPTURE_EAGER_MESSAGES = 6;
-/** Messages one review reads at most, oldest first; the rest wait for the next review. */
+/**
+ * Messages one review reads at most, oldest first, fewer when long ones fill the prompt; the rest
+ * wait for the next review.
+ */
 export const MEMORY_CAPTURE_BATCH_MAX = 12;
 /** With no cursor yet (a new mate, or one from before capture), older messages are left alone. */
 export const MEMORY_CAPTURE_LOOKBACK_MS = 24 * 60 * 60_000;
@@ -111,7 +117,10 @@ export function planMemoryCapture(input: {
   if (count < MEMORY_CAPTURE_EAGER_MESSAGES && !(count >= MEMORY_CAPTURE_MIN_MESSAGES && quiet)) {
     return { kind: "wait" };
   }
-  const batch = input.pending.slice(0, MEMORY_CAPTURE_BATCH_MAX);
+  const capped = input.pending.slice(0, MEMORY_CAPTURE_BATCH_MAX);
+  // Only what the model is shown counts as reviewed, so the cursor never passes a message the
+  // prompt left out.
+  const batch = capped.slice(0, memoryNotesMessagesInPrompt(capped.map((entry) => entry.text)));
   const last = batch.at(-1)!;
   return { kind: "review", batch, cursor: { messageId: last.id, createdAt: last.createdAt } };
 }

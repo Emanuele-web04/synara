@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { buildMemoryNotesExtractionPrompt } from "../git/textGenerationShared.ts";
+
 import {
   MEMORY_CAPTURE_BATCH_MAX,
   MEMORY_CAPTURE_LOOKBACK_MS,
@@ -100,6 +102,52 @@ describe("planMemoryCapture", () => {
     if (plan.kind !== "review") return;
     expect(plan.batch).toHaveLength(MEMORY_CAPTURE_BATCH_MAX);
     expect(plan.cursor.messageId).toBe(`m${MEMORY_CAPTURE_BATCH_MAX - 1}`);
+  });
+  it("keeps long messages the prompt has no room for out of the batch and behind the cursor", () => {
+    const long = Array.from({ length: MEMORY_CAPTURE_BATCH_MAX }, (_, index) =>
+      message(
+        `m${String(index).padStart(2, "0")}`,
+        `${index} ${"x".repeat(2_500)}`,
+        60_000 - index,
+      ),
+    );
+    const plan = planMemoryCapture({
+      pending: long,
+      lastActivityMs: 0,
+      turnRunning: false,
+      nowMs: NOW,
+    });
+    expect(plan.kind).toBe("review");
+    if (plan.kind !== "review") return;
+    expect(plan.batch.length).toBeGreaterThan(0);
+    expect(plan.batch.length).toBeLessThan(MEMORY_CAPTURE_BATCH_MAX);
+    expect(plan.cursor.messageId).toBe(plan.batch.at(-1)!.id);
+    // The model sees every message of the batch.
+    const { prompt } = buildMemoryNotesExtractionPrompt({
+      messages: plan.batch.map((entry) => entry.text),
+      memoryIndex: "",
+    });
+    for (const [index, entry] of plan.batch.entries()) {
+      expect(prompt).toContain(`[${index + 1}] ${entry.text.slice(0, 1_000)}`);
+    }
+    // The next review starts with the first message left out.
+    expect(pendingCaptureMessages({ messages: long, cursor: plan.cursor, nowMs: NOW })[0]?.id).toBe(
+      long[plan.batch.length]!.id,
+    );
+  });
+
+  it("clips a very long message instead of leaving it out, so the cursor always moves", () => {
+    const huge = ["a", "b", "c"].map((id) => message(id, `${id} ${"y".repeat(50_000)}`));
+    const plan = planMemoryCapture({
+      pending: huge,
+      lastActivityMs: 0,
+      turnRunning: false,
+      nowMs: NOW,
+    });
+    expect(plan.kind).toBe("review");
+    if (plan.kind !== "review") return;
+    expect(plan.batch.map((entry) => entry.id)).toEqual(["a", "b", "c"]);
+    expect(plan.cursor.messageId).toBe("c");
   });
 });
 
