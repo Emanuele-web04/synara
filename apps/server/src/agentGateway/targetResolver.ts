@@ -859,11 +859,16 @@ export function resolveAgentGatewayTarget(input: {
       if (error instanceof AgentGatewayTargetError) return yield* Effect.fail(error);
       throw error;
     }
-    // Explicit Claude windows must reach the runtime with the same concrete model
-    // whose capabilities were discovered; custom SDK aliases have no static caps.
+    // A Claude alias (`fable`, `opus[1m]`) is a moving name: Claude Code resolves
+    // it to its current release, while Synara's static alias table can still name
+    // an older one, and clients normalize a stored alias through that table. Store
+    // the concrete id discovery advertised so every turn runs the model that was
+    // requested. The account default keeps floating unless an explicit window
+    // needs the concrete model whose capabilities were discovered.
     if (
       input.target.provider === "claudeAgent" &&
-      (input.target.options?.autoCompactWindow !== undefined ||
+      (descriptor?.slug !== "default" ||
+        input.target.options?.autoCompactWindow !== undefined ||
         input.target.options?.contextWindow !== undefined) &&
       descriptor?.resolvedModel &&
       stripClaudeContextWindowSuffix(descriptor.resolvedModel) !== input.target.model

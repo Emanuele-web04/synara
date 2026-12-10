@@ -190,7 +190,7 @@ function toRun(row: AutomationRunDbRow) {
 const makeAutomationRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Runtime callers opt out of Group-owned work on Stable. Filter before LIMIT
-  // so preserved Beta state cannot starve ordinary automation work.
+  // so preserved gated Group state cannot starve ordinary automation work.
   const projectManagedAutomationIds = sql`
     SELECT automation_id FROM automation_definitions
     WHERE COALESCE(managed_by_project, 0) = 1

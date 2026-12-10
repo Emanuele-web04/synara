@@ -17,7 +17,7 @@ import {
 } from "@synara/contracts";
 import { resolveThreadBranchRegressionGuard } from "@synara/shared/git";
 import { mergeAsyncUserInput } from "@synara/shared/asyncUserInput";
-import { normalizeModelSlug } from "@synara/shared/model";
+import { normalizeStoredModelSlug } from "@synara/shared/model";
 import { createStalePendingInteractionMatcher } from "@synara/shared/pendingInteractions";
 import {
   deriveThreadSummaryMetadata,
@@ -388,7 +388,7 @@ export function normalizeModelSelection<T extends { provider: ProviderKind; mode
   value: T,
   previous: T | null | undefined,
 ): T {
-  const normalizedModel = normalizeModelSlug(value.model, value.provider) ?? value.model;
+  const normalizedModel = normalizeStoredModelSlug(value.model, value.provider) ?? value.model;
   const next = normalizedModel === value.model ? value : { ...value, model: normalizedModel };
   return previous && deepEqualJson(previous, next) ? previous : next;
 }

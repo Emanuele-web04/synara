@@ -50,7 +50,6 @@ function iconRepository() {
     "scripts/mac-icon-catalog.ts",
     "assets/prod/Synara.icon/icon.json",
     "assets/prod/Synara.icon/Assets/glyph.png",
-    "assets/beta/Synara.icon/icon.json",
   ]) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     copyFileSync(join(repoRoot, path), join(root, path));
@@ -65,7 +64,7 @@ describe("release macOS icon catalog identity", () => {
     );
     for (const flavor of SYNARA_PACKAGED_DESKTOP_FLAVORS)
       expect(parseMacIconFlavor(flavor)).toBe(flavor);
-    for (const invalid of ["Beta", "prod", "", undefined])
+    for (const invalid of ["beta", "Beta", "prod", "", undefined])
       expect(() => parseMacIconFlavor(invalid)).toThrow("Unknown macOS icon flavor");
   });
 
@@ -73,7 +72,7 @@ describe("release macOS icon catalog identity", () => {
     const key = (flavor: (typeof MAC_ICON_FLAVORS)[number]) =>
       macIconCatalogKey(collectMacIconCatalogInputs(repoRoot, flavor));
     expect(key("remote")).toBe(key("production"));
-    expect(key("beta")).not.toBe(key("production"));
+    expect(key("canary")).toBe(key("production"));
     expect(key("production")).toMatch(/^mac-icon-v1-[a-f0-9]{64}$/);
   });
 
@@ -141,7 +140,7 @@ describe("cached macOS icon catalog verification", () => {
 
   it.each([
     ["another key", { key: `mac-icon-v1-${"b".repeat(64)}` }, "different key"],
-    ["another source", { source: "assets/beta/Synara.icon" }, "different Icon Composer source"],
+    ["another source", { source: "assets/other/Synara.icon" }, "different Icon Composer source"],
     ["another Xcode", { xcode: "Xcode 26.4\nBuild version 17B1" }, "pinned Xcode"],
     ["a similar Xcode", { xcode: "Xcode 26.30\nBuild version 17B1" }, "pinned Xcode"],
     ["changed bytes", { catalogSha256: "0".repeat(64) }, "do not match"],
