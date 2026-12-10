@@ -144,6 +144,9 @@ A window closed on the Mates page reopens there, on the same mate.
    The first check only records a baseline. A gated watch wakes the model at most 4 times a day;
    a change past that waits for the next day's first wake, which reports it in full. A check that
    fails never wakes the model. Gates are built in: a watch never runs a command its mate wrote.
+   Gates need Mates on the host (and Synara Alto where Mates require it): without them the server
+   refuses a new gate from any client, and a gated watch already saved stays quiet until they
+   are back.
 
 A mate chat shows a provider usage limit the way any Synara chat does: the pause line in the
 chat with **Continue task**, and the limit card over the composer with its reset time.

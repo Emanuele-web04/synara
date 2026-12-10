@@ -25,6 +25,20 @@ import { Duration, Effect, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, vi } from "vitest";
 
+/** Watch gates need Mates on the host: granted unless a test turns them off. */
+const matesHost = vi.hoisted(() => ({ enabled: true }));
+vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
+  return {
+    ...actual,
+    isServerMatesEnabled: () => matesHost.enabled,
+    requiresServerAlto: () => false,
+  };
+});
+afterEach(() => {
+  matesHost.enabled = true;
+});
+
 import * as groupsBetaGate from "../../projectAgent/groupsBetaGate.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -2120,6 +2134,87 @@ layer("AutomationService", (it) => {
       assert.strictEqual(stored?.watchGateState?.wakesOnDay, 1);
       // Archived, so later scheduler passes in this shared database never see it.
       yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("never wakes a stored watch gate on a host without Mates", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-no-mates");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-no-mates-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://no-mates.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let probes = 0;
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = (definition) =>
+        Effect.sync(() => {
+          if (definition.id === automationId) probes += 1;
+          return { ok: true as const, value: { status, body: "abc" } };
+        });
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      matesHost.enabled = false;
+      const withoutMates = yield* tick("2026-06-16T10:05:00.000Z");
+      const stored = Option.getOrUndefined(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      const runs = yield* repository.listRunsForDefinition({ automationId, limit: 10 });
+
+      assert.strictEqual(probes, 1);
+      assert.strictEqual(withoutMates.length, 0);
+      assert.strictEqual(runs.length, 0);
+      assert.strictEqual(stored?.nextRunAt, "2026-06-16T10:10:00.000Z");
+      assert.deepStrictEqual(stored?.watchGateState?.value, { status: "200", body: "abc" });
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("refuses to set a watch gate on a host without Mates", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      matesHost.enabled = false;
+      const service = yield* AutomationService;
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-refused-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const watchGate = { type: "branch-head" as const, branch: "main" };
+      const heartbeat = {
+        ...createInput("local"),
+        mode: "heartbeat" as const,
+        targetThreadId,
+        schedule: { type: "interval" as const, everySeconds: 300 },
+      };
+
+      const created = yield* service.create({ ...heartbeat, watchGate }).pipe(Effect.flip);
+      const ungated = yield* service.create(heartbeat);
+      const updated = yield* service.update({ id: ungated.id, watchGate }).pipe(Effect.flip);
+      const cleared = yield* service.update({ id: ungated.id, watchGate: null });
+
+      assert.match(created.message, /only available to Mates/);
+      assert.match(updated.message, /only available to Mates/);
+      assert.strictEqual(cleared.watchGate ?? null, null);
+      yield* service.delete({ id: ungated.id });
     }),
   );
 

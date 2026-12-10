@@ -26,16 +26,12 @@ import { Effect, Option, Schema } from "effect";
 import type { AutomationServiceShape } from "../automation/Services/AutomationService.ts";
 import { automationMemoryForEnvelope } from "../automation/runEnvelope.ts";
 import { computeAutomationScheduleSpacingSeconds } from "../automation/schedule.ts";
+import { hasWatchGateAccess } from "../automation/watchGateAccess.ts";
 import {
   AUTOMATION_AUTHORING_GUIDANCE,
   AUTOMATION_NAME_AUTHORING_GUIDANCE,
   AUTOMATION_PROMPT_AUTHORING_GUIDANCE,
 } from "./automationAuthoringGuidance.ts";
-import {
-  checkServerAltoAccess,
-  isServerMatesEnabled,
-  requiresServerAlto,
-} from "../mates/matesGate.ts";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import { AgentGatewayTargetError } from "./targetResolver.ts";
 import {
@@ -193,10 +189,7 @@ const WATCH_GATE_INPUT_SCHEMA = {
 const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
   Effect.gen(function* () {
     if (!watchGate) return;
-    const allowed =
-      isServerMatesEnabled() &&
-      (!requiresServerAlto() || (yield* Effect.promise(() => checkServerAltoAccess())));
-    if (!allowed) {
+    if (!(yield* hasWatchGateAccess)) {
       return yield* Effect.fail(
         new ToolInputError('Argument "watchGate" is only available to Mates on this host.'),
       );

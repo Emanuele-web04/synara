@@ -93,6 +93,7 @@ import {
   computeNextAutomationRunAtAfter,
 } from "../schedule.ts";
 import { decideWatchGate, watchGateConfigError } from "../watchGate.ts";
+import { WATCH_GATE_UNAVAILABLE_MESSAGE, hasWatchGateAccess } from "../watchGateAccess.ts";
 import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 
 const AUTOMATION_ERROR_MAX_CHARS = 4_000;
@@ -993,6 +994,16 @@ export const AutomationServiceLive = Layer.effect(
       const message = watchGateConfigError(input);
       return message ? Effect.fail(new AutomationServiceError({ message })) : Effect.void;
     };
+
+    // Server-side admission for every entry point (RPC and agent tools): setting a gate needs
+    // Mates on this host. Removing one (null) or leaving it untouched is always allowed.
+    const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
+      Effect.gen(function* () {
+        if (!watchGate || (yield* hasWatchGateAccess)) return;
+        return yield* Effect.fail(
+          new AutomationServiceError({ message: WATCH_GATE_UNAVAILABLE_MESSAGE }),
+        );
+      });
 
     const validateHeartbeatTarget = (input: {
       readonly mode: AutomationDefinition["mode"];
@@ -2955,6 +2966,7 @@ export const AutomationServiceLive = Layer.effect(
           schedule: input.schedule,
           watchGate: input.watchGate,
         });
+        yield* requireWatchGateAccess(input.watchGate);
         const id = makeAutomationId();
         const initialNextRunAt = computeNextAutomationRunAt(
           input.schedule,
@@ -3125,7 +3137,9 @@ export const AutomationServiceLive = Layer.effect(
           }),
         );
       }
-      return saveDefinitionUpdate(input, 1);
+      return requireWatchGateAccess(input.watchGate).pipe(
+        Effect.andThen(saveDefinitionUpdate(input, 1)),
+      );
     };
 
     const resolveProposal: AutomationServiceShape["resolveProposal"] = (input) =>
@@ -3688,8 +3702,13 @@ export const AutomationServiceLive = Layer.effect(
           );
         }
         // A gated watch wakes its model only when the gate saw a change; otherwise the tick
-        // only advances the schedule and leaves no run behind.
+        // only advances the schedule and leaves no run behind. A host without Mates never
+        // wakes through a stored gate.
         const watchGate = definition.mode === "heartbeat" ? definition.watchGate : null;
+        if (watchGate && !(yield* hasWatchGateAccess)) {
+          yield* advanceScheduledDefinition(definition, nextRunAt, now);
+          return Option.none<AutomationRunNowResult>();
+        }
         if (watchGate && evaluateWatchGate) {
           const checked = yield* checkWatchGate(definition, watchGate, evaluateWatchGate, now);
           if (!checked.wake) {
