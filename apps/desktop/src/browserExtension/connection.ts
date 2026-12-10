@@ -12,7 +12,6 @@ import { ExtensionLink, type LinkProfile } from "./link.ts";
 import {
   type PairingAuthority,
   pairingProof,
-  pairingSessionKey,
   sessionProof,
   wrapToken,
   type HandshakeTranscript,

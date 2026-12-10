@@ -153,48 +153,28 @@ export class BrowserExtensionHost {
         case "browser_ext_open":
           return await controller.open(
             {
-              ...(stringArgument(args, "url") === undefined
-                ? {}
-                : { url: stringArgument(args, "url") }),
-              ...(stringArgument(args, "group") === undefined
-                ? {}
-                : { group: stringArgument(args, "group") }),
-              ...(booleanArgument(args, "keepOpen") === undefined
-                ? {}
-                : { keepOpen: booleanArgument(args, "keepOpen") }),
+              url: stringArgument(args, "url"),
+              group: stringArgument(args, "group"),
+              keepOpen: booleanArgument(args, "keepOpen"),
             },
             context,
           );
         case "browser_ext_read":
           return await controller.read(
             {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-              ...(numberArgument(args, "textLimit") === undefined
-                ? {}
-                : { textLimit: numberArgument(args, "textLimit") }),
-              ...(numberArgument(args, "elementLimit") === undefined
-                ? {}
-                : { elementLimit: numberArgument(args, "elementLimit") }),
+              tabId: numberArgument(args, "tabId"),
+              textLimit: numberArgument(args, "textLimit"),
+              elementLimit: numberArgument(args, "elementLimit"),
             },
             context,
           );
         case "browser_ext_click":
           return await controller.click(
             {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-              ...(stringArgument(args, "ref") === undefined
-                ? {}
-                : { ref: stringArgument(args, "ref") }),
-              ...(stringArgument(args, "selector") === undefined
-                ? {}
-                : { selector: stringArgument(args, "selector") }),
-              ...(stringArgument(args, "text") === undefined
-                ? {}
-                : { text: stringArgument(args, "text") }),
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
+              text: stringArgument(args, "text"),
             },
             context,
           );
@@ -204,22 +184,12 @@ export class BrowserExtensionHost {
             throw new BrowserExtensionError("BrowserActionFailed", "Nothing to type.");
           return await controller.type(
             {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-              ...(stringArgument(args, "ref") === undefined
-                ? {}
-                : { ref: stringArgument(args, "ref") }),
-              ...(stringArgument(args, "selector") === undefined
-                ? {}
-                : { selector: stringArgument(args, "selector") }),
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
               text,
-              ...(booleanArgument(args, "clear") === undefined
-                ? {}
-                : { clear: booleanArgument(args, "clear") }),
-              ...(booleanArgument(args, "submit") === undefined
-                ? {}
-                : { submit: booleanArgument(args, "submit") }),
+              clear: booleanArgument(args, "clear"),
+              submit: booleanArgument(args, "submit"),
             },
             context,
           );
@@ -227,42 +197,23 @@ export class BrowserExtensionHost {
         case "browser_ext_screenshot":
           return await controller.screenshot(
             {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-              ...(booleanArgument(args, "fullPage") === undefined
-                ? {}
-                : { fullPage: booleanArgument(args, "fullPage") }),
+              tabId: numberArgument(args, "tabId"),
+              fullPage: booleanArgument(args, "fullPage"),
             },
             context,
           );
         case "browser_ext_handoff":
           return await controller.handoff(
             {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-              ...(stringArgument(args, "message") === undefined
-                ? {}
-                : { message: stringArgument(args, "message") }),
-              ...(numberArgument(args, "timeoutMs") === undefined
-                ? {}
-                : { timeoutMs: numberArgument(args, "timeoutMs") }),
-              ...(booleanArgument(args, "wait") === undefined
-                ? {}
-                : { wait: booleanArgument(args, "wait") }),
+              tabId: numberArgument(args, "tabId"),
+              message: stringArgument(args, "message"),
+              timeoutMs: numberArgument(args, "timeoutMs"),
+              wait: booleanArgument(args, "wait"),
             },
             context,
           );
         case "browser_ext_close":
-          return await controller.close(
-            {
-              ...(numberArgument(args, "tabId") === undefined
-                ? {}
-                : { tabId: numberArgument(args, "tabId") }),
-            },
-            context,
-          );
+          return await controller.close({ tabId: numberArgument(args, "tabId") }, context);
         default:
           throw new BrowserExtensionError(
             "BrowserActionFailed",
