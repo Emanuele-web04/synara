@@ -158,9 +158,12 @@ within each scope. These times exclude archive transfer and extraction.
 
 Static, runtime, and Windows jobs install directly. On Windows, `RUNNER_TEMP` puts the
 Bun package cache on the hosted checkout's drive so Bun can hardlink package
-files. Each archive has one writer after a miss. Typecheck owns the full
-Linux key, Web Unit owns the Web key, server shard 1/3 owns the server key,
-and the macOS editor integration job owns its macOS key. Desktop Build
+files. Each archive has one writer after a miss, and only a push to `main`
+writes it (see [the December 11 cache audit](#december-11-cache-audit)).
+Typecheck owns the full Linux key, Web Unit owns the Web key and server shard
+1/3 owns the server key. A pull request restores main's archive; one that
+changes install inputs installs fresh on every run. The macOS editor
+integration job runs only on pull requests and installs fresh. Desktop Build
 restores the server archive and extracts Electron from its separate runtime
 cache after the frozen install. A cache miss still installs dependencies.
 Frozen installation and lifecycle patches run on cache hits. Every scope uses
@@ -169,7 +172,8 @@ the same TypeScript files. The September measurements below predate this
 serialization.
 Turbo persistence is opt-in (Desktop Build). Pull requests restore the newest
 main entry and never save; only pushes to `main` save a per-commit entry, so PR
-runs stop adding PR-scoped archives that no other branch can read.
+runs stop adding PR-scoped archives that no other branch can read. Main first
+prunes the restored cache to the entries of its own build.
 OS, architecture and lockfile boundaries prevent incompatible archive reuse.
 Test and typecheck task results remain uncached.
 
@@ -266,7 +270,8 @@ Nightly geometry retains `--with-deps` for its font and layout checks.
 
 The stable browser jobs restore Chromium while setting up the workspace and
 wait for both before running the Playwright installer. On a miss, only
-`chat-follow` saves the original cache key after installation. In the cold
+`chat-follow` on a push to `main` saves the original cache key after
+installation. In the cold
 [pilot](https://github.com/Emanuele-web04/synara/actions/runs/44200709891),
 all six jobs compressed the same archive and five lost the reservation.
 In a [run with a warm Chromium cache](https://github.com/Emanuele-web04/synara/actions/runs/44326104528),
@@ -1624,6 +1629,73 @@ the median in the browser lanes against 33–35 s of setup and 2 s of waiting.
 Waiting is 2–3 s at the median in every lane; its p95 comes from overlapping
 runs reaching the account's 20 concurrent jobs, as in the November 16 audit.
 
+## December 11 audit: cache quota and reruns
+
+The 150 runs up to December 10 took 589 s at the median and 2,946 s at p95 for
+a pull request result, and 3,158 runner-seconds each. One run holds 18 runners
+against the account's 20 concurrent jobs, so queueing is the largest part of
+that wall time, and every runner-second a lane gives back also shortens the
+queue behind it.
+
+### December 11 cache audit
+
+`gh cache list` late on December 10 showed 151 entries and 10.70 GB against the
+repository's 10 GB quota. Pull-request refs held 6.41 GB, nearly all of it in
+ten `node_modules` archives: four Web (354 MB each), two Server (710 MB), two
+full Linux (912 MB) and two macOS (688 MB, from the editor integration check).
+A pull request run that missed main's exact key saved its own copy, which only
+that pull request's reruns could read. Main held one archive per key (1.98 GB),
+seven per-commit Turbo archives (710 MB) and per-commit transform archives.
+
+Every save over the quota evicts the least recently used entries. Main's
+transform archives for one fingerprint existed at 14:21 and were gone by
+15:26 while pull requests still used that fingerprint. Four pull requests that
+ran from 15:37 to 15:58 missed, recompiled and saved about ten transform
+archives each, and three also saved a 354 MB Web archive. Across 148 browser
+job logs, 15 missed their `node_modules` archive: 9 missed main's current key,
+5 a pull request's own changed key.
+
+Only a push to `main` now writes the large archives:
+
+- `Save node_modules` requires a push to `main` as well as `save-modules` and
+  a miss. A pull request that changes install inputs installs fresh on every
+  run and is reported as `CI_COLD_CACHE`. The editor integration check runs
+  only on pull requests, so it no longer sets `save-modules` and its macOS job
+  installs fresh.
+- The Electron runtime (127 MB) restores everywhere and saves only on `main`
+  after a miss. A pull request that bumps Electron downloads it (1.7 s).
+- The Chromium shell (108 MB) saves only from `chat-follow` on `main`. A pull
+  request that changes `bun.lock` downloads it (2–3 s per job).
+- Main's Turbo archive kept every build since the last lockfile change, because
+  each push restored the previous archive and saved the union: 55, 109, 163 and
+  218 MB over four consecutive commits. Desktop Build on `main` now writes a run
+  summary (`TURBO_RUN_SUMMARY`) and `.github/scripts/prune-turbo-cache.mjs`
+  keeps only the entries of the tasks that build ran or replayed before the
+  post-job save. Pull requests can only ever hit main's newest build, so they
+  lose nothing. Restoring 156 MB took 2.4 s in a pull request run.
+- `pr-cache-cleanup.yml` deletes every cache scoped to
+  `refs/pull/<number>/merge` when the pull request closes. It runs on
+  `pull_request_target` with only `actions: write`, has no checkout, and passes
+  the event's pull request number to `gh` through the environment.
+
+The pull-request transform archives (about 9 MB per lane) are the one
+pull-request writer left.
+
+The CI contract test fails when any cache writer in `ci.yml` or the setup
+action lacks the `main` condition, when another workflow sets `save-modules`,
+when the Electron save precedes its download, and when the cleanup workflow
+gains a checkout, a broader permission, another trigger or an unchecked pull
+request number. It runs the cleanup shell and the Turbo pruning against
+fixtures.
+
+Unmeasured: hosted eviction after the change, the cost of a fresh install on
+hosted Linux for a pull request that changes install inputs (the Mac mini
+measured 27.96 s for `full`, 11.60 s for `web`), and Turbo's run summary on the
+hosted runner. The first push to `main` after this change shows
+`Turbo cache: kept … removed …` in `Prune Turbo cache to this build (main)`;
+the following pull request's `Restore Turbo outputs` should report about
+55 MB.
+
 ## Rejected experiments and external-service limits
 
 Intra-runner component `fileParallelism` with four workers failed in all three
@@ -1697,8 +1769,9 @@ not added together into an overall percentage.
 shell for successful code/docs runs and rejects failures, cancellations, invalid
 change outputs and unexpected skips. It also guards install scopes, native Windows
 test inventory, three-way server/component distribution, serial server execution,
-cache ownership (restore everywhere, one saver per key, Turbo saves only on main)
-and browser preparation. `scripts/server-ci-shards.test.ts` owns the server
+cache ownership (restore everywhere, one saver per key, only pushes to main
+write the large archives, closed pull requests lose their caches) and browser
+preparation. `scripts/server-ci-shards.test.ts` owns the server
 shard partition and pinned placement.
 `scripts/browser-ci-partitions.test.ts` owns complementary ChatView membership,
 complete file ownership, serial execution and geometry exclusion through the

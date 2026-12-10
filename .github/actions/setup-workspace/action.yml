@@ -12,7 +12,7 @@ inputs:
     description: Restore Turbo build artifacts for jobs that use Turbo; pushes to main also save them.
     default: "false"
   save-modules:
-    description: Save the node_modules archive after a miss. Only one job per cache key sets this.
+    description: Save the node_modules archive after a miss on a push to main. Only one job per cache key sets this.
     default: "false"
   web-transform-cache:
     description: CI lane name that owns a React Compiler transform cache; empty disables it.
@@ -70,7 +70,10 @@ runs:
 
     # Reuse the existing dependency-only keys, including in jobs that install
     # the Electron runtime later. Static, runtime, and Windows install directly.
-    # One job per exact key sets save-modules to seed the archive after a miss.
+    # One job per exact key sets save-modules, and only a push to main saves:
+    # a pull request restores main's archive, and one that changes install
+    # inputs installs fresh on every run instead of archiving 0.35-0.9 GB that
+    # only its own reruns could read (.github/CI.md, "December 11 cache audit").
     - name: Restore node_modules
       id: modules
       if: ${{ runner.os != 'Windows' && (inputs.scope == 'full' || inputs.scope == 'web' || inputs.scope == 'server') }}
@@ -174,9 +177,11 @@ runs:
         test -n "$fingerprint" || { echo "::error::The Electron runtime fingerprint is empty."; exit 1; }
         printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
 
-    - name: Cache Electron runtime
+    # Restore everywhere; only a push to main saves after a miss (below).
+    - name: Restore Electron runtime
+      id: electron-cache
       if: ${{ inputs.electron == 'true' }}
-      uses: actions/cache@v5
+      uses: actions/cache/restore@v5
       with:
         path: ~/.cache/electron
         key: ${{ runner.os }}-${{ runner.arch }}-electron-v2-${{ steps.electron-key.outputs.fingerprint }}
@@ -207,7 +212,7 @@ runs:
     # The packed Electron runtime has a separate cache. Save dependencies
     # before extracting it so Server and Desktop can share the same archive.
     - name: Save node_modules
-      if: ${{ runner.os != 'Windows' && (inputs.scope == 'full' || inputs.scope == 'web' || inputs.scope == 'server') && inputs.save-modules == 'true' && steps.modules.outputs.cache-hit != 'true' }}
+      if: ${{ runner.os != 'Windows' && (inputs.scope == 'full' || inputs.scope == 'web' || inputs.scope == 'server') && inputs.save-modules == 'true' && steps.modules.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       uses: actions/cache/save@v5
       with:
         path: |
@@ -230,3 +235,11 @@ runs:
           fi
           sleep $((attempt * 5))
         done
+
+    # A pull request that bumps Electron downloads it on each run (1.7 s).
+    - name: Save Electron runtime
+      if: ${{ inputs.electron == 'true' && steps.electron-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.cache/electron
+        key: ${{ steps.electron-cache.outputs.cache-primary-key }}

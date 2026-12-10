@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +18,7 @@ import { compilerCacheFingerprint } from "../../apps/web/scripts/compiler-cache-
 import { changedPaths, hasCodeChanges, isDocsPath } from "./detect-code-changes.mjs";
 import { checkBudget } from "./job-budget.mjs";
 import { lockfilePackageFingerprint } from "./lockfile-package-key.mjs";
+import { pruneTurboCache } from "./prune-turbo-cache.mjs";
 import { workspaceInstallFingerprint } from "../../scripts/ci-install-key.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -317,10 +326,16 @@ test("caches restore in every consumer and save from one owner per key", () => {
     modulesConsumers,
     "inputs.save-modules == 'true'",
     "steps.modules.outputs.cache-hit != 'true'",
+    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
   ])
     assert.ok(save.includes(condition), condition);
   assert.ok(save.includes("key: ${{ steps.modules.outputs.cache-primary-key }}"));
-  assert.equal(setup.match(/actions\/cache\/save@/g)?.length, 1);
+  assert.deepEqual(
+    Object.entries(steps)
+      .filter(([, step]) => step.includes("uses: actions/cache/save@"))
+      .map(([name]) => name),
+    ["Save node_modules", "Save Electron runtime"],
+  );
   assert.ok(steps["Install dependencies"].includes('ELECTRON_SKIP_BINARY_DOWNLOAD: "1"'));
   assert.ok(
     setup.indexOf("- name: Save node_modules") <
@@ -401,8 +416,161 @@ test("caches restore in every consumer and save from one owner per key", () => {
   assert.deepEqual(saving, [
     "Cache Turbo outputs (main)",
     "Cache web transform results (main or first branch run)",
-    "Cache Electron runtime",
   ]);
+});
+// Every step that can write an Actions cache entry, with where it lives.
+const cacheWriters = () => {
+  const yaml = requireFromScripts("yaml");
+  const writers = [];
+  const visit = (where, list) => {
+    for (const step of list.flatMap((step) => step.parallel ?? [step])) {
+      if (/^actions\/cache(\/save)?@/.test(step.uses ?? "")) writers.push({ where, step });
+    }
+  };
+  for (const [name, job] of Object.entries(jobs)) visit(`ci.yml ${name}`, job.steps);
+  visit("setup-workspace", yaml.parse(setup).runs.steps);
+  return writers;
+};
+test("only pushes to main write the large shared archives", () => {
+  const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  const writers = cacheWriters();
+  assert.deepEqual(
+    writers.map(({ where, step }) => `${where}: ${step.name}`),
+    [
+      "ci.yml browser: Save Chromium headless shell",
+      "setup-workspace: Cache Turbo outputs (main)",
+      "setup-workspace: Cache web transform results (main or first branch run)",
+      "setup-workspace: Save node_modules",
+      "setup-workspace: Save Electron runtime",
+    ],
+  );
+  for (const { where, step } of writers) {
+    // The compiler transform archives (about 9 MB per lane) are the one
+    // pull-request writer; every other archive is 100-900 MB.
+    if (step.name.startsWith("Cache web transform results")) continue;
+    const condition = String(step.if).replaceAll(/\s+/g, " ");
+    assert.ok(condition.includes(main), `${where}: ${step.name}`);
+    assert.ok(!condition.includes(`!(${main})`), `${where}: ${step.name}`);
+  }
+  // Restores stay unconditional on the event: pull requests read main's entries.
+  const setupSteps = requireFromScripts("yaml").parse(setup).runs.steps;
+  const electronRestore = setupSteps.find((step) => step.name === "Restore Electron runtime");
+  assert.equal(electronRestore.uses, "actions/cache/restore@v5");
+  assert.equal(electronRestore.if, "${{ inputs.electron == 'true' }}");
+  const electronSave = setupSteps.find((step) => step.name === "Save Electron runtime");
+  assert.ok(electronSave.if.includes("steps.electron-cache.outputs.cache-hit != 'true'"));
+  assert.equal(electronSave.with.key, "${{ steps.electron-cache.outputs.cache-primary-key }}");
+  assert.equal(electronSave.with.path, electronRestore.with.path);
+  assert.ok(
+    setupSteps.indexOf(electronSave) >
+      setupSteps.findIndex((step) => step.name === "Install Electron test runtime"),
+    "the runtime is saved after install.js has downloaded it",
+  );
+  // A designated saver outside ci.yml would never run on a push to main.
+  for (const file of readdirSync(new URL("../workflows/", import.meta.url))) {
+    if (file === "ci.yml") continue;
+    assert.ok(!read(`../workflows/${file}`).includes("save-modules"), file);
+  }
+});
+test("a closed pull request's caches are deleted without running its code", () => {
+  const cleanup = requireFromScripts("yaml").parse(read("../workflows/pr-cache-cleanup.yml"));
+  assert.deepEqual(cleanup.on, { pull_request_target: { types: ["closed"] } });
+  assert.deepEqual(cleanup.permissions, { actions: "write" });
+  const [job, ...others] = Object.values(cleanup.jobs);
+  assert.equal(others.length, 0);
+  assert.equal(job.permissions, undefined);
+  // No checkout and no third-party action: nothing from the pull request runs.
+  assert.equal(job.steps.length, 1);
+  const [step] = job.steps;
+  assert.equal(step.uses, undefined);
+  assert.equal(step.env.PR_NUMBER, "${{ github.event.pull_request.number }}");
+  assert.ok(!step.run.includes("${{"), "event data reaches the shell only through env");
+  const scratch = mkdtempSync(join(tmpdir(), "synara-pr-cache-cleanup-"));
+  try {
+    const bin = join(scratch, "bin");
+    mkdirSync(bin);
+    const calls = join(scratch, "calls");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, {
+      mode: 0o755,
+    });
+    const run = (number) =>
+      spawnSync("bash", ["-e", "-c", step.run], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PR_NUMBER: number },
+      });
+    assert.equal(run("2541").status, 0);
+    const invoked = readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(invoked.length, 2);
+    assert.match(invoked[0], /^cache list --ref refs\/pull\/2541\/merge /);
+    assert.equal(
+      invoked[1],
+      "cache delete --all --ref refs/pull/2541/merge --succeed-on-no-caches",
+    );
+    rmSync(calls);
+    for (const number of ["", "12 --all", "1;true", "../1"]) {
+      assert.notEqual(run(number).status, 0, JSON.stringify(number));
+      assert.throws(() => readFileSync(calls), JSON.stringify(number));
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+test("main's Turbo archive keeps only the entries of the build that saved it", () => {
+  const steps = jobs.build.steps;
+  const build = steps.find((step) => step.id === "desktop-build");
+  assert.equal(
+    build.env.TURBO_RUN_SUMMARY,
+    "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+  );
+  const wait = steps.findIndex((step) => step.wait === "desktop-build");
+  const prune = steps.findIndex(
+    (step) => step.run === "node .github/scripts/prune-turbo-cache.mjs",
+  );
+  assert.ok(wait >= 0 && prune > wait, "prune after the build has finished");
+  assert.equal(
+    steps[prune].if,
+    "steps.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+  );
+  const scratch = mkdtempSync(join(tmpdir(), "synara-turbo-prune-"));
+  try {
+    const runs = join(scratch, ".turbo", "runs");
+    const cache = join(scratch, ".turbo", "cache");
+    mkdirSync(runs, { recursive: true });
+    mkdirSync(cache);
+    const hashes = ["1e57789083231270", "2801c4fc5195e0c6", "0dcaf3103b91a752"];
+    for (const hash of hashes)
+      for (const suffix of [".tar.zst", "-meta.json", "-manifest.json"])
+        writeFileSync(join(cache, `${hash}${suffix}`), "x");
+    writeFileSync(join(cache, "1e57789083231270ab.tar.zst"), "x");
+    const summary = (tasks) => writeFileSync(join(runs, "run.json"), JSON.stringify({ tasks }));
+    summary([
+      { taskId: "@synara/contracts#build", hash: hashes[0] },
+      { taskId: "@synara/web#build", hash: hashes[1] },
+    ]);
+    const result = pruneTurboCache(scratch);
+    assert.deepEqual(readdirSync(cache).toSorted(), [
+      `${hashes[0]}-manifest.json`,
+      `${hashes[0]}-meta.json`,
+      `${hashes[0]}.tar.zst`,
+      `${hashes[1]}-manifest.json`,
+      `${hashes[1]}-meta.json`,
+      `${hashes[1]}.tar.zst`,
+    ]);
+    assert.deepEqual([result.kept, result.removed], [6, 4]);
+    assert.throws(() => readdirSync(runs), "the summary is not archived");
+    // Without exactly one usable summary nothing is deleted.
+    mkdirSync(runs);
+    assert.throws(() => pruneTurboCache(scratch), /found 0/);
+    for (const tasks of [[], [{ taskId: "x", hash: "../../etc" }], undefined]) {
+      summary(tasks);
+      assert.throws(() => pruneTurboCache(scratch));
+    }
+    writeFileSync(join(runs, "second.json"), "{}");
+    assert.throws(() => pruneTurboCache(scratch), /found 2/);
+    assert.equal(readdirSync(cache).length, 6);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 test("compiler cache tracks compiler inputs and survives workspace bumps and bundler-only edits", () => {
   const scratch = mkdtempSync(join(tmpdir(), "synara-compiler-key-"));
@@ -657,9 +825,9 @@ test("the Electron runtime cache keys on its own lockfile resolution", () => {
   assert.ok(
     electronKey.includes('fingerprint="$(node .github/scripts/lockfile-package-key.mjs electron)"'),
   );
-  assert.ok(setup.indexOf(electronKey) < setup.indexOf(steps["Cache Electron runtime"]));
+  assert.ok(setup.indexOf(electronKey) < setup.indexOf(steps["Restore Electron runtime"]));
   assert.ok(
-    steps["Cache Electron runtime"].includes(
+    steps["Restore Electron runtime"].includes(
       "key: ${{ runner.os }}-${{ runner.arch }}-electron-v2-${{ steps.electron-key.outputs.fingerprint }}",
     ),
   );

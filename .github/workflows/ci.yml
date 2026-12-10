@@ -373,13 +373,16 @@ jobs:
           cd apps/web
           ./node_modules/.bin/playwright install chromium --only-shell
 
-      # One lane saves the shared key after Playwright has installed the shell.
+      # One lane saves the shared key after Playwright has installed the shell,
+      # on a push to main only: a pull request that changes bun.lock downloads
+      # the shell from Playwright's CDN (2-3 s) instead of archiving 108 MB.
       - name: Save Chromium headless shell
         if: >-
           steps.changes.outputs.code == 'true' &&
           matrix.name == 'chat-follow' &&
           steps.chromium-cache.outputs.cache-hit != 'true' &&
-          steps.chromium-cache.outputs.cache-primary-key != ''
+          steps.chromium-cache.outputs.cache-primary-key != '' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/playwright-headless
@@ -454,6 +457,8 @@ jobs:
         id: desktop-build
         env:
           SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR: ${{ runner.temp }}/web-transform-cache
+          # Main lists this run's tasks so its Turbo archive keeps only them.
+          TURBO_RUN_SUMMARY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: bun run build:desktop
         background: true
 
@@ -464,6 +469,12 @@ jobs:
 
       - name: Wait for the desktop build
         wait: desktop-build
+
+      # Main restores its previous Turbo archive and saves a new one at the end
+      # of the job; drop every entry this build did not produce or replay.
+      - name: Prune Turbo cache to this build (main)
+        if: steps.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node .github/scripts/prune-turbo-cache.mjs
 
       - name: Check portable bundle size budgets
         if: steps.changes.outputs.code == 'true'
