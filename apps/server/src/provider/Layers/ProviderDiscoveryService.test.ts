@@ -445,6 +445,35 @@ describe("ProviderDiscoveryService.getComposerCapabilities", () => {
 });
 
 describe("ProviderDiscoveryService.listModels", () => {
+  it("keeps Devin catalogs separate after a profile environment changes", async () => {
+    const fixtureValues = ["fixture-1pklqcv", "fixture-1hx5apc"];
+    let calls = 0;
+    const results = await runDiscovery({
+      adapter: {
+        listModels: (input) =>
+          Effect.sync(() => {
+            calls += 1;
+            const slug =
+              input.environment?.DEVIN_TEST_SCOPE === fixtureValues[0] ? "first" : "second";
+            return { models: [{ slug, name: slug }], source: "devin-cli", cached: false };
+          }),
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        return yield* Effect.forEach(fixtureValues, (value) =>
+          discovery.listModels({
+            provider: "devin",
+            cwd,
+            environment: { DEVIN_TEST_SCOPE: value },
+          }),
+        );
+      }),
+    });
+
+    expect(results.map((result) => result.models[0]?.slug)).toEqual(["first", "second"]);
+    expect(calls).toBe(2);
+  });
+
   it("keeps OMP discovery on the adapter-owned cache cadence", async () => {
     let calls = 0;
     const results = await runDiscovery({

@@ -7,7 +7,6 @@
  *
  * @module DevinAcpSupport
  */
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import nodePath from "node:path";
 
@@ -27,7 +26,10 @@ import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts
 import { isLoopbackHost } from "../../startupAccess.ts";
 import { makeEffectProcessCommand } from "../../platform/effectProcessRuntime.ts";
 import { collectUint8StreamText } from "../../stream/collectUint8StreamText.ts";
-import { normalizeProviderProcessEnvironment } from "../providerProcessEnv.ts";
+import {
+  fingerprintProviderProcessEnvironment,
+  normalizeProviderProcessEnvironment,
+} from "../providerProcessEnv.ts";
 import { redactAcpLogSecrets } from "./AcpNativeLogging.ts";
 import {
   collectSessionConfigOptionValues,
@@ -861,17 +863,7 @@ export function devinDiscoveryCacheKey(input: {
 }): string {
   const { environment } = input;
   // Keep credential values out of retained cache keys.
-  const environmentDigest = environment
-    ? createHash("sha256")
-        .update(
-          JSON.stringify(
-            Object.keys(environment)
-              .toSorted()
-              .map((name) => [name, environment[name]]),
-          ),
-        )
-        .digest("hex")
-    : null;
+  const environmentDigest = environment ? fingerprintProviderProcessEnvironment(environment) : null;
   return JSON.stringify([
     input.instanceId ?? null,
     input.binaryPath,
