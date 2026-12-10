@@ -331,8 +331,8 @@ separate staged copy, preserving cached bytes.
 
 Portable JavaScript, the icon catalog, quality checks and every packaging leg
 start after exact-source preflight. Each macOS and Linux packaging runner
-restores or builds its exact Cua helper and verifies it on that runner while
-portable JavaScript is still building. Every packaging runner then waits for
+restores or builds its exact Cua helper beside its workspace install and
+verifies it on that runner while portable JavaScript is still building. Every packaging runner then waits for
 the `portable-build` artifact and imports the artifact ID that wait resolved, so
 all legs of one attempt package the same portable output. The macOS legs wait
 the same way for `mac-icon-catalog`. A rerun

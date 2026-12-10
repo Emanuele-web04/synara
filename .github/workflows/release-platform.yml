@@ -109,6 +109,20 @@ jobs:
           run-id: ${{ github.run_id }}
           path: release-publish
 
+      # Cua needs only the checkout and Node (prepare_cua runs it without an
+      # install), so it restores or builds beside the workspace install. No
+      # checkpoint found here means none can be restored below; a found one
+      # either restores (Cua is not needed) or fails the job. Its environment
+      # (SYNARA_CUA_ARTIFACT_DIR) reaches the steps after `Wait for Cua
+      # provisioning`.
+      - name: Provision verified Cua for this platform
+        id: cua
+        if: (inputs.platform == 'mac' || inputs.platform == 'linux') && steps.checkpoint_lookup.outputs.artifact_id == ''
+        background: true
+        uses: ./.github/actions/provision-cua
+        with:
+          arch: ${{ inputs.arch }}
+
       # Source verifiers reuse shared runtime code even when packaging is restored.
       # Install locked dependencies without lifecycle scripts before reading a checkpoint.
       - name: Setup Bun
@@ -166,11 +180,8 @@ jobs:
         if: steps.restore_checkpoint.outcome != 'success'
         run: node scripts/report-build-runner.ts
 
-      - name: Provision verified Cua for this platform
-        if: (inputs.platform == 'mac' || inputs.platform == 'linux') && steps.restore_checkpoint.outcome != 'success'
-        uses: ./.github/actions/provision-cua
-        with:
-          arch: ${{ inputs.arch }}
+      - name: Wait for Cua provisioning
+        wait: cua
 
       # Stages everything the build reads besides the portable outputs, the
       # icon catalog and signing inputs (scripts/build-desktop-artifact.ts

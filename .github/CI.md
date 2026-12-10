@@ -1422,7 +1422,7 @@ same 20 stages as a single run.
 Expected effect on the x64 leg: the prepare stages (about 95 s on Intel) start
 when Cua provisioning ends (about +231 after item 1) instead of after the
 portable restore (+261). Packaging therefore starts when the later of the two
-finishes, about +330 instead of +261 + 95 = +356: about 30 s off at the measured
+finishes, about +326 instead of +261 + 95 = +356: about 30 s off at the measured
 timings, and up to the full 95 s when the portable artifact is later relative to
 the leg's setup. Not measured on hosted runners: the overlap itself, contention
 between prepare and the portable download and import, Intel and Linux prepare,
@@ -1482,6 +1482,32 @@ of at least that length; at v2.0.0's 84 s it runs about 12 s into stapling and
 the DMG build, and the 22 s upload overlaps the 21 s smoke and desktop upload.
 Not measured on hosted runners: the hold on a real submission, contention during
 the DMG build, and the two concurrent uploads.
+
+### Cua provisioning beside the workspace install (December 11)
+
+On the Intel leg of run
+[48666930233](https://github.com/Emanuele-web04/synara/actions/runs/48666930233)
+`Install dependencies` (97 s) and `Provision verified Cua` (40 s) ran one after
+the other. After the three changes above the prepare phase starts when Cua
+ends, and by the same estimate it ends about 65 s after the portable restore
+(about +326 against +261), so Cua's 40 s sit on the critical path.
+
+Cua needs only the checkout and Node (`prepare_cua` runs it without an install),
+so the composite action now runs as a `background: true` step right after the
+checkpoint lookup, beside Bun setup and the install, and `Wait for Cua
+provisioning` joins it before the prepare phase reads `SYNARA_CUA_ARTIFACT_DIR`.
+Its guard moved from the restored-checkpoint outcome, which is known only after
+the install, to "the lookup found no checkpoint": a found checkpoint either
+restores, when Cua is not needed, or fails the job. `release-smoke.ts` checks
+that admission for every platform, the position before Bun setup and the join
+before the prepare phase.
+
+Expected effect on the x64 leg: up to 40 s, from about +286 instead of +326 for
+the start of packaging; the prepare phase then ends about 25 s after the
+portable restore. Not measured: contention between the install and the Cua
+restore (both mostly network and disk), and the Cua source build on a cache
+miss, which now overlaps the install and shares its CPU but starts about 100 s
+earlier.
 
 ### Release checkout depth
 

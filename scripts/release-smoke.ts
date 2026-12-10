@@ -825,7 +825,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     .toSorted();
   if (
     JSON.stringify(backgroundSteps) !==
-      JSON.stringify(["prepare_stage", "ssh_runtime", "ssh_runtime_upload"]) ||
+      JSON.stringify(["cua", "prepare_stage", "ssh_runtime", "ssh_runtime_upload"]) ||
     nativeSteps.some((step) => step.wait !== undefined && typeof step.wait !== "string") ||
     prepare.background !== true ||
     prepare.if !== `inputs.platform != 'win' && ${checkpointGuard}` ||
@@ -999,18 +999,39 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     )
   )
     throw new Error("Publication must verify all four SSH runtimes before it publishes.");
+  // Cua needs only Node, so it provisions beside the workspace install. A
+  // checkpoint found by the lookup either restores (no Cua needed) or fails
+  // the job, so "no checkpoint found" is the restore guard decided earlier.
   for (const platform of ["mac", "linux", "win"]) {
-    for (const restored of ["success", "skipped"]) {
-      const needsCua = platform !== "win" && restored !== "success";
+    for (const checkpoint of ["", "42"]) {
+      const needsCua = platform !== "win" && checkpoint === "";
       if (
         evaluates(cua, {
           inputs: { platform },
-          steps: { restore_checkpoint: { outcome: restored } },
+          steps: { checkpoint_lookup: { outputs: { artifact_id: checkpoint } } },
         }) !== needsCua
       )
-        throw new Error(`Incorrect Cua provisioning admission for ${platform} / ${restored}.`);
+        throw new Error(`Incorrect Cua provisioning admission for ${platform} / ${checkpoint}.`);
     }
   }
+  const cuaJoins = joinsOf("cua");
+  const cuaJoinIndex = cuaJoins[0] ? nativeSteps.indexOf(cuaJoins[0]) : -1;
+  const lookupIndex = nativeSteps.indexOf(lookup);
+  const bunSetupIndex = nativeSteps.findIndex((step) =>
+    step.uses?.startsWith("oven-sh/setup-bun@"),
+  );
+  if (
+    cua.id !== "cua" ||
+    cua.background !== true ||
+    cua["continue-on-error"] !== undefined ||
+    !(lookupIndex < nativeSteps.indexOf(cua) && nativeSteps.indexOf(cua) < bunSetupIndex) ||
+    cuaJoins.length !== 1 ||
+    cuaJoins[0]!.if !== undefined ||
+    !(verifyIndex < cuaJoinIndex && cuaJoinIndex < prepareIndex)
+  )
+    throw new Error(
+      "Cua must provision beside the workspace install and join before the prepare phase reads it.",
+    );
   for (const gate of [
     "  quality:\n    name: Quality gates\n    needs: preflight\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
     "  server_tests:\n    name: Server tests (${{ matrix.shard }})\n    needs: preflight\n    if: needs.preflight.outputs.quality_gates == 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
