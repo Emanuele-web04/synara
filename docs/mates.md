@@ -67,10 +67,13 @@ A window closed on the Mates page reopens there, on the same mate.
 ### In the desktop app
 
 - **Notifications** use Synara's chat notifications and settings, named after the mate. A mate
-  notifies when its report or recap arrives (the hand-off before it stays quiet) and when it
-  starts waiting on you: a Start, an approval, a question or a task. Clicking one opens that
-  mate on the Mates page (a task's request opens in the task pane). Answering from the
-  notification itself (Approve, Start) is not offered yet.
+  notifies when its report or recap arrives (the turn that handed work out or started a task
+  stays quiet until that work settles; other work still running does not hold a reply back) and
+  when it starts waiting on you: a Start, an approval, a question or a task. A task's thread
+  never notifies on its own: its mate speaks for it. Nothing pops up for the chat or task the
+  Mates page has open. Clicking one opens that mate on the Mates page (a task's request opens in
+  the task pane). Answering from the notification itself (Approve, Start) is not offered yet.
+  A silent check-in (a `SILENT` answer) neither marks a mate unread nor moves its row's time.
 - **Dock badge.** Mates waiting on you are added to the badge's unread notifications.
 - **Mates menu.** **Open Mates** (⌥⌘B on macOS), **New Mate…** and **Stop All Mates…** (asks
   first).

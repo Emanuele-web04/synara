@@ -10,6 +10,7 @@
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_REPORT_MESSAGE_PREFIX,
+  type Mate,
   type ThreadId,
 } from "@synara/contracts";
 import { isAutomationDispatchedUserMessage } from "@synara/shared/coordinatorCheckin";
@@ -57,13 +58,12 @@ export function latestMatePreview(
 
 /**
  * When the row's thread last moved: the preview's message when the thread is loaded (the line
- * the row shows), else the mate's latest reply from its turn state or sidebar summary; null when
- * neither is known.
+ * the row shows), else when the mate last spoke (`latestMateReplyAt`); null when neither is known.
  */
 export function latestMateActivityAt(
   state: AppState,
-  threadId: ThreadId,
+  mate: Pick<Mate, "threadId" | "lastSpokeAt">,
   briefOf?: (delegationId: string) => string | null,
 ): string | null {
-  return latestMatePreview(state, threadId, briefOf)?.at ?? latestMateReplyAt(state, threadId);
+  return latestMatePreview(state, mate.threadId, briefOf)?.at ?? latestMateReplyAt(state, mate);
 }

@@ -141,7 +141,7 @@ import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
-import { matesPageThreadIds } from "../mates/matesState.logic";
+import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
 import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
@@ -1406,7 +1406,7 @@ function EventRouter() {
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
   // The Mates page shows a mate's chat and a task beside it without a `$threadId` route, so it
   // names them here: on screen, they lease ahead of retained threads like any chat route's.
-  const isMatesRoute = pathname === "/mates" || pathname === "/mates/";
+  const isMatesRoute = isMatesPagePath(pathname);
   const matesSearchMate = useSearch({
     strict: false,
     select: (search) => (typeof search.mate === "string" ? search.mate : null),

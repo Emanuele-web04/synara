@@ -11,11 +11,16 @@ import type { AppState } from "../storeState";
 import { isQuietReply } from "./mateThread.logic";
 
 /**
- * When the mate last said something in `threadId`: its newest reply when the thread's messages
- * are loaded, else the end of its latest turn that wrote a reply (from the thread's turn state
- * or its sidebar summary).
+ * When `mate` last said something in its chat: its newest reply when the chat's messages are
+ * loaded, else the host's `lastSpokeAt` (which skips silent check-in replies), else, from a host
+ * that predates it, the end of its latest turn that wrote a reply (from the thread's turn state
+ * or its sidebar summary; a silent check-in counts there).
  */
-export function latestMateReplyAt(state: AppState, threadId: ThreadId): string | null {
+export function latestMateReplyAt(
+  state: AppState,
+  mate: Pick<Mate, "threadId" | "lastSpokeAt">,
+): string | null {
+  const threadId: ThreadId = mate.threadId;
   const ids = state.messageIdsByThreadId?.[threadId];
   const byId = state.messageByThreadId?.[threadId];
   if (ids && byId) {
@@ -27,6 +32,7 @@ export function latestMateReplyAt(state: AppState, threadId: ThreadId): string |
     }
     return null;
   }
+  if (mate.lastSpokeAt !== undefined) return mate.lastSpokeAt;
   const turn =
     state.threadTurnStateById?.[threadId]?.latestTurn ??
     state.sidebarThreadSummaryById?.[threadId]?.latestTurn;

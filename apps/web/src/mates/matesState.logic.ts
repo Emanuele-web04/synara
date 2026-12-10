@@ -5,7 +5,8 @@
 // Exports: MatesData, EMPTY_MATES_DATA, applyMateStreamEvent, reactionKey, orderedMates, mateNeedsYou,
 //          matesNeedsYouCount, matesHasStoppableWork, matesRunningCount, sidebarRowLine,
 //          SidebarRowLine, sidebarRowMark, tasksForMate,
-//          delegationById, mateById, selectedMate, matesPageThreadIds, mateByThreadId,
+//          delegationById, mateById, selectedMate, matesPageThreadIds, isMatesPagePath,
+//          matesPageThreadIdsAt, mateByThreadId,
 //          ruleMateForThread,
 //          offersMateRule, altoGrantRetry
 
@@ -244,7 +245,10 @@ export function taskEntryForThread(
   return data.tasks.find((entry) => entry.task.workerThreadId === threadId);
 }
 
-export function mateById(data: MatesData, id: string | null | undefined): Mate | null {
+export function mateById(
+  data: Pick<MatesData, "mates">,
+  id: string | null | undefined,
+): Mate | null {
   if (!id) return null;
   return data.mates.find((mate) => mate.id === id) ?? null;
 }
@@ -254,7 +258,10 @@ export function mateById(data: MatesData, id: string | null | undefined): Mate |
  * names a mate that is gone (a removed mate, an old notification link). The page and the sidebar
  * both read it, so the highlighted row is always the open thread.
  */
-export function selectedMate(data: MatesData, id: string | null | undefined): Mate | null {
+export function selectedMate(
+  data: Pick<MatesData, "mates">,
+  id: string | null | undefined,
+): Mate | null {
   return mateById(data, id) ?? orderedMates(data.mates).main;
 }
 
@@ -265,7 +272,7 @@ export function selectedMate(data: MatesData, id: string | null | undefined): Ma
  * whenever other running threads take the stream slots.
  */
 export function matesPageThreadIds(
-  data: MatesData,
+  data: Pick<MatesData, "mates">,
   search: { readonly mate?: string | null | undefined; readonly task?: string | null | undefined },
 ): ThreadId[] {
   const ids: ThreadId[] = [];
@@ -273,6 +280,26 @@ export function matesPageThreadIds(
   if (mateThreadId) ids.push(mateThreadId);
   if (search.task && search.task !== mateThreadId) ids.push(ThreadId.makeUnsafe(search.task));
   return ids;
+}
+
+/** Whether `pathname` is the Mates page. */
+export function isMatesPagePath(pathname: string): boolean {
+  return pathname === "/mates" || pathname === "/mates/";
+}
+
+const NO_THREAD_IDS: readonly ThreadId[] = [];
+
+/** `matesPageThreadIds` for a router location: none when it is not the Mates page. */
+export function matesPageThreadIdsAt(
+  data: Pick<MatesData, "mates">,
+  location: { readonly pathname: string; readonly search: unknown },
+): readonly ThreadId[] {
+  if (!isMatesPagePath(location.pathname)) return NO_THREAD_IDS;
+  const search = (location.search ?? {}) as { readonly mate?: unknown; readonly task?: unknown };
+  return matesPageThreadIds(data, {
+    mate: typeof search.mate === "string" ? search.mate : null,
+    task: typeof search.task === "string" ? search.task : null,
+  });
 }
 
 export function mateByThreadId(data: MatesData, threadId: string | null | undefined): Mate | null {

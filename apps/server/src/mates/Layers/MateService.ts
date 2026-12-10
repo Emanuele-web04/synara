@@ -110,6 +110,7 @@ import {
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { makeHubWorkService } from "../../projectAgent/hubWorkService.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
@@ -247,6 +248,7 @@ const toDelegation = (record: MateDelegationRecord): MateDelegation => ({
   depth: record.depth,
   fromMateId: record.fromMateId,
   fromThreadId: record.fromThreadId,
+  fromTurnId: record.fromTurnId === null ? null : TurnId.makeUnsafe(record.fromTurnId),
   toMateId: record.toMateId,
   toThreadId: record.toThreadId,
   brief: record.brief,
@@ -272,7 +274,8 @@ const nonMainMascot = (mascot: MateMascot): MateMascot =>
   mascot.shape === "synara" ? { ...mascot, shape: "circle" } : mascot;
 
 /** What `refreshMateStatus` compares to decide whether a mate changed since it was published. */
-const statusSignature = (mate: Mate) => `${mate.status}:${mate.revision}:${mate.updatedAt}`;
+const statusSignature = (mate: Mate) =>
+  `${mate.status}:${mate.revision}:${mate.updatedAt}:${mate.lastSpokeAt ?? ""}`;
 
 /** Reaction rows (sorted by thread, message, then time) as one entry per message. */
 const groupReactions = (records: readonly MateReactionRecord[]): MateMessageReactions[] => {
@@ -300,6 +303,7 @@ const make = Effect.gen(function* () {
   const hubWorkRepository = yield* HubWorkRepository;
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const projectionTurns = yield* ProjectionTurnRepository;
+  const projectionMessages = yield* ProjectionThreadMessageRepository;
   const orchestrationEngine = yield* OrchestrationEngineService;
   const serverConfig = yield* ServerConfig;
   const providerHealth = yield* ProviderHealth;
@@ -492,6 +496,10 @@ const make = Effect.gen(function* () {
       const rules = yield* repository
         .listRules(profile.projectId)
         .pipe(Effect.orElseSucceed(() => []));
+      // Undefined when it cannot be read: the client then judges from the turn, as before.
+      const lastSpokeAt = yield* projectionMessages
+        .getLatestSpokenAssistantMessageAt({ threadId: config.value.coordinatorThreadId })
+        .pipe(Effect.orElseSucceed(() => undefined));
       const taskModel = config.value.workerRouting?.modelSelection;
       const mate: Mate = {
         id: profile.projectId,
@@ -521,6 +529,7 @@ const make = Effect.gen(function* () {
         updatedAt:
           profile.updatedAt > config.value.updatedAt ? profile.updatedAt : config.value.updatedAt,
         ...(readMark ? { readAt: readMark.readAt, markedUnread: readMark.markedUnread } : {}),
+        ...(lastSpokeAt !== undefined ? { lastSpokeAt } : {}),
         rules: rules.map((rule) => ({
           kind: rule.kind,
           command: rule.command,

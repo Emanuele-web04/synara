@@ -229,7 +229,7 @@ function useMateMenu() {
     (mate: Mate, at: MenuPoint) => {
       // Read marks only exist on a host that keeps them.
       const unread = useMatesStore.getState().data.messageState
-        ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate.threadId))
+        ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate))
         : null;
       showMenu(
         {
@@ -652,7 +652,7 @@ const MateRow = memo(function MateRow({
   const previewText = useStore(
     (state) => latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
   );
-  const activityAt = useStore((state) => latestMateActivityAt(state, mate.threadId, briefOf));
+  const activityAt = useStore((state) => latestMateActivityAt(state, mate, briefOf));
   const unread = useMateUnread(mate);
   const rowLine = sidebarRowLine(mate.status, previewText);
   const status =

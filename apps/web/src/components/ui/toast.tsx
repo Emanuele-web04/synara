@@ -38,6 +38,7 @@ import {
   type NotificationTone,
 } from "./notificationSurface";
 import { useDiffRouteSearch } from "../../hooks/useDiffRouteSearch";
+import { useMatesPageThreadIds } from "../../mates/useMatesPageThreadIds";
 import { selectSplitView, useSplitViewStore } from "../../splitViewStore";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
 import {
@@ -173,11 +174,14 @@ function useVisibleThreadIdsFromRoute(): ReadonlySet<ThreadId> {
     ),
   );
 
+  const pageThreadIds = useMatesPageThreadIds();
+
   return resolveVisibleToastThreadIds({
     activeThreadId,
     splitView,
     rightDockRendered: routeSearch.view !== "editor",
     rightDockState,
+    pageThreadIds,
   });
 }
 

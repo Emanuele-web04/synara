@@ -41,11 +41,13 @@ import { MateRepositoryLive } from "../../persistence/Layers/MateRepository.ts";
 import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepository.ts";
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
 import { QueuedTurnPromotionRepositoryLive } from "../../persistence/Layers/QueuedTurnPromotions.ts";
+import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
 import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
@@ -442,6 +444,7 @@ function makeLayer(world: World) {
     Layer.provideMerge(ProjectAgentRepositoryLive),
     Layer.provideMerge(HubWorkRepositoryLive),
     Layer.provideMerge(QueuedTurnPromotionRepositoryLive),
+    Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
     Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mates-" })),
     Layer.provideMerge(NodeServices.layer),
@@ -539,6 +542,8 @@ it.effect("delegates from a user request with provenance, then settles and repor
     });
     assert.strictEqual(delegation.state, "sent");
     assert.strictEqual(delegation.depth, 1);
+    // The client tells this turn's hand-offs from other open work by it.
+    assert.strictEqual(delegation.fromTurnId, "turn-user");
     // Retrying the same hand-off replays it.
     const replay = yield* mates.delegate({
       caller,
@@ -2091,6 +2096,41 @@ it.effect("marking a mate read or unread is kept on the mate and published", () 
       mates.markRead({ mateId: ProjectId.makeUnsafe("mate-gone"), unread: false }),
     );
     assert.strictEqual(gone.code, "not-found");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a mate's last word skips its silent check-in replies", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    const mates = yield* MateService;
+    const messages = yield* ProjectionThreadMessageRepository;
+    const lastSpokeAt = () =>
+      mates
+        .snapshot()
+        .pipe(
+          Effect.map(
+            (snapshot) =>
+              snapshot.mates.find((mate) => mate.id === FRONTEND.projectId)?.lastSpokeAt,
+          ),
+        );
+    const reply = (messageId: string, text: string, createdAt: string) =>
+      messages.upsert({
+        messageId: MessageId.makeUnsafe(messageId),
+        threadId: FRONTEND.threadId,
+        turnId: null,
+        role: "assistant",
+        text,
+        isStreaming: false,
+        source: "native",
+        createdAt,
+        updatedAt: createdAt,
+      });
+
+    assert.strictEqual(yield* lastSpokeAt(), null);
+    yield* reply("spoke", "Shipped the change.", "2026-12-01T10:00:00.000Z");
+    yield* reply("wake", "SILENT", "2026-12-01T11:00:00.000Z");
+    assert.strictEqual(yield* lastSpokeAt(), "2026-12-01T10:00:00.000Z");
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

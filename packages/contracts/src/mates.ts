@@ -15,6 +15,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnId,
 } from "./baseSchemas";
 import { HubWorkItem } from "./hubWork";
 import { ModelSelection } from "./orchestration";
@@ -170,6 +171,12 @@ export const Mate = Schema.Struct({
   readAt: Schema.optional(IsoDateTime),
   /** The user marked the chat unread after reading it. */
   markedUnread: Schema.optional(Schema.Boolean),
+  /**
+   * When the mate last said something in its chat: its newest finished reply that is not a
+   * silent check-in (`SILENT`). Null when it has said nothing yet; absent from hosts that
+   * predate it.
+   */
+  lastSpokeAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Its approval rules, oldest first; absent from hosts that predate them. */
   rules: Schema.optional(Schema.Array(MateApprovalRule)),
 });
@@ -246,6 +253,8 @@ export const MateDelegation = Schema.Struct({
   depth: PositiveInt,
   fromMateId: ProjectId,
   fromThreadId: ThreadId,
+  /** The requester's turn that handed this out; null when unknown, absent from older hosts. */
+  fromTurnId: Schema.optional(Schema.NullOr(TurnId)),
   toMateId: ProjectId,
   toThreadId: ThreadId,
   brief: TrimmedNonEmptyString.check(Schema.isMaxLength(MATE_BRIEF_MAX_LENGTH)),
