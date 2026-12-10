@@ -109,6 +109,40 @@ describe("parseDevinDoctorJson", () => {
     expect(parseDevinDoctorJson(JSON.stringify({ ok: true, checks: {} }))).toBeUndefined();
   });
 
+  it("redacts secrets in check details before they can reach provider status messages", () => {
+    const report = parseDevinDoctorJson(
+      JSON.stringify({
+        ok: false,
+        checks: [
+          {
+            check: "auth environment",
+            status: "fail",
+            detail:
+              "rejected Authorization: Bearer sk-live-secret-value-123 and WINDSURF_API_KEY=sk-other-secret-456",
+            code: "AUTH001",
+          },
+          {
+            check: "endpoint",
+            status: "fail",
+            detail: "unreachable https://user:supersecretpassword@api.example.test/v1",
+          },
+        ],
+      }),
+    );
+
+    expect(report).toBeDefined();
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain("sk-live-secret-value-123");
+    expect(serialized).not.toContain("sk-other-secret-456");
+    expect(serialized).not.toContain("supersecretpassword");
+    expect(serialized).toContain("[REDACTED]");
+    // Formatting downstream of the parse must never see the secret either.
+    if (report) {
+      const impact = devinDoctorHealthImpact(report);
+      expect(JSON.stringify(impact)).not.toContain("sk-live-secret-value-123");
+    }
+  });
+
   it("drops malformed check entries without losing valid ones", () => {
     const report = parseDevinDoctorJson(
       JSON.stringify({

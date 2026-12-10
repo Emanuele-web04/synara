@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Effect, Layer, PlatformError, Schedule, Semaphore, Sink, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, PlatformError, Schedule, Sink, Stream } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import * as OfficialAcp from "@agentclientprotocol/sdk";
 import type * as Acp from "@agentclientprotocol/sdk";
@@ -21,7 +21,6 @@ import {
   buildDevinAcpAuthenticateMeta,
   buildDevinAcpSpawnInput,
   devinSupportsMidTurnPrompts,
-  discoverDevinSkills,
   discoverDevinSkillsUncached,
   makeCachedDevinSkillDiscovery,
   makeDevinAcpRuntime,
@@ -581,6 +580,21 @@ describe("buildDevinAcpSpawnInput", () => {
 
     expect(spawn.env!.DEVIN_VERBOSITY).toBe(level);
   });
+
+  it("skips flag-like or control-character model and refusal fallback values", () => {
+    const spawn = buildDevinAcpSpawnInput(
+      {
+        execution: "local",
+        model: "--inject-flag",
+        refusalFallback: ["-x", "claude-sonnet", "bad\nvalue", "nul\u0000value"],
+      },
+      "/tmp/project",
+      "approval-required",
+      {},
+    );
+
+    expect(spawn.args).toEqual(["acp", "--refusal-fallback", "claude-sonnet"]);
+  });
 });
 
 describe("validateDevinAcpSpawnConfig", () => {
@@ -640,6 +654,36 @@ describe("validateDevinAcpSpawnConfig", () => {
     // args, but the selection itself is meaningful: the session model config
     // option applies it after start. Rejecting the combination would forbid it.
     expect(validateDevinAcpSpawnConfig({ execution: "cloud", model: "swe-2" })).toBeUndefined();
+  });
+
+  it.each([
+    ["unset execution", { model: "--dangerous" }],
+    ["local execution", { execution: "local", model: "-x" }],
+    ["cloud execution", { execution: "cloud", model: "--cloud-escape" }],
+  ] as const)("rejects flag-like model values with %s", (_label, settings) => {
+    const issue = validateDevinAcpSpawnConfig(settings);
+
+    expect(issue).toBeDefined();
+    expect(issue).toContain("must not start with '-'");
+  });
+
+  it("rejects control characters in the model for local and cloud execution", () => {
+    for (const model of ["opus\n--inject", "op\u0000us", "opus\u007f"]) {
+      expect(validateDevinAcpSpawnConfig({ model })).toContain("control characters");
+      expect(validateDevinAcpSpawnConfig({ execution: "cloud", model })).toContain(
+        "control characters",
+      );
+    }
+  });
+
+  it("rejects flag-like or control-character refusal fallback entries", () => {
+    expect(validateDevinAcpSpawnConfig({ refusalFallback: ["--evil"] })).toContain(
+      "must not start with '-'",
+    );
+    expect(
+      validateDevinAcpSpawnConfig({ execution: "cloud", refusalFallback: ["fine", "bad\nvalue"] }),
+    ).toContain("control characters");
+    expect(validateDevinAcpSpawnConfig({ refusalFallback: ["claude-sonnet"] })).toBeUndefined();
   });
 });
 
@@ -1437,7 +1481,7 @@ describe("discoverDevinSkillsUncached", () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.command).toBe("/opt/devin-fixture");
-    expect(calls[0]?.args).toEqual(["skills", "list", "--json"]);
+    expect(calls[0]?.args).toEqual(["skills", "list", "--json", "--process-model", "in-process"]);
     expect(calls[0]?.cwd).toBe("/workspace/project");
     expect(result.source).toBe("devin-cli");
     expect(result.cached).toBe(false);
@@ -1448,6 +1492,31 @@ describe("discoverDevinSkillsUncached", () => {
       "devin-cli",
       "broken-skill",
     ]);
+  });
+
+  it("isolates the inherited auth endpoint when a profile supplies its own credentials", async () => {
+    vi.stubEnv("WINDSURF_API_SERVER_URL", "https://inherited-ambient.example.test");
+    try {
+      const { spawner, calls } = mockSkillsSpawner(() => ({ stdout: "[]", stderr: "", code: 0 }));
+
+      await Effect.runPromise(
+        discoverDevinSkillsUncached("/opt/devin-fixture", {
+          childProcessSpawner: spawner,
+          environment: { WINDSURF_API_KEY: "sk-profile-scoped-key" },
+        }),
+      );
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.env?.WINDSURF_API_KEY).toBe("sk-profile-scoped-key");
+      // The profile's key must not mix with the ambient endpoint of another
+      // profile: the inherited server URL is cleared rather than passed through.
+      expect(calls[0]?.env?.WINDSURF_API_SERVER_URL ?? "").toBe("");
+      expect(calls[0]?.env?.WINDSURF_API_SERVER_URL).not.toBe(
+        "https://inherited-ambient.example.test",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("accepts an empty array as a valid empty inventory without an error", async () => {
@@ -1570,152 +1639,121 @@ describe("makeCachedDevinSkillDiscovery", () => {
     return { discover, calls: () => calls };
   }
 
-  it("discovers once and serves the cached result on the next call", async () => {
-    const { discover, calls } = makeDiscover(undefined);
-    const discoverSkills = makeCachedDevinSkillDiscovery({
-      discoveryLock: Semaphore.makeUnsafe(1),
-      discover,
-    });
-    const options = {
-      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-      cwd: "/workspace/project",
-    };
+  const options = {
+    childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
+    cwd: "/workspace/project",
+  };
+  const binary = "/opt/devin-fixture";
 
-    const first = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
-    const second = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
+  it("caches successful inventory and honors a forced reload", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { discover, calls } = makeDiscover(undefined);
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery(discover);
+          const first = yield* discoverSkills(binary, options);
+          const second = yield* discoverSkills(binary, options);
+          const reloaded = yield* discoverSkills(binary, { ...options, forceReload: true });
 
-    expect(calls()).toBe(1);
-    expect(first.cached).toBe(false);
-    expect(second.cached).toBe(true);
-    expect(second.skills).toEqual(successResult.skills);
-  });
+          expect(calls()).toBe(2);
+          expect([first.cached, second.cached, reloaded.cached]).toEqual([false, true, false]);
+          expect(second.skills).toEqual(successResult.skills);
+        }),
+      ),
+    ));
 
-  it("bypasses the cache when forceReload is set", async () => {
-    const { discover, calls } = makeDiscover(undefined);
-    const discoverSkills = makeCachedDevinSkillDiscovery({
-      discoveryLock: Semaphore.makeUnsafe(1),
-      discover,
-    });
-    const options = {
-      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-      forceReload: true,
-    };
+  it("retries discovery after an error result", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          let calls = 0;
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery(() =>
+            Effect.sync(() =>
+              ++calls === 1
+                ? { skills: [], source: "devin-cli", cached: false, error: "not ready" }
+                : successResult,
+            ),
+          );
+          const first = yield* discoverSkills(binary, options);
+          const second = yield* discoverSkills(binary, options);
+          expect(calls).toBe(2);
+          expect(first.error).toBe("not ready");
+          expect(second.error).toBeUndefined();
+        }),
+      ),
+    ));
 
-    await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
-    await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
-
-    expect(calls()).toBe(2);
-  });
-
-  it("retries discovery after an error result instead of caching it", async () => {
-    let calls = 0;
-    const discoverSkills = makeCachedDevinSkillDiscovery({
-      discoveryLock: Semaphore.makeUnsafe(1),
-      discover: () => {
-        calls += 1;
-        return Effect.succeed(
-          calls === 1
-            ? { skills: [], source: "devin-cli", cached: false, error: "not ready" }
-            : successResult,
-        );
-      },
-    });
-    const options = {
-      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-    };
-
-    const first = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
-    const second = await Effect.runPromise(discoverSkills("/opt/devin-fixture", options));
-
-    expect(calls).toBe(2);
-    expect(first.error).toBe("not ready");
-    expect(second.error).toBeUndefined();
-  });
-
-  it("coalesces concurrent discovery through the shared lock", async () => {
-    let calls = 0;
-    const results = await Effect.runPromise(
-      Effect.gen(function* () {
-        const discoverSkills = makeCachedDevinSkillDiscovery({
-          discoveryLock: yield* Semaphore.make(1),
-          discover: () =>
+  it("joins probes for one workspace while letting a second workspace finish independently", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let calls = 0;
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery((_, input) =>
             Effect.gen(function* () {
               calls += 1;
-              yield* Effect.sleep(10);
+              if (input.cwd === options.cwd) {
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+              }
               return successResult;
             }),
-        });
-        const options = {
-          childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-        };
-        return yield* Effect.all(
-          [
-            discoverSkills("/opt/devin-fixture", options),
-            discoverSkills("/opt/devin-fixture", options),
-          ],
-          { concurrency: "unbounded" },
-        );
-      }),
-    );
+          );
+          const first = yield* discoverSkills(binary, options).pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          const joined = yield* discoverSkills(binary, options).pipe(Effect.forkChild);
+          const other = yield* discoverSkills(binary, { ...options, cwd: "/workspace/other" });
+          expect(other.cached).toBe(false);
+          yield* Deferred.succeed(release, undefined);
+          expect((yield* Fiber.join(first)).cached).toBe(false);
+          expect((yield* Fiber.join(joined)).cached).toBe(true);
+          expect(calls).toBe(2);
+        }),
+      ),
+    ));
 
-    expect(calls).toBe(1);
-    expect(results.map((result) => result.cached)).toEqual([false, true]);
-  });
+  it("keys skill inventory by instance and environment", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { discover, calls } = makeDiscover(undefined);
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery(discover);
+          yield* discoverSkills(binary, options);
+          const scoped = { ...options, instanceId: "acct-1" };
+          yield* discoverSkills(binary, scoped);
+          yield* discoverSkills(binary, {
+            ...scoped,
+            environment: { DEVIN_API_SERVER_URL: "https://server.example.test" },
+          });
+          yield* discoverSkills(binary, scoped);
+          yield* discoverSkills(binary, options);
+          expect(calls()).toBe(3);
+        }),
+      ),
+    ));
 
-  it("keys the cache by cwd, instanceId, and environment", async () => {
-    const { discover, calls } = makeDiscover(undefined);
-    const discoverSkills = makeCachedDevinSkillDiscovery({
-      discoveryLock: Semaphore.makeUnsafe(1),
-      discover,
-    });
-    const base = {
-      childProcessSpawner: {} as ChildProcessSpawner.ChildProcessSpawner["Service"],
-    };
+  it("runs cached discovery through the injected spawner", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { spawner, calls } = mockSkillsSpawner(() => ({
+            stdout: DEVIN_SKILLS_FIXTURE_JSON,
+            stderr: "",
+            code: 0,
+          }));
+          const discoverSkills = yield* makeCachedDevinSkillDiscovery();
+          const input = { ...options, childProcessSpawner: spawner };
+          const first = yield* discoverSkills(binary, input);
+          const second = yield* discoverSkills(binary, input);
 
-    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a" }));
-    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/b" }));
-    await Effect.runPromise(
-      discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a", instanceId: "acct-1" }),
-    );
-    await Effect.runPromise(
-      discoverSkills("/opt/devin-fixture", {
-        ...base,
-        cwd: "/workspace/a",
-        instanceId: "acct-1",
-        environment: { DEVIN_API_SERVER_URL: "https://server.example.test" },
-      }),
-    );
-    await Effect.runPromise(discoverSkills("/opt/devin-fixture", { ...base, cwd: "/workspace/a" }));
-
-    expect(calls()).toBe(4);
-  });
-});
-
-describe("discoverDevinSkills", () => {
-  it("runs the cached end-to-end discovery through the injected spawner", async () => {
-    const { spawner, calls } = mockSkillsSpawner(() => ({
-      stdout: DEVIN_SKILLS_FIXTURE_JSON,
-      stderr: "",
-      code: 0,
-    }));
-    const options = {
-      childProcessSpawner: spawner,
-      cwd: "/workspace/project",
-      instanceId: "discoverDevinSkills-module-test",
-    };
-
-    const first = await Effect.runPromise(
-      discoverDevinSkills("/opt/devin-fixture-module", options),
-    );
-    const second = await Effect.runPromise(
-      discoverDevinSkills("/opt/devin-fixture-module", options),
-    );
-
-    expect(calls).toHaveLength(1);
-    expect(first.cached).toBe(false);
-    expect(second.cached).toBe(true);
-    expect(first.skills.map((skill) => skill.name)).toContain("interfaces:afk");
-  });
+          expect(calls).toHaveLength(1);
+          expect(first.cached).toBe(false);
+          expect(second.cached).toBe(true);
+          expect(first.skills.map((skill) => skill.name)).toContain("interfaces:afk");
+        }),
+      ),
+    ));
 });
 
 describe("normalizeDevinFastContextToolCall", () => {
@@ -1759,6 +1797,25 @@ describe("normalizeDevinFastContextToolCall", () => {
       method: "session/update",
       params: { update: { sessionUpdate: "agent_message_chunk" } },
     });
+  });
+
+  it("prefixes fast-context tool_call_update titles so updates keep the label", () => {
+    const update = JSON.parse(JSON.stringify(fastContextCall));
+    update.params.update.sessionUpdate = "tool_call_update";
+    const result = normalizeDevinFastContextToolCall(update) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for spawn arguments");
+  });
+
+  it("stays idempotent for tool_call_update titles already prefixed", () => {
+    const update = JSON.parse(JSON.stringify(fastContextCall));
+    update.params.update.sessionUpdate = "tool_call_update";
+    update.params.update.title = "Fast Context: Searched for x";
+    const result = normalizeDevinFastContextToolCall(update) as {
+      params: { update: { title: string } };
+    };
+    expect(result.params.update.title).toBe("Fast Context: Searched for x");
   });
 
   it("does not double-prefix an already labeled title", () => {

@@ -7,6 +7,23 @@ Evidence classes: **probe** = observed in a live/stdin-JSON-RPC session,
 plausible but not confirmed. Re-run `bun scripts/devinAcpProbe.ts` when the CLI
 updates; do not assume these rows hold across versions.
 
+## Linux startup sample, 3000.16.16
+
+Six independent CLI processes were started with disposable `HOME` and `XDG_*` directories
+and no inherited credentials. All six runs created, listed, and loaded the same session ID
+within each process.
+
+| ACP request    | Median |        Range |
+| -------------- | -----: | -----------: |
+| `initialize`   | 417 ms | 215–1,231 ms |
+| `session/new`  | 207 ms |   153–317 ms |
+| `session/load` |  20 ms |      7–42 ms |
+| `session/list` |   6 ms |       2–9 ms |
+
+The timings measure raw RPCs against an empty local session. They exclude inference and the
+Synara adapter's resume replay window. Use `scripts/devinAcpProbe.ts` without `--turn` to
+repeat the protocol sample.
+
 ## Session and lifecycle
 
 | Capability                                     | Version    | Support observed                                                                     | Evidence                                                   | Consequence for Synara                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -20,6 +37,13 @@ updates; do not assume these rows hold across versions.
 | `session/share`, `session/revert`              | 3000.15.14 | `-32601` as bare methods; **revert unlocks as a capability**                         | probe                                                      | `/share` stays a slash command. Advertising `cognition.ai/revert` in `clientCapabilities._meta` makes the server negotiate `cognition.ai/revert`, `revertHistoryRewound`, and `revertByUserMessageId`, and the binary exposes a `cognition.ai/revert/execute`/`listSteps`/`preview` method surface. The exact request shapes are unprobed; Synara does not wire revert yet.                                                                                                                |
 | Slash commands                                 | 3000.15.14 | 123 commands incl. `/compact` `/share` `/handoff` `/fast` `/goal` `/recap` `/rename` | probe (`available_commands_update`, with icons/categories) | Command discovery is real; dispatch is prompt-text based.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `cognition.ai/sessionShare` capability flag    | 3000.15.14 | present in initialize `_meta`                                                        | probe                                                      | A share extension may exist beyond slash commands; exact method unverified. Native prompt `/share` is the working surface. In a 3000.16.16 disposable probe, `/share` after one completed turn returned an `app.devin.ai/local/conversation-shares/lcs-*` URL that served HTTP 200; `/share` before any ordinary turn answered “Nothing to share yet”. Passing `cognition.ai/persistOnCreate` makes the new session visible to `session/list`, but share still requires real turn content. |
+
+In an isolated Linux probe, Devin 3000.16.16 advertised the standard
+`sessionCapabilities.additionalDirectories` capability. `session/new` accepted explicit roots,
+and `session/list` returned them. `session/load` activated the complete supplied list and kept
+only the primary working directory when the list was omitted. Synara forwards additional roots
+from explicit local Devin session-start inputs on both creation and recovery after negotiation.
+The project-level provider allowlist still governs multi-folder project chats.
 
 ## Configuration and modes
 
@@ -53,6 +77,9 @@ Consequences, all verified against production failures:
 - Effort pins apply through the separate `thought_level` axis, never the uid.
 - `--model` at spawn accepts the discovery naming; the enum naming is for the
   live channel only.
+- When the local session cursor contains a possible alias for the requested spawn UID,
+  reusing it requires confirmation from the loaded session's current model and its live enum.
+  Cloud selections apply through the live config channel because cloud startup ignores `--model`.
 
 ## Spawn surface (`devin acp` flags)
 
@@ -92,6 +119,17 @@ instruction once in the private host-context block delivered at the start of eac
 session. Local sessions also pass `cognition.ai/persistOnCreate` in `session/new` meta so
 `session/list` can see them before the first resume/share flow.
 | `additionalWorkspaceDirs` / `isLocked` / `lockHolderPid` / `daemon/sessionStatus` | 3000.15.14 | present in session `_meta` | probe | Lock/ownership introspection available for health surfacing. |
+
+On CLI **3000.16.16**, a native `/goal` prompt uses a single text block.
+Prepending a host-context block sent the same command through inference.
+The native command publishes `cognition.ai/goal` in a `session_info_update`
+with an objective and a status such as `running`, `complete`, or `cleared`.
+Synara checks completion for the matching active goal before scheduling another turn.
+
+The structured context breakdown arrives in the `cognition.ai/contextUsage`
+metadata on the native `/context` reply. Ordinary turns report usage through
+`usage_update` and the prompt response. Synara refreshes the breakdown when
+the session is idle after publishing turn completion.
 
 ## CLI inventory surface
 

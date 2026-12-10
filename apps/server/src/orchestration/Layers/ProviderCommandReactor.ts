@@ -4178,7 +4178,12 @@ const make = Effect.gen(function* () {
         ? `<sidechat_boundary>\n${sidechatBoundary}\n</sidechat_boundary>\n\n<latest_user_message>\n${authoredMessageText}\n</latest_user_message>`
         : authoredMessageText;
     const bootstrapBudgetMessageText = `${projectContextPrefix}${boundaryMessageText}${mentionContextSuffix}`;
+    const devinNativeCommand =
+      selectedProvider === "devin" &&
+      !input.attachments?.length &&
+      isVerbatimDevinNativeCommandPrompt(input.messageText);
     const shouldBootstrapHandoff =
+      !devinNativeCommand &&
       thread.handoff?.bootstrapStatus === "pending" &&
       !hasNativeAssistantMessagesBefore(thread, transcriptBoundaryMessageId);
     const handoffBootstrapAvailableChars = availableProviderContextChars({
@@ -4204,6 +4209,7 @@ const make = Effect.gen(function* () {
       });
     }
     if (
+      !devinNativeCommand &&
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
@@ -4217,19 +4223,20 @@ const make = Effect.gen(function* () {
         issue: providerPromptOverflowIssue(goalPromptOverheadChars),
       });
     }
-    const interruptEscalation = pendingInterruptEscalations.get(input.threadId);
+    const interruptEscalation = devinNativeCommand
+      ? undefined
+      : pendingInterruptEscalations.get(input.threadId);
     const priorEscalationEvidence = interruptEscalation?.evidence;
-    const hasPendingFreshSessionTranscriptBootstrap = freshSessionContextBootstrapThreadIds.has(
-      input.threadId,
-    );
-    const hasPendingRollbackTranscriptBootstrap = rollbackContextBootstrapThreadIds.has(
-      input.threadId,
-    );
+    const hasPendingFreshSessionTranscriptBootstrap =
+      !devinNativeCommand && freshSessionContextBootstrapThreadIds.has(input.threadId);
+    const hasPendingRollbackTranscriptBootstrap =
+      !devinNativeCommand && rollbackContextBootstrapThreadIds.has(input.threadId);
     const hasPendingPriorTranscriptBootstrap =
       hasPendingFreshSessionTranscriptBootstrap ||
       hasPendingRollbackTranscriptBootstrap ||
       (input.dispatchMode !== "steer" && priorEscalationEvidence?.recapText != null);
     const shouldBootstrapSidechatContext =
+      !devinNativeCommand &&
       thread.sidechatSourceThreadId !== null &&
       sidechatContextBootstrapThreadIds.has(input.threadId) &&
       !hasNativeAssistantMessagesBefore(thread, transcriptBoundaryMessageId) &&
@@ -4268,10 +4275,9 @@ const make = Effect.gen(function* () {
       !shouldBootstrapHandoff &&
       !shouldBootstrapSidechatContext;
 
-    const priorTranscriptMessages = listPriorTranscriptMessages(
-      thread,
-      transcriptBoundaryMessageId,
-    );
+    const priorTranscriptMessages = devinNativeCommand
+      ? []
+      : listPriorTranscriptMessages(thread, transcriptBoundaryMessageId);
     const hasPriorTranscriptBootstrapContent =
       shouldBootstrapPriorTranscriptContext && priorTranscriptMessages.length > 0;
     const priorTranscriptBootstrapAvailableChars = availableProviderContextChars({
@@ -4314,7 +4320,8 @@ const make = Effect.gen(function* () {
               ? "fork-from-earlier-turn"
               : "fresh-session"
             : "native-history-unavailable";
-    const followsProviderHandoff = providerHandoffContextThreadIds.delete(input.threadId);
+    const followsProviderHandoff =
+      !devinNativeCommand && providerHandoffContextThreadIds.delete(input.threadId);
     let providerContextLifecycleEvidence: ProviderContextLifecycleEvidence | null =
       !followsProviderHandoff &&
       input.reviewTarget === undefined &&
@@ -4372,16 +4379,18 @@ const make = Effect.gen(function* () {
             activeSession.providerInstanceId,
           )
         : undefined;
-    const turnSkills = yield* resolveTurnSkills({
-      provider: selectedProvider as ProviderKind,
-      threadId: activeSession.threadId,
-      instanceId: activeSession.providerInstanceId,
-      claudeConfigDir,
-      cwd: providerWorkspaceCwd,
-      messageText: authoredMessageText,
-      attached: input.skills,
-      resolveTypedSkills,
-    });
+    const turnSkills = devinNativeCommand
+      ? undefined
+      : yield* resolveTurnSkills({
+          provider: selectedProvider as ProviderKind,
+          threadId: activeSession.threadId,
+          instanceId: activeSession.providerInstanceId,
+          claudeConfigDir,
+          cwd: providerWorkspaceCwd,
+          messageText: authoredMessageText,
+          attached: input.skills,
+          resolveTypedSkills,
+        });
     // Portable skills fallback: skills the provider cannot load natively travel
     // inline. Each file is read once here; which ones go inline depends on the
     // final prompt, and the stale-resume retry below can wrap it differently.
@@ -4408,7 +4417,7 @@ const make = Effect.gen(function* () {
       if (
         (selectedProvider === "claudeAgent" &&
           /^\/compact(?:\s|$)/.test(input.messageText.trim())) ||
-        (selectedProvider === "devin" && isVerbatimDevinNativeCommandPrompt(input.messageText))
+        devinNativeCommand
       ) {
         return input.messageText.trim();
       }

@@ -9,6 +9,8 @@
 // types. No process spawning lives here; the health check in ProviderHealth
 // owns running the CLI and deciding when the probe applies.
 
+import { redactAcpLogSecrets } from "./AcpNativeLogging.ts";
+
 /** `in-process` keeps the probe read-only: no background daemon is started as a side effect. */
 export const DEVIN_DOCTOR_ARGS = ["doctor", "--json", "--process-model", "in-process"] as const;
 
@@ -35,20 +37,21 @@ const DEVIN_DOCTOR_MAX_PARSE_BYTES = 1024 * 1024;
 const DEVIN_DOCTOR_DETAIL_MAX_CHARS = 160;
 const DEVIN_DOCTOR_ENUMERATED_CHECKS_MAX = 3;
 
+function redactDevinDoctorField(value: unknown): string {
+  return typeof value === "string" ? String(redactAcpLogSecrets(value)).trim() : "";
+}
+
 function parseDevinDoctorCheck(value: unknown): DevinDoctorCheck | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const check = typeof record.check === "string" ? record.check.trim() : "";
+  // Doctor output is untrusted child-process text: redact secrets before the
+  // fields can reach ServerProviderStatus.message, and drop fields that
+  // redact to nothing.
+  const check = redactDevinDoctorField(record.check);
   const status = typeof record.status === "string" ? record.status.trim() : "";
   if (!check || !status) return undefined;
-  const detail =
-    typeof record.detail === "string" && record.detail.trim().length > 0
-      ? record.detail.trim()
-      : undefined;
-  const code =
-    typeof record.code === "string" && record.code.trim().length > 0
-      ? record.code.trim()
-      : undefined;
+  const detail = redactDevinDoctorField(record.detail);
+  const code = redactDevinDoctorField(record.code);
   return {
     check,
     status,

@@ -3600,6 +3600,55 @@ describe("ProviderRuntimeIngestion", () => {
     expect(events.some((event) => event.type === "thread.goal-continuation-requested")).toBe(false);
   });
 
+  it.each([
+    { completedObjective: "Finish the task", achieved: true },
+    { completedObjective: "An older goal", achieved: false },
+  ])("keeps native Devin goal completion scoped to $completedObjective", async (input) => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const turnId = asTurnId("devin-native-goal-turn");
+    const base = {
+      provider: "devin" as const,
+      threadId,
+      turnId,
+      createdAt: new Date().toISOString(),
+    };
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.makeUnsafe("native-devin-goal"),
+        threadId,
+        modelSelection: { provider: "devin", model: "swe-2-1" },
+        goal: "Finish the task",
+        goalStartBehavior: "defer",
+      }),
+    );
+    harness.emit({
+      ...base,
+      type: "turn.started",
+      eventId: asEventId("native-devin-goal-started"),
+    });
+    await waitForThread(harness.engine, (thread) => thread.session?.activeTurnId === turnId);
+    harness.emit({
+      ...base,
+      type: "turn.completed",
+      eventId: asEventId("native-devin-goal-completed"),
+      payload: { state: "completed", nativeGoalCompleted: input.completedObjective },
+    });
+    await waitForThread(harness.engine, (thread) => thread.latestTurn?.state === "completed");
+    await harness.drain();
+    const { threads } = await Effect.runPromise(harness.engine.getReadModel());
+    const settled = threads.find((thread) => thread.id === threadId);
+    const events = await Effect.runPromise(Stream.runCollect(harness.engine.readEvents(0)));
+    expect(settled?.goal).toBe(input.achieved ? "" : "Finish the task");
+    expect(settled?.goalAchievements ?? []).toEqual(
+      input.achieved ? [expect.objectContaining({ goal: "Finish the task", turnId })] : [],
+    );
+    expect(
+      Array.from(events).some((event) => event.type === "thread.goal-continuation-requested"),
+    ).toBe(!input.achieved);
+  });
+
   it.each(["success", "restart-failure", "user-interrupt", "user-cancel"] as const)(
     "preserves Devin recovery goal ownership through %s",
     async (outcome) => {

@@ -1,4 +1,6 @@
 import { snapshotProviderTurns } from "../snapshotProviderTurns.ts";
+import { computeUsagePercent, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
+import { isVerbatimDevinNativeCommandPrompt } from "../nativeSlashCommand.ts";
 /**
  * DevinAdapterLive — Devin CLI (`devin acp`) via ACP.
  *
@@ -24,6 +26,8 @@ import {
   type ProviderSession,
   type ProviderTaskReconciliation,
   type ProviderUserInputAnswers,
+  type ThreadTokenUsageSnapshot,
+  THREAD_GOAL_MAX_CHARS,
   RuntimeTaskId,
   RuntimeItemId,
   RuntimeRequestId,
@@ -84,7 +88,6 @@ import {
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
 import { ServerConfig } from "../../config.ts";
-import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import { collectUint8StreamText } from "../../stream/collectUint8StreamText.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadProviderPromptImageBlocks } from "../promptAttachments.ts";
@@ -162,11 +165,13 @@ import {
   hasDevinApiKeyEnv,
   mapDevinAcpCommands,
   makeDevinAcpRuntime,
+  resolveDevinAcpEnvironment,
   resolveDevinBinaryPath,
   runDevinAcpCompactionCommand,
   validateDevinAcpSpawnConfig,
   devinSupportsMidTurnPrompts,
-  discoverDevinSkills,
+  buildDevinCliEnvironment,
+  makeCachedDevinSkillDiscovery,
   type DevinAcpRuntimeSettings,
 } from "../acp/DevinAcpSupport.ts";
 import { readDevinPlanFile, readDevinPlanFilePathFromSessionMeta } from "../acp/DevinPlanFiles.ts";
@@ -204,6 +209,8 @@ export const takeDevinSynaraHarnessPolicyTextPart = (
 };
 
 const DEVIN_RESUME_VERSION = 1 as const;
+const DEVIN_IDLE_CONTEXT_PROBE_DELAY_MS = 150;
+const DEVIN_IDLE_CONTEXT_PROBE_TIMEOUT_MS = 2_000;
 
 const DEVIN_TURN_IDLE_TIMEOUT_MS = resolveAcpTurnIdleTimeoutMs({
   envVar: "SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS",
@@ -474,6 +481,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   activeInteractionMode: ProviderInteractionMode | undefined;
   activeTurnId: TurnId | undefined;
   activeTurnHadAssistantContent: boolean;
+  activeNativeGoalCompletion: string | undefined;
   readonly activeAssistantItemsWithContent: Set<string>;
   readonly replayRegisteredTaskIds: Set<string>;
   readonly assistantItemOwners: Map<
@@ -577,6 +585,7 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // (including variant/effort options) and per-thread provider options.
   readonly devinStartModelSelection: ProviderSessionStartInput["modelSelection"];
   readonly devinStartProviderOptions: ProviderSessionStartInput["providerOptions"];
+  readonly additionalDirectories: ProviderSessionStartInput["additionalDirectories"];
   // Compared against acp.sessionUpdatesEnqueuedCount to detect when queued
   // session updates have been fully handled by the notification consumer.
   sessionUpdatesProcessed: number;
@@ -610,12 +619,67 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // ordering then guarantees it cannot cancel the new turn.
   compactionCancelFiber: Fiber.Fiber<void> | undefined;
   latestSessionCostUsd: number | undefined;
+  contextProbe: { readonly done: Deferred.Deferred<void>; usage?: DevinContextUsage } | undefined;
+  // Latest mid-turn `usage_update` snapshot; the prompt response often omits
+  // the token breakdown, so the settle-time merge falls back to these values.
+  latestTurnUsage: ThreadTokenUsageSnapshot | undefined;
   stopped: boolean;
   gatewaySessionLease: AgentGatewaySessionLease | undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface DevinContextUsage {
+  readonly modelLabel?: string;
+  readonly totalTokens?: number;
+  readonly maxTokens?: number;
+  readonly sections?: ReadonlyArray<{ readonly kind: string; readonly tokens: number }>;
+}
+
+// Extracts the structured `/context` table Devin embeds in the probed
+// response's `cognition.ai/contextUsage` metadata. Every field is optional
+// and independently validated so a partial or malformed payload degrades to
+// whatever subset is trustworthy.
+function parseDevinContextUsageMeta(meta: unknown): DevinContextUsage | undefined {
+  if (!isRecord(meta)) {
+    return undefined;
+  }
+  const raw = meta["cognition.ai/contextUsage"];
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const modelLabel =
+    typeof raw.modelLabel === "string" && raw.modelLabel.trim().length > 0
+      ? raw.modelLabel.trim()
+      : undefined;
+  const totalTokens = nonNegativeInteger(raw.totalTokens);
+  const maxTokens = positiveInteger(raw.maxTokens);
+  const sections = Array.isArray(raw.sections)
+    ? raw.sections.flatMap((entry) => {
+        if (!isRecord(entry)) {
+          return [];
+        }
+        const kind = typeof entry.kind === "string" ? entry.kind.trim() : "";
+        const tokens = nonNegativeInteger(entry.tokens);
+        return kind.length > 0 && tokens !== undefined ? [{ kind, tokens }] : [];
+      })
+    : undefined;
+  if (
+    modelLabel === undefined &&
+    totalTokens === undefined &&
+    maxTokens === undefined &&
+    (sections === undefined || sections.length === 0)
+  ) {
+    return undefined;
+  }
+  return {
+    ...(modelLabel !== undefined ? { modelLabel } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(sections !== undefined && sections.length > 0 ? { sections } : {}),
+  };
 }
 
 function taskReconciliation(
@@ -907,13 +971,13 @@ export function resolveRequestedModeId(input: {
   return Effect.gen(function* () {
     const { modeState, runtimeMode, interactionMode, permissionMode } = input;
 
+    const requiresInteractionMode = interactionMode === "plan" || interactionMode === "ask";
     if (!modeState) {
-      const requiredBy =
-        interactionMode === "plan" || interactionMode === "ask"
-          ? `${interactionMode} interaction mode`
-          : runtimeMode === "approval-required" || runtimeMode === "auto"
-            ? `runtime mode "${runtimeMode}"`
-            : undefined;
+      const requiredBy = requiresInteractionMode
+        ? `${interactionMode} interaction mode`
+        : runtimeMode === "approval-required" || runtimeMode === "auto"
+          ? `runtime mode "${runtimeMode}"`
+          : undefined;
 
       if (requiredBy) {
         return yield* new ProviderAdapterValidationError({
@@ -947,7 +1011,7 @@ export function resolveRequestedModeId(input: {
     // Restricted modes require a complete id or name from the known aliases.
     const targetMode =
       findModeByExactNormalizedAliases(modeState.availableModes, aliases) ??
-      (interactionMode === "plan"
+      (requiresInteractionMode
         ? undefined
         : runtimeMode === "approval-required"
           ? findModeByExactNormalizedAliases(modeState.availableModes, [
@@ -957,13 +1021,12 @@ export function resolveRequestedModeId(input: {
           : findModeByWholeTokenAliases(modeState.availableModes, aliases));
 
     if (!targetMode) {
-      if (runtimeMode === "full-access" && interactionMode !== "plan") {
+      if (runtimeMode === "full-access" && !requiresInteractionMode) {
         return undefined;
       }
-      const requiredBy =
-        interactionMode === "plan" || interactionMode === "ask"
-          ? `${interactionMode} interaction mode`
-          : `runtime mode "${runtimeMode}"`;
+      const requiredBy = requiresInteractionMode
+        ? `${interactionMode} interaction mode`
+        : `runtime mode "${runtimeMode}"`;
       return yield* new ProviderAdapterValidationError({
         provider: PROVIDER,
         operation: "resolveRequestedModeId",
@@ -1572,6 +1635,16 @@ function acpToAdapterError(threadId: ThreadId) {
     });
 }
 
+function devinVerbatimCommand(
+  text: string | undefined,
+  attachments: ReadonlyArray<ChatAttachment> | undefined,
+): string | undefined {
+  const trimmed = text?.trim();
+  return trimmed && !attachments?.length && isVerbatimDevinNativeCommandPrompt(trimmed)
+    ? trimmed
+    : undefined;
+}
+
 function buildDevinPromptParts(input: {
   readonly text: string | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment> | undefined;
@@ -1580,6 +1653,9 @@ function buildDevinPromptParts(input: {
   readonly fileSystem: FileSystem.FileSystem;
 }): Effect.Effect<Array<Acp.ContentBlock>, ProviderAdapterRequestError> {
   return Effect.gen(function* () {
+    const nativeCommand = devinVerbatimCommand(input.text, input.attachments);
+    if (nativeCommand) return [{ type: "text", text: nativeCommand }];
+
     const promptText = appendFileAttachmentsPromptBlock({
       text: input.text
         ? withAcpPlanModePrompt({
@@ -1668,6 +1744,18 @@ function stripDevinLegacyModelUid(uid: string):
     ...(fastMode !== undefined ? { fastMode } : {}),
     ...(thinking !== undefined ? { thinking } : {}),
   };
+}
+
+function couldShareDevinLiveModelUid(spawnUid: string, persistedUid: string): boolean {
+  if (spawnUid.includes("-sidekick-") || persistedUid.includes("-sidekick-")) return false;
+  const spawnParts = stripDevinLegacyModelUid(spawnUid);
+  const persistedParts = stripDevinLegacyModelUid(persistedUid);
+  return (
+    (spawnParts?.family ?? spawnUid.replaceAll(".", "-")) ===
+      (persistedParts?.family ?? persistedUid.replaceAll(".", "-")) &&
+    spawnParts?.fastMode === persistedParts?.fastMode &&
+    spawnParts?.thinking === persistedParts?.thinking
+  );
 }
 
 function liveDevinPairingModel(
@@ -2251,6 +2339,7 @@ export function makeDevinAdapter(
       { readonly expiresAt: number; readonly result: ProviderListCommandsResult }
     >();
     const discoveryLock = yield* Semaphore.make(1);
+    const discoverDevinSkills = yield* makeCachedDevinSkillDiscovery();
     const withThreadLock = yield* makeAcpThreadLock();
     const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
@@ -2264,19 +2353,25 @@ export function makeDevinAdapter(
       readonly binaryPath?: string;
       readonly environment?: Readonly<Record<string, string>>;
       readonly cwd: string;
-    }) =>
-      createAcpRuntime({
+    }) => {
+      const mergedEnvironment = {
+        ...(devinSettings.environment ?? {}),
+        ...(input.environment ?? {}),
+      };
+      return createAcpRuntime({
         devinSettings: {
           ...(devinSettings.binaryPath ? { binaryPath: devinSettings.binaryPath } : {}),
           ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
-          ...(devinSettings.environment ? { environment: devinSettings.environment } : {}),
-          ...(input.environment ? { environment: input.environment } : {}),
+          // Discovery is read-only: never start a background daemon for it.
+          processModel: "in-process",
+          ...(Object.keys(mergedEnvironment).length > 0 ? { environment: mergedEnvironment } : {}),
         },
         childProcessSpawner,
         cwd: input.cwd,
         runtimeMode: "approval-required",
         clientInfo: { name: "Synara Command Discovery", version: "0.0.0" },
       });
+    };
 
     const discoverDevinModelsUncached = (
       binaryPath: string,
@@ -2291,14 +2386,17 @@ export function makeDevinAdapter(
       return Effect.gen(function* () {
         let discoveryError: string | undefined;
         const cliModels = yield* Effect.gen(function* () {
-          const childEnv = buildProviderChildEnvironment({
-            provider: PROVIDER,
-            ...(environment ? { baseEnv: { ...process.env, ...environment } } : {}),
-          });
+          const childEnv = buildDevinCliEnvironment(resolveDevinAcpEnvironment(environment));
           const child = yield* childProcessSpawner.spawn(
-            makeEffectProcessCommand(binaryPath, ["models", "list", "--format", "json"], {
-              env: childEnv,
-            }),
+            // `in-process` keeps discovery read-only: no background daemon is
+            // started as a side effect of listing models.
+            makeEffectProcessCommand(
+              binaryPath,
+              ["models", "list", "--format", "json", "--process-model", "in-process"],
+              {
+                env: childEnv,
+              },
+            ),
           );
           const [stdout, stderr, exitCode] = yield* Effect.all(
             [
@@ -2961,7 +3059,9 @@ export function makeDevinAdapter(
           return;
         }
         const startedAt = Date.now();
-        ctx.resumeReplayLastSuppressedAt = startedAt;
+        // The ACP mode read already waited for replay quiet. Keep the time
+        // recorded by the consumer so the two quiet windows overlap.
+        yield* waitForDevinQueuedTurnEventsDrained(ctx);
         while (ctx.resumeReplayReady !== undefined) {
           const now = Date.now();
           const lastSuppressedAt = ctx.resumeReplayLastSuppressedAt ?? startedAt;
@@ -3027,10 +3127,9 @@ export function makeDevinAdapter(
             ...(devinSettings.environment ?? {}),
             ...(providerDevinOptions?.environment ?? {}),
           };
-          const providerEnvironment = {
-            ...process.env,
-            ...configuredEnvironment,
-          };
+          const providerEnvironment = resolveDevinAcpEnvironment(
+            Object.keys(configuredEnvironment).length > 0 ? configuredEnvironment : undefined,
+          );
 
           const existing = sessions.get(input.threadId);
           // Recheck under the lock: a user turn may start while recovery waits.
@@ -3124,7 +3223,11 @@ export function makeDevinAdapter(
               : providerDevinOptions?.agentType !== undefined
                 ? { agentType: providerDevinOptions.agentType }
                 : {}),
-            ...(providerDevinOptions?.sandbox === true ? { sandbox: true } : {}),
+            ...(providerDevinOptions?.sandbox !== undefined
+              ? { sandbox: providerDevinOptions.sandbox }
+              : devinSettings.sandbox !== undefined
+                ? { sandbox: devinSettings.sandbox }
+                : {}),
             ...(providerDevinOptions?.refusalFallback !== undefined
               ? { refusalFallback: providerDevinOptions.refusalFallback }
               : {}),
@@ -3141,29 +3244,40 @@ export function makeDevinAdapter(
               issue: spawnConfigIssue,
             });
           }
+          const additionalDirectories =
+            effectiveDevinSettings.execution === "cloud" ? undefined : input.additionalDirectories;
 
-          // `devin acp --model` only applies to new sessions: session/load keeps
-          // the model the native session was created with. Reloading a session
-          // created for another model (or one whose cursor predates recording
-          // it) would keep running the old one, e.g. a Fast variant after Fast
-          // was turned off. Report the cursor as unusable so ProviderService
-          // starts a fresh session and carries the transcript instead.
-          if (
+          // Spawn discovery and the live ACP enum use different UIDs. Check the
+          // native enum when a local cursor could be an alias for the selection.
+          // Cloud ignores --model and applies selections through the live enum.
+          const localModelMismatch =
+            effectiveDevinSettings.execution !== "cloud" &&
             resume !== undefined &&
             effectiveModel !== undefined &&
             resume.model !== effectiveModel
-          ) {
-            yield* Effect.logInfo("devin.acp.resume.model-mismatch", {
-              threadId: input.threadId,
-              resumedModel: resume.model,
-              model: effectiveModel,
-            });
-            return yield* new ProviderAdapterProcessError({
+              ? {
+                  sessionId: resume.sessionId,
+                  persistedUid: resume.model,
+                  spawnUid: effectiveModel,
+                }
+              : undefined;
+          const rejectResumeModelMismatch = (mismatch: NonNullable<typeof localModelMismatch>) =>
+            new ProviderAdapterProcessError({
               provider: PROVIDER,
               threadId: input.threadId,
-              detail: `Devin session '${resume.sessionId}' runs on ${resume.model ? `model '${resume.model}'` : "an unrecorded model"}, not '${effectiveModel}'.`,
+              detail: `Devin session '${mismatch.sessionId}' runs on ${mismatch.persistedUid ? `model '${mismatch.persistedUid}'` : "an unrecorded model"}, not '${mismatch.spawnUid}'.`,
               reason: "resume-state-unavailable",
             });
+          if (
+            localModelMismatch !== undefined &&
+            (devinModelSelection === undefined ||
+              localModelMismatch.persistedUid === undefined ||
+              !couldShareDevinLiveModelUid(
+                localModelMismatch.spawnUid,
+                localModelMismatch.persistedUid,
+              ))
+          ) {
+            return yield* rejectResumeModelMismatch(localModelMismatch);
           }
 
           yield* Effect.logInfo("devin.acp.start", {
@@ -3194,7 +3308,9 @@ export function makeDevinAdapter(
             }
             const spawnStart = DEVIN_SPAWN_START_LOG_PATTERN.exec(line);
             if (spawnStart) {
-              ctx?.devinSpawnStalls.set(spawnStart[1]!, Date.now());
+              if (ctx?.activeTurnId !== undefined) {
+                ctx.devinSpawnStalls.set(spawnStart[1]!, Date.now());
+              }
               return;
             }
             const spawnReady = DEVIN_SPAWN_READY_LOG_PATTERN.exec(line);
@@ -3209,13 +3325,16 @@ export function makeDevinAdapter(
             devinSettings: effectiveDevinSettings,
             childProcessSpawner,
             cwd,
+            ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
             runtimeMode: input.runtimeMode,
             clientInfo: { name: "Synara", version: "0.0.0" },
             // Devin Desktop persists sessions at creation so native /share and
             // later resume/open flows have a durable session record. Without
             // this opt-in a locally spawned ACP session can remain ephemeral
             // and produce a share link with nothing behind it.
-            newSessionMeta: { "cognition.ai/persistOnCreate": true },
+            ...(effectiveDevinSettings.execution !== "cloud"
+              ? { newSessionMeta: { "cognition.ai/persistOnCreate": true } }
+              : {}),
             clientCapabilities: {
               elicitation: { form: {} },
               _meta: {
@@ -3312,7 +3431,8 @@ export function makeDevinAdapter(
                   : ctx?.activeInteractionMode;
                 const policyOutcome = resolveAcpPermissionPolicy({
                   runtimeMode: input.runtimeMode,
-                  interactionMode: requestInteractionMode,
+                  interactionMode:
+                    requestInteractionMode === "ask" ? "plan" : requestInteractionMode,
                   options: params.options,
                   computerControlEnabled: ctx?.enableComputerControl === true,
                   activeTurn: ownerAgentId
@@ -3545,6 +3665,29 @@ export function makeDevinAdapter(
             );
           });
 
+          if (localModelMismatch !== undefined && devinModelSelection !== undefined) {
+            const configOptions = yield* acp.getConfigOptions.pipe(
+              Effect.mapError(acpToAdapterError(input.threadId)),
+            );
+            const liveModel = configOptions.find((option) => option.id === "model");
+            if (
+              liveModel?.type !== "select" ||
+              liveModel.currentValue !== localModelMismatch.persistedUid
+            ) {
+              return yield* rejectResumeModelMismatch(localModelMismatch);
+            }
+            const enumValues = collectSessionConfigOptionValues(liveModel);
+            const selection = normalizeDevinLiveSessionSelection({
+              enumValues,
+              selection: devinModelSelection,
+            });
+            if (
+              resolveDevinLiveSessionModelUid({ enumValues, selection }) !== liveModel.currentValue
+            ) {
+              return yield* rejectResumeModelMismatch(localModelMismatch);
+            }
+          }
+
           const resumeReplayReady =
             resumeSessionId !== undefined ? yield* Deferred.make<void>() : undefined;
           const nativeModel =
@@ -3601,6 +3744,7 @@ export function makeDevinAdapter(
             activeInteractionMode: undefined,
             activeTurnId: undefined,
             activeTurnHadAssistantContent: false,
+            activeNativeGoalCompletion: undefined,
             activeAssistantItemsWithContent: new Set(),
             assistantItemOwners: new Map(),
             replayRegisteredTaskIds: new Set(),
@@ -3639,6 +3783,7 @@ export function makeDevinAdapter(
             devinWedgeRecoveryInFlight: false,
             devinStartModelSelection: input.modelSelection,
             devinStartProviderOptions: input.providerOptions,
+            additionalDirectories,
             sessionUpdatesProcessed: 0,
             sessionConfigReady,
             resumeReplayReady,
@@ -3650,6 +3795,8 @@ export function makeDevinAdapter(
             compactionQuietUntil: undefined,
             compactionCancelFiber: undefined,
             latestSessionCostUsd: undefined,
+            contextProbe: undefined,
+            latestTurnUsage: undefined,
             stopped: false,
             gatewaySessionLease,
           };
@@ -3672,6 +3819,20 @@ export function makeDevinAdapter(
                 switch (event._tag) {
                   case "ModeChanged":
                     return;
+                  case "SessionInfoUpdated": {
+                    if (ctx.activeTurnId === undefined) return;
+                    const goal = event.metadata["cognition.ai/goal"];
+                    if (!isRecord(goal)) return;
+                    if (goal.status === "complete" && typeof goal.objective === "string") {
+                      const objective = goal.objective.trim();
+                      if (objective.length > 0 && objective.length <= THREAD_GOAL_MAX_CHARS) {
+                        ctx.activeNativeGoalCompletion = objective;
+                      }
+                    } else if (goal.status === "running" || goal.status === "cleared") {
+                      ctx.activeNativeGoalCompletion = undefined;
+                    }
+                    return;
+                  }
 
                   case "AssistantItemStarted":
                     {
@@ -4137,6 +4298,13 @@ export function makeDevinAdapter(
                   case "ContentDelta":
                     {
                       const subagentContext = readDevinSubagentContext(event.metadata);
+                      if (ctx.contextProbe !== undefined && !subagentContext?.parentAgentId) {
+                        const usage = parseDevinContextUsageMeta(event.metadata);
+                        if (usage !== undefined) {
+                          ctx.contextProbe.usage = { ...ctx.contextProbe.usage, ...usage };
+                        }
+                        return;
+                      }
                       const parent = subagentContext?.parentAgentId
                         ? ctx.devinSubagents.get(subagentContext.parentAgentId)
                         : undefined;
@@ -4195,6 +4363,7 @@ export function makeDevinAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
+                      ctx.latestTurnUsage = event.usage;
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                       recordAcpSessionCost(ctx, event.cost);
                       yield* offerRuntimeEvent(
@@ -4469,6 +4638,9 @@ export function makeDevinAdapter(
               ...(ctx.devinStartProviderOptions
                 ? { providerOptions: ctx.devinStartProviderOptions }
                 : {}),
+              ...(ctx.additionalDirectories !== undefined
+                ? { additionalDirectories: ctx.additionalDirectories }
+                : {}),
               ...(ctx.pendingTaskReconciliations.size > 0
                 ? {
                     pendingTaskReconciliations: [...ctx.pendingTaskReconciliations.values()],
@@ -4562,6 +4734,130 @@ export function makeDevinAdapter(
         return yield* loop.pipe(Effect.forkIn(ctx.scope));
       });
 
+    const emitDevinUsageSnapshot = (
+      ctx: DevinSessionContext,
+      turnId: TurnId,
+      responseUsage: Acp.PromptResponse["usage"],
+      turnUsage: ThreadTokenUsageSnapshot | undefined,
+      context?: DevinContextUsage,
+    ) =>
+      Effect.gen(function* () {
+        const usedTokens =
+          context?.totalTokens ??
+          turnUsage?.usedTokens ??
+          nonNegativeInteger(responseUsage?.totalTokens);
+        if (usedTokens === undefined) return;
+
+        const maxTokens = context?.maxTokens ?? turnUsage?.maxTokens;
+        const usedPercent = computeUsagePercent(usedTokens, maxTokens);
+        const inputTokens =
+          nonNegativeInteger(responseUsage?.inputTokens) ?? turnUsage?.inputTokens;
+        const outputTokens =
+          nonNegativeInteger(responseUsage?.outputTokens) ?? turnUsage?.outputTokens;
+        const cachedInputTokens =
+          nonNegativeInteger(responseUsage?.cachedReadTokens) ?? turnUsage?.cachedInputTokens;
+        const cacheWriteTokens =
+          nonNegativeInteger(responseUsage?.cachedWriteTokens) ?? turnUsage?.cacheWriteTokens;
+        const reasoningOutputTokens =
+          nonNegativeInteger(responseUsage?.thoughtTokens) ?? turnUsage?.reasoningOutputTokens;
+        if (
+          context === undefined &&
+          turnUsage !== undefined &&
+          turnUsage.inputTokens === inputTokens &&
+          turnUsage.outputTokens === outputTokens &&
+          turnUsage.cachedInputTokens === cachedInputTokens &&
+          turnUsage.cacheWriteTokens === cacheWriteTokens &&
+          turnUsage.reasoningOutputTokens === reasoningOutputTokens
+        ) {
+          return;
+        }
+        yield* offerRuntimeEvent(
+          ctx.lifecycleGeneration,
+          makeAcpTokenUsageEvent({
+            stamp: yield* makeEventStamp(),
+            provider: PROVIDER,
+            threadId: ctx.threadId,
+            turnId,
+            usage: {
+              ...turnUsage,
+              usedTokens,
+              ...(usedPercent !== undefined ? { usedPercent } : {}),
+              ...(maxTokens !== undefined ? { maxTokens } : {}),
+              ...(inputTokens !== undefined ? { inputTokens } : {}),
+              ...(outputTokens !== undefined ? { outputTokens } : {}),
+              ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+              ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+              ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+              ...(context?.modelLabel !== undefined
+                ? { contextModelLabel: context.modelLabel }
+                : {}),
+              ...(context?.sections !== undefined
+                ? { contextSections: [...context.sections] }
+                : {}),
+              compactsAutomatically: true,
+            },
+            method: "session/prompt",
+            rawPayload: context ?? responseUsage ?? null,
+          }),
+        );
+      });
+
+    const refreshDevinContextWhenIdle = (
+      ctx: DevinSessionContext,
+      turnId: TurnId,
+      responseUsage: Acp.PromptResponse["usage"],
+      turnUsage: ThreadTokenUsageSnapshot | undefined,
+    ) =>
+      Effect.gen(function* () {
+        // Let queued work claim the session before sending a local diagnostic.
+        yield* Effect.sleep(DEVIN_IDLE_CONTEXT_PROBE_DELAY_MS);
+        const commands = yield* ctx.acp.getAvailableCommands.pipe(Effect.orElseSucceed(() => []));
+        const probe: NonNullable<DevinSessionContext["contextProbe"]> = {
+          done: yield* Deferred.make<void>(),
+        };
+        if (
+          ctx.stopped ||
+          ctx.lastSettledTurnId !== turnId ||
+          ctx.activeTurnId !== undefined ||
+          ctx.turnStarting ||
+          ctx.compactingThread ||
+          ctx.compactionQuietUntil !== undefined ||
+          ctx.contextProbe !== undefined ||
+          !commands.some((command) => command.name.trim().toLowerCase() === "context")
+        ) {
+          return;
+        }
+        ctx.contextProbe = probe;
+        yield* Effect.gen(function* () {
+          const result = yield* ctx.acp
+            .prompt({ prompt: [{ type: "text", text: "/context" }] })
+            .pipe(Effect.ignore, Effect.timeoutOption(DEVIN_IDLE_CONTEXT_PROBE_TIMEOUT_MS));
+          if (Option.isNone(result)) {
+            // Stopping the local request cannot prove the ACP server stopped it.
+            // Close the session before admitting work that could be steered into it.
+            yield* withThreadLock(
+              ctx.threadId,
+              Effect.suspend(() =>
+                sessions.get(ctx.threadId) === ctx
+                  ? stopSessionInternal(ctx, true, "error")
+                  : Effect.void,
+              ),
+            );
+            return;
+          }
+          yield* waitForDevinQueuedTurnEventsDrained(ctx);
+          if (probe.usage !== undefined && !ctx.stopped) {
+            yield* emitDevinUsageSnapshot(ctx, turnId, responseUsage, turnUsage, probe.usage);
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              ctx.contextProbe = undefined;
+            }).pipe(Effect.andThen(Deferred.succeed(probe.done, undefined))),
+          ),
+        );
+      });
+
     const sendTurn: DevinAdapterShape["sendTurn"] = (input) => sendDevinTurn(input, true);
 
     const sendDevinTurn = (
@@ -4627,6 +4923,9 @@ export function makeDevinAdapter(
         }
         if (ctx.resumeReplayReady !== undefined) {
           yield* Deferred.await(ctx.resumeReplayReady);
+        }
+        if (ctx.contextProbe !== undefined) {
+          yield* Deferred.await(ctx.contextProbe.done);
         }
         yield* waitForAbandonedDevinCompaction(ctx);
         // The gates above are resolved by stopSessionInternal too (a failed or
@@ -4748,12 +5047,15 @@ export function makeDevinAdapter(
           });
         }
 
-        const harnessPolicy = takeDevinSynaraHarnessPolicyTextPart(
-          ctx,
-          ctx.gatewaySessionLease !== undefined,
-        );
-        if (harnessPolicy) {
-          promptParts.unshift(harnessPolicy);
+        // An extra text part turns a native control command into model input.
+        // Leave the one-time host policy for the next ordinary prompt.
+        const nativeCommand = devinVerbatimCommand(input.input, input.attachments);
+        if (!nativeCommand) {
+          const harnessPolicy = takeDevinSynaraHarnessPolicyTextPart(
+            ctx,
+            ctx.gatewaySessionLease !== undefined,
+          );
+          if (harnessPolicy) promptParts.unshift(harnessPolicy);
         }
 
         // A stop can land while the pre-prompt work or attachment reads above were
@@ -4780,6 +5082,8 @@ export function makeDevinAdapter(
         ctx.activeTurnId = turnId;
         clearDevinActiveToolCallIdleState(ctx);
         ctx.activeTurnHadAssistantContent = false;
+        ctx.activeNativeGoalCompletion = undefined;
+        ctx.latestTurnUsage = undefined;
         for (const [itemId, owner] of ctx.assistantItemOwners) {
           if (owner.parentAgentId) continue;
           ctx.assistantItemOwners.delete(itemId);
@@ -4792,6 +5096,19 @@ export function makeDevinAdapter(
         // free to cancel it until ctx.acp.prompt actually returns.
         ctx.activePromptResolved = false;
         pruneDevinToolCallTurnIds(ctx.turnToolCallIds, keptTurnId);
+        // Permission ownership is fail-closed evidence: a request that arrives
+        // without an entry is treated as root-owned, which full-access
+        // auto-approves. Requests can still arrive for any non-terminal tool
+        // call — including after the owning child stops or is pruned — so only
+        // entries whose last tracked state is terminal are safe to drop. This
+        // must run before the state pruning below, which discards the very
+        // status this check relies on.
+        for (const [toolCallId] of ctx.devinToolCallOwners) {
+          const state = ctx.devinToolCallStateById.get(toolCallId);
+          if (state !== undefined && (state.status === "completed" || state.status === "failed")) {
+            ctx.devinToolCallOwners.delete(toolCallId);
+          }
+        }
         // Background children can request permission after a later parent turn
         // starts. Keep their identity/policy until the child is no longer live.
         for (const [toolCallId, toolCall] of ctx.devinToolCallStateById) {
@@ -4935,6 +5252,8 @@ export function makeDevinAdapter(
                 // Drain BEFORE snapshotting turn state: queued events may still
                 // set activeTurnFailedToolDetail or assistant-content flags.
                 yield* waitForDevinQueuedTurnEventsDrained(ctx);
+                const turnUsage = ctx.latestTurnUsage;
+                const nativeGoalCompleted = ctx.activeNativeGoalCompletion;
                 const hadAssistantContent = ctx.activeTurnHadAssistantContent;
                 const failedToolDetail = ctx.activeTurnFailedToolDetail;
                 const turnSettleInteractionMode = ctx.activeInteractionMode;
@@ -4950,7 +5269,7 @@ export function makeDevinAdapter(
                   updatedAt: yield* nowIso,
                   ...(model ? { model } : {}),
                 };
-                if (!hadAssistantContent && result.stopReason !== "cancelled") {
+                if (!nativeCommand && !hadAssistantContent && result.stopReason !== "cancelled") {
                   yield* Effect.logWarning("devin.acp.turn_completed_without_content", {
                     threadId: input.threadId,
                     turnId,
@@ -4962,6 +5281,9 @@ export function makeDevinAdapter(
                   stopReason: result.stopReason,
                   ...(failedToolDetail !== undefined ? { failedToolDetail } : {}),
                 });
+                if (result.usage !== undefined) {
+                  yield* emitDevinUsageSnapshot(ctx, turnId, result.usage, turnUsage);
+                }
                 yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
                   type: "turn.completed",
                   ...(yield* makeEventStamp()),
@@ -4970,6 +5292,9 @@ export function makeDevinAdapter(
                   turnId,
                   payload: {
                     state: completion.state,
+                    ...(completion.state === "completed" && nativeGoalCompleted !== undefined
+                      ? { nativeGoalCompleted }
+                      : {}),
                     stopReason:
                       completion.state === "cancelled" &&
                       wedgeRecoveries.get(input.threadId)?.turnId === turnId
@@ -4982,6 +5307,14 @@ export function makeDevinAdapter(
                     ...completedCost,
                   },
                 });
+                if (
+                  completion.state === "completed" &&
+                  (!nativeCommand || result.usage !== undefined || turnUsage !== undefined)
+                ) {
+                  yield* refreshDevinContextWhenIdle(ctx, turnId, result.usage, turnUsage).pipe(
+                    Effect.forkIn(ctx.scope),
+                  );
+                }
               }),
           }),
           Effect.onInterrupt(() =>
@@ -5709,6 +6042,15 @@ export function makeDevinAdapter(
       Effect.gen(function* () {
         // A previous timed-out /compact may still be cancelling; preserve the
         // same ordering requirement as new turns.
+        if (ctx.contextProbe !== undefined) {
+          yield* Deferred.await(ctx.contextProbe.done);
+        }
+        if (ctx.stopped) {
+          return yield* new ProviderAdapterSessionNotFoundError({
+            provider: PROVIDER,
+            threadId: ctx.threadId,
+          });
+        }
         yield* waitForAbandonedDevinCompaction(ctx);
         yield* emitDevinContextCompactionRuntimeEvent(ctx, {
           lifecycle: "item.updated",

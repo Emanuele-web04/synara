@@ -80,8 +80,10 @@ import { hasDroidApiKeyEnv, resolveDroidCliBinaryPath } from "../acp/DroidAcpSup
 import { hasGrokApiKeyEnv } from "../acp/GrokAcpSupport";
 import { resolveOmpCliBinaryPath } from "../acp/OmpAcpSupport";
 import {
+  buildDevinCliEnvironment,
   hasDevinApiKeyEnv,
   readDevinStoredCredentials,
+  resolveDevinAcpEnvironment,
   resolveDevinBinaryPath,
 } from "../acp/DevinAcpSupport";
 import {
@@ -2594,7 +2596,7 @@ export const makeCheckDevinProviderStatus = (
 ): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
-    const env = makeProviderProbeEnv(DEVIN_PROVIDER, environment);
+    const env = buildDevinCliEnvironment(resolveDevinAcpEnvironment(environment));
     const executable = resolveDevinBinaryPath(binaryPath, { env });
 
     const versionProbe = yield* probeProviderCliVersion(
@@ -2658,11 +2660,15 @@ export const makeCheckDevinProviderStatus = (
     // once per health refresh inside the layer's single-flight refresh fiber,
     // which is what keeps the expensive CLI call cached rather than repeated
     // per status read.
-    const [storedCredentials, doctorImpact] = yield* Effect.all(
-      [Effect.promise(() => readStoredCredentials(env)), probeDevinDoctorImpact(executable, env)],
+    const [hasApiKey, doctorImpact] = yield* Effect.all(
+      [
+        hasDevinApiKeyEnv(env)
+          ? Effect.succeed(true)
+          : Effect.promise(async () => (await readStoredCredentials(env))?.apiKey !== undefined),
+        probeDevinDoctorImpact(executable, env),
+      ],
       { concurrency: "unbounded" },
     );
-    const hasApiKey = hasDevinApiKeyEnv(env) || storedCredentials?.apiKey !== undefined;
 
     const authMessage = hasApiKey
       ? undefined
@@ -2681,6 +2687,7 @@ export const makeCheckDevinProviderStatus = (
       // authenticates, but its own diagnostic says the environment is broken.
       status: doctorImpact?.kind === "degraded" ? ("warning" as const) : ("ready" as const),
       available: true,
+      supportsAutoRuntimeMode: true,
       authStatus: hasApiKey ? ("authenticated" as const) : ("unknown" as const),
       version: parsedVersion,
       checkedAt,

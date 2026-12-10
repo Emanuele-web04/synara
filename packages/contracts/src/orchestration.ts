@@ -1777,6 +1777,9 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   // Marks the active goal accomplished: the decider records a ThreadGoalAchievement
   // (with pause-adjusted elapsed time) and clears the goal in the same event.
   goalAchieved: Schema.optional(Schema.Boolean),
+  expectedGoalAchievement: Schema.optional(
+    Schema.Struct({ goal: ThreadGoal, turnId: TurnId, goalStartedAt: Schema.NullOr(IsoDateTime) }),
+  ),
   // Applies `modelSelection` as a same-thread provider handoff: the server starts
   // the target session now and records the handoff (or reverts) in the timeline.
   providerHandoff: Schema.optional(Schema.Boolean),

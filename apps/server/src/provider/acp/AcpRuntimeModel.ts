@@ -69,6 +69,10 @@ export type AcpParsedSessionEvent =
       readonly modeId: string;
     }
   | {
+      readonly _tag: "SessionInfoUpdated";
+      readonly metadata: Record<string, unknown>;
+    }
+  | {
       readonly _tag: "AssistantItemStarted";
       readonly itemId: string;
     }
@@ -214,6 +218,11 @@ function normalizeToolCallStatus(
 function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   readonly size: unknown;
   readonly used: unknown;
+  readonly inputTokens?: unknown;
+  readonly outputTokens?: unknown;
+  readonly cachedInputTokens?: unknown;
+  readonly cacheWriteTokens?: unknown;
+  readonly reasoningOutputTokens?: unknown;
 }): ThreadTokenUsageSnapshot | undefined {
   const usedTokens = nonNegativeInteger(input.used);
   if (usedTokens === undefined) {
@@ -221,10 +230,20 @@ function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   }
   const maxTokens = positiveInteger(input.size);
   const usedPercent = computeUsagePercent(usedTokens, maxTokens);
+  const inputTokens = nonNegativeInteger(input.inputTokens);
+  const outputTokens = nonNegativeInteger(input.outputTokens);
+  const cachedInputTokens = nonNegativeInteger(input.cachedInputTokens);
+  const cacheWriteTokens = nonNegativeInteger(input.cacheWriteTokens);
+  const reasoningOutputTokens = nonNegativeInteger(input.reasoningOutputTokens);
   return {
     usedTokens,
     ...(usedPercent !== undefined ? { usedPercent } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     compactsAutomatically: true,
   };
 }
@@ -700,6 +719,12 @@ export function parseSessionUpdateEvent(params: Acp.SessionNotification): {
   let modeId: string | undefined;
 
   switch (upd.sessionUpdate) {
+    case "session_info_update": {
+      if (isRecord(upd._meta)) {
+        events.push({ _tag: "SessionInfoUpdated", metadata: upd._meta });
+      }
+      break;
+    }
     case "current_mode_update": {
       modeId = upd.currentModeId.trim();
       if (modeId) {
@@ -779,9 +804,19 @@ export function parseSessionUpdateEvent(params: Acp.SessionNotification): {
       break;
     }
     case "usage_update": {
+      const usageMeta = isRecord(upd._meta) ? upd._meta : undefined;
       const usage = tokenUsageSnapshotFromAcpUsageUpdate({
         size: upd.size,
         used: upd.used,
+        inputTokens: usageMeta?.["cognition.ai/inputTokens"],
+        outputTokens: usageMeta?.["cognition.ai/outputTokens"],
+        cachedInputTokens:
+          usageMeta?.["cognition.ai/cachedReadTokens"] ??
+          usageMeta?.["cognition.ai/cachedInputTokens"],
+        cacheWriteTokens: usageMeta?.["cognition.ai/cachedWriteTokens"],
+        reasoningOutputTokens:
+          usageMeta?.["cognition.ai/thoughtTokens"] ??
+          usageMeta?.["cognition.ai/reasoningOutputTokens"],
       });
       if (usage) {
         events.push({

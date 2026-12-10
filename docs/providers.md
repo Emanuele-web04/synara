@@ -353,9 +353,10 @@ CLI account with `devin auth status`. If the CLI is signed out, run `devin auth 
 separate Synara account profile, use **Sign in** on that profile so Devin saves the login in
 the selected account environment.
 
-Synara runs `devin doctor --json` inside its Devin health check. A failing environment check
-marks the provider as needing attention with the doctor's detail; warnings appear on the
-provider's account row in Settings. Run `devin doctor` in a terminal for the full report.
+Synara runs `devin doctor --json --process-model in-process` inside its Devin health check
+with the selected profile's credentials and endpoint. A failing environment check marks the
+provider as needing attention with the doctor's detail. Warnings appear on the provider's
+account row in Settings. Run `devin doctor` in a terminal for the full report.
 
 If a turn stalls, run `devin update`, then start a new Devin thread in Synara to launch the
 updated executable. Cognition's 3000.14.30821 stable release shortened stalled model stream
@@ -363,6 +364,8 @@ retries from four minutes to 40 seconds. See the [Devin CLI changelog](https://d
 
 Synara passes its thread-scoped orchestration tools and granted connectors through ACP when
 creating or reopening a Devin session. Devin keeps using its own login, skills, and MCP settings.
+The skills picker shares a short-lived inventory per provider profile and workspace. Discovery
+runs in-process, so opening the picker does not start a Devin daemon.
 Call `synara_capabilities` from a Devin thread to inspect the available Orchestrator v2 targets
 and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for one call.
 **Approval required** keeps command approval for tracked shell calls when Devin omits the
@@ -374,13 +377,12 @@ in its instance configuration.
 
 Plan mode in Devin threads produces proposed plans Synara renders natively. During a
 plan-mode turn, Devin's harness maintains the plan in a per-session `plan-*.md` file,
-by default under `~/.devin/plans`. Synara reads the absolute path from the session's
-`cognition.ai/planFilePath` metadata at startup rather than scanning the directory, then
-reads that file when the turn settles; `<proposed_plan>` tags in the assistant reply are
-the fallback for older CLIs. Changing the model of a Devin thread applies live inside
-the running session — including Fusion pairing models — without restarting the thread,
-and steering a running turn sends the message into the active turn when the installed
-CLI advertises mid-turn prompt support.
+by default under `~/.devin/plans`. Synara reads that specific path from the session's
+`cognition.ai/planFilePath` metadata and limits the plan read to 512 KiB when the turn settles.
+`<proposed_plan>` tags in the assistant reply are the fallback for older CLIs. Changing the
+model of a Devin thread applies live inside the running session, including Fusion pairings.
+Steering sends the message into the active turn when the installed CLI advertises mid-turn
+prompt support.
 
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or

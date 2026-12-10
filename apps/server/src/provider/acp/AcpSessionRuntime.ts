@@ -4,8 +4,12 @@
 // Exports: AcpSessionRuntime and its typed runtime factory contracts.
 
 import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
 import type * as Acp from "@agentclientprotocol/sdk";
-import { resolveExecutionWorkingDirectory } from "@synara/shared/wslBridge";
+import {
+  resolveExecutionWorkingDirectory,
+  resolveExecutionWorkspacePath,
+} from "@synara/shared/wslBridge";
 import {
   Cause,
   Deferred,
@@ -382,6 +386,7 @@ export interface AcpSessionRuntimeOptions {
   ) => string | undefined;
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
+  readonly additionalDirectories?: ReadonlyArray<string>;
   readonly resumeSessionId?: string;
   readonly clientCapabilities?: Acp.InitializeRequest["clientCapabilities"];
   readonly clientInfo: {
@@ -1197,6 +1202,7 @@ const makeAcpSessionRuntime = (
       [],
     );
     const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
+    const retainReplayToolState = options.loadReplayPolicy?.retainToolState === true;
 
     // Single bounded pending-session state machine keyed by (provisional) session
     // id. All session/update notifications that arrive before the final epoch is
@@ -1375,7 +1381,7 @@ const makeAcpSessionRuntime = (
             assistantSegmentRef,
             runtimeInstanceId,
             assistantItemScope: options.assistantItemScope,
-            retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+            retainReplayToolState,
             resolveConfigOptionUpdateWaiters,
             skipTranscriptEvents: replay === "bounded-only",
             params: notification,
@@ -1463,9 +1469,9 @@ const makeAcpSessionRuntime = (
               assistantSegmentRef,
               runtimeInstanceId,
               assistantItemScope: options.assistantItemScope,
-              retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+              retainReplayToolState,
               resolveConfigOptionUpdateWaiters,
-              skipTranscriptEvents: false,
+              skipTranscriptEvents: Boolean(options.resumeSessionId),
               params: notification,
             });
           }
@@ -1589,10 +1595,16 @@ const makeAcpSessionRuntime = (
         const epoch = yield* getSessionEpoch();
         const sessionId = notification.sessionId;
 
-        // No authoritative session id yet: buffer everything in one bounded state
-        // machine keyed by the provisional session id. setSessionEpoch will
-        // atomically install the setup baseline and replay only the matching session.
+        // The resumed session ID is known. Drop historical transcript chunks here
+        // so they cannot evict commands, mode changes or retained tool updates.
         if (Option.isNone(epoch.activeSessionId)) {
+          if (
+            options.resumeSessionId &&
+            (sessionId !== options.resumeSessionId ||
+              !shouldRetainAcpReplayUpdate(notification.update, retainReplayToolState))
+          ) {
+            return;
+          }
           yield* Ref.update(pendingSessionStateRef, (map) =>
             appendPendingNotification(map, sessionId, notification),
           );
@@ -1628,7 +1640,7 @@ const makeAcpSessionRuntime = (
             assistantSegmentRef,
             runtimeInstanceId,
             assistantItemScope: options.assistantItemScope,
-            retainReplayToolState: options.loadReplayPolicy?.retainToolState === true,
+            retainReplayToolState,
             resolveConfigOptionUpdateWaiters,
             skipTranscriptEvents: suppress,
             params: notification,
@@ -1868,6 +1880,37 @@ const makeAcpSessionRuntime = (
 
         const mcpServers = options.buildMcpServers?.(initializeResult) ?? [];
         const sessionCwd = resolveAcpSessionCwd(options.cwd);
+        let additionalDirectories: string[] | undefined;
+        const requestedDirectories = options.additionalDirectories;
+        if (requestedDirectories?.length) {
+          if (
+            initializeResult.agentCapabilities?.sessionCapabilities?.additionalDirectories == null
+          ) {
+            return yield* new AcpErrors.AcpRequestError({
+              code: -32602,
+              errorMessage: "ACP agent does not advertise additional workspace directory support.",
+            });
+          }
+          additionalDirectories = yield* Effect.try({
+            try: () =>
+              requestedDirectories.map((directory) => {
+                if (!isAbsolute(directory)) throw new Error(`Use an absolute path: ${directory}`);
+                return resolveExecutionWorkspacePath(directory, options.cwd);
+              }),
+            catch: (error) =>
+              new AcpErrors.AcpRequestError({
+                code: -32602,
+                errorMessage:
+                  error instanceof Error
+                    ? error.message
+                    : "Invalid additional workspace directory.",
+              }),
+          });
+        }
+        const workspace = {
+          cwd: sessionCwd,
+          ...(additionalDirectories !== undefined ? { additionalDirectories } : {}),
+        };
 
         const runAuthenticate = Effect.gen(function* () {
           const authMethodId =
@@ -1950,11 +1993,9 @@ const makeAcpSessionRuntime = (
           if (options.resumeSessionId) {
             const resumePayload = {
               sessionId: options.resumeSessionId,
-              cwd: sessionCwd,
+              ...workspace,
               mcpServers,
-              ...(options.sessionMeta || options.newSessionMeta
-                ? { _meta: { ...options.sessionMeta, ...options.newSessionMeta } }
-                : {}),
+              ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
             } satisfies Acp.ResumeSessionRequest;
             const supportsResume =
               initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
@@ -1979,7 +2020,7 @@ const makeAcpSessionRuntime = (
               : (() => {
                   const loadPayload = {
                     sessionId: options.resumeSessionId,
-                    cwd: sessionCwd,
+                    ...workspace,
                     mcpServers,
                     ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
                   } satisfies Acp.LoadSessionRequest;
@@ -2006,9 +2047,11 @@ const makeAcpSessionRuntime = (
             // for the final authenticated session while the request is pending.
             yield* Ref.set(acceptingSessionUpdatesRef, false);
             const createPayload = {
-              cwd: sessionCwd,
+              ...workspace,
               mcpServers,
-              ...(options.sessionMeta ? { _meta: options.sessionMeta } : {}),
+              ...(options.sessionMeta || options.newSessionMeta
+                ? { _meta: { ...options.sessionMeta, ...options.newSessionMeta } }
+                : {}),
             } satisfies Acp.NewSessionRequest;
             const created = yield* withStartupTimeout(
               "session/new",
@@ -2436,6 +2479,20 @@ function isEmptyRecord(value: unknown): value is Record<string, never> {
   );
 }
 
+function shouldRetainAcpReplayUpdate(update: Acp.SessionUpdate, retainToolState: boolean): boolean {
+  switch (update.sessionUpdate) {
+    case "available_commands_update":
+    case "config_option_update":
+    case "current_mode_update":
+      return true;
+    case "tool_call":
+    case "tool_call_update":
+      return retainToolState;
+    default:
+      return false;
+  }
+}
+
 const processSessionUpdate = ({
   getSessionEpoch,
   offer,
@@ -2473,6 +2530,9 @@ const processSessionUpdate = ({
 }): Effect.Effect<void> =>
   Effect.gen(function* () {
     const update = params.update;
+    if (skipTranscriptEvents && !shouldRetainAcpReplayUpdate(update, retainReplayToolState)) {
+      return;
+    }
 
     // Bounded state is always applied because it is not part of the transcript.
     if (update.sessionUpdate === "available_commands_update") {

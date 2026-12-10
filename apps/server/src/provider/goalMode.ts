@@ -24,8 +24,8 @@ export function activeThreadGoal(thread: {
 
 /**
  * Devin owns persistent goals natively (`/goal [objective|resume|clear]`).
- * Synara still stores the objective for its composer skin, but must not also
- * inject or loop its provider-independent goal implementation for those threads.
+ * Synara mirrors the objective and acknowledges native completion. If ACP
+ * yields while the goal is still active, Synara schedules the next turn.
  */
 export function usesProviderNativeThreadGoal(thread: {
   readonly modelSelection?: { readonly provider?: string | undefined } | undefined;

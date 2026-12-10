@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect";
-import { ProviderInteractionMode } from "./orchestration";
+import { ProviderInteractionMode, ThreadGoal } from "./orchestration";
 import { AsyncUserInputQuestions } from "./asyncUserInput";
 import {
   EventId,
@@ -41,7 +41,9 @@ export const RuntimeEventRaw = Schema.Struct({
   source: RuntimeEventRawSource,
   method: Schema.optional(TrimmedNonEmptyStringSchema),
   messageType: Schema.optional(TrimmedNonEmptyStringSchema),
-  payload: Schema.Unknown,
+  // Optional because JSON serialization drops undefined payloads from older
+  // journal entries; new events always serialize an explicit value or null.
+  payload: Schema.optional(Schema.Unknown),
 });
 export type RuntimeEventRaw = typeof RuntimeEventRaw.Type;
 
@@ -322,6 +324,12 @@ const ThreadMetadataUpdatedPayload = Schema.Struct({
 });
 export type ThreadMetadataUpdatedPayload = typeof ThreadMetadataUpdatedPayload.Type;
 
+export const ContextUsageSection = Schema.Struct({
+  kind: TrimmedNonEmptyStringSchema,
+  tokens: NonNegativeInt,
+});
+export type ContextUsageSection = typeof ContextUsageSection.Type;
+
 export const ThreadTokenUsageSnapshot = Schema.Struct({
   claudeCache: Schema.optional(ClaudeCacheObservation),
   // Provider session totals, distinct from the latest request/context snapshot.
@@ -343,8 +351,12 @@ export const ThreadTokenUsageSnapshot = Schema.Struct({
   maxTokens: Schema.optional(PositiveInt),
   inputTokens: Schema.optional(NonNegativeInt),
   cachedInputTokens: Schema.optional(NonNegativeInt),
+  cacheWriteTokens: Schema.optional(NonNegativeInt),
   outputTokens: Schema.optional(NonNegativeInt),
   reasoningOutputTokens: Schema.optional(NonNegativeInt),
+  // Devin `/context` probe: rendered model label and per-section token breakdown.
+  contextModelLabel: Schema.optional(TrimmedNonEmptyStringSchema),
+  contextSections: Schema.optional(Schema.Array(ContextUsageSection)),
   lastUsedTokens: Schema.optional(NonNegativeInt),
   lastInputTokens: Schema.optional(NonNegativeInt),
   lastCachedInputTokens: Schema.optional(NonNegativeInt),
@@ -396,6 +408,7 @@ export type TurnStartedPayload = typeof TurnStartedPayload.Type;
 const TurnCompletedPayload = Schema.Struct({
   usageLimit: Schema.optional(ProviderUsageLimit),
   state: RuntimeTurnState,
+  nativeGoalCompleted: Schema.optional(ThreadGoal),
   // Present only for an explicitly requested native compaction operation.
   contextCompacted: Schema.optional(Schema.Boolean),
   stopReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),

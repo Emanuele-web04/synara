@@ -3449,6 +3449,8 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
             assert.strictEqual(status.status, "ready");
             assert.strictEqual(status.available, true);
             assert.strictEqual(status.version, "3000.15.14");
+            // Devin's Smart (auto) mode must show in the composer autonomy picker.
+            assert.strictEqual(status.supportsAutoRuntimeMode, true);
           }),
         ({ home }) => Effect.sync(() => rmSync(home, { recursive: true, force: true })),
       ),
@@ -3546,6 +3548,26 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.authStatus, "unknown");
         assert.match(status.message ?? "", /devin auth login|WINDSURF_API_KEY/u);
       }).pipe(Effect.provide(mockSpawnerLayer(devinProbeHandler("devin 2.0.0\n")))),
+    );
+
+    it.effect("checks the selected Devin profile without inheriting a different API endpoint", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_SERVER_URL: "https://ambient.example.test" });
+        const status = yield* makeCheckDevinProviderStatus(
+          "/custom/bin/devin",
+          async () => assert.fail("Profile with an API key should skip the credential file"),
+          { DEVIN_API_KEY: "profile-key" },
+        ).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args, _command, env) => {
+              assert.strictEqual(env?.WINDSURF_API_KEY, "profile-key");
+              assert.isFalse(Boolean(env?.WINDSURF_API_SERVER_URL));
+              return devinProbeHandler("devin 2.0.0\n")(args);
+            }),
+          ),
+        );
+        assert.strictEqual(status.authStatus, "authenticated");
+      }),
     );
 
     it.effect("recognizes credentials saved by devin auth login", () => {

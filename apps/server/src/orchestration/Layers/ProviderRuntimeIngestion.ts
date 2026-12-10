@@ -3325,15 +3325,35 @@ const make = Effect.gen(function* () {
               settledThread.goalPausedAt == null
             ) {
               if (event.type === "turn.completed" && runtimeTurnState(event) === "completed") {
-                yield* orchestrationEngine.dispatch({
-                  type: "thread.goal.continue",
-                  commandId: providerCommandId(event, "goal-continue", thread.id),
-                  threadId: thread.id,
-                  goalStartedAt: settledThread.goalStartedAt ?? null,
-                  trigger: "turn-completed",
-                  ...(eventTurnId !== undefined ? { sourceTurnId: eventTurnId } : {}),
-                  createdAt: now,
-                });
+                if (
+                  event.provider === "devin" &&
+                  eventTurnId !== undefined &&
+                  settledThread.latestTurn?.turnId === eventTurnId &&
+                  event.payload.nativeGoalCompleted !== undefined &&
+                  event.payload.nativeGoalCompleted === settledThread.goal?.trim()
+                ) {
+                  yield* orchestrationEngine.dispatch({
+                    type: "thread.meta.update",
+                    commandId: providerCommandId(event, "native-goal-achieved", thread.id),
+                    threadId: thread.id,
+                    goalAchieved: true,
+                    expectedGoalAchievement: {
+                      goal: event.payload.nativeGoalCompleted,
+                      turnId: eventTurnId,
+                      goalStartedAt: settledThread.goalStartedAt ?? null,
+                    },
+                  });
+                } else {
+                  yield* orchestrationEngine.dispatch({
+                    type: "thread.goal.continue",
+                    commandId: providerCommandId(event, "goal-continue", thread.id),
+                    threadId: thread.id,
+                    goalStartedAt: settledThread.goalStartedAt ?? null,
+                    trigger: "turn-completed",
+                    ...(eventTurnId !== undefined ? { sourceTurnId: eventTurnId } : {}),
+                    createdAt: now,
+                  });
+                }
               } else {
                 // A failed, aborted, cancelled, or interrupted turn must stop
                 // autonomous resurrection until the user explicitly resumes.

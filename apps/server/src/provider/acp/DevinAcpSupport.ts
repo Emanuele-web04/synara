@@ -16,7 +16,8 @@ import {
   type ProviderSkillDescriptor,
   type RuntimeMode,
 } from "@synara/contracts";
-import { Effect, Layer, Option, Scope, Semaphore, ServiceMap, type Stream } from "effect";
+import { makeKeyedSingleFlightCache } from "@synara/shared/KeyedSingleFlightCache";
+import { Effect, Layer, Option, Scope, Semaphore, ServiceMap } from "effect";
 import * as AcpErrors from "./AcpErrors.ts";
 import type * as Acp from "@agentclientprotocol/sdk";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -59,6 +60,22 @@ export interface DevinAcpRuntimeSettings {
 }
 
 /**
+ * Reject values that would smuggle CLI flags or control characters into the
+ * spawned `devin acp` argument vector. Values reach the CLI as separate argv
+ * entries, but a leading `-` still parses as a flag (not a value) for options
+ * like `--model`, and control characters corrupt logging and terminal output.
+ */
+function validateDevinCliArgValue(value: string, label: string): string | undefined {
+  if (value.startsWith("-")) {
+    return `${label} must not start with '-'; flag-like values cannot be passed to the Devin CLI as option values.`;
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(value)) {
+    return `${label} must not contain control characters.`;
+  }
+  return undefined;
+}
+
+/**
  * Static spawn combinations the Devin CLI cannot honor. Returns a
  * human-readable issue, or undefined when the configuration is spawnable.
  * Evidence: `devin acp --help` states `--agent-type` and `--model` only apply
@@ -68,6 +85,17 @@ export interface DevinAcpRuntimeSettings {
 export function validateDevinAcpSpawnConfig(
   devinSettings: DevinAcpRuntimeSettings | null | undefined,
 ): string | undefined {
+  const configuredModel = devinSettings?.model?.trim();
+  if (configuredModel) {
+    const issue = validateDevinCliArgValue(configuredModel, "Devin model");
+    if (issue !== undefined) return issue;
+  }
+  for (const fallback of devinSettings?.refusalFallback ?? []) {
+    const trimmed = fallback.trim();
+    if (!trimmed) continue;
+    const issue = validateDevinCliArgValue(trimmed, "Devin refusal fallback model");
+    if (issue !== undefined) return issue;
+  }
   if (devinSettings?.execution !== "cloud") return undefined;
   if (devinSettings.agentType !== undefined && devinSettings.agentType !== "default") {
     return `Devin Cloud ignores --agent-type ("${devinSettings.agentType}"); remove the agent type or use a local execution target.`;
@@ -168,7 +196,12 @@ export function normalizeDevinFastContextToolCall(message: unknown): unknown {
   const update = (params as Record<string, unknown>).update;
   if (typeof update !== "object" || update === null || Array.isArray(update)) return message;
   const updateRecord = update as Record<string, unknown>;
-  if (updateRecord.sessionUpdate !== "tool_call") return message;
+  if (
+    updateRecord.sessionUpdate !== "tool_call" &&
+    updateRecord.sessionUpdate !== "tool_call_update"
+  ) {
+    return message;
+  }
   const meta = updateRecord._meta;
   if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return message;
   if ((meta as Record<string, unknown>)["cognition.ai/inferenceToolName"] !== "find_code_context") {
@@ -264,7 +297,7 @@ export function getDevinApiServerUrlEnv(env: NodeJS.ProcessEnv = process.env): s
 }
 
 /** Keep the selected key and endpoint together when a profile supplies either. */
-function resolveDevinAcpEnvironment(
+export function resolveDevinAcpEnvironment(
   configured: DevinAcpRuntimeSettings["environment"],
 ): NodeJS.ProcessEnv {
   if (configured === undefined) return process.env;
@@ -277,6 +310,23 @@ function resolveDevinAcpEnvironment(
     }
   }
   return Object.assign(env, selected);
+}
+
+export function buildDevinCliEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  overrides?: NodeJS.ProcessEnv,
+) {
+  const apiKey = getDevinApiKeyEnv(baseEnv);
+  const apiServerUrl = getDevinApiServerUrlEnv(baseEnv);
+  return buildProviderChildEnvironment({
+    provider: "devin",
+    baseEnv,
+    overrides: {
+      ...(apiKey ? { WINDSURF_API_KEY: apiKey } : {}),
+      ...(apiServerUrl ? { WINDSURF_API_SERVER_URL: apiServerUrl } : {}),
+      ...overrides,
+    },
+  });
 }
 
 function parseDevinTomlString(rawValue: string): string | undefined {
@@ -464,7 +514,10 @@ export function buildDevinAcpSpawnInput(
   const model = devinSettings?.model?.trim();
   // `--model` is documented as ignored under `--cloud`; cloud model selection,
   // when the cloud session advertises it, happens live through config options.
-  if (model && !isCloud) {
+  // Defensive re-validation: direct callers that bypass
+  // validateDevinAcpSpawnConfig must not inject CLI flags or control
+  // characters through these option values either.
+  if (model && !isCloud && validateDevinCliArgValue(model, "Devin model") === undefined) {
     args.push("--model", model);
   }
   if (isCloud) {
@@ -480,18 +533,17 @@ export function buildDevinAcpSpawnInput(
   }
   for (const fallback of devinSettings?.refusalFallback ?? []) {
     const trimmed = fallback.trim();
-    if (trimmed) {
+    if (
+      trimmed &&
+      validateDevinCliArgValue(trimmed, "Devin refusal fallback model") === undefined
+    ) {
       args.push("--refusal-fallback", trimmed);
     }
   }
 
   // Use the CLI's canonical environment names when the profile supplies aliases.
   const baseEnv = childEnvironment ?? resolveDevinAcpEnvironment(devinSettings?.environment);
-  const apiKey = getDevinApiKeyEnv(baseEnv);
-  const apiServerUrl = getDevinApiServerUrlEnv(baseEnv);
   const overrides: NodeJS.ProcessEnv = {
-    ...(apiKey ? { WINDSURF_API_KEY: apiKey } : {}),
-    ...(apiServerUrl ? { WINDSURF_API_SERVER_URL: apiServerUrl } : {}),
     // `devin acp` accepts neither `--sandbox` nor `--verbosity`; the CLI reads
     // both from the environment.
     ...(devinSettings?.sandbox !== undefined
@@ -506,7 +558,7 @@ export function buildDevinAcpSpawnInput(
     command: resolveDevinBinaryPath(devinSettings?.binaryPath, { env: baseEnv }),
     args,
     cwd,
-    env: buildProviderChildEnvironment({ provider: "devin", baseEnv, overrides }),
+    env: buildDevinCliEnvironment(baseEnv, overrides),
   };
 }
 
@@ -787,22 +839,6 @@ export function mapDevinSkills(
   return skills;
 }
 
-function setDevinSkillsDiscoveryCacheEntry(
-  cache: Map<string, { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult }>,
-  key: string,
-  value: { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult },
-): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > DEVIN_SKILLS_DISCOVERY_CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) {
-      break;
-    }
-    cache.delete(oldestKey);
-  }
-}
-
 function devinSkillsDiscoveryCacheKey(input: {
   readonly binaryPath: string;
   readonly cwd?: string;
@@ -836,10 +872,6 @@ function redactDevinSkillsDiscoveryError(value: unknown): string {
   return String(redactAcpLogSecrets(message));
 }
 
-function collectStreamAsString<E>(stream: Stream.Stream<Uint8Array, E>): Effect.Effect<string, E> {
-  return collectUint8StreamText({ stream }).pipe(Effect.map(({ text }) => text));
-}
-
 /**
  * Spawn `devin skills list --json` once and map the output. Never fails the
  * effect: non-zero exits, spawn errors, malformed JSON and timeouts all
@@ -853,32 +885,40 @@ export function discoverDevinSkillsUncached(
   return Effect.gen(function* () {
     let discoveryError: string | undefined;
     const cliSkills = yield* Effect.gen(function* () {
-      const childEnv = buildProviderChildEnvironment({
-        provider: "devin",
-        ...(options.environment ? { baseEnv: { ...process.env, ...options.environment } } : {}),
-      });
+      const childEnv = buildDevinCliEnvironment(resolveDevinAcpEnvironment(options.environment));
       const child = yield* options.childProcessSpawner.spawn(
-        makeEffectProcessCommand(binaryPath, ["skills", "list", "--json"], {
-          env: childEnv,
-          ...(options.cwd ? { cwd: options.cwd } : {}),
-        }),
+        // `in-process` keeps discovery read-only: no background daemon is
+        // started as a side effect of listing skills.
+        makeEffectProcessCommand(
+          binaryPath,
+          ["skills", "list", "--json", "--process-model", "in-process"],
+          {
+            env: childEnv,
+            stdin: "ignore",
+            ...(options.cwd ? { cwd: options.cwd } : {}),
+          },
+        ),
       );
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          collectStreamAsString(child.stdout),
-          collectStreamAsString(child.stderr),
+          collectUint8StreamText({ stream: child.stdout, maxBytes: 4 * 1024 * 1024 }),
+          collectUint8StreamText({ stream: child.stderr, maxBytes: 8 * 1024 }),
           child.exitCode.pipe(Effect.map(Number)),
         ],
         { concurrency: "unbounded" },
       );
       if (exitCode !== 0) {
         discoveryError = redactDevinSkillsDiscoveryError(
-          stderr.trim() ||
+          (stderr.truncated ? "" : stderr.text.trim()) ||
             `Devin skill discovery failed because '${binaryPath} skills list' exited with code ${exitCode}.`,
         );
         return null;
       }
-      return parseDevinCliSkillsList(stdout);
+      if (stdout.truncated) {
+        discoveryError = "Devin skill discovery output exceeded 4 MiB.";
+        return null;
+      }
+      return parseDevinCliSkillsList(stdout.text);
     }).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
@@ -916,73 +956,35 @@ export function discoverDevinSkillsUncached(
   );
 }
 
-/**
- * Cache-aware skills discovery, mirroring the adapter's model discovery:
- * results key on binaryPath+cwd+instanceId+environment, live for
- * DEVIN_SKILLS_DISCOVERY_CACHE_MS, error results are never cached, and
- * concurrent callers share one CLI spawn through the discovery lock.
- */
-export function makeCachedDevinSkillDiscovery<E, R>(input: {
-  readonly discoveryLock?: Semaphore.Semaphore;
-  readonly discover: (
-    binaryPath: string,
-    options: DiscoverDevinSkillsOptions,
-  ) => Effect.Effect<DevinSkillsDiscoveryResult, E, R>;
-}) {
-  const cache = new Map<
-    string,
-    { readonly expiresAt: number; readonly result: DevinSkillsDiscoveryResult }
-  >();
-  const discoveryLock = input.discoveryLock ?? Semaphore.makeUnsafe(1);
-  return (
-    binaryPath: string,
-    options: DiscoverDevinSkillsOptions,
-  ): Effect.Effect<DevinSkillsDiscoveryResult, E, R> => {
-    const childEnvironment = { ...process.env, ...options.environment };
-    const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, { env: childEnvironment });
-    const cacheKey = devinSkillsDiscoveryCacheKey({
-      binaryPath: resolvedBinaryPath,
-      ...(options.cwd ? { cwd: options.cwd } : {}),
-      ...(options.instanceId ? { instanceId: options.instanceId } : {}),
-      ...(options.environment ? { environment: options.environment } : {}),
+export const makeCachedDevinSkillDiscovery = (discover = discoverDevinSkillsUncached) =>
+  Effect.gen(function* () {
+    const cache = yield* makeKeyedSingleFlightCache<
+      DevinSkillsDiscoveryResult,
+      DevinSkillsDiscoveryResult
+    >({
+      maxEntries: DEVIN_SKILLS_DISCOVERY_CACHE_MAX_ENTRIES,
+      ttlMs: DEVIN_SKILLS_DISCOVERY_CACHE_MS,
     });
-    // Fast path: serve a fresh cached result without serializing behind the
-    // discovery lock.
-    const cached = cache.get(cacheKey);
-    if (options.forceReload !== true && cached && cached.expiresAt > Date.now()) {
-      return Effect.succeed({ ...cached.result, cached: true });
-    }
-    return discoveryLock.withPermits(1)(
+    const probeSlots = yield* Semaphore.make(3);
+    return (binaryPath: string, options: DiscoverDevinSkillsOptions) =>
       Effect.gen(function* () {
-        // Recheck under the lock: a concurrent discovery may have populated
-        // the cache while this fiber waited for the permit.
-        const cached = cache.get(cacheKey);
-        if (options.forceReload !== true && cached && cached.expiresAt > Date.now()) {
-          return { ...cached.result, cached: true };
-        }
-        const result = yield* input.discover(resolvedBinaryPath, options);
-        if (result.error === undefined) {
-          setDevinSkillsDiscoveryCacheEntry(cache, cacheKey, {
-            expiresAt: Date.now() + DEVIN_SKILLS_DISCOVERY_CACHE_MS,
-            result,
-          });
-        }
-        return result;
-      }),
-    );
-  };
-}
+        const resolvedBinaryPath = resolveDevinBinaryPath(binaryPath, {
+          env: resolveDevinAcpEnvironment(options.environment),
+        });
+        const key = devinSkillsDiscoveryCacheKey({ ...options, binaryPath: resolvedBinaryPath });
+        if (options.forceReload === true) yield* cache.invalidate(key);
 
-/**
- * Shared cached skills discovery over `devin skills list --json`. One
- * module-level cache and lock: the CLI inventory depends only on the cache
- * key inputs, not on the calling adapter instance. Tests should prefer
- * `makeCachedDevinSkillDiscovery` with an injected `discover` so no real CLI
- * ever spawns.
- */
-export const discoverDevinSkills: (
-  binaryPath: string,
-  options: DiscoverDevinSkillsOptions,
-) => Effect.Effect<DevinSkillsDiscoveryResult> = makeCachedDevinSkillDiscovery({
-  discover: discoverDevinSkillsUncached,
-});
+        let startedProbe = false;
+        const probe = probeSlots.withPermits(1)(
+          Effect.gen(function* () {
+            startedProbe = true;
+            const result = yield* discover(resolvedBinaryPath, options);
+            return result.error === undefined ? result : yield* Effect.fail(result);
+          }),
+        );
+        return yield* cache.get(key, probe).pipe(
+          Effect.map((result) => (startedProbe ? result : { ...result, cached: true })),
+          Effect.catch(Effect.succeed),
+        );
+      });
+  });

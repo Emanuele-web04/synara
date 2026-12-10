@@ -91,6 +91,14 @@ describe("readDevinPlanFilePathFromSessionMeta", () => {
     ).toBeUndefined();
   });
 
+  it("treats backslashes as filename characters on POSIX", () => {
+    expect(
+      readDevinPlanFilePathFromSessionMeta(metaWith("/tmp/plans\\plan-abc.md"), {
+        platform: "linux",
+      }),
+    ).toBeUndefined();
+  });
+
   it("rejects basenames that do not match plan-*.md", () => {
     expect(
       readDevinPlanFilePathFromSessionMeta(metaWith("/home/user/.devin/plans/notes.md")),
@@ -235,6 +243,23 @@ describe("readDevinPlanFile", () => {
     const filePath = planPath();
     const result = await read(filePath);
     expect(result).toEqual({ status: "missing", filePath });
+  });
+
+  it("reports invalid-path, not missing, for a nonexistent path outside a plans directory", async () => {
+    // The plans/ confinement must reject before any stat/realpath I/O, so a
+    // caller cannot probe whether arbitrary non-plans paths exist.
+    const filePath = join(tempDir, "elsewhere", "plan-nonexistent.md");
+    const result = await read(filePath);
+    expect(result).toEqual({ status: "invalid-path", filePath });
+  });
+
+  it("reports invalid-path for an existing file outside a plans directory", async () => {
+    const elsewhere = join(tempDir, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    const filePath = join(elsewhere, "plan-existing.md");
+    writeFileSync(filePath, "# Plan\n");
+    const result = await read(filePath);
+    expect(result).toEqual({ status: "invalid-path", filePath });
   });
 
   it("reports missing when a path component is not a directory", async () => {

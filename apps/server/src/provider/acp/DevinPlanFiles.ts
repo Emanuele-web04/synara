@@ -8,7 +8,8 @@
 // Both the `_meta` value and the file path inside it are untrusted child-process output,
 // so every path is validated before use and the file content is only ever read as text.
 
-import { readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath from "node:path";
 
@@ -49,20 +50,16 @@ function isAbsoluteForPlatform(value: string, platform: NodeJS.Platform): boolea
   return value.startsWith("/");
 }
 
-function isValidDevinPlanFilePath(
-  value: string,
-  options: { readonly platform: NodeJS.Platform; readonly requirePlansDirectory: boolean },
-): boolean {
+function isValidDevinPlanFilePath(value: string, platform: NodeJS.Platform): boolean {
   if (value.length === 0 || value.includes("\0")) return false;
-  if (!isAbsoluteForPlatform(value, options.platform)) return false;
-  const segments = value.split(/[\\/]+/u).filter((segment) => segment.length > 0);
+  if (!isAbsoluteForPlatform(value, platform)) return false;
+  const segments = (platform === "win32" ? value.split(/[\\/]+/u) : value.split("/")).filter(
+    (segment) => segment.length > 0,
+  );
   if (segments.some((segment) => segment === "." || segment === "..")) return false;
   const basename = segments.at(-1);
   if (basename === undefined || !DEVIN_PLAN_FILE_BASENAME_PATTERN.test(basename)) return false;
-  if (options.requirePlansDirectory && segments.at(-2) !== DEVIN_PLANS_DIRECTORY_NAME) {
-    return false;
-  }
-  return true;
+  return segments.at(-2) === DEVIN_PLANS_DIRECTORY_NAME;
 }
 
 /**
@@ -80,10 +77,7 @@ export function readDevinPlanFilePathFromSessionMeta(
   const value = (meta as Record<string, unknown>)[DEVIN_PLAN_FILE_META_KEY];
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  return isValidDevinPlanFilePath(trimmed, {
-    platform: options.platform ?? process.platform,
-    requirePlansDirectory: true,
-  })
+  return isValidDevinPlanFilePath(trimmed, options.platform ?? process.platform)
     ? trimmed
     : undefined;
 }
@@ -101,6 +95,7 @@ function readErrorResult(filePath: string, error: unknown): DevinPlanFileReadRes
   if (code === "ENOENT" || code === "ENOTDIR") {
     return { status: "missing", filePath };
   }
+  if (code === "EISDIR") return { status: "unreadable", filePath };
   return { status: "unreadable", filePath, ...(code !== undefined ? { errorCode: code } : {}) };
 }
 
@@ -109,47 +104,41 @@ async function readDevinPlanFileIo(
   maxBytes: number,
   platform: NodeJS.Platform,
 ): Promise<DevinPlanFileReadResult> {
-  let stats;
-  try {
-    stats = await stat(filePath);
-  } catch (error) {
-    return readErrorResult(filePath, error);
-  }
-  if (!stats.isFile()) {
-    return { status: "unreadable", filePath };
-  }
   // The provider-supplied path is untrusted input: canonicalize it and
   // re-validate the resolved target so a symlinked `plans/plan-*.md` cannot
   // escape into arbitrary host files. Reading the resolved path (rather than
   // the lexical one) keeps validation and use on the same file.
-  let resolvedPath: string;
-  try {
-    resolvedPath = await realpath(filePath);
-  } catch (error) {
-    return readErrorResult(filePath, error);
-  }
-  if (!isValidDevinPlanFilePath(resolvedPath, { platform, requirePlansDirectory: true })) {
+  const resolvedPath = await realpath(filePath);
+  if (!isValidDevinPlanFilePath(resolvedPath, platform)) {
     return { status: "invalid-path", filePath };
   }
-  if (stats.size > maxBytes) {
-    return { status: "too-large", filePath, sizeBytes: stats.size };
-  }
-  let raw: string;
+  const handle = await open(
+    resolvedPath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
   try {
-    raw = await readFile(resolvedPath, "utf8");
-  } catch (error) {
-    return readErrorResult(filePath, error);
+    const stats = await handle.stat();
+    if (!stats.isFile()) return { status: "unreadable", filePath };
+    if (stats.size > maxBytes) return { status: "too-large", filePath, sizeBytes: stats.size };
+
+    const chunks: Buffer[] = [];
+    let sizeBytes = 0;
+    // `end` is inclusive. Read one extra byte to detect growth past the cap.
+    for await (const chunk of handle.createReadStream({
+      start: 0,
+      end: maxBytes,
+      autoClose: false,
+    })) {
+      chunks.push(chunk);
+      sizeBytes += chunk.length;
+    }
+    if (sizeBytes > maxBytes) return { status: "too-large", filePath, sizeBytes };
+    const planMarkdown = Buffer.concat(chunks, sizeBytes).toString("utf8").trim();
+    if (!planMarkdown) return { status: "empty", filePath };
+    return { status: "ok", planMarkdown, filePath, sizeBytes, mtimeMs: stats.mtimeMs };
+  } finally {
+    await handle.close();
   }
-  // The file can grow between stat and read; enforce the cap on what was read.
-  const sizeBytes = Buffer.byteLength(raw, "utf8");
-  if (sizeBytes > maxBytes) {
-    return { status: "too-large", filePath, sizeBytes };
-  }
-  const planMarkdown = raw.trim();
-  if (planMarkdown.length === 0) {
-    return { status: "empty", filePath };
-  }
-  return { status: "ok", planMarkdown, filePath, sizeBytes, mtimeMs: stats.mtimeMs };
 }
 
 /**
@@ -168,17 +157,12 @@ export function readDevinPlanFile(
     options.maxBytes > 0
       ? Math.floor(options.maxBytes)
       : DEVIN_PLAN_FILE_DEFAULT_MAX_BYTES;
-  if (
-    typeof filePath !== "string" ||
-    !isValidDevinPlanFilePath(filePath, {
-      platform: options.platform ?? process.platform,
-      requirePlansDirectory: false,
-    })
-  ) {
+  const platform = options.platform ?? process.platform;
+  if (typeof filePath !== "string" || !isValidDevinPlanFilePath(filePath, platform)) {
     return Effect.succeed({ status: "invalid-path", filePath: String(filePath) });
   }
   return Effect.tryPromise({
-    try: () => readDevinPlanFileIo(filePath, maxBytes, options.platform ?? process.platform),
+    try: () => readDevinPlanFileIo(filePath, maxBytes, platform),
     catch: (error) => error,
   }).pipe(Effect.catch((error) => Effect.succeed(readErrorResult(filePath, error))));
 }
