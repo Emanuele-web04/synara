@@ -109,6 +109,11 @@ while the prompt was still streaming and announced both values through
 responses did not identify which settings the inference requests consumed. Synara applies
 these settings before sending a new prompt.
 
+In two authenticated 3000.17.16 adapter runs, switching to an advertised model took
+227–257 ms and the Synara resume cursor recorded the confirmed UID. In the second run,
+a new Devin process reopened the same session and reported the switched UID. The probe
+stubbed prompt delivery and did not invoke inference.
+
 ## Model uid namespaces (verified 2026-12-02)
 
 The live session enum and the CLI discovery catalog (`devin models list`) use

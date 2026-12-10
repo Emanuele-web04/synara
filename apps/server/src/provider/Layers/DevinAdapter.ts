@@ -4962,9 +4962,10 @@ export function makeDevinAdapter(
           // resolve to; discovery-derived uids use spawn-time naming the enum
           // rejects. Fall back to discovery resolution only when the session
           // does not advertise a model enum at all (older devin binaries).
-          const liveConfigOptions = yield* ctx.acp.getConfigOptions.pipe(
+          const readLiveConfig = ctx.acp.getConfigOptions.pipe(
             Effect.catch(() => Effect.succeed([] as ReadonlyArray<Acp.SessionConfigOption>)),
           );
+          const liveConfigOptions = yield* readLiveConfig;
           const liveModelOption = liveConfigOptions.find((candidate) => candidate.id === "model");
           const liveEnumValues =
             liveModelOption !== undefined ? collectSessionConfigOptionValues(liveModelOption) : [];
@@ -5019,6 +5020,21 @@ export function makeDevinAdapter(
                   }),
               ),
             );
+            if (liveEnumValues.length > 0) {
+              const confirmedModel = (yield* readLiveConfig).find(
+                (option) => option.id === liveModelOption?.id,
+              );
+              if (
+                confirmedModel?.type !== "select" ||
+                confirmedModel.currentValue.trim() !== resolvedTurnModel
+              ) {
+                return yield* new ProviderAdapterValidationError({
+                  provider: PROVIDER,
+                  operation: "sendTurn",
+                  issue: `Devin did not confirm the live switch to model '${resolvedTurnModel}'.`,
+                });
+              }
+            }
           }
           if (resolvedTurnModel !== undefined && resolvedTurnModel !== ctx.activeNativeModel) {
             ctx.activeNativeModel = resolvedTurnModel;

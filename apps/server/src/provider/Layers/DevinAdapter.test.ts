@@ -6050,77 +6050,106 @@ describe("Devin live model switch", () => {
     );
   });
 
-  it("resolves a sparse selection against the live session enum, not discovery uid naming", async () => {
-    // Production regression: picking swe-2-flash in the picker without
-    // touching effort sent bare 'swe-2-flash' (and effort-pinning sent
-    // 'swe-2-1-low'), both rejected by the live session enum. The enum uses
-    // per-family '-medium' entries and keeps effort on the separate
-    // thought_level axis.
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
-    const liveEnum = [
-      "adaptive",
-      "swe-2-1-medium",
-      "swe-2-high",
-      "swe-2-flash-medium",
-      "gpt-6-astra-medium",
-      "glm-5-2",
-    ];
-    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
-    const handles = makeDevinFeatureRuntime({
-      prompt: () => Deferred.await(prompt),
-      configOptions: [
-        {
-          type: "select",
-          id: "model",
-          name: "Model",
-          currentValue: "swe-2-1-medium",
-          options: liveEnum.map((value) => ({ value, name: value })),
-        } as Acp.SessionConfigOption,
-      ],
-    });
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* DevinAdapter;
-        const threadId = ThreadId.makeUnsafe("thread-devin-sparse-enum-switch");
-        yield* adapter.startSession({
-          provider: "devin",
-          threadId,
-          runtimeMode: "full-access",
-          cwd: process.cwd(),
-          modelSelection: {
+  it.each([true, false])(
+    "checks the live enum model switch before prompting (confirmed=%s)",
+    async (confirmed) => {
+      // Production regression: picking swe-2-flash in the picker without
+      // touching effort sent bare 'swe-2-flash' (and effort-pinning sent
+      // 'swe-2-1-low'), both rejected by the live session enum. The enum uses
+      // per-family '-medium' entries and keeps effort on the separate
+      // thought_level axis.
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const liveEnum = [
+        "adaptive",
+        "swe-2-1-medium",
+        "swe-2-high",
+        "swe-2-flash-medium",
+        "gpt-6-astra-medium",
+        "glm-5-2",
+      ];
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      let currentModel = "swe-2-1-medium";
+      const handles = makeDevinFeatureRuntime({
+        prompt: () => Deferred.await(prompt),
+        setModel: (model) =>
+          Effect.sync(() => {
+            if (confirmed) currentModel = model;
+          }),
+      });
+      const runtime = {
+        ...handles.runtime,
+        getConfigOptions: Effect.sync(() => [
+          {
+            type: "select",
+            id: "model",
+            name: "Model",
+            currentValue: currentModel,
+            options: liveEnum.map((value) => ({ value, name: value })),
+          } as Acp.SessionConfigOption,
+        ]),
+      };
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-sparse-enum-switch");
+          const initial = yield* adapter.startSession({
             provider: "devin",
-            model: "swe-2.1",
-            options: { modelVariant: "swe-2-1-medium" },
-          },
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "switch models",
-          attachments: [],
-          modelSelection: {
-            provider: "devin",
-            model: "swe-2-flash",
-          },
-        });
-        yield* flushTimers();
-        expect(handles.calls.map((call) => call.method)).toEqual(["setModel", "prompt"]);
-        expect(handles.calls[0]).toMatchObject({ method: "setModel", model: "swe-2-flash-medium" });
-        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
-        yield* advanceTimers(100);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          makeDevinAdapterTestLayer(
-            handles.runtime,
-            handles.completeProcessedEvent,
-            DEVIN_FEATURE_TEST_TIMEOUTS,
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            modelSelection: {
+              provider: "devin",
+              model: "swe-2.1",
+              options: { modelVariant: "swe-2-1-medium" },
+            },
+          });
+          const result = yield* adapter
+            .sendTurn({
+              threadId,
+              input: "switch models",
+              attachments: [],
+              modelSelection: {
+                provider: "devin",
+                model: "swe-2-flash",
+              },
+            })
+            .pipe(Effect.result);
+          yield* flushTimers();
+          expect(handles.calls[0]).toMatchObject({
+            method: "setModel",
+            model: "swe-2-flash-medium",
+          });
+          if (confirmed) {
+            expect(result).toMatchObject({
+              _tag: "Success",
+              success: { resumeCursor: { model: "swe-2-flash-medium" } },
+            });
+            expect(handles.calls.map((call) => call.method)).toEqual(["setModel", "prompt"]);
+          } else {
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure")
+              expect(result.failure.message).toContain("did not confirm");
+            expect(handles.calls.map((call) => call.method)).toEqual(["setModel"]);
+            const [session] = yield* adapter.listSessions();
+            expect(session?.resumeCursor).toEqual(initial.resumeCursor);
+          }
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          yield* advanceTimers(100);
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
           ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
   it("fails closed when the live enum does not offer the requested family", async () => {
     vi.useFakeTimers();
