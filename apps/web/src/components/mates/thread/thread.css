@@ -35,6 +35,13 @@
 .hb .thread-pane,
 .hb .task-pane {
   --hb-card-border: color-mix(in srgb, var(--foreground) 9%, transparent);
+  /* The cards' own edge: none in light, where the grey alone sets them off; dark keeps the
+     hairline (the user's pick, 2026-12-10). */
+  --hb-card-edge: transparent;
+}
+.dark .hb .thread-pane,
+.dark .hb .task-pane {
+  --hb-card-edge: var(--hb-card-border);
 }
 .hb .thread-pane__top {
   position: absolute;
@@ -190,8 +197,9 @@
     ),
     var(--hb-notice-ground, var(--background));
 }
+/* In the error card the tint sits on the card's own grey. */
 .hb .proof-card--error {
-  --hb-notice-ground: var(--hb-card);
+  --hb-notice-ground: transparent;
 }
 .hb .thread-banner [data-slot="alert-description"],
 .hb .proof-card--error [data-slot="alert-description"] {
@@ -732,6 +740,20 @@
   /* As round as a bubble that wraps, so the cards read as messages too. */
   border-radius: var(--radius-user-message-multiline);
   background: var(--hb-card);
+}
+/* A card among the rows wears the mate's bubble grey, so it reads as one more thing the mate
+   says; the approval floating over a composer stays opaque, and one inside a task card has no
+   frame. A hover (a row, a count, a loading bone) is a wash over the grey, as far from it as
+   the opaque hover was from the opaque card. */
+.hb .choice:not(.approval--panel, .approval--task),
+.hb .task-card {
+  border-color: var(--hb-card-edge, var(--hb-card-border));
+  background: var(--hb-mate-bubble);
+  --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.dark .hb .choice:not(.approval--panel, .approval--task),
+.dark .hb .task-card {
+  --hb-card-hover: color-mix(in srgb, var(--foreground) 4%, transparent);
 }
 /* A card that asks: the question is its title, the answers short lettered rows or answer
    buttons; answered, it dims and keeps the pick. */
