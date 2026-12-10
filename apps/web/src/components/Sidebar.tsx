@@ -1673,7 +1673,8 @@ export default function Sidebar() {
   });
   const pullRequestsReviewBadge = resolvePullRequestReviewBadge(pullRequestsReviewingQuery.data, t);
   // Mind count shares the global ["mind","list","all"] cache with the Mind
-  // view, so the sidebar badge never adds a request the page would not make.
+  // view. The open view polls for live agent saves; the badge only needs a
+  // slow background refresh because its payload can be hundreds of rows.
   const mindAccessQuery = useQuery({
     ...serverAuthSessionQueryOptions(),
     select: canAccessMind,
@@ -1688,7 +1689,7 @@ export default function Sidebar() {
     },
     enabled: mindAvailable,
     staleTime: 30_000,
-    refetchInterval: 30_000,
+    refetchInterval: 5 * 60_000,
   });
   const mindBadge = useMemo(() => {
     const count = mindListQuery.data?.count;
