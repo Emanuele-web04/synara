@@ -284,6 +284,41 @@ describe("evaluateOwnTaskRecap", () => {
     ]);
   });
 
+  it("lets a recap turn's reply settle only the group its report named", () => {
+    const taskA = item({ id: "task-a", delegationTurnId: "turn-user", updatedAt: at(100) });
+    const taskB = item({ id: "task-b", delegationTurnId: "turn-user", updatedAt: at(110) });
+    const before = evaluate({
+      items: [taskA, taskB],
+      recapMode: "task",
+      nowSeconds: 400,
+    });
+    expect(before.map((group) => group.due)).toEqual([true, true]);
+    // The sweep started a recap turn for the first group only, and the mate answered it.
+    const recapA = turn({
+      turnId: "turn-recap-a",
+      pendingMessageId: before[0]!.nextMessageId,
+      requestedAt: at(410),
+    });
+    const after = evaluate({
+      items: [taskA, taskB],
+      turns: [turn(), recapA],
+      messages: [
+        reply(),
+        reply({
+          text: "Fix the picker is done: PR #3.",
+          turnId: "turn-recap-a",
+          createdAt: at(415),
+        }),
+      ],
+      recapMode: "task",
+      nowSeconds: 500,
+    });
+    expect(after.map((group) => [group.ended[0]!.id, group.spoken, group.due])).toEqual([
+      ["task-a", true, false],
+      ["task-b", false, true],
+    ]);
+  });
+
   it("starts afresh when another task of the request ends later", () => {
     const first = ownRecapMessageId({
       sourceMessageId: "message-user",

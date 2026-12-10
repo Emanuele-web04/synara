@@ -164,12 +164,26 @@ export function evaluateOwnTaskRecap(input: {
       turn.turnId === null ? [] : [[turn.turnId, time(turn.requestedAt)] as const],
     ),
   );
-  // When the turn of each visible reply started (the reply's own time when its turn is unknown).
-  // A fallback message describes only its own group, so it does not count here.
+  // A recap turn's report names one group's tasks only, so its reply settles that group alone.
+  const recapMessageIdByTurn = new Map(
+    input.turns.flatMap((turn) =>
+      turn.turnId !== null && turn.pendingMessageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
+        ? [[turn.turnId, turn.pendingMessageId] as const]
+        : [],
+    ),
+  );
+  const recapMessageIdOf = (message: OwnRecapMessage) =>
+    message.turnId !== null ? recapMessageIdByTurn.get(message.turnId) : undefined;
+  // A fallback message describes only its own group too.
+  const visibleReplies = input.messages.filter(
+    (message) => isVisibleReply(message) && !isFallbackMessage(message),
+  );
+  // When the turn of each other visible reply started (the reply's own time when its turn is
+  // unknown): those turns had every finished group in their context.
   const lastVisibleReplyMs = Math.max(
     0,
-    ...input.messages
-      .filter((message) => isVisibleReply(message) && !isFallbackMessage(message))
+    ...visibleReplies
+      .filter((message) => recapMessageIdOf(message) === undefined)
       .map((message) =>
         Math.min(
           time(message.createdAt),
@@ -201,7 +215,11 @@ export function evaluateOwnTaskRecap(input: {
     const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
     const attempt = attempts.length;
     const fallbackMessageId = ownRecapFallbackMessageId({ sourceMessageId, endedIds });
-    const spoken = lastVisibleReplyMs >= lastEndedMs || fallbackIds.has(fallbackMessageId);
+    const recapReplied = visibleReplies.some((message) =>
+      recapMessageIdOf(message)?.startsWith(attemptPrefix),
+    );
+    const spoken =
+      lastVisibleReplyMs >= lastEndedMs || recapReplied || fallbackIds.has(fallbackMessageId);
     const failed = ended.some((item) => item.state === "failed");
     const mustSpeak = !spoken && (open.length === 0 || failed);
     const settled = mustSpeak && !busy && input.nowMs - lastEndedMs >= graceMs;
