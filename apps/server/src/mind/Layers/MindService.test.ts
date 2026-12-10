@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   MIND_MEMORY_PROJECT_CAP,
   MIND_RECALL_HYGIENE_NOTE,
+  type MindJournalOp,
   MindMemoryId,
   ProjectId,
   ThreadId,
@@ -19,10 +20,15 @@ import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
 import {
   MindRepository,
   type InsertMindMemoryInput,
+  type MindRepositoryShape,
 } from "../../persistence/Services/MindRepository.ts";
 import { MindProjectMemoryDisabledError } from "../Errors.ts";
-import { MindService } from "../Services/MindService.ts";
-import type { MindRememberRequest } from "../Services/MindService.ts";
+import {
+  MindService,
+  type MindRememberRequest,
+  type MindServiceShape,
+  type MindUpdateRequest,
+} from "../Services/MindService.ts";
 import { MindServiceLive } from "./MindService.ts";
 
 const layer = it.layer(
@@ -35,7 +41,7 @@ const layer = it.layer(
 const DAY_MS = 86_400_000;
 
 // Tests seed the project row before service calls — Mind rows exist only for
-// real projects, and the seed mirrors that shape (mirrors MindProfile.test.ts).
+// real projects (mirrors MindProfile.test.ts).
 const ensureProjectRow = (projectId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -123,8 +129,17 @@ const seedMemory = (overrides: Partial<InsertMindMemoryInput> = {}) =>
     });
   });
 
+// A seeded row that satisfies the 46-day-idle prune predicate.
+const seedAged = (projectId: ProjectId, overrides: Partial<InsertMindMemoryInput> = {}) =>
+  Effect.gen(function* () {
+    const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
+    return yield* seedMemory({ projectId, createdAt: aged, lastAccessedAt: aged, ...overrides });
+  });
+
 const agentActor = { kind: "agent" as const, provider: "codex" as const };
+const userActor = { kind: "user" as const };
 const threadId = ThreadId.makeUnsafe("thread-mind-service");
+
 const rememberRequest = (
   projectId: ProjectId,
   text: string,
@@ -139,26 +154,126 @@ const rememberRequest = (
   ...overrides,
 });
 
+const setupWith = (projectId: ProjectId) =>
+  Effect.gen(function* () {
+    const service = yield* MindService;
+    const repository = yield* MindRepository;
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations();
+    yield* ensureProjectRow(projectId);
+    return { service, repository, sql, projectId } as const;
+  });
+
+const setup = (project: keyof typeof PROJECTS) =>
+  setupWith(ProjectId.makeUnsafe(PROJECTS[project]));
+
+const remember = (
+  service: MindServiceShape,
+  projectId: ProjectId,
+  text: string,
+  overrides: Partial<MindRememberRequest> = {},
+) => service.remember(rememberRequest(projectId, text, overrides));
+
+const userRemember = (service: MindServiceShape, projectId: ProjectId, text: string) =>
+  service.remember({
+    projectId,
+    text,
+    type: "semantic",
+    actor: userActor,
+    threadId: null,
+    turnId: null,
+  });
+
+const confirmMemory = (
+  service: MindServiceShape,
+  projectId: ProjectId,
+  memoryId: MindMemoryId,
+  turnId: string | null,
+) => service.confirm({ projectId, memoryId, actor: userActor, threadId: null, turnId });
+
+const forgetMemory = (
+  service: MindServiceShape,
+  projectId: ProjectId,
+  memoryId: MindMemoryId,
+  turnId: string | null,
+) => service.forget({ projectId, memoryId, actor: userActor, threadId: null, turnId });
+
+const pinMemory = (
+  service: MindServiceShape,
+  projectId: ProjectId,
+  memoryId: MindMemoryId,
+  pinned: boolean,
+  turnId: string | null = null,
+) => service.setPinned({ projectId, memoryId, pinned, actor: userActor, threadId: null, turnId });
+
+const updateMemory = (
+  service: MindServiceShape,
+  projectId: ProjectId,
+  memoryId: MindMemoryId,
+  text: string,
+  overrides: Partial<Pick<MindUpdateRequest, "type" | "actor" | "threadId" | "turnId">> = {},
+) =>
+  service.update({
+    projectId,
+    memoryId,
+    text,
+    actor: userActor,
+    threadId: null,
+    turnId: null,
+    ...overrides,
+  });
+
+const getMemory = (repository: MindRepositoryShape, memoryId: MindMemoryId) =>
+  repository.getById({ memoryId }).pipe(Effect.map(Option.getOrThrow));
+
+const hasMemory = (repository: MindRepositoryShape, memoryId: MindMemoryId) =>
+  repository.getById({ memoryId }).pipe(Effect.map(Option.isSome));
+
+const findJournal = (
+  repository: MindRepositoryShape,
+  memoryId: MindMemoryId,
+  op: MindJournalOp,
+  turnId: string | null,
+) => repository.findJournalOp({ memoryId, op, turnId });
+
+const hasJournal = (
+  repository: MindRepositoryShape,
+  memoryId: MindMemoryId,
+  op: MindJournalOp,
+  turnId: string | null,
+) => findJournal(repository, memoryId, op, turnId).pipe(Effect.map(Option.isSome));
+
+const flipTag = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+  Effect.flip(effect).pipe(Effect.map((error) => error._tag));
+
+// A fresh service whose repository is the shared one with selected methods
+// replaced, for tests that fault-inject or race repository behavior.
+const serviceWithRepository = (
+  repository: MindRepositoryShape,
+  overrides: Partial<MindRepositoryShape>,
+) =>
+  Effect.service(MindService).pipe(
+    Effect.provide(
+      Layer.fresh(MindServiceLive).pipe(
+        Layer.provide(Layer.succeed(MindRepository, { ...repository, ...overrides })),
+      ),
+    ),
+  );
+
 layer("MindService", (it) => {
   it.effect(
     "remember creates at INITIAL_WEIGHT, normalizes text, and reinforces duplicates as confirms",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.remember);
-        yield* ensureProjectRow(PROJECTS.remember);
+        const { service, repository, projectId } = yield* setup("remember");
 
-        const first = yield* service.remember(
-          rememberRequest(projectId, "Use bun run test, never bun test.", {
-            turnId: "turn-create",
-          }),
-        );
+        const first = yield* remember(service, projectId, "Use bun run test, never bun test.", {
+          turnId: "turn-create",
+        });
         assert.strictEqual(first.created, true);
         assert.strictEqual(first.reinforced, false);
         assert.strictEqual(first.replayed, false);
-        const row = Option.getOrThrow(yield* repository.getById({ memoryId: first.memoryId }));
+        const row = yield* getMemory(repository, first.memoryId);
         assert.strictEqual(row.peakWeight, 0.6);
         assert.strictEqual(row.accessCount, 0);
         assert.strictEqual(row.text, "Use bun run test, never bun test.");
@@ -168,32 +283,22 @@ layer("MindService", (it) => {
           assert.strictEqual(row.provenance.threadId, "thread-mind-service");
         }
 
-        // Same text with surrounding whitespace normalizes to the same hash:
-        // one row, reinforced as a confirm (+0.15, access count bumped).
-        const second = yield* service.remember(
-          rememberRequest(projectId, "  Use bun run test, never bun test.  ", {
-            turnId: "turn-reinforce",
-          }),
+        // Same text with surrounding whitespace normalizes to the same hash.
+        const second = yield* remember(
+          service,
+          projectId,
+          "  Use bun run test, never bun test.  ",
+          { turnId: "turn-reinforce" },
         );
         assert.strictEqual(second.created, false);
         assert.strictEqual(second.reinforced, true);
         assert.strictEqual(second.replayed, false);
         assert.strictEqual(second.memoryId, first.memoryId);
         assert.strictEqual(yield* repository.count({ projectId }), 1);
-        const reinforced = Option.getOrThrow(
-          yield* repository.getById({ memoryId: first.memoryId }),
-        );
+        const reinforced = yield* getMemory(repository, first.memoryId);
         assert.strictEqual(reinforced.peakWeight, 0.75);
         assert.strictEqual(reinforced.accessCount, 1);
-        assert.isTrue(
-          Option.isSome(
-            yield* repository.findJournalOp({
-              memoryId: first.memoryId,
-              op: "remember",
-              turnId: "turn-reinforce",
-            }),
-          ),
-        );
+        assert.isTrue(yield* hasJournal(repository, first.memoryId, "remember", "turn-reinforce"));
       }),
   );
 
@@ -201,60 +306,43 @@ layer("MindService", (it) => {
     "remember retries with the same turn replay the durable result without double bumping",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.retry);
-        yield* ensureProjectRow(PROJECTS.retry);
+        const { service, repository, sql, projectId } = yield* setup("retry");
         const text = "Deploy ports offset via SYNARA_PORT_OFFSET";
 
-        const first = yield* service.remember(
-          rememberRequest(projectId, text, { turnId: "turn-retry" }),
-        );
+        const first = yield* remember(service, projectId, text, { turnId: "turn-retry" });
         assert.strictEqual(first.created, true);
 
-        const retry = yield* service.remember(
-          rememberRequest(projectId, text, { turnId: "turn-retry" }),
-        );
+        const retry = yield* remember(service, projectId, text, { turnId: "turn-retry" });
         assert.strictEqual(retry.replayed, true);
         assert.strictEqual(retry.created, true);
         assert.strictEqual(retry.memoryId, first.memoryId);
-        const row = Option.getOrThrow(yield* repository.getById({ memoryId: first.memoryId }));
+        let row = yield* getMemory(repository, first.memoryId);
         assert.strictEqual(row.peakWeight, 0.6);
         assert.strictEqual(row.accessCount, 0);
 
         // Crash-recovery replay: with the receipt gone, the journal row still
         // proves this turn remembered this text and replays without re-applying.
-        const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM mind_operation_receipts WHERE project_id = ${projectId}`;
-        const journalReplay = yield* service.remember(
-          rememberRequest(projectId, text, { turnId: "turn-retry" }),
-        );
+        const journalReplay = yield* remember(service, projectId, text, { turnId: "turn-retry" });
         assert.strictEqual(journalReplay.replayed, true);
         assert.strictEqual(journalReplay.created, true);
-        const after = Option.getOrThrow(yield* repository.getById({ memoryId: first.memoryId }));
-        assert.strictEqual(after.peakWeight, 0.6);
-        assert.strictEqual(after.accessCount, 0);
+        row = yield* getMemory(repository, first.memoryId);
+        assert.strictEqual(row.peakWeight, 0.6);
+        assert.strictEqual(row.accessCount, 0);
       }),
   );
 
   it.effect("recall is a pure read: weights, access counts, and decay anchors never move", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.pureRead);
-      yield* ensureProjectRow(PROJECTS.pureRead);
-      const a = yield* service.remember(
-        rememberRequest(projectId, "Use bun run test, never bun test.", {
-          turnId: "turn-pure-a",
-        }),
-      );
-      const b = yield* service.remember(
-        rememberRequest(projectId, "Mind pins survive decay", { turnId: "turn-pure-b" }),
-      );
-      const beforeA = Option.getOrThrow(yield* repository.getById({ memoryId: a.memoryId }));
-      const beforeB = Option.getOrThrow(yield* repository.getById({ memoryId: b.memoryId }));
+      const { service, repository, projectId } = yield* setup("pureRead");
+      const a = yield* remember(service, projectId, "Use bun run test, never bun test.", {
+        turnId: "turn-pure-a",
+      });
+      const b = yield* remember(service, projectId, "Mind pins survive decay", {
+        turnId: "turn-pure-b",
+      });
+      const beforeA = yield* getMemory(repository, a.memoryId);
+      const beforeB = yield* getMemory(repository, b.memoryId);
 
       const digest = yield* service.recall({ projectId });
       assert.strictEqual(digest.note, MIND_RECALL_HYGIENE_NOTE);
@@ -262,23 +350,14 @@ layer("MindService", (it) => {
       const queried = yield* service.recall({ projectId, query: "bun" });
       assert.isTrue(queried.items.length >= 1);
 
-      assert.deepStrictEqual(
-        Option.getOrThrow(yield* repository.getById({ memoryId: a.memoryId })),
-        beforeA,
-      );
-      assert.deepStrictEqual(
-        Option.getOrThrow(yield* repository.getById({ memoryId: b.memoryId })),
-        beforeB,
-      );
+      assert.deepStrictEqual(yield* getMemory(repository, a.memoryId), beforeA);
+      assert.deepStrictEqual(yield* getMemory(repository, b.memoryId), beforeB);
     }),
   );
 
   it.effect("digest caps at 8 items, 800 chars, and escapes < in rendered text", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.digest);
-      yield* ensureProjectRow(PROJECTS.digest);
+      const { service, projectId } = yield* setup("digest");
       for (let index = 0; index < 10; index++) {
         yield* seedMemory({
           projectId,
@@ -320,10 +399,7 @@ layer("MindService", (it) => {
 
   it.effect("query recall ranks the stronger match first and re-ranks by weight", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.rank);
-      yield* ensureProjectRow(PROJECTS.rank);
+      const { service, projectId } = yield* setup("rank");
       const strong = yield* seedMemory({
         projectId,
         textHash: "rank-strong",
@@ -356,25 +432,17 @@ layer("MindService", (it) => {
         text: "bun beta",
         peakWeight: 0.6,
       });
-      yield* service.confirm({
-        memoryId: confirmed.memoryId,
-        projectId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-rank-confirm",
-      });
-      const weighted = yield* service.recall({ projectId, query: "bun" });
-      const ids = weighted.items.map((item) => item.memoryId);
+      yield* confirmMemory(service, projectId, confirmed.memoryId, "turn-rank-confirm");
+      const ids = (yield* service.recall({ projectId, query: "bun" })).items.map(
+        (item) => item.memoryId,
+      );
       assert.isTrue(ids.indexOf(confirmed.memoryId) < ids.indexOf(fresh.memoryId));
     }),
   );
 
   it.effect("query recall matches natural-language terms with OR prefix semantics", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.naturalLanguageRecall);
-      yield* ensureProjectRow(PROJECTS.naturalLanguageRecall);
+      const { service, projectId } = yield* setup("naturalLanguageRecall");
       const remembered = yield* seedMemory({
         projectId,
         textHash: "natural-language-recall",
@@ -397,31 +465,26 @@ layer("MindService", (it) => {
     "confirm bumps weight by at most 0.15 capped at 1.0 and repeats in a turn are no-ops",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.confirm);
-        yield* ensureProjectRow(PROJECTS.confirm);
-        const remembered = yield* service.remember(
-          rememberRequest(projectId, "Confirm me once", { turnId: "turn-confirm-create" }),
-        );
-
-        const confirmed = yield* service.confirm({
-          memoryId: remembered.memoryId,
-          projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-confirm-1",
+        const { service, projectId } = yield* setup("confirm");
+        const remembered = yield* remember(service, projectId, "Confirm me once", {
+          turnId: "turn-confirm-create",
         });
+
+        const confirmed = yield* confirmMemory(
+          service,
+          projectId,
+          remembered.memoryId,
+          "turn-confirm-1",
+        );
         assert.strictEqual(confirmed.weight, 0.75);
         assert.strictEqual(confirmed.accessCount, 1);
 
-        const repeat = yield* service.confirm({
-          memoryId: remembered.memoryId,
+        const repeat = yield* confirmMemory(
+          service,
           projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-confirm-1",
-        });
+          remembered.memoryId,
+          "turn-confirm-1",
+        );
         assert.strictEqual(repeat.accessCount, 1);
         assert.strictEqual(repeat.weight, 0.75);
 
@@ -431,23 +494,21 @@ layer("MindService", (it) => {
           text: "cap me",
           peakWeight: 0.95,
         });
-        const capped = yield* service.confirm({
-          memoryId: cappedRow.memoryId,
+        const capped = yield* confirmMemory(
+          service,
           projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-confirm-2",
-        });
+          cappedRow.memoryId,
+          "turn-confirm-2",
+        );
         assert.strictEqual(capped.weight, 1);
 
         const missing = yield* Effect.flip(
-          service.confirm({
-            memoryId: MindMemoryId.makeUnsafe("memory-missing-confirm"),
+          confirmMemory(
+            service,
             projectId,
-            actor: { kind: "user" },
-            threadId: null,
-            turnId: "turn-confirm-3",
-          }),
+            MindMemoryId.makeUnsafe("memory-missing-confirm"),
+            "turn-confirm-3",
+          ),
         );
         assert.strictEqual(missing._tag, "MindMemoryNotFoundError");
       }),
@@ -457,14 +518,10 @@ layer("MindService", (it) => {
     "affirm reuses the confirm path as the user: +0.15 bump, access +1, journaled as confirm",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.affirm);
-        yield* ensureProjectRow(PROJECTS.affirm);
-        const remembered = yield* service.remember(
-          rememberRequest(projectId, "Affirm me as user", { turnId: "turn-affirm-create" }),
-        );
+        const { service, repository, projectId } = yield* setup("affirm");
+        const remembered = yield* remember(service, projectId, "Affirm me as user", {
+          turnId: "turn-affirm-create",
+        });
 
         const affirmed = yield* service.affirm({ projectId, memoryId: remembered.memoryId });
         assert.strictEqual(affirmed.weight, 0.75);
@@ -476,17 +533,12 @@ layer("MindService", (it) => {
         assert.strictEqual(reaffirmed.accessCount, 2);
 
         // Journaled as op confirm with the user actor and no thread/turn.
-        const journaled = yield* repository.findJournalOp({
-          memoryId: remembered.memoryId,
-          op: "confirm",
-          turnId: null,
-        });
-        assert.isTrue(Option.isSome(journaled));
-        if (Option.isSome(journaled)) {
-          assert.deepStrictEqual(journaled.value.actor, { kind: "user" });
-          assert.isNull(journaled.value.threadId);
-          assert.isNull(journaled.value.turnId);
-        }
+        const journaled = Option.getOrThrow(
+          yield* findJournal(repository, remembered.memoryId, "confirm", null),
+        );
+        assert.deepStrictEqual(journaled.actor, userActor);
+        assert.isNull(journaled.threadId);
+        assert.isNull(journaled.turnId);
 
         const missing = yield* Effect.flip(
           service.affirm({
@@ -500,11 +552,7 @@ layer("MindService", (it) => {
 
   it.effect("remember rejects at the 500-memory project cap with guidance", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.cap);
-      yield* ensureProjectRow(PROJECTS.cap);
+      const { service, repository, projectId } = yield* setup("cap");
       for (let index = 0; index < MIND_MEMORY_PROJECT_CAP; index++) {
         yield* seedMemory({
           projectId,
@@ -514,7 +562,7 @@ layer("MindService", (it) => {
       }
 
       const rejected = yield* Effect.flip(
-        service.remember(rememberRequest(projectId, "one too many", { turnId: "turn-cap" })),
+        remember(service, projectId, "one too many", { turnId: "turn-cap" }),
       );
       assert.strictEqual(rejected._tag, "MindProjectCapReachedError");
       if (rejected._tag === "MindProjectCapReachedError") {
@@ -528,38 +576,29 @@ layer("MindService", (it) => {
 
   it.effect("remember rejects secret-shaped, empty, and oversized text before any write", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.secret);
-      yield* ensureProjectRow(PROJECTS.secret);
-      const secrets = [
+      const { service, repository, projectId } = yield* setup("secret");
+      for (const text of [
         "my key ghp_1234567890abcdef",
         "-----BEGIN RSA PRIVATE KEY-----",
         "AKIAIOSFODNN7EXAMPLE",
-      ];
-      for (const text of secrets) {
+      ]) {
         const rejected = yield* Effect.flip(
-          service.remember(rememberRequest(projectId, text, { turnId: "turn-secret" })),
+          remember(service, projectId, text, { turnId: "turn-secret" }),
         );
         assert.strictEqual(rejected._tag, "MindSecretRejectedError");
       }
       assert.strictEqual(yield* repository.count({ projectId }), 0);
 
       const empty = yield* Effect.flip(
-        service.remember(rememberRequest(projectId, "   ", { turnId: "turn-empty" })),
+        remember(service, projectId, "   ", { turnId: "turn-empty" }),
       );
       assert.strictEqual(empty._tag, "MindInvalidTextError");
-      if (empty._tag === "MindInvalidTextError") {
-        assert.strictEqual(empty.reason, "empty");
-      }
+      if (empty._tag === "MindInvalidTextError") assert.strictEqual(empty.reason, "empty");
       const long = yield* Effect.flip(
-        service.remember(rememberRequest(projectId, "x".repeat(501), { turnId: "turn-long" })),
+        remember(service, projectId, "x".repeat(501), { turnId: "turn-long" }),
       );
       assert.strictEqual(long._tag, "MindInvalidTextError");
-      if (long._tag === "MindInvalidTextError") {
-        assert.strictEqual(long.reason, "tooLong");
-      }
+      if (long._tag === "MindInvalidTextError") assert.strictEqual(long.reason, "tooLong");
       assert.strictEqual(yield* repository.count({ projectId }), 0);
     }),
   );
@@ -568,37 +607,23 @@ layer("MindService", (it) => {
     "the lazy sweep prunes the three-condition predicate once per 24h and exempts pinned rows",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.prune);
-        yield* ensureProjectRow(PROJECTS.prune);
-        const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-        const eligible = yield* seedMemory({
-          projectId,
+        const { service, repository, projectId } = yield* setup("prune");
+        const eligible = yield* seedAged(projectId, {
           textHash: "prune-eligible",
           text: "stale and unused",
           peakWeight: 0.05,
-          createdAt: aged,
-          lastAccessedAt: aged,
         });
-        const pinned = yield* seedMemory({
-          projectId,
+        const pinned = yield* seedAged(projectId, {
           textHash: "prune-pinned",
           text: "stale but pinned",
           peakWeight: 0.05,
           pinned: true,
-          createdAt: aged,
-          lastAccessedAt: aged,
         });
-        const accessed = yield* seedMemory({
-          projectId,
+        const accessed = yield* seedAged(projectId, {
           textHash: "prune-accessed",
           text: "stale but accessed",
           peakWeight: 0.05,
           accessCount: 2,
-          createdAt: aged,
-          lastAccessedAt: aged,
         });
         const fresh = yield* seedMemory({
           projectId,
@@ -606,135 +631,77 @@ layer("MindService", (it) => {
           text: "fresh and light",
           peakWeight: 0.05,
         });
+        const trigger = (text: string) => userRemember(service, projectId, text);
 
-        // First memory mutation: the sweep fires and deletes only the row
-        // satisfying weight < 0.1 AND accessCount < 2 AND idle > 45 days.
-        // (Read paths no longer prune; the sweep runs on mutations only.)
-        yield* service.remember({
-          projectId,
-          text: "sweep trigger",
-          type: "semantic",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
-        assert.isTrue(Option.isNone(yield* repository.getById({ memoryId: eligible.memoryId })));
-        assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: pinned.memoryId })));
-        assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: accessed.memoryId })));
-        assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: fresh.memoryId })));
-        assert.isTrue(
-          Option.isSome(
-            yield* repository.findJournalOp({
-              memoryId: eligible.memoryId,
-              op: "prune",
-              turnId: null,
-            }),
-          ),
-        );
+        // First mutation: only weight < 0.1 AND accessCount < 2 AND idle > 45d prunes.
+        yield* trigger("sweep trigger");
+        assert.isFalse(yield* hasMemory(repository, eligible.memoryId));
+        assert.isTrue(yield* hasMemory(repository, pinned.memoryId));
+        assert.isTrue(yield* hasMemory(repository, accessed.memoryId));
+        assert.isTrue(yield* hasMemory(repository, fresh.memoryId));
+        assert.isTrue(yield* hasJournal(repository, eligible.memoryId, "prune", null));
 
         // Within 24h of the sweep, a newly eligible row survives the next operation.
         yield* TestClock.adjust(Duration.hours(23));
-        const laterAged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-        const recent = yield* seedMemory({
-          projectId,
+        const recent = yield* seedAged(projectId, {
           textHash: "prune-recent",
           text: "stale later",
           peakWeight: 0.05,
-          createdAt: laterAged,
-          lastAccessedAt: laterAged,
         });
-        yield* service.remember({
-          projectId,
-          text: "sweep trigger 2",
-          type: "semantic",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
-        assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: recent.memoryId })));
+        yield* trigger("sweep trigger 2");
+        assert.isTrue(yield* hasMemory(repository, recent.memoryId));
 
         // After the 24h interval, the next mutation prunes it.
         yield* TestClock.adjust(Duration.hours(2));
-        yield* service.remember({
-          projectId,
-          text: "sweep trigger 3",
-          type: "semantic",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
-        assert.isTrue(Option.isNone(yield* repository.getById({ memoryId: recent.memoryId })));
+        yield* trigger("sweep trigger 3");
+        assert.isFalse(yield* hasMemory(repository, recent.memoryId));
       }),
   );
 
   it.effect("setPinned pins a prune-eligible row instead of sweeping it first", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.pinSweep);
-      yield* ensureProjectRow(PROJECTS.pinSweep);
-      const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-      const target = yield* seedMemory({
-        projectId,
+      const { service, repository, projectId } = yield* setup("pinSweep");
+      const target = yield* seedAged(projectId, {
         textHash: "pin-sweep-eligible",
         text: "stale but about to be pinned",
         peakWeight: 0.05,
-        createdAt: aged,
-        lastAccessedAt: aged,
       });
 
-      // The row satisfies the prune predicate (light, untouched, 46d idle);
-      // pinning must protect it, not fail with "deleted while pinning".
-      const pinned = yield* service.setPinned({
-        memoryId: target.memoryId,
-        projectId,
-        pinned: true,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-pin-sweep",
-      });
+      // Pinning must protect the row, not fail with "deleted while pinning".
+      const pinned = yield* pinMemory(service, projectId, target.memoryId, true, "turn-pin-sweep");
       assert.isTrue(pinned.pinned);
-      assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: target.memoryId })));
+      assert.isTrue(yield* hasMemory(repository, target.memoryId));
     }),
   );
 
   it.effect("unpin restarts decay without confirming or deleting an old pinned memory", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.unpinSweep);
-      yield* ensureProjectRow(PROJECTS.unpinSweep);
+      const { service, repository, projectId } = yield* setup("unpinSweep");
       const now = yield* Clock.currentTimeMillis;
-      const aged = new Date(now - 46 * DAY_MS).toISOString();
-      const target = yield* seedMemory({
-        projectId,
+      const target = yield* seedAged(projectId, {
         textHash: "unpin-old",
         text: "Old pinned fact",
         peakWeight: 0.6,
         pinned: true,
-        createdAt: aged,
-        lastAccessedAt: aged,
       });
       const request = {
         memoryId: target.memoryId,
         projectId,
         pinned: false,
-        actor: { kind: "user" as const },
+        actor: userActor,
         threadId: null,
         turnId: "unpin-old-turn",
       };
       const unpinned = yield* service.setPinned(request);
       assert.isFalse(unpinned.pinned);
-      const row = Option.getOrThrow(yield* repository.getById({ memoryId: target.memoryId }));
+      const row = yield* getMemory(repository, target.memoryId);
       assert.strictEqual(row.lastAccessedAt, new Date(now).toISOString());
       assert.strictEqual(row.accessCount, 0);
       assert.strictEqual(row.peakWeight, 0.6);
       yield* TestClock.adjust(Duration.hours(25));
       yield* service.setPinned(request);
       assert.strictEqual(
-        Option.getOrThrow(yield* repository.getById({ memoryId: target.memoryId })).lastAccessedAt,
+        (yield* getMemory(repository, target.memoryId)).lastAccessedAt,
         row.lastAccessedAt,
       );
     }),
@@ -742,47 +709,30 @@ layer("MindService", (it) => {
 
   it.effect("forget deletes for real, journals op-only, and is idempotent for missing ids", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.forget);
-      yield* ensureProjectRow(PROJECTS.forget);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "Use bun run test, never bun test.", {
-          turnId: "turn-forget-create",
-        }),
-      );
-
-      const forgotten = yield* service.forget({
-        memoryId: remembered.memoryId,
-        projectId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-forget-1",
+      const { service, repository, projectId } = yield* setup("forget");
+      const remembered = yield* remember(service, projectId, "Use bun run test, never bun test.", {
+        turnId: "turn-forget-create",
       });
+
+      const forgotten = yield* forgetMemory(
+        service,
+        projectId,
+        remembered.memoryId,
+        "turn-forget-1",
+      );
       assert.strictEqual(forgotten.deleted, true);
       assert.strictEqual(forgotten.alreadyGone, false);
-      assert.isTrue(Option.isNone(yield* repository.getById({ memoryId: remembered.memoryId })));
+      assert.isFalse(yield* hasMemory(repository, remembered.memoryId));
       // The FTS sync trigger keeps the index in step: nothing surfaces anymore.
       const searched = yield* service.recall({ projectId, query: "bun test" });
       assert.strictEqual(searched.items.length, 0);
       // The journal row survives the delete and carries the op and ids only.
       const journal = Option.getOrThrow(
-        yield* repository.findJournalOp({
-          memoryId: remembered.memoryId,
-          op: "forget",
-          turnId: "turn-forget-1",
-        }),
+        yield* findJournal(repository, remembered.memoryId, "forget", "turn-forget-1"),
       );
       assert.strictEqual(journal.op, "forget");
 
-      const again = yield* service.forget({
-        memoryId: remembered.memoryId,
-        projectId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-forget-2",
-      });
+      const again = yield* forgetMemory(service, projectId, remembered.memoryId, "turn-forget-2");
       assert.strictEqual(again.deleted, false);
       assert.strictEqual(again.alreadyGone, true);
     }),
@@ -790,43 +740,18 @@ layer("MindService", (it) => {
 
   it.effect("status reports cap usage and list/setPinned pass through with computed weights", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.ui);
-      yield* ensureProjectRow(PROJECTS.ui);
-      const a = yield* service.remember(
-        rememberRequest(projectId, "Pinned memory for the UI", { turnId: "turn-ui-a" }),
-      );
-      const b = yield* service.remember(
-        rememberRequest(projectId, "Heavier memory for the UI", { turnId: "turn-ui-b" }),
-      );
-      yield* service.confirm({
-        memoryId: b.memoryId,
-        projectId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-ui-confirm",
+      const { service, repository, projectId } = yield* setup("ui");
+      const a = yield* remember(service, projectId, "Pinned memory for the UI", {
+        turnId: "turn-ui-a",
       });
+      const b = yield* remember(service, projectId, "Heavier memory for the UI", {
+        turnId: "turn-ui-b",
+      });
+      yield* confirmMemory(service, projectId, b.memoryId, "turn-ui-confirm");
 
-      const pinned = yield* service.setPinned({
-        memoryId: a.memoryId,
-        projectId,
-        pinned: true,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-ui-pin",
-      });
+      const pinned = yield* pinMemory(service, projectId, a.memoryId, true, "turn-ui-pin");
       assert.isTrue(pinned.pinned);
-      assert.isTrue(
-        Option.isSome(
-          yield* repository.findJournalOp({
-            memoryId: a.memoryId,
-            op: "pin",
-            turnId: "turn-ui-pin",
-          }),
-        ),
-      );
+      assert.isTrue(yield* hasJournal(repository, a.memoryId, "pin", "turn-ui-pin"));
 
       const status = yield* service.status({ projectId });
       assert.strictEqual(status.count, 2);
@@ -845,14 +770,13 @@ layer("MindService", (it) => {
       assert.strictEqual(list.memories[1]!.weight, 0.6);
 
       const missing = yield* Effect.flip(
-        service.setPinned({
-          memoryId: MindMemoryId.makeUnsafe("memory-missing-ui"),
+        pinMemory(
+          service,
           projectId,
-          pinned: true,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-ui-pin-missing",
-        }),
+          MindMemoryId.makeUnsafe("memory-missing-ui"),
+          true,
+          "turn-ui-pin-missing",
+        ),
       );
       assert.strictEqual(missing._tag, "MindMemoryNotFoundError");
     }),
@@ -860,47 +784,29 @@ layer("MindService", (it) => {
 
   it.effect("confirm, forget, and setPinned reject foreign-project memory ids", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.xproject);
+      const { service, repository, projectId } = yield* setup("xproject");
       const otherProjectId = ProjectId.makeUnsafe(PROJECTS.retry);
-      yield* ensureProjectRow(PROJECTS.xproject);
       yield* ensureProjectRow(PROJECTS.retry);
       const seeded = yield* seedMemory({ projectId, textHash: "xproject-foreign" });
 
       const confirmError = yield* Effect.flip(
-        service.confirm({
-          projectId: otherProjectId,
-          memoryId: seeded.memoryId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-xproject-confirm",
-        }),
+        confirmMemory(service, otherProjectId, seeded.memoryId, "turn-xproject-confirm"),
       );
       assert.strictEqual(confirmError._tag, "MindMemoryNotFoundError");
 
-      const forgotten = yield* service.forget({
-        projectId: otherProjectId,
-        memoryId: seeded.memoryId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-xproject-forget",
-      });
+      const forgotten = yield* forgetMemory(
+        service,
+        otherProjectId,
+        seeded.memoryId,
+        "turn-xproject-forget",
+      );
       assert.strictEqual(forgotten.deleted, false);
       assert.strictEqual(forgotten.alreadyGone, true);
       // The foreign row is untouched.
-      assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: seeded.memoryId })));
+      assert.isTrue(yield* hasMemory(repository, seeded.memoryId));
 
       const pinError = yield* Effect.flip(
-        service.setPinned({
-          projectId: otherProjectId,
-          memoryId: seeded.memoryId,
-          pinned: true,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-xproject-pin",
-        }),
+        pinMemory(service, otherProjectId, seeded.memoryId, true, "turn-xproject-pin"),
       );
       assert.strictEqual(pinError._tag, "MindMemoryNotFoundError");
     }),
@@ -908,17 +814,11 @@ layer("MindService", (it) => {
 
   it.effect("list isolates poison rows: count stays true while the page drops them", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.poison);
-      yield* ensureProjectRow(PROJECTS.poison);
-      const good = yield* service.remember(
-        rememberRequest(projectId, "Poison test survivor fact", { turnId: "turn-poison-create" }),
-      );
-      // A row the schema rejects (unknown provider, no CHECK constraining
-      // it — e.g. a provider renamed after the row was written) must not fail
-      // the read — it is skipped and accounted.
+      const { service, sql, projectId } = yield* setup("poison");
+      const good = yield* remember(service, projectId, "Poison test survivor fact", {
+        turnId: "turn-poison-create",
+      });
+      // A row the schema rejects (unknown provider) must be skipped and accounted.
       yield* sql`
         INSERT INTO mind_memories (
           id,
@@ -965,17 +865,10 @@ layer("MindService", (it) => {
     "receipt GC retains remember markers after forgetting and retries do not resurrect text",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.gc);
-        yield* ensureProjectRow(PROJECTS.gc);
+        const { service, repository, sql, projectId } = yield* setup("gc");
 
         const text = "GC retention probe fact";
-        const first = yield* service.remember(
-          rememberRequest(projectId, text, { turnId: "turn-gc-1" }),
-        );
+        const first = yield* remember(service, projectId, text, { turnId: "turn-gc-1" });
         // An orphan receipt with no journal row must survive GC no matter its age.
         const oldIso = new Date((yield* Clock.currentTimeMillis) - 40 * DAY_MS).toISOString();
         yield* sql`
@@ -987,9 +880,7 @@ layer("MindService", (it) => {
 
         // Push past the 24h sweep interval and trigger hygiene with a fresh write.
         yield* TestClock.adjust(Duration.hours(25));
-        yield* service.remember(
-          rememberRequest(projectId, "GC sweep trigger fact", { turnId: "turn-gc-2" }),
-        );
+        yield* remember(service, projectId, "GC sweep trigger fact", { turnId: "turn-gc-2" });
 
         const remaining = (yield* sql<{
           readonly operation_id: string;
@@ -1003,49 +894,25 @@ layer("MindService", (it) => {
         assert.lengthOf(remaining, 3);
 
         // Forgetting cannot invalidate the original turn's replay marker.
-        yield* service.forget({
-          memoryId: first.memoryId,
-          projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
-        const replay = yield* service.remember(
-          rememberRequest(projectId, text, { turnId: "turn-gc-1" }),
-        );
+        yield* forgetMemory(service, projectId, first.memoryId, null);
+        const replay = yield* remember(service, projectId, text, { turnId: "turn-gc-1" });
         assert.strictEqual(replay.replayed, true);
         assert.strictEqual(replay.memoryId, first.memoryId);
-        assert.isTrue(Option.isNone(yield* repository.getById({ memoryId: first.memoryId })));
+        assert.isFalse(yield* hasMemory(repository, first.memoryId));
       }),
   );
 
   it.effect("the sweep deletes at most 100 memories per run and resumes next interval", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.sweepBound);
-      yield* ensureProjectRow(PROJECTS.sweepBound);
-      const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
+      const { service, repository, projectId } = yield* setup("sweepBound");
       for (let index = 0; index < 105; index++) {
-        yield* seedMemory({
-          projectId,
+        yield* seedAged(projectId, {
           textHash: `sweep-bound-${index}`,
           text: `sweep bound filler ${index}`,
           peakWeight: 0.05,
-          createdAt: aged,
-          lastAccessedAt: aged,
         });
       }
-      const trigger = (text: string) =>
-        service.remember({
-          projectId,
-          text,
-          type: "semantic",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
+      const trigger = (text: string) => userRemember(service, projectId, text);
       const eligible = () =>
         repository
           .list({ projectId, nowIso: new Date().toISOString() })
@@ -1065,20 +932,14 @@ layer("MindService", (it) => {
 
   it.effect("query recall on CJK, punctuation-only, and cap-edge queries returns empty", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.ftsEdge);
-      yield* ensureProjectRow(PROJECTS.ftsEdge);
-      yield* service.remember(
-        rememberRequest(projectId, "Use bun run test, never bun test.", {
-          turnId: "turn-fts-edge",
-        }),
-      );
+      const { service, projectId } = yield* setup("ftsEdge");
+      yield* remember(service, projectId, "Use bun run test, never bun test.", {
+        turnId: "turn-fts-edge",
+      });
 
       // None of these may throw; FTS has no indexable match for them.
       for (const query of ["日本語テスト", "!!!", '"', "?", "x".repeat(200)]) {
-        const result = yield* service.recall({ projectId, query });
-        assert.deepStrictEqual(result.items, [], query);
+        assert.deepStrictEqual((yield* service.recall({ projectId, query })).items, [], query);
       }
       // The guard did not break normal queries.
       const hit = yield* service.recall({ projectId, query: "bun" });
@@ -1088,10 +949,7 @@ layer("MindService", (it) => {
 
   it.effect("query recall defaults to 8 items", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.queryLimit);
-      yield* ensureProjectRow(PROJECTS.queryLimit);
+      const { service, projectId } = yield* setup("queryLimit");
       for (let index = 0; index < 10; index++) {
         yield* seedMemory({
           projectId,
@@ -1106,9 +964,7 @@ layer("MindService", (it) => {
 
   it.effect("the global list pairs the bounded page with the true total", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
+      const { service, repository } = yield* setup("globalList");
       const all = yield* service.list({});
       assert.strictEqual(all.count, yield* repository.count({}));
       assert.isTrue(all.memories.length <= all.count);
@@ -1118,33 +974,24 @@ layer("MindService", (it) => {
 
   it.effect("update edits text and type, touches the decay anchor, and records a revision", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.update);
-      yield* ensureProjectRow(PROJECTS.update);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "Original update fact", { turnId: "turn-update-create" }),
-      );
-      const before = Option.getOrThrow(
-        yield* repository.getById({ memoryId: remembered.memoryId }),
-      );
+      const { service, repository, sql, projectId } = yield* setup("update");
+      const remembered = yield* remember(service, projectId, "Original update fact", {
+        turnId: "turn-update-create",
+      });
+      const before = yield* getMemory(repository, remembered.memoryId);
 
       yield* TestClock.adjust(Duration.hours(1));
-      const updated = yield* service.update({
+      const updated = yield* updateMemory(
+        service,
         projectId,
-        memoryId: remembered.memoryId,
-        text: "  Revised update fact  ",
-        type: "decision",
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: null,
-      });
+        remembered.memoryId,
+        "  Revised update fact  ",
+        { type: "decision" },
+      );
       // Trimmed, retyped, and retrievable by the new text.
       assert.strictEqual(updated.text, "Revised update fact");
       assert.strictEqual(updated.type, "decision");
-      const after = Option.getOrThrow(yield* repository.getById({ memoryId: remembered.memoryId }));
+      const after = yield* getMemory(repository, remembered.memoryId);
       assert.strictEqual(after.text, "Revised update fact");
       assert.strictEqual(after.type, "decision");
       // Touch only: the anchor moves, peak weight and access count never do.
@@ -1170,103 +1017,63 @@ layer("MindService", (it) => {
 
   it.effect("update rejects a collision with another memory's text", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.updateDupe);
-      yield* ensureProjectRow(PROJECTS.updateDupe);
-      const first = yield* service.remember(
-        rememberRequest(projectId, "Alpha dupe fact", { turnId: "turn-dupe-a" }),
-      );
-      const second = yield* service.remember(
-        rememberRequest(projectId, "Beta dupe fact", { turnId: "turn-dupe-b" }),
-      );
+      const { service, repository, projectId } = yield* setup("updateDupe");
+      const first = yield* remember(service, projectId, "Alpha dupe fact", {
+        turnId: "turn-dupe-a",
+      });
+      const second = yield* remember(service, projectId, "Beta dupe fact", {
+        turnId: "turn-dupe-b",
+      });
 
       const rejected = yield* Effect.flip(
-        service.update({
-          projectId,
-          memoryId: second.memoryId,
-          text: "Alpha dupe fact",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        }),
+        updateMemory(service, projectId, second.memoryId, "Alpha dupe fact"),
       );
       assert.strictEqual(rejected._tag, "MindTextExistsError");
       if (rejected._tag === "MindTextExistsError") {
         assert.strictEqual(rejected.memoryId, first.memoryId);
       }
       // The loser is untouched.
-      const untouched = Option.getOrThrow(yield* repository.getById({ memoryId: second.memoryId }));
-      assert.strictEqual(untouched.text, "Beta dupe fact");
+      assert.strictEqual((yield* getMemory(repository, second.memoryId)).text, "Beta dupe fact");
     }),
   );
 
   it.effect("update rejects secret-shaped, empty, and oversized text before any write", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.updateSecret);
-      yield* ensureProjectRow(PROJECTS.updateSecret);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "Clean update fact", { turnId: "turn-update-secret-create" }),
-      );
+      const { service, repository, sql, projectId } = yield* setup("updateSecret");
+      const remembered = yield* remember(service, projectId, "Clean update fact", {
+        turnId: "turn-update-secret-create",
+      });
 
       const secret = yield* Effect.flip(
-        service.update({
-          projectId,
-          memoryId: remembered.memoryId,
-          text: "my key ghp_1234567890abcdef",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        }),
+        updateMemory(service, projectId, remembered.memoryId, "my key ghp_1234567890abcdef"),
       );
       assert.strictEqual(secret._tag, "MindSecretRejectedError");
 
       const empty = yield* Effect.flip(
-        service.update({
-          projectId,
-          memoryId: remembered.memoryId,
-          text: "   ",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        }),
+        updateMemory(service, projectId, remembered.memoryId, "   "),
       );
       assert.strictEqual(empty._tag, "MindInvalidTextError");
 
       const long = yield* Effect.flip(
-        service.update({
-          projectId,
-          memoryId: remembered.memoryId,
-          text: "x".repeat(501),
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        }),
+        updateMemory(service, projectId, remembered.memoryId, "x".repeat(501)),
       );
       assert.strictEqual(long._tag, "MindInvalidTextError");
 
       const missing = yield* Effect.flip(
-        service.update({
+        updateMemory(
+          service,
           projectId,
-          memoryId: MindMemoryId.makeUnsafe("memory-missing-update"),
-          text: "No such memory",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        }),
+          MindMemoryId.makeUnsafe("memory-missing-update"),
+          "No such memory",
+        ),
       );
       assert.strictEqual(missing._tag, "MindMemoryNotFoundError");
 
       // Nothing was written: same text, no revisions.
-      const untouched = Option.getOrThrow(
-        yield* repository.getById({ memoryId: remembered.memoryId }),
+      assert.strictEqual(
+        (yield* getMemory(repository, remembered.memoryId)).text,
+        "Clean update fact",
       );
-      assert.strictEqual(untouched.text, "Clean update fact");
       const revisions = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM mind_text_revisions WHERE memory_id = ${remembered.memoryId}
       `;
@@ -1276,20 +1083,15 @@ layer("MindService", (it) => {
 
   it.effect("update retries with the same turn replay without a second revision", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const repository = yield* MindRepository;
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.updateRetry);
-      yield* ensureProjectRow(PROJECTS.updateRetry);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "Retry update fact", { turnId: "turn-update-retry-create" }),
-      );
+      const { service, repository, sql, projectId } = yield* setup("updateRetry");
+      const remembered = yield* remember(service, projectId, "Retry update fact", {
+        turnId: "turn-update-retry-create",
+      });
       const updateInput = {
         projectId,
         memoryId: remembered.memoryId,
         text: "Retried update fact",
-        actor: { kind: "user" } as const,
+        actor: userActor,
         threadId: null,
         turnId: "turn-update-retry",
       } as const;
@@ -1305,37 +1107,21 @@ layer("MindService", (it) => {
       `;
       assert.strictEqual(revisions[0]?.count, 1);
       // Pure no-op: the decay anchor still points at the first apply.
-      const row = Option.getOrThrow(yield* repository.getById({ memoryId: remembered.memoryId }));
+      const row = yield* getMemory(repository, remembered.memoryId);
       assert.strictEqual(row.lastAccessedAt, first.lastAccessedAt);
     }),
   );
 
   it.effect("history merges journal and revision rows oldest-first, without text", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.history);
-      yield* ensureProjectRow(PROJECTS.history);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "History merge fact", { turnId: "turn-history-create" }),
-      );
-      yield* TestClock.adjust(Duration.hours(1));
-      yield* service.confirm({
-        memoryId: remembered.memoryId,
-        projectId,
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: "turn-history-confirm",
+      const { service, projectId } = yield* setup("history");
+      const remembered = yield* remember(service, projectId, "History merge fact", {
+        turnId: "turn-history-create",
       });
       yield* TestClock.adjust(Duration.hours(1));
-      yield* service.update({
-        projectId,
-        memoryId: remembered.memoryId,
-        text: "History merge fact, revised",
-        actor: { kind: "user" },
-        threadId: null,
-        turnId: null,
-      });
+      yield* confirmMemory(service, projectId, remembered.memoryId, "turn-history-confirm");
+      yield* TestClock.adjust(Duration.hours(1));
+      yield* updateMemory(service, projectId, remembered.memoryId, "History merge fact, revised");
 
       const timeline = yield* service.history({ projectId, memoryId: remembered.memoryId });
       assert.deepStrictEqual(
@@ -1346,9 +1132,7 @@ layer("MindService", (it) => {
         assert.isTrue(timeline.entries[index - 1]!.createdAt <= timeline.entries[index]!.createdAt);
       }
       // Op timeline only: entries carry who/when, never text.
-      for (const entry of timeline.entries) {
-        assert.notInclude(Object.keys(entry), "text");
-      }
+      for (const entry of timeline.entries) assert.notInclude(Object.keys(entry), "text");
       assert.deepStrictEqual(timeline.entries[0]?.actor, {
         kind: "agent",
         provider: "codex",
@@ -1373,10 +1157,7 @@ layer("MindService", (it) => {
 
   it.effect("history anchors a journal-less memory on its creation", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.historyEmpty);
-      yield* ensureProjectRow(PROJECTS.historyEmpty);
+      const { service, projectId } = yield* setup("historyEmpty");
       const seeded = yield* seedMemory({ projectId, textHash: "history-empty-stub" });
 
       const timeline = yield* service.history({ projectId, memoryId: seeded.memoryId });
@@ -1388,29 +1169,19 @@ layer("MindService", (it) => {
 
   it.effect("history keeps the newest entries once the timeline exceeds the cap", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.historyCap);
-      yield* ensureProjectRow(PROJECTS.historyCap);
-      const remembered = yield* service.remember(
-        rememberRequest(projectId, "history cap fact", { turnId: "turn-history-cap" }),
-      );
+      const { service, projectId } = yield* setup("historyCap");
+      const remembered = yield* remember(service, projectId, "history cap fact", {
+        turnId: "turn-history-cap",
+      });
       // 1 remember + 105 confirms = 106 entries; the cap keeps the newest 100.
       for (let index = 0; index < 105; index++) {
         yield* TestClock.adjust(Duration.minutes(1));
-        yield* service.confirm({
-          memoryId: remembered.memoryId,
-          projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: `turn-cap-${index}`,
-        });
+        yield* confirmMemory(service, projectId, remembered.memoryId, `turn-cap-${index}`);
       }
 
       const timeline = yield* service.history({ projectId, memoryId: remembered.memoryId });
       assert.lengthOf(timeline.entries, 100);
-      // The oldest entry (the remember itself) fell off; confirms remain,
-      // still oldest-first so the newest activity is the tail.
+      // The remember fell off; confirms remain oldest-first with newest at the tail.
       assert.isTrue(timeline.entries.every((entry) => entry.op === "confirm"));
       for (let index = 1; index < timeline.entries.length; index++) {
         assert.isTrue(timeline.entries[index - 1]!.createdAt <= timeline.entries[index]!.createdAt);
@@ -1420,21 +1191,12 @@ layer("MindService", (it) => {
 
   it.effect("search scans every stored row, scoped or global, weight-desc", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.search);
+      const { service, projectId } = yield* setup("search");
       const otherId = ProjectId.makeUnsafe(PROJECTS.searchOther);
-      yield* ensureProjectRow(PROJECTS.search);
       yield* ensureProjectRow(PROJECTS.searchOther);
-      yield* service.remember(
-        rememberRequest(projectId, "zzqneedle fact alpha", { turnId: "turn-search-1" }),
-      );
-      yield* service.remember(
-        rememberRequest(otherId, "zzqneedle fact beta", { turnId: "turn-search-2" }),
-      );
-      yield* service.remember(
-        rememberRequest(projectId, "unrelated haystack", { turnId: "turn-search-3" }),
-      );
+      yield* remember(service, projectId, "zzqneedle fact alpha", { turnId: "turn-search-1" });
+      yield* remember(service, otherId, "zzqneedle fact beta", { turnId: "turn-search-2" });
+      yield* remember(service, projectId, "unrelated haystack", { turnId: "turn-search-3" });
 
       // Global scope finds matches in every project, including ones whose rows
       // a bounded list page would not have loaded.
@@ -1462,26 +1224,21 @@ layer("MindService", (it) => {
 
   it.effect("recall and search rethrow storage failures instead of returning empty", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      const projectId = ProjectId.makeUnsafe(PROJECTS.recallOutage);
-      yield* ensureProjectRow(PROJECTS.recallOutage);
-      yield* service.remember(
-        rememberRequest(projectId, "zzoutage searchable fact", { turnId: "turn-outage" }),
-      );
+      const { service, sql, projectId } = yield* setup("recallOutage");
+      yield* remember(service, projectId, "zzoutage searchable fact", { turnId: "turn-outage" });
 
       // A missing FTS index is an outage, not a query-syntax problem: it must
-      // surface as a failure rather than an authoritative empty result. The
-      // finalizer restores the index; post-restore recall is not re-queried
-      // because the client's prepared-statement cache replays the failed
-      // prepare for its TTL — a pre-existing client quirk, unrelated here.
+      // surface as a failure rather than an authoritative empty result.
       yield* sql`DROP TABLE mind_memories_fts`;
       yield* Effect.gen(function* () {
-        const recalled = yield* Effect.flip(service.recall({ projectId, query: "zzoutage" }));
-        assert.strictEqual(recalled._tag, "PersistenceSqlError");
-        const searched = yield* Effect.flip(service.search({ projectId, query: "zzoutage" }));
-        assert.strictEqual(searched._tag, "PersistenceSqlError");
+        assert.strictEqual(
+          yield* flipTag(service.recall({ projectId, query: "zzoutage" })),
+          "PersistenceSqlError",
+        );
+        assert.strictEqual(
+          yield* flipTag(service.search({ projectId, query: "zzoutage" })),
+          "PersistenceSqlError",
+        );
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
@@ -1497,24 +1254,15 @@ layer("MindService", (it) => {
     "a failed sweep cannot fail the committed mutation, and a failed prune journal rolls the delete back",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.sweepIsolate);
-        yield* ensureProjectRow(PROJECTS.sweepIsolate);
-        const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-        const eligible = yield* seedMemory({
-          projectId: ProjectId.makeUnsafe(PROJECTS.sweepIsolate),
+        const { service, repository, sql, projectId } = yield* setup("sweepIsolate");
+        const eligible = yield* seedAged(projectId, {
           textHash: "sweep-isolate-eligible",
           text: "old weak fact",
           peakWeight: 0.05,
           accessCount: 0,
-          createdAt: aged,
-          lastAccessedAt: aged,
         });
         const healthy = yield* seedMemory({
-          projectId: ProjectId.makeUnsafe(PROJECTS.sweepIsolate),
+          projectId,
           textHash: "sweep-isolate-healthy",
           text: "healthy fact",
         });
@@ -1526,39 +1274,17 @@ layer("MindService", (it) => {
           BEGIN SELECT RAISE(FAIL, 'journal poisoned'); END
         `;
         // The post-commit sweep fails on the journal insert: the delete+journal
-        // pair rolls back (the eligible row survives, unjournaled) and the
-        // committed confirm still reports success instead of a cleanup error.
-        const confirmed = yield* service.confirm({
-          memoryId: healthy.memoryId,
-          projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
+        // pair rolls back and the committed confirm still reports success.
+        const confirmed = yield* confirmMemory(service, projectId, healthy.memoryId, null);
         assert.strictEqual(confirmed.memoryId, healthy.memoryId);
         assert.strictEqual(confirmed.accessCount, 1);
-        assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: eligible.memoryId })));
-        assert.isTrue(
-          Option.isNone(
-            yield* repository.findJournalOp({
-              memoryId: eligible.memoryId,
-              op: "prune",
-              turnId: null,
-            }),
-          ),
-        );
+        assert.isTrue(yield* hasMemory(repository, eligible.memoryId));
+        assert.isFalse(yield* hasJournal(repository, eligible.memoryId, "prune", null));
 
-        // The failure left the sweep un-armed, so the next mutation retries it:
-        // with the journal healthy again the eligible row prunes for real.
+        // The failure left the sweep un-armed, so the next mutation retries it.
         yield* sql`DROP TRIGGER mind_test_fail_prune_journal`;
-        yield* service.confirm({
-          memoryId: healthy.memoryId,
-          projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
-        assert.isTrue(Option.isNone(yield* repository.getById({ memoryId: eligible.memoryId })));
+        yield* confirmMemory(service, projectId, healthy.memoryId, null);
+        assert.isFalse(yield* hasMemory(repository, eligible.memoryId));
       }).pipe(
         Effect.ensuring(
           Effect.gen(function* () {
@@ -1573,24 +1299,13 @@ layer("MindService", (it) => {
     "update with already-matching content records a durable receipt instead of inferring replay",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.updateReceipt);
-        yield* ensureProjectRow(PROJECTS.updateReceipt);
-        const remembered = yield* service.remember(
-          rememberRequest(projectId, "Receipt target fact", { turnId: "turn-receipt-create" }),
-        );
+        const { service, repository, projectId } = yield* setup("updateReceipt");
+        const remembered = yield* remember(service, projectId, "Receipt target fact", {
+          turnId: "turn-receipt-create",
+        });
         // A UI edit (turnId null) leaves the text this turn will request — the
         // matching content is not evidence this turn applied anything.
-        yield* service.update({
-          projectId,
-          memoryId: remembered.memoryId,
-          text: "Receipt target revised",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
+        yield* updateMemory(service, projectId, remembered.memoryId, "Receipt target revised");
         const updated = yield* service.update({
           projectId,
           memoryId: remembered.memoryId,
@@ -1610,21 +1325,11 @@ layer("MindService", (it) => {
             }),
           ),
         );
-        const revisions = yield* repository.listRevisions({
-          memoryId: remembered.memoryId,
-        });
-        assert.lengthOf(revisions, 1);
+        assert.lengthOf(yield* repository.listRevisions({ memoryId: remembered.memoryId }), 1);
 
         // The receipt keeps a later retry consistent even after the content
         // moved on: the turn replays the current row rather than re-applying.
-        yield* service.update({
-          projectId,
-          memoryId: remembered.memoryId,
-          text: "Moved on",
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: null,
-        });
+        yield* updateMemory(service, projectId, remembered.memoryId, "Moved on");
         const replay = yield* service.update({
           projectId,
           memoryId: remembered.memoryId,
@@ -1639,14 +1344,12 @@ layer("MindService", (it) => {
 
   it.effect("list ranks one global page by effective weight across projects", () =>
     Effect.gen(function* () {
-      const service = yield* MindService;
-      yield* runMigrations();
-      yield* ensureProjectRow(PROJECTS.globalList);
+      const { service, projectId: globalListId } = yield* setup("globalList");
       yield* ensureProjectRow(PROJECTS.globalListOther);
       const nowMillis = yield* Clock.currentTimeMillis;
       const daysAgo = (days: number) => new Date(nowMillis - days * DAY_MS).toISOString();
       const pinnedMid = yield* seedMemory({
-        projectId: ProjectId.makeUnsafe(PROJECTS.globalList),
+        projectId: globalListId,
         textHash: "global-list-pinned",
         text: "pinned mid fact",
         type: "semantic",
@@ -1654,8 +1357,7 @@ layer("MindService", (it) => {
         pinned: true,
       });
       // 2 days idle on a decision (6-day stability): weight ~e^(-1/3)≈0.72 —
-      // it must outrank the fresh and pinned rows below it; a recency
-      // ordering would bury it.
+      // it must outrank the fresh and pinned rows below it.
       const agedStrong = yield* seedMemory({
         projectId: ProjectId.makeUnsafe(PROJECTS.globalListOther),
         textHash: "global-list-strong",
@@ -1674,9 +1376,8 @@ layer("MindService", (it) => {
       });
 
       const result = yield* service.list({});
-      // The shared suite database holds other tests' rows; assert the relative
-      // order of this test's rows inside the global page (all three outrank the
-      // ~0.6 fresh-noise floor, so the cap cannot cut them).
+      // The shared suite database holds other tests' rows; assert relative
+      // order of this test's rows inside the global page.
       const mine = new Set([pinnedMid.memoryId, agedStrong.memoryId, recentLow.memoryId]);
       assert.deepStrictEqual(
         result.memories.filter((memory) => mine.has(memory.memoryId)).map((m) => m.memoryId),
@@ -1690,22 +1391,15 @@ layer("MindService", (it) => {
       assert.strictEqual(result.cap, MIND_MEMORY_PROJECT_CAP);
     }),
   );
+
   it.effect("rechecks a sweep candidate after a concurrent pin", () =>
     Effect.gen(function* () {
-      yield* runMigrations();
-      const repository = yield* MindRepository;
-      const projectId = ProjectId.makeUnsafe("project-mind-prune-race");
-      yield* ensureProjectRow(projectId);
-      const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-      const memory = yield* seedMemory({
-        projectId,
-        peakWeight: 0.05,
-        createdAt: aged,
-        lastAccessedAt: aged,
-      });
+      const { repository, projectId } = yield* setupWith(
+        ProjectId.makeUnsafe("project-mind-prune-race"),
+      );
+      const memory = yield* seedAged(projectId, { peakWeight: 0.05 });
       let raced = false;
-      const racingRepository = {
-        ...repository,
+      const service = yield* serviceWithRepository(repository, {
         list: (input: Parameters<typeof repository.list>[0]) =>
           repository.list(input).pipe(
             Effect.tap(() =>
@@ -1716,16 +1410,7 @@ layer("MindService", (it) => {
               }),
             ),
           ),
-      };
-      const service = yield* Effect.gen(function* () {
-        return yield* MindService;
-      }).pipe(
-        Effect.provide(
-          Layer.fresh(MindServiceLive).pipe(
-            Layer.provide(Layer.succeed(MindRepository, racingRepository)),
-          ),
-        ),
-      );
+      });
       yield* service.remember(rememberRequest(projectId, "Trigger the first sweep"));
       assert.isTrue(raced);
       const saved = yield* repository.getById({ memoryId: memory.memoryId });
@@ -1733,6 +1418,7 @@ layer("MindService", (it) => {
       if (Option.isSome(saved)) assert.isTrue(saved.value.pinned);
     }),
   );
+
   it.effect.each([
     ["remember", "opt-out"],
     ["remember", "retired turn"],
@@ -1744,13 +1430,7 @@ layer("MindService", (it) => {
       const projectId = ProjectId.makeUnsafe(
         `project-mind-prune-revocation-${operation}-${revocation}`,
       );
-      const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-      const weak = yield* seedMemory({
-        projectId,
-        peakWeight: 0.05,
-        createdAt: aged,
-        lastAccessedAt: aged,
-      });
+      const weak = yield* seedAged(projectId, { peakWeight: 0.05 });
       const target = yield* seedMemory({ projectId });
       yield* repository.setProjectSettings({ projectId, enabled: true });
       const turnEnded = new Error("The test turn ended.");
@@ -1764,21 +1444,12 @@ layer("MindService", (it) => {
           : Effect.sync(() => {
               turnActive = false;
             });
-      const service = yield* Effect.service(MindService).pipe(
-        Effect.provide(
-          Layer.fresh(MindServiceLive).pipe(
-            Layer.provide(
-              Layer.succeed(MindRepository, {
-                ...repository,
-                list: (input) =>
-                  repository
-                    .list(input)
-                    .pipe(Effect.tap(() => (input.projectId === projectId ? revoke : Effect.void))),
-              }),
-            ),
-          ),
-        ),
-      );
+      const service = yield* serviceWithRepository(repository, {
+        list: (input) =>
+          repository
+            .list(input)
+            .pipe(Effect.tap(() => (input.projectId === projectId ? revoke : Effect.void))),
+      });
 
       if (operation === "remember") {
         const error = yield* Effect.flip(
@@ -1794,7 +1465,7 @@ layer("MindService", (it) => {
           {
             projectId,
             memoryId: target.memoryId,
-            actor: { kind: "agent", provider: "codex" },
+            actor: agentActor,
             threadId: null,
             turnId: "turn-mind-prune-revocation",
           },
@@ -1807,10 +1478,11 @@ layer("MindService", (it) => {
       } else {
         assert.isFalse(turnActive);
       }
-      assert.isTrue(Option.isSome(yield* repository.getById({ memoryId: weak.memoryId })));
+      assert.isTrue(yield* hasMemory(repository, weak.memoryId));
       assert.strictEqual(yield* repository.count({ projectId }), 2);
     }),
   );
+
   it.effect("does not conceal FTS corruption or missing tokenizer errors", () =>
     Effect.gen(function* () {
       yield* runMigrations();
@@ -1820,44 +1492,28 @@ layer("MindService", (it) => {
         "no such tokenizer: unicode61",
       ]) {
         const failure = new PersistenceSqlError({ operation: "test", detail });
-        const service = yield* Effect.gen(function* () {
-          return yield* MindService;
-        }).pipe(
-          Effect.provide(
-            Layer.fresh(MindServiceLive).pipe(
-              Layer.provide(
-                Layer.succeed(MindRepository, {
-                  ...repository,
-                  searchCandidates: () => Effect.fail(failure),
-                  searchAllCandidates: () => Effect.fail(failure),
-                }),
-              ),
-            ),
-          ),
-        );
+        const service = yield* serviceWithRepository(repository, {
+          searchCandidates: () => Effect.fail(failure),
+          searchAllCandidates: () => Effect.fail(failure),
+        });
         const projectId = ProjectId.makeUnsafe("project-mind-fts-corrupt");
-        const recalled = yield* Effect.flip(service.recall({ projectId, query: "fact" }));
-        assert.strictEqual(recalled, failure);
-        const searched = yield* Effect.flip(service.search({ query: "fact" }));
-        assert.strictEqual(searched, failure);
+        assert.strictEqual(
+          yield* Effect.flip(service.recall({ projectId, query: "fact" })),
+          failure,
+        );
+        assert.strictEqual(yield* Effect.flip(service.search({ query: "fact" })), failure);
       }
     }),
   );
+
   it.effect(
     "a failed journal write rolls the confirm, pin, and forget mutations back atomically",
     () =>
       Effect.gen(function* () {
-        const service = yield* MindService;
-        const repository = yield* MindRepository;
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
-        const projectId = ProjectId.makeUnsafe(PROJECTS.txn);
-        yield* ensureProjectRow(PROJECTS.txn);
-        const remembered = yield* service.remember(
-          rememberRequest(projectId, "Transaction rollback target", {
-            turnId: "turn-txn-create",
-          }),
-        );
+        const { service, repository, sql, projectId } = yield* setup("txn");
+        const remembered = yield* remember(service, projectId, "Transaction rollback target", {
+          turnId: "turn-txn-create",
+        });
 
         // A BEFORE INSERT trigger that aborts every journal write stands in for
         // a crash between the row mutation and its durable marker.
@@ -1869,37 +1525,24 @@ layer("MindService", (it) => {
             END`,
           () =>
             Effect.gen(function* () {
-              const confirmError = yield* Effect.flip(
-                service.confirm({
-                  memoryId: remembered.memoryId,
-                  projectId,
-                  actor: { kind: "user" },
-                  threadId: null,
-                  turnId: "turn-txn-confirm",
-                }),
+              assert.strictEqual(
+                yield* flipTag(
+                  confirmMemory(service, projectId, remembered.memoryId, "turn-txn-confirm"),
+                ),
+                "PersistenceSqlError",
               );
-              assert.strictEqual(confirmError._tag, "PersistenceSqlError");
-              const pinError = yield* Effect.flip(
-                service.setPinned({
-                  memoryId: remembered.memoryId,
-                  projectId,
-                  pinned: true,
-                  actor: { kind: "user" },
-                  threadId: null,
-                  turnId: "turn-txn-pin",
-                }),
+              assert.strictEqual(
+                yield* flipTag(
+                  pinMemory(service, projectId, remembered.memoryId, true, "turn-txn-pin"),
+                ),
+                "PersistenceSqlError",
               );
-              assert.strictEqual(pinError._tag, "PersistenceSqlError");
-              const forgetError = yield* Effect.flip(
-                service.forget({
-                  memoryId: remembered.memoryId,
-                  projectId,
-                  actor: { kind: "user" },
-                  threadId: null,
-                  turnId: "turn-txn-forget",
-                }),
+              assert.strictEqual(
+                yield* flipTag(
+                  forgetMemory(service, projectId, remembered.memoryId, "turn-txn-forget"),
+                ),
+                "PersistenceSqlError",
               );
-              assert.strictEqual(forgetError._tag, "PersistenceSqlError");
             }),
           () =>
             sql`DROP TRIGGER IF EXISTS mind_journal_fail_insert`.pipe(
@@ -1908,7 +1551,7 @@ layer("MindService", (it) => {
         );
 
         // Nothing landed: the row is untouched, no journal rows, no receipt.
-        const row = Option.getOrThrow(yield* repository.getById({ memoryId: remembered.memoryId }));
+        const row = yield* getMemory(repository, remembered.memoryId);
         assert.strictEqual(row.peakWeight, 0.6);
         assert.strictEqual(row.accessCount, 0);
         assert.strictEqual(row.pinned, false);
@@ -1917,11 +1560,7 @@ layer("MindService", (it) => {
           ["pin", "turn-txn-pin"],
           ["forget", "turn-txn-forget"],
         ] as const) {
-          assert.isTrue(
-            Option.isNone(
-              yield* repository.findJournalOp({ memoryId: remembered.memoryId, op, turnId }),
-            ),
-          );
+          assert.isFalse(yield* hasJournal(repository, remembered.memoryId, op, turnId));
         }
         assert.isTrue(
           Option.isNone(
@@ -1933,13 +1572,12 @@ layer("MindService", (it) => {
         );
 
         // With the fault cleared the same operations succeed normally.
-        const confirmed = yield* service.confirm({
-          memoryId: remembered.memoryId,
+        const confirmed = yield* confirmMemory(
+          service,
           projectId,
-          actor: { kind: "user" },
-          threadId: null,
-          turnId: "turn-txn-confirm",
-        });
+          remembered.memoryId,
+          "turn-txn-confirm",
+        );
         assert.strictEqual(confirmed.weight, 0.75);
         assert.strictEqual(confirmed.accessCount, 1);
       }),
