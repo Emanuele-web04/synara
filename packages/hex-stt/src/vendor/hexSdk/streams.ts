@@ -9,7 +9,6 @@ import type {
   RequestOptions,
   StreamCreateOptions,
   StreamEvent,
-  StreamFinishOptions,
   StreamHandle,
   StreamResult,
   StreamSampleFormat,

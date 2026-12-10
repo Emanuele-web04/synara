@@ -320,9 +320,13 @@ export const decodeProgress = (value: unknown): ModelProgress | "ok" => {
       const error = record(input.error);
       const code = error && string(error.code);
       const message = error && string(error.message);
-      throw new HexError("model-prepare-failed", message ?? "HEX could not prepare the model", {
-        ...(code === undefined ? {} : { remoteCode: code }),
-      });
+      const options: { remoteCode?: string } = {};
+      if (code !== undefined) options.remoteCode = code;
+      throw new HexError(
+        "model-prepare-failed",
+        message ?? "HEX could not prepare the model",
+        options,
+      );
     }
     default:
       return invalid("model progress event");

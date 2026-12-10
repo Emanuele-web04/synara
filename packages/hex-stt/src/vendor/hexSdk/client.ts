@@ -88,6 +88,8 @@ const combineSignals = (first: AbortSignal, second?: AbortSignal): AbortSignal =
 const languageSuffix = (language?: string): string =>
   language === undefined ? "" : `?${new URLSearchParams({ language })}`;
 
+const dictationHeaders = (ownerToken: string) => ({ "x-hex-dictation-token": ownerToken });
+
 export const makeClient = (
   endpoint: EmbeddedEndpoint,
   transport: typeof globalThis.fetch,
@@ -299,8 +301,6 @@ export const makeClient = (
       },
     };
   };
-
-  const dictationHeaders = (ownerToken: string) => ({ "x-hex-dictation-token": ownerToken });
 
   const levelStream = (id: number, ownerToken: string): AsyncIterable<DictationLevel> =>
     boundedStream(32, "HEX dictation level stream failed", async (push, streamSignal) => {

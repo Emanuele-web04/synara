@@ -23,7 +23,7 @@ interface LocalVoiceStatusState {
 
 let inFlight: Promise<void> | null = null;
 
-export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set, get) => ({
+export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set) => ({
   status: null,
   fetchedAt: 0,
   refresh: async () => {
