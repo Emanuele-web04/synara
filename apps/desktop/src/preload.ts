@@ -532,9 +532,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         : ipcRenderer.sendSync(IPC.storageMigration.read),
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
-  server: {
-    transcribeVoice: (input) => ipcRenderer.invoke(IPC.transcribeVoice, input),
-  },
   browser: {
     vault: {
       snapshot: () => ipcRenderer.invoke(IPC.browser.vault.snapshot),

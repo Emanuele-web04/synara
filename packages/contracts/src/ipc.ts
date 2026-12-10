@@ -1324,11 +1324,6 @@ export interface DesktopBridge {
     readSnapshot: () => SynaraStorageSnapshot | null;
     acknowledgeSnapshot: () => Promise<void>;
   };
-  server?: {
-    transcribeVoice: (
-      input: ServerVoiceTranscriptionInput,
-    ) => Promise<ServerVoiceTranscriptionResult>;
-  };
   browser: BrowserControlMethods & {
     annotations: BrowserAnnotationMethods;
     onBrowserUseOpenPanelRequest: (
