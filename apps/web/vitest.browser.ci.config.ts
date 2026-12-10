@@ -27,15 +27,20 @@ export const CHAT_SLICE_COUNTS = {
 } as const;
 
 // Native placement put EventRouter (40 s of tests) on shard 9 beside the
-// lightest shard, 10. These four files move from 9 to 10 so the pair on
-// components 5/5 is balanced; every other file keeps its native shard
-// (.github/CI.md).
+// lightest shard, 10, so four files move from 9 to 10. Per-file times from 11
+// warm runs then left shard 7 heaviest and shards 3 and 10 lightest, so four
+// more files move. Every other file keeps its native shard (.github/CI.md,
+// "Component shard pins").
 const componentSequencer = createPinnedShardSequencer({
   10: {
     "src/components/chat/group/GroupSettingsDialog.browser.tsx": 10,
     "src/components/SafariAccessOnboarding.browser.tsx": 10,
     "src/components/settings/SyncKeyPairingPanel.browser.tsx": 10,
     "src/components/useRouteSpaceSync.browser.tsx": 10,
+    "src/components/canvas/editor/CanvasAgentReveal.browser.tsx": 3,
+    "src/components/canvas/editor/CanvasCamera.browser.tsx": 10,
+    "src/components/chat/project/ProjectPanel.browser.tsx": 10,
+    "src/components/SidebarSearchPalette.browser.tsx": 10,
   },
 });
 

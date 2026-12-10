@@ -175,6 +175,10 @@ describe("browser CI partitions", () => {
       "src/components/SafariAccessOnboarding.browser.tsx": 10,
       "src/components/settings/SyncKeyPairingPanel.browser.tsx": 10,
       "src/components/useRouteSpaceSync.browser.tsx": 10,
+      "src/components/canvas/editor/CanvasAgentReveal.browser.tsx": 3,
+      "src/components/canvas/editor/CanvasCamera.browser.tsx": 10,
+      "src/components/chat/project/ProjectPanel.browser.tsx": 10,
+      "src/components/SidebarSearchPalette.browser.tsx": 10,
     };
     for (const [file, index] of Object.entries(expectedPins)) {
       expect(shards[index - 1]!.configured).toContain(file);

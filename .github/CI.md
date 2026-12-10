@@ -475,9 +475,10 @@ The browser lane is now nine jobs of two processes each. The component files run
 as ten native Vitest shards on five runners instead of six shards on three. The six-shard pins are gone because they were
 measured for that layout. In the first two runs of the new layout shard 9/10
 took 109–110 s beside 51–52 s for 10/10: native placement puts
-`EventRouter.browser.tsx` (40 s of tests) on 9. Five files now move from 9 to
-10, which evens the estimated load of the pair at about 72 s each. ChatView
-keeps its three projects and runs as eight processes instead of six.
+`EventRouter.browser.tsx` (40 s of tests) on 9. Four files move from 9 to 10,
+which evens the estimated load of the pair at about 72 s each (four more moved
+later, see [component shard pins](#component-shard-pins)). ChatView keeps its
+three projects and runs as eight processes instead of six.
 
 Each ChatView project is split by the length of the full test name modulo its
 slice count (`VITEST_BROWSER_CHAT_SLICE=2/3`), replacing the keyword pairs. Every
@@ -1762,6 +1763,52 @@ the Core guard). In a pull request run, look for `Restored compiler cache
 entries: N from main, M in total` in setup and `Compiler cache entries compiled
 by this lane` in `Save web transform cache`. The run after a push that compiled
 should show M > N, a zero count and no save.
+
+### Component shard pins
+
+Warm component shards took 73–112 s (step medians 101, 106, 73, 96, 98, 89,
+112, 97, 106 and 74 s for shards 1–10), so the five component jobs finished
+up to 39 s apart. Eleven runs had logs for all five component jobs, and in each
+of them every file line landed in the job that Vitest's shard hash and the
+four pins assign it to. Within a process a file's cost is the time since the
+previous file finished. The first file of a process also carries the process
+startup: 11.2 s at the median, after removing its test time and the 1.30 s
+median between-file overhead. Summing the medians reproduces each shard's
+measured span within 6 s.
+
+The proposed pins counted `SidebarActivityView.browser.tsx` at 18.7 s. It is
+the first file of its process in all eleven runs, and about 12 s of that is
+startup, which stays with the shard. A greedy search over the eleven runs,
+scoring each candidate with each run's own file times, moved four files whose
+times vary by at most 4 s:
+
+```text
+File                                         From  To   Median (s)
+canvas/editor/CanvasAgentReveal.browser.tsx    7    3     17.3
+canvas/editor/CanvasCamera.browser.tsx         9   10      6.6
+chat/project/ProjectPanel.browser.tsx          2   10      4.9
+SidebarSearchPalette.browser.tsx               5   10      4.7
+```
+
+Per-run model, seconds (shard medians; the slowest lane and the lane sum are
+means over the eleven runs):
+
+```text
+Layout          Shards 1-10                          Lanes 1/5-5/5               Slowest lane  Lane sum
+Four pins       99 103 73 94 96 92 107 94 98 74      103 95 97 107 98                114.0      515.8
+Proposed pins   93 96 86 94 96 99 90 94 88 95        96 95 99 94 95                  109.2      493.4
+Eight pins      99 98 90 94 92 92 90 94 92 91        99 95 92 94 92                  107.6      488.5
+```
+
+The eight pins save about 6 s on the slowest component lane and 27
+runner-seconds per run in warm runs. The component budget stays at 330 s: it
+covers the cold and recompiling states, whose p95 this change barely moves, and
+1.25 × p95 still rounds up to 330 s.
+
+Unmeasured on hosted runners. In a warm run each `Browser test (components
+k/10)` step should take 90–100 s, and components 4/5 about 13 s less than
+before. `scripts/browser-ci-partitions.test.ts` fails if a pin moves, is
+dropped or another file leaves its native shard.
 
 ## Rejected experiments and external-service limits
 
