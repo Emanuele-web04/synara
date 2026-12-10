@@ -5,6 +5,22 @@ import {
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment";
 import { EnvironmentId, type HostConnection, type RemoteAgentCall } from "@synara/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { afterEach, vi } from "vitest";
+
+/** Watch gates are a Mates feature: this host grants Mates unless a test withholds Alto. */
+const matesHost = vi.hoisted(() => ({ altoGranted: true }));
+vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
+  return {
+    ...actual,
+    isServerMatesEnabled: () => true,
+    requiresServerAlto: () => !matesHost.altoGranted,
+    checkServerAltoAccess: async () => matesHost.altoGranted,
+  };
+});
+afterEach(() => {
+  matesHost.altoGranted = true;
+});
 import type { ModelInfo, Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AutomationCreateInput,
@@ -6061,6 +6077,27 @@ describe("AgentGateway", () => {
       assert.isTrue(isToolError(malformed.result));
       assert.include(toolErrorText(malformed.result), "Invalid watch gate");
       assert.equal(harness.automationCreates.length, 1);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("refuses a watch gate on a host without Mates access", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      matesHost.altoGranted = false;
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: {
+          name: "watch PR 12",
+          prompt: "say what changed",
+          everyMinutes: 10,
+          watchGate: { type: "pr-checks", repository: "acme/app", number: 12 },
+        },
+      });
+      assert.isTrue(isToolError(response.result));
+      assert.include(toolErrorText(response.result), "only available to Mates");
+      assert.equal(harness.automationCreates.length, 0);
     }).pipe(Effect.provide(gatewayLayer));
   });
 

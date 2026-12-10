@@ -31,6 +31,11 @@ import {
   AUTOMATION_NAME_AUTHORING_GUIDANCE,
   AUTOMATION_PROMPT_AUTHORING_GUIDANCE,
 } from "./automationAuthoringGuidance.ts";
+import {
+  checkServerAltoAccess,
+  isServerMatesEnabled,
+  requiresServerAlto,
+} from "../mates/matesGate.ts";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol.ts";
 import { AgentGatewayTargetError } from "./targetResolver.ts";
 import {
@@ -180,6 +185,23 @@ const WATCH_GATE_INPUT_SCHEMA = {
   description:
     "Heartbeat only, with a repeating schedule. Synara checks this itself before each tick and wakes the run only when the value changed since the last check (the first check records a baseline; at most 4 wakes a day); the run is told what changed. pr-checks: a PR's state, checks and merge state. branch-head: a branch's head commit. url: an https page's status and content hash. Prefer it over a prompt that polls.",
 } as const;
+
+/**
+ * Watch gates are a Mates feature: a gate is refused on a host where Mates are off, or require
+ * Synara Alto the host does not hold. Removing a gate (null) is always allowed.
+ */
+const requireWatchGateAccess = (watchGate: AutomationWatchGate | null | undefined) =>
+  Effect.gen(function* () {
+    if (!watchGate) return;
+    const allowed =
+      isServerMatesEnabled() &&
+      (!requiresServerAlto() || (yield* Effect.promise(() => checkServerAltoAccess())));
+    if (!allowed) {
+      return yield* Effect.fail(
+        new ToolInputError('Argument "watchGate" is only available to Mates on this host.'),
+      );
+    }
+  });
 
 function decodeWatchGate(args: Record<string, unknown>): AutomationWatchGate | null | undefined {
   if (!hasOwnArg(args, "watchGate")) return undefined;
@@ -503,6 +525,7 @@ export function makeAgentGatewayAutomationTools(
             : requestedFailureThreshold;
         const completionPolicy = decodeCompletionPolicy(args) ?? { type: "none" as const };
         const watchGate = decodeWatchGate(args) ?? null;
+        yield* requireWatchGateAccess(watchGate);
         const notificationPolicy = readNotificationPolicy(args) ?? "all";
         const suggested = readBooleanArg(args, "suggested") ?? false;
         const requestedEnabled = readBooleanArg(args, "enabled");
@@ -847,6 +870,7 @@ export function makeAgentGatewayAutomationTools(
           throw new ToolInputError('Missing required argument "notificationPolicy".');
         }
         const watchGate = decodeWatchGate(args);
+        yield* requireWatchGateAccess(watchGate);
         const explicitTarget = readModelSelectionArg(args, "target");
         if (explicitTarget !== undefined && automationRequiresTargetThread(definition.mode)) {
           throw new ToolInputError(
