@@ -16,7 +16,7 @@ import {
   collectSnoozeReminderCandidates,
   completedThreadNotificationKey,
   isNotificationRuntimeFreshTimestamp,
-  latestReplyFirstLine,
+  readTurnReply,
   shouldAttemptSystemTaskNotification,
   shouldShowThreadNotificationToast,
 } from "./taskCompletion.logic";
@@ -983,7 +983,7 @@ describe("buildMateCompletionCopy", () => {
   });
 });
 
-describe("latestReplyFirstLine", () => {
+describe("readTurnReply", () => {
   const turn = (turnId: string) => ({
     turnId: TurnId.makeUnsafe(turnId),
     state: "completed" as const,
@@ -1003,19 +1003,39 @@ describe("latestReplyFirstLine", () => {
     streaming: false,
   });
 
-  it("reads the reply's first line once its text is here", () => {
+  it("reads the reply once its text is here", () => {
     const thread = makeThread({ latestTurn: turn("turn-1"), messages: [reply("**Done.**\nMore")] });
-    expect(latestReplyFirstLine(thread, TurnId.makeUnsafe("turn-1"))).toBe("Done.");
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({
+      kind: "arrived",
+      assistantFirstLine: "Done.",
+      assistantSummary: "Done. More",
+    });
   });
 
-  it("is null while the settled turn's reply has not arrived", () => {
+  it("has no first line for a reply with no prose, but keeps its summary", () => {
+    const thread = makeThread({
+      latestTurn: turn("turn-1"),
+      messages: [reply("```\nbun test\n```")],
+    });
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({
+      kind: "arrived",
+      assistantFirstLine: null,
+      assistantSummary: "bun test",
+    });
+  });
+
+  it("is pending while the settled turn's reply has not arrived", () => {
     const thread = makeThread({ latestTurn: turn("turn-1"), messages: [] });
-    expect(latestReplyFirstLine(thread, TurnId.makeUnsafe("turn-1"))).toBeNull();
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "pending" });
   });
 
-  it("is null once a later turn has started", () => {
+  it("is superseded once a later turn has started, so its alert stays quiet", () => {
     const thread = makeThread({ latestTurn: turn("turn-2"), messages: [reply("Done.")] });
-    expect(latestReplyFirstLine(thread, TurnId.makeUnsafe("turn-1"))).toBeNull();
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "superseded" });
+  });
+
+  it("is superseded once the chat is gone", () => {
+    expect(readTurnReply(undefined, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "superseded" });
   });
 });
 
