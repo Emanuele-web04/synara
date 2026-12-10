@@ -31,6 +31,7 @@ import {
 const PROFILE_KEY = "synara.profile";
 const TOKEN_KEY = "synara.token";
 const PAIRING_CODE_KEY = "synara.pairingCode";
+const PAIRING_ERROR_KEY = "synara.pairingError";
 const PORT_KEY = "synara.port";
 const CONNECT_TIMEOUT_MS = 8_000;
 const RETRY_MIN_MS = 1_000;
@@ -83,11 +84,13 @@ async function profile(): Promise<ProfileRecord> {
   return created;
 }
 
+function validRelayPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65535;
+}
+
 async function relayPort(): Promise<number> {
   const configured = await stored<number>(PORT_KEY);
-  return typeof configured === "number" && Number.isInteger(configured) && configured > 0
-    ? configured
-    : DEFAULT_PORT;
+  return validRelayPort(configured) ? configured : DEFAULT_PORT;
 }
 
 function send(message: JsonObject): void {
@@ -246,6 +249,7 @@ async function finishPairing(
 
 async function onWelcome(): Promise<void> {
   trusted = true;
+  await chrome.storage.local.remove(PAIRING_ERROR_KEY);
   await setBadge(true);
   announceTabs();
   send({ method: "ready" });
@@ -553,6 +557,9 @@ async function connect(): Promise<void> {
     if (event.code === 4001) return;
     if (event.code === 4006) {
       void (async () => {
+        const reason =
+          event.reason.trim() || "Pairing failed: make a new code in Synara and try again.";
+        await chrome.storage.local.set({ [PAIRING_ERROR_KEY]: reason });
         await chrome.storage.local.remove(PAIRING_CODE_KEY);
         // A refused token needs a new code; a refused code needs a person to retype it.
         if (await stored<string>(TOKEN_KEY)) schedule();
@@ -661,10 +668,12 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   void (async () => {
     const port = await relayPort();
     const token = await stored<string>(TOKEN_KEY);
+    const pairingError = await stored<string>(PAIRING_ERROR_KEY);
     respond({
       connected: trusted,
       port,
       paired: typeof token === "string" && token.length > 0,
+      pairingError: typeof pairingError === "string" ? pairingError : "",
       agentTabs: [...agentTabs],
       version: chrome.runtime.getManifest().version,
     });
@@ -678,8 +687,9 @@ chrome.runtime.onMessage.addListener((message) => {
     const code = normalizePairingCode(message.code);
     if (!code) return undefined;
     void (async () => {
-      const port = typeof message.port === "number" ? message.port : DEFAULT_PORT;
+      const port = validRelayPort(message.port) ? message.port : DEFAULT_PORT;
       await chrome.storage.local.set({ [PAIRING_CODE_KEY]: code, [PORT_KEY]: port });
+      await chrome.storage.local.remove(PAIRING_ERROR_KEY);
       handshake = undefined;
       const current = socket;
       socket = undefined;
@@ -695,7 +705,7 @@ chrome.runtime.onMessage.addListener((message) => {
   }
   if (message.type === "synara.unpair") {
     void (async () => {
-      await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY]);
+      await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY, PAIRING_ERROR_KEY]);
       socket?.close(1000, "Unpaired");
       socket = undefined;
       trusted = false;

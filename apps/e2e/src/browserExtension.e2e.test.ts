@@ -87,7 +87,6 @@ function serve(): Promise<{ origin: string; close: () => Promise<void> }> {
 }
 
 function buildExtension(): void {
-  if (fs.existsSync(path.join(EXTENSION_DIR, "background.js"))) return;
   execFileSync("bun", ["run", "build:extension"], { cwd: DESKTOP_DIR, stdio: "inherit" });
 }
 
@@ -132,6 +131,12 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       const options = await context.newPage();
       await options.goto(`chrome-extension://${extensionId}/options.html`);
       await options.fill("#relayPort", String(minted.port));
+      const wrongCode = `${minted.formatted.startsWith("A") ? "B" : "A"}${minted.formatted.slice(1)}`;
+      await options.fill("#code", wrongCode);
+      await options.click("#pair");
+      await expect
+        .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
+        .toContain("Wrong pairing code");
       await options.fill("#code", minted.formatted);
       await options.click("#pair");
       await expect
@@ -139,6 +144,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
           timeout: 20_000,
         })
         .toBe(true);
+      await expect
+        .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
+        .toBe("");
 
       // 1. Open and read a real tab.
       const opened = await call({

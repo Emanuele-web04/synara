@@ -7,6 +7,7 @@ interface StatusReply {
   readonly connected: boolean;
   readonly port: number;
   readonly paired: boolean;
+  readonly pairingError: string;
   readonly agentTabs: readonly number[];
   readonly version: string;
 }
@@ -25,6 +26,7 @@ const tabsCell = element<HTMLElement>("tabs");
 const error = element<HTMLParagraphElement>("error");
 const code = element<HTMLInputElement>("code");
 const relayPort = element<HTMLInputElement>("relayPort");
+let validationError = "";
 
 async function readStatus(): Promise<StatusReply | undefined> {
   try {
@@ -38,6 +40,7 @@ function render(reply: StatusReply | undefined): void {
   if (!reply) {
     dot.className = "dot";
     state.textContent = "Extension not running";
+    error.textContent = validationError;
     return;
   }
   dot.className = `dot ${reply.connected ? "on" : reply.paired ? "wait" : ""}`;
@@ -49,6 +52,7 @@ function render(reply: StatusReply | undefined): void {
   portCell.textContent = String(reply.port);
   versionCell.textContent = reply.version;
   tabsCell.textContent = reply.agentTabs.length === 0 ? "None" : String(reply.agentTabs.length);
+  error.textContent = validationError || (!reply.connected ? reply.pairingError : "");
   if (document.activeElement !== relayPort) relayPort.value = String(reply.port);
 }
 
@@ -56,14 +60,31 @@ async function refresh(): Promise<void> {
   render(await readStatus());
 }
 
+code.addEventListener("input", () => {
+  validationError = "";
+  error.textContent = "";
+});
+relayPort.addEventListener("input", () => {
+  validationError = "";
+  error.textContent = "";
+});
+
 element<HTMLButtonElement>("pair").addEventListener("click", async () => {
+  validationError = "";
   error.textContent = "";
   const typed = code.value.trim();
   if (!/^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(typed)) {
-    error.textContent = "A pairing code is eight characters, like ABCD-EFGH.";
+    validationError = "A pairing code is eight characters, like ABCD-EFGH.";
+    error.textContent = validationError;
     return;
   }
-  const port = Number.parseInt(relayPort.value, 10);
+  const typedPort = relayPort.value.trim();
+  const port = typedPort === "" ? Number.NaN : Number.parseInt(typedPort, 10);
+  if (typedPort !== "" && (!Number.isInteger(port) || port < 1024 || port > 65535)) {
+    validationError = "Use a relay port from 1024 through 65535.";
+    error.textContent = validationError;
+    return;
+  }
   await chrome.runtime.sendMessage({
     type: "synara.pair",
     code: typed,

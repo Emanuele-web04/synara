@@ -327,7 +327,7 @@ export class ExtensionConnection {
         CLOSE_CODES.pairingFailed,
         result.exhausted
           ? "Too many wrong codes: make a new pairing code in Synara"
-          : `Pairing failed: ${result.remaining} tries left`,
+          : `Wrong pairing code: ${result.remaining} ${result.remaining === 1 ? "try" : "tries"} left`,
       );
     }
     const issued = this.host.pairing.exchange(matched.codeKey, phase.hello.profileId, {
