@@ -15,6 +15,7 @@ import {
   sidebarRowLine,
   sidebarRowMark,
   matesHasStoppableWork,
+  matesPageThreadIds,
   matesNeedsYouCount,
   matesRunningCount,
   taskEntryForThread,
@@ -134,6 +135,34 @@ describe("selectedMate", () => {
 
   it("is nothing before the mates load", () => {
     expect(selectedMate(EMPTY_MATES_DATA, "front")).toBeNull();
+  });
+});
+
+describe("matesPageThreadIds", () => {
+  const main = mate({
+    id: ProjectId.makeUnsafe("main"),
+    kind: "main",
+    name: "SynMate",
+    threadId: ThreadId.makeUnsafe("thread-main"),
+  });
+  const frontend = mate({ id: ProjectId.makeUnsafe("front"), name: "Frontend" });
+  const data = { ...EMPTY_MATES_DATA, mates: [frontend, main] };
+
+  it("is the selected mate's chat, SynMate's without `?mate=`", () => {
+    expect(matesPageThreadIds(data, {})).toEqual(["thread-main"]);
+    expect(matesPageThreadIds(data, { mate: "front" })).toEqual(["thread-a"]);
+  });
+
+  it("adds the task open beside the chat", () => {
+    expect(matesPageThreadIds(data, { mate: "front", task: "task-thread" })).toEqual([
+      "thread-a",
+      "task-thread",
+    ]);
+  });
+
+  it("names the task alone before the mates load, and never a thread twice", () => {
+    expect(matesPageThreadIds(EMPTY_MATES_DATA, { task: "task-thread" })).toEqual(["task-thread"]);
+    expect(matesPageThreadIds(data, { task: "thread-main" })).toEqual(["thread-main"]);
   });
 });
 

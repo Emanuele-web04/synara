@@ -27,6 +27,7 @@ import {
   useNavigate,
   useParams,
   useRouter,
+  useSearch,
 } from "@tanstack/react-router";
 import {
   Suspense,
@@ -140,6 +141,8 @@ import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
+import { matesPageThreadIds } from "../mates/matesState.logic";
+import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
@@ -1401,9 +1404,29 @@ function EventRouter() {
   // The Inbox route (`/pull-requests`) hosts a thread-less dock for standalone side chats.
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
+  // The Mates page shows a mate's chat and a task beside it without a `$threadId` route, so it
+  // names them here: on screen, they lease ahead of retained threads like any chat route's.
+  const isMatesRoute = pathname === "/mates" || pathname === "/mates/";
+  const matesSearchMate = useSearch({
+    strict: false,
+    select: (search) => (typeof search.mate === "string" ? search.mate : null),
+  });
+  const matesSearchTask = useSearch({
+    strict: false,
+    select: (search) => (typeof search.task === "string" ? search.task : null),
+  });
+  const matesData = useMatesStore((store) => store.data);
+  const matesPageThreads = useMemo(
+    () =>
+      isMatesRoute
+        ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
+        : EMPTY_THREAD_IDS,
+    [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
+  );
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
+      ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
         dockStateByThreadId,
@@ -1414,7 +1437,14 @@ function EventRouter() {
             : hostThreadIds,
       }),
     ],
-    [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
+    [
+      canvasWorkId,
+      dockStateByThreadId,
+      hostThreadIds,
+      isGitHubInboxRoute,
+      matesPageThreads,
+      routeSearch.view,
+    ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
   const threadsHydrated = useStore((store) => store.threadsHydrated);
