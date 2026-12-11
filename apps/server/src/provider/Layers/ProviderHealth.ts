@@ -2283,7 +2283,8 @@ ${models.success.value.stderr}`
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: !signedOut,
+      // The installed CLI can sign in. authStatus blocks sends until it does.
+      available: true,
       authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
