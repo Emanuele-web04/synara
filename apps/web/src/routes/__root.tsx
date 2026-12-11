@@ -98,6 +98,7 @@ import { useFeedbackDialogStore } from "../feedbackDialogStore";
 import type { FeedbackThreadContext } from "../feedback";
 import { invalidateAccountStatus } from "../lib/accountReactQuery";
 import { isTerminalFocused } from "../lib/terminalFocus";
+import { migrateAllBottomTerminalPanesToRightDock } from "../lib/bottomTerminalRightDockMigration";
 import {
   invalidateProviderUsageQueries,
   reconcileServerProviderStatuses,
@@ -454,6 +455,7 @@ function RootRouteView() {
           <EditorDirtyRouteGuard />
           <ProviderStatusRefreshCoordinator />
           <ProviderModelDiscoveryWarmer />
+          <BottomTerminalMigrationCoordinator />
           <GlobalShortcutsDialog />
           <BrowserVaultDialog />
           <GlobalFeedbackDialog />
@@ -604,6 +606,16 @@ function ProviderStatusRefreshCoordinator() {
       liveVersionCheckCompleted={providerUpdateRefreshEnabled && liveVersionCheckCompleted}
     />
   );
+}
+
+function BottomTerminalMigrationCoordinator() {
+  const { settings } = useAppSettings();
+  const compactBottomTerminal = settings.compactBottomTerminal;
+  useEffect(() => {
+    if (compactBottomTerminal) return;
+    migrateAllBottomTerminalPanesToRightDock();
+  }, [compactBottomTerminal]);
+  return null;
 }
 
 function ProviderModelDiscoveryWarmer() {

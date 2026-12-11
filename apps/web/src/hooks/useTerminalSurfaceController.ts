@@ -232,6 +232,7 @@ export async function closeBottomTerminalPane(input: {
     });
     terminalStore.closeTerminal(scopeId, leaf.terminalId);
     bottomStore.closePane(input.hostThreadId, tab.id, leaf.id);
+    useRightDockStore.getState().closePane(input.hostThreadId, leaf.id);
     return true;
   } catch (error: unknown) {
     toastManager.add({

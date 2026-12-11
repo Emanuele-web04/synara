@@ -46,6 +46,7 @@ import {
   DISCLOSURE_TRANSITION_MS,
 } from "~/lib/disclosureMotion";
 import { dockTerminalThreadId } from "~/lib/dockTerminalScope";
+import { removeMigratedRightDockTerminalPane } from "~/lib/bottomTerminalRightDockMigration";
 import {
   ChevronDownIcon,
   PanelCollapseIcon,
@@ -519,6 +520,7 @@ export function CompactBottomTerminalDrawer(props: {
 
   const handleSessionExited = useCallback(
     (terminalId: string) => {
+      removeMigratedRightDockTerminalPane(props.hostThreadId, terminalId);
       const disposition = terminal.handleDockTerminalSessionExited(terminalId);
       if (disposition !== "ignored") {
         closeTerminalById(props.hostThreadId, terminalId);
