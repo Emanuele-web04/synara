@@ -43,7 +43,12 @@ import {
 import { pluralize, stripTerminalControlSequences } from "@synara/shared/text";
 import { i18n, t } from "~/i18n";
 import { suppressCoordinatorCheckinMessages } from "@synara/shared/coordinatorCheckin";
-import { MATE_REPORT_MESSAGE_PREFIX, MATE_RULE_ALLOWED_ACTIVITY_KIND } from "@synara/contracts";
+import {
+  MATE_REPORT_ACTIVITY_KIND,
+  MATE_REPORT_MESSAGE_PREFIX,
+  MATE_RULE_ALLOWED_ACTIVITY_KIND,
+  MateCardOutcome,
+} from "@synara/contracts";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
   deriveReadableToolTitle,
@@ -381,8 +386,17 @@ export interface WorkLogMatesNotice {
   readonly kind: string;
   readonly payload: unknown;
   /** For `mates.card`: the answer its `mates.card.resolved` activity recorded. */
-  readonly resolution?: { readonly optionId: string; readonly label: string };
+  readonly resolution?: MatesCardAnswer;
 }
+
+/** A card's answer, and what it did when it did more than record itself (a merge). */
+export interface MatesCardAnswer {
+  readonly optionId: string;
+  readonly label: string;
+  readonly outcome?: MateCardOutcome;
+}
+
+const decodeCardOutcome = Schema.decodeUnknownOption(MateCardOutcome);
 
 /**
  * Folds each `mates.card.resolved` activity into the card it answers, so a card renders
@@ -391,7 +405,7 @@ export interface WorkLogMatesNotice {
 function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }>(
   entries: T[],
 ): T[] {
-  const resolutions = new Map<string, { optionId: string; label: string }>();
+  const resolutions = new Map<string, MatesCardAnswer>();
   for (const entry of entries) {
     const notice = entry.matesNotice;
     if (notice?.kind !== "mates.card.resolved") continue;
@@ -399,7 +413,12 @@ function foldMatesCardResolutions<T extends { matesNotice?: WorkLogMatesNotice }
     const cardId = asTrimmedString(payload?.cardId);
     const optionId = asTrimmedString(payload?.optionId);
     if (cardId && optionId) {
-      resolutions.set(cardId, { optionId, label: asTrimmedString(payload?.label) ?? optionId });
+      const outcome = Option.getOrUndefined(decodeCardOutcome(payload?.outcome));
+      resolutions.set(cardId, {
+        optionId,
+        label: asTrimmedString(payload?.label) ?? optionId,
+        ...(outcome ? { outcome } : {}),
+      });
     }
   }
   if (resolutions.size === 0) {
@@ -1655,9 +1674,13 @@ function shouldKeepActivityForWorkLog(
     return true;
   }
 
-  // SynMate cards (delegations, choices, reports, control labels) are posted
-  // server-side with no turn id, like the coordinator monitor rows below. A
-  // rule's approval line stays with them: it is the only trace of that answer.
+  // A Mates report only wakes the asking mate: its own recap answers the user,
+  // and the asked mate's reply stays in that mate's chat, never in the asker's.
+  if (activity.kind === MATE_REPORT_ACTIVITY_KIND) return false;
+
+  // SynMate cards (delegations, choices, control labels) are posted server-side
+  // with no turn id, like the coordinator monitor rows below. A rule's approval
+  // line stays with them: it is the only trace of that answer.
   if (activity.kind.startsWith("mates.") || activity.kind === MATE_RULE_ALLOWED_ACTIVITY_KIND) {
     return true;
   }
@@ -4720,12 +4743,13 @@ export function deriveTimelineEntries(
   }
   // Coordinator check-ins (automation-dispatched heartbeat/wake turns) never
   // render: the automation prompt row, its work/plan rows bound to the check-in
-  // turn, and the reply when it is a silent "nothing to report". A non-silent
+  // turn (all but a failure), and the reply when it is a silent "nothing to
+  // report". The prompt of any other automation turn stays hidden too. A non-silent
   // reply stays as an ordinary coordinator message.
   const checkinSuppression = suppressCoordinatorCheckins
     ? suppressCoordinatorCheckinMessages(messages)
     : null;
-  // A Mates report is the requester mate's wake-up message; its `mates.report` card stands in.
+  // A Mates report is the requester mate's wake-up message: only the mate's recap of it shows.
   const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
     (message) => !isMatesReportMessageId(message.id),
   );
@@ -4733,8 +4757,14 @@ export function deriveTimelineEntries(
   const visibleProposedPlans = checkinTurnIds
     ? proposedPlans.filter((plan) => plan.turnId == null || !checkinTurnIds.has(plan.turnId))
     : proposedPlans;
+  // A check-in that failed still says so: its failure row (and its recovery) stays.
   const visibleWorkEntries = checkinTurnIds
-    ? workEntries.filter((entry) => entry.turnId == null || !checkinTurnIds.has(entry.turnId))
+    ? workEntries.filter(
+        (entry) =>
+          entry.turnId == null ||
+          !checkinTurnIds.has(entry.turnId) ||
+          entry.turnFailure !== undefined,
+      )
     : workEntries;
   const proposedPlanTurnIds = new Set(
     visibleProposedPlans.flatMap((proposedPlan) =>

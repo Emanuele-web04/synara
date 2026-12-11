@@ -52,6 +52,9 @@ import {
   resolveGroupThreadState,
 } from "@synara/shared/groupThreadState";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository";
+import { MateRepository } from "../../persistence/Services/MateRepository.ts";
+import { MATE_WAKE_PROMPT, renderMateHubIntro } from "../../mates/matePrompts.ts";
+import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import { coordinatorCheckinTurnReport } from "@synara/shared/coordinatorCheckin";
 import { resolveThreadWorkspaceCwd } from "@synara/shared/threadEnvironment";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
@@ -153,6 +156,7 @@ import {
 import { ProjectionThreadRepository } from "../../persistence/Services/ProjectionThreads.ts";
 import { LibraryError, ProjectAgentServiceError } from "../Errors.ts";
 import { isAllowedGroupCoordinatorCreateTarget } from "../groupCreateAllowlist.ts";
+import { memoryNoteBody, memoryNotesOverlap, normalizeMemoryNote } from "../memoryNotes.ts";
 import { gateProjectAgentServiceForStable, isServerGroupsEnabled } from "../groupsBetaGate.ts";
 import { cleanupGroupWorkspaceRoot } from "../../groupWorkspaceScaffold.ts";
 import { isManagedCheckpointRefForThread } from "../../checkpointing/Utils.ts";
@@ -250,14 +254,6 @@ const wakeClaimRequestId = (receiptId: string) => `${receiptId}:claim`;
 // index, thread-scoped memories, and user notes are off limits.
 const GROUP_MEMORY_NOTE_PATTERN = /^memory\/\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$/;
 const MEMORY_INDEX_MAX_ENTRIES = 256;
-
-const normalizeMemoryNote = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-const memoryNoteBody = (content: string) => normalizeMemoryNote(content.replace(/^#[^\n]*\n/, ""));
 
 const slugifyMemoryTitle = (value: string) => {
   const slug = value
@@ -396,6 +392,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
   const repository = yield* ProjectAgentRepository;
   const sql = yield* SqlClient.SqlClient;
   const hubWorkRepository = yield* Effect.serviceOption(HubWorkRepository);
+  const mateRepository = yield* Effect.serviceOption(MateRepository);
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const projectionThreads = yield* ProjectionThreadRepository;
   const projectionTurns = yield* ProjectionTurnRepository;
@@ -1988,6 +1985,18 @@ export const makeProjectAgentService = Effect.gen(function* () {
       }).pipe(Effect.mapError(toServiceError("Failed to materialize project bot playbook.")));
     });
 
+  /**
+   * A mate's Hub (Mates gate on, with a mate profile). Mates bring their own rules
+   * (mates/matePrompts.ts), so such a Hub skips the coordinator playbook and watch rules.
+   */
+  const isMateHub = (projectId: ProjectId) =>
+    !isServerMatesEnabled() || Option.isNone(mateRepository)
+      ? Effect.succeed(false)
+      : mateRepository.value.getProfile(projectId).pipe(
+          Effect.map((profile) => profile !== null),
+          Effect.orElseSucceed(() => false),
+        );
+
   const ensureProjectBotHeartbeat = (config: ProjectAgentConfig) =>
     Effect.gen(function* () {
       if (!config.automationId) return;
@@ -1997,7 +2006,34 @@ export const makeProjectAgentService = Effect.gen(function* () {
       const current = listed.definitions.find(
         (definition) => definition.id === config.automationId,
       );
-      if (!current || current.prompt === PROJECT_BOT_HEARTBEAT_PROMPT) return;
+      if (!current) return;
+      if (yield* isMateHub(config.projectId)) {
+        // A mate's wake is how it hears that its tasks ended: provider failures never stop it,
+        // and one they already stopped runs again (a wake the user turned off stays off).
+        const hubActive = config.enabled && config.pausedAt === null && config.archivedAt === null;
+        const restart =
+          hubActive &&
+          !current.enabled &&
+          current.archivedAt === null &&
+          current.disabledReason === "failures";
+        if (
+          current.prompt === MATE_WAKE_PROMPT &&
+          current.stopAfterConsecutiveFailures === null &&
+          !restart
+        ) {
+          return;
+        }
+        yield* automationService
+          .update({
+            id: config.automationId,
+            prompt: MATE_WAKE_PROMPT,
+            stopAfterConsecutiveFailures: null,
+            ...(restart ? { enabled: true } : {}),
+          })
+          .pipe(Effect.mapError(toServiceError("Failed to refresh the mate's wake.")));
+        return;
+      }
+      if (current.prompt === PROJECT_BOT_HEARTBEAT_PROMPT) return;
       yield* automationService
         .update({
           id: config.automationId,
@@ -3311,7 +3347,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         ),
       ),
 
-    configure: (input, principal) =>
+    configure: (input, principal, options) =>
       // Serialized per project: two concurrent first configures would otherwise
       // each create an orphan coordinator thread, and a retry after a partial
       // failure must reuse what the first attempt already made.
@@ -3668,6 +3704,32 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 })
                 .pipe(Effect.catch(() => Effect.void));
             }
+            // Watches on the coordinator's chat that ran on the old model follow it too: a
+            // heartbeat turn starts on its own saved model and would move the chat back. One set
+            // to another model on purpose keeps it.
+            const previousModel = existing.value.coordinatorModelSelection;
+            const followers = yield* automationService
+              .list({ projectId: input.projectId, includeArchived: false })
+              .pipe(
+                Effect.map((result) =>
+                  result.definitions.filter(
+                    (definition) =>
+                      definition.id !== latestConfig.automationId &&
+                      definition.mode === "heartbeat" &&
+                      definition.targetThreadId === coordinatorThreadId &&
+                      Equal.equals(definition.modelSelection, previousModel),
+                  ),
+                ),
+                Effect.catch(() => Effect.succeed([])),
+              );
+            yield* Effect.forEach(
+              followers,
+              (definition) =>
+                automationService
+                  .update({ id: definition.id, modelSelection: input.coordinatorModelSelection })
+                  .pipe(Effect.catch(() => Effect.void)),
+              { discard: true },
+            );
             // A check-in now restarts the session on the new model at once. With no
             // worker threads there is nothing to watch: the rebind waits for the next
             // turn instead of spending one on an empty check-in (whose reply, when the
@@ -3677,6 +3739,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 Effect.catch(() => Effect.succeed(new Set<ThreadId>())),
               )).size > 0;
             if (
+              options?.rebindOnNextTurn !== true &&
               watchesWorkers &&
               latestConfig.enabled &&
               latestConfig.pausedAt === null &&
@@ -3778,13 +3841,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         const existing = yield* readGroupMemoryNoteRevisions(input.projectId);
         const wanted = normalizeMemoryNote(note);
         const duplicate = existing.find((revision) => {
-          const have = memoryNoteBody(revision.content);
-          return (
-            have === wanted ||
-            (have.length >= 40 &&
-              wanted.length >= 40 &&
-              (have.includes(wanted) || wanted.includes(have)))
-          );
+          return memoryNotesOverlap(memoryNoteBody(revision.content), wanted);
         });
         if (duplicate) {
           const have = memoryNoteBody(duplicate.content);
@@ -5508,6 +5565,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
         }
         const role: HubContextPacketRole = principal.kind;
         const isCoordinator = role === "coordinator";
+        // A mate's chat follows the Mates rules, not the coordinator intro, playbook and watch.
+        const isMate = isCoordinator && (yield* isMateHub(principal.projectId));
         const config = yield* repository
           .getConfig(principal.projectId)
           .pipe(Effect.catch(() => Effect.succeed(Option.none())));
@@ -5599,11 +5658,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
           ? (yield* repository
               .listDocumentHeads(principal.projectId)
               .pipe(Effect.catch(() => Effect.succeed([]))))
-              .filter(
-                (head) =>
-                  head.logicalPath === MEMORY_AUTO_DOCUMENT_PATH ||
-                  isMemoryThreadDocumentPath(head.logicalPath),
-              )
+              // The index already leads the packet as "Hub memory index"; only the
+              // thread memories are added here.
+              .filter((head) => isMemoryThreadDocumentPath(head.logicalPath))
               .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))
           : [];
         const memoryDocuments =
@@ -5644,8 +5701,10 @@ export const makeProjectAgentService = Effect.gen(function* () {
               ]
             : []),
           // Coordinator-only: the playbook (custom or system-authored) and the
-          // watch/roster sections below never reach a worker or member packet.
-          ...(isCoordinator
+          // watch/roster sections below never reach a worker or member packet. A mate
+          // keeps only a playbook the user wrote.
+          ...(isCoordinator &&
+          (!isMate || (Option.isSome(playbook) && playbook.value.authorKind === "user"))
             ? [
                 {
                   label: sectionLabel(
@@ -5677,7 +5736,9 @@ export const makeProjectAgentService = Effect.gen(function* () {
             : [
                 {
                   label: sectionLabel("Hub tools", "host-policy"),
-                  text: "Save shared hub memory with synara_project_remember; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.",
+                  // A worker's own thread lives in a repository project, so synara_context
+                  // reports that project, not the hub: name the hub's id here.
+                  text: `Save shared hub memory with synara_project_remember {projectId: "${principal.projectId}"}; deliver files to the hub Library with synara_project_library_add — sources must be inside your own workspace.`,
                 },
               ]),
           {
@@ -5717,7 +5778,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 : "Provider default.",
           },
           { label: sectionLabel("Library root", "server-state"), text: groupLibraryRoot },
-          ...(isCoordinator
+          ...(isCoordinator && !isMate
             ? [{ label: sectionLabel("Watch", "host-policy"), text: PROJECT_BOT_WATCH_RULES }]
             : []),
           ...(isCoordinator
@@ -5735,7 +5796,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 },
               ]
             : []),
-          ...(memoryEnabled
+          ...(memoryEnabled && memorySections.length > 0
             ? [{ label: sectionLabel("Memory", "hub-records"), text: memorySections.join("\n\n") }]
             : []),
           { label: sectionLabel("Decisions", "hub-records"), text: packet.relevantDecisions },
@@ -5746,7 +5807,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
         ]);
         return [
           "Hub context packet (server state, user-owned instructions and contextual documents; additional documents via synara_project_read_document):",
-          hubContextPacketRoleIntro(role),
+          isMate ? renderMateHubIntro(principal.projectId) : hubContextPacketRoleIntro(role),
           HUB_CONTEXT_PACKET_PROVENANCE_LEGEND,
           budget.packet,
           packet.historicalCoverage === "partial"
@@ -6825,6 +6886,11 @@ export const makeProjectAgentService = Effect.gen(function* () {
           // stay recorded, so resume/unarchive re-drives the backlog.
           if (config.pausedAt !== null || config.archivedAt !== null) return;
           if (eligible.length > 0 && config.automationId) {
+            // A mate's wake gets the mate prompt before it runs, and runs again when failures
+            // stopped it, even if no chat turn came first.
+            if (yield* isMateHub(projectId)) {
+              yield* ensureProjectBotHeartbeat(config).pipe(Effect.catch(() => Effect.void));
+            }
             // Manual runs can start a disabled rule. Automatic handbacks must wait.
             const { definitions } = yield* automationService
               .list({ projectId })

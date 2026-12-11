@@ -137,11 +137,21 @@ export interface MateServiceShape {
     readonly messageId: string;
   }) => Effect.Effect<string, never>;
   readonly roster: () => Effect.Effect<readonly Mate[], MateServiceError>;
+  /**
+   * Hands work to another mate: the brief goes to the target's chat as a message and starts its
+   * turn, and the target starts the work itself (a target that asks before starting shows the
+   * user Start / Not now first). `projectId` and `baseRef` name where to work in the brief.
+   * Without `targetMateId` the owner of `projectId` (and `paths`) gets the work.
+   */
   readonly delegate: (input: {
     readonly caller: MateCaller;
-    readonly targetMateId: ProjectId;
+    readonly targetMateId: ProjectId | null;
     readonly brief: string;
     readonly requestId: string;
+    readonly projectId?: ProjectId;
+    readonly baseRef?: string;
+    /** Repository paths the work touches, used only to pick the owner without a mateId. */
+    readonly paths?: readonly string[];
   }) => Effect.Effect<MateDelegation, MateServiceError>;
   readonly listDelegationsFor: (
     caller: MateCaller,
@@ -191,13 +201,44 @@ export interface MateServiceShape {
   readonly delegatedSources: (
     messageId: string,
   ) => Effect.Effect<readonly HubWorkSourceMessage[] | null, MateServiceError>;
+  /**
+   * SynMate's hint after starting tasks of its own: the mates that own those projects, so it
+   * hands such work to them next time; null when none does or the caller is not SynMate.
+   */
+  readonly ownerNote: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly projectIds: readonly ProjectId[];
+  }) => Effect.Effect<string | null, never>;
   /** Whether `projectId` is a mate's Hub (used to apply mate task defaults). */
   readonly isMateProject: (projectId: ProjectId) => Effect.Effect<boolean, never>;
+  /**
+   * Why a turn of a mate's chat may not start another step for the user's request, or null when
+   * it may: a wake or report turn starts at most `MATE_SELF_STEPS_PER_REQUEST` steps per request
+   * on the mate's own; a user's or a delegation's turn is never capped.
+   */
+  readonly selfStartRefusal: (input: {
+    readonly callerThreadId: ThreadId;
+    readonly callerTurnId: string | null;
+    readonly sourceMessageIds: readonly string[];
+  }) => Effect.Effect<string | null, never>;
 
   // ── Reactor API ──────────────────────────────────────────────────
   readonly evaluateDelegations: (reason: {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<void, never>;
+  /**
+   * Asks "Push <branch> and open a pull request?" in the owning mate's chat for each finished
+   * task (once per task); Yes pushes and opens it, then the chat asks "Merge PR #N into <base>?".
+   */
+  readonly shipFinishedTasks: () => Effect.Effect<void, never>;
+  /** Starts the recap turn a mate owes for its own tasks that ended while it stayed silent. */
+  readonly evaluateOwnTasks: () => Effect.Effect<void, never>;
+  /**
+   * Reviews each mate chat that is due (quiet for 2 minutes with 3 new user messages, or 6) and
+   * saves what the user stated to the mate's memory, through the Settings text model. One review
+   * per mate at a time; each message is reviewed once.
+   */
+  readonly captureMemory: () => Effect.Effect<void, never>;
   readonly onProjectCreated: (projectId: ProjectId) => Effect.Effect<void, never>;
   /** Republishes the mate whose chat is `threadId` when its derived status changed. */
   readonly refreshThread: (threadId: ThreadId) => Effect.Effect<void, never>;

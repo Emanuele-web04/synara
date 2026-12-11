@@ -1,7 +1,7 @@
 // FILE: MatesNoticeRow.tsx
 // Purpose: SynMate's cards where a mate's activity shows in Synara's own transcript: the "From
 //          <mate>" line in a chat a mate wrote to or stopped, and, when a mate's thread opens in the
-//          normal thread view, its delegation, choice and report cards and the "Message from"
+//          normal thread view, its delegation and choice cards and the "Message from"
 //          row; in a task thread a mate started, its Hub brief as "Message from <mate>" and the
 //          brief as that mate's bubble (the delegation protocol never shows). They are the SynMate
 //          page's own cards (thread/MatesCards.tsx, thread/HandoffLine.tsx), kit-scoped.

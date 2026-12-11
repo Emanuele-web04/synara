@@ -45,9 +45,7 @@ export function useFrameMateSummaries(): readonly WorkspaceMateSummary[] | undef
       pinned: mate.pinned,
       threadId: mate.threadId,
       status: mate.status,
-      unread: data.messageState
-        ? isMateUnread(mate, latestMateReplyAt(state, mate.threadId))
-        : false,
+      unread: data.messageState ? isMateUnread(mate, latestMateReplyAt(state, mate)) : false,
       preview: latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
     }));
   }, [

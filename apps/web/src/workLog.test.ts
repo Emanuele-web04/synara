@@ -7270,7 +7270,7 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     {
       id: MessageId.makeUnsafe("checkin-prompt"),
       role: "user",
-      text: "[automation] Hourly heartbeat",
+      text: "Automation: Hourly heartbeat",
       dispatchOrigin: "automation",
       turnId: checkinTurnId,
       createdAt: "2026-09-20T01:00:00Z",
@@ -7344,6 +7344,54 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     ]);
   });
 
+  it("keeps a failed check-in's failure row while hiding its other work", () => {
+    const checkinFailure = {
+      id: `turn-failure:${checkinTurnId}`,
+      turnId: checkinTurnId,
+      createdAt: "2026-09-20T01:00:40Z",
+      tone: "error" as const,
+      label: "Turn failed",
+      turnFailure: { cause: "Provider crashed", message: "The task was interrupted." },
+    };
+    const entries = deriveTimelineEntries(messages, [], [checkinTool, checkinFailure], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "human-1",
+      `turn-failure:${checkinTurnId}`,
+      "ordinary-reply",
+    ]);
+  });
+
+  it("treats a usage-limit resume as ordinary work: only its prompt stays hidden", () => {
+    const resumeTurnId = TurnId.makeUnsafe("turn-resume-1");
+    const resumed: ChatMessage[] = [
+      messages[0]!,
+      {
+        id: MessageId.makeUnsafe("usage-limit:recovery-1"),
+        role: "user",
+        text: "I hit my usage limit while you were working, but it has reset now.",
+        dispatchOrigin: "automation",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:00Z",
+        streaming: false,
+      },
+      {
+        id: MessageId.makeUnsafe("resume-reply"),
+        role: "assistant",
+        text: "Picked the migration back up.",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:30Z",
+        streaming: false,
+      },
+    ];
+    const resumeTool = { ...checkinTool, id: "resume-tool", turnId: resumeTurnId };
+    const entries = deriveTimelineEntries(resumed, [], [resumeTool], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual(["human-1", "resume-tool", "resume-reply"]);
+  });
+
   it("leaves every row alone without the suppression option", () => {
     const entries = deriveTimelineEntries(messages, [checkinPlan], [checkinTool]);
     expect(new Set(entries.map((entry) => entry.id))).toEqual(
@@ -7367,3 +7415,29 @@ function acpCommandToolPayload(status: string) {
     data: { toolCallId: "acp-call", command: "rm -rf build" },
   };
 }
+
+describe("Mates reports in the work log", () => {
+  it("draws nothing for a hand-off's report, while its hand-off line stays", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "mates:delegation:d1:from",
+          kind: "mates.delegation",
+          summary: "Calc is on it",
+          tone: "info",
+          payload: { delegationId: "d1" },
+        }),
+        makeActivity({
+          id: "mates:report:r1",
+          kind: "mates.report",
+          summary: "Calc replied",
+          tone: "info",
+          payload: { delegationIds: ["d1"] },
+          turnId: "turn-1",
+        }),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.matesNotice?.kind)).toEqual(["mates.delegation"]);
+  });
+});
