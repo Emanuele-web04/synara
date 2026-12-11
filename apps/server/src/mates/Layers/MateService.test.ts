@@ -27,6 +27,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { beforeEach, vi } from "vitest";
 
 import { ServerConfig } from "../../config.ts";
+import { GitCommandError } from "../../git/Errors.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitHubCli } from "../../git/Services/GitHubCli.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
@@ -189,6 +190,8 @@ function makeWorld() {
     },
     /** `git remote` in the task's worktree. */
     remotes: ["origin"] as string[],
+    /** `git status` fails in the task's worktree (it was deleted or broken). */
+    statusFails: false,
     signedIn: true,
     stackedActions: [] as Array<Record<string, unknown>>,
     detail: null as Record<string, unknown> | null,
@@ -386,7 +389,17 @@ function makeLayer(world: World) {
       Layer.succeed(GitCore, {
         readBranchContext: (cwd: string) =>
           Effect.succeed({ isRepo: world.repos.has(cwd), branch: null, upstreamRef: null }),
-        statusDetails: () => Effect.sync(() => world.github.status),
+        statusDetails: (cwd: string) =>
+          world.github.statusFails
+            ? Effect.fail(
+                new GitCommandError({
+                  operation: "statusDetails",
+                  command: "git status",
+                  cwd,
+                  detail: "not a git repository",
+                }),
+              )
+            : Effect.sync(() => world.github.status),
         execute: (input: { readonly args: ReadonlyArray<string> }) =>
           Effect.sync(() => ({
             code: 0,
@@ -2933,6 +2946,33 @@ it.effect("Yes on the push question refuses a worktree that changed and leaves i
     world.github.detail = prDetail("abc123");
     yield* approveShip;
     assert.lengthOf(world.github.stackedActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a worktree git cannot read is skipped without stopping the sweep", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    world.github.statusFails = true;
+    const mates = yield* MateService;
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(shipCards(world), 0);
+    assert.include(
+      yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
+      "no PR (reading the worktree failed",
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes on the push question names why there is nothing to push", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    yield* (yield* MateService).shipFinishedTasks();
+    world.github.status = { ...world.github.status, aheadCount: 0 };
+    const refused = yield* Effect.flip(approveShip);
+    assert.strictEqual(refused.message, "Synara did not push it: no commits ahead of the base.");
+    assert.lengthOf(world.github.stackedActions, 0);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

@@ -2194,11 +2194,18 @@ const make = Effect.gen(function* () {
 
   /**
    * Whether a finished task's worktree may be pushed and get its pull request now, as git and
-   * the GitHub CLI report it. Why not, when the mate should know, lands in its observed facts.
+   * the GitHub CLI report it, and why not. Why not, when the mate should know, lands in its
+   * observed facts. Never fails: a worktree git cannot read is a reason, not an error.
    */
-  const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
+  const shipGitReadiness = (
+    mate: Mate,
+    shell: OrchestrationThreadShell,
+  ): Effect.Effect<{ readonly ready: true } | { readonly ready: false; readonly reason: string }> =>
     Effect.gen(function* () {
-      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return false;
+      if (Option.isNone(gitManager)) return { ready: false, reason: "Git is unavailable" } as const;
+      if (!shell.worktreePath || !shell.branch) {
+        return { ready: false, reason: "the task has no worktree branch" } as const;
+      }
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
       // Any configured remote will do (`upstream`, a fork): the push resolves a non-origin one
@@ -2241,10 +2248,25 @@ const make = Effect.gen(function* () {
           threadId: shell.id,
           reason: readiness.reason,
         });
-        return false;
+        return { ready: false, reason: readiness.reason } as const;
       }
-      return true;
-    });
+      return { ready: true } as const;
+    }).pipe(
+      Effect.catch((error: unknown) => {
+        const message =
+          error && typeof error === "object" && "message" in error ? String(error.message) : "";
+        const reason = `reading the worktree failed${message ? `: ${message}` : ""}`;
+        shipNotes.set(shell.id, reason);
+        return Effect.logWarning("mates.ship.read_failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }).pipe(Effect.as({ ready: false, reason } as const));
+      }),
+    );
+
+  const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
+    shipGitReadiness(mate, shell).pipe(Effect.map((readiness) => readiness.ready));
 
   /**
    * Pushes a finished task's branch and opens its pull request with the existing Git action,
@@ -3141,6 +3163,12 @@ const make = Effect.gen(function* () {
       if (!candidate.ship) {
         return yield* Effect.fail(fail(`Synara did not push it: ${candidate.reason}.`, "conflict"));
       }
+      // The "waiting for the user's OK" note is answered now; a refusal below names its own reason.
+      shipNotes.delete(shell.id);
+      const readiness = yield* shipGitReadiness(mate, shell);
+      if (!readiness.ready) {
+        return yield* Effect.fail(fail(`Synara did not push it: ${readiness.reason}.`, "conflict"));
+      }
       const pr = yield* shipTask(mate, item, shell);
       if (!pr) {
         const why = shipNotes.get(shell.id);
@@ -3162,6 +3190,10 @@ const make = Effect.gen(function* () {
       const option = card.options.find((entry) => entry.id === input.optionId);
       if (!option) return yield* Effect.fail(fail("Unknown answer.", "invalid"));
       if (dismissing && option.tone !== "dismiss") yield* requireEnabled;
+      // A Yes still pushing or merging: no other answer (another window's Not now) may land first.
+      if (mergingCards.has(card.id)) {
+        return yield* Effect.fail(fail("This card is being answered.", "conflict"));
+      }
       const createdMateIds: ProjectId[] = [];
       let outcome: MateCardOutcome | undefined;
       switch (card.kind) {
@@ -3224,10 +3256,7 @@ const make = Effect.gen(function* () {
             shipNotes.set(card.task.threadId, "the user chose not to push it yet");
             break;
           }
-          // One push per card: a second Yes while the first runs is refused, not repeated.
-          if (mergingCards.has(card.id)) {
-            return yield* Effect.fail(fail("This card is being answered.", "conflict"));
-          }
+          // One push per card: held until the answer is recorded below.
           mergingCards.add(card.id);
           // A failed push leaves the card open, so the user can fix the cause and answer again.
           yield* shipFromCard(card.mateId, card.task).pipe(
@@ -3237,10 +3266,7 @@ const make = Effect.gen(function* () {
         }
         case "merge-pr": {
           if (option.id !== MERGE_CARD_OPTION_ID || !card.pullRequest) break;
-          // One merge per card: a second Yes while the first runs is refused, not repeated.
-          if (mergingCards.has(card.id)) {
-            return yield* Effect.fail(fail("This card is being answered.", "conflict"));
-          }
+          // One merge per card: a second Yes while the first runs is refused above.
           mergingCards.add(card.id);
           // Held until the answer is recorded below; a failed merge frees the card at once.
           outcome = yield* mergeFromCard(card.pullRequest).pipe(
