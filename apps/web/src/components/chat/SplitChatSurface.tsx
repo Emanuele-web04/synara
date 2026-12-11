@@ -32,6 +32,7 @@ import { shouldRenderFloatingBrowserPanel } from "./floatingBrowserPanel.logic";
 import { useFloatingBrowserRequestStore } from "./floatingBrowserRequestStore";
 import { useBrowserPanelDesktopBridge } from "../../hooks/useBrowserPanelDesktopBridge";
 import { useHandleNewChat } from "../../hooks/useHandleNewChat";
+import { toggleDockTerminalPane } from "../../hooks/useTerminalSurfaceController";
 import type { ChatRightPanel } from "../../diffRouteSearch";
 import { stripDiffSearchParams } from "../../diffRouteSearch";
 import {
@@ -472,6 +473,7 @@ function SplitPaneSurface(props: {
                     },
                   }
                 : {})}
+              onToggleDockTerminal={() => toggleDockTerminalPane(props.threadId!)}
               onToggleBrowser={props.onToggleBrowser}
               onOpenBrowserUrl={props.onOpenBrowserUrl}
               onOpenTurnDiff={props.onOpenTurnDiff}

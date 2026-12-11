@@ -111,6 +111,11 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     whenAst: whenModChordAllowed,
   },
   {
+    command: "rightDock.terminal",
+    shortcut: commandShortcut("j", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
     command: "sidebar.activity",
     shortcut: commandShortcut("u", { altKey: true }),
     whenAst: whenModChordAllowed,

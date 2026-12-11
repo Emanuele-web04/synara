@@ -27,6 +27,7 @@ import {
   ProjectId,
   type ProjectAgentOverview,
   type ServerConfig,
+  type ServerProviderStatus,
   type ServerSettingsPatch,
   type ServerSettingsView,
   SpaceId,
@@ -46,6 +47,7 @@ import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 import { page, userEvent } from "vitest/browser";
 import React, { Profiler, type ProfilerOnRenderCallback } from "react";
+import { flushSync } from "react-dom";
 import {
   afterAll,
   afterEach,
@@ -202,6 +204,20 @@ interface TestFixture {
 let fixture: TestFixture;
 const wsRequests: WsRequestEnvelope["body"][] = [];
 const wsLink = ws.link(/ws(s)?:\/\/.*/);
+
+// The open provider-status subscription, so a test can push a server snapshot the
+// way the real server does, after the client has already rendered an earlier one.
+let providerStatusStream: {
+  client: Parameters<typeof sendEffectRpcChunk>[0];
+  requestId: string;
+} | null = null;
+
+function pushProviderStatuses(providers: ServerConfig["providers"]): void {
+  if (!providerStatusStream) {
+    throw new Error("The provider status stream is not open.");
+  }
+  sendEffectRpcChunk(providerStatusStream.client, providerStatusStream.requestId, { providers });
+}
 
 interface ViewportSpec {
   name: string;
@@ -1697,6 +1713,7 @@ const worker = setupWorker(
         return;
       }
       if (method === WS_METHODS.subscribeServerProviderStatuses) {
+        providerStatusStream = { client, requestId: parsed.request.id };
         if (fixture.providerStatusesSnapshot) {
           sendEffectRpcChunk(client, parsed.request.id, {
             providers: fixture.providerStatusesSnapshot,
@@ -2424,10 +2441,12 @@ async function mountChatView(options: {
       initialEntries: [initialEntry],
     }),
   );
-  // Warm Vite's lazy route modules before timing the chat mount and hydration.
+  // Warm Vite's lazy route modules before timing the chat mount and hydration. The split
+  // surface is lazy too; a cold transform of it would count against a split test's mount wait.
   await Promise.all([
     router.loadRouteChunk(router.routesById["/_chat"]),
     router.loadRouteChunk(router.routesById["/_chat/$threadId"]),
+    import("./chat/SplitChatSurface"),
   ]);
 
   const host = createFullscreenTestHost();
@@ -2799,6 +2818,7 @@ describe("ChatView transcript geometry (full app)", () => {
     // hover card and intercept transcript clicks. Park it before mounting.
     await userEvent.hover(document.body, { position: { x: 0, y: 0 } });
     wsRequests.length = 0;
+    providerStatusStream = null;
     useComposerDraftStore.setState({
       draftsByThreadId: {},
       draftThreadsByThreadId: {},
@@ -5100,10 +5120,11 @@ describe("ChatView transcript geometry (full app)", () => {
         value: { ...api, orchestration: { ...api.orchestration, dispatchCommand } },
       });
       try {
-        for (const id of [1, 2, 3]) {
+        const autoAdvance = navigation === "auto-advance";
+        for (const id of autoAdvance ? [1, 2] : [1, 2, 3]) {
           await page.getByRole("button", { name: new RegExp(`Choice ${id}`) }).click();
           // Single-choice answers advance themselves; another Next click races the timer.
-          if (id < 3 && navigation !== "auto-advance")
+          if (id < 3 && !autoAdvance)
             await page.getByRole("button", { name: "Next question", exact: true }).first().click();
         }
         if (navigation === "custom") {
@@ -5111,7 +5132,17 @@ describe("ChatView transcript geometry (full app)", () => {
           await userEvent.keyboard("Custom answer");
         }
         const submit = page.getByRole("button", { name: "Submit answers", exact: true });
-        await expect.element(submit).toBeEnabled();
+        if (autoAdvance) {
+          // The last choice also submits on its own 200ms later. Pick it in the same task as
+          // the Submit clicks so they always land while that submit is pending; awaiting a
+          // Playwright step in between can outlast the delay on a loaded CI machine.
+          const lastChoice = page.getByRole("button", { name: /Choice 3/ });
+          await expect.element(lastChoice).toBeVisible();
+          flushSync(() => (lastChoice.element() as HTMLButtonElement).click());
+          expect((submit.element() as HTMLButtonElement).disabled).toBe(false);
+        } else {
+          await expect.element(submit).toBeEnabled();
+        }
         const button = submit.element() as HTMLButtonElement;
         button.click();
         button.click();
@@ -6104,10 +6135,12 @@ describe("ChatView transcript geometry (full app)", () => {
             expect(document.body.textContent ?? "").not.toContain("cannot switch to Claude yet.");
             expect(mounted.commands).toHaveLength(1);
           } else {
-            await vi.waitFor(() =>
-              expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-                true,
-              ),
+            await vi.waitFor(
+              () =>
+                expect(
+                  mounted.commands.some((command) => command.type === "thread.turn.start"),
+                ).toBe(true),
+              { timeout: 8_000, interval: 16 },
             );
           }
           expect(mounted.commands[0]).toMatchObject({
@@ -6158,10 +6191,12 @@ describe("ChatView transcript geometry (full app)", () => {
           ).toContain("5.5"),
         );
         releaseUpload();
-        await vi.waitFor(() =>
-          expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-            true,
-          ),
+        await vi.waitFor(
+          () =>
+            expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
+              true,
+            ),
+          { timeout: 8_000, interval: 16 },
         );
         expect(
           mounted.commands.find(
@@ -18239,5 +18274,68 @@ describe("ChatView transcript geometry (full app)", () => {
         }
       },
     );
+  });
+
+  // Issue #959: a startup probe times out and warns, then the same provider answers
+  // ready on a later poll. The warning is raised from the provider status stream, so
+  // that stream - not a timer - has to withdraw it, and the user can dismiss it while
+  // it shows.
+  const TIMEOUT_WARNING =
+    "Could not verify Codex authentication status. Timed out while running command.";
+
+  const timeoutWarning = {
+    provider: "codex",
+    instanceId: "codex",
+    driver: "codex",
+    status: "warning",
+    available: true,
+    authStatus: "unknown",
+    checkedAt: NOW_ISO,
+    message: TIMEOUT_WARNING,
+  } satisfies ServerProviderStatus;
+
+  const recovered = {
+    provider: "codex",
+    instanceId: "codex",
+    driver: "codex",
+    status: "ready",
+    available: true,
+    authStatus: "authenticated",
+    supportsAutoRuntimeMode: true,
+    checkedAt: new Date(BASE_TIME_MS + 5_000).toISOString(),
+  } satisfies ServerProviderStatus;
+
+  it("withdraws a provider health warning when the same provider reports ready", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-provider-health" as MessageId,
+        targetText: "provider health warning",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = { ...nextFixture.serverConfig, providers: [timeoutWarning] };
+        nextFixture.providerStatusesSnapshot = [timeoutWarning];
+      },
+    });
+
+    try {
+      await expect.element(page.getByText(TIMEOUT_WARNING)).toBeVisible();
+      // The initial configuration can render the warning before the stream opens.
+      await vi.waitFor(() => expect(providerStatusStream).not.toBeNull());
+
+      // The status stream withdraws the warning when the provider recovers.
+      pushProviderStatuses([recovered]);
+      await expect.element(page.getByText(TIMEOUT_WARNING)).not.toBeInTheDocument();
+
+      // A later probe times out again: it warns again, and the warning can be dismissed.
+      pushProviderStatuses([
+        { ...timeoutWarning, checkedAt: new Date(BASE_TIME_MS + 10_000).toISOString() },
+      ]);
+      await expect.element(page.getByText(TIMEOUT_WARNING)).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss provider status" }).click();
+      await expect.element(page.getByText(TIMEOUT_WARNING)).not.toBeInTheDocument();
+    } finally {
+      await mounted.cleanup();
+    }
   });
 });

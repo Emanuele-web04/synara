@@ -32,11 +32,11 @@ import type { WorkLogMatesNotice } from "~/workLog";
 
 import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { MateFace, delegationMood } from "../MateFace";
-import { CapsuleButton, type Tone } from "../kit/controls";
+import { CapsuleButton, StatusChip, type Tone } from "../kit/controls";
 import type { MascotMood as Mood } from "../kit/Mascot";
 import { useOpenMate } from "../matesNav";
 import { MateBubble } from "./MateBubble";
-import { CARD_FACE, CardHead, StatusChip, useTimeAgo } from "./CardParts";
+import { CARD_FACE, CardHead, useTimeAgo } from "./CardParts";
 import { letterKeysFor } from "./cardKeys";
 import { ChatText } from "./ChatText";
 import { delegationStateKey, delegationTone } from "./stateWords";

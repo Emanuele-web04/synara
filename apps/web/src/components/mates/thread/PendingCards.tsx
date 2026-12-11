@@ -13,7 +13,7 @@ import { useTranslation } from "~/i18n";
 
 import { CapsuleButton, IconButton } from "../kit/controls";
 import { letterKeysFor } from "./cardKeys";
-import { ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
+import { ChoiceHead, ChoiceRows, InlineText, Pair, type ChoiceRow } from "./ChoiceParts";
 import type { ChatTranscriptSlotInput } from "../../chat/chatTranscriptSlot";
 
 export function QuestionCard({
@@ -47,10 +47,7 @@ export function QuestionCard({
   const skipAll = () => pending.onCancel();
   const onKeyDown = letterKeysFor(rows, !sending, choose);
   const head = (
-    <div className="choice__head">
-      <p className="choice__title">
-        <InlineText text={question.question} />
-      </p>
+    <ChoiceHead title={<InlineText text={question.question} />}>
       <IconButton
         icon="close"
         kind="ghost"
@@ -59,7 +56,7 @@ export function QuestionCard({
         disabled={sending}
         onClick={skipAll}
       />
-    </div>
+    </ChoiceHead>
   );
   // One question with two short answers: the question and two buttons (an answer with its own
   // description keeps the lettered rows, where the description shows).
@@ -67,7 +64,7 @@ export function QuestionCard({
   if (!paged && !question.multiSelect && question.options.length === 2 && !describes) {
     return (
       <>
-        <div className="choice choice--pair" onKeyDown={onKeyDown}>
+        <div className="squircle choice choice--pair" onKeyDown={onKeyDown}>
           {head}
           <Pair buttons={rows} disabled={sending} onPick={choose} />
         </div>
@@ -78,7 +75,7 @@ export function QuestionCard({
   const footer = paged || question.multiSelect;
   return (
     <>
-      <div className="choice" onKeyDown={onKeyDown}>
+      <div className="squircle choice" onKeyDown={onKeyDown}>
         {head}
         {question.multiSelect ? <p className="choice__hint">{t("mates:chooseAll")}</p> : null}
         <ChoiceRows rows={rows} open disabled={sending} label={question.question} onPick={choose} />

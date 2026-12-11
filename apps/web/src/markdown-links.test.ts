@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extractAbsoluteFilesystemPaths,
   markdownFilePathHref,
+  resolveChatFileChipTarget,
   resolveMarkdownFileLinkTarget,
   resolveUniqueAbsoluteSuffixTarget,
   rewriteMarkdownFileUriHref,
@@ -92,6 +93,32 @@ describe("resolveUniqueAbsoluteSuffixTarget", () => {
         "/Users/tester/.config/opencode/skills/annotate-pr",
       ]),
     ).toBeNull();
+  });
+
+  it("ignores captured tool output that merely ends with the file path", () => {
+    expect(
+      resolveUniqueAbsoluteSuffixTarget("notes.md", [
+        "// a comment line\nconst x = 1;\n/tmp/synara-codex-workspaces/thread-1/notes.md",
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("resolveChatFileChipTarget", () => {
+  it("falls back to the cwd join when the only known path is multi-line tool output", () => {
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [
+        "// render because it closes over the message's mention references).\nconst X = [remarkGfm];\n/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+      ]),
+    ).toBe("/Users/r/proj/ChatPaneKeepAlive.browser.tsx");
+  });
+
+  it("resolves a bare name against the real path collected from tool output", () => {
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [
+        "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+      ]),
+    ).toBe("/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx");
   });
 });
 

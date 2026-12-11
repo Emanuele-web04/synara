@@ -2,7 +2,8 @@
 // Purpose: SynMate on top of Hubs. A mate is a Hub (project kind "group") plus a mate profile; this
 //          layer creates and edits them through ProjectAgentService, routes delegations between
 //          mate chats with server-resolved provenance, settles them from the target's turns and
-//          Hub work, reports back once, posts cards, computes the merge proof and runs Stop all.
+//          Hub work, reports back once, posts cards, pushes finished tasks and opens their pull
+//          requests (then asks to merge them), computes the merge proof and runs Stop all.
 // Layer: Server domain service
 // See: docs/plans/mates.md, ../Services/MateService.ts
 
@@ -20,6 +21,7 @@ import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_DELEGATION_TERMINAL_STATES,
   MATE_DELEGATIONS_PER_TURN,
+  MATE_SELF_STEPS_PER_REQUEST,
   MATE_MESSAGE_REACTIONS_MAX,
   MATE_REPORT_ACTIVITY_KIND,
   MATE_REPORT_MESSAGE_PREFIX,
@@ -40,6 +42,10 @@ import {
   TurnId,
   hubWorkItem,
   type Mate,
+  type MateCardOutcome,
+  type MateCardPullRequest,
+  type MateCardTask,
+  type MatesMergeInput,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
@@ -57,6 +63,7 @@ import {
   type HubWorkSourceMessage,
   type OrchestrationCommand,
   type OrchestrationMessage,
+  type OrchestrationThreadPullRequest,
   type OrchestrationThreadShell,
   type ProjectAgentConfig,
   type ProviderKind,
@@ -68,7 +75,9 @@ import { MEMORY_AUTO_DOCUMENT_PATH } from "@synara/shared/projectAgent";
 import {
   Cause,
   Deferred,
+  Duration,
   Effect,
+  Equal,
   FileSystem,
   Layer,
   Option,
@@ -83,9 +92,13 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../../orchestration/commandInvariants.ts";
 import { stableGatewayDigest } from "../../agentGateway/creationUtils.ts";
-import { isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
+import { humanMessageSteeredIntoTurn, isHumanMessage } from "../../agentGateway/hubWorkSource.ts";
 import { ServerConfig } from "../../config.ts";
+import { TextGeneration } from "../../git/Services/TextGeneration.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
+import { GitHubCli } from "../../git/Services/GitHubCli.ts";
+import { GitManager } from "../../git/Services/GitManager.ts";
+import { pullRequestFromGitActionResult } from "../../git/gitActionPullRequest.ts";
 import { prepareGroupWorkspaceRoot } from "../../groupWorkspaceScaffold.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -98,6 +111,7 @@ import {
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
 import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionTurns.ts";
+import { ProjectionThreadMessageRepository } from "../../persistence/Services/ProjectionThreadMessages.ts";
 import { QueuedTurnPromotionRepository } from "../../persistence/Services/QueuedTurnPromotions.ts";
 import { makeHubWorkService } from "../../projectAgent/hubWorkService.ts";
 import { ProjectAgentService } from "../../projectAgent/Services/ProjectAgentService.ts";
@@ -107,18 +121,46 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   clip,
   describeMateScope,
+  describeObservedTask,
   renderMateContextSection,
   renderMateGreeting,
   renderDelegationMessage,
   renderDelegationReport,
+  renderOwnTaskFallback,
+  renderOwnTaskReport,
   summarizeDelegationResult,
   type DelegationReportEntry,
+  type FinishedWorkGroup,
+  type ObservedTask,
+  type OwnTaskFallbackTask,
 } from "../matePrompts.ts";
+import {
+  evaluateOwnTaskRecap,
+  OWN_RECAP_MESSAGE_PREFIX,
+  ownRecapSourceMessageId,
+  type OwnRecapGroup,
+} from "../ownTaskRecap.ts";
 import { ruleCommandOf } from "../mateApprovalRules.ts";
 import { rankMateProviders } from "../mateEngines.ts";
 import { isReactionEmoji, toggleReaction } from "../mateReactions.ts";
 import { ACTIVE_ITEM_STATES, evaluateDelegationSettlement } from "../delegationSettle.ts";
-import { evaluateMergeProof } from "../mergeProof.ts";
+import { briefWithPlacement } from "../delegationPlan.ts";
+import { projectsOwnedBy, resolveMateOwner } from "../mateRouting.ts";
+import { evaluateMergeProof, summarizeChecks } from "../mergeProof.ts";
+import {
+  decideDirectMerge,
+  MERGE_CARD_OPTION_ID,
+  mergeCardDue,
+  mergeCardFor,
+  mergeCardId,
+  pullRequestTextFor,
+  SHIP_CARD_OPTION_ID,
+  shipCandidate,
+  shipCardFor,
+  shipCardId,
+  shipReadiness,
+  withinShipWindow,
+} from "../taskPullRequest.ts";
 import {
   MateService,
   MateServiceError,
@@ -133,6 +175,7 @@ import {
   onServerAltoAccessRevoked,
   requiresServerAlto,
 } from "../matesGate.ts";
+import { makeMateMemory } from "./mateMemory.ts";
 
 const USER = { kind: "user" } as const;
 const MAIN_ROLE = "Routes work to the right mate";
@@ -141,6 +184,8 @@ const RECENT_DELEGATIONS = 60;
 const TASKS_PER_MATE = 40;
 const RECENT_TASK_MS = 7 * 24 * 60 * 60 * 1000;
 const PENDING_TURN_START_POLL_MS = 100;
+/** How long a recap waits for a PR's checks before it goes without them. */
+const OBSERVED_CHECKS_TIMEOUT_MS = 5_000;
 const PENDING_TURN_START_MAX_POLLS = 100;
 /** How often a host that requires Alto, with SynMate streams open, confirms the access they opened with. */
 const STREAM_ALTO_RECHECK_MS = 5 * 60_000;
@@ -199,6 +244,7 @@ const toDelegation = (record: MateDelegationRecord): MateDelegation => ({
   depth: record.depth,
   fromMateId: record.fromMateId,
   fromThreadId: record.fromThreadId,
+  fromTurnId: record.fromTurnId === null ? null : TurnId.makeUnsafe(record.fromTurnId),
   toMateId: record.toMateId,
   toThreadId: record.toThreadId,
   brief: record.brief,
@@ -224,7 +270,8 @@ const nonMainMascot = (mascot: MateMascot): MateMascot =>
   mascot.shape === "synara" ? { ...mascot, shape: "circle" } : mascot;
 
 /** What `refreshMateStatus` compares to decide whether a mate changed since it was published. */
-const statusSignature = (mate: Mate) => `${mate.status}:${mate.revision}:${mate.updatedAt}`;
+const statusSignature = (mate: Mate) =>
+  `${mate.status}:${mate.revision}:${mate.updatedAt}:${mate.lastSpokeAt ?? ""}`;
 
 /** Reaction rows (sorted by thread, message, then time) as one entry per message. */
 const groupReactions = (records: readonly MateReactionRecord[]): MateMessageReactions[] => {
@@ -252,6 +299,7 @@ const make = Effect.gen(function* () {
   const hubWorkRepository = yield* HubWorkRepository;
   const snapshotQuery = yield* ProjectionSnapshotQuery;
   const projectionTurns = yield* ProjectionTurnRepository;
+  const projectionMessages = yield* ProjectionThreadMessageRepository;
   const orchestrationEngine = yield* OrchestrationEngineService;
   const serverConfig = yield* ServerConfig;
   const providerHealth = yield* ProviderHealth;
@@ -260,6 +308,9 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const pullRequests = yield* Effect.serviceOption(PullRequestService);
+  const gitManager = yield* Effect.serviceOption(GitManager);
+  const githubCli = yield* Effect.serviceOption(GitHubCli);
+  const textGeneration = yield* Effect.serviceOption(TextGeneration);
   const events = yield* PubSub.unbounded<MateStreamEvent>();
   const createLock = yield* Semaphore.make(1);
   const settleLock = yield* Semaphore.make(1);
@@ -386,6 +437,23 @@ const make = Effect.gen(function* () {
   const listItems = (projectId: ProjectId) =>
     hubWorkRepository.list(projectId).pipe(Effect.orElseSucceed(() => [] as HubWorkRecord[]));
 
+  // Shared project notes and the background memory capture (mateMemory.ts).
+  const mateMemory = makeMateMemory({
+    repository,
+    projectAgent,
+    textGeneration,
+    getServerSettings: serverSettings.getSettings,
+    listItems,
+    threadShellsByIds: (threadIds) =>
+      snapshotQuery.getThreadShellsByIds(threadIds).pipe(Effect.orElseSucceed(() => [])),
+    threadShell: (threadId) => threadShellOrNull(threadId),
+    projectShellsByIds: (projectIds) =>
+      snapshotQuery.getProjectShellsByIds(projectIds).pipe(Effect.orElseSucceed(() => [])),
+    threadMessages: (threadId) => threadMessages(threadId),
+    readMemoryIndex,
+    configOption,
+  });
+
   const statusFor = (input: {
     readonly config: ProjectAgentConfig;
     readonly shell: OrchestrationThreadShell | null;
@@ -424,6 +492,10 @@ const make = Effect.gen(function* () {
       const rules = yield* repository
         .listRules(profile.projectId)
         .pipe(Effect.orElseSucceed(() => []));
+      // Undefined when it cannot be read: the client then judges from the turn, as before.
+      const lastSpokeAt = yield* projectionMessages
+        .getLatestSpokenAssistantMessageAt({ threadId: config.value.coordinatorThreadId })
+        .pipe(Effect.orElseSucceed(() => undefined));
       const taskModel = config.value.workerRouting?.modelSelection;
       const mate: Mate = {
         id: profile.projectId,
@@ -453,6 +525,7 @@ const make = Effect.gen(function* () {
         updatedAt:
           profile.updatedAt > config.value.updatedAt ? profile.updatedAt : config.value.updatedAt,
         ...(readMark ? { readAt: readMark.readAt, markedUnread: readMark.markedUnread } : {}),
+        ...(lastSpokeAt !== undefined ? { lastSpokeAt } : {}),
         rules: rules.map((rule) => ({
           kind: rule.kind,
           command: rule.command,
@@ -504,6 +577,23 @@ const make = Effect.gen(function* () {
         if (lastPublishedStatus.get(mate.id) === signature) return Effect.void;
         lastPublishedStatus.set(mate.id, signature);
         return publish({ type: "mate-upserted", mate });
+      }),
+      Effect.catch(() => Effect.void),
+    );
+
+  /**
+   * Republishes a mate after Synara wrote a message in its chat (an import, which MateReactor does
+   * not republish on), with that message as its latest word: clients outside the chat judge
+   * unread from `lastSpokeAt` and would otherwise never mark it.
+   */
+  const publishMateSpoke = (projectId: ProjectId, at: string) =>
+    loadMate(projectId).pipe(
+      Effect.flatMap((mate) => {
+        if (!mate) return Effect.void;
+        const spoke =
+          mate.lastSpokeAt && mate.lastSpokeAt >= at ? mate : { ...mate, lastSpokeAt: at };
+        lastPublishedStatus.set(spoke.id, statusSignature(spoke));
+        return publish({ type: "mate-upserted", mate: spoke });
       }),
       Effect.catch(() => Effect.void),
     );
@@ -921,6 +1011,33 @@ const make = Effect.gen(function* () {
       });
     });
 
+  /**
+   * The mate's chat runs on its saved engine. Configure moves the chat only when the saved engine
+   * changes, and a failed move is not retried, so a chat left on another engine is moved here.
+   */
+  const alignChatEngine = (mateId: ProjectId) =>
+    Effect.gen(function* () {
+      const config = yield* configOption(mateId);
+      if (Option.isNone(config)) return;
+      const { coordinatorThreadId, coordinatorModelSelection } = config.value;
+      const shell = yield* threadShellOption(coordinatorThreadId);
+      if (Option.isNone(shell)) return;
+      if (Equal.equals(shell.value.modelSelection, coordinatorModelSelection)) return;
+      yield* orchestrationEngine.dispatch({
+        type: "thread.meta.update",
+        // A fresh id: a second repair onto the same engine must not replay the first as a no-op.
+        commandId: CommandId.makeUnsafe(
+          `mates-engine:${coordinatorThreadId}:${crypto.randomUUID()}`,
+        ),
+        threadId: coordinatorThreadId,
+        modelSelection: coordinatorModelSelection,
+      });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("mates.engine.align_failed", { mateId, error: String(error) }),
+      ),
+    );
+
   const update: MateServiceShape["update"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
@@ -967,7 +1084,17 @@ const make = Effect.gen(function* () {
         yield* projectAgent
           .configure(
             {
-              requestId: `mates-update:${input.id}:${config.value.revision}`,
+              // What changed is part of the key: two edits made on one revision are two
+              // requests (the second fails on the revision), not one replayed receipt.
+              requestId: `mates-update:${input.id}:${config.value.revision}:${stableGatewayDigest(
+                {
+                  name: input.name,
+                  modelSelection: input.modelSelection,
+                  taskModelSelection: input.taskModelSelection,
+                  mascot: input.mascot,
+                },
+                16,
+              )}`,
               projectId: input.id,
               expectedRevision: config.value.revision,
               coordinatorName: input.name ?? config.value.coordinatorName,
@@ -983,9 +1110,12 @@ const make = Effect.gen(function* () {
               coordinatorColor: mascot.color,
             },
             USER,
+            // A pick in the mate's chat applies at its next turn; it does not spend one now.
+            { rebindOnNextTurn: true },
           )
           .pipe(Effect.mapError(toServiceError("Could not update the mate.", "invalid")));
       }
+      if (input.modelSelection !== undefined) yield* alignChatEngine(input.id);
       if (input.instructions !== undefined) {
         const head = yield* projectAgentRepository
           .getDocumentHead(input.id, "instructions.md")
@@ -1080,6 +1210,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.catch(() => Effect.void));
       }
       yield* repository.deleteReadMark(input.id).pipe(Effect.catch(() => Effect.void));
+      yield* repository.deleteMemoryCaptureCursor(input.id).pipe(Effect.catch(() => Effect.void));
       // Its rules go with it, so they can never approve anything again.
       yield* repository.deleteRulesForMate(input.id).pipe(Effect.catch(() => Effect.void));
       forgetRuleRequestsOf(input.id);
@@ -1175,6 +1306,29 @@ const make = Effect.gen(function* () {
         }
         return base;
       }
+      const ownRecapSource = ownRecapSourceMessageId(pendingMessageId);
+      if (pendingMessageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        // A recap of the mate's own tasks stands for the user message that asked for them.
+        const source = ownRecapSource
+          ? (yield* threadMessages(mate.threadId)).find((entry) => entry.id === ownRecapSource)
+          : undefined;
+        return source && isHumanMessage(source)
+          ? {
+              ...base,
+              sourceMessages: [
+                {
+                  threadId: mate.threadId,
+                  messageId: source.id,
+                  turnId: source.turnId,
+                  text: source.text,
+                  attachments: [...(source.attachments ?? [])],
+                  createdAt: source.createdAt,
+                  updatedAt: source.updatedAt,
+                },
+              ],
+            }
+          : base;
+      }
       if (pendingMessageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) {
         const reported = yield* repository
           .listDelegationsByReportMessage(pendingMessageId)
@@ -1269,12 +1423,64 @@ const make = Effect.gen(function* () {
       const turn = yield* projectionTurns
         .getByTurnId({ threadId: input.threadId, turnId: TurnId.makeUnsafe(input.turnId) })
         .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(turn)) return yield* callerFromMessage(mate, input.turnId, null);
+      // The user wrote into a turn Synara started (a check-in, a report, a recap): from then on
+      // the turn acts for what the user wrote, not for the message that started it.
+      const messages = yield* threadMessages(input.threadId);
+      const pending = messages.find((message) => message.id === turn.value.pendingMessageId);
+      const steered =
+        pending && !isHumanMessage(pending)
+          ? humanMessageSteeredIntoTurn(messages, turn.value)
+          : null;
       return yield* callerFromMessage(
         mate,
         input.turnId,
-        Option.isSome(turn) ? turn.value.pendingMessageId : null,
+        steered?.id ?? turn.value.pendingMessageId,
       );
     });
+
+  /**
+   * The projects each mate owns as a whole (mateRouting), by name, out of `projectIds` (default:
+   * every project some mate's scope names).
+   */
+  const ownedProjectNames = (mates: readonly Mate[], projectIds?: readonly ProjectId[]) =>
+    Effect.gen(function* () {
+      const ids = projectIds ?? [
+        ...new Set(
+          mates.flatMap((entry) => (entry.scope.projects === "all" ? [] : entry.scope.projects)),
+        ),
+      ];
+      const owned = projectsOwnedBy({ mates: mates, projectIds: ids });
+      const result = new Map<string, readonly string[]>();
+      if (owned.size === 0) return result;
+      const titles = new Map(
+        (yield* snapshotQuery
+          .getProjectShellsByIds([...new Set([...owned.values()].flat())] as ProjectId[])
+          .pipe(Effect.orElseSucceed(() => []))).map((shell) => [shell.id as string, shell.title]),
+      );
+      for (const [mateId, ownedIds] of owned) {
+        const named = ownedIds.flatMap((id) => {
+          const title = titles.get(id);
+          return title ? [title] : [];
+        });
+        if (named.length > 0) result.set(mateId, named);
+      }
+      return result;
+    });
+
+  const ownerNote: MateServiceShape["ownerNote"] = (input) =>
+    Effect.gen(function* () {
+      if (input.projectIds.length === 0) return null;
+      const mate = yield* mateForThread(input.callerThreadId);
+      if (!mate || mate.kind !== "main") return null;
+      const mates = yield* listMates();
+      const owned = yield* ownedProjectNames(mates, input.projectIds);
+      if (owned.size === 0) return null;
+      const owners = mates
+        .filter((entry) => owned.has(entry.id))
+        .map((entry) => `${entry.name} owns ${owned.get(entry.id)!.join(", ")}`);
+      return `${owners.join("; ")}. Hand such work to that mate with synara_mate_delegate instead of starting it yourself, unless the user asked you to do it.`;
+    }).pipe(Effect.orElseSucceed(() => null));
 
   const formatContextForTurn: MateServiceShape["formatContextForTurn"] = (input) =>
     Effect.gen(function* () {
@@ -1291,6 +1497,8 @@ const make = Effect.gen(function* () {
               .getProjectShellsByIds(mate.scope.projects)
               .pipe(Effect.orElseSucceed(() => []))).map((project) => project.title);
       const names = new Map(mates.map((entry) => [entry.id, entry.name]));
+      // SynMate's roster marks each mate's own projects, by the same rules its hand-offs use.
+      const owns = mate.kind === "main" ? yield* ownedProjectNames(mates) : new Map();
       const roster = yield* Effect.forEach(mates, (entry) =>
         Effect.gen(function* () {
           const scopeLabel =
@@ -1309,12 +1517,14 @@ const make = Effect.gen(function* () {
             role: entry.role,
             scopeLabel,
             busy: entry.status === "working",
+            ...(owns.has(entry.id) ? { owns: owns.get(entry.id) } : {}),
             // SynMate reads every mate's memory to route well; mates see each other's roles only.
             memoryIndex:
               mate.kind === "main" && entry.id !== mate.id ? yield* readMemoryIndex(entry.id) : "",
           };
         }),
       );
+      const main = mates.find((entry) => entry.kind === "main");
       return renderMateContextSection({
         mate: {
           id: mate.id,
@@ -1332,6 +1542,15 @@ const make = Effect.gen(function* () {
           humanRooted: caller.humanRooted,
         },
         controlWithoutAsking: settings.controlWithoutAsking,
+        // A recap turn's own message already lists them.
+        finishedWork: input.messageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX)
+          ? []
+          : (yield* ownTaskRecaps(mate, Date.now()).pipe(
+              Effect.orElseSucceed(() => [] as const),
+            )).map((entry) => entry.note),
+        projectNotes: yield* mateMemory.projectNotesFor(mate, mates, Date.now()),
+        // SynMate's memory is the user's global memory: every other mate reads it.
+        globalMemoryIndex: main && main.id !== mate.id ? yield* readMemoryIndex(main.id) : "",
       });
     }).pipe(Effect.orElseSucceed(() => ""));
 
@@ -1404,11 +1623,75 @@ const make = Effect.gen(function* () {
       return next;
     });
 
+  /**
+   * The mate a hand-off goes to: the named one, else the owner of `projectId` (and `paths`) by
+   * the fixed rules; no owner or a tie goes to SynMate, which routes it on.
+   */
+  const resolveDelegationTarget = (input: Parameters<MateServiceShape["delegate"]>[0]) =>
+    Effect.gen(function* () {
+      if (input.targetMateId !== null) {
+        return yield* requireMate(input.targetMateId);
+      }
+      if (!input.projectId) {
+        return yield* Effect.fail(
+          fail(
+            "Pass mateId, or projectId so Synara picks the mate that owns that project.",
+            "invalid",
+          ),
+        );
+      }
+      const mates = yield* listMates();
+      const owner = resolveMateOwner({
+        mates: mates,
+        projectId: input.projectId,
+        paths: input.paths ?? [],
+      });
+      const owning = owner.ownerId ? mates.find((mate) => mate.id === owner.ownerId) : undefined;
+      if (owning) return owning;
+      const main = mates.find((mate) => mate.kind === "main");
+      if (main && main.id !== input.caller.mate.id) return main;
+      const tied = mates.filter((mate) => owner.tied.includes(mate.id)).map((mate) => mate.name);
+      return yield* Effect.fail(
+        fail(
+          tied.length > 1
+            ? `${tied.join(" and ")} fit this work equally; pass mateId to choose one.`
+            : "No mate owns this work. Do it yourself, or pass mateId.",
+          "invalid",
+        ),
+      );
+    });
+
+  /** The hand-off line in the asker's chat and its copy in the target's. */
+  const noteHandoff = (record: MateDelegationRecord, from: Mate, target: Mate) =>
+    Effect.gen(function* () {
+      const notice: MateDelegationNotice = {
+        delegationId: record.id,
+        fromMateId: from.id,
+        toMateId: target.id,
+        brief: record.brief,
+        createdAt: record.createdAt,
+      };
+      yield* appendActivity({
+        threadId: from.threadId,
+        id: `mates:delegation:${record.id}:from`,
+        kind: MATE_DELEGATION_ACTIVITY_KIND,
+        summary: `${target.name} is on it`,
+        payload: notice,
+      });
+      yield* appendActivity({
+        threadId: target.threadId,
+        id: `mates:delegation:${record.id}:to`,
+        kind: MATE_DELEGATION_ACTIVITY_KIND,
+        summary: `Message from ${from.name}`,
+        payload: notice,
+      });
+    });
+
   const delegate: MateServiceShape["delegate"] = (input) =>
     Effect.gen(function* () {
       yield* requireEnabled;
       const { caller } = input;
-      const target = yield* requireMate(input.targetMateId);
+      const target = yield* resolveDelegationTarget(input);
       if (target.id === caller.mate.id) {
         return yield* Effect.fail(
           fail("A mate cannot delegate to itself; start a task instead.", "invalid"),
@@ -1442,6 +1725,8 @@ const make = Effect.gen(function* () {
           ),
         );
       }
+      const requestedProjectId = input.projectId ?? null;
+      const baseRef = input.baseRef?.trim() || null;
       const id = `d${stableGatewayDigest(
         {
           from: caller.mate.threadId,
@@ -1452,33 +1737,13 @@ const make = Effect.gen(function* () {
         24,
       )}`;
       /**
-       * Tells both mates and starts the target, or asks the user first. Every step has a fixed id,
-       * so a retry repeats only what did not happen: a delegation whose first delivery failed
-       * after it was saved is delivered when the mate asks again.
+       * Tells both mates and starts the target's turn on the brief, or asks the user first. Every
+       * step has a fixed id, so a retry repeats only what did not happen: a delegation whose first
+       * delivery failed after it was saved is delivered when the mate asks again.
        */
       const deliver = (record: MateDelegationRecord) =>
         Effect.gen(function* () {
-          const notice: MateDelegationNotice = {
-            delegationId: record.id,
-            fromMateId: caller.mate.id,
-            toMateId: target.id,
-            brief: record.brief,
-            createdAt: record.createdAt,
-          };
-          yield* appendActivity({
-            threadId: caller.mate.threadId,
-            id: `mates:delegation:${record.id}:from`,
-            kind: MATE_DELEGATION_ACTIVITY_KIND,
-            summary: `${target.name} is on it`,
-            payload: notice,
-          });
-          yield* appendActivity({
-            threadId: target.threadId,
-            id: `mates:delegation:${record.id}:to`,
-            kind: MATE_DELEGATION_ACTIVITY_KIND,
-            summary: `Message from ${caller.mate.name}`,
-            payload: notice,
-          });
+          yield* noteHandoff(record, caller.mate, target);
           if (record.state === "awaiting-start") {
             yield* postCard({
               threadId: target.threadId,
@@ -1518,6 +1783,14 @@ const make = Effect.gen(function* () {
           fail(`At most ${MATE_DELEGATIONS_PER_TURN} delegations per turn.`, "limit"),
         );
       }
+      // A hand-off from a wake or report turn is a step the mate takes on its own: capped per
+      // request like the tasks it starts.
+      const selfStartRefused = yield* selfStartRefusal({
+        callerThreadId: caller.mate.threadId,
+        callerTurnId: caller.turnId,
+        sourceMessageIds: caller.sourceMessages.map((source) => source.messageId),
+      });
+      if (selfStartRefused) return yield* Effect.fail(fail(selfStartRefused, "limit"));
       const now = isoNow();
       const parentRoot = caller.delegationId
         ? (yield* repository
@@ -1536,7 +1809,20 @@ const make = Effect.gen(function* () {
         toMateId: target.id,
         toThreadId: target.threadId,
         messageId: `${MATE_DELEGATION_MESSAGE_PREFIX}${id}`,
-        brief: input.brief.trim().slice(0, MATE_BRIEF_MAX_LENGTH),
+        // The brief names the project and branch the asker picked, so the target works there.
+        brief: briefWithPlacement(
+          input.brief.trim(),
+          {
+            projectName:
+              requestedProjectId === null
+                ? null
+                : ((yield* snapshotQuery
+                    .getProjectShellsByIds([requestedProjectId])
+                    .pipe(Effect.orElseSucceed(() => [])))[0]?.title ?? null),
+            baseRef,
+          },
+          MATE_BRIEF_MAX_LENGTH,
+        ),
         sourceMessages: caller.sourceMessages,
         humanRooted: caller.humanRooted,
         state: target.autonomy === "ask" ? "awaiting-start" : "sent",
@@ -1587,6 +1873,706 @@ const make = Effect.gen(function* () {
       return reply ? reply.text.trim().slice(0, 1_200) : null;
     });
 
+  /** Why Synara did not push a finished task or open its pull request, per task thread. */
+  const shipNotes = new Map<string, string>();
+
+  /** What Synara itself saw on a task's thread: PR, branch, last turn, last error. */
+  /** An open PR's checks from GitHub (the PR service caches them); null when unknown. */
+  const checksFor = (shell: OrchestrationThreadShell | null) =>
+    Effect.gen(function* () {
+      const pr = shell?.lastKnownPr;
+      if (!shell || !pr || pr.state !== "open" || Option.isNone(pullRequests)) return null;
+      const repository = repositoryFromPrUrl(pr.url);
+      if (!repository) return null;
+      const detail = yield* pullRequests.value
+        .detail({ projectId: shell.projectId, repository, number: pr.number })
+        .pipe(Effect.timeoutOption(Duration.millis(OBSERVED_CHECKS_TIMEOUT_MS)));
+      return Option.isSome(detail) ? summarizeChecks(detail.value.checks) : null;
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  const observedOf = (shell: OrchestrationThreadShell | null, checks: ObservedTask["checks"]) =>
+    shell
+      ? describeObservedTask({
+          pr: shell.lastKnownPr ?? null,
+          checks: checks ?? null,
+          branch: shell.branch ?? null,
+          lastTurnState: shell.latestTurn?.state ?? null,
+          lastError: shell.session?.lastError ?? null,
+          prNote: shipNotes.get(shell.id) ?? null,
+          usageLimit: shell.usageLimitRecovery ?? null,
+        })
+      : null;
+
+  /** What Synara saw of a task: its PR (with checks), branch, last turn and error. */
+  const observedFor = (shell: OrchestrationThreadShell | null) =>
+    checksFor(shell).pipe(Effect.map((checks) => observedOf(shell, checks)));
+
+  // ── Own tasks: the word owed when they end, and the steps a mate starts on its own ──
+
+  /** The user message in the mate's own chat that a task answers; null for delegated work. */
+  const ownSourceOf = (mate: Mate, item: HubWorkRecord) =>
+    item.sourceMessages.find((source) => source.threadId === mate.threadId) ?? null;
+
+  /**
+   * Whether a turn of a mate's chat was started by the mate's own machinery (a Hub wake, a watch,
+   * a report) rather than by the user or a delegation, which carry the user's authorization.
+   */
+  const isSelfStartedTurn = (
+    pendingMessageId: string | null,
+    messagesById: ReadonlyMap<string, OrchestrationMessage>,
+  ) => {
+    if (pendingMessageId === null) return false;
+    if (pendingMessageId.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)) return false;
+    if (pendingMessageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) return true;
+    const message = messagesById.get(pendingMessageId);
+    return message !== undefined && !isHumanMessage(message);
+  };
+
+  /**
+   * Distinct self-started turns of the mate that started a task or handed work off for any of
+   * `sourceMessageIds` (the caller's own turn left out, so a replay or a batch counts once).
+   */
+  const selfStepsTaken = (input: {
+    readonly mate: Mate;
+    readonly sourceMessageIds: ReadonlySet<string>;
+    readonly excludeTurnId: string | null;
+    readonly turns: readonly {
+      readonly turnId: string | null;
+      readonly pendingMessageId: string | null;
+    }[];
+    readonly messagesById: ReadonlyMap<string, OrchestrationMessage>;
+  }) =>
+    Effect.gen(function* () {
+      if (input.sourceMessageIds.size === 0) return 0;
+      const pendingByTurn = new Map(
+        input.turns.flatMap((turn) =>
+          turn.turnId === null ? [] : [[turn.turnId, turn.pendingMessageId] as const],
+        ),
+      );
+      const overlaps = (sources: readonly HubWorkSourceMessage[]) =>
+        sources.some((source) => input.sourceMessageIds.has(source.messageId));
+      const turnIds = new Set<string>();
+      for (const item of yield* listItems(input.mate.id)) {
+        const turnId = item.delegationTurnId ?? null;
+        if (turnId === null || item.sourceThreadId !== input.mate.threadId) continue;
+        if (overlaps(item.sourceMessages)) turnIds.add(turnId);
+      }
+      const oldest = Math.min(
+        ...[...input.sourceMessageIds].map(
+          (id) => Date.parse(input.messagesById.get(id)?.createdAt ?? "") || 0,
+        ),
+      );
+      const handedOn = yield* repository
+        .listDelegationsFromThread({
+          fromThreadId: input.mate.threadId,
+          since: new Date(Math.max(0, oldest - 1_000)).toISOString(),
+        })
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateDelegationRecord[]));
+      for (const record of handedOn) {
+        if (record.fromTurnId !== null && overlaps(record.sourceMessages)) {
+          turnIds.add(record.fromTurnId);
+        }
+      }
+      let taken = 0;
+      for (const turnId of turnIds) {
+        if (turnId === input.excludeTurnId) continue;
+        if (isSelfStartedTurn(pendingByTurn.get(turnId) ?? null, input.messagesById)) taken += 1;
+      }
+      return taken;
+    });
+
+  /**
+   * Refusal text when a self-started turn of a mate's chat would start one step too many for the
+   * user's request (HoloBot's roll-up cap); null when the step may start. A user's or a
+   * delegation's own turn is never capped.
+   */
+  const selfStartRefusal: MateServiceShape["selfStartRefusal"] = (input) =>
+    Effect.gen(function* () {
+      if (input.callerTurnId === null || input.sourceMessageIds.length === 0) return null;
+      const mate = yield* mateForThread(input.callerThreadId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (!mate) return null;
+      const turns = yield* projectionTurns
+        .listByThreadId({ threadId: mate.threadId })
+        .pipe(Effect.orElseSucceed(() => []));
+      const messagesById = new Map(
+        (yield* threadMessages(mate.threadId)).map((message) => [message.id as string, message]),
+      );
+      const caller = turns.find((turn) => turn.turnId === input.callerTurnId);
+      if (!caller || !isSelfStartedTurn(caller.pendingMessageId, messagesById)) return null;
+      const taken = yield* selfStepsTaken({
+        mate,
+        sourceMessageIds: new Set(input.sourceMessageIds),
+        excludeTurnId: input.callerTurnId,
+        turns,
+        messagesById,
+      });
+      if (taken < MATE_SELF_STEPS_PER_REQUEST) return null;
+      return `You already started ${MATE_SELF_STEPS_PER_REQUEST} steps on your own for this request. Tell the user what is done and what is left, and ask before starting more.`;
+    }).pipe(Effect.orElseSucceed(() => null));
+
+  /**
+   * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them, with the note each
+   * group gets in the mate's context while the mate has not spoken about it.
+   */
+  const ownTaskRecaps = (
+    mate: Mate,
+    nowMs: number,
+    options?: {
+      /** Build notes only for groups the server acts on now (the sweep). */
+      readonly actionableOnly?: boolean;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const items = (yield* listItems(mate.id)).filter(
+        (item) => item.sourceThreadId === mate.threadId && ownSourceOf(mate, item) !== null,
+      );
+      if (items.length === 0) return [] as const;
+      const turns = yield* projectionTurns
+        .listByThreadId({ threadId: mate.threadId })
+        .pipe(Effect.orElseSucceed(() => []));
+      const messages = yield* threadMessages(mate.threadId);
+      const messagesById = new Map(messages.map((message) => [message.id as string, message]));
+      const settings = yield* getSettings().pipe(Effect.orElseSucceed(() => null));
+      const groups = evaluateOwnTaskRecap({
+        items: items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          state: item.state,
+          delegationTurnId: item.delegationTurnId ?? null,
+          updatedAt: item.updatedAt,
+          sourceMessageId: ownSourceOf(mate, item)?.messageId ?? null,
+          admittedAt: item.admittedAt ?? null,
+        })),
+        turns: turns.map((turn) => ({
+          turnId: turn.turnId,
+          pendingMessageId: turn.pendingMessageId,
+          state: turn.state,
+          requestedAt: turn.requestedAt,
+        })),
+        messages: messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          text: message.text,
+          turnId: message.turnId,
+          createdAt: message.createdAt,
+          streaming: message.streaming,
+        })),
+        delegatedTurnIds: new Set(
+          turns.flatMap((turn) =>
+            turn.turnId !== null &&
+            turn.pendingMessageId?.startsWith(MATE_DELEGATION_MESSAGE_PREFIX) === true
+              ? [turn.turnId]
+              : [],
+          ),
+        ),
+        recapMode: settings?.recapMode ?? "request",
+        sessionActiveTurnId:
+          (yield* threadShellOrNull(mate.threadId))?.session?.activeTurnId ?? null,
+        nowMs,
+      });
+      const itemsById = new Map(items.map((item) => [item.id, item]));
+      const result: {
+        readonly group: OwnRecapGroup;
+        readonly note: FinishedWorkGroup;
+        readonly fallback: readonly OwnTaskFallbackTask[];
+      }[] = [];
+      for (const group of groups) {
+        if (group.spoken) continue;
+        if (options?.actionableOnly && !group.due && !group.fallbackDue) continue;
+        const ended = [];
+        const fallback: OwnTaskFallbackTask[] = [];
+        for (const entry of group.ended) {
+          const item = itemsById.get(entry.id);
+          if (!item) continue;
+          const shell = yield* workerShell(item);
+          const checks = yield* checksFor(shell);
+          ended.push({
+            title: item.title,
+            // An idle worker finished its turn; the Hub has not marked it accepted yet.
+            state: item.state === "idle" ? "finished" : item.state,
+            resultSummary: yield* taskOutcome(item),
+            threadId: item.workerThreadId,
+            observed: observedOf(shell, checks),
+          });
+          const pr = shell?.lastKnownPr ?? null;
+          fallback.push({
+            title: item.title,
+            failed: item.state === "failed",
+            pr: pr ? { number: pr.number, url: pr.url, state: pr.state } : null,
+            checks,
+            branch: shell?.branch ?? null,
+            error: shell?.session?.lastError ?? null,
+          });
+        }
+        const source = group.sourceMessageId
+          ? (messagesById.get(group.sourceMessageId) ?? null)
+          : null;
+        const taken = group.sourceMessageId
+          ? yield* selfStepsTaken({
+              mate,
+              sourceMessageIds: new Set([group.sourceMessageId]),
+              excludeTurnId: null,
+              turns,
+              messagesById,
+            })
+          : 0;
+        result.push({
+          group,
+          note: {
+            sourceMessageId: group.sourceMessageId,
+            requestText: source?.text ?? null,
+            ended,
+            stillRunning: group.open.map((item) => item.title),
+            mustSpeak: group.mustSpeak,
+            stepsLeft: Math.max(0, MATE_SELF_STEPS_PER_REQUEST - taken),
+          },
+          fallback,
+        });
+      }
+      return result;
+    });
+
+  /**
+   * Both recap turns ran and the mate still said nothing the user can see: Synara writes the
+   * message in the mate's chat itself, from what it observed (HoloBot's engine message). Its id
+   * is fixed per set of ended tasks, so it is written once; once written, the set counts as spoken.
+   */
+  const writeOwnTaskFallback = (
+    mate: Mate,
+    entry: {
+      readonly group: OwnRecapGroup;
+      readonly note: FinishedWorkGroup;
+      readonly fallback: readonly OwnTaskFallbackTask[];
+    },
+  ) =>
+    Effect.gen(function* () {
+      const text = renderOwnTaskFallback({
+        ended: entry.fallback,
+        stillRunning: entry.note.stillRunning,
+      });
+      if (!text) return;
+      const at = isoNow();
+      yield* orchestrationEngine
+        .dispatch({
+          type: "thread.messages.import",
+          commandId: CommandId.makeUnsafe(`${entry.group.fallbackMessageId}:import`),
+          threadId: mate.threadId,
+          messages: [
+            {
+              messageId: MessageId.makeUnsafe(entry.group.fallbackMessageId),
+              role: "assistant",
+              text,
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+          createdAt: at,
+        })
+        .pipe(
+          Effect.asVoid,
+          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
+        );
+      yield* publishMateSpoke(mate.id, at);
+      yield* Effect.logInfo("mates.own_task_recap.fallback_written", { mateId: mate.id });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("mates.own_task_recap.fallback_failed", {
+          mateId: mate.id,
+          error: String(error),
+        }),
+      ),
+    );
+
+  // ── Finished tasks: Synara asks to push and open the PR, then asks to merge it ──
+
+  /** Task threads Synara already checked and asked about (once per task). */
+  const shipTried = new Set<string>();
+  /** Ship and merge cards already posted (or found posted), so a sweep reads each thread once. */
+  const mergeCardsPosted = new Set<string>();
+
+  /**
+   * Whether a finished task's worktree may be pushed and get its pull request now, as git and
+   * the GitHub CLI report it, and why not. Why not, when the mate should know, lands in its
+   * observed facts. Never fails: a worktree git cannot read is a reason, not an error.
+   */
+  const shipGitReadiness = (
+    mate: Mate,
+    shell: OrchestrationThreadShell,
+  ): Effect.Effect<{ readonly ready: true } | { readonly ready: false; readonly reason: string }> =>
+    Effect.gen(function* () {
+      if (Option.isNone(gitManager)) return { ready: false, reason: "Git is unavailable" } as const;
+      if (!shell.worktreePath || !shell.branch) {
+        return { ready: false, reason: "the task has no worktree branch" } as const;
+      }
+      const cwd = shell.worktreePath;
+      const details = yield* git.statusDetails(cwd);
+      // Any configured remote will do (`upstream`, a fork): the push resolves a non-origin one
+      // itself. `hasOriginRemote` only says whether the primary remote is named origin.
+      const hasRemote =
+        details.hasOriginRemote ||
+        (yield* git
+          .execute({
+            operation: "mates.ship.remotes",
+            cwd,
+            args: ["remote"],
+            allowNonZeroExit: true,
+            timeoutMs: 10_000,
+          })
+          .pipe(
+            Effect.map((result) => result.code === 0 && result.stdout.trim().length > 0),
+            Effect.orElseSucceed(() => false),
+          ));
+      const githubReady =
+        Option.isSome(githubCli) &&
+        (yield* githubCli.value.getViewerLogin({ cwd }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
+      const readiness = shipReadiness({
+        isRepo: details.isRepo,
+        branch: details.branch,
+        threadBranch: shell.branch,
+        isDefaultBranch: details.isDefaultBranch,
+        upstreamRef: details.upstreamRef,
+        hasRemote,
+        hasWorkingTreeChanges: details.hasWorkingTreeChanges,
+        aheadCount: details.aheadCount,
+        githubReady,
+      });
+      if (!readiness.ready) {
+        if (readiness.notable) shipNotes.set(shell.id, readiness.reason);
+        yield* Effect.logInfo("mates.ship.skipped", {
+          mateId: mate.id,
+          threadId: shell.id,
+          reason: readiness.reason,
+        });
+        return { ready: false, reason: readiness.reason } as const;
+      }
+      return { ready: true } as const;
+    }).pipe(
+      Effect.catch((error: unknown) => {
+        const message =
+          error && typeof error === "object" && "message" in error ? String(error.message) : "";
+        const reason = `reading the worktree failed${message ? `: ${message}` : ""}`;
+        shipNotes.set(shell.id, reason);
+        return Effect.logWarning("mates.ship.read_failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }).pipe(Effect.as({ ready: false, reason } as const));
+      }),
+    );
+
+  const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
+    shipGitReadiness(mate, shell).pipe(Effect.map((readiness) => readiness.ready));
+
+  /**
+   * Pushes a finished task's branch and opens its pull request with the existing Git action,
+   * linked to the task's thread. Runs only on Yes on the task's ship card. Returns the pull
+   * request it opened; null when it did not, with why in the task's observed facts.
+   */
+  const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+    Effect.gen(function* () {
+      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
+      if (!(yield* shipGitReady(mate, shell))) return null;
+      const cwd = shell.worktreePath;
+      const text = pullRequestTextFor({
+        taskTitle: item.title,
+        result: yield* taskOutcome(item),
+        mateName: mate.name,
+      });
+      const result = yield* gitManager.value.runStackedAction({
+        actionId: `mates-ship:${shell.id}`,
+        cwd,
+        action: "create_pr",
+        threadId: shell.id,
+        prTitle: text.title,
+        prBody: text.body,
+      });
+      const pr = pullRequestFromGitActionResult(result);
+      if (!pr) {
+        shipNotes.set(shell.id, "GitHub opened no pull request");
+        return null;
+      }
+      yield* orchestrationEngine.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.makeUnsafe(`mates:ship:${shell.id}:${pr.number}:link`),
+        threadId: shell.id,
+        pullRequest: pr,
+        source: "created",
+      });
+      shipNotes.delete(shell.id);
+      yield* Effect.logInfo("mates.ship.opened", {
+        mateId: mate.id,
+        threadId: shell.id,
+        number: pr.number,
+      });
+      return pr;
+    }).pipe(
+      Effect.catch((error: unknown) => {
+        const message =
+          error && typeof error === "object" && "message" in error ? String(error.message) : "";
+        shipNotes.set(
+          shell.id,
+          `pushing or opening the pull request failed${message ? `: ${message}` : ""}`,
+        );
+        return Effect.logWarning("mates.ship.failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }).pipe(Effect.as(null));
+      }),
+    );
+
+  /**
+   * Posts "Push <branch> and open a pull request?" in the owning mate's chat, once per task.
+   * Nothing leaves the machine until the user answers Yes.
+   */
+  const postShipCard = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+    Effect.gen(function* () {
+      if (!shell.branch) return;
+      const cardId = shipCardId(shell.id);
+      if (mergeCardsPosted.has(cardId)) return;
+      const posted = yield* findCard(mate.threadId, cardId).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(false) : Effect.fail(error),
+        ),
+      );
+      if (!posted) {
+        const card = shipCardFor({
+          taskId: item.id,
+          taskThreadId: shell.id,
+          mateId: mate.id,
+          branch: shell.branch,
+          taskTitle: item.title,
+          createdAt: isoNow(),
+        });
+        yield* postCard({ threadId: mate.threadId, card, summary: card.title });
+        shipNotes.set(shell.id, "waiting for the user's OK to push it and open a PR");
+      }
+      mergeCardsPosted.add(cardId);
+    }).pipe(
+      Effect.catch((error: unknown) =>
+        Effect.logWarning("mates.ship_card.failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }),
+      ),
+    );
+
+  /** Posts "Merge PR #N into <base>?" in the owning mate's chat, once per task pull request. */
+  const postMergeCard = (
+    mate: Mate,
+    taskThreadId: ThreadId,
+    projectId: ProjectId,
+    pr: OrchestrationThreadPullRequest,
+  ) =>
+    Effect.gen(function* () {
+      const cardId = mergeCardId(taskThreadId, pr.number);
+      if (mergeCardsPosted.has(cardId) || Option.isNone(pullRequests)) return;
+      const posted = yield* findCard(mate.threadId, cardId).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(false) : Effect.fail(error),
+        ),
+      );
+      if (posted) {
+        mergeCardsPosted.add(cardId);
+        return;
+      }
+      const repository = repositoryFromPrUrl(pr.url);
+      if (!repository) return;
+      // The head the question is about: Yes refuses once the pull request moved past it.
+      const detail = yield* pullRequests.value.detail({
+        projectId,
+        repository,
+        number: pr.number,
+        forceRefresh: true,
+      });
+      const card = mergeCardFor({
+        taskThreadId,
+        mateId: mate.id,
+        pr,
+        headSha: detail.commits.at(-1)?.oid ?? null,
+        createdAt: isoNow(),
+      });
+      yield* postCard({ threadId: mate.threadId, card, summary: card.title });
+      mergeCardsPosted.add(cardId);
+    }).pipe(
+      Effect.catch((error: unknown) =>
+        Effect.logWarning("mates.merge_card.failed", {
+          mateId: mate.id,
+          threadId: taskThreadId,
+          error: String(error),
+        }),
+      ),
+    );
+
+  const shipFinishedTasks: MateServiceShape["shipFinishedTasks"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      const nowMs = Date.now();
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (!mate || mate.status === "paused") continue;
+        const items = yield* listItems(mate.id).pipe(Effect.orElseSucceed(() => []));
+        for (const item of items) {
+          if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) continue;
+          const shell = yield* workerShell(item);
+          if (!shell) continue;
+          const pr = shell.lastKnownPr ?? null;
+          const candidate = shipCandidate({
+            state: item.state,
+            updatedAt: item.updatedAt,
+            nowMs,
+            worktreePath: shell.worktreePath,
+            branch: shell.branch,
+            hasPullRequest: pr !== null,
+            turnRunning:
+              (shell.session?.activeTurnId ?? null) !== null ||
+              shell.latestTurn?.state === "running",
+            lastTurnCompleted: shell.latestTurn?.state === "completed",
+          });
+          if (candidate.ship && !shipTried.has(shell.id)) {
+            shipTried.add(shell.id);
+            if (yield* shipGitReady(mate, shell)) yield* postShipCard(mate, item, shell);
+          }
+          if (
+            mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr }) &&
+            pr !== null
+          ) {
+            yield* postMergeCard(mate, shell.id, shell.projectId, pr);
+          }
+        }
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Mates shipping finished tasks failed", { cause: Cause.pretty(cause) }),
+      ),
+    );
+
+  /** Yes on a merge card: the merge proof's rule when it is on, else the card's own guard. */
+  const mergeFromCard = (pr: MateCardPullRequest) =>
+    Effect.gen(function* () {
+      const refused = (message: string): MateCardOutcome => ({
+        kind: "refused",
+        message: clip(message, 400),
+      });
+      const settings = yield* getSettings();
+      if (settings.mergeProofEnabled) {
+        if (!pr.headSha)
+          return refused("Synara did not see the pull request's head. Look at the proof first.");
+        const repositorySlug = repositoryFromPrUrl(pr.url);
+        if (!repositorySlug) return refused("This is not a GitHub pull request.");
+        const result = yield* mergeWithProof(
+          { threadId: pr.threadId, headSha: pr.headSha },
+          { repository: repositorySlug, number: pr.number, baseBranch: pr.baseBranch },
+        );
+        return result.outcome === "refused"
+          ? refused(result.message ?? "The proof is not green.")
+          : ({ kind: result.outcome } satisfies MateCardOutcome);
+      }
+      if (Option.isNone(pullRequests)) {
+        return yield* Effect.fail(fail("Pull requests are unavailable.", "unavailable"));
+      }
+      const repositorySlug = repositoryFromPrUrl(pr.url);
+      if (!repositorySlug) return refused("This is not a GitHub pull request.");
+      const shell = yield* requireTaskShell(pr.threadId);
+      const prInput = { projectId: shell.projectId, repository: repositorySlug, number: pr.number };
+      const detail = yield* pullRequests.value
+        .detail({ ...prInput, forceRefresh: true })
+        .pipe(Effect.mapError(toServiceError("Could not read the pull request.", "unavailable")));
+      const decision = decideDirectMerge({
+        cardHeadSha: pr.headSha ?? null,
+        cardBaseBranch: pr.baseBranch,
+        detail,
+      });
+      if (!decision.merge) return refused(decision.reason);
+      const result = yield* pullRequests.value
+        .action({ ...prInput, action: "merge", mergeMethod: decision.method })
+        .pipe(Effect.mapError(toServiceError("GitHub refused the merge.", "conflict")));
+      return {
+        kind: result.mergeOutcome === "enqueued" ? "enqueued" : "merged",
+      } satisfies MateCardOutcome;
+    });
+
+  /**
+   * HoloBot's "task finished" message: when a mate's own tasks ended and the Hub's wake let it
+   * stay silent (or no wake ran), start one recap turn, at most twice per set of ended tasks.
+   * Run by the reactor's sweep; one turn per mate per sweep, never over a running turn.
+   */
+  /** Saves what the user stated in each mate's chat once it is due (see memoryCapture.ts). */
+  const captureMemory: MateServiceShape["captureMemory"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled() || Option.isNone(textGeneration)) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (mate) yield* mateMemory.captureFor(mate, Date.now());
+      }
+    }).pipe(Effect.catch(() => Effect.void));
+
+  const evaluateOwnTasks: MateServiceShape["evaluateOwnTasks"] = () =>
+    Effect.gen(function* () {
+      if (!isServerMatesEnabled()) return;
+      const profiles = yield* repository
+        .listProfiles()
+        .pipe(Effect.orElseSucceed(() => [] as readonly MateProfileRecord[]));
+      if (profiles.length === 0 || !(yield* hasMatesAccess)) return;
+      const nowMs = Date.now();
+      for (const profile of profiles) {
+        const mate = yield* assembleMate(profile).pipe(Effect.orElseSucceed(() => null));
+        if (!mate || mate.status === "paused") continue;
+        const entries = yield* ownTaskRecaps(mate, nowMs, { actionableOnly: true });
+        const due = entries.find((entry) => entry.group.due);
+        const silent = entries.find((entry) => entry.group.fallbackDue);
+        if (!due && silent) {
+          yield* writeOwnTaskFallback(mate, silent);
+          continue;
+        }
+        if (!due) continue;
+        const pending = yield* projectionTurns
+          .getPendingTurnStartByThreadId({ threadId: mate.threadId })
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(pending)) continue;
+        const messageId = due.group.nextMessageId;
+        yield* dispatchTurn({
+          threadId: mate.threadId,
+          commandId: `${messageId}:start`,
+          messageId,
+          text: renderOwnTaskReport([due.note]),
+        }).pipe(
+          Effect.tap(() =>
+            Effect.logInfo("mates.own_task_recap.started", {
+              mateId: mate.id,
+              attempt: due.group.attempt,
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("mates.own_task_recap.failed", {
+              mateId: mate.id,
+              error: error.message,
+            }),
+          ),
+        );
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Mates own-task recap failed", { cause: Cause.pretty(cause) }),
+      ),
+    );
+
   const reportFor = (records: readonly MateDelegationRecord[]) =>
     Effect.gen(function* () {
       const entries: DelegationReportEntry[] = [];
@@ -1605,6 +2591,7 @@ const make = Effect.gen(function* () {
             prUrl: shell?.lastKnownPr?.url ?? null,
             branch: shell?.branch ?? null,
             threadId: item.workerThreadId,
+            observed: yield* observedFor(shell),
           });
         }
         entries.push({
@@ -1636,6 +2623,9 @@ const make = Effect.gen(function* () {
         return;
       }
       const fromMate = yield* loadMate(requester.fromMateId);
+      // A paused requester keeps the report owed: its recap turn is the only place the result
+      // shows, so the report is delivered once it resumes (the sweep retries until then).
+      if (fromMate?.status === "paused") return;
       const now = isoNow();
       const notice: MateReportNotice = {
         messageId,
@@ -1658,8 +2648,8 @@ const make = Effect.gen(function* () {
             : `${records.length} delegations finished`,
         payload: notice,
       });
-      // A paused or removed requester keeps the report card but is not woken.
-      if (fromMate && fromMate.status !== "paused") {
+      // A removed requester keeps the report card but is not woken.
+      if (fromMate) {
         const entries = yield* reportFor(records);
         yield* awaitPendingTurnStartCleared(requester.fromThreadId);
         yield* dispatchTurn({
@@ -1804,26 +2794,33 @@ const make = Effect.gen(function* () {
         result.state === "settled" ? (result.outcome ?? "completed") : result.state;
       const taskIds = result.itemIds.length > 0 ? result.itemIds : record.taskIds;
       if (state === record.state && taskIds.join() === record.taskIds.join()) return record;
-      const lastReply = result.lastAssistantMessageId
-        ? (messages.find((message) => message.id === result.lastAssistantMessageId)?.text ?? null)
-        : null;
+      const lastReplyMessage = result.lastAssistantMessageId
+        ? messages.find((message) => message.id === result.lastAssistantMessageId)
+        : undefined;
       const settled = result.state === "settled";
+      const tasks = items.filter((item) => taskIds.includes(item.id));
       const next: MateDelegationRecord = {
         ...record,
         state,
         taskIds,
         resultSummary: settled
           ? summarizeDelegationResult({
-              lastReply,
-              taskSummaries: yield* Effect.forEach(
-                items.filter((item) => taskIds.includes(item.id)),
-                (item) =>
-                  Effect.all([taskOutcome(item), workerShell(item)]).pipe(
-                    Effect.map(
-                      ([outcome, shell]) =>
-                        `${item.title}${shell?.branch ? ` (branch ${shell.branch})` : ""}: ${outcome ?? item.state}`,
-                    ),
+              lastReply: lastReplyMessage?.text ?? null,
+              lastReplyAt: lastReplyMessage?.createdAt ?? null,
+              tasksEndedAt:
+                tasks.length > 0
+                  ? tasks.reduce(
+                      (latest, item) => (item.updatedAt > latest ? item.updatedAt : latest),
+                      tasks[0]!.updatedAt,
+                    )
+                  : null,
+              taskSummaries: yield* Effect.forEach(tasks, (item) =>
+                Effect.all([taskOutcome(item), workerShell(item)]).pipe(
+                  Effect.map(
+                    ([outcome, shell]) =>
+                      `${item.title}${shell?.branch ? ` (branch ${shell.branch})` : ""}: ${outcome ?? item.state}`,
                   ),
+                ),
               ),
             })
           : record.resultSummary,
@@ -2060,8 +3057,15 @@ const make = Effect.gen(function* () {
     cardId: string,
     optionId: string,
     label: string,
+    outcome?: MateCardOutcome,
   ) => {
-    const resolution: MateCardResolution = { cardId, optionId, label, resolvedAt: isoNow() };
+    const resolution: MateCardResolution = {
+      cardId,
+      optionId,
+      label,
+      ...(outcome ? { outcome } : {}),
+      resolvedAt: isoNow(),
+    };
     return appendActivity({
       threadId,
       id: `${cardId}:resolved`,
@@ -2118,6 +3122,63 @@ const make = Effect.gen(function* () {
       });
     });
 
+  /** Ship and merge cards whose Yes is running now. */
+  const mergingCards = new Set<string>();
+
+  /**
+   * Yes on a ship card: checks the task again as it stands now, pushes its branch, opens its
+   * pull request and asks to merge it. Fails (leaving the card open) when it cannot.
+   */
+  const shipFromCard = (mateId: ProjectId, task: MateCardTask) =>
+    Effect.gen(function* () {
+      const mate = yield* requireMate(mateId);
+      const item = yield* workItemOrNull(task.id);
+      if (!item || item.workerThreadId !== task.threadId) {
+        return yield* Effect.fail(fail("The task was not found.", "not-found"));
+      }
+      const shell = yield* requireTaskShell(task.threadId);
+      if (shell.branch !== task.branch) {
+        return yield* Effect.fail(
+          fail(`The task is no longer on ${task.branch}. Look at it first.`, "conflict"),
+        );
+      }
+      const existing = shell.lastKnownPr ?? null;
+      if (existing) {
+        return yield* Effect.fail(
+          fail(`The task already has pull request #${existing.number}.`, "conflict"),
+        );
+      }
+      const candidate = shipCandidate({
+        state: item.state,
+        updatedAt: item.updatedAt,
+        nowMs: Date.now(),
+        approved: true,
+        worktreePath: shell.worktreePath,
+        branch: shell.branch,
+        hasPullRequest: false,
+        turnRunning:
+          (shell.session?.activeTurnId ?? null) !== null || shell.latestTurn?.state === "running",
+        lastTurnCompleted: shell.latestTurn?.state === "completed",
+      });
+      if (!candidate.ship) {
+        return yield* Effect.fail(fail(`Synara did not push it: ${candidate.reason}.`, "conflict"));
+      }
+      // The "waiting for the user's OK" note is answered now; a refusal below names its own reason.
+      shipNotes.delete(shell.id);
+      const readiness = yield* shipGitReadiness(mate, shell);
+      if (!readiness.ready) {
+        return yield* Effect.fail(fail(`Synara did not push it: ${readiness.reason}.`, "conflict"));
+      }
+      const pr = yield* shipTask(mate, item, shell);
+      if (!pr) {
+        const why = shipNotes.get(shell.id);
+        return yield* Effect.fail(
+          fail(why ? `Synara did not push it: ${why}.` : "Synara did not push it.", "conflict"),
+        );
+      }
+      yield* postMergeCard(mate, shell.id, shell.projectId, pr);
+    });
+
   const cardAction: MateServiceShape["cardAction"] = (input) =>
     Effect.gen(function* () {
       // "Not now" starts nothing, so it needs no entitlement; every other answer starts or
@@ -2129,7 +3190,12 @@ const make = Effect.gen(function* () {
       const option = card.options.find((entry) => entry.id === input.optionId);
       if (!option) return yield* Effect.fail(fail("Unknown answer.", "invalid"));
       if (dismissing && option.tone !== "dismiss") yield* requireEnabled;
+      // A Yes still pushing or merging: no other answer (another window's Not now) may land first.
+      if (mergingCards.has(card.id)) {
+        return yield* Effect.fail(fail("This card is being answered.", "conflict"));
+      }
       const createdMateIds: ProjectId[] = [];
+      let outcome: MateCardOutcome | undefined;
       switch (card.kind) {
         case "mate-suggestions":
         case "mate-proposal": {
@@ -2184,9 +3250,39 @@ const make = Effect.gen(function* () {
           }
           break;
         }
+        case "ship-pr": {
+          if (!card.task) break;
+          if (option.id !== SHIP_CARD_OPTION_ID) {
+            shipNotes.set(card.task.threadId, "the user chose not to push it yet");
+            break;
+          }
+          // One push per card: held until the answer is recorded below.
+          mergingCards.add(card.id);
+          // A failed push leaves the card open, so the user can fix the cause and answer again.
+          yield* shipFromCard(card.mateId, card.task).pipe(
+            Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
+          );
+          break;
+        }
+        case "merge-pr": {
+          if (option.id !== MERGE_CARD_OPTION_ID || !card.pullRequest) break;
+          // One merge per card: a second Yes while the first runs is refused above.
+          mergingCards.add(card.id);
+          // Held until the answer is recorded below; a failed merge frees the card at once.
+          outcome = yield* mergeFromCard(card.pullRequest).pipe(
+            Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
+          );
+          break;
+        }
       }
-      yield* resolveCardSilently(input.threadId, card.id, option.id, option.label);
-      return { cardId: card.id, optionId: option.id, createdMateIds };
+      yield* resolveCardSilently(input.threadId, card.id, option.id, option.label, outcome);
+      mergingCards.delete(card.id);
+      return {
+        cardId: card.id,
+        optionId: option.id,
+        createdMateIds,
+        ...(outcome ? { outcome } : {}),
+      };
     });
 
   // ── Suggestions, proposals and projects ────────────────────────────
@@ -2485,6 +3581,21 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(toServiceError("Could not load the delegation.")));
         return record ? record.sourceMessages : null;
       }
+      if (messageId.startsWith(OWN_RECAP_MESSAGE_PREFIX)) {
+        // A recap of a mate's own tasks stands for the user message those tasks answer.
+        const sourceId = ownRecapSourceMessageId(messageId);
+        if (!sourceId) return null;
+        const profiles = yield* repository
+          .listProfiles()
+          .pipe(Effect.mapError(toServiceError("Could not list mates.")));
+        for (const profile of profiles) {
+          for (const item of yield* listItems(profile.projectId)) {
+            const source = item.sourceMessages.find((entry) => entry.messageId === sourceId);
+            if (source) return [source];
+          }
+        }
+        return null;
+      }
       if (messageId.startsWith(MATE_REPORT_MESSAGE_PREFIX)) {
         const records = yield* repository
           .listDelegationsByReportMessage(messageId)
@@ -2558,10 +3669,39 @@ const make = Effect.gen(function* () {
       Effect.map(({ proof }) => proof),
     );
 
-  const merge: MateServiceShape["merge"] = (input) =>
+  /**
+   * The merge proof's merge. `expected` pins it to the pull request a merge card asked about:
+   * a task relinked to another pull request (or retargeted) since is refused, never merged.
+   */
+  const mergeWithProof = (
+    input: MatesMergeInput,
+    expected?: {
+      readonly repository: string;
+      readonly number: number;
+      readonly baseBranch: string;
+    },
+  ) =>
     Effect.gen(function* () {
       yield* requireEnabled;
       const { service, input: prInput, detail, proof } = yield* computeProof(input.threadId);
+      if (
+        expected &&
+        (prInput.number !== expected.number ||
+          prInput.repository.toLowerCase() !== expected.repository.toLowerCase())
+      ) {
+        return {
+          outcome: "refused" as const,
+          message: `The task's pull request is now #${prInput.number}, not #${expected.number}. Look at it first.`,
+          proof,
+        };
+      }
+      if (expected && detail.baseBranch !== expected.baseBranch) {
+        return {
+          outcome: "refused" as const,
+          message: `The pull request now targets ${detail.baseBranch}, not ${expected.baseBranch}. Look at it first.`,
+          proof,
+        };
+      }
       if (!proof.ready) {
         return {
           outcome: "refused" as const,
@@ -2592,6 +3732,8 @@ const make = Effect.gen(function* () {
         proof: after,
       };
     });
+
+  const merge: MateServiceShape["merge"] = (input) => mergeWithProof(input);
 
   const updateBranch: MateServiceShape["updateBranch"] = (input) =>
     Effect.gen(function* () {
@@ -3182,6 +4324,7 @@ const make = Effect.gen(function* () {
     remove,
     updateSettings,
     cardAction,
+    shipFinishedTasks,
     suggest,
     cancelDelegation,
     mergeProof,
@@ -3205,8 +4348,12 @@ const make = Effect.gen(function* () {
     fullControlFor,
     noteControl,
     delegatedSources,
+    ownerNote,
     isMateProject,
     evaluateDelegations,
+    evaluateOwnTasks,
+    captureMemory,
+    selfStartRefusal,
     onProjectCreated,
     refreshThread: (threadId: ThreadId) =>
       projectAgentRepository.getConfigByCoordinatorThread(threadId).pipe(

@@ -37,7 +37,7 @@ import {
   RAISED_SURFACE_BORDER_CLASS_NAME,
 } from "../chat/composerPickerStyles";
 import { MateFace } from "../mates/MateFace";
-import { CapsuleButton, Chip, IconButton, Strip, type Tone } from "../mates/kit/controls";
+import { CapsuleButton, IconButton, StatusChip, Strip, type Tone } from "../mates/kit/controls";
 import { useBarHeights } from "../mates/thread/ThreadPane";
 import { Transcript, type TranscriptEdges } from "../mates/thread/Transcript";
 import { Typing } from "../mates/thread/Typing";
@@ -181,9 +181,7 @@ function Message({
           <span className="inbox-message__head">
             <InboxChatFace face={message.face} size={20} />
             <span className="inbox-message__title">{title}</span>
-            <Chip tone={status.tone} dot>
-              {status.label}
-            </Chip>
+            <StatusChip tone={status.tone} label={status.label} />
           </span>
           <span className="inbox-message__text">{message.recap}</span>
           {facts.length > 0 ? (

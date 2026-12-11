@@ -13,7 +13,6 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -132,6 +131,7 @@ import {
   type UserTurnMarkerKind,
 } from "./userTurnMarker";
 import {
+  collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisuals,
   collectInlineVisualEmbedOwners,
   canSubmitUserMessageEdit,
@@ -140,7 +140,7 @@ import {
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
   computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
+  deriveMessagesTimelineRowsIncremental,
   formatTurnHeaderLabel,
   inlineWorkGroupListEntries,
   isPinnedSubagentRunEntry,
@@ -157,6 +157,8 @@ import {
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
   synaraThreadCreationsOf,
+  type MessagesTimelineRowsCache,
+  type MessagesTimelineRowsInput,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
   withoutLiveToolCallRun,
@@ -450,7 +452,8 @@ function WorktreeSetupCard({
 
 interface MessagesTimelineProps {
   hasMessages: boolean;
-  /** Thread-owned namespace for safe reuse of immutable row measurements. */
+  /** Thread-owned namespace for safe reuse of immutable row measurements and of
+   *  the derived row cache (a new scope drops it). */
   heightCacheScope?: string;
   isWorking: boolean;
   workingLabel?: WorkingLabel | undefined;
@@ -918,23 +921,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [timelineEntries],
   );
   const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
-  const rawRows = useMemo(
-    () =>
-      deriveMessagesTimelineRows({
-        timelineEntries,
-        isWorking,
-        worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
-        worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
-        activeTurnInProgress,
-        collapseFinishedTurns: collapseFinishedTurns !== false,
-        activeTurnId,
-        activeTurnStartedAt,
-        turnDiffSummaryByAssistantMessageId,
-        revertTurnCountByUserMessageId,
-        ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
-        conversationOnly,
-        embeddedVisualOwners: inlineVisualOwners,
-      }),
+  const rowsInput = useMemo<MessagesTimelineRowsInput>(
+    () => ({
+      timelineEntries,
+      isWorking,
+      worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
+      worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
+      activeTurnInProgress,
+      collapseFinishedTurns: collapseFinishedTurns !== false,
+      activeTurnId,
+      activeTurnStartedAt,
+      turnDiffSummaryByAssistantMessageId,
+      revertTurnCountByUserMessageId,
+      ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
+      conversationOnly,
+      embeddedVisualOwners: inlineVisualOwners,
+    }),
     [
       timelineEntries,
       isWorking,
@@ -950,7 +952,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       inlineVisualOwners,
     ],
   );
-  const rows = useStableRows(rawRows);
+  const rows = useTimelineRows(rowsInput, heightCacheScope);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -3409,29 +3411,42 @@ type SettledTurnCollapseTimer = {
   cleanupTimeout: number | null;
 };
 
-// Reuse stable row references so streaming updates only force React work for
-// rows whose visible content actually changed.
-function useStableRows(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
-  const previousStateRef = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
+// Derives the transcript's rows, then reuses stable row references so a streaming
+// update only forces React work for rows whose visible content changed.
+function useTimelineRows(
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
+): MessagesTimelineRow[] {
+  const rowsCacheRef = useRef<TimelineRowsCache>({
+    derivation: null,
+    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
   });
 
-  return useMemo(() => reconcileStableTimelineRows(rows, previousStateRef), [rows]);
+  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
 }
 
-// The reconciliation reads and rewrites the previous-state cache during the memo,
-// which the compiler rejects. Keeping it in a module helper that takes the ref
-// (module functions aren't compiled) preserves the per-row identity reuse: a
-// whole-array useStableValue would drop every row reference whenever any single row
-// changed, re-rendering the entire streaming transcript instead of just that row.
-function reconcileStableTimelineRows(
-  rows: MessagesTimelineRow[],
-  previousStateRef: RefObject<StableMessagesTimelineRowsState>,
+type TimelineRowsCache = {
+  derivation: MessagesTimelineRowsCache | null;
+  stable: StableMessagesTimelineRowsState;
+};
+
+// The derivation caches and the previous-state reconciliation both read and
+// rewrite their ref during the memo, which the compiler rejects; keeping them in
+// one module helper (module functions aren't compiled) holds that cost to this
+// hook. The prefix cache lives beside the rows it produced, so a thread switch —
+// a new scope or a remount — drops it, and the derivation re-validates every
+// input the prefix was built from before reusing a single row.
+function reconcileTimelineRows(
+  rowsCacheRef: RefObject<TimelineRowsCache>,
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const nextState = computeStableMessagesTimelineRows(rows, previousStateRef.current);
-  previousStateRef.current = nextState;
-  return nextState.result;
+  const cache = rowsCacheRef.current;
+  const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
+  const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
+  cache.derivation = derivation.cache;
+  cache.stable = stable;
+  return stable.result;
 }
 
 // Animates only user rows that ChatView identifies as local optimistic sends;
@@ -3867,20 +3882,6 @@ function createInlineVisualEmbedResolverCache(
     }
     return resolver;
   };
-}
-
-function collectAbsoluteFilePathsFromWorkEntries(entries: ReadonlyArray<WorkLogEntry>): string[] {
-  const paths = new Set<string>();
-  for (const entry of entries) {
-    for (const path of entry.changedFiles ?? []) {
-      if (isLocalAbsolutePath(path)) paths.add(path);
-    }
-    const detail = entry.detail?.trim();
-    if (detail && isLocalAbsolutePath(detail)) paths.add(detail);
-    const command = entry.command?.trim();
-    if (command && isLocalAbsolutePath(command)) paths.add(command);
-  }
-  return [...paths];
 }
 
 const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(props: {
