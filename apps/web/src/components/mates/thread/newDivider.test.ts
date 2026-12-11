@@ -25,7 +25,7 @@ const card = (entryId: string): MateThreadRow => ({
   kind: "card",
   key: `card:${entryId}`,
   entryId,
-  notice: { kind: "mates.report", payload: null } as WorkLogMatesNotice,
+  notice: { kind: "mates.control", payload: null } as WorkLogMatesNotice,
 });
 
 const NO_TIMES: ReadonlyMap<string, string> = new Map();

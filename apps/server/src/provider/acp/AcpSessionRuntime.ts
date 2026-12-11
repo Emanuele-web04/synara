@@ -98,8 +98,11 @@ export const DEFAULT_ACP_SESSION_STARTUP_TIMEOUTS: AcpSessionStartupTimeouts = {
 /** JSON-RPC implementation-defined server error; not produced by ACP agents. */
 export const ACP_STARTUP_TIMEOUT_ERROR_CODE = -32001;
 // A cold Windows PowerShell 5.1 start plus its first CIM process query took
-// 15.6s on a fresh windows-2022 runner (261ms once warm). The wait ends as
-// soon as the observer is ready, so this only bounds a cold machine.
+// 15.6s on a fresh windows-2022 runner (261ms once warm), and over 30s once in
+// about 220 CI runs. The wait ends as soon as the observer is ready, so this
+// only bounds a cold machine. It runs inside ProviderService's 60s
+// session-start deadline, so a larger budget would only take time from the
+// ACP handshake.
 const ACP_WINDOWS_OBSERVER_STARTUP_MS = 30_000;
 
 export interface AcpStartupTimeoutData {
@@ -1630,7 +1633,9 @@ const makeAcpSessionRuntime = (
           yield* Ref.update(pendingSessionStateRef, (map) =>
             appendPendingNotification(map, sessionId, notification),
           );
-          return;
+          // Same TOCTOU as the no-active-session branch above: the gate may have
+          // opened and drained the buffer after the read, so recheck and drain.
+          return yield* drainPendingForActiveSession();
         }
 
         if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;

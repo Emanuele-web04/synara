@@ -108,6 +108,18 @@ export function shouldScheduleThreadRecapGeneration(input: {
   );
 }
 
+// A request that settles after its source moved on no longer owns the entry. When no newer
+// request is in flight, nothing else clears its "pending" status, so return it to "idle" and
+// keep the cached recap untouched.
+export function releaseSupersededThreadRecapStatus<
+  TEntry extends { readonly status: "idle" | "pending" | "error" },
+>(entry: TEntry | undefined, newerRequestInFlight: boolean): TEntry | undefined {
+  if (!entry || newerRequestInFlight || entry.status !== "pending") {
+    return entry;
+  }
+  return { ...entry, status: "idle" };
+}
+
 function compactText(value: string, maxChars: number): string {
   const compacted = value.replace(/\s+/gu, " ").trim();
   if (compacted.length <= maxChars) {

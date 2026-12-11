@@ -86,8 +86,8 @@
   gap: 10px;
 }
 .hb .mate-sheet__pickers--large .mate-sheet__swatch {
-  width: 40px;
-  height: 40px;
+  width: var(--hb-avatar-md);
+  height: var(--hb-avatar-md);
 }
 .hb .mate-sheet__pickers--large .mate-sheet__color {
   width: 26px;
@@ -131,7 +131,7 @@
   align-items: center;
   gap: var(--hb-gap);
   width: 100%;
-  min-height: 52px;
+  min-height: var(--hb-row);
   padding: 0;
   border: 0;
   background: transparent;
@@ -182,7 +182,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--hb-border);
+  border: var(--hb-hairline) solid var(--hb-border);
   border-radius: var(--hb-radius-md);
   background: var(--background);
 }
@@ -193,7 +193,7 @@
   padding: var(--hb-gap-sm) var(--hb-gap);
 }
 .hb .mate-sheet__crew-row + .mate-sheet__crew-row {
-  border-top: 1px solid var(--hb-border);
+  border-top: var(--hb-hairline) solid var(--hb-border);
 }
 .hb .mate-sheet__crew-text {
   display: flex;

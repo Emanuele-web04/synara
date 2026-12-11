@@ -4,6 +4,8 @@
 import type { AutomationDefinition, AutomationRun } from "@synara/contracts";
 import { automationContinuesThread, automationOwnsItsThread } from "@synara/shared/automationMode";
 
+import { watchGateWakeNote } from "./watchGate.ts";
+
 export const AUTOMATION_MEMORY_INJECTION_MAX_BYTES = 8 * 1_024;
 export const AUTOMATION_MEMORY_TRUNCATION_MARKER = "[... older automation memory truncated ...]\n";
 
@@ -67,6 +69,7 @@ export function buildAutomationRunEnvelope(input: {
 }): string {
   const { definition, run } = input;
   const threadScope = threadScopeLine(definition);
+  const gateNote = watchGateWakeNote(definition, run);
   return [
     `Automation: ${definition.name}`,
     `Automation ID: ${definition.id}`,
@@ -75,6 +78,7 @@ export function buildAutomationRunEnvelope(input: {
     }, iteration ${iterationLabel(definition, run)})`,
     "Turn scope: this user message is the automation-dispatched turn. These automation-only completion duties do not carry into later manual follow-up turns.",
     ...(threadScope ? [threadScope] : []),
+    ...(gateNote ? [gateNote] : []),
     ...(definition.managedByProject && definition.schedule.type === "project-event"
       ? [
           "A worker can file a Library handback after an earlier turn settled. Check the latest deliverables against your last recorded handbacks before reporting no new findings.",

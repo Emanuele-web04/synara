@@ -116,7 +116,7 @@ export function AlertDialog({
           <CapsuleButton kind="normal" autoFocus disabled={busy} onClick={onCancel}>
             {t("common:form_cancel")}
           </CapsuleButton>
-          <CapsuleButton kind={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
+          <CapsuleButton kind={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm}>
             {confirmLabel}
           </CapsuleButton>
         </AlertDialogFooter>

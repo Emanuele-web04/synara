@@ -99,7 +99,7 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: background-color 150ms var(--hb-ease-out);
+  transition: background-color var(--hb-in) var(--hb-ease-out);
 }
 .hb .inbox-waiting__card:hover {
   background: color-mix(in srgb, var(--warning) 14%, var(--hb-card));
@@ -147,7 +147,7 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
-  transition: background-color 150ms var(--hb-ease-out);
+  transition: background-color var(--hb-in) var(--hb-ease-out);
 }
 .hb .inbox-message:hover {
   background: color-mix(in srgb, var(--foreground) 12%, transparent);

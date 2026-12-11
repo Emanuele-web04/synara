@@ -236,6 +236,32 @@ describe("MessagesTimeline tool details", () => {
     }
   });
 
+  it("lists the MCP tools a Code Mode execute row ran", async () => {
+    const screen = await render(
+      <TimelineWorkEntryRow
+        workEntry={{
+          id: "work-code-mode",
+          createdAt: "2026-12-11T09:00:00.000Z",
+          label: "execute",
+          tone: "tool",
+          itemType: "dynamic_tool_call",
+          toolName: "execute",
+          toolTitle: "Searxng: Web Url Read",
+          nestedToolCalls: [{ tool: "searxng.web_url_read", status: "completed" }],
+        }}
+        chatMetaFontSizePx={18}
+        textFontSizePx={22}
+        markdownCwd={undefined}
+        onImageExpand={() => {}}
+        timestampFormat="locale"
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Searxng: Web Url Read/ });
+    await trigger.click();
+    await expect.element(screen.getByText("Tool calls")).toBeVisible();
+    await expect.element(screen.getByText("searxng.web_url_read")).toBeVisible();
+  });
+
   it("opens and closes command details with the shared disclosure motion", async () => {
     const host = createTimelineHost();
     const screen = await render(<ToolDetailsTimeline />, { container: host });

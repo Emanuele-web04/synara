@@ -89,6 +89,14 @@ export interface MateReadMarkRecord {
   readonly markedUnread: boolean;
 }
 
+/** The last user message of a mate's chat that a memory review covered. */
+export interface MateMemoryCaptureCursorRecord {
+  readonly projectId: ProjectId;
+  readonly messageId: string;
+  readonly messageCreatedAt: string;
+  readonly reviewedAt: string;
+}
+
 /** One approval rule: `projectId`'s requests of exactly `command` are approved once. */
 export interface MateApprovalRuleRecord {
   readonly projectId: ProjectId;
@@ -181,6 +189,17 @@ export interface MateRepositoryShape {
   ) => Effect.Effect<MateReadMarkRecord | null, MateRepositoryError>;
   readonly putReadMark: (record: MateReadMarkRecord) => Effect.Effect<void, MateRepositoryError>;
   readonly deleteReadMark: (projectId: ProjectId) => Effect.Effect<void, MateRepositoryError>;
+
+  /** Where a mate's memory capture stopped reading its chat; null before the first review. */
+  readonly getMemoryCaptureCursor: (
+    projectId: ProjectId,
+  ) => Effect.Effect<MateMemoryCaptureCursorRecord | null, MateRepositoryError>;
+  readonly putMemoryCaptureCursor: (
+    record: MateMemoryCaptureCursorRecord,
+  ) => Effect.Effect<void, MateRepositoryError>;
+  readonly deleteMemoryCaptureCursor: (
+    projectId: ProjectId,
+  ) => Effect.Effect<void, MateRepositoryError>;
 
   /** A mate's rules, oldest first. */
   readonly listRules: (

@@ -2853,6 +2853,25 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         ),
       ),
     );
+
+    it.effect.skipIf(process.platform === "win32")(
+      "checks an account on agy's file store as if over SSH",
+      () =>
+        Effect.gen(function* () {
+          yield* checkAntigravityProviderStatus("/custom/bin/agy", {
+            AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true",
+          });
+        }).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args, _command, env) => {
+              assert.ok(env?.SSH_CONNECTION);
+              if (args.join(" ") === "--version")
+                return { stdout: "", stderr: "version failed", code: 1 };
+              throw new Error(`Unexpected args: ${args.join(" ")}`);
+            }),
+          ),
+        ),
+    );
   });
 
   describe("checkOpenCodeProviderStatus", () => {
@@ -3128,6 +3147,56 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
                 stderr: "",
                 code: 0,
               };
+            }
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+    it.effect("reports a signed-out agy as needing sign-in", () =>
+      Effect.gen(function* () {
+        const status = yield* checkAntigravityProviderStatus();
+        assert.strictEqual(status.status, "warning");
+        assert.strictEqual(status.available, false);
+        assert.strictEqual(status.authStatus, "unauthenticated");
+        assert.strictEqual(status.version, "1.5.20");
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") {
+              return { stdout: "1.5.20\n", stderr: "", code: 0 };
+            }
+            if (joined === "models") {
+              // agy 1.5.20 without a Google sign-in or API key.
+              return {
+                stdout: "Fetching available models...\n",
+                stderr:
+                  "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n",
+                code: 1,
+              };
+            }
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect("keeps other model listing failures unverified", () =>
+      Effect.gen(function* () {
+        const status = yield* checkAntigravityProviderStatus();
+        assert.strictEqual(status.status, "warning");
+        assert.strictEqual(status.available, true);
+        assert.strictEqual(status.authStatus, "unknown");
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") {
+              return { stdout: "1.5.20\n", stderr: "", code: 0 };
+            }
+            if (joined === "models") {
+              return { stdout: "", stderr: "Error: network unreachable\n", code: 1 };
             }
             throw new Error(`Unexpected args: ${joined}`);
           }),

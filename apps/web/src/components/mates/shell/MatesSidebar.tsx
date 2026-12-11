@@ -104,7 +104,7 @@ import { StatusDot } from "../../ui/status-chip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { MateFace, mateMood } from "../MateFace";
 import { useMateEditor } from "../editor/mateEditorStore";
-import { CapsuleButton } from "../kit/controls";
+import { CapsuleButton, RetryButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { useOpenMate } from "../matesNav";
 import { useMateStatusLine } from "../useMateStatusLine";
@@ -229,7 +229,7 @@ function useMateMenu() {
     (mate: Mate, at: MenuPoint) => {
       // Read marks only exist on a host that keeps them.
       const unread = useMatesStore.getState().data.messageState
-        ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate.threadId))
+        ? isMateUnread(mate, latestMateReplyAt(useStore.getState(), mate))
         : null;
       showMenu(
         {
@@ -350,7 +350,7 @@ function MateStatusDot({ tone }: { readonly tone: Exclude<StatusTone, "muted"> }
   return (
     <StatusDot
       aria-hidden
-      className={tone === "attention" ? "bg-[var(--warning)]" : "bg-[var(--hb-tone-active-text)]"}
+      className={tone === "attention" ? "bg-warning" : "bg-[var(--hb-tone-active-text)]"}
     />
   );
 }
@@ -652,7 +652,7 @@ const MateRow = memo(function MateRow({
   const previewText = useStore(
     (state) => latestMatePreview(state, mate.threadId, briefOf)?.text ?? null,
   );
-  const activityAt = useStore((state) => latestMateActivityAt(state, mate.threadId, briefOf));
+  const activityAt = useStore((state) => latestMateActivityAt(state, mate, briefOf));
   const unread = useMateUnread(mate);
   const rowLine = sidebarRowLine(mate.status, previewText);
   const status =
@@ -895,9 +895,7 @@ export function MatesSidebar() {
     body = (
       <div className="conversations__none" role="alert">
         <span>{t("mates:loadFailed")}</span>
-        <CapsuleButton kind="normal" small onClick={retryMatesLoad}>
-          {t("common:common_retry")}
-        </CapsuleButton>
+        <RetryButton onClick={retryMatesLoad} />
       </div>
     );
   } else if (status !== "ready" && data.mates.length === 0) {

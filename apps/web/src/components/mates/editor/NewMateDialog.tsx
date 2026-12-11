@@ -178,7 +178,7 @@ export function NewMateDialog({
       <CapsuleButton kind="ghost" disabled={saving} onClick={back}>
         {index === 0 ? t("common:form_cancel") : t("common:app_back")}
       </CapsuleButton>
-      <CapsuleButton kind="primary" disabled={saving || issue !== null} onClick={next}>
+      <CapsuleButton kind="primary" loading={saving} disabled={issue !== null} onClick={next}>
         {last
           ? t("matesEditor:createNamed", { value0: effective.name.trim() })
           : t("matesEditor:continue")}

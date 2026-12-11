@@ -16,6 +16,8 @@ import {
   deriveCommandReadTargets,
   deriveReadableCommandDisplay,
   extractWebFetchUrl,
+  humanizeMcpToolPair,
+  isCodeModeToolName,
   isFastContextToolCall,
   resolveCommandVisualKind,
 } from "../../lib/toolCallLabel";
@@ -55,6 +57,8 @@ export type ToolCallSummaryCategory =
 export interface ToolCallGroupSummaryPart {
   category: ToolCallSummaryCategory;
   count: number;
+  /** Server-qualified tool name for a generic MCP call, when it has one. */
+  name?: string;
 }
 
 export interface ToolCallGroupSummary {
@@ -141,6 +145,43 @@ function classifyCommandVerb(verb: string): ToolCallSummaryCategory {
   return "command";
 }
 
+function isCodeModeToolEntry(entry: WorkLogEntry): boolean {
+  return isCodeModeToolName(normalizedToolName(entry));
+}
+
+function nestedToolToken(tool: string): string {
+  const bare = tool.includes(".")
+    ? tool.slice(tool.lastIndexOf(".") + 1)
+    : tool.includes("__")
+      ? tool.slice(tool.lastIndexOf("__") + 2)
+      : tool;
+  return bare.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+function classifyNestedToolCall(tool: string): ToolCallSummaryCategory {
+  const normalized = tool.toLowerCase().replace(/[^a-z]/g, "");
+  const bare = nestedToolToken(tool);
+  if (normalized.includes("websearch") || bare === "websearch") return "web-search";
+  if (normalized.includes("search") || SEARCH_TOOL_NAMES.has(bare)) return "search";
+  if (READ_TOOL_NAMES.has(bare)) return "read";
+  if (normalized.includes("fetch") || normalized.includes("url")) return "fetch";
+  return "tool";
+}
+
+function nestedToolCallCategory(
+  entry: WorkLogEntry,
+): { category: ToolCallSummaryCategory; name?: string } | null {
+  const call = entry.nestedToolCalls?.[0];
+  if (!call || !isCodeModeToolEntry(entry)) {
+    return null;
+  }
+  const category = classifyNestedToolCall(call.tool);
+  return {
+    category,
+    ...(category === "tool" ? { name: humanizeMcpToolPair(call.tool) ?? call.tool } : {}),
+  };
+}
+
 export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSummaryCategory {
   if (entry.backgroundTask) {
     return "background";
@@ -156,6 +197,12 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
     })
   ) {
     return "fast-context";
+  }
+  const nested = nestedToolCallCategory(entry);
+  if (nested) {
+    const calls = entry.nestedToolCalls ?? [];
+    const categories = new Set(calls.map((call) => classifyNestedToolCall(call.tool)));
+    return categories.size === 1 ? nested.category : "tool";
   }
   const toolName = normalizedToolName(entry);
   if (entry.requestKind === "file-read" || READ_TOOL_NAMES.has(toolName)) {
@@ -270,6 +317,7 @@ function summaryPartPhrase(
   count: number,
   isSolePart: boolean,
   translate: typeof t,
+  name?: string,
 ): string {
   switch (category) {
     case "read":
@@ -294,7 +342,11 @@ function summaryPartPhrase(
     case "background":
       return translate("chat:inBackground", { count });
     case "tool":
-      return translate("chat:used", { value0: countPhrase(count, "tool") });
+      return translate("chat:used", {
+        value0: name
+          ? `${name}${count > 1 ? ` (${countPhrase(count, "call")})` : ""}`
+          : countPhrase(count, "tool"),
+      });
     case "other":
       return isSolePart
         ? translate("chat:ranTool", {
@@ -320,7 +372,7 @@ function joinSummaryParts(
     parts.length > MAX_NAMED_SUMMARY_PARTS ? parts.slice(0, NAMED_PARTS_BEFORE_OVERFLOW) : parts;
   const overflowCount = parts.slice(named.length).reduce((total, part) => total + part.count, 0);
   const phrases = named.map((part) =>
-    summaryPartPhrase(part.category, part.count, parts.length === 1, translate),
+    summaryPartPhrase(part.category, part.count, parts.length === 1, translate, part.name),
   );
   if (overflowCount > 0) {
     phrases.push(
@@ -344,11 +396,40 @@ export function summarizeToolCallGroup(
   }
 
   // Map insertion order is first appearance, so parts read in the order the
-  // agent did the work.
-  const countByCategory = new Map<ToolCallSummaryCategory, number>();
-  const distinctFilesByCategory = new Map<ToolCallSummaryCategory, Set<string>>();
+  // agent did the work. Generic MCP tools keep one bucket per server-qualified
+  // name, so a run of `execute` rows names the calls it actually made.
+  const buckets = new Map<
+    string,
+    {
+      category: ToolCallSummaryCategory;
+      name?: string;
+      count: number;
+      files?: Set<string>;
+    }
+  >();
   let runningCount = 0;
   let failedCount = 0;
+
+  const addSummaryCall = (
+    category: ToolCallSummaryCategory,
+    name?: string,
+    fileKeys?: ReadonlyArray<string>,
+  ) => {
+    const key = `${category}\u001f${name ?? ""}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { category, ...(name ? { name } : {}), count: 0 };
+      buckets.set(key, bucket);
+    }
+    if ((category === "edit" || category === "read") && fileKeys && fileKeys.length > 0) {
+      bucket.files ??= new Set();
+      for (const fileKey of fileKeys) {
+        bucket.files.add(fileKey);
+      }
+      return;
+    }
+    bucket.count += 1;
+  };
 
   for (const entry of summarizable) {
     if (entry.toolStatus === "running") {
@@ -357,35 +438,36 @@ export function summarizeToolCallGroup(
     if (entry.toolStatus === "failed" || entry.backgroundTask?.status === "failed") {
       failedCount += 1;
     }
-    const category = classifyToolCallSummaryCategory(entry);
-    const count = countByCategory.get(category) ?? 0;
-    if (category === "edit" || category === "read") {
-      const fileKeys = entryFileKeys(entry);
-      if (fileKeys.length === 0) {
-        countByCategory.set(category, count + 1);
-        continue;
-      }
-      countByCategory.set(category, count);
-      const distinctFiles =
-        distinctFilesByCategory.get(category) ??
-        distinctFilesByCategory.set(category, new Set()).get(category)!;
-      for (const fileKey of fileKeys) {
-        distinctFiles.add(fileKey);
+    const nestedCalls = entry.nestedToolCalls ?? [];
+    if (isCodeModeToolEntry(entry) && nestedCalls.length > 0) {
+      for (const call of nestedCalls) {
+        const category = classifyNestedToolCall(call.tool);
+        const name =
+          category === "tool" ? (humanizeMcpToolPair(call.tool) ?? call.tool) : undefined;
+        addSummaryCall(category, name);
       }
       continue;
     }
-    countByCategory.set(category, count + 1);
-  }
-
-  for (const [category, distinctFiles] of distinctFilesByCategory) {
-    countByCategory.set(category, (countByCategory.get(category) ?? 0) + distinctFiles.size);
+    const category = classifyToolCallSummaryCategory(entry);
+    addSummaryCall(
+      category,
+      undefined,
+      category === "edit" || category === "read" ? entryFileKeys(entry) : undefined,
+    );
   }
 
   // "Other" calls always trail the named kinds.
-  const parts = [...countByCategory.entries()]
-    .filter(([, count]) => count > 0)
-    .toSorted(([left], [right]) => Number(left === "other") - Number(right === "other"))
-    .map(([category, count]) => ({ category, count }));
+  const parts = [...buckets.values()]
+    .map((bucket) => ({
+      category: bucket.category,
+      ...(bucket.name ? { name: bucket.name } : {}),
+      count: bucket.count + (bucket.files?.size ?? 0),
+    }))
+    .filter((part) => part.count > 0)
+    .toSorted(
+      (left, right) => Number(left.category === "other") - Number(right.category === "other"),
+    );
+  const iconCategories = new Set(parts.map((part) => part.category));
 
   return {
     label: joinSummaryParts(parts, translate),
@@ -401,7 +483,7 @@ export function summarizeToolCallGroup(
         ? translate("chat:toolsRunning", { value0: runningCount, count: runningCount })
         : null,
     entryCount: summarizable.length,
-    iconCategory: parts.length === 1 ? parts[0]!.category : "mixed",
+    iconCategory: iconCategories.size === 1 ? parts[0]!.category : "mixed",
     iconEntry: summarizable[0]!,
   };
 }

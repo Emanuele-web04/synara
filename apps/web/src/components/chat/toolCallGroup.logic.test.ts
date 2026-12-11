@@ -108,6 +108,31 @@ describe("classifyToolCallSummaryCategory", () => {
     ).toBe("search");
   });
 
+  it("classifies the MCP calls inside a Code Mode execute row", () => {
+    const execute = (calls: NonNullable<WorkLogEntry["nestedToolCalls"]>) =>
+      workEntry({
+        id: "execute",
+        itemType: "dynamic_tool_call",
+        toolName: "execute",
+        toolTitle: "Searxng: Web Url Read",
+        nestedToolCalls: calls,
+      });
+    expect(classifyToolCallSummaryCategory(execute([{ tool: "searxng.web_url_read" }]))).toBe(
+      "fetch",
+    );
+    expect(
+      classifyToolCallSummaryCategory(
+        execute([{ tool: "gitea-mcp.issue_search" }, { tool: "gitea-mcp.issue_search" }]),
+      ),
+    ).toBe("search");
+    expect(classifyToolCallSummaryCategory(execute([{ tool: "filesystem.read_file" }]))).toBe(
+      "read",
+    );
+    expect(classifyToolCallSummaryCategory(execute([{ tool: "gitea-mcp.issue_create" }]))).toBe(
+      "tool",
+    );
+  });
+
   it("classifies mutating commands, agent tasks, and MCP tools", () => {
     expect(classifyToolCallSummaryCategory(command("c1"))).toBe("command");
     expect(
@@ -287,6 +312,47 @@ describe("summarizeToolCallGroup", () => {
         { ...command("c2", "bun run test"), toolStatus: "running" },
       ])?.runningLabel,
     ).toBe("2 running");
+  });
+
+  it("counts the MCP calls inside execute rows instead of the execute wrapper", () => {
+    const execute = (id: string, ...tools: string[]) =>
+      workEntry({
+        id,
+        itemType: "dynamic_tool_call",
+        toolName: "execute",
+        toolTitle: "Searxng: Web Url Read",
+        nestedToolCalls: tools.map((tool) => ({ tool })),
+      });
+    const summary = summarizeToolCallGroup([
+      execute("e1", "searxng.web_url_read"),
+      execute("e2", "searxng.web_url_read", "searxng.web_url_read"),
+    ]);
+    expect(summary?.label).toBe("Fetched 3 pages");
+    expect(summary?.iconCategory).toBe("fetch");
+  });
+
+  it("names distinct generic MCP calls in the summary", () => {
+    const summary = summarizeToolCallGroup([
+      workEntry({
+        id: "e1",
+        itemType: "dynamic_tool_call",
+        toolName: "execute",
+        nestedToolCalls: [{ tool: "gitea-mcp.issue_create" }],
+      }),
+      workEntry({
+        id: "e2",
+        itemType: "dynamic_tool_call",
+        toolName: "execute",
+        nestedToolCalls: [{ tool: "gitea-mcp.issue_create" }],
+      }),
+      workEntry({
+        id: "e3",
+        itemType: "dynamic_tool_call",
+        toolName: "execute",
+        nestedToolCalls: [{ tool: "searxng.web_search" }],
+      }),
+    ]);
+    expect(summary?.label).toBe("Used Gitea MCP: Issue Create (2 calls), searched the web once");
   });
 
   it("names every kind up to five", () => {

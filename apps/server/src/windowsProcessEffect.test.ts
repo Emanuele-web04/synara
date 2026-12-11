@@ -10,9 +10,30 @@ import * as Path from "node:path";
 
 import { Effect, Layer } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import {
+  createPowerShellProcessSnapshotWorker,
+  type ProcessChildrenSnapshotWorker,
+} from "./platform/windowsProcessSnapshot.ts";
 import { AcpSessionRuntime } from "./provider/acp/AcpSessionRuntime.ts";
+
+// A fresh runner's first Windows PowerShell 5.1 snapshot worker is ready in
+// about 5s at the median but has taken over 30s, even with WMI already warm;
+// the next worker is ready in about 0.3s. Pay that host cold start once with
+// the observer's own worker and no probe deadline, so the retirement test
+// measures ACP teardown, not runner warm-up. The runtime still waits for, and
+// fails closed on, its own observer's readiness.
+let powerShellWarmup: ProcessChildrenSnapshotWorker | undefined;
+beforeAll(async () => {
+  if (process.platform !== "win32") return;
+  const startedAt = Date.now();
+  powerShellWarmup = createPowerShellProcessSnapshotWorker();
+  await powerShellWarmup.capture();
+  powerShellWarmup.dispose();
+  console.info(`Windows PowerShell snapshot worker warmed in ${Date.now() - startedAt}ms`);
+});
+afterAll(() => powerShellWarmup?.dispose());
 
 it.runIf(process.platform === "win32")(
   "forwards encoded Codex arguments verbatim through the Effect Node spawner",

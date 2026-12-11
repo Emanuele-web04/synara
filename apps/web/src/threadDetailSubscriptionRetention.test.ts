@@ -1,19 +1,53 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ThreadId, TurnId, WS_STREAM_LIMITS } from "@synara/contracts";
+import { MessageId, ThreadId, TurnId, WS_STREAM_LIMITS } from "@synara/contracts";
 import { useStore } from "./store";
 import {
+  MAX_CACHED_THREAD_DETAIL_BYTES,
   MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+  THREAD_DETAIL_RETENTION_EVICTION_MS,
   getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
   isThreadDetailVisible,
   resetRetainedThreadDetailSubscriptionsForTests,
   resolveThreadDetailSubscriptionLeaseIds,
   retainThreadDetailSubscription,
+  setRetainedThreadDetailByteBudgetForTests,
   setVisibleThreadDetailIds,
   shouldReconcileThreadDetailRetention,
   subscribeThreadDetailEvictions,
   subscribeVisibleThreadDetailIds,
 } from "./threadDetailSubscriptionRetention";
+
+// Seeds the normalized detail a retained thread carries: `messageCount` rows of
+// `textLength` characters, which is what the retention byte budget is measured on.
+const seedThreadDetail = (threadId: ThreadId, messageCount: number, textLength: number) => {
+  registerIdleSidebarThread(threadId);
+  const messageIds = Array.from({ length: messageCount }, (_, index) =>
+    MessageId.makeUnsafe(`${threadId}-m-${index}`),
+  );
+  const messages = Object.fromEntries(
+    messageIds.map((id) => [
+      id,
+      {
+        id,
+        role: "user" as const,
+        text: "x".repeat(textLength),
+        createdAt: "2026-01-01T00:00:00.000Z",
+        streaming: false,
+      },
+    ]),
+  );
+  useStore.setState({
+    messageIdsByThreadId: {
+      ...useStore.getState().messageIdsByThreadId,
+      [threadId]: messageIds,
+    },
+    messageByThreadId: {
+      ...useStore.getState().messageByThreadId,
+      [threadId]: messages,
+    },
+  });
+};
 
 const registerIdleSidebarThread = (threadId: ThreadId) => {
   useStore.setState({
@@ -92,11 +126,11 @@ describe("threadDetailSubscriptionRetention", () => {
 
     releaseOne();
     releaseOne();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
     releaseTwo();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
 
@@ -106,7 +140,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const firstRelease = retainThreadDetailSubscription(threadId);
     firstRelease();
-    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 1);
 
     const secondRelease = retainThreadDetailSubscription(threadId);
     vi.advanceTimersByTime(1);
@@ -114,7 +148,7 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
     secondRelease();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
@@ -125,9 +159,9 @@ describe("threadDetailSubscriptionRetention", () => {
     const release = retainThreadDetailSubscription(threadId);
     release();
 
-    vi.advanceTimersByTime(14 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 1_000);
     useStore.setState({ threadsHydrated: !useStore.getState().threadsHydrated });
-    vi.advanceTimersByTime(60 * 1000);
+    vi.advanceTimersByTime(1_000);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
   });
@@ -182,7 +216,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
 
@@ -197,9 +231,40 @@ describe("threadDetailSubscriptionRetention", () => {
       },
     });
 
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+  });
+
+  it("evicts idle ready sessions once released instead of pinning them in memory", () => {
+    vi.useFakeTimers();
+    const threadId = ThreadId.makeUnsafe("thread-idle-ready");
+    registerIdleSidebarThread(threadId);
+    const summary = useStore.getState().sidebarThreadSummaryById[threadId]!;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...useStore.getState().sidebarThreadSummaryById,
+        [threadId]: {
+          ...summary,
+          session: {
+            provider: "claudeAgent",
+            status: "ready",
+            orchestrationStatus: "ready",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
+      },
+      messageIdsByThreadId: { [threadId]: [] },
+      messageByThreadId: { [threadId]: {} },
+    });
+
+    const release = retainThreadDetailSubscription(threadId);
+    release();
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
+    expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
   });
 
   it("bounds the idle cache size", () => {
@@ -216,6 +281,223 @@ describe("threadDetailSubscriptionRetention", () => {
     expect(getRetainedThreadDetailIdsSnapshot().length).toBeLessThanOrEqual(
       MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
     );
+  });
+
+  it("keeps the full entry count of short threads, so a typical user loses nothing", () => {
+    const threadIds = Array.from({ length: MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS }, (_, index) =>
+      ThreadId.makeUnsafe(`thread-short-${index}`),
+    );
+    const releases = threadIds.map((threadId) => {
+      seedThreadDetail(threadId, 12, 400);
+      return retainThreadDetailSubscription(threadId);
+    });
+    for (const release of releases) {
+      release();
+    }
+
+    expect(getRetainedThreadDetailIdsSnapshot()).toHaveLength(
+      MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+    );
+  });
+
+  it("evicts the largest idle thread instead of short ones once the byte budget trips", () => {
+    // ~40 KB/thread below vs ~1 MB for the long one; the budget sits above the short
+    // threads' total and below the long thread's own size plus theirs.
+    setRetainedThreadDetailByteBudgetForTests(400_000);
+    const longThread = ThreadId.makeUnsafe("thread-long");
+    const shortThreads = [
+      ThreadId.makeUnsafe("thread-short-a"),
+      ThreadId.makeUnsafe("thread-short-b"),
+      ThreadId.makeUnsafe("thread-short-c"),
+    ];
+    seedThreadDetail(longThread, 600, 800);
+    const releaseLong = retainThreadDetailSubscription(longThread);
+    const releases = shortThreads.map((threadId) => {
+      seedThreadDetail(threadId, 40, 400);
+      return retainThreadDetailSubscription(threadId);
+    });
+    releaseLong();
+    for (const release of releases) {
+      release();
+    }
+
+    expect(isThreadDetailRetained(longThread)).toBe(false);
+    expect(useStore.getState().messageByThreadId?.[longThread]).toBeUndefined();
+    for (const threadId of shortThreads) {
+      expect(isThreadDetailRetained(threadId)).toBe(true);
+    }
+  });
+
+  it.each(["while retained", "while still visible after release"] as const)(
+    "accounts for growth to an existing message %s",
+    (scenario) => {
+      const threadId = ThreadId.makeUnsafe("thread-growing");
+      setRetainedThreadDetailByteBudgetForTests(4_000);
+      seedThreadDetail(threadId, 1, 20);
+      const release = retainThreadDetailSubscription(threadId);
+
+      const staysVisible = scenario === "while still visible after release";
+      if (staysVisible) {
+        setVisibleThreadDetailIds([threadId]);
+        release();
+      }
+      seedThreadDetail(threadId, 1, 3_000);
+      expect(isThreadDetailRetained(threadId)).toBe(true);
+
+      if (staysVisible) setVisibleThreadDetailIds([]);
+      else release();
+      expect(isThreadDetailRetained(threadId)).toBe(false);
+      expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
+    },
+  );
+
+  it("counts synchronous nested evictions before removing another idle thread", () => {
+    const large = ThreadId.makeUnsafe("thread-largest");
+    const medium = ThreadId.makeUnsafe("thread-middle");
+    const small = ThreadId.makeUnsafe("thread-smallest");
+    seedThreadDetail(large, 1, 1_900);
+    seedThreadDetail(medium, 1, 900);
+    seedThreadDetail(small, 1, 20);
+    for (const id of [large, medium, small]) retainThreadDetailSubscription(id)();
+
+    const unsubscribe = subscribeThreadDetailEvictions((threadId) => {
+      if (threadId === large) {
+        useStore.setState((state) => ({
+          sidebarThreadSummaryById: { ...state.sidebarThreadSummaryById },
+        }));
+      }
+    });
+    try {
+      setRetainedThreadDetailByteBudgetForTests(2_000);
+      const trigger = ThreadId.makeUnsafe("thread-eviction-trigger");
+      retainThreadDetailSubscription(trigger)();
+      expect(isThreadDetailRetained(large)).toBe(false);
+      expect(isThreadDetailRetained(medium)).toBe(false);
+      expect(isThreadDetailRetained(small)).toBe(true);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not reuse an evicted entry's deadline after a nested eviction", () => {
+    vi.useFakeTimers();
+    const archived = ThreadId.makeUnsafe("thread-archive-trigger");
+    const replaced = ThreadId.makeUnsafe("thread-reopened-after-eviction");
+    seedThreadDetail(archived, 1, 20);
+    seedThreadDetail(replaced, 1, 2_000);
+    retainThreadDetailSubscription(archived)();
+    retainThreadDetailSubscription(replaced)();
+
+    const unsubscribe = subscribeThreadDetailEvictions((threadId) => {
+      if (threadId === archived) {
+        useStore.setState((state) => ({
+          sidebarThreadSummaryById: { ...state.sidebarThreadSummaryById },
+        }));
+      }
+    });
+    try {
+      setRetainedThreadDetailByteBudgetForTests(1_000);
+      useStore.setState((state) => ({
+        sidebarThreadSummaryById: {
+          ...state.sidebarThreadSummaryById,
+          [archived]: {
+            ...state.sidebarThreadSummaryById[archived]!,
+            archivedAt: "2026-01-02T00:00:00.000Z",
+          },
+        },
+      }));
+      expect(isThreadDetailRetained(replaced)).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+
+    vi.advanceTimersByTime(60 * 1000);
+    setRetainedThreadDetailByteBudgetForTests(null);
+    seedThreadDetail(replaced, 1, 20);
+    retainThreadDetailSubscription(replaced)();
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS - 60 * 1000);
+    expect(isThreadDetailRetained(replaced)).toBe(true);
+    vi.advanceTimersByTime(60 * 1000);
+    expect(isThreadDetailRetained(replaced)).toBe(false);
+  });
+
+  it("respects the shipped byte ceiling for twelve full threads", () => {
+    // The audit measured ~1.09 KB per message, so twelve 5,000-message threads retain
+    // ~65 MB — above the shipped ceiling. Nothing else changes for shorter threads.
+    expect(MAX_CACHED_THREAD_DETAIL_BYTES).toBeLessThan(12 * 5_000 * 1_090);
+  });
+
+  it("never evicts visible or live detail to meet the byte budget", () => {
+    setRetainedThreadDetailByteBudgetForTests(64_000);
+    const visibleThread = ThreadId.makeUnsafe("thread-visible-bytes");
+    const runningThread = ThreadId.makeUnsafe("thread-running-bytes");
+    seedThreadDetail(visibleThread, 200, 800);
+    seedThreadDetail(runningThread, 200, 800);
+    setVisibleThreadDetailIds([visibleThread]);
+    const summary = useStore.getState().sidebarThreadSummaryById[runningThread]!;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...useStore.getState().sidebarThreadSummaryById,
+        [runningThread]: {
+          ...summary,
+          latestTurn: {
+            turnId: TurnId.makeUnsafe("turn-live"),
+            state: "running",
+            requestedAt: "2026-01-01T00:00:00.000Z",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            completedAt: null,
+            assistantMessageId: null,
+          },
+        },
+      },
+    });
+
+    const releaseVisible = retainThreadDetailSubscription(visibleThread);
+    const releaseRunning = retainThreadDetailSubscription(runningThread);
+    const idleReleases = Array.from({ length: 4 }, (_, index) => {
+      const threadId = ThreadId.makeUnsafe(`thread-idle-bytes-${index}`);
+      seedThreadDetail(threadId, 200, 800);
+      return retainThreadDetailSubscription(threadId);
+    });
+    releaseVisible();
+    releaseRunning();
+    for (const release of idleReleases) {
+      release();
+    }
+
+    expect(isThreadDetailRetained(visibleThread)).toBe(true);
+    expect(isThreadDetailRetained(runningThread)).toBe(true);
+    expect(getRetainedThreadDetailIdsSnapshot()).toHaveLength(2);
+  });
+
+  it("reopens an evicted thread onto a fresh snapshot instead of stale detail", () => {
+    setRetainedThreadDetailByteBudgetForTests(2_000_000);
+    const evicted = ThreadId.makeUnsafe("thread-reopen");
+    seedThreadDetail(evicted, 800, 800);
+    const releaseEvicted = retainThreadDetailSubscription(evicted);
+    const releasePinned = retainThreadDetailSubscription(ThreadId.makeUnsafe("thread-pinned"));
+    releaseEvicted();
+    expect(isThreadDetailRetained(evicted)).toBe(true);
+
+    // A larger, more recently retained thread pushes the idle one out of the budget.
+    const larger = ThreadId.makeUnsafe("thread-larger");
+    seedThreadDetail(larger, 400, 800);
+    retainThreadDetailSubscription(larger)();
+
+    expect(isThreadDetailRetained(evicted)).toBe(false);
+    expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
+
+    // Reopening re-leases the thread; nothing stale is served from the old detail, and
+    // the next snapshot lands into an empty slice.
+    const releaseReopened = retainThreadDetailSubscription(evicted);
+    expect(isThreadDetailRetained(evicted)).toBe(true);
+    expect(useStore.getState().messageByThreadId?.[evicted]).toBeUndefined();
+    expect(useStore.getState().threadDetailSyncById?.[evicted]).toBeUndefined();
+
+    seedThreadDetail(evicted, 3, 40);
+    expect(useStore.getState().messageIdsByThreadId?.[evicted]).toHaveLength(3);
+    releaseReopened();
+    releasePinned();
   });
 
   it("never evicts a visible thread, even when the cache is over capacity", () => {
@@ -253,7 +535,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeUndefined();
@@ -279,7 +561,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([threadId]);
     expect(useStore.getState().messageByThreadId?.[threadId]).toBeDefined();
@@ -386,6 +668,59 @@ describe("threadDetailSubscriptionRetention", () => {
     ]);
   });
 
+  it("leases a mate chat on the Mates page only when it is named visible", () => {
+    // The Mates page shows a mate's chat without a $threadId route. Counted only as retained,
+    // it loses every slot to running threads, so its detail never loads: the chat shows only
+    // the task cards that come from the mates store.
+    const running = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
+      ThreadId.makeUnsafe(`running-${index}`),
+    );
+    const mateChat = ThreadId.makeUnsafe("mate-chat");
+    for (const threadId of [...running, mateChat]) {
+      registerIdleSidebarThread(threadId);
+    }
+    const summaries = useStore.getState().sidebarThreadSummaryById;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...summaries,
+        ...Object.fromEntries(
+          running.map((threadId) => [
+            threadId,
+            {
+              ...summaries[threadId]!,
+              latestTurn: {
+                turnId: TurnId.makeUnsafe(`turn-${threadId}`),
+                state: "running" as const,
+                requestedAt: "2026-01-01T00:00:00.000Z",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                completedAt: null,
+                assistantMessageId: null,
+              },
+            },
+          ]),
+        ),
+      },
+    });
+    // The mate chat is the one the user opened last.
+    const retained = [mateChat, ...running];
+    const serverThreadIds = new Set(retained);
+
+    const offScreen = resolveThreadDetailSubscriptionLeaseIds({
+      visibleThreadIds: [],
+      retainedThreadIds: retained,
+      serverThreadIds,
+    });
+    expect(offScreen).not.toContain(mateChat);
+
+    const onScreen = resolveThreadDetailSubscriptionLeaseIds({
+      visibleThreadIds: [mateChat],
+      retainedThreadIds: retained,
+      serverThreadIds,
+    });
+    expect(onScreen[0]).toBe(mateChat);
+    expect(onScreen).toHaveLength(WS_STREAM_LIMITS.threadPerClient);
+  });
+
   it("leases background work ahead of sessions that are only alive", () => {
     // Every live session reads as eviction-unsafe, so without a narrower tier a
     // thread whose tasks still run competes with idle ready sessions on
@@ -450,7 +785,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(listener).toHaveBeenCalledWith(threadId);
 
@@ -458,7 +793,7 @@ describe("threadDetailSubscriptionRetention", () => {
     const secondThreadId = ThreadId.makeUnsafe("thread-eviction-listener-2");
     const releaseSecond = retainThreadDetailSubscription(secondThreadId);
     releaseSecond();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(listener).toHaveBeenCalledTimes(1);
   });
@@ -476,7 +811,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     const state = useStore.getState();
     expect(state.messageIdsByThreadId?.[threadId]).toBeUndefined();
@@ -495,7 +830,7 @@ describe("threadDetailSubscriptionRetention", () => {
     release();
     expect(isThreadDetailRetained(threadId)).toBe(true);
 
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
     expect(isThreadDetailRetained(threadId)).toBe(false);
   });
 
@@ -509,7 +844,7 @@ describe("threadDetailSubscriptionRetention", () => {
 
     const release = retainThreadDetailSubscription(threadId);
     release();
-    vi.advanceTimersByTime(15 * 60 * 1000);
+    vi.advanceTimersByTime(THREAD_DETAIL_RETENTION_EVICTION_MS);
 
     expect(getRetainedThreadDetailIdsSnapshot()).toEqual([]);
 

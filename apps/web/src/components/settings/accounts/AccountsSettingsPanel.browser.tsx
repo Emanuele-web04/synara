@@ -129,6 +129,7 @@ beforeEach(() => {
     updatedAt: "2026-10-02T12:00:00Z",
   }));
   harness.api.terminal.write.mockClear();
+  harness.api.shell.openExternal.mockClear();
   harness.api.terminal.close.mockReset().mockResolvedValue(undefined);
   harness.terminalListener = (event) => {
     for (const listener of terminalListeners) listener(event);
@@ -607,6 +608,58 @@ it("survives StrictMode, waits for account edits, and verifies selected-account 
     deleteHistory: true,
   });
 });
+
+it.each([
+  [true, 1],
+  [false, 0],
+])(
+  "opens a printed sign-in link itself only when the server asks (%s)",
+  async (clientOpensSignInLink, opens) => {
+    harness.statuses = [...harness.statuses, WORK_STATUS];
+    await render(<AccountsHarness {...accountProps().props} />);
+    await page.getByRole("button", { name: "Select Work", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in to Work", exact: true }).click();
+    await expect.poll(() => harness.api.terminal.open.mock.calls.length).toBeGreaterThan(0);
+    const input = harness.api.terminal.open.mock.calls[0]![0] as TerminalOpenInput;
+    const base = {
+      threadId: input.threadId,
+      terminalId: "sign-in",
+      createdAt: "2026-10-02T12:00:00Z",
+    };
+    harness.terminalListener?.({
+      ...base,
+      type: "started",
+      snapshot: {
+        threadId: input.threadId,
+        terminalId: "sign-in",
+        cwd: "/tmp",
+        status: "running",
+        pid: 1234,
+        history: "",
+        exitCode: null,
+        exitSignal: null,
+        updatedAt: "2026-10-02T12:00:00Z",
+        ...(clientOpensSignInLink ? { clientOpensSignInLink } : {}),
+      },
+    });
+    const link = "https://auth.openai.com/oauth/authorize?state=abc";
+    // The link may still be streaming in: nothing opens before the code prompt follows it.
+    harness.terminalListener?.({ ...base, type: "output", data: `Open this link:\r\n${link}` });
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Browser tab opened")).toBeVisible();
+    expect(harness.api.shell.openExternal).not.toHaveBeenCalled();
+    harness.terminalListener?.({
+      ...base,
+      type: "output",
+      data: "def\r\n\r\nThen paste the authorization code here:\r\n",
+    });
+    harness.terminalListener?.({ ...base, type: "output", data: "\r\n" });
+
+    await expect
+      .poll(() => harness.api.shell.openExternal.mock.calls)
+      .toEqual(Array.from({ length: opens }, () => [`${link}def`]));
+  },
+);
 
 it("rechecks authentication after the CLI exits during an earlier status check", async () => {
   harness.statuses = [...harness.statuses, WORK_STATUS];

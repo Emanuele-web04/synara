@@ -3569,6 +3569,92 @@ describe("deriveWorkLogEntries", () => {
     ]);
   });
 
+  it("names the MCP calls a Code Mode execute script ran", () => {
+    const activity = makeActivity({
+      id: "code-mode-execute",
+      createdAt: "2026-12-11T09:00:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        detail: "page body",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode",
+          callID: "call-code-mode",
+          input: { code: "await tools.searxng.web_url_read({ url: 'https://example.com' })" },
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                {
+                  tool: "searxng.web_url_read",
+                  status: "completed",
+                  input: { url: "https://example.com" },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-execute",
+        toolName: "execute",
+        toolTitle: "Searxng: Web Url Read",
+        mcpServer: "searxng",
+        nestedToolCalls: [
+          {
+            tool: "searxng.web_url_read",
+            status: "completed",
+            input: { url: "https://example.com" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("lists the distinct MCP calls when one execute script ran several", () => {
+    const activity = makeActivity({
+      id: "code-mode-mixed",
+      createdAt: "2026-12-11T09:01:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode-mixed",
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                { tool: "searxng.web_url_read", status: "completed" },
+                { tool: "gitea-mcp.issue_create", status: "completed" },
+                { tool: "searxng.web_url_read", status: "completed" },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-mixed",
+        toolTitle: "Searxng: Web Url Read, Gitea MCP: Issue Create",
+      },
+    ]);
+  });
+
   it("renders contextual Computer titles from current and historical argument envelopes", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -7349,7 +7435,7 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     {
       id: MessageId.makeUnsafe("checkin-prompt"),
       role: "user",
-      text: "[automation] Hourly heartbeat",
+      text: "Automation: Hourly heartbeat",
       dispatchOrigin: "automation",
       turnId: checkinTurnId,
       createdAt: "2026-09-20T01:00:00Z",
@@ -7423,6 +7509,54 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     ]);
   });
 
+  it("keeps a failed check-in's failure row while hiding its other work", () => {
+    const checkinFailure = {
+      id: `turn-failure:${checkinTurnId}`,
+      turnId: checkinTurnId,
+      createdAt: "2026-09-20T01:00:40Z",
+      tone: "error" as const,
+      label: "Turn failed",
+      turnFailure: { cause: "Provider crashed", message: "The task was interrupted." },
+    };
+    const entries = deriveTimelineEntries(messages, [], [checkinTool, checkinFailure], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "human-1",
+      `turn-failure:${checkinTurnId}`,
+      "ordinary-reply",
+    ]);
+  });
+
+  it("treats a usage-limit resume as ordinary work: only its prompt stays hidden", () => {
+    const resumeTurnId = TurnId.makeUnsafe("turn-resume-1");
+    const resumed: ChatMessage[] = [
+      messages[0]!,
+      {
+        id: MessageId.makeUnsafe("usage-limit:recovery-1"),
+        role: "user",
+        text: "I hit my usage limit while you were working, but it has reset now.",
+        dispatchOrigin: "automation",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:00Z",
+        streaming: false,
+      },
+      {
+        id: MessageId.makeUnsafe("resume-reply"),
+        role: "assistant",
+        text: "Picked the migration back up.",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:30Z",
+        streaming: false,
+      },
+    ];
+    const resumeTool = { ...checkinTool, id: "resume-tool", turnId: resumeTurnId };
+    const entries = deriveTimelineEntries(resumed, [], [resumeTool], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual(["human-1", "resume-tool", "resume-reply"]);
+  });
+
   it("leaves every row alone without the suppression option", () => {
     const entries = deriveTimelineEntries(messages, [checkinPlan], [checkinTool]);
     expect(new Set(entries.map((entry) => entry.id))).toEqual(
@@ -7446,3 +7580,29 @@ function acpCommandToolPayload(status: string) {
     data: { toolCallId: "acp-call", command: "rm -rf build" },
   };
 }
+
+describe("Mates reports in the work log", () => {
+  it("draws nothing for a hand-off's report, while its hand-off line stays", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "mates:delegation:d1:from",
+          kind: "mates.delegation",
+          summary: "Calc is on it",
+          tone: "info",
+          payload: { delegationId: "d1" },
+        }),
+        makeActivity({
+          id: "mates:report:r1",
+          kind: "mates.report",
+          summary: "Calc replied",
+          tone: "info",
+          payload: { delegationIds: ["d1"] },
+          turnId: "turn-1",
+        }),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.matesNotice?.kind)).toEqual(["mates.delegation"]);
+  });
+});

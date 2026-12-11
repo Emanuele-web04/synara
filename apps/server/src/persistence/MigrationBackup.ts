@@ -14,6 +14,7 @@ import {
   migrationBackupProvenancePath,
   migrationRecoveryMarkerPath,
   parseMigrationRecoveryResumeState,
+  serializeMigrationBackupSpaceStartupBlock,
   type MigrationSchemaTooNewRecovery,
 } from "@synara/shared/migrationRecovery";
 export {
@@ -100,7 +101,14 @@ export class InsufficientMigrationBackupSpaceError extends Error {
     super(
       `Not enough free disk space to back up the database before upgrading it. ` +
         `About ${formatBytes(requiredBytes)} is needed in ${directory}, but only ` +
-        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.`,
+        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.\n` +
+        // The desktop reads this record to explain the block in its own words.
+        serializeMigrationBackupSpaceStartupBlock({
+          version: 1,
+          requiredBytes,
+          availableBytes,
+          backupDirectory: directory,
+        }),
     );
     this.name = "InsufficientMigrationBackupSpaceError";
   }
@@ -438,6 +446,7 @@ async function transformMigrationBackup(
   sourcePath: string,
   destinationPath: string,
   direction: "compress" | "decompress",
+  signal?: AbortSignal,
 ): Promise<Stats> {
   const pathStat = await fs.lstat(sourcePath);
   if (!pathStat.isFile() || pathStat.isSymbolicLink()) {
@@ -464,6 +473,7 @@ async function transformMigrationBackup(
         source.createReadStream(),
         direction === "compress" ? createGzip({ level: 1 }) : createGunzip(),
         destination.createWriteStream(),
+        signal ? { signal } : {},
       );
       return ownedStat;
     } finally {
@@ -529,16 +539,25 @@ function isMigrationBackupPartial(dbBasename: string): (name: string) => boolean
   return (name) => name.startsWith(partialPrefix) && name.endsWith(".partial");
 }
 
-/** Removes only the known snapshot file from an unchanged, real scratch directory. */
+const SNAPSHOT_FILE_NAME = "snapshot.sqlite";
+// SQLite can leave these beside a snapshot it had open when an attempt fails.
+const SNAPSHOT_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
+const SNAPSHOT_DIRECTORY_FILES: ReadonlySet<string> = new Set([
+  SNAPSHOT_FILE_NAME,
+  ...SNAPSHOT_SIDECAR_SUFFIXES.map((suffix) => `${SNAPSHOT_FILE_NAME}${suffix}`),
+]);
+
+/** Removes only the known snapshot files from an unchanged, real scratch directory. */
 async function removeOwnedSnapshotDirectory(directory: string, ownedStat: Stats): Promise<void> {
   await assertDirectoryIdentity(directory, ownedStat);
   let empty = false;
   await withCleanupDirectory(directory, async ({ names, directories, unlink }) => {
-    if (directories.length > 0 || names.some((name) => name !== "snapshot.sqlite")) return;
+    if (directories.length > 0 || names.some((name) => !SNAPSHOT_DIRECTORY_FILES.has(name))) return;
     // A symlink or any unknown entry must preserve the entire directory.
     const entries = await fs.readdir(directory, { withFileTypes: true });
-    if (entries.some((entry) => !entry.isFile() || entry.name !== "snapshot.sqlite")) return;
-    await unlink("snapshot.sqlite");
+    if (entries.some((entry) => !entry.isFile() || !SNAPSHOT_DIRECTORY_FILES.has(entry.name)))
+      return;
+    await Promise.all([...SNAPSHOT_DIRECTORY_FILES].map(unlink));
     empty = true;
   });
   if (!empty) return;
@@ -684,6 +703,10 @@ async function pruneMigrationArtifactFamily(family: MigrationArtifactFamily): Pr
             );
             return null;
           }
+          // A snapshot caught between compression and removal of its original is
+          // one restore point. Its compressed copy takes the slot; the original
+          // is left for the compression pass that owns it.
+          if (name.endsWith(".sqlite") && present.has(`${name}.gz`)) return null;
           const timestampMs = artifactTimestampMs(name);
           if (timestampMs === null) return null;
           if (
@@ -711,7 +734,11 @@ async function pruneMigrationArtifactFamily(family: MigrationArtifactFamily): Pr
         .flatMap(({ name }) =>
           family.bundled
             ? ["", ...BUNDLE_SIDECAR_SUFFIXES].map((sidecar) => unlink(`${name}${sidecar}`))
-            : [unlink(name)],
+            : // The uncompressed original of an evicted backup goes with it, or the
+              // next compression pass would bring the evicted backup back.
+              name.endsWith(".sqlite.gz") && present.has(name.slice(0, -".gz".length))
+              ? [unlink(name), unlink(name.slice(0, -".gz".length))]
+              : [unlink(name)],
         ),
     );
   });
@@ -816,25 +843,255 @@ export const pruneMigrationBackups = (dbPath: string, retention = MIGRATION_BACK
     ]);
   });
 
-export const createMigrationBackup = (dbPath: string, plan: MigrationBackupPlan) =>
+/**
+ * Copies the database file to a new path. It must either produce the whole file
+ * or reject; the caller removes whatever a rejected copy left behind.
+ */
+export type MigrationSnapshotCopier = (
+  sourcePath: string,
+  destinationPath: string,
+) => Promise<void>;
+
+export interface CreateMigrationBackupOptions {
+  /**
+   * Snapshots by copying the checkpointed database file instead of rebuilding it
+   * with VACUUM. Worth it only where the copy is a filesystem clone. Any doubt
+   * about the copy falls back to the VACUUM snapshot.
+   */
+  readonly snapshotCopier?: MigrationSnapshotCopier | undefined;
+}
+
+/** Names for one snapshot attempt. Each attempt owns a fresh scratch directory. */
+function planMigrationSnapshotArtifacts(
+  dbPath: string,
+  plan: MigrationBackupPlan,
+  createdAt: string,
+) {
+  const backupDirectory = migrationBackupDirectory(dbPath);
+  const uniqueSuffix = `${compactTimestamp(new Date(createdAt))}-${randomUUID()}`;
+  const finalName = `${path.basename(dbPath)}.pre-migration-${safeVersionLabel(plan.sourceVersion)}-to-v${plan.targetVersion}-${uniqueSuffix}.sqlite`;
+  const snapshotDirectory = path.join(backupDirectory, `.${finalName}.partial`);
+  return {
+    backupDirectory,
+    snapshotDirectory,
+    temporaryPath: path.join(snapshotDirectory, SNAPSHOT_FILE_NAME),
+    uncompressedBackupPath: path.join(backupDirectory, finalName),
+    compressedBackupPath: path.join(backupDirectory, `${finalName}.gz`),
+    compressedTemporaryPath: path.join(backupDirectory, `.${finalName}.gz.partial`),
+  };
+}
+
+/**
+ * Identity of a database file that has nothing left in its WAL. Every write
+ * reaches the WAL before the main file, so an empty WAL and an unchanged main
+ * file on both sides of a copy prove the copy saw one consistent database.
+ */
+async function quiescentDatabaseFingerprint(dbPath: string): Promise<string> {
+  const wal = await fs.lstat(`${dbPath}-wal`).catch(nullOnMissing);
+  if (wal && wal.size !== 0) throw new Error("The database WAL is not empty.");
+  const fingerprint = await restoreFileFingerprint(dbPath);
+  if (!fingerprint) throw new Error("The database file is missing.");
+  return fingerprint;
+}
+
+/** Whether a single-row PRAGMA result carries the expected value. */
+const pragmaRowReports = (row: unknown, expected: string) =>
+  !!row && typeof row === "object" && Object.values(row).includes(expected);
+
+/**
+ * Turns a raw copy of a WAL-mode database into the standalone file a VACUUM
+ * snapshot is: rollback-journal mode, structurally sound, no sidecars. Restore
+ * and inspection open snapshots read-only and expect exactly that.
+ *
+ * `quick_check` keeps what `VACUUM INTO` gave for free: a database with a
+ * damaged b-tree is refused before any migration runs, instead of being
+ * migrated with a snapshot that restore would later reject. Reading the file
+ * front to back first is what keeps that affordable. SQLite's page-at-a-time
+ * reads of a fresh clone took 21.8 s for 4.3 GiB; after one sequential read
+ * (0.4 s) the same check took 1.2 s.
+ */
+async function convertCopiedSnapshotToStandalone(
+  snapshotPath: string,
+  expectedBytes: number,
+): Promise<void> {
+  const warm = await fs.open(
+    snapshotPath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  try {
+    for await (const _chunk of warm.createReadStream({ highWaterMark: 1024 * 1024 }));
+  } finally {
+    await warm.close();
+  }
+
+  let journalMode: unknown;
+  let check: unknown;
+  if (process.versions.bun !== undefined) {
+    const { Database } = await import("bun:sqlite");
+    const database = new Database(snapshotPath);
+    try {
+      journalMode = database.query("PRAGMA journal_mode = DELETE").get();
+      check = database.query("PRAGMA quick_check").get();
+    } finally {
+      database.close();
+    }
+  } else {
+    const { DatabaseSync } = await import("node:sqlite");
+    const database = new DatabaseSync(snapshotPath);
+    try {
+      journalMode = database.prepare("PRAGMA journal_mode = DELETE").get();
+      check = database.prepare("PRAGMA quick_check").get();
+    } finally {
+      database.close();
+    }
+  }
+  if (!pragmaRowReports(journalMode, "delete")) {
+    throw new Error("The copied snapshot could not leave WAL mode.");
+  }
+  if (!pragmaRowReports(check, "ok")) {
+    throw new Error("The copied snapshot failed SQLite quick_check.");
+  }
+
+  // A rollback journal left behind is an unfinished transaction: not a snapshot.
+  if (await fs.lstat(`${snapshotPath}-journal`).catch(nullOnMissing)) {
+    throw new Error("The copied snapshot kept a rollback journal.");
+  }
+  const wal = await fs.lstat(`${snapshotPath}-wal`).catch(nullOnMissing);
+  if (wal && wal.size !== 0) throw new Error("The copied snapshot kept WAL content.");
+  // Some SQLite builds keep empty WAL files after the last connection closes.
+  for (const suffix of ["-wal", "-shm"]) {
+    await fs.unlink(`${snapshotPath}${suffix}`).catch(nullOnMissing);
+  }
+
+  const handle = await fs.open(
+    snapshotPath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  try {
+    const stat = await handle.stat();
+    const header = Buffer.alloc(100);
+    const { bytesRead } = await handle.read(header, 0, header.length, 0);
+    const pageSize = header.readUInt16BE(16) === 1 ? 65_536 : header.readUInt16BE(16);
+    if (
+      bytesRead !== header.length ||
+      !stat.isFile() ||
+      stat.size !== expectedBytes ||
+      header.toString("latin1", 0, 16) !== "SQLite format 3\u0000" ||
+      // Write and read format 1 is rollback-journal mode; 2 would still be WAL.
+      header[18] !== 1 ||
+      header[19] !== 1 ||
+      header.readUInt32BE(28) * pageSize !== stat.size
+    ) {
+      throw new Error("The copied snapshot is not the expected standalone database.");
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Snapshots by copying the live database file after a full checkpoint.
+ *
+ * The connection holds SQLite's exclusive lock and startup has not released it
+ * to any other reader, so nothing writes between the checkpoint and the copy;
+ * the fingerprints taken on both sides of the copy verify that instead of
+ * assuming it. Fails on any doubt so the caller can take the VACUUM snapshot.
+ */
+const createCopiedMigrationSnapshot = (
+  dbPath: string,
+  copier: MigrationSnapshotCopier,
+  artifacts: ReturnType<typeof planMigrationSnapshotArtifacts>,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const journal = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`;
+    if (journal[0]?.journal_mode?.toLowerCase() !== "wal") {
+      return yield* Effect.fail(new Error("The database is not in WAL mode."));
+    }
+    const checkpoint = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+    if (checkpoint[0]?.busy !== 0) {
+      return yield* Effect.fail(new Error("The WAL could not be fully checkpointed."));
+    }
+    const expectedBytes = yield* logicalDatabaseSizeBytes;
+    if (expectedBytes === null) {
+      return yield* Effect.fail(new Error("The database size could not be read."));
+    }
+
+    let snapshotDirectoryStat: Stats | undefined;
+    yield* attemptPromise(async () => {
+      // A clone needs no space, but a volume that cannot clone gets a real copy,
+      // and the migration then rewrites blocks the snapshot still holds. Refuse
+      // here and the VACUUM snapshot's own, larger guard fails startup closed.
+      await assertBackupSpaceAvailable(expectedBytes + 64 * 1024, artifacts.backupDirectory);
+      const before = await quiescentDatabaseFingerprint(dbPath);
+      await fs.mkdir(artifacts.snapshotDirectory, { mode: 0o700 });
+      snapshotDirectoryStat = await fs.lstat(artifacts.snapshotDirectory);
+      await copier(dbPath, artifacts.temporaryPath);
+      await ensurePrivateRegularFile(artifacts.temporaryPath);
+      if ((await quiescentDatabaseFingerprint(dbPath)) !== before) {
+        throw new Error("The database changed while it was copied.");
+      }
+      await convertCopiedSnapshotToStandalone(artifacts.temporaryPath, expectedBytes);
+      await syncRegularFile(artifacts.temporaryPath);
+      await fs.rename(artifacts.temporaryPath, artifacts.uncompressedBackupPath);
+      await syncDirectoryEntry(artifacts.backupDirectory);
+    }).pipe(
+      Effect.ensuring(
+        attemptPromise(async () => {
+          if (snapshotDirectoryStat) {
+            await removeOwnedSnapshotDirectory(
+              artifacts.snapshotDirectory,
+              snapshotDirectoryStat,
+            ).catch(() => undefined);
+          }
+        }).pipe(Effect.ignore),
+      ),
+    );
+    return artifacts.uncompressedBackupPath;
+  }).pipe(Effect.uninterruptible);
+
+export const createMigrationBackup = (
+  dbPath: string,
+  plan: MigrationBackupPlan,
+  options: CreateMigrationBackupOptions = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const backupDirectory = migrationBackupDirectory(dbPath);
     yield* attemptPromise(() => ensurePrivateBackupDirectory(backupDirectory));
-    const basename = path.basename(dbPath);
     // Unconditional, not age-gated. Every partial found here outlived the
     // process that wrote it, and the 24h staleness cutoff that used to guard
     // this sweep is what let a restart loop accumulate them without bound.
     yield* attemptPromise(() => removeMigrationBackupPartials(dbPath));
+    const createdAt = new Date().toISOString();
+
+    if (options.snapshotCopier) {
+      const copiedBackupPath = yield* createCopiedMigrationSnapshot(
+        dbPath,
+        options.snapshotCopier,
+        planMigrationSnapshotArtifacts(dbPath, plan, createdAt),
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Copied database snapshot abandoned; taking a VACUUM snapshot", {
+            databasePath: dbPath,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (copiedBackupPath !== null) {
+        yield* pruneMigrationBackups(dbPath);
+        return { ...plan, backupPath: copiedBackupPath, createdAt } satisfies MigrationBackupResult;
+      }
+    }
+
     const requiredBytes = yield* estimateMigrationBackupRequiredBytes(dbPath);
     yield* attemptPromise(() => assertBackupSpaceAvailable(requiredBytes, backupDirectory));
-    const createdAt = new Date().toISOString();
-    const uniqueSuffix = `${compactTimestamp(new Date(createdAt))}-${randomUUID()}`;
-    const finalName = `${basename}.pre-migration-${safeVersionLabel(plan.sourceVersion)}-to-v${plan.targetVersion}-${uniqueSuffix}.sqlite`;
-    const backupPath = path.join(backupDirectory, `${finalName}.gz`);
-    const snapshotDirectory = path.join(backupDirectory, `.${finalName}.partial`);
-    const temporaryPath = path.join(snapshotDirectory, "snapshot.sqlite");
-    const compressedTemporaryPath = path.join(backupDirectory, `.${finalName}.gz.partial`);
+    const {
+      snapshotDirectory,
+      temporaryPath,
+      compressedBackupPath: backupPath,
+      compressedTemporaryPath,
+    } = planMigrationSnapshotArtifacts(dbPath, plan, createdAt);
     let snapshotDirectoryStat: Stats | undefined;
     let compressedStat: Stats | undefined;
 
@@ -949,7 +1206,7 @@ const removeRecoveryMarkerIfPresent = async (dbPath: string): Promise<void> => {
   await syncDirectoryEntry(path.dirname(dbPath));
 };
 
-export interface RunWithPreMigrationBackupOptions {
+export interface RunWithPreMigrationBackupOptions extends CreateMigrationBackupOptions {
   readonly divergenceConsent?: string | undefined;
 }
 
@@ -966,7 +1223,9 @@ export const runWithPreMigrationBackup = <A, E, R>(
         return yield* Effect.fail(new MigrationDivergenceConsentRequiredError(challenge));
       }
     }
-    const backup = plan ? yield* createMigrationBackup(dbPath, plan) : null;
+    const backup = plan
+      ? yield* createMigrationBackup(dbPath, plan, { snapshotCopier: options.snapshotCopier })
+      : null;
     const recoveryPayload = backup ? migrationRecoveryPayload(dbPath, backup) : null;
     if (recoveryPayload) {
       // This write-ahead marker must be durable before migrations can mutate
@@ -1410,6 +1669,156 @@ export async function inspectCompletedMigrationBackupForSchemaTooNew(
     backupMigrationId: inspection.migrationId,
   };
 }
+
+async function sha256OfFile(
+  filePath: string,
+  decompress: boolean,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const handle = await fs.open(
+    filePath,
+    fsConstants.O_RDONLY | (process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW),
+  );
+  const hash = createHash("sha256");
+  const consume = async (source: AsyncIterable<Buffer>) => {
+    for await (const chunk of source) hash.update(chunk);
+  };
+  const options = signal ? { signal } : {};
+  try {
+    if (decompress) {
+      await pipeline(handle.createReadStream(), createGunzip(), consume, options);
+    } else {
+      await pipeline(handle.createReadStream(), consume, options);
+    }
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Which backup the completed-migration provenance names, read without the
+ * validation that requires the backup to still exist. `unknown` means the
+ * record is unreadable, so nothing it might name may be removed.
+ */
+async function provenanceBackupReference(dbPath: string): Promise<string | null | "unknown"> {
+  try {
+    const record = JSON.parse(
+      await readRegularFileNoFollow(migrationBackupProvenancePath(dbPath)),
+    ) as { readonly backupPath?: unknown } | null;
+    return typeof record?.backupPath === "string" ? record.backupPath : "unknown";
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code === "ENOENT" ? null : "unknown";
+  }
+}
+
+/**
+ * Replaces finished uncompressed snapshots with compressed copies.
+ *
+ * A copied snapshot is published uncompressed so startup does not wait for
+ * gzip. This runs later, in the process that holds the database lifecycle lock,
+ * and leaves the same `.sqlite.gz` backup a VACUUM snapshot produces.
+ *
+ * Every step keeps a restorable backup on disk and a record that names one: the
+ * compressed copy is verified against the original and made durable first, the
+ * provenance is repointed second, and only then is the original removed. A
+ * crash between steps leaves both files, which the next pass finishes. An
+ * abort removes only the unfinished compressed file.
+ */
+export async function compressSettledMigrationBackups(
+  dbPath: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  // A pending recovery owns every backup. This throws on an unreadable marker.
+  if ((await readMigrationRecoveryMarker(dbPath)) !== null) return;
+  const directory = migrationBackupDirectory(dbPath);
+  const isSnapshot = generatedBackupNamePattern(dbPath);
+  await withCleanupDirectory(directory, async ({ names, lstat, unlink }) => {
+    for (const name of names
+      .filter((candidate) => isSnapshot.test(candidate) && !isCompressedMigrationBackup(candidate))
+      .toSorted()) {
+      signal?.throwIfAborted();
+      const sourcePath = path.join(directory, name);
+      const compressedPath = `${sourcePath}.gz`;
+      const sourceStat = await ensurePrivateRegularFile(sourcePath);
+
+      // An existing compressed copy was verified and synced before its rename.
+      if (!(await lstat(`${name}.gz`))) {
+        const filesystem = await fs.statfs(directory).catch(() => null);
+        if (filesystem && Number(filesystem.bavail) * Number(filesystem.bsize) < sourceStat.size) {
+          throw new Error(`Not enough free disk space to compress ${sourcePath}.`);
+        }
+        const partialPath = path.join(directory, `.${name}.gz.partial`);
+        const partialStat = await transformMigrationBackup(
+          sourcePath,
+          partialPath,
+          "compress",
+          signal,
+        );
+        try {
+          const [original, roundTrip] = [
+            await sha256OfFile(sourcePath, false, signal),
+            await sha256OfFile(partialPath, true, signal),
+          ];
+          const current = await fs.lstat(sourcePath);
+          if (
+            original !== roundTrip ||
+            !sameFileIdentity(sourceStat, current) ||
+            current.size !== sourceStat.size ||
+            current.mtimeMs !== sourceStat.mtimeMs
+          ) {
+            throw new Error(`Compressed migration backup does not match ${sourcePath}.`);
+          }
+          await syncRegularFile(partialPath);
+          await fs.rename(partialPath, compressedPath);
+          await syncDirectoryEntry(directory);
+        } catch (cause) {
+          await removeOwnedMigrationFile(partialPath, partialStat).catch(() => undefined);
+          throw cause;
+        }
+      }
+      await ensurePrivateRegularFile(compressedPath);
+
+      const referenced = await provenanceBackupReference(dbPath);
+      if (referenced === "unknown") continue;
+      if (referenced === sourcePath) {
+        const provenance = await readCompletedMigrationProvenance(dbPath);
+        if (provenance?.backupPath !== sourcePath) continue;
+        await writePrivateJsonFile(provenance.markerPath, {
+          ...provenance.payload,
+          backupPath: compressedPath,
+        });
+      }
+      await unlink(name);
+      await syncDirectoryEntry(directory);
+    }
+  });
+}
+
+/**
+ * Runs {@link compressSettledMigrationBackups} as an interruptible effect.
+ * Interruption aborts the pass and then waits for its file handles to close, so
+ * the lifecycle lock is never released over a write still in flight.
+ */
+export const compressSettledMigrationBackupsEffect = (dbPath: string) =>
+  Effect.suspend(() => {
+    const controller = new AbortController();
+    let pass: Promise<void> = Promise.resolve();
+    return Effect.tryPromise({
+      try: () => (pass = compressSettledMigrationBackups(dbPath, controller.signal)),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.onInterrupt(() =>
+        Effect.promise(() => {
+          controller.abort();
+          return pass.then(
+            () => undefined,
+            () => undefined,
+          );
+        }),
+      ),
+    );
+  });
 
 /**
  * Reclaims stranded migration artifacts before startup can fail closed.

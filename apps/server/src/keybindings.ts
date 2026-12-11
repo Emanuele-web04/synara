@@ -141,6 +141,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+2", command: "terminal.workspace.chat", when: "terminalWorkspaceOpen" },
   { key: "mod+shift+b", command: "browser.toggle", when: "!terminalFocus" },
   { key: "mod+alt+s", command: "sidechat.toggle", when: "!terminalFocus || isMac" },
+  // A terminal beside the chat, in the right dock. Mirrors mod+j for the in-place terminal.
+  // `|| isMac` lets the chord hide the dock from inside its own terminal on macOS.
+  { key: "mod+alt+j", command: "rightDock.terminal", when: "!terminalFocus || isMac" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "alt+arrowdown", command: "diff.change.next", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "diff.change.previous", when: "!terminalFocus" },

@@ -255,6 +255,16 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Open or hide a side chat beside the main conversation.",
   },
   {
+    command: "rightDock.toggle",
+    label: "Toggle right dock",
+    description: "Show or hide the right dock with its last active pane.",
+  },
+  {
+    command: "rightDock.terminal",
+    label: "Terminal beside chat",
+    description: "Open a terminal in the right dock beside the chat, or hide the dock.",
+  },
+  {
     command: "browser.toggle",
     label: "Toggle browser",
     description: "Reveal the built-in browser panel for the active thread.",

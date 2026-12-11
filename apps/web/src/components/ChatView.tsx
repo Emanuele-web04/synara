@@ -7,6 +7,7 @@ import {
 } from "@synara/shared/computerInvocation";
 import { resolveComputerControlDefault } from "../computerControlMode";
 import {
+  type Mate,
   MessageId,
   OrchestrationThreadActivity,
   PROVIDER_DISPLAY_NAMES,
@@ -28,7 +29,10 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { resolveLatestTailUserMessageEditTarget } from "@synara/shared/conversationEdit";
+import {
+  failedTailTurnHintFor,
+  resolveLatestTailUserMessageEditTarget,
+} from "@synara/shared/conversationEdit";
 import {
   getModelCapabilities,
   resolveApiModelId,
@@ -217,6 +221,7 @@ import {
 } from "../lib/threadEnvironment";
 import {
   canCreateThreadHandoff,
+  canSwitchThreadProviderNow,
   deriveBlockedProviderHandoff,
   ProviderHandoffBackgroundTasksError,
   resolveAvailableHandoffTargets,
@@ -254,6 +259,7 @@ import {
   type SplitViewPanePanelState,
 } from "../splitViewStore";
 import { useStore } from "../store";
+import { mateEngineSync, saveMateEngineNow } from "../mates/mateEngineSync";
 import { useIsMateProject } from "../mates/mateHubs";
 import { useMateRuleAction } from "./mates/thread/useMateRuleOffer";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
@@ -294,6 +300,7 @@ import {
   canApplyComposerFocus,
   commitAfterRuntimeModePersistence,
   derivePromptHistoryFromMessages,
+  deriveRevertTurnCountIndex,
   hasFileUndoSettled,
   resolveActiveThreadTitle,
   type TurnDispatchSettings,
@@ -411,7 +418,7 @@ import { useExpandedImagePreview } from "./chat/useExpandedImagePreview";
 import { ExpiredSidechatNotice } from "./chat/ExpiredSidechatNotice";
 import type { MessagesTimelineController } from "./chat/MessagesTimeline";
 import {
-  buildTurnDiffSummaryByAssistantMessageId,
+  deriveTurnDiffSummaryIndex,
   deriveTurnTimingByTurnId,
 } from "./chat/MessagesTimeline.logic";
 import { NewChatComputerPicker } from "./hosts/ComputerPicker";
@@ -646,6 +653,7 @@ interface ChatViewProps {
   panelState?: SplitViewPanePanelState;
   onToggleDiffPanel?: () => void;
   onToggleRightDock?: () => void;
+  onToggleDockTerminal?: () => void;
   onToggleBrowserPanel?: () => void;
   onToggleDevicePanel?: () => void;
   onOpenBrowserUrl?: (url: string) => void;
@@ -679,6 +687,12 @@ interface ChatViewProps {
   renderHubApprovals?: (input: HubPendingApprovalsProps) => ReactNode;
   /** The composer's resting placeholder in place of "Do anything in Synara" (a mate's chat). */
   composerPlaceholder?: string;
+  /**
+   * Mates (Beta): the mate whose chat this is. Its composer's model picker is the mate's engine:
+   * every provider is offered, and a pick is saved on the mate (its chat, check-ins and next
+   * sessions run on it) rather than on this thread alone.
+   */
+  mateEngine?: Pick<Mate, "id" | "modelSelection"> | null;
   /** Where the row of permission, model and context controls goes instead of under the
    * composer: a mate chat's top bar, beside the mate's name. Null until that element mounts. */
   composerStatusTarget?: HTMLElement | null;
@@ -717,6 +731,7 @@ export default function ChatView({
   panelState,
   onToggleDiffPanel,
   onToggleRightDock,
+  onToggleDockTerminal,
   onToggleBrowserPanel,
   onToggleDevicePanel,
   onOpenBrowserUrl,
@@ -732,6 +747,7 @@ export default function ChatView({
   composerPlaceholder,
   composerStatusTarget: composerStatusTargetProp,
   composerReply,
+  mateEngine,
 }: ChatViewProps) {
   const { t } = useTranslation();
 
@@ -1590,6 +1606,13 @@ export default function ChatView({
   const isCoordinatorConversation = Boolean(
     activeThread && coordinatorThreadIds.has(activeThread.id),
   );
+  // A mate changes engine only while its chat is idle (the same rule its send applies below
+  // with this client's busy and pending state): a follow-up during a turn steers that turn,
+  // which a switch of provider would restart.
+  const mateEngineSwitchable =
+    mateEngine != null &&
+    activeThread != null &&
+    canSwitchThreadProviderNow({ thread: activeThread });
   const {
     lockedProvider,
     boundProvider,
@@ -1626,13 +1649,15 @@ export default function ChatView({
     settings,
     newChatDefault,
     resolvedThreadWorktreePath,
-    // Same gate as the Hand off menu: a coordinator is one per-group identity.
-    allowProviderHandoff: isServerThread && !isCoordinatorConversation,
+    // Same gate as the Hand off menu: a coordinator is one per-group identity. A mate's chat
+    // changes engine in place (the mate keeps its one chat), so it may pick any provider.
+    allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
   });
   useLiveThreadModelSelection({
     threadId,
-    serverModelSelection: serverThread?.modelSelection,
+    serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
     composerModelSelection: selectedModelSelection,
+    ...(mateEngine ? { sync: mateEngineSync } : {}),
   });
   useDraftProviderPrewarm({
     threadId,
@@ -2007,6 +2032,7 @@ export default function ChatView({
     const editTarget = resolveLatestTailUserMessageEditTarget({
       messages: activeThread.messages,
       activeTurnId: runningSessionActiveTurnId(activeThread.session),
+      failedTailTurn: failedTailTurnHintFor(activeThread.latestTurn),
     });
     return editTarget.editable ? (editTarget.messageId as MessageId) : null;
   }, [activeThread, isServerThread]);
@@ -2297,6 +2323,21 @@ export default function ChatView({
       hasPendingUserInput: pendingUserInputs.length > 0,
     })
   );
+  // A mate has no Hand off menu (its chat is its one identity) but moves onto another engine in
+  // place under its picker's rule plus this client's state: idle, nothing waiting on the user.
+  const providerSwitchBlocked = mateEngine
+    ? !(
+        activeThread &&
+        mateEngineSwitchable &&
+        isServerThread &&
+        canSwitchThreadProviderNow({
+          thread: activeThread,
+          isBusy: isWorking,
+          hasPendingApprovals: pendingApprovals.length > 0,
+          hasPendingUserInput: pendingUserInputs.length > 0,
+        })
+      )
+    : handoffDisabled;
   // A handoff the source's background tasks refused stays explained above the
   // composer until the thread moves on or the user dismisses it.
   const activeThreadActivities = activeThread?.activities;
@@ -2479,28 +2520,20 @@ export default function ChatView({
     standaloneSidechatContext?.itemKind === "issue" ? t("settings:issue") : t("chat:pullRequest");
   const { turnDiffSummaries, inferredCheckpointTurnCountByTurnId } =
     useTurnDiffSummaries(activeThread);
-  const turnDiffSummaryByAssistantMessageId = useMemo(() => {
-    const messagesForDiffAnchoring: {
-      id: MessageId;
-      role: "user" | "assistant" | "system";
-      turnId: TurnId | null;
-    }[] = [];
-    for (const message of timelineMessages) {
-      messagesForDiffAnchoring.push({
-        id: message.id,
-        role: message.role,
-        turnId: message.turnId ?? null,
-      });
-    }
-    return buildTurnDiffSummaryByAssistantMessageId({
-      turnDiffSummaries: turnDiffSummaries.map((summary) => ({
-        ...summary,
-        checkpointTurnCount:
-          summary.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[summary.turnId],
-      })),
-      messages: messagesForDiffAnchoring,
-    });
-  }, [inferredCheckpointTurnCountByTurnId, turnDiffSummaries, timelineMessages]);
+  // Both lookups below are keyed on their own inputs rather than the entries array,
+  // which is rebuilt on every streaming flush: a chunk that only grows assistant text
+  // leaves the diff anchors and the user-message list untouched, so the previous map
+  // (and every row memo keyed on its identity) is reused instead of re-derived.
+  const turnDiffSummaryByAssistantMessageId = useMemo(
+    () =>
+      deriveTurnDiffSummaryIndex({
+        threadId,
+        turnDiffSummaries,
+        messages: timelineMessages,
+        inferredCheckpointTurnCountByTurnId,
+      }).byAssistantMessageId,
+    [inferredCheckpointTurnCountByTurnId, threadId, timelineMessages, turnDiffSummaries],
+  );
   const activeLatestTurnForTiming = activeThread?.latestTurn ?? null;
   const turnTimingByTurnId = useMemo(
     () =>
@@ -2511,38 +2544,21 @@ export default function ChatView({
       }),
     [activeLatestTurnForTiming, threadActivities, turnDiffSummaries],
   );
-  const revertTurnCountByUserMessageId = useMemo(() => {
-    const byUserMessageId = new Map<MessageId, number>();
-    for (let index = 0; index < timelineEntries.length; index += 1) {
-      const entry = timelineEntries[index];
-      if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
-        continue;
-      }
-
-      for (let nextIndex = index + 1; nextIndex < timelineEntries.length; nextIndex += 1) {
-        const nextEntry = timelineEntries[nextIndex];
-        if (!nextEntry || nextEntry.kind !== "message") {
-          continue;
-        }
-        if (nextEntry.message.role === "user") {
-          break;
-        }
-        const summary = turnDiffSummaryByAssistantMessageId.get(nextEntry.message.id);
-        if (!summary) {
-          continue;
-        }
-        const turnCount =
-          summary.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[summary.turnId];
-        if (typeof turnCount !== "number") {
-          break;
-        }
-        byUserMessageId.set(entry.message.id, Math.max(0, turnCount - 1));
-        break;
-      }
-    }
-
-    return byUserMessageId;
-  }, [inferredCheckpointTurnCountByTurnId, timelineEntries, turnDiffSummaryByAssistantMessageId]);
+  const revertTurnCountByUserMessageId = useMemo(
+    () =>
+      deriveRevertTurnCountIndex({
+        threadId,
+        entries: timelineEntries,
+        turnDiffSummaryByAssistantMessageId,
+        inferredCheckpointTurnCountByTurnId,
+      }).byUserMessageId,
+    [
+      inferredCheckpointTurnCountByTurnId,
+      threadId,
+      timelineEntries,
+      turnDiffSummaryByAssistantMessageId,
+    ],
+  );
 
   const threadWorkspaceCwd = activeProject
     ? resolveSharedThreadWorkspaceCwd({
@@ -4404,6 +4420,8 @@ export default function ChatView({
 
   useChatKeyboardShortcuts({
     onToggleDevicePanel,
+    onToggleRightDock,
+    onToggleDockTerminal,
     onSplitSurface,
     surfaceMode,
     isFocusedPane,
@@ -4896,7 +4914,7 @@ export default function ChatView({
       const target = modelSelection ?? selectedModelSelection;
       if (
         !activeThread ||
-        !handoffDisabled ||
+        !providerSwitchBlocked ||
         !turnNeedsProviderHandoff({ thread: activeThread, modelSelection: target })
       ) {
         return true;
@@ -4919,6 +4937,12 @@ export default function ChatView({
     async (threadForSend: Thread, selectionForSend: ModelSelection): Promise<void> => {
       // A send owns the thread and model captured before attachment/setup waits.
       // Later picker changes or navigation belong to the next send.
+      // A mate's chat runs on the mate's engine: the pick is stored on the mate first, which
+      // moves the chat; the turn then starts on it.
+      if (mateEngine) {
+        await saveMateEngineNow(threadForSend.id, selectionForSend);
+        return;
+      }
       await continueThreadHandoff(
         threadForSend,
         selectionForSend.provider,
