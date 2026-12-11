@@ -145,7 +145,10 @@ function storeOneRunningChat(title: string) {
   });
 }
 
-function installRemoteQuitController(hasLocalWork: boolean) {
+function installRemoteQuitController(
+  hasLocalWork: boolean,
+  options: { readonly failSnapshotAttempts?: number } = {},
+) {
   const localThreadId = ThreadId.makeUnsafe("local-quit-thread");
   const localThread = makeReadModelThread({
     id: localThreadId,
@@ -160,8 +163,13 @@ function installRemoteQuitController(hasLocalWork: boolean) {
       updatedAt: "2026-01-01T00:00:00.000Z",
     },
   });
+  let snapshotAttempts = 0;
   const controllerRequest = vi.fn(async (method: string) => {
     if (method === ORCHESTRATION_WS_METHODS.getShellSnapshot) {
+      snapshotAttempts += 1;
+      if (snapshotAttempts <= (options.failSnapshotAttempts ?? 0)) {
+        throw new Error("local controller snapshot unavailable");
+      }
       return { threads: hasLocalWork ? [localThread] : [] };
     }
     return {};
@@ -222,26 +230,185 @@ it.each([false, true])("quits only local work from a remote view (resume: %s)", 
         phase: "decision",
         allow: true,
       });
-    expect(controllerRequest).toHaveBeenCalledTimes(2);
-    if (resume) {
-      expect(controllerRequest).toHaveBeenNthCalledWith(
-        2,
-        ORCHESTRATION_WS_METHODS.prepareQuitResume,
-        expect.objectContaining({ threadIds: [localThreadId] }),
-      );
-    } else {
-      expect(controllerRequest).toHaveBeenNthCalledWith(
-        2,
-        ORCHESTRATION_WS_METHODS.dispatchCommand,
-        {
-          command: expect.objectContaining({
-            type: "thread.turn.interrupt",
-            threadId: localThreadId,
-          }),
-        },
-      );
-    }
+    expect(controllerRequest).toHaveBeenCalledTimes(3);
+    expect(controllerRequest).toHaveBeenNthCalledWith(
+      2,
+      ORCHESTRATION_WS_METHODS.getShellSnapshot,
+      undefined,
+      { timeoutMs: 750 },
+    );
+    expect(controllerRequest).toHaveBeenNthCalledWith(
+      3,
+      ORCHESTRATION_WS_METHODS.prepareQuitResume,
+      expect.objectContaining({ threadIds: [localThreadId], resume }),
+    );
     expect(executionRequest).not.toHaveBeenCalled();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("rechecks an initially unavailable local controller before allowing a remote-view quit", async () => {
+  const bridge = installBridge();
+  const { controllerRequest, localThreadId } = installRemoteQuitController(true, {
+    failSnapshotAttempts: 1,
+  });
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("remote-retry");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
+
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "remote-retry", phase: "decision", allow: true });
+    expect(controllerRequest).toHaveBeenCalledTimes(3);
+    expect(controllerRequest).toHaveBeenNthCalledWith(
+      3,
+      ORCHESTRATION_WS_METHODS.prepareQuitResume,
+      expect.objectContaining({ threadIds: [localThreadId] }),
+    );
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("ignores a stale snapshot, repeat, and withdrawal after a newer request replaces it", async () => {
+  const bridge = installBridge();
+  const { controllerRequest } = installRemoteQuitController(true);
+  let resolveFirstSnapshot!: (snapshot: Awaited<ReturnType<typeof controllerRequest>>) => void;
+  controllerRequest.mockImplementationOnce(
+    () =>
+      new Promise<Awaited<ReturnType<typeof controllerRequest>>>((resolve) => {
+        resolveFirstSnapshot = resolve;
+      }),
+  );
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("request-a");
+    await expect.poll(() => controllerRequest.mock.calls.length).toBe(1);
+
+    bridge.request("request-b");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    bridge.withdraw("request-a");
+    bridge.repeat("request-a");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+
+    resolveFirstSnapshot({ threads: [] });
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
+
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "request-b", phase: "decision", allow: true });
+    expect(
+      bridge.reply.mock.calls.some(
+        ([message]) => message.requestId === "request-a" && message.phase === "decision",
+      ),
+    ).toBe(false);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("stays open when the desktop-owned local state is still unavailable at commit", async () => {
+  const bridge = installBridge();
+  const { controllerRequest } = installRemoteQuitController(true, { failSnapshotAttempts: 2 });
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("remote-unavailable");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
+
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "remote-unavailable", phase: "decision", allow: false });
+    expect(controllerRequest).toHaveBeenCalledTimes(2);
+    expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("rechecks an unhydrated local store and stops work that appeared while the question was open", async () => {
+  const bridge = installBridge();
+  useStore.setState({
+    sidebarThreadSummaryById: {},
+    threadSessionById: {},
+    threadShellById: {},
+    threadsHydrated: false,
+  });
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("local-hydrating");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+
+    storeOneRunningChat("Appeared during hydration");
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
+
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "local-hydrating", phase: "decision", allow: true });
+    expect(stopRunningChatsForQuit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chats: [{ id: "thread-running", title: "Appeared during hydration" }],
+        record: expect.any(Object),
+      }),
+    );
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("does not approve quit while the local store is still unhydrated", async () => {
+  const bridge = installBridge();
+  useStore.setState({
+    sidebarThreadSummaryById: {},
+    threadSessionById: {},
+    threadShellById: {},
+    threadsHydrated: false,
+  });
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("local-unknown");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
+
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "local-unknown", phase: "decision", allow: false });
+    expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
+    expect(stopRunningChatsForQuit).not.toHaveBeenCalled();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("fails closed without prompting when questions are disabled but local state is unknown", async () => {
+  const bridge = installBridge();
+  window.localStorage.setItem(
+    APP_SETTINGS_STORAGE_KEY,
+    JSON.stringify({ askBeforeQuitting: false }),
+  );
+  useStore.setState({
+    sidebarThreadSummaryById: {},
+    threadSessionById: {},
+    threadShellById: {},
+    threadsHydrated: false,
+  });
+
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("quiet-unknown");
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "quiet-unknown", phase: "decision", allow: false });
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   } finally {
     await screen.unmount();
   }
@@ -312,6 +479,27 @@ it("asks while a chat is running, and remembers turning the question off only on
     await screen.unmount();
   }
 });
+
+it.each(["{Enter}", "{Meta>}{Enter}{/Meta}"])(
+  "confirms the running-chat quit request with %s immediately after opening",
+  async (keys) => {
+    const bridge = installBridge();
+    storeOneRunningChat("Fix the tray");
+    const screen = await renderCoordinator();
+    try {
+      bridge.request("keyboard-quit");
+      const quit = page.getByRole("button", { name: "Quit", exact: true });
+      await expect.element(quit).toHaveFocus();
+      await userEvent.keyboard(keys);
+      await expect
+        .poll(() => bridge.reply.mock.lastCall?.[0])
+        .toEqual({ requestId: "keyboard-quit", phase: "decision", allow: true });
+      expect(bridge.beginQuitConfirmation).toHaveBeenCalledTimes(1);
+    } finally {
+      await screen.unmount();
+    }
+  },
+);
 
 it("quits through the interrupt path whether the question is clicked or answered by a repeat", async () => {
   for (const answer of ["click", "repeat"] as const) {

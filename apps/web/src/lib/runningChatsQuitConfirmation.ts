@@ -122,36 +122,36 @@ export interface StopRunningChatsForQuitInput {
   readonly chats: ReadonlyArray<Pick<RunningChatQuitSummary, "id">>;
   readonly dispatchInterrupt: (threadId: string) => Promise<unknown> | unknown;
   /**
-   * When set, ask the server to durably record the chats for resume (it also
+   * When set, ask the server to durably record the quit choice (it also
    * interrupts them) and wait — bounded — for that ack. On failure or timeout
    * fall back to plain interrupts so quit never hangs and never double-resumes.
    */
-  readonly resume?: {
+  readonly record?: {
     readonly prepare: (threadIds: ReadonlyArray<string>) => Promise<unknown>;
     readonly timeoutMs?: number;
   };
 }
 
 export interface StopRunningChatsForQuitResult {
-  /** True when the server acknowledged the resume record (and owns the interrupts). */
-  readonly resumeRecorded: boolean;
+  /** True when the server acknowledged the quit record (and owns the interrupts). */
+  readonly quitRecorded: boolean;
 }
 
 export async function stopRunningChatsForQuit(
   input: StopRunningChatsForQuitInput,
 ): Promise<StopRunningChatsForQuitResult> {
   if (input.chats.length === 0) {
-    return { resumeRecorded: false };
+    return { quitRecorded: false };
   }
   const threadIds = input.chats.map((chat) => chat.id);
 
-  if (input.resume) {
+  if (input.record) {
     const recorded = await withBoundedWait(
-      () => input.resume!.prepare(threadIds),
-      input.resume.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
+      () => input.record!.prepare(threadIds),
+      input.record.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
     );
     if (recorded) {
-      return { resumeRecorded: true };
+      return { quitRecorded: true };
     }
   }
 
@@ -161,7 +161,7 @@ export async function stopRunningChatsForQuit(
   for (const threadId of threadIds) {
     void new Promise((resolve) => resolve(input.dispatchInterrupt(threadId))).catch(() => {});
   }
-  return { resumeRecorded: false };
+  return { quitRecorded: false };
 }
 
 /** Resolves true only when `run` settles successfully within `timeoutMs`. */

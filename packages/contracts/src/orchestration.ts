@@ -3397,6 +3397,8 @@ export const OrchestrationPrepareQuitResumeInput = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(QUIT_RESUME_MAX_THREADS),
   ),
+  /** False records an intentional shutdown without scheduling any continuation. */
+  resume: Schema.optional(Schema.Boolean),
   /** User-turn text dispatched on each recorded thread at the next server start. */
   continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(QUIT_RESUME_MAX_PROMPT_CHARS)),
 });

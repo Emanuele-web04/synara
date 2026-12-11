@@ -86,10 +86,10 @@ describe("running chats quit confirmation", () => {
           throw new Error("rpc failed");
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
   });
 
-  it("lets the server record and interrupt when resume is requested", async () => {
+  it("lets the server record the quit and own the interrupts", async () => {
     const prepared: ReadonlyArray<string>[] = [];
     const interrupted: string[] = [];
 
@@ -99,13 +99,13 @@ describe("running chats quit confirmation", () => {
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);
         },
-        resume: {
+        record: {
           prepare: async (threadIds) => {
             prepared.push(threadIds);
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: true });
+    ).resolves.toEqual({ quitRecorded: true });
 
     expect(prepared).toEqual([["a", "b"]]);
     expect(interrupted).toEqual([]);
@@ -120,13 +120,13 @@ describe("running chats quit confirmation", () => {
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);
         },
-        resume: {
+        record: {
           prepare: async () => {
             throw new Error("rpc failed");
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
 
     expect(interrupted).toEqual(["a"]);
   });
@@ -142,13 +142,40 @@ describe("running chats quit confirmation", () => {
           // A hanging interrupt (unresponsive server) must not hold the quit.
           return new Promise(() => {});
         },
-        resume: {
+        record: {
           prepare: () => new Promise(() => {}),
           timeoutMs: 5,
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
 
+    expect(interrupted).toEqual(["a"]);
+  });
+
+  it("does not dispatch again when a timed-out resume write completes late", async () => {
+    const interrupted: string[] = [];
+    let finishPrepare!: () => void;
+    const prepare = new Promise<void>((resolve) => {
+      finishPrepare = resolve;
+    });
+
+    await expect(
+      stopRunningChatsForQuit({
+        chats: [{ id: "a" }],
+        dispatchInterrupt: (threadId) => {
+          interrupted.push(threadId);
+        },
+        record: {
+          prepare: () => prepare,
+          timeoutMs: 5,
+        },
+      }),
+    ).resolves.toEqual({ quitRecorded: false });
+
+    expect(interrupted).toEqual(["a"]);
+    finishPrepare();
+    await prepare;
+    await Promise.resolve();
     expect(interrupted).toEqual(["a"]);
   });
 
@@ -160,7 +187,7 @@ describe("running chats quit confirmation", () => {
           throw new Error("sync failure");
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
   });
 
   it("skips recording entirely when there is nothing running", async () => {
@@ -169,13 +196,13 @@ describe("running chats quit confirmation", () => {
       stopRunningChatsForQuit({
         chats: [],
         dispatchInterrupt: () => {},
-        resume: {
+        record: {
           prepare: async () => {
             prepared = true;
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
     expect(prepared).toBe(false);
   });
 });

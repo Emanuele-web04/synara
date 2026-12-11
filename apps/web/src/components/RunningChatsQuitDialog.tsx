@@ -6,7 +6,7 @@
 // and the persisted quit app settings.
 
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { useId } from "react";
+import { useId, useRef, type Ref } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { APP_DISPLAY_NAME } from "~/branding";
@@ -66,6 +66,7 @@ export function RunningChatsQuitDialog({
 }: RunningChatsQuitDialogProps) {
   const { t } = useTranslation();
   const copy = chats != null ? runningChatsQuitCopy(chats, APP_DISPLAY_NAME, t) : null;
+  const quitButtonRef = useRef<HTMLButtonElement>(null);
 
   return (
     <AlertDialog
@@ -78,6 +79,25 @@ export function RunningChatsQuitDialog({
         <AlertDialogBackdrop />
         <AlertDialogViewport>
           <AlertDialogPrimitive.Popup
+            initialFocus={quitButtonRef}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.defaultPrevented ||
+                event.repeat ||
+                event.nativeEvent.isComposing ||
+                quitting ||
+                !quitButtonRef.current
+              ) {
+                return;
+              }
+              // Chromium does not activate a button on Command-Return. Plain
+              // Return keeps the native behavior of an explicitly focused button.
+              if (!event.metaKey) return;
+              event.preventDefault();
+              event.stopPropagation();
+              quitButtonRef.current.click();
+            }}
             className={cn(
               commandDialogPopupClassName,
               uiFont,
@@ -93,6 +113,7 @@ export function RunningChatsQuitDialog({
                 quietQuit={quietQuit}
                 onQuietQuitChange={onQuietQuitChange}
                 onQuit={onQuit}
+                quitButtonRef={quitButtonRef}
               />
             ) : null}
           </AlertDialogPrimitive.Popup>
@@ -131,6 +152,7 @@ function RunningChatsQuitDialogContent({
   quietQuit,
   onQuietQuitChange,
   onQuit,
+  quitButtonRef,
 }: {
   readonly chats: ReadonlyArray<RunningChatQuitSummary>;
   readonly copy: RunningChatsQuitCopy;
@@ -138,6 +160,7 @@ function RunningChatsQuitDialogContent({
   readonly quietQuit: boolean;
   readonly onQuietQuitChange: (checked: boolean) => void;
   readonly onQuit: (decision: RunningChatsQuitDecision) => void;
+  readonly quitButtonRef: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
 
@@ -203,12 +226,12 @@ function RunningChatsQuitDialogContent({
             <span className={KEY_HINT_CLASS}>{t("common:esc")}</span>
           </AlertDialogClose>
           <Button
-            autoFocus
+            ref={quitButtonRef}
             variant="default"
             size="sm"
             className={cn(uiFont, "gap-1.5")}
             disabled={quitting}
-            onClick={() => onQuit({ resume: chats.length > 0 && resume })}
+            onClick={() => onQuit({ resume })}
           >
             {copy.quitLabel}
             <span aria-hidden className={KEY_HINT_CLASS}>

@@ -1971,7 +1971,6 @@ describe("ProviderCommandReactor", () => {
           record: beforeStop.record,
           threads,
           projects,
-          now: new Date().toISOString(),
         }),
       ).toEqual({ commands: [], skipped: [{ threadId, reason: "turn-stopped" }] });
       expect(harness.sendTurn).not.toHaveBeenCalled();

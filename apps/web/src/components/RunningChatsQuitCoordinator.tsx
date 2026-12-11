@@ -48,6 +48,49 @@ function listRunningLocalChats(snapshot: OrchestrationShellSnapshot) {
   );
 }
 
+interface ResolvedLocalQuitState {
+  readonly chats: ReadonlyArray<RunningChatQuitSummary>;
+  readonly known: boolean;
+  readonly getOrchestration: () => QuitOrchestration | undefined;
+}
+
+/** Re-read the desktop-owned backend immediately before commit so a stale or unknown list never quits work unseen. */
+async function resolveLocalQuitState(): Promise<ResolvedLocalQuitState> {
+  if (readExecutionContext()?.remote) {
+    // The selected execution store belongs to the remote host. Desktop
+    // shutdown only owns the controller's local backend.
+    const { controller } = getConnectionClients();
+    const orchestration: QuitOrchestration = {
+      dispatchCommand: (command) =>
+        controller.request(ORCHESTRATION_WS_METHODS.dispatchCommand, { command }),
+      prepareQuitResume: (input) =>
+        controller.request(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
+    };
+    try {
+      const snapshot = await controller.request<OrchestrationShellSnapshot>(
+        ORCHESTRATION_WS_METHODS.getShellSnapshot,
+        undefined,
+        { timeoutMs: LOCAL_QUIT_SNAPSHOT_TIMEOUT_MS },
+      );
+      return {
+        chats: listRunningLocalChats(snapshot),
+        known: true,
+        getOrchestration: () => orchestration,
+      };
+    } catch {
+      return { chats: [], known: false, getOrchestration: () => orchestration };
+    }
+  }
+
+  const state = useStore.getState();
+  return {
+    chats: listRunningChatsFromDesktopStore(state),
+    known: state.threadsHydrated,
+    getOrchestration: () =>
+      readExecutionContext()?.remote ? undefined : readNativeApi()?.orchestration,
+  };
+}
+
 export function RunningChatsQuitCoordinator() {
   const { settings, updateSettings } = useAppSettings();
   const settingsRef = useRef(settings);
@@ -106,41 +149,30 @@ export function RunningChatsQuitCoordinator() {
         }
       }
 
-      const stopped = stopRunningChatsForQuit({
+      await stopRunningChatsForQuit({
         chats: chatsToStop,
         dispatchInterrupt: (threadId) =>
           getOrchestration?.()?.dispatchCommand({
             type: "thread.turn.interrupt",
             commandId: newCommandId(),
             threadId: ThreadId.makeUnsafe(threadId),
+            requestedBy: "user",
             createdAt: new Date().toISOString(),
           }),
-        ...(resume
-          ? {
-              resume: {
-                prepare: (threadIds: ReadonlyArray<string>) => {
-                  const orchestration = getOrchestration?.();
-                  if (!orchestration) {
-                    return Promise.reject(new Error("Native API unavailable"));
-                  }
-                  return orchestration.prepareQuitResume({
-                    threadIds: threadIds.map((threadId) => ThreadId.makeUnsafe(threadId)),
-                    continuationPrompt: quitResumeContinuationPrompt(APP_DISPLAY_NAME),
-                  });
-                },
-              },
+        record: {
+          prepare: (threadIds) => {
+            const orchestration = getOrchestration?.();
+            if (!orchestration) {
+              return Promise.reject(new Error("Native API unavailable"));
             }
-          : {}),
+            return orchestration.prepareQuitResume({
+              threadIds: threadIds.map((threadId) => ThreadId.makeUnsafe(threadId)),
+              continuationPrompt: quitResumeContinuationPrompt(APP_DISPLAY_NAME),
+              resume,
+            });
+          },
+        },
       });
-
-      if (resume) {
-        // The resume record must be durable before the desktop stops the backend;
-        // the wait is bounded so quit stays snappy even if the server is slow.
-        await stopped;
-      } else {
-        // Interrupt in the background so the window can close immediately.
-        void stopped;
-      }
       return true;
     },
     [],
@@ -168,7 +200,21 @@ export function RunningChatsQuitCoordinator() {
     }
 
     setQuitting(true);
-    const committed = await commitAndStopChats(chatsRef.current ?? [], decision.resume);
+    const current = await resolveLocalQuitState();
+
+    // A newer question may have replaced this one while the current desktop
+    // state was being read; leave it alone.
+    if (pendingRequestIdRef.current !== requestId) {
+      return;
+    }
+    if (!current.known) {
+      clearQuestion();
+      reply(false);
+      return;
+    }
+    quitOrchestrationRef.current = current.getOrchestration;
+    chatsRef.current = current.chats;
+    const committed = await commitAndStopChats(current.chats, decision.resume);
 
     // A newer question may have replaced this one while the resume record was
     // being written; leave it alone.
@@ -193,46 +239,27 @@ export function RunningChatsQuitCoordinator() {
     return subscribe(async (request) => {
       pendingRequestIdRef.current = request.requestId;
       settlingRequestIdRef.current = null;
-      let running: ReadonlyArray<RunningChatQuitSummary>;
-      let localStateKnown: boolean;
-
-      if (readExecutionContext()?.remote) {
-        // The selected execution store belongs to the remote host. Desktop
-        // shutdown only owns the controller's local backend.
-        const { controller } = getConnectionClients();
-        const orchestration: QuitOrchestration = {
-          dispatchCommand: (command) =>
-            controller.request(ORCHESTRATION_WS_METHODS.dispatchCommand, { command }),
-          prepareQuitResume: (input) =>
-            controller.request(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
-        };
-        quitOrchestrationRef.current = () => orchestration;
-        try {
-          const snapshot = await controller.request<OrchestrationShellSnapshot>(
-            ORCHESTRATION_WS_METHODS.getShellSnapshot,
-            undefined,
-            { timeoutMs: LOCAL_QUIT_SNAPSHOT_TIMEOUT_MS },
-          );
-          running = listRunningLocalChats(snapshot);
-          localStateKnown = true;
-        } catch {
-          running = [];
-          localStateKnown = false;
-        }
-        if (pendingRequestIdRef.current !== request.requestId) return;
-      } else {
-        const state = useStore.getState();
-        quitOrchestrationRef.current = () =>
-          readExecutionContext()?.remote ? undefined : readNativeApi()?.orchestration;
-        running = listRunningChatsFromDesktopStore(state);
-        localStateKnown = state.threadsHydrated;
-      }
+      chatsRef.current = null;
+      quitOrchestrationRef.current = undefined;
+      setChats(null);
+      setQuitting(false);
+      setQuietQuit(false);
+      const current = await resolveLocalQuitState();
+      if (pendingRequestIdRef.current !== request.requestId) return;
+      const running = current.chats;
+      const localStateKnown = current.known;
+      quitOrchestrationRef.current = current.getOrchestration;
 
       // The question appears when work is in flight, and only while the person
       // still wants to be asked. An unhydrated store cannot prove nothing is
       // running, so it asks.
       const ask = settingsRef.current.askBeforeQuitting && (running.length > 0 || !localStateKnown);
       if (!ask) {
+        if (!localStateKnown) {
+          clearQuestion();
+          reply({ requestId: request.requestId, phase: "decision", allow: false });
+          return;
+        }
         if (running.length === 0) {
           clearQuestion();
           reply({ requestId: request.requestId, phase: "decision", allow: true });

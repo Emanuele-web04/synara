@@ -15,7 +15,9 @@ import {
   persistCrashResumeRecord,
   planQuitResumeTurns,
   prepareQuitResume,
+  readPendingQuitResumeRecord,
   readQuitResumeRecord,
+  resumeQuitInterruptedChats,
   type QuitResumeRecord,
   type QuitResumeThread,
 } from "./quitResume.ts";
@@ -193,7 +195,6 @@ describe("crash recovery", () => {
       record: record.record,
       threads: [makeThread("running")],
       projects: liveProjects,
-      now: NOW,
     });
     expect(plan.commands).toHaveLength(1);
     expect(plan.commands[0]).toMatchObject({
@@ -352,7 +353,6 @@ describe("planQuitResumeTurns", () => {
         }),
       ],
       projects: liveProjects,
-      now: NOW,
     });
 
     expect(plan.commands.map((command) => command.threadId)).toEqual([threadId("still-eligible")]);
@@ -368,7 +368,6 @@ describe("planQuitResumeTurns", () => {
       record: makeRecord([{ threadId: "a", turnId: "a-turn" }]),
       threads: [makeThread("a", { runtimeMode: "approval-required", interactionMode: "plan" })],
       projects: liveProjects,
-      now: NOW,
     });
 
     expect(plan.skipped).toEqual([]);
@@ -381,7 +380,7 @@ describe("planQuitResumeTurns", () => {
         continuationPrompt: PROMPT,
         // Re-checked by the decider inside the serialized dispatch.
         resumePrecondition: { recordedTurnId: turnId("a-turn"), recordedAt: RECORDED_AT },
-        createdAt: NOW,
+        createdAt: RECORDED_AT,
       },
     ]);
   });
@@ -406,7 +405,6 @@ describe("planQuitResumeTurns", () => {
         }),
       ],
       projects: liveProjects,
-      now: NOW,
     });
 
     expect(plan.commands.map((command) => command.threadId)).toEqual([
@@ -445,7 +443,6 @@ describe("planQuitResumeTurns", () => {
         }),
       ],
       projects: liveProjects,
-      now: NOW,
     });
 
     expect(plan.commands.map((command) => command.threadId)).toEqual([
@@ -480,7 +477,6 @@ describe("planQuitResumeTurns", () => {
         makeThread("ok"),
       ],
       projects: [...liveProjects, { id: ProjectId.makeUnsafe("project-gone"), deletedAt: NOW }],
-      now: NOW,
     });
 
     expect(plan.commands.map((command) => command.threadId)).toEqual([threadId("ok")]);
@@ -520,7 +516,6 @@ describe("quit resume record file", () => {
       record: fallback.record,
       threads: [makeThread("a")],
       projects: liveProjects,
-      now: NOW,
     });
     expect(plan.commands).toHaveLength(1);
     expect(plan.commands[0]?.threadId).toBe("a");
@@ -556,7 +551,39 @@ describe("quit resume record file", () => {
     expect(result.empty).toEqual({ kind: "invalid" });
   });
 
-  it("claiming consumes the record atomically and leaves a record written meanwhile alone", async () => {
+  it("retains a claimed record when a startup cannot read it and recovers it later", async () => {
+    const record = makeRecord([{ threadId: "a", turnId: "a-turn" }]);
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = config.quitResumeStatePath;
+        const claimPath = `${path}.claimed`;
+        yield* persistQuitResumeRecord({ path, record });
+        // Simulate the previous process dying immediately after the atomic rename.
+        yield* fs.rename(path, claimPath);
+
+        const unavailable = yield* claimQuitResumeRecord(path).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: () => Effect.fail(new Error("transient read failure")),
+          } as never),
+        );
+        const retained = yield* fs.exists(claimPath);
+        const recovered = yield* claimQuitResumeRecord(path);
+        if (recovered.kind === "record" && recovered.claimPath !== undefined) {
+          yield* clearQuitResumeRecord(recovered.claimPath);
+        }
+        return { claimPath, unavailable, retained, recovered };
+      }),
+    );
+
+    expect(result.unavailable).toEqual({ kind: "unavailable", claimPath: result.claimPath });
+    expect(result.retained).toBe(true);
+    expect(result.recovered).toEqual({ kind: "record", record, claimPath: result.claimPath });
+  });
+
+  it("claims durably, survives a startup crash, and leaves a newer quit record alone", async () => {
     const first = makeRecord([{ threadId: "a", turnId: "a-turn" }]);
     const second = { ...first, recordId: "record-2" };
     const result = await run(
@@ -567,24 +594,143 @@ describe("quit resume record file", () => {
         yield* persistQuitResumeRecord({ path, record: first });
         const claimed = yield* claimQuitResumeRecord(path);
         const afterClaim = yield* readQuitResumeRecord(path);
-        // A quit prepared while boot is still running must keep its own record.
+        const pendingAfterCrash = yield* readPendingQuitResumeRecord(path);
+        const reclaimedAfterCrash = yield* claimQuitResumeRecord(path);
+        // A quit prepared while startup is still dispatching must keep its own record.
         yield* persistQuitResumeRecord({ path, record: second });
+        const newerWhileClaimed = yield* readQuitResumeRecord(path);
+        if (claimed.kind === "record" && claimed.claimPath !== undefined) {
+          yield* clearQuitResumeRecord(claimed.claimPath);
+        }
         const next = yield* claimQuitResumeRecord(path);
+        if (next.kind === "record" && next.claimPath !== undefined) {
+          yield* clearQuitResumeRecord(next.claimPath);
+        }
         yield* persistQuitResumeRecord({ path, record: first });
         const concurrent = yield* Effect.all(
           [claimQuitResumeRecord(path), claimQuitResumeRecord(path)],
           { concurrency: "unbounded" },
         );
-        return { nothing, claimed, afterClaim, next, concurrent };
+        return {
+          path,
+          nothing,
+          claimed,
+          afterClaim,
+          pendingAfterCrash,
+          reclaimedAfterCrash,
+          newerWhileClaimed,
+          next,
+          concurrent,
+        };
       }),
     );
 
+    const claimPath = `${result.path}.claimed`;
     expect(result.nothing).toEqual({ kind: "absent" });
-    expect(result.claimed).toEqual({ kind: "record", record: first });
+    expect(result.claimed).toEqual({ kind: "record", record: first, claimPath });
     expect(result.afterClaim).toEqual({ kind: "absent" });
-    expect(result.next).toEqual({ kind: "record", record: second });
+    expect(result.pendingAfterCrash).toEqual({ kind: "record", record: first });
+    expect(result.reclaimedAfterCrash).toEqual({ kind: "record", record: first, claimPath });
+    expect(result.newerWhileClaimed).toEqual({ kind: "record", record: second });
+    expect(result.next).toEqual({ kind: "record", record: second, claimPath });
     expect(result.concurrent.filter((entry) => entry.kind === "record")).toHaveLength(1);
     expect(result.concurrent.filter((entry) => entry.kind === "absent")).toHaveLength(1);
+  });
+
+  it("retains a claimed record after partial dispatch and clears it only after an idempotent retry", async () => {
+    const record = makeRecord([
+      { threadId: "a", turnId: "a-turn" },
+      { threadId: "b", turnId: "b-turn" },
+    ]);
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        yield* persistQuitResumeRecord({ path, record });
+        const claimed = yield* claimQuitResumeRecord(path);
+        if (claimed.kind !== "record" || claimed.claimPath === undefined) {
+          throw new Error("record was not durably claimed");
+        }
+
+        const firstAttempts: OrchestrationCommand[] = [];
+        yield* resumeQuitInterruptedChats(claimed).pipe(
+          Effect.provideService(OrchestrationEngineService, {
+            getReadModel: () =>
+              Effect.succeed({
+                threads: [makeThread("a"), makeThread("b")],
+                projects: liveProjects,
+              }),
+            dispatch: (command: OrchestrationCommand) =>
+              Effect.sync(() => firstAttempts.push(command)).pipe(
+                Effect.andThen(
+                  command.type === "thread.turn.resume" && command.threadId === threadId("b")
+                    ? Effect.fail(new Error("process exited during dispatch"))
+                    : Effect.void,
+                ),
+              ),
+          } as never),
+        );
+        const retained = yield* readQuitResumeRecord(claimed.claimPath);
+
+        const reclaimed = yield* claimQuitResumeRecord(path);
+        const retryAttempts: OrchestrationCommand[] = [];
+        yield* resumeQuitInterruptedChats(reclaimed).pipe(
+          Effect.provideService(OrchestrationEngineService, {
+            getReadModel: () =>
+              Effect.succeed({
+                threads: [makeThread("a"), makeThread("b")],
+                projects: liveProjects,
+              }),
+            dispatch: (command: OrchestrationCommand) =>
+              Effect.sync(() => {
+                retryAttempts.push(command);
+              }),
+          } as never),
+        );
+        const cleared = yield* readQuitResumeRecord(claimed.claimPath);
+        return { claimed, reclaimed, retained, cleared, firstAttempts, retryAttempts };
+      }),
+    );
+
+    expect(result.retained).toEqual({ kind: "record", record });
+    expect(result.reclaimed).toEqual(result.claimed);
+    expect(result.cleared).toEqual({ kind: "absent" });
+    expect(result.firstAttempts.map((command) => command.commandId)).toEqual([
+      `quit-resume:${RECORD_ID}:a`,
+      `quit-resume:${RECORD_ID}:b`,
+    ]);
+    // Receipt identity includes the entire command, not just its ID.
+    expect(result.retryAttempts).toEqual(result.firstAttempts);
+    expect(
+      result.retryAttempts.every(
+        (command) => command.type === "thread.turn.resume" && command.createdAt === RECORDED_AT,
+      ),
+    ).toBe(true);
+  });
+
+  it("records quit without resume before stopping the active turn", async () => {
+    const dispatched: OrchestrationCommand[] = [];
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const prepared = yield* prepareQuitResume({
+          request: { threadIds: [threadId("a")], continuationPrompt: PROMPT, resume: false },
+          recordPath: config.quitResumeStatePath,
+          getReadModel: () => Effect.succeed({ threads: [makeRunningThread("a")] }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+            }),
+        });
+        const pending = yield* readPendingQuitResumeRecord(config.quitResumeStatePath);
+        return { prepared, pending };
+      }),
+    );
+    expect(result.prepared.recordedThreadIds).toEqual([]);
+    expect(result.pending).toMatchObject({ kind: "record", record: { threads: [] } });
+    expect(dispatched).toMatchObject([
+      { type: "thread.turn.interrupt", threadId: threadId("a"), requestedBy: "user" },
+    ]);
   });
 
   it("prepareQuitResume records in-flight threads, interrupts them, and drops the record if the quit never happens", async () => {
