@@ -12,6 +12,7 @@ import {
   type TurnId,
 } from "@synara/contracts";
 import { readInlineVisualEmbedIds } from "@synara/shared/inlineVisual";
+import { isLocalAbsolutePath } from "@synara/shared/path";
 import { t } from "~/i18n";
 import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../session-logic";
 import {
@@ -965,6 +966,41 @@ export function computeMessageDurationStart(
 
 export function normalizeCompactToolLabel(value: string): string {
   return normalizeCompactToolLabelValue(value);
+}
+
+// A single-line detail/command is collected whole when it reads as an
+// absolute path. A multi-line value is tool output, not a path, so only its
+// lines that are themselves bare absolute paths (e.g. `rg -l` results)
+// count; lines containing whitespace can't be told apart from prose or
+// command lines, and a blob that merely ends in a path must never become the
+// "known path" a file chip resolves to.
+function collectWorkEntryPathCandidates(paths: Set<string>, value: string | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) return;
+  if (!/[\r\n]/.test(trimmed)) {
+    if (isLocalAbsolutePath(trimmed)) paths.add(trimmed);
+    return;
+  }
+  for (const line of trimmed.split(/\r?\n/)) {
+    const candidate = line.trim();
+    if (candidate && !/\s/.test(candidate) && isLocalAbsolutePath(candidate)) {
+      paths.add(candidate);
+    }
+  }
+}
+
+export function collectAbsoluteFilePathsFromWorkEntries(
+  entries: ReadonlyArray<WorkLogEntry>,
+): string[] {
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    for (const path of entry.changedFiles ?? []) {
+      if (isLocalAbsolutePath(path)) paths.add(path);
+    }
+    collectWorkEntryPathCandidates(paths, entry.detail);
+    collectWorkEntryPathCandidates(paths, entry.command);
+  }
+  return [...paths];
 }
 
 export function resolveAssistantMessageCopyState({

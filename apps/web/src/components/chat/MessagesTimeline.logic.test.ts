@@ -17,6 +17,7 @@ import {
   collapsibleHiddenRowCount,
   computeMessageDurationStart,
   computeStableMessagesTimelineRows,
+  collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisualEmbedOwners,
   collectInlineVisuals,
   deriveMessagesTimelineRows,
@@ -3909,5 +3910,60 @@ describe("live tail claim", () => {
       );
       expect(deriveMessagesTimelineRows({ ...thread.rowsInput })).toBe(thread.rows);
     }
+  });
+});
+
+const pathCollectionEntry = (over: Partial<WorkLogEntry>): WorkLogEntry => ({
+  id: "w1",
+  createdAt: "2026-01-01T00:00:00Z",
+  label: "Ran tool",
+  tone: "tool",
+  ...over,
+});
+
+describe("collectAbsoluteFilePathsFromWorkEntries", () => {
+  it("collects single-line absolute paths from details, commands, and changed files", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          detail: "/Users/tester/src/alpha.ts",
+          command: "/Users/tester/bin/run.sh",
+          changedFiles: ["/Users/tester/src/beta.ts", "src/relative.ts"],
+        }),
+      ]),
+    ).toEqual([
+      "/Users/tester/src/beta.ts",
+      "/Users/tester/src/alpha.ts",
+      "/Users/tester/bin/run.sh",
+    ]);
+  });
+
+  it("does not treat multi-line tool output as a path but keeps embedded path lines", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          detail:
+            "// render because it closes over the message's mention references).\nconst X = [remarkGfm];\n/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+        }),
+      ]),
+    ).toEqual(["/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx"]);
+  });
+
+  it("collects each bare path line from path-listing tool output", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({
+          command: "/Users/r/src/a.ts\n/Users/r/src/b.ts\n2 matches",
+        }),
+      ]),
+    ).toEqual(["/Users/r/src/a.ts", "/Users/r/src/b.ts"]);
+  });
+
+  it("ignores output lines that mix a path into surrounding text", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        pathCollectionEntry({ detail: "wrote /Users/r/src/a.ts\n// see /Users/r/src/b.ts" }),
+      ]),
+    ).toEqual([]);
   });
 });
