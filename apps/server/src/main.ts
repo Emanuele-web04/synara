@@ -75,6 +75,8 @@ import { ServerAuth } from "./auth/Services/ServerAuth";
 import { SessionCredentialService } from "./auth/Services/SessionCredentialService";
 import * as SqlitePersistence from "./persistence/Layers/Sqlite";
 import { makeServerApplicationLayers } from "./serverLayers";
+import { threadHasInFlightTurn } from "./orchestration/commandInvariants";
+import { startIdleHeapCompaction } from "./idleHeapCompaction";
 import { startServerMemoryDiagnostics } from "./memoryDiagnostics";
 import { resumeProviderUsageScans, stopProviderUsageScans } from "./providerUsageSnapshot";
 import { resumeProviderUsageReads, stopProviderUsageReads } from "./providerUsage/http";
@@ -624,6 +626,21 @@ const makeServerProgram = (input: CliInput) =>
         : undefined;
 
     const orchestrationEngine = yield* OrchestrationEngineService;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        startIdleHeapCompaction({
+          mode: config.mode,
+          hasActiveWork: () => {
+            const { threads } = Effect.runSync(orchestrationEngine.getReadModel());
+            return (
+              threads.some(threadHasInFlightTurn) ||
+              threads.some((thread) => thread.messages.some((message) => message.streaming))
+            );
+          },
+        }),
+      ),
+      (stop) => Effect.sync(() => stop?.()),
+    );
     const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
     // Start the retention loop after the server is live so startup can serve
     // existing history first, then hide inactive threads from the app in the background.

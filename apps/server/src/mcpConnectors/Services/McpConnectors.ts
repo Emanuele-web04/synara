@@ -38,6 +38,12 @@ export interface McpConnectorsShape {
   readonly list: () => Effect.Effect<ReadonlyArray<McpConnector>, McpConnectorError>;
   readonly connect: (
     input: McpConnectorConnectInput,
+    options?: McpConnectorApprovalOptions,
+  ) => Effect.Effect<McpConnectorConnectResult, McpConnectorError>;
+  /** Signs in again to a saved remote connector by its id. */
+  readonly reconnect: (
+    connectorId: string,
+    options?: McpConnectorApprovalOptions,
   ) => Effect.Effect<McpConnectorConnectResult, McpConnectorError>;
   readonly disconnect: (connectorId: string) => Effect.Effect<boolean, McpConnectorError>;
   readonly listProposals: () => Effect.Effect<

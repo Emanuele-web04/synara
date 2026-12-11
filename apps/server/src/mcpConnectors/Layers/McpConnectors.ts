@@ -116,10 +116,17 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
             })
           : unavailable,
       list: () => (enabled ? Effect.sync(() => runtime.list()) : unavailable),
-      connect: (input) =>
+      connect: (input, options) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.connect(input),
+              try: () => runtime.connect(input, options),
+              catch: toConnectorError("Synara could not connect this server."),
+            })
+          : unavailable,
+      reconnect: (connectorId, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.reconnect(connectorId, options),
               catch: toConnectorError("Synara could not connect this server."),
             })
           : unavailable,

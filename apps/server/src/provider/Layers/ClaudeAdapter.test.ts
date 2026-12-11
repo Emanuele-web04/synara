@@ -438,6 +438,7 @@ function verifyClaudeAutoSessionStart(input: ClaudeAutoSessionStartCase) {
 }
 
 function makeHarness(config?: {
+  readonly hasResumeTranscript?: ClaudeAdapterLiveOptions["hasResumeTranscript"];
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: ClaudeAdapterLiveOptions["nativeEventLogger"];
   readonly cwd?: string;
@@ -456,6 +457,7 @@ function makeHarness(config?: {
     | undefined;
 
   const adapterOptions: ClaudeAdapterLiveOptions = {
+    hasResumeTranscript: config?.hasResumeTranscript ?? (async () => true),
     createQuery: (input) => {
       createInput = input;
       config?.onCreate?.(input.options);
@@ -511,6 +513,7 @@ function makeMultiQueryHarness(config?: {
     readonly options: ClaudeQueryOptions;
   }> = [];
   let layer = makeClaudeAdapterLive({
+    hasResumeTranscript: async () => true,
     createQuery: (input) => {
       if (queries.length === config?.failCreateAt) {
         throw new Error("simulated Claude spawn failure");
@@ -6583,6 +6586,30 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),
     );
+  });
+
+  it.effect("reports a missing native transcript as a fresh start before sending the turn", () => {
+    const harness = makeHarness({ hasResumeTranscript: async () => false });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const input = {
+        threadId: THREAD_ID,
+        provider: "claudeAgent" as const,
+        runtimeMode: "full-access" as const,
+        resumeCursor: {
+          resume: "44c0b890-8775-4f30-b47f-0709d29cc9e1",
+          resumeSessionAt: "stale",
+          turnCount: 3,
+        },
+      };
+      const session = yield* adapter.startSession(input);
+      const launch = harness.getLastCreateQueryInput()!.options;
+      assert.isUndefined(launch.resume);
+      assert.isString(launch.sessionId);
+      assert.equal(adapter.didResumeSession!(input, session), false);
+      assert.notProperty(session.resumeCursor, "resumeSessionAt");
+      assert.equal((session.resumeCursor as { turnCount: number }).turnCount, 0);
+    }).pipe(Effect.provide(harness.layer));
   });
 
   it.effect("invalidates a missing resumed conversation reported by the async stream", () => {

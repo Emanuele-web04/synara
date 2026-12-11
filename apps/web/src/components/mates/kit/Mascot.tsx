@@ -9,18 +9,13 @@ import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
 import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
+import { mascotImageUrl } from "./mascotImages";
 import { mascotToneKey } from "./mascotTones";
 import type { MascotMood } from "./mood";
 import "./holobot.css";
 
 export type MascotSize = "tile" | "row" | "pill" | "card" | number;
 export type { MascotMood } from "./mood";
-
-const images = import.meta.glob<string>("./mascots/*.webp", {
-  eager: true,
-  query: "?no-inline",
-  import: "default",
-});
 
 /** Css pixels per named slot (holobot.css sizes the slot; this only picks the image). */
 const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
@@ -32,11 +27,6 @@ const SLOT_PX: Record<Exclude<MascotSize, number>, number> = {
 
 /** Below this a mate holds still: motion would not read and lists can hold many of them. */
 const MIN_MOVING_PX = 32;
-
-function image(shape: MateMascotShape, tone: string, px: number): string | undefined {
-  const master = px <= 48 ? 96 : 256;
-  return images[`./mascots/${shape}-${tone}-${master}.webp`];
-}
 
 function frame(size: MascotSize): { className: string; style?: CSSProperties; px: number } {
   return typeof size === "number"
@@ -131,13 +121,13 @@ export function MateMascot({
             <>
               <img
                 className="hb-mate__img hb-mate__img--ink"
-                src={image(known, "ink", box.px)}
+                src={mascotImageUrl(known, "ink", box.px)}
                 alt=""
                 draggable={false}
               />
               <img
                 className="hb-mate__img hb-mate__img--paper"
-                src={image(known, "paper", box.px)}
+                src={mascotImageUrl(known, "paper", box.px)}
                 alt=""
                 draggable={false}
               />
@@ -145,7 +135,7 @@ export function MateMascot({
           ) : (
             <img
               className="hb-mate__img"
-              src={image(known, mascotToneKey(color), box.px)}
+              src={mascotImageUrl(known, mascotToneKey(color), box.px)}
               alt=""
               draggable={false}
             />

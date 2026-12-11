@@ -6,16 +6,23 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { runMigrations } from "../Migrations.ts";
 import { MigrationSchemaTooNewError } from "../Errors.ts";
 import {
+  compressSettledMigrationBackupsEffect,
   inspectPendingMigrationRecovery,
   reclaimOrphanedMigrationArtifacts,
   resumeMarkedMigration,
   runWithPreMigrationBackup,
   type MigrationRecoveryMarker,
+  type MigrationSnapshotCopier,
 } from "../MigrationBackup.ts";
 import { createMigrationSchemaTooNewStartupBlockError } from "../MigrationSchemaTooNewStartupBlock.ts";
+import { platformMigrationSnapshotCopier } from "../MigrationSnapshotCopier.ts";
 import { ensurePrivateFileSync, repairPrivateFile } from "../../privatePathPermissions.ts";
 import { resolveSqliteMemoryBudget } from "../sqliteMemoryBudget.ts";
-import { reclaimFreedSqlitePages, reclaimLegacySqliteDatabase } from "../SqliteReclamation.ts";
+import {
+  reclaimFreedSqlitePages,
+  reclaimLegacySqliteDatabase,
+  shrinkSqliteMemory,
+} from "../SqliteReclamation.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   acquireDatabaseLifecycleLock,
@@ -66,6 +73,7 @@ interface SqliteSetupOptions {
   readonly dbPath?: string | undefined;
   readonly pendingRecovery?: MigrationRecoveryMarker | null | undefined;
   readonly divergenceConsent?: string | undefined;
+  readonly snapshotCopier?: MigrationSnapshotCopier | null | undefined;
   readonly onSetupComplete?: ((legacyRebuildNeeded: boolean) => void) | undefined;
 }
 
@@ -140,6 +148,7 @@ const makeSetup = ({
   dbPath,
   pendingRecovery = null,
   divergenceConsent,
+  snapshotCopier: requestedSnapshotCopier,
   onSetupComplete,
 }: SqliteSetupOptions = {}) =>
   Layer.effectDiscard(
@@ -220,10 +229,17 @@ const makeSetup = ({
       // A pending marker means an earlier startup was interrupted mid-migration.
       // Resuming reuses that attempt's snapshot instead of taking a second one,
       // so the fallback stays the last known-good database.
+      const snapshotCopier =
+        requestedSnapshotCopier === undefined
+          ? platformMigrationSnapshotCopier()
+          : (requestedSnapshotCopier ?? undefined);
       const migrations = dbPath
         ? pendingRecovery
           ? resumeMarkedMigration(dbPath, pendingRecovery, runMigrations(), { divergenceConsent })
-          : runWithPreMigrationBackup(dbPath, runMigrations(), { divergenceConsent })
+          : runWithPreMigrationBackup(dbPath, runMigrations(), {
+              divergenceConsent,
+              snapshotCopier,
+            })
         : undefined;
       if (migrations === undefined) {
         if (migratedMemorySnapshot === undefined) {
@@ -245,29 +261,46 @@ const makeSetup = ({
         ),
       );
       if (dbPath) {
-        const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum;`;
-        onSetupComplete?.(mode[0]?.auto_vacuum === 0);
-        if (mode[0]?.auto_vacuum === 2) {
+        if (snapshotCopier) {
+          // A copied snapshot is published uncompressed so startup does not wait
+          // for gzip. Compress it once startup work has settled.
           yield* Effect.forkScoped(
-            Effect.gen(function* () {
-              while (true) {
-                yield* Effect.sleep("30 seconds");
-                yield* reclaimFreedSqlitePages(sql).pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
-                  ),
-                );
-              }
-            }),
+            Effect.sleep("30 seconds").pipe(
+              Effect.andThen(compressSettledMigrationBackupsEffect(dbPath)),
+              Effect.catch((cause) =>
+                Effect.logWarning("Migration backup compression deferred", { cause }),
+              ),
+            ),
           );
         }
+        const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum;`;
+        const incrementalVacuumEnabled = mode[0]?.auto_vacuum === 2;
+        onSetupComplete?.(mode[0]?.auto_vacuum === 0);
+        yield* Effect.forkScoped(
+          Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep("30 seconds");
+              yield* (
+                incrementalVacuumEnabled ? reclaimFreedSqlitePages(sql) : shrinkSqliteMemory(sql)
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("SQLite incremental reclamation deferred", { cause }),
+                ),
+              );
+            }
+          }),
+        );
       }
     }),
   );
 
 export const makeSqlitePersistenceLive = (
   dbPath: string,
-  options: { readonly divergenceConsent?: string | undefined } = {},
+  options: {
+    readonly divergenceConsent?: string | undefined;
+    /** Omitted: this platform's default. `null`: always the VACUUM snapshot. */
+    readonly snapshotCopier?: MigrationSnapshotCopier | null | undefined;
+  } = {},
 ) =>
   Effect.acquireRelease(acquireDatabaseLifecycleLock(dbPath), (lock) =>
     releaseDatabaseLifecycleLock(lock).pipe(Effect.orDie),
@@ -302,6 +335,7 @@ export const makeSqlitePersistenceLive = (
             dbPath,
             pendingRecovery,
             divergenceConsent: options.divergenceConsent,
+            snapshotCopier: options.snapshotCopier,
             onSetupComplete: (needsRebuild) => {
               legacyRebuildNeeded = needsRebuild;
             },

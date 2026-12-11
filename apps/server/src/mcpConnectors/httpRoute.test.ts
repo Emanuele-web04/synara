@@ -53,6 +53,7 @@ async function withConnectorServer(
       proposeRemove: () => Effect.die("unused"),
       resolveProposal: () => Effect.die("unused"),
       connect: () => Effect.die("unused"),
+      reconnect: () => Effect.die("unused"),
       disconnect: () => Effect.succeed(false),
       setup: () => Effect.succeed({ redirectUrl: "http://127.0.0.1/oauth/mcp/callback" }),
       completeAuthorization: (query) => {

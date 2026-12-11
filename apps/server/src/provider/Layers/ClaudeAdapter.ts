@@ -23,6 +23,8 @@ import {
 import { claudeImportCopy } from "../claudeImportCopy.ts";
 import {
   claudeAccountSessionStore,
+  claudeConfigDirForEnvironment,
+  hasClaudeResumeTranscript,
   ambientClaudeConfigDir,
   readClaudeSessionMessagesInEnvironment,
 } from "../claudeSessionStore.ts";
@@ -821,6 +823,7 @@ async function readInstalledClaudeCliVersion(input: {
 }
 
 export interface ClaudeAdapterLiveOptions {
+  readonly hasResumeTranscript?: typeof hasClaudeResumeTranscript;
   // Async because the default implementation lazily imports the Claude Agent
   // SDK; test doubles may still return a runtime synchronously.
   readonly createQuery?: (input: {
@@ -7715,7 +7718,19 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // Ownership generations and native session IDs may be reused. This ID
         // belongs only to this query and never comes from persisted resume state.
         const cacheProcessId = crypto.randomUUID();
-        const resumeState = readClaudeResumeState(input.resumeCursor);
+        const { claudeSdkEnv, snapshotSupported } =
+          preflight ?? (yield* resolveClaudeStartPreflight(input));
+        let resumeState = readClaudeResumeState(input.resumeCursor);
+        if (resumeState?.resume) {
+          const sessionId = resumeState.resume;
+          const configDir = claudeConfigDirForEnvironment(claudeSdkEnv);
+          const found = yield* Effect.tryPromise(() =>
+            (options?.hasResumeTranscript ?? hasClaudeResumeTranscript)(sessionId, configDir),
+          ).pipe(Effect.orElseSucceed(() => true));
+          // Returning a fresh cursor lets ProviderService mark the retained transcript
+          // for bootstrap before the original prompt is dispatched.
+          if (!found) resumeState = undefined;
+        }
         const threadId = input.threadId;
         const existingResumeSessionId = resumeState?.resume;
         const newSessionId =
@@ -8240,8 +8255,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(ultracode ? { ultracode: true } : {}),
         };
         const claudeSubagents = buildClaudeSdkSubagents();
-        const { claudeSdkEnv, snapshotSupported } =
-          preflight ?? (yield* resolveClaudeStartPreflight(input));
         const failedStartupProcessOwner = failedStartupProcessOwners.get(threadId);
         if (failedStartupProcessOwner) {
           // A prior createQuery failure may have happened after spawning. Do
@@ -8439,7 +8452,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
 
           const processedTokenBaselineKnown =
-            input.resumeCursor === undefined || resumeState?.processedTokenTotal !== undefined;
+            resumeState === undefined || resumeState.processedTokenTotal !== undefined;
           const cacheObservation = claudeCacheForModel(
             startupCacheObservation ?? resumeState?.claudeCache,
             apiModelId,
@@ -8586,7 +8599,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
               provider: PROVIDER,
               createdAt: sessionStartedStamp.createdAt,
               threadId,
-              payload: input.resumeCursor !== undefined ? { resume: input.resumeCursor } : {},
+              payload: resumeState !== undefined ? { resume: input.resumeCursor } : {},
               providerRefs: {},
             });
             yield* emitClaudeCacheObservation(context);

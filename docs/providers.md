@@ -8,6 +8,16 @@ consistent workspace.
 
 Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
 
+The host override is a per-provider server environment variable:
+`SYNARA_ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS`, `SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS`,
+`SYNARA_CURSOR_TURN_IDLE_TIMEOUT_MS`, `SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS`,
+`SYNARA_DROID_TURN_IDLE_TIMEOUT_MS`, `SYNARA_GROK_TURN_IDLE_TIMEOUT_MS` and
+`SYNARA_OMP_TURN_IDLE_TIMEOUT_MS`. Each takes a positive number of milliseconds
+and replaces the built-in provider default; an unset, empty, non-numeric or
+non-positive value keeps that default, so `0` does not disable the watchdog. A
+timeout selected in Settings replaces the host override, while Provider default
+keeps it.
+
 ## Supported providers
 
 | Provider                                                                | What Synara connects to                                        |
@@ -503,6 +513,12 @@ turn active for recovery to retry.
 Rollback commits a cut at a user-turn boundary with provider file restoration disabled because
 Synara owns workspace checkpoints.
 
+## Resuming Claude conversations
+
+When a saved Claude session ID has no transcript in the selected account's local store,
+Synara starts a fresh native session and uses its retained thread history to supply context
+for the pending prompt. The usual transcript bootstrap limits apply.
+
 ## Claude Monitor notifications
 
 Claude Monitor can wake a session with output batches that the SDK does not forward.
@@ -862,16 +878,48 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Claude        | `claude auth login`             | Login method, browser/Apple/organization authorization      |
 | Cursor        | `cursor-agent login`            | Cursor browser authorization                                |
 | Devin         | `devin auth login`              | Devin/Windsurf/enterprise login selection and authorization |
-| Antigravity   | `agy`                           | Startup sign-in and any system credential-store consent     |
+| Antigravity   | `agy login`                     | Browser sign-in or pasted code, credential-store consent    |
 | Grok          | `grok login`                    | Browser or displayed authorization steps                    |
 | Factory Droid | `droid`                         | Startup prompts and browser/device pairing                  |
 | OpenCode      | `opencode auth login`           | Model provider selection and OAuth or API-key onboarding    |
 | Pi            | `pi`, then **Sign-in options**  | Startup prompts followed by model provider selection        |
 | Oh My Pi      | `omp`, then **Sign-in options** | Startup prompts followed by OAuth/key selection             |
 
+Antigravity's login opens Google's page in your browser. When agy prints the link and asks for a
+code instead, paste the code, or the address of the page it lands on, into the sign-in window. The
+**Antigravity** row in **Settings → Agents** offers **Sign in** while agy has no confirmed login, and
+**Install** while agy is missing.
+
+An additional Antigravity account keeps its sign-in in agy's file store. Its login, chats and
+background checks all run as if over SSH: agy also picks its file store over SSH, so each account
+keeps its own sign-in even on agy releases that ignore Synara's file-store setting. Over SSH agy
+prints the sign-in link instead of opening a browser, and Synara opens it for you. Tools a chat
+runs see the same SSH session, so they may print sign-in links instead of opening a browser.
+
+The default account keeps the OS keychain, which agy leaves for a file over SSH, so agy opens its
+page itself, with your own home. When the Synara server itself runs over SSH, agy prints the link
+for this account too, Synara opens it, and the login gets no forwarded display, so no second
+browser opens on it. Windows is unchanged.
+
+When another provider's account has its own home directory, its login still opens the sign-in
+page in your browser with your own home. Synara puts a small opener ahead of `open` and
+`xdg-open` on the login's `PATH` for this, because a browser started with the account's home
+cannot reach your keychain or browser profile.
+
+A signed-out agy whose input looks like a terminal can start Google's sign-in in the browser, as
+`agy --print` does. The usage and model checks Synara runs in the background give agy a closed
+pipe as input, so a signed-out account reports that it needs sign-in instead of opening a browser
+window on every check. From agy 1.5.22 the usage check runs `agy usage`, which reports a missing
+sign-in without starting one.
+
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
 must authenticate on that server; Synara reports this instead of changing a local account.
+
+For Antigravity, Synara runs `agy login` when `agy --help` lists it (Antigravity 1.5.17 and newer).
+It prints the Google sign-in link on one line, so the terminal opens it whole; older CLIs keep the
+interactive `agy` start screen. The sign-in terminal disables Antigravity's self-updater, as managed
+sessions and status checks already do, so the executable is not replaced during sign-in.
 
 For local OpenCode sign-in, Synara checks `auth login --help` and adds `--standalone` when supported.
 The private login server uses the selected account's home and XDG directories without connecting
@@ -886,7 +934,22 @@ These account environments block ambient API credentials; explicitly configured 
 available to managed sessions and the selected login process, and are never written into terminal shims.
 
 Antigravity account limits appear in **Settings → Usage**. Synara runs the official CLI quota
-report in the background with the selected account, using the sign-in already managed by Antigravity.
+report in the background with the selected account, using the sign-in already managed by Antigravity:
+`agy usage --json` on agy 1.5.22 or newer, and `/usage` in print mode on older releases.
+
+**Settings → Usage → Analytics** counts Antigravity from the conversation databases agy keeps
+under `~/.gemini/antigravity-cli/conversations`, read-only, including the homes Synara keeps for
+other accounts. Each request's input, cache-read and output tokens and its model come from there:
+agy only reports its context size to Synara, which undercounts. Both scopes count Synara's own
+Antigravity chats this way; a chat whose conversation is not on this machine, such as one from an
+account with a custom home folder, keeps Synara's figure. **This Mac** also adds the agy sessions
+Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
+Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
+**No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
+cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
+keeps only a local digest to avoid counting the same agy conversation twice. For date ranges
+with older archives that lack this association, This Mac keeps Synara's Antigravity counts and
+omits additional standalone agy sessions to avoid counting the same work twice.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;

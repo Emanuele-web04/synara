@@ -1665,44 +1665,57 @@
   overflow-wrap: anywhere;
 }
 
-/* Emoji on a message: small chips tucked under the bubble's corner. */
+/* Emoji on a message: round badges pinned over the bubble's lower corner, filled like the
+   bubble they hang from (its tint over the page, so the badge is opaque where it overlaps),
+   with a hairline a shade lighter than that fill (darker on a light theme) and an outer ring
+   of the page's colour that cuts the badge out of the bubble. A fixed circle sized in em, so
+   it follows the UI font size: the emoji stays centred and never turns a capsule. */
 .hb .reactions {
+  --reaction-fill: var(--hb-mate-bubble);
   display: flex;
   gap: 3px;
-  margin-top: -6px;
+  margin-top: -8px;
   padding: 0 10px;
   position: relative;
   z-index: 1;
 }
+/* Under the user's bubble: its grey, or the mate's colour (MessageList sets the fill). */
+.hb .reactions--user {
+  --reaction-fill: var(--hb-user-bubble);
+}
 .hb .reaction {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 22px;
-  padding: 0 5px;
+  width: 1.85em;
+  height: 1.85em;
+  padding: 0;
   box-sizing: border-box;
-  border-radius: var(--hb-pill);
-  background: var(--background);
+  border-radius: 50%;
+  overflow: hidden;
+  background: linear-gradient(var(--reaction-fill), var(--reaction-fill)), var(--background);
   box-shadow:
-    0 0 0 1.5px var(--background),
-    inset 0 0 0 1px var(--hb-border);
+    0 0 0 0.18em var(--background),
+    inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
   font-size: var(--app-font-size-ui);
   line-height: 1;
   animation: hb-pop 320ms var(--hb-ease-out) both;
 }
-/* The user's own emoji: a stronger edge, and a tap takes it back. */
+/* The user's own emoji: a tap takes it back. */
 .hb .reaction--yours {
-  box-shadow:
-    0 0 0 1.5px var(--background),
-    inset 0 0 0 1.5px var(--hb-chosen-border);
   border: 0;
   color: inherit;
   font-family: inherit;
   cursor: pointer;
 }
 .hb button.reaction--yours:hover {
-  background: var(--hb-card-hover);
+  background:
+    linear-gradient(
+      color-mix(in srgb, var(--foreground) 6%, transparent),
+      color-mix(in srgb, var(--foreground) 6%, transparent)
+    ),
+    linear-gradient(var(--reaction-fill), var(--reaction-fill)), var(--background);
 }
 @keyframes hb-pop {
   from {

@@ -290,8 +290,8 @@ interface ParsedMarkdownProps {
 // a fully read 300-message prose thread); 14 is used. One entry may not exceed
 // `PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS`: the LRU admits an entry larger than its
 // whole budget by evicting everything else, so a huge message would flush the cache.
-const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 600;
-const PARSED_MARKDOWN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 250;
+const PARSED_MARKDOWN_CACHE_MAX_BYTES = 10 * 1024 * 1024;
 const PARSED_MARKDOWN_BYTES_PER_SOURCE_CHAR = 14;
 const PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS = 64 * 1024;
 const parsedMarkdownCache = new LRUCache<readonly ReactNode[]>(

@@ -172,6 +172,11 @@ export function useTailAnchorScroll({
     let hasLanded = false;
     let lastCorrectionAt = startedAt;
     let overflowFrames = 0;
+    // Frames run by the rAF loop, and the frame whose overflow was last counted.
+    // Mutation and layout corrections run between frames, so several steps can
+    // share one frame; that frame still counts once toward the hand-off.
+    let frameCount = 0;
+    let overflowCountedFrame = -1;
     // Last observed content position of the anchor, used to confirm the row has
     // really been laid out before the slide commits to a coordinate.
     let confirmedDesired: number | null = null;
@@ -270,7 +275,10 @@ export function useTailAnchorScroll({
       // That is the hand-off to the list's own follow-the-tail — from here the
       // anchor is meant to scroll up and out of view.
       if (hasLanded && target.maxScrollTopPx - target.desired > ANCHOR_OVERFLOW_SLACK_PX) {
-        overflowFrames += 1;
+        if (overflowCountedFrame !== frameCount) {
+          overflowCountedFrame = frameCount;
+          overflowFrames += 1;
+        }
         if (overflowFrames >= ANCHOR_OVERFLOW_HANDOFF_FRAMES) {
           // Complete the motion the hand-off implies rather than releasing at
           // the held coordinate: the tail is what the reader is following now,
@@ -282,6 +290,7 @@ export function useTailAnchorScroll({
         }
       } else {
         overflowFrames = 0;
+        overflowCountedFrame = -1;
       }
 
       // The glide is expressed in the anchor's own visible offset, so it starts
@@ -406,6 +415,7 @@ export function useTailAnchorScroll({
     // back down mid-glide. One clock for every step keeps the motion monotonic.
     const step = () => {
       frameId = null;
+      frameCount += 1;
       if (!advanceAnchorSlide(performance.now())) {
         frameId = window.requestAnimationFrame(step);
       }

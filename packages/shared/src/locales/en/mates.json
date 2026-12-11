@@ -189,6 +189,8 @@
   "react": "React",
   "reactWith": "React with {{emoji}}",
   "takeBackReaction": "Take back {{emoji}}",
+  "copy": "Copy",
+  "copyFailed": "Could not copy the message",
   "reactionFailed": "Could not save the reaction",
   "ruleAllowAlways": "Always allow for {{name}}",
   "ruleAllowAlwaysDesc": "{{name}} runs this command without asking from now on",

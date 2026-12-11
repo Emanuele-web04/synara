@@ -174,6 +174,8 @@ import Migration0148 from "./Migrations/148_SynMate.ts";
 import Migration0149 from "./Migrations/149_SynMateMessageState.ts";
 import Migration0150 from "./Migrations/150_SynMateApprovalRules.ts";
 import Migration0151 from "./Migrations/151_InboxChatRecaps.ts";
+import Migration0152 from "./Migrations/152_ImportedScopedAuth.ts";
+import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -341,6 +343,8 @@ export const migrationEntries = [
   [149, "SynMateMessageState", Migration0149],
   [150, "SynMateApprovalRules", Migration0150],
   [151, "InboxChatRecaps", Migration0151],
+  [152, "ImportedScopedAuth", Migration0152],
+  [153, "ArchivedAntigravityUsageIdentity", Migration0153],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
