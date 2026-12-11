@@ -620,4 +620,32 @@ describe("terminalRuntime hibernate and resume", () => {
       vi.useRealTimers();
     }
   });
+
+  it("does not report a session exit after the runtime is disposed in the same tick", async () => {
+    const onSessionExited = vi.fn();
+    const entry = createRuntimeEntry({
+      runtimeKey: "t-exit::default",
+      threadId: "t-exit",
+      terminalId: "default",
+      terminalLabel: "Terminal",
+      cwd: "/tmp",
+      callbacks: {
+        onSessionExited,
+        onTerminalMetadataChange: vi.fn(),
+        onTerminalActivityChange: vi.fn(),
+      },
+    });
+    const event: TerminalEvent = {
+      type: "exited",
+      threadId: "t-exit",
+      terminalId: "default",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      exitCode: 0,
+      exitSignal: null,
+    };
+    for (const fn of hoisted.terminalEventSubscribers.get("t-exit::default") ?? []) fn(event);
+    disposeRuntimeEntry(entry);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onSessionExited).not.toHaveBeenCalled();
+  });
 });

@@ -31,7 +31,7 @@ import {
   buildMateCompletionCopy,
   buildTaskCompletionCopy,
   collectCompletedThreadCandidates,
-  latestReplyFirstLine,
+  readTurnReply,
   completedThreadNotificationKey,
   collectCompletedTerminalCandidates,
   collectInputNeededThreadCandidates,
@@ -41,6 +41,7 @@ import {
   isNotificationRuntimeFreshTimestamp,
   shouldAttemptSystemTaskNotification,
   shouldShowThreadNotificationToast,
+  type TurnReply,
 } from "./taskCompletion.logic";
 import { claimSnoozeReminder } from "./snoozeReminderReceipts";
 import {
@@ -133,31 +134,28 @@ const MATE_WAIT_SETTLE_MS = 1_200;
 const MATE_REPLY_WAIT_MS = 3_000;
 
 /**
- * The opening line of a mate's reply in `turnId`. A turn can settle a moment before its reply's
- * text reaches the store, so this waits for it (up to MATE_REPLY_WAIT_MS) and resolves null when
- * it never comes.
+ * A mate's reply in `turnId`. A turn can settle a moment before its reply's text reaches the
+ * store, so this waits (up to MATE_REPLY_WAIT_MS) until the text arrives or a later turn starts,
+ * and resolves "pending" when neither happens.
  */
-function awaitMateReplyFirstLine(
+function awaitMateReply(
   threadId: Thread["id"],
   turnId: CompletedThreadCandidate["turnId"],
-): Promise<string | null> {
-  const read = () => {
-    const thread = getThreadFromState(useStore.getState(), threadId);
-    return thread ? latestReplyFirstLine(thread, turnId) : null;
-  };
+): Promise<TurnReply> {
+  const read = () => readTurnReply(getThreadFromState(useStore.getState(), threadId), turnId);
   const ready = read();
-  if (ready !== null) return Promise.resolve(ready);
+  if (ready.kind !== "pending") return Promise.resolve(ready);
   return new Promise((resolve) => {
-    const finish = (line: string | null) => {
+    const finish = (reply: TurnReply) => {
       unsubscribe();
       window.clearTimeout(timer);
-      resolve(line);
+      resolve(reply);
     };
     const unsubscribe = useStore.subscribe(() => {
-      const line = read();
-      if (line !== null) finish(line);
+      const reply = read();
+      if (reply.kind !== "pending") finish(reply);
     });
-    const timer = window.setTimeout(() => finish(null), MATE_REPLY_WAIT_MS);
+    const timer = window.setTimeout(() => finish({ kind: "pending" }), MATE_REPLY_WAIT_MS);
   });
 }
 
@@ -494,18 +492,23 @@ export function TaskCompletionNotifications() {
         continue;
       }
       // Mates (Beta): a mate's chat notifies as the mate, with the opening line of its reply.
-      if (completion.assistantFirstLine !== null) {
+      if (completion.assistantSummary !== null) {
         deliver(buildMateCompletionCopy(mate, completion));
         continue;
       }
-      void awaitMateReplyFirstLine(completion.threadId, completion.turnId).then((firstLine) =>
+      void awaitMateReply(completion.threadId, completion.turnId).then((reply) => {
+        // A later turn started meanwhile (a queued follow-up, say): it notifies when it settles.
+        if (reply.kind === "superseded") return;
+        // The mate may have handed work out or started a task since: that work's report notifies.
+        const current = matesMateForThread(completion.threadId);
+        if (!current || mateHasOpenWork(useMatesStore.getState().data, current)) return;
         deliver(
-          buildMateCompletionCopy(mate, {
-            ...completion,
-            assistantFirstLine: firstLine,
-          }),
-        ),
-      );
+          buildMateCompletionCopy(
+            current,
+            reply.kind === "arrived" ? reply : { assistantFirstLine: null, assistantSummary: null },
+          ),
+        );
+      });
     }
 
     for (const candidate of inputNeededCandidates) {

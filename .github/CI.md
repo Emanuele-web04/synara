@@ -263,11 +263,10 @@ tagging.
 Cua, the macOS native helpers, cloudflared and the production install (no
 portable output, icon or signing input), runs in the background after Cua, and
 is joined directly before `Build desktop artifact`, which continues from the
-stage. On the Intel leg these stages took about 95 s. Windows packages in one
-step. The macOS legs compile the AppSnap Swift helper in the background beside
-the install (it took 59 s inside the prepare phase on the Intel leg); the
-prepare phase reuses those bytes only when the build script's fingerprint and
-signature checks pass, and compiles the helper itself otherwise.
+stage. On the Intel leg these stages took about 117 s. Windows packages in one
+step. Compiling the AppSnap Swift helper beside the install instead was tried
+and removed: on the Intel runner it took 184 s there against 59 s in the
+prepare phase and moved the start of packaging by 8 s.
 
 ### Startup smoke in the packaging job
 
@@ -281,11 +280,13 @@ startup took 135–180 s).
 
 ### SSH runtimes
 
-With `build_server`, Linux runtimes come from `build_ssh_runtime` and darwin
-runtimes from the macOS legs, saving two macOS runner allocations. The macOS
-step packs the tarball from the leg's verified portable outputs, holds until
-the app's notarization submission (or the end of packaging, at most 30
-minutes) and uploads `ssh-runtime-darwin-<arch>`. `release` checks all four
+With `build_server`, the Linux and darwin-x64 runtimes come from
+`build_ssh_runtime` and darwin-arm64 from its packaging leg, saving one macOS
+runner allocation. The Intel leg decides the release time: with the runtime
+built inside it (311 s), `Build desktop artifact` took 404 s against 330 s. The
+arm64 step packs the tarball from the leg's verified portable outputs, holds
+until the app's notarization submission (or the end of packaging, at most 30
+minutes) and uploads `ssh-runtime-darwin-arm64`. `release` checks all four
 tarballs against their `.sha256`.
 
 ### Release caches and timings

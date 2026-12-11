@@ -1100,6 +1100,7 @@ export const DesktopDiagnosticIssue = Schema.Struct({
     "startup.migration-runtime-identity-mismatch",
     "startup.migration-schema-too-new",
     "startup.migration-startup-block-invalid",
+    "startup.migration-backup-space",
   ]),
   reason: Schema.optional(
     Schema.Literals([

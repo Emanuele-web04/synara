@@ -11,8 +11,8 @@ import { resolveLanguageFromFileName } from "./fileLanguageMap";
 import { fnv1a32, resolveDiffThemeName, type DiffThemeName } from "./diffTheme";
 import { LRUCache } from "./lruCache";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 200;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 10 * 1024 * 1024;
 
 export { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "./syntaxHighlightingLimits";
 
