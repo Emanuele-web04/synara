@@ -811,7 +811,7 @@
   "reviewAndCleanUpTheWorktreesCreatedBySynara": "Review and clean up the worktrees created by Synara. git branch remove",
   "automaticWorktreeCleanup": "Automatic cleanup",
   "removeArchivedWorktreesAfterMerge": "Remove archived worktrees after merge",
-  "removeArchivedWorktreesAfterMergeDescription": "Remove clean, inactive worktrees when their commit matches a merged pull request. Cleanup deletes ignored node_modules contents. Other ignored files must be saved in the recovery snapshot.",
+  "removeArchivedWorktreesAfterMergeDescription": "Remove clean, inactive worktrees when their commit matches a merged pull request. Recovery snapshots keep ignored node_modules directories for 30 days. Other ignored files must be included in the snapshot.",
   "couldNotUpdateWorktreeCleanup": "Could not update worktree cleanup",
   "saveAdditionalCodexModelSlugsForThePickerAnd": "Save additional Codex model slugs for the picker and `/model` command.",
   "saveAdditionalDevinModelSlugsForThePickerAnd": "Save additional Devin model slugs for the picker and provider runtime.",

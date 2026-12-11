@@ -19,13 +19,15 @@ directory. Automatic removal, including archived-thread
 retention, rechecks usage, settings, and Git state under the same lifecycle
 fence as running turns.
 
-Ignored files are not part of the recovery snapshot unless `.worktreeinclude`
-lists them, and ordinary Git worktree removal still deletes them. After a verified
-merge, cleanup treats ignored files under `node_modules` as disposable, including
-in nested packages. Keep local edits outside those directories. A nested Git
-repository, an `.env` or `.env.*` file, `.npmrc`, or a `.key` or `.pem` file in
-those directories blocks cleanup. Other ignored files outside `.worktreeinclude`
-still block removal. This exception does not apply to ordinary retention.
+After a verified merge, cleanup moves ignored `node_modules` directories into
+the recovery snapshot under `dependencies/`, preserving their relative paths
+and local edits. This does not free their disk space until the snapshot expires.
+If removal fails, cleanup tries to put them back. If it cannot, recover them
+from the snapshot. Tracked dependencies, nested Git repositories, `.env` and
+`.env.*` files, `.npmrc`, `.key` and `.pem` files inside these directories block
+cleanup. Other ignored files must be listed in `.worktreeinclude`. Ordinary
+retention does not move dependency directories.
+
 Cleanup also keeps checkouts with nested Git history or files that Git's index
 flags hide from ordinary change detection.
 

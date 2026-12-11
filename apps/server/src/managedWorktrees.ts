@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats, type Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -534,11 +534,10 @@ export const hasIgnoredWorktreeFiles = (input: {
  * opts them in, and `git worktree remove` still deletes them. Return null when
  * the list cannot be read safely, so the caller keeps the checkout.
  */
-const listIgnoredPathsForCleanup = (input: IgnoredFileQuery, phase: "before" | "verify") =>
+const listUnpreservedIgnoredPaths = (input: IgnoredFileQuery) =>
   Effect.gen(function* () {
     const all = yield* listIgnoredWorktreePaths(input);
-    if (all === null) return null;
-    if (phase === "before" ? !all.length : !input.merged) return all;
+    if (!all?.length) return all;
 
     const includePath = path.join(input.cwd, ".worktreeinclude");
     const hasInclude = yield* Effect.tryPromise({
@@ -564,10 +563,7 @@ const listIgnoredPathsForCleanup = (input: IgnoredFileQuery, phase: "before" | "
     });
     if (included.stdoutTruncated || included.stdout.includes("\uFFFD")) return null;
     const includedPaths = new Set(parseNullSeparatedPaths(included.stdout));
-    // Explicitly included dependency files must still match the snapshot.
-    return phase === "verify"
-      ? [...new Set([...all, ...includedPaths])]
-      : all.filter((entry) => !includedPaths.has(entry));
+    return all.filter((entry) => !includedPaths.has(entry));
   });
 
 function sameFileVersion(before: BigIntStats, after: BigIntStats): boolean {
@@ -619,7 +615,7 @@ const ignoredFilesMatchSnapshot = (
   },
 ) =>
   Effect.gen(function* () {
-    const paths = yield* listIgnoredPathsForCleanup(input, "verify");
+    const paths = yield* listIgnoredWorktreePaths(input);
     if (paths === null) return false;
     if (paths.length === 0) return true;
     return yield* Effect.tryPromise({
@@ -649,7 +645,7 @@ const ignoredFilesMatchSnapshot = (
       Effect.flatMap((versions) =>
         Effect.gen(function* () {
           if (!versions) return false;
-          const latestPaths = yield* listIgnoredPathsForCleanup(input, "verify");
+          const latestPaths = yield* listIgnoredWorktreePaths(input);
           if (!latestPaths || latestPaths.length !== versions.size) return false;
           return yield* Effect.tryPromise({
             try: async () => {
@@ -690,14 +686,13 @@ function removeManagedWorktreeSafely(input: {
   const { entry, thread, reason } = input.candidate;
   const snapshotPath = snapshotOutputPath({
     snapshotsDir: input.snapshotsDir,
-    threadId: input.candidate.expectedHead
-      ? `${thread.id}-${input.candidate.expectedHead}`
-      : thread.id,
+    // A retry must never replace dependency files left by an interrupted removal.
+    threadId: reason === "merged" ? `${randomUUID()}-${thread.id}` : thread.id,
     worktreePath: entry.path,
   });
 
   const query = { git: input.git, cwd: entry.path, merged: reason === "merged" };
-  const canPreserveIgnoredFiles = listIgnoredPathsForCleanup(query, "before").pipe(
+  const canPreserveIgnoredFiles = listUnpreservedIgnoredPaths(query).pipe(
     Effect.flatMap((ignoredPaths) =>
       ignoredPaths !== null && ignoredPaths.length === 0
         ? Effect.succeed(true)
@@ -713,7 +708,11 @@ function removeManagedWorktreeSafely(input: {
     ),
   );
   const revalidate = input.revalidate(input.candidate);
-  const unrecoverable = hasUnrecoverableWorktreeState(query);
+  const dependencies = new Set<string>();
+  const unrecoverable = hasUnrecoverableWorktreeState({
+    ...query,
+    ...(query.merged ? { dependencies } : {}),
+  });
   const removal = Effect.gen(function* () {
     const before = yield* revalidate;
     if (before !== "remove") return before;
@@ -732,19 +731,61 @@ function removeManagedWorktreeSafely(input: {
     const after = yield* revalidate;
     if (after !== "remove") return after;
     if (yield* unrecoverable) return "keep" as const;
-    if (!(yield* ignoredFilesMatchSnapshot({ ...query, snapshotPath }))) {
-      yield* Effect.logDebug("managed worktree cleanup kept local files changed after snapshot", {
-        worktreePath: entry.path,
+    const remove = Effect.gen(function* () {
+      // Recheck all ignored paths, including newly created dependency trees.
+      if (!(yield* ignoredFilesMatchSnapshot({ git: input.git, cwd: entry.path, snapshotPath }))) {
+        return yield* Effect.fail(new Error("Ignored files changed after snapshot"));
+      }
+      yield* input.git.removeWorktree({
+        cwd: entry.workspaceRoot,
+        path: entry.path,
+        force: false,
+        // The snapshot records HEAD but cannot keep an otherwise unreachable commit.
+        reclaimTemporaryBranch: false,
       });
-      return "retry" as const;
-    }
-    yield* input.git.removeWorktree({
-      cwd: entry.workspaceRoot,
-      path: entry.path,
-      force: false,
-      // The snapshot records HEAD but cannot keep an otherwise unreachable commit.
-      reclaimTemporaryBranch: false,
     });
+    if (dependencies.size === 0) {
+      yield* remove;
+    } else {
+      const moved = new Map<string, string>();
+      // Rename on the same volume. Never copy a large install or follow a linked parent.
+      yield* Effect.tryPromise({
+        try: async () => {
+          const root = await fs.realpath(entry.path);
+          for (const relative of dependencies) {
+            const source = path.join(root, relative);
+            if ((await fs.realpath(source)) !== source) throw new Error("Dependency path changed");
+            const target = path.join(snapshotPath, "dependencies", relative);
+            await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+            await fs.rename(source, target);
+            moved.set(source, target);
+          }
+        },
+        catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
+      }).pipe(
+        Effect.andThen(remove),
+        Effect.onError(() =>
+          Effect.forEach(
+            moved,
+            ([source, target]) =>
+              Effect.tryPromise(async () => {
+                if ((await fs.realpath(path.dirname(source))) !== path.dirname(source))
+                  throw new Error("Dependency parent changed");
+                await fs.rename(target, source);
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Dependency files retained in recovery snapshot", {
+                    target,
+                    error,
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.uninterruptible,
+      );
+    }
     return "removed" as const;
   });
   const managedRemoval = input.withOwnership

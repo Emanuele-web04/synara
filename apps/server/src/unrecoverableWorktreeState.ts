@@ -14,12 +14,12 @@ async function lstatIfPresent(filename: string) {
   }
 }
 
-async function hasProtectedFiles(root: string, merged: boolean): Promise<boolean> {
+async function hasProtectedFiles(root: string, dependencies?: Set<string>): Promise<boolean> {
   const pending = [root];
   while (pending.length > 0) {
     const directory = pending.pop()!;
     const inDependencies =
-      merged && path.relative(root, directory).split(path.sep).includes("node_modules");
+      dependencies && path.relative(root, directory).split(path.sep).includes("node_modules");
     for await (const entry of await fs.opendir(directory)) {
       if (entry.name.includes("\ufffd")) return true;
       if (inDependencies && /^(?:\.env(?:\..*)?|\.npmrc|.*\.(?:key|pem))$/i.test(entry.name))
@@ -27,7 +27,10 @@ async function hasProtectedFiles(root: string, merged: boolean): Promise<boolean
       if (entry.name.toLowerCase() === ".git") {
         if (directory !== root) return true;
       } else if (entry.isDirectory()) {
-        pending.push(path.join(directory, entry.name));
+        const child = path.join(directory, entry.name);
+        if (!inDependencies && entry.name === "node_modules")
+          dependencies?.add(path.relative(root, child));
+        pending.push(child);
       }
     }
   }
@@ -38,7 +41,7 @@ async function hasProtectedFiles(root: string, merged: boolean): Promise<boolean
 export function hasUnrecoverableWorktreeState(input: {
   readonly git: Pick<GitCoreShape, "execute">;
   readonly cwd: string;
-  readonly merged?: boolean;
+  readonly dependencies?: Set<string>;
 }): Effect.Effect<boolean, Error> {
   return input.git
     .execute({
@@ -56,6 +59,7 @@ export function hasUnrecoverableWorktreeState(input: {
         }
         return Effect.tryPromise({
           try: async () => {
+            input.dependencies?.clear();
             const root = await fs.realpath(input.cwd);
             const directories = new Set<string>();
             const hiddenFiles: string[] = [];
@@ -64,6 +68,8 @@ export function hasUnrecoverableWorktreeState(input: {
               // tags indicate assume-unchanged; S indicates skip-worktree.
               if (!/^[HhSs] /.test(entry)) return true;
               const filename = entry.slice(2);
+              // Never relocate a dependency tree containing tracked files.
+              if (input.dependencies && filename.split("/").includes("node_modules")) return true;
               const absolute = path.resolve(root, filename);
               const relative = path.relative(root, absolute);
               if (
@@ -108,7 +114,7 @@ export function hasUnrecoverableWorktreeState(input: {
             }
             // Even incomplete nested repositories can contain objects or refs
             // that Git omits from every status and index probe above.
-            return hasProtectedFiles(root, input.merged === true);
+            return hasProtectedFiles(root, input.dependencies);
           },
           catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
         });

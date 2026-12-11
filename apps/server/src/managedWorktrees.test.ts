@@ -464,10 +464,34 @@ describe("managed worktrees", () => {
       await fs.mkdir(nestedGit);
       expect(await sweep(head)).toHaveLength(1);
       await fs.rmdir(nestedGit);
+      git("worktree", "lock", worktree.path);
+      expect(await sweep(head)).toHaveLength(1);
+      expect(await fs.readFile(path.join(deps, "package.js"), "utf8")).toBe("installed");
+      git("worktree", "unlock", worktree.path);
+      await fs.writeFile(path.join(deps, "package.js"), "local edit");
       expect(await sweep(head)).toEqual([]);
       await expect(fs.stat(worktree.path)).rejects.toHaveProperty("code", "ENOENT");
       expect(git("rev-parse", branch).trim()).toBe(head);
-      expect(await fs.readdir(snapshotsDir)).toHaveLength(1);
+      const snapshots = await fs.readdir(snapshotsDir);
+      const files = await Promise.all(
+        snapshots.map((name) =>
+          fs
+            .readFile(
+              path.join(
+                snapshotsDir,
+                name,
+                "dependencies",
+                "packages",
+                "app",
+                "node_modules",
+                "package.js",
+              ),
+              "utf8",
+            )
+            .catch(() => null),
+        ),
+      );
+      expect(files).toContain("local edit");
     } finally {
       await runtime.dispose();
     }
