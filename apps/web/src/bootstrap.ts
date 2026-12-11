@@ -90,12 +90,10 @@ if (!bootstrapSignedOutScreen()) {
         new Promise<void>((resolve) => {
           window.setTimeout(resolve, 0);
         });
+      // Styles can load while the independent UI libraries evaluate.
+      void import("./bootWarmupCss").catch(() => undefined);
       void (async () => {
-        for (const warm of [
-          () => import("./bootWarmupCss"),
-          () => import("./bootWarmupCore"),
-          () => import("./bootWarmupRouter"),
-        ]) {
+        for (const warm of [() => import("./bootWarmupCore"), () => import("./bootWarmupRouter")]) {
           if (executionContextReady) return;
           try {
             await warm();
