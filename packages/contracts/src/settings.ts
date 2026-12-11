@@ -75,6 +75,20 @@ export const ClaudeServerProviderSettings = Schema.Struct({
 });
 export type ClaudeServerProviderSettings = typeof ClaudeServerProviderSettings.Type;
 
+export const TURN_IDLE_TIMEOUT_CHOICES = [
+  "default",
+  "5",
+  "10",
+  "15",
+  "20",
+  "30",
+  "60",
+  "120",
+  "off",
+] as const;
+export const TurnIdleTimeout = Schema.Literals(TURN_IDLE_TIMEOUT_CHOICES);
+export type TurnIdleTimeout = typeof TurnIdleTimeout.Type;
+
 export const AntigravityServerProviderSettings = Schema.Struct({
   ...ProviderSettingsBase,
   binaryPath: StringSetting.pipe(Schema.withDecodingDefault(() => "agy")),
@@ -168,12 +182,16 @@ export const ServerSettings = Schema.Struct({
   enableAssistantStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(Schema.withDecodingDefault(() => DEFAULT_KEEP_AWAKE_MODE)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(Schema.withDecodingDefault(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   defaultThreadEnvMode: ThreadEnvironmentMode.pipe(Schema.withDecodingDefault(() => "local")),
   addProjectBaseDirectory: StringSetting.pipe(Schema.withDecodingDefault(() => "")),
   // The GitHub inbox reads one repository per project (the preferred remote). When true it also
   // reads the project's other GitHub remotes, such as the upstream of a fork.
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
+  // Inbox chat recaps (Beta): a short AI recap of each chat when its turn ends, written with the
+  // text-generation model above. Inert where the feature is off (Stable).
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
   sidechatExpiry: SidechatExpiry.pipe(Schema.withDecodingDefault(() => "1h")),
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(
     Schema.withDecodingDefault(() => DEFAULT_THREAD_TITLE_MAX_WORDS),
@@ -242,10 +260,12 @@ export const ServerSettingsPatch = Schema.Struct({
   enableAssistantStreaming: Schema.optionalKey(Schema.Boolean),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   keepAwakeMode: Schema.optionalKey(KeepAwakeMode),
+  turnIdleTimeout: Schema.optionalKey(TurnIdleTimeout),
   lowerProviderProcessPriority: Schema.optionalKey(Schema.Boolean),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvironmentMode),
   addProjectBaseDirectory: Schema.optionalKey(StringSetting),
   githubInboxIncludeUpstreams: Schema.optionalKey(Schema.Boolean),
+  inboxChatRecapsEnabled: Schema.optionalKey(Schema.Boolean),
   sidechatExpiry: Schema.optionalKey(SidechatExpiry),
   threadTitleMaxWords: Schema.optionalKey(ThreadTitleMaxWords),
   sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyle),

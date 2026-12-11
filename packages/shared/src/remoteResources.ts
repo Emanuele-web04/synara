@@ -4,6 +4,7 @@ import {
   SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  ATTACHMENT_THUMBNAIL_MAX_BYTES,
 } from "@synara/contracts";
 import { Schema } from "effect";
 
@@ -23,6 +24,7 @@ export function remoteResourceRoute(resource: RemoteResource): {
   switch (resource.kind) {
     case "attachment":
       path = `/attachments/${encodeURIComponent(resource.attachmentId)}`;
+      if (resource.variant) params = { variant: resource.variant };
       break;
     case "attachment-upload":
       path = "/api/attachments/upload";
@@ -40,6 +42,11 @@ export function remoteResourceRoute(resource: RemoteResource): {
     case "attachment-cancel":
       path = "/api/attachments/cancel";
       maxBodyBytes = 4096;
+      break;
+    case "attachment-thumbnail-upload":
+      path = "/api/attachments/thumbnail";
+      params = { threadId: resource.threadId, attachmentId: resource.attachmentId };
+      maxBodyBytes = ATTACHMENT_THUMBNAIL_MAX_BYTES;
       break;
     case "workspace-preview":
       path = "/api/local-image";

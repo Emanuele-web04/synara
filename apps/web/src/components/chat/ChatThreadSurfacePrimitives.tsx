@@ -41,6 +41,16 @@ export const LazyDevicePanel = lazy(() => import("../DevicePanel"));
 
 export const noopChatSurfaceAction = () => {};
 
+/** The panel state of a ChatView embedded in another surface (a side chat in the dock, a mate's
+ * chat or task): it manages no panels of its own, so it always renders closed and inert. */
+export const EMBEDDED_CHAT_PANEL_STATE: SplitViewPanePanelState = {
+  panel: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  hasOpenedPanel: false,
+  lastOpenPanel: "browser",
+};
+
 function DiffLoadingFallback(props: { mode: DiffPanelMode; hideHeader?: boolean }) {
   const { t } = useTranslation();
 
@@ -131,6 +141,7 @@ export function DeferredChatView(props: {
   panelState: SplitViewPanePanelState;
   onToggleDiff: () => void;
   onToggleRightDock?: () => void;
+  onToggleDockTerminal?: () => void;
   onToggleBrowser: () => void;
   onToggleDevice?: () => void;
   onOpenBrowserUrl: (url: string) => void;
@@ -142,6 +153,15 @@ export function DeferredChatView(props: {
     onClick: () => void;
   } | null;
   onCloseThreadPane?: () => void;
+  onOpenLinkedThread?: (threadId: ThreadId) => void;
+  renderTranscript?: ComponentProps<typeof ChatView>["renderTranscript"];
+  renderPendingApproval?: ComponentProps<typeof ChatView>["renderPendingApproval"];
+  renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
+  openHubWorkerThreadId?: ThreadId | null;
+  composerPlaceholder?: string;
+  composerStatusTarget?: HTMLElement | null;
+  composerReply?: ComponentProps<typeof ChatView>["composerReply"];
+  mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
   onMounted?: () => void;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
@@ -182,6 +202,7 @@ export function DeferredChatView(props: {
       panelState={props.panelState}
       onToggleDiffPanel={props.onToggleDiff}
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}
+      {...(props.onToggleDockTerminal ? { onToggleDockTerminal: props.onToggleDockTerminal } : {})}
       onToggleBrowserPanel={props.onToggleBrowser}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}
       onOpenBrowserUrl={props.onOpenBrowserUrl}
@@ -189,6 +210,19 @@ export function DeferredChatView(props: {
       {...(props.onSplitSurface ? { onSplitSurface: props.onSplitSurface } : {})}
       {...(props.viewModeAction !== undefined ? { viewModeAction: props.viewModeAction } : {})}
       {...(props.onCloseThreadPane ? { onCloseThreadPane: props.onCloseThreadPane } : {})}
+      {...(props.onOpenLinkedThread ? { onOpenLinkedThread: props.onOpenLinkedThread } : {})}
+      openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
+      {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
+      {...(props.renderPendingApproval
+        ? { renderPendingApproval: props.renderPendingApproval }
+        : {})}
+      {...(props.renderHubApprovals ? { renderHubApprovals: props.renderHubApprovals } : {})}
+      {...(props.composerPlaceholder ? { composerPlaceholder: props.composerPlaceholder } : {})}
+      {...(props.composerStatusTarget !== undefined
+        ? { composerStatusTarget: props.composerStatusTarget }
+        : {})}
+      {...(props.composerReply ? { composerReply: props.composerReply } : {})}
+      {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
     />
   );
 }

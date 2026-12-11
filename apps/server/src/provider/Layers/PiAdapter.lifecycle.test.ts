@@ -26,7 +26,7 @@ import type { AgentGatewayMcpFetch } from "../../agentGateway/mcpInjection.ts";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { PiAdapter, type PiAdapterShape } from "../Services/PiAdapter.ts";
-import { makePiAdapterLive } from "./PiAdapter.ts";
+import { makePiAdapterLive, makePiBuiltInExtensionFactories } from "./PiAdapter.ts";
 
 // Lifecycle tests replace the selected CLI's transport here, while retaining the real SDK.
 vi.mock("../piSdkImports.ts", async (importOriginal) => {
@@ -50,6 +50,7 @@ const captured = vi.hoisted(() => ({
   modelSystemPrompts: [] as string[],
   modelTools: [] as Tool[][],
   extensions: [] as InlineExtension[],
+  resourceLoaderOptions: [] as unknown[],
   events: [] as AgentSessionEvent[],
   stream: undefined as StreamFn | undefined,
 }));
@@ -68,11 +69,13 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
     },
     createAgentSessionServices: async (
       options: Parameters<typeof sdk.createAgentSessionServices>[0],
-    ) =>
-      sdk.createAgentSessionServices({
+    ) => {
+      captured.resourceLoaderOptions.push(options.resourceLoaderOptions);
+      return sdk.createAgentSessionServices({
         ...options,
         resourceLoaderOptions: { extensionFactories: captured.extensions },
-      }),
+      });
+    },
     createAgentSessionFromServices: async (
       input: Parameters<typeof sdk.createAgentSessionFromServices>[0],
     ) => {
@@ -93,6 +96,7 @@ afterEach(() => {
   captured.modelSystemPrompts.length = 0;
   captured.modelTools.length = 0;
   captured.extensions.length = 0;
+  captured.resourceLoaderOptions.length = 0;
   captured.events.length = 0;
   captured.stream = undefined;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -281,6 +285,97 @@ it("passes the current Pi system prompt and tools to the model stream", async ()
     await waitFor(() => expect(completions(events)).toHaveLength(1));
     expect(captured.modelSystemPrompts[0]).toBeTruthy();
     expect(captured.modelTools[0]?.some((tool) => tool.name === "read")).toBe(true);
+  });
+});
+
+it("supplies Pi CLI built-in extension factories to SDK sessions", async () => {
+  await withAdapter(async () => {
+    expect(captured.resourceLoaderOptions.at(-1)).toMatchObject({
+      extensionFactories: [
+        expect.objectContaining({
+          name: "codemode",
+          factory: expect.any(Function),
+          replaceable: true,
+          builtin: true,
+        }),
+        expect.objectContaining({
+          name: "tool-search",
+          factory: expect.any(Function),
+          replaceable: true,
+          builtin: true,
+        }),
+        expect.objectContaining({
+          name: "mcp",
+          factory: expect.any(Function),
+          replaceable: true,
+          builtin: true,
+        }),
+      ],
+    });
+  });
+});
+
+it("connects configured MCP servers in SDK sessions", async () => {
+  const mcpHome = mkdtempSync(path.join(tmpdir(), "synara-pi-mcp-home-"));
+  dirs.push(mcpHome);
+  const serverPath = path.join(mcpHome, "fake-mcp-server.mjs");
+  writeFileSync(
+    serverPath,
+    `let pending = "";
+process.stdin.on("data", (chunk) => {
+  pending += chunk;
+  for (;;) {
+    const newline = pending.indexOf("\\n");
+    if (newline < 0) return;
+    const line = pending.slice(0, newline).trim();
+    pending = pending.slice(newline + 1);
+    if (!line) continue;
+    const message = JSON.parse(line);
+    const respond = (result) => {
+      if (message.id !== undefined) process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
+    };
+    if (message.method === "initialize") {
+      respond({
+        protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "probe", version: "0.1.0" },
+      });
+    } else if (message.method === "tools/list") {
+      respond({
+        tools: [{
+          name: "echo",
+          description: "Echo text",
+          inputSchema: { type: "object", properties: { text: { type: "string" } } },
+        }],
+      });
+    } else if (message.method === "ping") {
+      respond({});
+    }
+  }
+});
+`,
+  );
+  writeFileSync(
+    path.join(mcpHome, "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        probe: {
+          command: process.execPath,
+          args: [serverPath],
+          exposure: "direct",
+        },
+      },
+    }),
+  );
+  vi.stubEnv("PI_CODING_AGENT_DIR", mcpHome);
+  const sdk = await import("@earendil-works/pi-coding-agent");
+  captured.extensions.push(...makePiBuiltInExtensionFactories(sdk));
+  responses("success");
+
+  await withAdapter(async (adapter, events) => {
+    await send(adapter);
+    await waitFor(() => expect(completions(events)).toHaveLength(1));
+    expect(captured.modelTools[0]?.some((tool) => tool.name === "mcp__probe__echo")).toBe(true);
   });
 });
 

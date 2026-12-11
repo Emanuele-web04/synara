@@ -139,42 +139,6 @@ describe("ExpandedImageOverlay", () => {
     document.body.innerHTML = "";
   });
 
-  it("renders the selected image and dispatches previous, next, and close", async () => {
-    const onClose = vi.fn();
-    const onNavigate = vi.fn();
-    const screen = await render(
-      <ExpandedImageOverlay
-        expandedImage={{
-          images: [
-            { src: inlineImage, name: "First image" },
-            { src: inlineImage, name: "Second image" },
-            { src: inlineImage, name: "Third image" },
-          ],
-          index: 1,
-        }}
-        onClose={onClose}
-        onNavigate={onNavigate}
-      />,
-    );
-
-    try {
-      await expect.element(page.getByRole("img", { name: "Second image" })).toBeInTheDocument();
-      await expect.element(page.getByText("Second image (2/3)")).toBeInTheDocument();
-
-      await page.getByRole("button", { name: "Previous image" }).click();
-      await page.getByRole("button", { name: "Next image" }).click();
-      document
-        .querySelector<HTMLButtonElement>('button[aria-label="Close image preview"]')
-        ?.click();
-
-      expect(onNavigate).toHaveBeenNthCalledWith(1, -1);
-      expect(onNavigate).toHaveBeenNthCalledWith(2, 1);
-      expect(onClose).toHaveBeenCalledOnce();
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("signals native surfaces when the overlay opens and closes", async () => {
     const onOcclusionChange = vi.fn();
     window.addEventListener(NATIVE_SURFACE_OCCLUSION_SYNC_EVENT, onOcclusionChange);

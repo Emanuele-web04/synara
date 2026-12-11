@@ -306,6 +306,10 @@ describe("composer context budget label", () => {
   const model = "claude-fable-5-1";
   it.each([
     ["auto", "auto", 967000, model, "(1M)"],
+    // Claude Code 2.1.334+ tunes Auto near 400k on 1M models.
+    ["auto", "auto", 367000, model, "(400k)"],
+    ["400k", "400k", 367000, model, "(400k)"],
+    ["400k", "1m", 367000, model, "(400k · 1M next)"],
     ["1m", "1m", 967000, `${model}[1m]`, "(1M)"],
     ["1m", "1m", 167000, model, "(200k)"],
     ["200k", "1m", 167000, model, "(200k · 1M next)"],

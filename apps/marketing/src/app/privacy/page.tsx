@@ -5,7 +5,7 @@
 // Depends on: Navbar, SiteFooter, react-icons/lu
 // Note: Claims verified against the synara codebase. Keep them in sync with the
 //       app: local workspaces, optional account features, explicit feedback,
-//       product analytics choices and separate Beta/Remote diagnostics.
+//       product analytics choices and Remote diagnostics.
 
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -17,11 +17,11 @@ import { SITE_URL, breadcrumbJsonLd, jsonLdScript, pageMetadata } from "@/lib/se
 export const metadata = pageMetadata({
   title: "Privacy — Synara",
   description:
-    "Synara's security and privacy boundary: local workspaces, optional account features, product analytics choices and separate Beta/Remote diagnostics.",
+    "Synara's security and privacy boundary: local workspaces, optional account features, product analytics choices and Remote diagnostics.",
   path: "/privacy",
 });
 
-const LAST_UPDATED = "November 8, 2026";
+const LAST_UPDATED = "December 9, 2026";
 
 const RECEIVED_WHEN_SHARED = [
   "Fixed event names, built-in command categories, connection outcomes and failure categories",
@@ -45,9 +45,9 @@ const PRIVACY_JSONLD = [
     "@id": `${SITE_URL}/privacy#webpage`,
     name: "Synara privacy",
     url: `${SITE_URL}/privacy`,
-    dateModified: "2026-11-08",
+    dateModified: "2026-12-09",
     description:
-      "Synara privacy details covering local workspaces, optional account features, product analytics choices and separate Beta/Remote diagnostics.",
+      "Synara privacy details covering local workspaces, optional account features, product analytics choices and Remote diagnostics.",
   },
   breadcrumbJsonLd([
     { name: "Synara", path: "/" },
@@ -75,7 +75,8 @@ export default function PrivacyPage() {
           Synara stores workspace history on the computer running the workspace. Optional account
           features, connections and mobile access use additional services as described below.
           Product analytics defaults vary by release and platform, and each installation has a local
-          sharing switch. Synara Beta has separate, always-on crash and release diagnostics.
+          sharing switch. Synara Remote also sends technical crash and release diagnostics under
+          that switch; Stable sends no release diagnostics. Synara Beta is retired.
         </p>
 
         <Section title="Where your data lives">
@@ -113,18 +114,25 @@ export default function PrivacyPage() {
         <Section title="Product analytics and Remote diagnostics">
           <p>
             Stable desktop releases after 1.6.5 share limited product analytics by default. Earlier
-            Stable releases and Beta desktop default to off. Synara Remote from version
-            1.0.6-remote.18 and the native iPhone/iPad apps from build 139 share limited usage data
-            by default. To turn sharing off in Stable or Beta, open Settings → Privacy and turn off
+            Stable releases default to off. Synara Remote from version 1.0.6-remote.18 and the
+            native iPhone/iPad apps from build 139 share limited usage data by default. To turn
+            sharing off in Stable, open Settings → Privacy and turn off
             <strong> Share product analytics</strong>. Remote and mobile use
             <strong> Share usage and diagnostics</strong>. On Remote desktop this switch also
             controls crash and error diagnostics. Each installation keeps its saved choice.
           </p>
           <p className="mt-6">
-            Product events use a random identifier for this installation. It is independent of your
-            login and billing account; no account identifier or account-derived hash is sent. Active
-            counts represent installations, so one person using multiple devices can count more than
-            once. We do not use advertising, cross-app tracking or data brokers.
+            Product events use a random installation identifier independent of your login and
+            billing account. These events contribute to installation statistics.
+          </p>
+          <p className="mt-6">
+            If you are signed in and sharing usage data, opening Synara or bringing it to the
+            foreground also contributes to our weekly active account count. We count each account
+            once across devices over the last seven days. The account service keeps a protected code
+            for the account and the UTC hour of the latest opening. The record expires after the
+            reporting window or is removed when you delete your account. Turn sharing off in
+            Settings to stop this device contributing. We do not use advertising, cross-app tracking
+            or data brokers.
           </p>
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
             <DataCard
@@ -151,15 +159,14 @@ export default function PrivacyPage() {
             command names are reduced to fixed categories rather than sent as free text.
           </p>
           <p className="mt-6">
-            Beta and Remote desktop diagnostics keep known error categories, numeric source
-            locations, process/release health and aggregate usage counters. They exclude error
-            messages, function/file names, log excerpts and raw crash memory dumps. Diagnostic
-            reports have separate retention. New diagnostics do not carry
-            provider/model/execution/token data; historical rolling samples remain separately
-            labelled until retention removes them. Extracted provider and turn usage rows are
-            scheduled for deletion 90 days after receipt, with the same capped-batch limitation;
-            other diagnostic event records currently have no automatic expiry. The 30-day
-            product-event cleanup does not remove those records.
+            Remote desktop diagnostics keep known error categories, numeric source locations,
+            process/release health and aggregate usage counters. They exclude error messages,
+            function/file names, log excerpts and raw crash memory dumps. Diagnostic reports have
+            separate retention. New diagnostics do not carry provider/model/execution/token data;
+            historical rolling samples remain separately labelled until retention removes them.
+            Extracted provider and turn usage rows are scheduled for deletion 90 days after receipt,
+            with the same capped-batch limitation; other diagnostic event records currently have no
+            automatic expiry. The 30-day product-event cleanup does not remove those records.
           </p>
           <p className="mt-6">
             Host execution aggregates follow that computer’s own product-sharing choice, including
@@ -173,16 +180,21 @@ export default function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="Separate Beta diagnostics">
+        <Section title="Retired Synara Beta diagnostics">
           <p>
-            Synara Beta sends crash, error, release-health and daily usage diagnostics
-            automatically, using fixed categories, numeric source positions and bounded counters.
-            They exclude prompts, replies, file contents, credentials, error prose, function/file
-            names, log excerpts and raw crash memory. Stable does not send Beta diagnostics. Product
-            analytics consent does not control this separate Beta path. Older installed clients used
-            broader diagnostics; legacy text is stripped at ingestion and raw dump routes are
-            retired. Historical storage cleanup requires a separate operator action; this policy
-            does not claim previously received data has already been deleted. See the{" "}
+            Synara Beta is retired and no longer receives updates. It sent crash, error,
+            release-health and daily usage diagnostics automatically, using fixed categories,
+            numeric source positions and bounded counters, without prompts, replies, file contents,
+            credentials, error prose, function/file names, log excerpts or raw crash memory. After
+            the updated diagnostics receiver is deployed, it acknowledges and discards further
+            release diagnostics from installed Beta apps. Previously collected diagnostics follow
+            the retention described above. Installed Beta apps also have a separate product
+            analytics setting. To turn that sharing off, open Settings → Privacy and turn off
+            <strong> Share product analytics</strong>. Stable does not send release diagnostics;
+            only Synara Remote does, under its sharing switch. Older installed clients used broader
+            diagnostics; legacy text is stripped at ingestion and raw dump routes are retired.
+            Historical storage cleanup requires a separate operator action; this policy does not
+            claim previously received data has already been deleted. See the{" "}
             <a
               href="https://github.com/Emanuele-web04/synara/blob/main/docs/diagnostics.md"
               className="text-[var(--accent-link)]"

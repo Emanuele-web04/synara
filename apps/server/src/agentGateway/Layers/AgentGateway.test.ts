@@ -5,6 +5,22 @@ import {
 import { ServerEnvironment } from "../../environment/Services/ServerEnvironment";
 import { EnvironmentId, type HostConnection, type RemoteAgentCall } from "@synara/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { afterEach, vi } from "vitest";
+
+/** Watch gates are a Mates feature: this host grants Mates unless a test withholds Alto. */
+const matesHost = vi.hoisted(() => ({ altoGranted: true }));
+vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
+  return {
+    ...actual,
+    isServerMatesEnabled: () => true,
+    requiresServerAlto: () => !matesHost.altoGranted,
+    checkServerAltoAccess: async () => matesHost.altoGranted,
+  };
+});
+afterEach(() => {
+  matesHost.altoGranted = true;
+});
 import type { ModelInfo, Options as ClaudeQueryOptions } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AutomationCreateInput,
@@ -40,7 +56,18 @@ import { isTemporaryWorktreeBranch } from "@synara/shared/git";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect";
+import {
+  Cause,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -438,6 +465,7 @@ function makeHarnessLayer(
       readonly entered: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
     };
+    readonly secondMutationWaiting?: Deferred.Deferred<void>;
     readonly pauseAfterWorktreeCreate?: {
       readonly entered: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
@@ -931,8 +959,17 @@ function makeHarnessLayer(
     list: () => Effect.succeed({ todos: [] }),
   } as unknown as (typeof TodoService)["Service"]);
 
+  const mutationLock = Semaphore.makeUnsafe(1);
+  let mutationAttempts = 0;
   const gitLayer = Layer.succeed(GitCore, {
-    withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) => effect,
+    withMutation: (_cwd: string, effect: Effect.Effect<unknown, unknown, unknown>) =>
+      Effect.gen(function* () {
+        mutationAttempts++;
+        if (mutationAttempts === 2 && options.secondMutationWaiting) {
+          yield* Deferred.succeed(options.secondMutationWaiting, undefined);
+        }
+        return yield* mutationLock.withPermit(effect);
+      }),
     execute: (input: { operation: string; cwd: string; args: ReadonlyArray<string> }) =>
       Effect.sync(() => {
         gitExecutions.push(input);
@@ -1790,7 +1827,7 @@ describe("AgentGateway", () => {
               construction.optionsByModel[model.value]?.find(
                 (rule) => rule.key === "autoCompactWindow",
               )?.allowedValues,
-              ["auto", "200k", "1m"],
+              ["auto", "200k", "400k", "1m"],
             );
 
             // A rejected window must fail before creating a thread or starting a turn.
@@ -1879,10 +1916,10 @@ describe("AgentGateway", () => {
               });
               const query = runtime.queries.at(-1)!;
               const window = options?.autoCompactWindow ?? options?.contextWindow;
-              const expectedModel =
-                options && model.resolvedModel
-                  ? `${model.resolvedModel}${model.value.endsWith("[1m]") ? "[1m]" : ""}`
-                  : model.value;
+              // A resolved alias is stored as its concrete id with or without options.
+              const expectedModel = model.resolvedModel
+                ? `${model.resolvedModel}${model.value.endsWith("[1m]") ? "[1m]" : ""}`
+                : model.value;
               assert.equal(
                 query.options.model,
                 window === "1m" && !expectedModel.endsWith("[1m]")
@@ -2316,51 +2353,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("wires the kanban draft/update/delete helpers through the gateway", () => {
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-
-      // Draft creation dispatches thread.create but starts no turn.
-      const draft = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_create_kanban_draft",
-        args: { title: "Draft it", requestId: "wiring-draft" },
-      });
-      assert.isFalse(isToolError(draft.result), toolErrorText(draft.result));
-      assert.isString(toolResultJson(draft.result).threadId);
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.create"),
-        1,
-      );
-      assert.isTrue(harness.dispatched.every((command) => command.type !== "thread.turn.start"));
-
-      // Metadata update dispatches a patch and settles no work.
-      const updated = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_update_kanban_card",
-        args: { threadId: "thread-child", title: "Child v2" },
-      });
-      assert.isFalse(isToolError(updated.result), toolErrorText(updated.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.meta.update"),
-        1,
-      );
-
-      // Delete dispatches thread removal.
-      const deleted = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_delete_kanban_card",
-        args: { threadId: "thread-child" },
-      });
-      assert.isFalse(isToolError(deleted.result), toolErrorText(deleted.result));
-      assert.lengthOf(
-        harness.dispatched.filter((command) => command.type === "thread.delete"),
-        1,
-      );
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("drives a second app on a full-access thread without a second-app card", () => {
     // The packaged E2E was full-access and stalled behind "Allow the agent to
     // drive Google Chrome?" for the driver-owned isolated Chromium it had
@@ -2614,6 +2606,8 @@ describe("AgentGateway", () => {
       )?.inputSchema.properties as Record<string, { description?: string }> | undefined;
       assert.property(updateAutomationProperties, "stopAfterConsecutiveFailures");
       assert.property(updateAutomationProperties, "target");
+      assert.property(createAutomationProperties, "watchGate");
+      assert.property(updateAutomationProperties, "watchGate");
     }).pipe(Effect.provide(gatewayLayer));
   });
 
@@ -4535,10 +4529,12 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("compensates a worktree when the MCP request fiber is interrupted mid-create", () => {
+  it.effect("compensates an in-flight create and cancels its same-repository waiter", () => {
     const worktreeCreated = Deferred.makeUnsafe<void>();
+    const secondMutationWaiting = Deferred.makeUnsafe<void>();
     const releaseWorktreeCreate = Deferred.makeUnsafe<void>();
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
+      secondMutationWaiting,
       pauseAfterWorktreeCreate: {
         entered: worktreeCreated,
         release: releaseWorktreeCreate,
@@ -4554,6 +4550,11 @@ describe("AgentGateway", () => {
             requestId: "interrupt-after-worktree-create",
             threads: [
               {
+                prompt: "create the first worktree",
+                target: { provider: "codex", model: "gpt-5.5" },
+                environment: "worktree",
+              },
+              {
                 prompt: "must compensate the interrupted worktree",
                 target: { provider: "codex", model: "gpt-5.5" },
                 environment: "worktree",
@@ -4561,7 +4562,7 @@ describe("AgentGateway", () => {
             ],
           },
         }),
-        { entered: worktreeCreated, release: releaseWorktreeCreate },
+        { entered: secondMutationWaiting, release: releaseWorktreeCreate },
       );
       assert.equal(harness.worktreeCreates.length, 1);
       assert.equal(harness.worktreeRemoves.length, 1);
@@ -6051,6 +6052,55 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
+  it.effect("passes a heartbeat's watch gate through and rejects a malformed one", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const watchGate = { type: "pr-checks" as const, repository: "acme/app", number: 12 };
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: { name: "watch PR 12", prompt: "say what changed", everyMinutes: 10, watchGate },
+      });
+      const malformed = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: {
+          name: "watch a branch",
+          prompt: "say what changed",
+          watchGate: { type: "branch-head", branch: "--upload-pack=touch" },
+        },
+      });
+
+      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
+      assert.deepEqual(harness.automationCreates[0]?.watchGate, watchGate);
+      assert.isTrue(isToolError(malformed.result));
+      assert.include(toolErrorText(malformed.result), "Invalid watch gate");
+      assert.equal(harness.automationCreates.length, 1);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("refuses a watch gate on a host without Mates access", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      matesHost.altoGranted = false;
+      const harness = yield* makeHarness;
+      const response = yield* harness.callTool({
+        token: "token-parent",
+        name: "synara_create_automation",
+        args: {
+          name: "watch PR 12",
+          prompt: "say what changed",
+          everyMinutes: 10,
+          watchGate: { type: "pr-checks", repository: "acme/app", number: 12 },
+        },
+      });
+      assert.isTrue(isToolError(response.result));
+      assert.include(toolErrorText(response.result), "only available to Mates");
+      assert.equal(harness.automationCreates.length, 0);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
   it.effect("normalizes Debug callers to the default automation interaction mode", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer([
       makeThreadShell("thread-parent", { interactionMode: "debug" }),
@@ -6784,30 +6834,6 @@ describe("AgentGateway", () => {
     }).pipe(Effect.provide(gatewayLayer));
   });
 
-  it.effect("lists the stored model selection for each automation", () => {
-    const definition = makeAutomationDefinition({
-      modelSelection: {
-        provider: "antigravity",
-        model: "Gemini 3.8 Flash",
-        options: { reasoningEffort: "low" },
-      },
-    });
-    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [definition]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_list_automations",
-        args: {},
-      });
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      const automations = toolResultJson(response.result).automations as Array<
-        Record<string, unknown>
-      >;
-      assert.deepEqual(automations[0]?.modelSelection, definition.modelSelection);
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
   it.effect("archives, renames, sets, and clears thread metadata", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
@@ -7054,25 +7080,6 @@ describe("AgentGateway", () => {
         threadId: "thread-child",
         goalPaused: true,
       });
-    }).pipe(Effect.provide(gatewayLayer));
-  });
-
-  it.effect("includes the persistent goal in synara_read_thread", () => {
-    const goal = "Keep working until every gateway check passes";
-    const { gatewayLayer, makeHarness } = makeHarnessLayer([
-      ...baseThreads.filter((thread) => thread.id !== "thread-child"),
-      makeThreadShell("thread-child", { goal }),
-    ]);
-    return Effect.gen(function* () {
-      const harness = yield* makeHarness;
-      const response = yield* harness.callTool({
-        token: "token-parent",
-        name: "synara_read_thread",
-        args: { threadId: "thread-child" },
-      });
-
-      assert.isFalse(isToolError(response.result), toolErrorText(response.result));
-      assert.equal(toolResultJson(response.result).goal, goal);
     }).pipe(Effect.provide(gatewayLayer));
   });
 

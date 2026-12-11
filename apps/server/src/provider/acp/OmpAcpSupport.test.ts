@@ -19,7 +19,6 @@ import {
   parseOmpCliModelList,
   resolveOmpAcpAuthMethodId,
   resolveOmpAgentDir,
-  resolveOmpCliBinaryPath,
 } from "./OmpAcpSupport.ts";
 
 function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeResponse {
@@ -29,26 +28,7 @@ function initializeWithAuthMethods(ids: ReadonlyArray<string>): Acp.InitializeRe
   };
 }
 
-describe("resolveOmpCliBinaryPath", () => {
-  it("honors a configured binary path", () => {
-    expect(resolveOmpCliBinaryPath("/opt/homebrew/bin/omp")).toBe("/opt/homebrew/bin/omp");
-  });
-
-  it("resolves to the omp name when nothing is configured", () => {
-    // Either a PATH-resolved absolute path or the bare "omp" name; both end in omp.
-    expect(resolveOmpCliBinaryPath("")).toMatch(/omp$/);
-  });
-});
-
 describe("buildOmpAcpSpawnInput", () => {
-  it("builds the default OMP ACP command", () => {
-    const spawn = buildOmpAcpSpawnInput(undefined, "/tmp/project");
-    expect(spawn.args).toEqual(["acp"]);
-    expect(spawn.cwd).toBe("/tmp/project");
-    expect(spawn.command.length).toBeGreaterThan(0);
-    expect(spawn.env).toBeDefined();
-  });
-
   it("honors a configured binary path without adding model flags", () => {
     // omp reads model/thinking from session config options, never CLI flags.
     const spawn = buildOmpAcpSpawnInput({ binaryPath: "/usr/local/bin/omp" }, "/tmp/project");

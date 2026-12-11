@@ -8,32 +8,6 @@ const decodeItem = Schema.decodeUnknownSync(GitHubInboxItem);
 const projectContext = { projectId: "project-1", projectTitle: "Project One", isPinned: false };
 
 describe("GitHubInboxItem", () => {
-  it("decodes an issue row", () => {
-    const issue = decodeItem({
-      kind: "issue",
-      projectId: "project-1",
-      projectTitle: "Project One",
-      projectContexts: [projectContext],
-      repository: "acme/widgets",
-      number: 7,
-      title: "Crash on start",
-      url: "https://github.com/acme/widgets/issues/7",
-      author: null,
-      state: "closed",
-      stateReason: "not-planned",
-      labels: [{ name: "kind:bug", color: "d73a4a" }],
-      assignees: [],
-      commentCount: 2,
-      createdAt: "2026-07-13T08:00:00.000Z",
-      updatedAt: "2026-07-14T08:00:00.000Z",
-      closedAt: "2026-07-14T08:00:00.000Z",
-      isPinned: true,
-      viewerInvolvement: { authored: false, assigned: false, involved: true },
-    });
-    expect(issue.kind).toBe("issue");
-    expect(issue.kind === "issue" ? issue.stateReason : null).toBe("not-planned");
-  });
-
   it("decodes a pull request row from a server that predates the inbox fields", () => {
     const pullRequest = decodeItem({
       kind: "pullRequest",

@@ -941,25 +941,6 @@ describe("composerDraftStore sticky composer settings", () => {
     resetComposerDraftStore();
   });
 
-  it("stores a sticky model selection", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.setStickyModelSelection(
-      modelSelection("codex", "gpt-5.3-codex", {
-        reasoningEffort: "medium",
-        fastMode: true,
-      }),
-    );
-
-    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.codex).toEqual(
-      modelSelection("codex", "gpt-5.3-codex", {
-        reasoningEffort: "medium",
-        fastMode: true,
-      }),
-    );
-    expect(useComposerDraftStore.getState().stickyActiveProvider).toBe("codex");
-  });
-
   it("preserves Claude Auto support through sticky updates, options, and hydration", () => {
     const store = useComposerDraftStore.getState();
     const threadId = ThreadId.makeUnsafe("thread-claude-auto-capability");

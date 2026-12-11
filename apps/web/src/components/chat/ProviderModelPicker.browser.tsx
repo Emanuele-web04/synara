@@ -6,7 +6,7 @@ import {
 } from "@synara/contracts";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import {
@@ -165,7 +165,6 @@ async function mountPicker(props: {
   showProviderInstanceChoices?: boolean;
   modelOptionsByProviderInstance?: ProviderModelOptionsByProviderInstance;
   loadingModelProviders?: Partial<Record<ProviderKind, boolean>>;
-  onSelectionCommitted?: () => void;
   modelOptionsByProvider?: Record<
     ProviderKind,
     ReadonlyArray<ProviderModelOption & { slug: ModelSlug }>
@@ -194,7 +193,6 @@ async function mountPicker(props: {
         ? { loadingModelProviders: props.loadingModelProviders }
         : {})}
       {...(props.providers ? { providers: props.providers } : {})}
-      {...(props.onSelectionCommitted ? { onSelectionCommitted: props.onSelectionCommitted } : {})}
       onProviderModelChange={onProviderModelChange}
     />,
     { container: host },
@@ -764,27 +762,6 @@ describe("ProviderModelPicker", () => {
     }
   });
 
-  it("notifies after a model selection commits so the composer can refocus", async () => {
-    const onSelectionCommitted = vi.fn();
-    const mounted = await mountPicker({
-      provider: "grok",
-      model: "grok-build",
-      lockedProvider: "grok",
-      onSelectionCommitted,
-    });
-
-    try {
-      await page.getByRole("button").click();
-      await page.getByRole("menuitemradio", { name: "Grok 4.3" }).click();
-
-      await vi.waitFor(() => {
-        expect(onSelectionCommitted).toHaveBeenCalledTimes(1);
-      });
-    } finally {
-      await mounted.cleanup();
-    }
-  });
-
   it("filters OpenCode models by upstream provider name", async () => {
     const mounted = await mountPicker({
       provider: "opencode",
@@ -1036,6 +1013,252 @@ describe("ProviderModelPicker", () => {
       await expect.element(page.getByText("Unavailable")).not.toBeInTheDocument();
     } finally {
       await mounted.cleanup();
+    }
+  });
+});
+
+// Every way out of the open panel: picking a row, picking the row that is already
+// selected, clicking away, Escape, arrow keys, and an in-app navigation. A panel that
+// survives any of them leaves the composer blocked behind a popup the user cannot close.
+describe("ProviderModelPicker dismissal", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    localStorage.clear();
+  });
+
+  const lockedClaude = {
+    provider: "claudeAgent",
+    model: "claude-opus-4-6",
+    lockedProvider: "claudeAgent",
+  } as const;
+
+  function pickerAccount(
+    instanceId: ProviderInstanceId,
+    provider: ProviderKind,
+    label: string,
+    isDefault: boolean,
+    enabled = true,
+  ) {
+    return { instanceId, provider, label, enabled, isDefault };
+  }
+
+  function codexAccountProps(model: "gpt-5-codex" | "retired-codex-model") {
+    return {
+      provider: "codex",
+      model,
+      lockedProvider: "codex",
+      selectedProviderInstanceId: "codex",
+      providerInstances: [
+        pickerAccount("codex", "codex", "Personal", true),
+        pickerAccount("codex_work", "codex", "Work", false),
+      ],
+      providers: [
+        providerStatus("codex"),
+        providerStatus("codex", { instanceId: "codex_work", displayName: "Work" }),
+      ],
+    } as const;
+  }
+
+  function openMenuPopups(): Element[] {
+    return Array.from(document.querySelectorAll('[data-slot="menu-popup"]'));
+  }
+
+  function triggerButton(): HTMLElement {
+    const trigger = document.querySelector<HTMLElement>('[data-slot="menu-trigger"]');
+    if (!trigger) throw new Error("picker trigger is missing");
+    return trigger;
+  }
+
+  async function waitForMenu(count: number) {
+    await vi.waitFor(() => expect(openMenuPopups()).toHaveLength(count));
+  }
+
+  async function expectTriggerFocused() {
+    await vi.waitFor(() => expect(document.activeElement).toBe(triggerButton()));
+  }
+
+  async function openMenu() {
+    await page.getByRole("button").click();
+    await waitForMenu(1);
+  }
+
+  async function withPicker(
+    props: Parameters<typeof mountPicker>[0],
+    run: (mounted: Awaited<ReturnType<typeof mountPicker>>) => Promise<void>,
+    { open = true } = {},
+  ) {
+    const mounted = await mountPicker(props);
+    try {
+      if (open) await openMenu();
+      await run(mounted);
+    } finally {
+      await mounted.cleanup();
+    }
+  }
+
+  it.each([
+    {
+      title: "closes after picking another model",
+      option: "Claude Sonnet 4.6",
+      expected: ["claudeAgent", "claude-sonnet-4-6", "claudeAgent"],
+    },
+    {
+      title: "closes when the model already in use is picked again",
+      option: "Claude Opus 4.6",
+      expected: undefined,
+    },
+  ] as const)("$title", async ({ option, expected }) => {
+    await withPicker(lockedClaude, async (mounted) => {
+      await page.getByRole("menuitemradio", { name: option }).click();
+
+      await waitForMenu(0);
+      if (expected) {
+        expect(mounted.onProviderModelChange).toHaveBeenCalledWith(...expected);
+      }
+    });
+  });
+
+  it.each(["gpt-5-codex", "retired-codex-model"] as const)(
+    "closes when the account already in use is picked again without replacing %s",
+    async (model) => {
+      await withPicker(codexAccountProps(model), async (mounted) => {
+        await page.getByRole("menuitemradio", { name: "Personal" }).click();
+
+        await waitForMenu(0);
+        expect(mounted.onProviderModelChange).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it("keeps the picker open when choosing another provider's checked account", async () => {
+    await withPicker(
+      {
+        provider: "codex",
+        model: "gpt-5-codex",
+        lockedProvider: null,
+        providerInstances: [
+          pickerAccount("claudeAgent", "claudeAgent", "Personal Claude", true),
+          pickerAccount("claudeAgent_work", "claudeAgent", "Work Claude", false, false),
+        ],
+        providers: [providerStatus("codex"), providerStatus("claudeAgent")],
+      },
+      async (mounted) => {
+        await page.getByRole("menuitem", { name: "Claude", exact: true }).click();
+        const account = page.getByRole("menuitemradio", { name: "Personal Claude" });
+        await expect.element(account).toHaveAttribute("aria-checked", "true");
+        await account.click();
+
+        expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+          "claudeAgent",
+          "claude-opus-4-6",
+          "claudeAgent",
+        );
+        expect(triggerButton().getAttribute("aria-expanded")).toBe("true");
+        await expect
+          .element(page.getByRole("menuitemradio", { name: "Claude Sonnet 4.6" }))
+          .toBeVisible();
+      },
+    );
+  });
+
+  it("closes on Escape and returns focus to the trigger", async () => {
+    await withPicker(lockedClaude, async () => {
+      await userEvent.keyboard("{Escape}");
+      await waitForMenu(0);
+      await expectTriggerFocused();
+      expect(triggerButton().getAttribute("aria-expanded")).toBe("false");
+    });
+  });
+
+  it("closes after an arrow-key selection", async () => {
+    await withPicker(lockedClaude, async (mounted) => {
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+      await vi.waitFor(() =>
+        expect(mounted.onProviderModelChange).toHaveBeenCalledWith(
+          "claudeAgent",
+          "claude-sonnet-4-6",
+          "claudeAgent",
+        ),
+      );
+      await waitForMenu(0);
+      await expectTriggerFocused();
+    });
+  });
+
+  it("closes when the user clicks outside the panel", async () => {
+    await withPicker(lockedClaude, async (mounted) => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, cancelable: true }),
+      );
+
+      await waitForMenu(0);
+      expect(mounted.onProviderModelChange).not.toHaveBeenCalled();
+    });
+  });
+
+  it("closes when the app navigates while it is open", async () => {
+    await withPicker(
+      lockedClaude,
+      async () => {
+        const pushSpy = vi.spyOn(appHistory, "push").mockImplementation(() => undefined);
+        try {
+          await openMenu();
+          pushSpy.mockRestore();
+          appHistory.push("/settings");
+          await waitForMenu(0);
+        } finally {
+          pushSpy.mockRestore();
+        }
+      },
+      { open: false },
+    );
+  });
+
+  it("closes before opening provider settings from its own row", async () => {
+    await withPicker(
+      {
+        provider: "codex",
+        model: "gpt-5-codex",
+        lockedProvider: null,
+        providers: [providerStatus("codex")],
+      },
+      async () => {
+        const pushSpy = vi.spyOn(appHistory, "push").mockImplementation(() => undefined);
+        try {
+          await openMenu();
+          await page.getByRole("menuitem", { name: "Add Providers" }).click();
+          await waitForMenu(0);
+          expect(pushSpy).toHaveBeenCalledWith("/settings?section=providers");
+        } finally {
+          pushSpy.mockRestore();
+        }
+      },
+      { open: false },
+    );
+  });
+
+  it("closes when the picker becomes disabled while open", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const picker = (disabled: boolean) => (
+      <ProviderModelPicker
+        provider="claudeAgent"
+        model="claude-opus-4-6"
+        lockedProvider="claudeAgent"
+        modelOptionsByProvider={MODEL_OPTIONS_BY_PROVIDER}
+        onProviderModelChange={vi.fn()}
+        disabled={disabled}
+      />
+    );
+
+    const screen = await render(picker(false), { container: host });
+    try {
+      await openMenu();
+      await screen.rerender(picker(true));
+      await waitForMenu(0);
+    } finally {
+      await screen.unmount();
+      host.remove();
     }
   });
 });

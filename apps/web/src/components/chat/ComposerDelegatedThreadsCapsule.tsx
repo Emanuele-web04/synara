@@ -6,7 +6,7 @@
 // Exports: ComposerDelegatedThreadsCapsule
 
 import type { ThreadId } from "@synara/contracts";
-import { formatModelDisplayName } from "@synara/shared/model";
+import { formatModelDisplayName, storedModelDisplaySlug } from "@synara/shared/model";
 import { useMemo } from "react";
 
 import { useTranslation } from "~/i18n";
@@ -56,7 +56,11 @@ function DelegatedThreadsPopoverRows({
             detail={thread.summary.latestReplyPreview ?? null}
             provider={modelSelection.provider}
             status={thread.status}
-            model={formatModelDisplayName(modelSelection.model) ?? modelSelection.model}
+            model={
+              formatModelDisplayName(
+                storedModelDisplaySlug(modelSelection.model, modelSelection.provider),
+              ) ?? modelSelection.model
+            }
             elapsed={elapsedMs === null ? null : formatClockDuration(elapsedMs)}
             onOpen={() => onOpenThread(thread.threadId)}
           />

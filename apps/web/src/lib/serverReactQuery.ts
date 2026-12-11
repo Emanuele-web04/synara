@@ -21,6 +21,7 @@ import {
 } from "~/wsNativeApi";
 import {
   EXPENSIVE_READ_RETRY_OPTIONS,
+  expensiveReadErrorRefetchInterval,
   expensiveReadRetryDelay,
   shouldRetryExpensiveRead,
 } from "./expensiveReadRetry";
@@ -623,7 +624,9 @@ export function serverRecapQueryOptions(
     },
     // Opening the Inbox always shows today's latest numbers.
     refetchOnMount: live ? "always" : true,
-    refetchInterval: live ? 5 * 60_000 : false,
+    // Recover from exhausted transport capacity while the Inbox is still open.
+    refetchInterval: (query) =>
+      expensiveReadErrorRefetchInterval(query) || (live ? 5 * 60_000 : false),
     refetchOnWindowFocus: false,
     // A transient read failure must not strand the recap until its next five-minute poll.
     // Capacity is retried by the transport; permanent host verdicts stay actionable.

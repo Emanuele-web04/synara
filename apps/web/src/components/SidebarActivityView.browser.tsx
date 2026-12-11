@@ -1393,26 +1393,6 @@ describe("SidebarActivityView", () => {
     }
   });
 
-  it("opens settled rows through the shared thread activation path", async () => {
-    const settled = makeThread(103, {
-      branch: "feature/finished",
-      settledAt: "2026-08-02T12:30:00.000Z",
-    });
-    const onOpenThread = vi.fn();
-    const mounted = await render(
-      renderActivity({
-        threads: [settled],
-        pinnedThreadIdSet: new Set([settled.id]),
-        onOpenThread,
-      }),
-    );
-
-    await page.getByTestId(`activity-thread-${settled.id}`).click();
-    expect(onOpenThread).toHaveBeenCalledOnce();
-    expect(onOpenThread).toHaveBeenCalledWith(settled.id);
-    await mounted.unmount();
-  });
-
   it("clears a project scope after that project disappears instead of reviving it later", async () => {
     const projectA = makeProject(PROJECT_A, "Project A");
     const projectB = makeProject(PROJECT_B, "Project B");

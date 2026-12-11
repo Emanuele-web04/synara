@@ -47,6 +47,7 @@ const MAX_BATCH_BYTES = 64 * 1024;
 const MAX_EVENT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 8_000;
 const FLUSH_INTERVAL_MS = 30_000;
+const IDLE_ACTIVE_DAY_CHECK_INTERVAL_MS = 15 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_COUNTER = 1_000_000_000_000;
 const MAX_DURATION_MS = 86_400_000;
@@ -142,7 +143,9 @@ export class ProductAnalytics {
   private hasExplicitConsent = false;
   private installId: string | null = null;
   private queue: QueuedEvent[] = [];
+  private started = false;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private timerIntervalMs: number | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private controller: AbortController | null = null;
   private failures = 0;
@@ -212,15 +215,38 @@ export class ProductAnalytics {
   private readonly fetcher: typeof fetch;
 
   start(): void {
-    if (!this.initialized || this.disposed || this.timer) return;
+    if (!this.initialized || this.disposed || this.started) return;
+    this.started = true;
     this.reliability.start();
+    this.trackActiveDay();
+    this.syncFlushTimer();
+    if (this.enabled && !this.retryTimer) void this.flush();
+  }
+
+  private syncFlushTimer(): void {
+    if (!this.started || !this.enabled || this.disposed) {
+      if (this.timer) {
+        clearInterval(this.timer);
+        this.timer = null;
+        this.timerIntervalMs = null;
+      }
+      return;
+    }
+    const desiredMs =
+      this.queue.length > 0 ||
+      (this.installId !== null && this.hostUsage.peek(this.installId) !== null)
+        ? FLUSH_INTERVAL_MS
+        : IDLE_ACTIVE_DAY_CHECK_INTERVAL_MS;
+    if (this.timer && this.timerIntervalMs === desiredMs) return;
+    if (this.timer) {
+      clearInterval(this.timer);
+    }
+    this.timerIntervalMs = desiredMs;
     this.timer = setInterval(() => {
       this.trackActiveDay();
       void this.flush();
-    }, FLUSH_INTERVAL_MS);
+    }, desiredMs);
     this.timer.unref?.();
-    this.trackActiveDay();
-    if (this.enabled && !this.retryTimer) void this.flush();
   }
 
   /** One app.active per UTC day while the app runs, so long sessions count every day. */
@@ -292,6 +318,7 @@ export class ProductAnalytics {
         this.installId = null;
         this.activeDay = null;
       }
+      this.syncFlushTimer();
       // Companion collection must stop even if disk cleanup or consent persistence fails.
       this.notify();
       let cleanupError: unknown;
@@ -327,8 +354,9 @@ export class ProductAnalytics {
         throw error;
       }
       this.failures = 0;
-      if (this.timer) this.trackActiveDay();
-      if (this.timer && !this.retryTimer) void this.flush();
+      if (this.started) this.trackActiveDay();
+      this.syncFlushTimer();
+      if (this.started && !this.retryTimer) void this.flush();
     }
     if (value) this.notify();
     return this.getState();
@@ -353,7 +381,8 @@ export class ProductAnalytics {
       this.queue.push(envelope);
       if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
       this.persistQueue();
-      if (this.timer && !this.retryTimer) void this.flush();
+      this.syncFlushTimer();
+      if (this.started && !this.retryTimer) void this.flush();
     } catch {
       // Analytics never affects the observed product action.
     }
@@ -377,8 +406,10 @@ export class ProductAnalytics {
     const anonymousEvents = batch[0] !== undefined && !("installId" in batch[0]);
     const hostWindow = batch.length === 0 ? this.hostUsage.peek(this.installId) : null;
     // A capability probe holds unsupported cohorts; host windows use their own receipt.
-    if (batch.length === 0 && !hostWindow && (this.queue.length === 0 || this.cohortSupported))
+    if (batch.length === 0 && !hostWindow && (this.queue.length === 0 || this.cohortSupported)) {
+      this.syncFlushTimer();
       return;
+    }
     this.flushing = true;
     const epoch = this.epoch;
     const controller = new AbortController();
@@ -474,6 +505,7 @@ export class ProductAnalytics {
           (this.installId !== null && this.hostUsage.peek(this.installId) !== null))
       )
         void this.flush();
+      else this.syncFlushTimer();
     }
   }
 
@@ -481,10 +513,12 @@ export class ProductAnalytics {
     this.reliability.dispose();
     if (this.disposed) return;
     this.disposed = true;
+    this.started = false;
     this.epoch += 1;
     if (this.timer) clearInterval(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.timer = null;
+    this.timerIntervalMs = null;
     this.retryTimer = null;
     this.controller?.abort();
     this.controller = null;

@@ -1,5 +1,6 @@
 // Owns durable, account-scoped cloud erasure and access fencing.
 // Provider outages retry through the existing API maintenance loop.
+import type { AccountActivity } from "./accountActivity";
 import type { BillingService } from "./billing/service";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -14,6 +15,7 @@ export function createAccountDeletionService(options: {
   verifier: AccountIdentityVerifier;
   avatarStorage?: AvatarStorage;
   billing?: BillingService;
+  accountActivity?: AccountActivity;
 }) {
   const { db } = options;
 
@@ -70,6 +72,7 @@ export function createAccountDeletionService(options: {
             set: { deletedAt: new Date(), accessGranted: false },
           });
       }
+      await options.accountActivity?.erase(tx, userId);
       await tx
         .insert(schema.accountDeletions)
         .values({

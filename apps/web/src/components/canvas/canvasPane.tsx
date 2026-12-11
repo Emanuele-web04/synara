@@ -45,6 +45,23 @@ export function openCanvasPane(threadId: ThreadId, workId: string, pageId?: stri
 }
 
 /**
+ * Opens the design a chat last worked on beside it, on the page that chat is linked to.
+ * Resolves false when the chat has no design yet.
+ */
+export async function openChatCanvasPane(threadId: ThreadId): Promise<boolean> {
+  const api = ensureNativeApi().canvas;
+  const work = (await api.list({ threadId, limit: 1 })).works[0];
+  if (!work) return false;
+  const document = await api.get({ workId: work.id });
+  openCanvasPane(
+    threadId,
+    work.id,
+    document.chats.find((chat) => chat.threadId === threadId)?.pageId,
+  );
+  return true;
+}
+
+/**
  * Shows the canvas an agent works on beside the chat that writes it, through the dock's one
  * routing rule for agent-triggered panes (dockPaneOpenRequest.ts): the pane is remembered on
  * that chat's dock, only the chat on screen is hydrated, and focus stays where it is.

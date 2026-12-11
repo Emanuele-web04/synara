@@ -391,20 +391,6 @@ describe("operations backed by a broken capability", () => {
   });
 });
 
-describe("hardware buttons", () => {
-  it("presses every button the chassis draws", async () => {
-    const { backend } = await makeBackend(ALL_OK);
-
-    // Volume reaches the guest as a HID Consumer-page event (page 0x0C,
-    // 0xE9/0xEA) rather than an Indigo button source, which is the encoding
-    // Simulator.app's own Increase/Decrease Volume menu items use. Verified on
-    // a booted iPhone 17 Pro by the volume HUD appearing in the framebuffer.
-    for (const button of ["home", "lock", "volume-up", "volume-down"] as const) {
-      await expect(backend.pressButton(DEVICE, button)).resolves.toBeUndefined();
-    }
-  });
-});
-
 describe("a broken input path", () => {
   it("fails tap precisely while accessibility keeps working", async () => {
     const { backend } = await makeBackend({

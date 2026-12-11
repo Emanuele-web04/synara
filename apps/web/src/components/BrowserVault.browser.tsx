@@ -9,7 +9,6 @@ const harness = vi.hoisted(() => ({ api: undefined as BrowserVaultMethods | unde
 vi.mock("~/nativeApi", () => ({ readNativeApi: () => ({ browser: { vault: harness.api } }) }));
 import { BrowserVaultButton, BrowserVaultDialog } from "./BrowserVault";
 import { BrowserCookieImport } from "./BrowserCookieImport";
-import { SafariAccessOnboarding, SAFARI_ACCESS_STORAGE_KEY } from "./SafariAccessOnboarding";
 
 let state: BrowserVaultSnapshot;
 let changed: () => void;
@@ -60,12 +59,10 @@ beforeEach(() => {
 });
 
 describe("browser saved logins", () => {
-  it("still reports actual permission denial after continuing past Safari setup", async () => {
+  it("reports actual Safari permission denial without a setup sheet in the way", async () => {
     const previous = window.desktopBridge;
-    const previousDecision = localStorage.getItem(SAFARI_ACCESS_STORAGE_KEY);
     const api = harness.api!;
     try {
-      localStorage.removeItem(SAFARI_ACCESS_STORAGE_KEY);
       window.desktopBridge = {
         ...previous,
         safariAccess: {
@@ -86,24 +83,15 @@ describe("browser saved logins", () => {
         platform: "macos",
       });
       await render(
-        <SafariAccessOnboarding>
-          <BrowserCookieImport
-            api={api}
-            destination={{
-              threadId: ThreadId.makeUnsafe("cookie-test"),
-              tabId: "tab",
-              origin: "https://example.test",
-            }}
-          />
-        </SafariAccessOnboarding>,
+        <BrowserCookieImport
+          api={api}
+          destination={{
+            threadId: ThreadId.makeUnsafe("cookie-test"),
+            tabId: "tab",
+            origin: "https://example.test",
+          }}
+        />,
       );
-      await page.getByRole("button", { name: "Open System Settings" }).click();
-      await expect
-        .element(page.getByRole("status"))
-        .toHaveTextContent(
-          "System Settings is open. Once Synara is switched on, quit and reopen it.",
-        );
-      await page.getByRole("button", { name: "Not now" }).click();
       await page.getByRole("button", { name: "Import browser cookies" }).click();
       await page.getByRole("button", { name: "Import for this site" }).click();
       await expect.element(page.getByRole("status")).toHaveTextContent("macOS denied access");
@@ -111,8 +99,6 @@ describe("browser saved logins", () => {
     } finally {
       if (previous) window.desktopBridge = previous;
       else delete window.desktopBridge;
-      if (previousDecision === null) localStorage.removeItem(SAFARI_ACCESS_STORAGE_KEY);
-      else localStorage.setItem(SAFARI_ACCESS_STORAGE_KEY, previousDecision);
     }
   });
 

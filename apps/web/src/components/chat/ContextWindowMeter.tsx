@@ -1,7 +1,9 @@
 import {
   type ContextWindowSnapshot,
   deriveContextWindowMeterDisplay,
+  formatContextWindowSelectionLabel,
   formatContextWindowTokens,
+  inferContextWindowSelectionValue,
   formatCostUsd,
 } from "~/lib/contextWindow";
 import { useState } from "react";
@@ -30,6 +32,12 @@ export function ContextWindowMeter(props: {
   const [open, setOpen] = useState(false);
   const nowMs = useNowMs(open && usage.claudeCache != null, 10_000);
   const display = deriveContextWindowMeterDisplay(usage);
+  // Auto reads as the window it resolved to ("400k" for a 367k threshold), not "Auto".
+  const autoCompactTargetLabel =
+    activeWindowLabel === "Auto"
+      ? (formatContextWindowSelectionLabel(inferContextWindowSelectionValue(usage.maxTokens)) ??
+        activeWindowLabel)
+      : activeWindowLabel;
   const radius = 6;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (display.normalizedPercentage / 100) * circumference;
@@ -116,18 +124,16 @@ export function ContextWindowMeter(props: {
               {display.tokenUsageLabel} {t("chat:tokensUsedSoFar")}
             </div>
           )}
-          {usage.maxTokens !== null ? (
+          {/* The usage line already ends in the limit ("30k / 367k"). */}
+          {usage.maxTokens !== null && !display.hasReliableTokenRatio ? (
             <div className="text-ui leading-snug text-muted-foreground">
               {t("chat:activeContextLimit")} {formatContextWindowTokens(usage.maxTokens)}{" "}
               {t("chat:tokens")}
             </div>
           ) : null}
           {props.showClaudeCache && activeWindowLabel ? (
-            <div className="max-w-72 space-y-1 text-ui leading-snug text-muted-foreground">
-              <div>
-                {t("chat:autoCompactTarget")} {activeWindowLabel}
-              </div>
-              <p className="leading-relaxed">{t("chat:theSessionSAutoCompactTargetCanBeLower")}</p>
+            <div className="text-ui leading-snug text-muted-foreground">
+              {t("chat:autoCompactTarget")} {autoCompactTargetLabel}
             </div>
           ) : null}
           {pendingWindowLabel ? (

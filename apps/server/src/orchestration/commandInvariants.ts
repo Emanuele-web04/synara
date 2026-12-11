@@ -30,6 +30,9 @@ import { Effect } from "effect";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
 
+// Delegation Stop uses the ordinary durable interrupt event with a turn-bound target.
+export const MATE_DELEGATION_STOP_COMMAND_PREFIX = "mates:exact-turn-stop:";
+
 function invariantError(commandType: string, detail: string): OrchestrationCommandInvariantError {
   return new OrchestrationCommandInvariantError({
     commandType,

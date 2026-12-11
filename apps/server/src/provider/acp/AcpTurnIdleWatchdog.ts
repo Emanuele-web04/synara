@@ -19,6 +19,7 @@
  *
  * @module AcpTurnIdleWatchdog
  */
+import type { TurnIdleTimeout } from "@synara/contracts";
 import { Effect, Fiber, Scope } from "effect";
 
 /**
@@ -38,6 +39,16 @@ export function isAcpTurnProgressEventTag(tag: string): boolean {
     default:
       return false;
   }
+}
+
+export interface TurnIdlePolicy {
+  readonly readTurnIdleTimeout?: () => TurnIdleTimeout;
+}
+
+export function turnIdleBudgetMs(policy: TurnIdlePolicy | undefined, fallbackMs: number): number {
+  const choice = policy?.readTurnIdleTimeout?.() ?? "default";
+  if (choice === "off") return Infinity;
+  return choice === "default" ? fallbackMs : Number(choice) * 60_000;
 }
 
 export interface AcpTurnIdleWatchdogParams {

@@ -139,7 +139,6 @@ function PredictionRow({
               {prediction ? (
                 <ComposerPredictionGhost
                   suggestion={prediction}
-                  layoutKey={row ? "row" : "block"}
                   className="col-start-1 row-start-1 self-start"
                 />
               ) : null}

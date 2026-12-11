@@ -2,7 +2,7 @@ import { type ProjectId, type ProviderInstanceId, ThreadId } from "@synara/contr
 import { getDefaultModel } from "@synara/shared/model";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { startTransition, useMemo } from "react";
+import { useMemo } from "react";
 import {
   getProviderInstanceOptions,
   newChatDefaultForProvider,
@@ -27,6 +27,7 @@ import {
 } from "../composerDraftStore";
 import {
   applyGroupWorkerRoutingDefaults,
+  isGroupContainerThreadCandidate,
   resolveGroupContainerThreadDefaults,
 } from "../lib/groupWorkerRouting";
 import {
@@ -444,10 +445,15 @@ export function useHandleNewThread() {
         defaultEnvMode,
         defaultRuntimeMode: resolveNewThreadRuntimeMode(),
       });
-      const containerDefaults = await resolveGroupContainerThreadDefaults({
+      const containerDefaults = isGroupContainerThreadCandidate({
         projectId,
         entryPoint,
-      });
+      })
+        ? await resolveGroupContainerThreadDefaults({
+            projectId,
+            entryPoint,
+          })
+        : null;
       const committed = await stageDraftNavigation({
         signal: navigationSignal,
         // Keep the previous routed draft alive while the destination loads. Replacing the
@@ -467,20 +473,16 @@ export function useHandleNewThread() {
           }
           applyProviderOverride(threadId);
         },
-        // Mark the draft-landing navigation as a transition so the new route
-        // subtree renders interruptibly and the browser can paint the chat
-        // mount loader immediately instead of freezing on the synchronous commit.
+        // Navigate directly for a fresh empty draft so explicit Cmd+N / New chat
+        // actions commit at high priority on the next frame instead of waiting behind
+        // a deferred concurrent transition.
         navigate: () =>
           navigation?.deferNavigation
             ? Promise.resolve()
-            : new Promise<void>((resolve, reject) => {
-                startTransition(() => {
-                  navigate({
-                    to: "/$threadId",
-                    params: { threadId },
-                    ...(navigation?.search ? { search: navigation.search } : {}),
-                  }).then(resolve, reject);
-                });
+            : navigate({
+                to: "/$threadId",
+                params: { threadId },
+                ...(navigation?.search ? { search: navigation.search } : {}),
               }),
         // TanStack resolves an older navigate() promise when a newer navigation supersedes it.
         // Verify the committed route before deleting the previous project draft.

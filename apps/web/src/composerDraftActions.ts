@@ -27,6 +27,7 @@ import {
   composerFileDedupKey,
   deleteDraftComposerImageBlobs,
   deletePersistedComposerImageBlobs,
+  deleteQueuedTurnComposerImageBlobs,
   mergeComposerImages,
   revokeDraftComposerImagePreviewUrls,
   revokeDraftPreviewUrls,
@@ -1378,6 +1379,7 @@ export const createComposerDraftStoreState =
       );
       if (removedQueuedTurn) {
         revokeQueuedTurnPreviewUrls(removedQueuedTurn);
+        deleteQueuedTurnComposerImageBlobs(removedQueuedTurn, () => get().draftsByThreadId);
       }
       set((state) => {
         const current = state.draftsByThreadId[threadId];
@@ -1402,6 +1404,65 @@ export const createComposerDraftStoreState =
         }
         return { draftsByThreadId: nextDraftsByThreadId };
       });
+    },
+    resolveQueuedTurnPendingImages: (threadId, queuedTurnId, resolution) => {
+      if (threadId.length === 0 || queuedTurnId.length === 0) {
+        return;
+      }
+      if (resolution.images.length === 0 && !resolution.missingBlobKeys?.length) {
+        return;
+      }
+      let discardedImages: ComposerImageAttachment[] = [];
+      set((state) => {
+        const current = state.draftsByThreadId[threadId];
+        const index = current?.queuedTurns.findIndex((entry) => entry.id === queuedTurnId) ?? -1;
+        const queuedTurn = index >= 0 ? current?.queuedTurns[index] : undefined;
+        if (!current || queuedTurn?.kind !== "chat" || !queuedTurn.pendingBlobImages?.length) {
+          discardedImages = resolution.images;
+          return state;
+        }
+        const pendingBlobKeys = new Set(
+          queuedTurn.pendingBlobImages.flatMap((image) => (image.blobKey ? [image.blobKey] : [])),
+        );
+        const knownImageIds = new Set(queuedTurn.images.map((image) => image.id));
+        const acceptedImages = resolution.images.filter(
+          (image) =>
+            image.blobKey !== undefined &&
+            pendingBlobKeys.has(image.blobKey) &&
+            !knownImageIds.has(image.id),
+        );
+        const acceptedKeys = new Set(acceptedImages.map((image) => image.blobKey));
+        discardedImages = resolution.images.filter((image) => !acceptedKeys.has(image.blobKey));
+        const missingKeys = new Set(queuedTurn.missingBlobImageKeys);
+        for (const key of resolution.missingBlobKeys ?? []) {
+          if (pendingBlobKeys.has(key)) missingKeys.add(key);
+        }
+        if (
+          acceptedImages.length === 0 &&
+          missingKeys.size === (queuedTurn.missingBlobImageKeys?.length ?? 0)
+        ) {
+          return state;
+        }
+        const pendingBlobImages = queuedTurn.pendingBlobImages.filter(
+          (image) => !acceptedKeys.has(image.blobKey),
+        );
+        const queuedTurns = [...current.queuedTurns];
+        queuedTurns[index] = {
+          ...queuedTurn,
+          images: [...queuedTurn.images, ...acceptedImages],
+          pendingBlobImages,
+          missingBlobImageKeys: [...missingKeys].filter((key) => !acceptedKeys.has(key)),
+        };
+        return {
+          draftsByThreadId: {
+            ...state.draftsByThreadId,
+            [threadId]: { ...current, queuedTurns },
+          },
+        };
+      });
+      for (const image of discardedImages) {
+        revokeObjectPreviewUrl(image.previewUrl);
+      }
     },
     // Only a waiting queue records the stop: a message queued after Stop was
     // typed with the stop in mind and keeps sending as before.

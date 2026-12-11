@@ -3,6 +3,7 @@ import type { CanvasCodeFlavor } from "@synara/shared/designCanvasCode";
 import type { t as translate } from "~/i18n";
 import { downloadBlob } from "~/lib/browserDownload";
 import type { CanvasExportTarget } from "~/lib/canvasExport";
+import { copyPngBlobToDesktopClipboard, hasDesktopPngClipboard } from "~/lib/desktopClipboard";
 import {
   combinedPdfOrder,
   combinedPdfQuality,
@@ -178,19 +179,22 @@ export async function copySelectionAsPng(
 ) {
   const nodes = exportNodes(editor, items);
   if (nodes.length === 0) return false;
-  const { exportCanvasComposite } = await import("~/lib/canvasExport");
-  // The promise form keeps the user gesture while the assets load and the image renders.
-  await navigator.clipboard.write([
-    new ClipboardItem({
-      "image/png": loadCanvasAssets(editor.work.id, editor.work.assets).then((assets) =>
-        exportCanvasComposite(
-          nodes.map(({ target, origin }) => ({ target, origin })),
-          assets,
-          Math.max(1, window.devicePixelRatio || 1),
-        ),
-      ),
-    }),
-  ]);
+  // The exporter's module and the work's assets load at once, then the image renders.
+  const png = Promise.all([
+    import("~/lib/canvasExport"),
+    loadCanvasAssets(editor.work.id, editor.work.assets),
+  ]).then(([{ exportCanvasComposite }, assets]) =>
+    exportCanvasComposite(
+      nodes.map(({ target, origin }) => ({ target, origin })),
+      assets,
+      Math.max(1, window.devicePixelRatio || 1),
+    ),
+  );
+  // The desktop app writes through its own clipboard, which needs neither focus nor a gesture.
+  if (hasDesktopPngClipboard() && (await copyPngBlobToDesktopClipboard(await png))) return true;
+  // The page's clipboard needs the user gesture, so the write starts before anything is
+  // awaited; the promise form keeps the gesture while the module loads and the image renders.
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   return true;
 }
 

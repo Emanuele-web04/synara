@@ -1,12 +1,13 @@
 import net from "node:net";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { accountFetch } from "./accountHttp.ts";
+import { accountFetch, createServerAccountClient } from "./accountHttp.ts";
 
 const servers: net.Server[] = [];
 const sockets = new Set<net.Socket>();
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const socket of sockets) socket.destroy();
   sockets.clear();
   await Promise.all(
@@ -73,4 +74,19 @@ describe("accountFetch", () => {
     expect(await second.json()).toEqual({ method: "POST", auth: "Bearer test" });
     expect(server.connections()).toBe(1);
   }, 15_000);
+});
+
+describe("createServerAccountClient", () => {
+  it("sends a stored identity's requests to its configured address", async () => {
+    const server = await startServer();
+    const address = server.url.replace(/\/$/, "");
+    vi.stubEnv("SYNARA_ACCOUNT_URL", address);
+    vi.stubEnv("SYNARA_ACCOUNT_ISSUER", "http://identity.invalid/api/v1");
+
+    // `.invalid` never resolves, so a connection proves the request used the address;
+    // the stub's body is not instance metadata, so decoding it may fail afterwards.
+    const client = createServerAccountClient("http://identity.invalid");
+    await client.instance().catch(() => undefined);
+    expect(server.connections()).toBe(1);
+  });
 });

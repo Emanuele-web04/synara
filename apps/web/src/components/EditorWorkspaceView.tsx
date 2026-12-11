@@ -57,6 +57,7 @@ import { cn } from "~/lib/utils";
 import { useTheme } from "~/hooks/useTheme";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { NATIVE_EDITOR_ON } from "~/betaFeatures";
+import { CountBadge } from "./ui/count-badge";
 import { Skeleton } from "./ui/skeleton";
 import {
   ChatHeaderButton,
@@ -306,11 +307,7 @@ function DiffFilesSidebar(props: {
           {t("workspace:triageOutcome_changedFiles")}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {props.files.length > 0 ? (
-            <span className="rounded-full bg-muted px-1.5 text-ui-xs font-medium text-muted-foreground tabular-nums">
-              {props.files.length}
-            </span>
-          ) : null}
+          <CountBadge count={props.files.length} />
           {props.optionsControl}
         </div>
       </div>

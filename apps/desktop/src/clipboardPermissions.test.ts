@@ -22,23 +22,20 @@ describe("clipboard permissions", () => {
       ),
     ).toBe(true);
   });
-  it.each([
-    "synara://app",
-    "synara-canary://app",
-    "synara-cua://app",
-    "synara-beta://app",
-    "synara-remote://app",
-  ])("allows foreground copy buttons on the %s desktop origin", (origin) => {
-    const url = `${origin}/index.html`;
-    expect(
-      isClipboardWritePermission(
-        requester(url),
-        "clipboard-sanitized-write",
-        { isMainFrame: true, requestingUrl: url, embeddingOrigin: origin },
-        origin,
-      ),
-    ).toBe(true);
-  });
+  it.each(["synara://app", "synara-canary://app", "synara-cua://app", "synara-remote://app"])(
+    "allows foreground copy buttons on the %s desktop origin",
+    (origin) => {
+      const url = `${origin}/index.html`;
+      expect(
+        isClipboardWritePermission(
+          requester(url),
+          "clipboard-sanitized-write",
+          { isMainFrame: true, requestingUrl: url, embeddingOrigin: origin },
+          origin,
+        ),
+      ).toBe(true);
+    },
+  );
   it.each([
     "synara-beta://app",
     "synara-remote://evil.test",

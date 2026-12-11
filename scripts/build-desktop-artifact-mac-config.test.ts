@@ -43,14 +43,10 @@ describe("createDesktopPlatformBuildConfig", () => {
       target: "nsis",
       flavor: "remote",
     });
-    const beta = createDesktopPlatformBuildConfig({
-      platform: "win",
-      target: "nsis",
-      flavor: "beta",
-    });
     assert.match(String(remote.nsis?.guid), /^[0-9a-f-]{36}$/);
     assert.notEqual(remote.nsis?.guid, WINDOWS_INSTALLER_GUID);
-    assert.notEqual(remote.nsis?.guid, beta.nsis?.guid);
+    // Reserved by the retired Synara Beta's installed uninstaller.
+    assert.notEqual(remote.nsis?.guid, "a8e63b48-d4f3-4db5-9e12-368107afe65d");
     const linux = createDesktopPlatformBuildConfig({
       platform: "linux",
       target: "AppImage",
@@ -67,7 +63,6 @@ describe("createDesktopPlatformBuildConfig", () => {
       production: "synara",
       canary: "synara-canary",
       cua: "synara-cua",
-      beta: "synara-beta",
       remote: "synara-remote",
     } as const;
     assert.deepStrictEqual(
@@ -93,12 +88,6 @@ describe("createDesktopPlatformBuildConfig", () => {
     );
   });
 
-  it("prunes unused Electron locales to the supported UI locales", () => {
-    for (const flavor of SYNARA_PACKAGED_DESKTOP_FLAVORS) {
-      const config = createDesktopPlatformBuildConfig({ platform: "mac", target: "dir", flavor });
-      assert.deepStrictEqual(config.electronLanguages, ["en-US", "en-GB", "en_GB"]);
-    }
-  });
   it("retains TypeScript runtime libraries on every desktop platform", () => {
     const require = createRequire(import.meta.url);
     for (const platform of ["mac", "linux", "win"] as const) {

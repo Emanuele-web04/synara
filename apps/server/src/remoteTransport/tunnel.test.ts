@@ -6,7 +6,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, expect, it, vi } from "vitest";
 import { reportReliabilityIssue } from "../reliability";
 import { initializeRemoteTlsIdentity, remoteTlsAnchor } from "./certificates";
-import { connectRemoteWebSocket, RemoteTlsServer } from "./tunnel";
+import { connectRemoteTls, connectRemoteWebSocket, RemoteTlsServer } from "./tunnel";
 
 vi.mock("../reliability", () => ({ reportReliabilityIssue: vi.fn() }));
 
@@ -59,4 +59,77 @@ it("does not count an admitted inner upgrade", async () => {
   (await inner).terminate();
   expect(accept).toHaveBeenCalledOnce();
   expect(reportReliabilityIssue).not.toHaveBeenCalled();
+});
+
+it("negotiates permessage-deflate with no-context-takeover and stays compatible with uncompressed clients", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "synara-tunnel-deflate-"));
+  cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
+  const identity = await initializeRemoteTlsIdentity(
+    path.join(directory, "identity.json"),
+    "deflate-fixture",
+  );
+  const payload = JSON.stringify({
+    kind: "snapshot",
+    items: Array.from({ length: 400 }, (_, i) => ({
+      id: `item-${i}`,
+      text: "Repeated snapshot payload content for compression verification.",
+    })),
+  });
+  const tunnel = new RemoteTlsServer({
+    identity,
+    accept: (socket) => {
+      socket.on("message", () => socket.send(payload));
+    },
+  });
+  cleanups.push(() => tunnel.close());
+  const listener = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  listener.on("connection", (socket) => tunnel.accept(socket));
+  cleanups.push(async () => {
+    for (const socket of listener.clients) socket.terminate();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  });
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP");
+
+  const runClient = async (deflate: boolean) => {
+    const outer = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    cleanups.push(() => outer.terminate());
+    await once(outer, "open");
+    let outerWireBytes = 0;
+    outer.on("message", (chunk: WebSocket.RawData) => {
+      outerWireBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
+    });
+    const secure = await connectRemoteTls(outer, remoteTlsAnchor(identity));
+    const inner = new WebSocket(`ws://host-deflate-fixture.synara.invalid/v2/rpc`, {
+      createConnection: () => secure,
+      perMessageDeflate: deflate
+        ? { clientNoContextTakeover: true, serverNoContextTakeover: true }
+        : false,
+    });
+    cleanups.push(() => inner.terminate());
+    let negotiatedHeader = "";
+    inner.on("upgrade", (res) => {
+      negotiatedHeader = String(res.headers["sec-websocket-extensions"] ?? "");
+    });
+    await once(inner, "open");
+    outerWireBytes = 0;
+    const receivedPromise = once(inner, "message");
+    inner.send("get");
+    const [received] = await receivedPromise;
+    const text = Buffer.isBuffer(received) ? received.toString("utf8") : String(received);
+    inner.close();
+    return { negotiatedHeader, text, outerWireBytes };
+  };
+
+  const compressed = await runClient(true);
+  expect(compressed.negotiatedHeader).toContain("permessage-deflate");
+  expect(compressed.negotiatedHeader).toContain("server_no_context_takeover");
+  expect(compressed.text).toBe(payload);
+
+  const uncompressed = await runClient(false);
+  expect(uncompressed.negotiatedHeader).toBe("");
+  expect(uncompressed.text).toBe(payload);
+
+  expect(compressed.outerWireBytes).toBeLessThan(uncompressed.outerWireBytes / 5);
 });

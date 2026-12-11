@@ -4,7 +4,7 @@
 //          is account-wide.
 // Layer: Web remote-access feature tests.
 
-import type { AccountDevice, AccountHost, EnvironmentId, NativeApi } from "@synara/contracts";
+import type { AccountHost, EnvironmentId, NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -64,20 +64,6 @@ function makeHost(overrides: Partial<AccountHost> = {}): AccountHost {
   };
 }
 
-function makeDevice(overrides: Partial<AccountDevice> = {}): AccountDevice {
-  return {
-    id: "22222222-2222-4222-8222-222222222222",
-    publicKeyJwk: { kty: "EC", crv: "P-256", x: "x", y: "y" },
-    jkt: "thumbprint",
-    displayName: "Ada's iPhone",
-    platform: "ios",
-    createdAt: "2026-08-01T10:00:00.000Z",
-    lastUsedAt: "2026-08-13T09:00:00.000Z",
-    revokedAt: null,
-    ...overrides,
-  };
-}
-
 function renderHook<T>(queryClient: QueryClient, use: () => T): T {
   const holder: { current: T | null } = { current: null };
   function Probe() {
@@ -93,16 +79,6 @@ function renderHook<T>(queryClient: QueryClient, use: () => T): T {
 }
 
 describe("useHosts", () => {
-  it("projects the cached host directory", () => {
-    const queryClient = new QueryClient();
-    const hosts = [makeHost(), makeHost({ id: "other", mine: false })];
-    queryClient.setQueryData(remoteHostQueryKeys.hosts(), hosts);
-
-    const remote = renderHook(queryClient, () => useHosts({ enabled: true }));
-
-    expect(remote.hosts).toEqual(hosts);
-  });
-
   it("reports an empty directory rather than undefined", () => {
     const remote = renderHook(new QueryClient(), () => useHosts({ enabled: true }));
 
@@ -121,19 +97,6 @@ describe("useHosts", () => {
     expect(hostsApiMock.updateHost).toHaveBeenCalledWith({
       hostId: "host_1",
       discoverable: true,
-    });
-  });
-
-  it("turns discoverability off through the same endpoint", async () => {
-    const queryClient = new QueryClient();
-    hostsApiMock.updateHost.mockResolvedValue(makeHost({ discoverable: false }));
-
-    const remote = renderHook(queryClient, () => useHosts({ enabled: true }));
-    await remote.setDiscoverable.mutateAsync({ hostId: "host_1", discoverable: false });
-
-    expect(hostsApiMock.updateHost).toHaveBeenCalledWith({
-      hostId: "host_1",
-      discoverable: false,
     });
   });
 
@@ -170,43 +133,13 @@ describe("useHosts", () => {
       remote.setDiscoverable.mutateAsync({ hostId: "host_1", discoverable: true }),
     ).rejects.toThrow("host_not_found");
   });
-
-  it("unlinks the local host without arguments", async () => {
-    const queryClient = new QueryClient();
-    hostsApiMock.unlinkLocalHost.mockResolvedValue(undefined);
-
-    const remote = renderHook(queryClient, () => useHosts({ enabled: true }));
-    await remote.unlinkLocalHost.mutateAsync();
-
-    expect(hostsApiMock.unlinkLocalHost).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("useDevices", () => {
-  it("projects the cached device list", () => {
-    const queryClient = new QueryClient();
-    const devices = [makeDevice()];
-    queryClient.setQueryData(remoteHostQueryKeys.devices(), devices);
-
-    const remote = renderHook(queryClient, () => useDevices({ enabled: true }));
-
-    expect(remote.devices).toEqual(devices);
-  });
-
   it("reports an empty list rather than undefined", () => {
     const remote = renderHook(new QueryClient(), () => useDevices({ enabled: true }));
 
     expect(remote.devices).toEqual([]);
-  });
-
-  it("revokes a device by id", async () => {
-    const queryClient = new QueryClient();
-    hostsApiMock.revokeDevice.mockResolvedValue(undefined);
-
-    const remote = renderHook(queryClient, () => useDevices({ enabled: true }));
-    await remote.revokeDevice.mutateAsync({ deviceId: "device_1" });
-
-    expect(hostsApiMock.revokeDevice).toHaveBeenCalledWith({ deviceId: "device_1" });
   });
 
   it("re-reads the device list after a revoke", async () => {

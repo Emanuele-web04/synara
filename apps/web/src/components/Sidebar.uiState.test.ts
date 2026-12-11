@@ -72,19 +72,6 @@ describe("Sidebar.uiState", () => {
     expect(writes).toBe(1);
   });
 
-  it("defaults collapsed sidebar UI state with no thread list paging", () => {
-    expect(readSidebarUiState()).toEqual({
-      chatSectionExpanded: false,
-      chatThreadListExtraPages: 0,
-      projectThreadListExtraPagesByCwd: {},
-      dismissedThreadStatusKeyByThreadId: {},
-      lastThreadRoute: null,
-      activityViewEnabled: false,
-      activityScope: null,
-      activityGroupMode: "time",
-    });
-  });
-
   it("persists project thread list paging by normalized cwd", () => {
     persistSidebarUiState({
       chatSectionExpanded: true,

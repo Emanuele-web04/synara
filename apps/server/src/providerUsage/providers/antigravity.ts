@@ -1,5 +1,6 @@
 // FILE: providerUsage/providers/antigravity.ts
-// Purpose: Convert the native Antigravity `/usage` report into Synara's live usage snapshot.
+// Purpose: Convert the native Antigravity quota report (`agy usage`, or `/usage` on older CLIs)
+// into Synara's live usage snapshot.
 // The CLI owns Google sign-in, credential storage, and refresh.
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -24,8 +25,12 @@ const PROVIDER = "antigravity";
 const SOURCE = "antigravity-cli";
 // Earlier versions may send /usage to the model as a regular prompt in print mode.
 const MINIMUM_NATIVE_USAGE_VERSION = "1.1.11";
+// `agy usage` reads the quota without a model turn. Signed out, it says so and exits, where
+// `--print /usage` starts a Google sign-in.
+const USAGE_COMMAND_VERSION = "1.5.22";
 const VERSION_PROBE_TIMEOUT_MS = 3_000;
 const SIGN_IN_PROMPT = "Authentication required. Please visit the URL to log in";
+const USAGE_SIGN_IN_PROMPT = "Please sign in to view account usage";
 const WINDOW_MINUTES = { "5h": 300, weekly: 10_080 } as const;
 
 // Preserve the primary Gemini window labels selected by the existing usage rings.
@@ -53,14 +58,15 @@ function readLimit(value: unknown, groupName: string): ServerProviderUsageLimit 
   };
 }
 
-// Only accept the CLI-owned command result. A model response is never a quota report.
-function readLimits(stdout: string): ServerProviderUsageLimit[] | undefined {
+// Only accept the CLI-owned command result. A model response is never a quota report; only
+// print mode can run one, and `agy usage` reports no turn count.
+function readLimits(stdout: string, printMode: boolean): ServerProviderUsageLimit[] | undefined {
   const report = asRecord(JSON.parse(stdout));
   const command = asRecord(report?.command);
   const groups = asRecord(command?.data)?.groups;
   if (
     report?.status !== "SUCCESS" ||
-    report.num_turns !== 0 ||
+    (printMode && report.num_turns !== 0) ||
     command?.name !== "usage" ||
     !Array.isArray(groups)
   ) {
@@ -111,21 +117,24 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
         return unavailable();
       }
 
+      const printMode = compareSemverVersions(version, USAGE_COMMAND_VERSION) < 0;
       const result = await runAntigravityHelperProcess(
         binaryPath,
-        [
-          "--print",
-          "/usage",
-          "--output-format",
-          "json",
-          "--print-timeout",
-          "10s",
-          "--settings",
-          '{"disableSlashCommands":false}',
-          "--disable-slash-commands=false",
-          "--log-file",
-          join(cwd, "agy.log"),
-        ],
+        printMode
+          ? [
+              "--print",
+              "/usage",
+              "--output-format",
+              "json",
+              "--print-timeout",
+              "10s",
+              "--settings",
+              '{"disableSlashCommands":false}',
+              "--disable-slash-commands=false",
+              "--log-file",
+              join(cwd, "agy.log"),
+            ]
+          : ["usage", "--json"],
         {
           cwd,
           baseEnvironment,
@@ -133,10 +142,10 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
           stopOnStderr: SIGN_IN_PROMPT,
         },
       );
-      if (result.stderr.includes(SIGN_IN_PROMPT))
+      if (result.stderr.includes(SIGN_IN_PROMPT) || result.stderr.includes(USAGE_SIGN_IN_PROMPT))
         return needsAuthSnapshot(PROVIDER, ctx.nowMs, SOURCE);
       if (result.code === 0) {
-        const limits = readLimits(result.stdout);
+        const limits = readLimits(result.stdout, printMode);
         if (limits)
           return buildSnapshot({
             provider: PROVIDER,

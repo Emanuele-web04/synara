@@ -106,6 +106,47 @@ function humanizeMcpServerTool(server: string, tool: string): string | null {
   return `${normalizedServer}: ${normalizedTool}`;
 }
 
+/**
+ * Splits an MCP tool identifier into its server and tool halves.
+ *
+ * Claude names tools `mcp__<server>__<tool>`; Code Mode metadata names them
+ * `<server>.<tool>` (for example `searxng.web_url_read`). Paths and URLs are
+ * rejected so a filesystem path can never be misread as a server call.
+ */
+export function parseMcpToolPair(
+  value: string,
+): { readonly server: string; readonly tool: string } | null {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("/") || trimmed.includes("://")) {
+    return null;
+  }
+  if (trimmed.startsWith("mcp__")) {
+    const [, server, tool, ...rest] = trimmed.split("__");
+    if (!server || !tool) {
+      return null;
+    }
+    return { server, tool: [tool, ...rest].join("__") };
+  }
+  const separator = trimmed.indexOf(".");
+  if (separator <= 0 || separator === trimmed.length - 1) {
+    return null;
+  }
+  return { server: trimmed.slice(0, separator), tool: trimmed.slice(separator + 1) };
+}
+
+/** Humanized `server: tool` label for an MCP tool identifier, or null. */
+export function humanizeMcpToolPair(value: string): string | null {
+  const pair = parseMcpToolPair(value);
+  return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
+}
+
+const CODE_MODE_TOOL_NAMES = new Set(["execute", "executecode", "codemode", "codemodeexecute"]);
+
+/** Whether a provider tool name is a Code Mode script wrapper such as `execute`. */
+export function isCodeModeToolName(value: string | null | undefined): boolean {
+  return CODE_MODE_TOOL_NAMES.has(value?.toLowerCase().replace(/[^a-z]/g, "") ?? "");
+}
+
 export interface ReadableToolTitleInput {
   readonly title?: string | null;
   readonly fallbackLabel: string;
@@ -462,6 +503,36 @@ const SYNARA_MCP_TOOL_PRESENTATIONS = {
     running: "Synara is stopping an automation",
     completed: "Synara stopped an automation",
     failed: "Synara couldn't stop an automation",
+  },
+  synara_mates_list: {
+    running: "Synara is checking your mates",
+    completed: "Synara checked your mates",
+    failed: "Synara couldn't check your mates",
+  },
+  synara_mate_delegate: {
+    running: "Synara is handing this off to a mate",
+    completed: "Synara handed this off to a mate",
+    failed: "Synara couldn't hand this off to a mate",
+  },
+  synara_mate_delegations: {
+    running: "Synara is checking hand-offs",
+    completed: "Synara checked hand-offs",
+    failed: "Synara couldn't check hand-offs",
+  },
+  synara_mate_propose: {
+    running: "Synara is proposing a mate",
+    completed: "Synara proposed a mate",
+    failed: "Synara couldn't propose a mate",
+  },
+  synara_mate_suggest: {
+    running: "Synara is suggesting mates",
+    completed: "Synara suggested mates",
+    failed: "Synara couldn't suggest mates",
+  },
+  synara_mate_add_project: {
+    running: "Synara is adding a project",
+    completed: "Synara added a project",
+    failed: "Synara couldn't add a project",
   },
   ...SYNARA_BROWSER_TOOL_PRESENTATIONS,
   ...SYNARA_COMPUTER_TOOL_PRESENTATIONS,
@@ -942,6 +1013,42 @@ const SYNARA_MCP_TOOL_PRESENTATION_KEYS = {
     completed: "chat:synaraStoppedAnAutomation",
     failed: "chat:synaraCouldnTStopAnAutomation",
     cancelled: "common:synaraStoppedStoppingAnAutomation",
+  },
+  synara_mates_list: {
+    running: "chat:synaraIsCheckingYourMates",
+    completed: "chat:synaraCheckedYourMates",
+    failed: "chat:synaraCouldnTCheckYourMates",
+    cancelled: "common:synaraStoppedCheckingYourMates",
+  },
+  synara_mate_delegate: {
+    running: "chat:synaraIsHandingThisOffToABot",
+    completed: "chat:synaraHandedThisOffToABot",
+    failed: "chat:synaraCouldnTHandThisOffToABot",
+    cancelled: "common:synaraStoppedHandingThisOffToABot",
+  },
+  synara_mate_delegations: {
+    running: "chat:synaraIsCheckingHandOffs",
+    completed: "chat:synaraCheckedHandOffs",
+    failed: "chat:synaraCouldnTCheckHandOffs",
+    cancelled: "common:synaraStoppedCheckingHandOffs",
+  },
+  synara_mate_propose: {
+    running: "chat:synaraIsProposingABot",
+    completed: "chat:synaraProposedABot",
+    failed: "chat:synaraCouldnTProposeABot",
+    cancelled: "common:synaraStoppedProposingABot",
+  },
+  synara_mate_suggest: {
+    running: "chat:synaraIsSuggestingMates",
+    completed: "chat:synaraSuggestedMates",
+    failed: "chat:synaraCouldnTSuggestMates",
+    cancelled: "common:synaraStoppedSuggestingMates",
+  },
+  synara_mate_add_project: {
+    running: "chat:synaraIsAddingAProject",
+    completed: "chat:synaraAddedAProject",
+    failed: "chat:synaraCouldnTAddAProject",
+    cancelled: "common:synaraStoppedAddingAProject",
   },
   synara_browser_status: {
     running: "common:checkBrowserStatus",

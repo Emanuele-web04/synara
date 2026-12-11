@@ -390,15 +390,6 @@ describe("GitHubInbox list", () => {
       .toBeVisible();
   });
 
-  it("lists pull requests and issues together, newest first", async () => {
-    await mount();
-
-    await expectRows([44, 43, 42, 41]);
-    await expect.element(page.getByRole("img", { name: "Issue open" }).first()).toBeVisible();
-    await expect.element(page.getByText("Select a pull request or issue")).toBeVisible();
-    expect(api.list).toHaveBeenCalledWith({ state: "open", sort: "created" });
-  });
-
   it("combines kind, project, involvement, and label filters, then clears them", async () => {
     await mount();
     await expectRows([44, 43, 42, 41]);

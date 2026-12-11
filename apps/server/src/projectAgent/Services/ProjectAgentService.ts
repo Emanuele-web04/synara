@@ -64,6 +64,15 @@ import type { Effect, Stream } from "effect";
 import type { ProjectAgentServiceError } from "../Errors.ts";
 import type { ProjectAgentPrincipal } from "../principal.ts";
 
+/** Server-side choices a caller makes for one configure call; never sent over the wire. */
+export interface ProjectAgentConfigureOptions {
+  /**
+   * A coordinator model change waits for the coordinator's next turn instead of running a
+   * check-in now (a mate's engine picked in its chat: each pick would otherwise spend a turn).
+   */
+  readonly rebindOnNextTurn?: boolean;
+}
+
 export interface ProjectAgentServiceShape {
   readonly notifyWorkItemChanged?: (input: {
     readonly projectId: ProjectId;
@@ -80,6 +89,7 @@ export interface ProjectAgentServiceShape {
   readonly configure: (
     input: ProjectAgentConfigureInput,
     principal: ProjectAgentPrincipal,
+    options?: ProjectAgentConfigureOptions,
   ) => Effect.Effect<ProjectAgentOverview, ProjectAgentServiceError>;
   readonly linkProject: (
     input: ProjectAgentLinkProjectInput,
@@ -318,6 +328,10 @@ export interface ProjectAgentServiceShape {
   readonly streamEvents: (
     input: ProjectAgentSubscribeInput,
   ) => Stream.Stream<ProjectAgentStreamEvent, ProjectAgentServiceError>;
+  /** Work-item updates of every Hub, for in-process consumers such as SynMate. */
+  readonly streamWorkItemEvents: () => Stream.Stream<
+    Extract<ProjectAgentStreamEvent, { readonly type: "work-item-upserted" }>
+  >;
 }
 
 export class ProjectAgentService extends ServiceMap.Service<

@@ -55,6 +55,8 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  dialogCapsulePrimaryButtonClassName,
+  dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
 } from "./ui/dialog";
 import { ComposerPickerSelectPopup } from "./chat/ComposerPickerMenuPopup";
@@ -863,7 +865,7 @@ export function CreateProjectDialog(props: {
           <Button
             variant="ghost"
             shape="capsule"
-            className="px-4 text-ui-lg sm:text-ui-lg"
+            className={dialogCapsuleSecondaryButtonClassName}
             onClick={() => handleOpenChange(false)}
             disabled={submitting && source === "local"}
           >
@@ -874,7 +876,7 @@ export function CreateProjectDialog(props: {
           <Button
             id={submitButtonId}
             variant="prominent"
-            className="px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg"
+            className={dialogCapsulePrimaryButtonClassName}
             onClick={() => void submit()}
             disabled={submitting}
           >

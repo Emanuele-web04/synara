@@ -359,6 +359,23 @@ describe("providerModelsQueryOptions", () => {
     expect(queryClient.getQueryData(options.queryKey)).toBeUndefined();
   });
 
+  it("shares one Antigravity catalog across projects", async () => {
+    const listModels = mockListModels(
+      vi.fn().mockResolvedValue({
+        models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro" }],
+        source: "antigravity.acp",
+        cached: false,
+      }),
+    );
+    const first = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/app" });
+    const other = providerModelsQueryOptions({ provider: "antigravity", cwd: "/work/site" });
+    const queryClient = new QueryClient();
+
+    expect(other.queryKey).toEqual(first.queryKey);
+    await queryClient.fetchQuery({ ...first, retry: 0 });
+    expect(listModels).toHaveBeenCalledWith({ provider: "antigravity" });
+  });
+
   it("caches runtime catalogs long enough to skip respawning provider CLIs", () => {
     // Server-side catalogs persist across restarts (30min fresh / 24h SWR), so
     // the client keeps a matching window; OMP stays short to revalidate its

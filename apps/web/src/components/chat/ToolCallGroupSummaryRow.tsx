@@ -2,17 +2,18 @@
 // Purpose: One-line disclosure for a run of tool calls, read as a verb summary
 //          ("Read 2 files, ran 3 commands, 1 failed, 1 running") that expands
 //          to the rows. LiveToolCallLine is the working indicator's line for
-//          the call of the moment: its icon and sentence, or its failure.
+//          the call of the moment: its icon and sentence, or its failure,
+//          plus a forked Skill subagent's progress.
 // Layer: Web chat presentation component
 // Exports: ToolCallGroupSummaryRow, LiveToolCallLine
 // Depends on: DisclosureRegion/DisclosureChevron (shared disclosure motion)
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "../../i18n";
 
 import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
-import { DISCLOSURE_CLEANUP_BUFFER_MS, DISCLOSURE_TRANSITION_MS } from "~/lib/disclosureMotion";
+import { useDisclosurePresence } from "~/hooks/useDisclosurePresence";
 import {
   BackgroundTrayIcon,
   BotIcon,
@@ -40,6 +41,7 @@ import {
   workEntryFailureMetaText,
   workEntryLeftIcon,
 } from "./TimelineWorkEntryRow";
+import { SkillSubagentProgress } from "./SkillSubagentProgress";
 
 // One glyph per kind, matching the expanded rows; a mixed group wears the layers. Tool
 // calls and uncategorized calls keep their first entry's own mark (MCP server, Synara,
@@ -101,15 +103,20 @@ function ToolCallLineIcon(props: {
 // MCP server mark or tool glyph) and its sentence, truncated. A failed call
 // adds the failure the expanded row states ("Failed · exit 1"); the indicator
 // sets the failure tone around it.
-export function LiveToolCallLine(props: { entry: WorkLogEntry; failed: boolean }) {
+export function LiveToolCallLine(props: {
+  entry: WorkLogEntry;
+  failed: boolean;
+  threadId?: string | null | undefined;
+}) {
   const { t } = useTranslation();
-  const { entry, failed } = props;
+  const { entry, failed, threadId } = props;
   const failureMetaText = failed ? workEntryFailureMetaText(entry) : null;
   return (
     <>
       <ToolCallLineIcon icon={workEntryLeftIcon(entry)} entry={entry} showFavicon />
       <span className="min-w-0 truncate" data-working-tool-call="true">
         {multiFileEditLabel(entry, t) ?? renderWorkEntrySentence(workEntryDisplayParts(entry, t))}
+        <SkillSubagentProgress workEntry={entry} threadId={threadId} running={!failed} />
         {failureMetaText ? (
           <>
             {" · "}
@@ -131,21 +138,8 @@ export function ToolCallGroupSummaryRow(props: {
   renderChildren: () => ReactNode;
 }) {
   const { summary, open, onToggle, fontSizePx, renderChildren } = props;
-  const [keepChildrenMounted, setKeepChildrenMounted] = useState(open);
-
-  // Opening keeps the children mounted at once; only the delayed unmount needs a timer.
-  if (open && !keepChildrenMounted) setKeepChildrenMounted(true);
-
-  useEffect(() => {
-    if (open || !keepChildrenMounted) return;
-    const cleanup = window.setTimeout(
-      () => setKeepChildrenMounted(false),
-      DISCLOSURE_TRANSITION_MS + DISCLOSURE_CLEANUP_BUFFER_MS,
-    );
-    return () => window.clearTimeout(cleanup);
-  }, [keepChildrenMounted, open]);
-
-  const shouldRenderChildren = open || keepChildrenMounted;
+  // The children stay mounted through the close transition.
+  const shouldRenderChildren = useDisclosurePresence(open);
 
   return (
     <div>

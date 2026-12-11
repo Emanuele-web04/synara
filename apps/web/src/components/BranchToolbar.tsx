@@ -213,6 +213,7 @@ export function RuntimeUsageControls({
                 {runtimeModePending ? t("common:nextTurn") : ""}
               </span>
               <ChevronDownIcon
+                data-slot="chevron"
                 className={cn(
                   "size-3 shrink-0 opacity-70",
                   hideLabel ? "hidden" : "@max-[480px]:hidden",

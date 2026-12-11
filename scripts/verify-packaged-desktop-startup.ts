@@ -378,7 +378,6 @@ export function createPackagedDesktopSmokeEnvironment(
     XDG_CACHE_HOME: join(root, "xdg-cache"),
     XDG_DATA_HOME: join(root, "xdg-data"),
     SYNARA_HOME: join(root, "synara-home"),
-    SYNARA_BETA_HOME: join(root, "synara-beta-home"),
     SYNARA_REMOTE_HOME: join(root, "synara-remote-home"),
     SYNARA_DISABLE_AUTO_UPDATE: "1",
     ELECTRON_ENABLE_LOGGING: "1",
@@ -395,7 +394,6 @@ export function createPackagedDesktopSmokeEnvironment(
     env.XDG_CACHE_HOME,
     env.XDG_DATA_HOME,
     env.SYNARA_HOME,
-    env.SYNARA_BETA_HOME,
     env.SYNARA_REMOTE_HOME,
   ]) {
     if (path) mkdirSync(path, { recursive: true });
@@ -405,9 +403,7 @@ export function createPackagedDesktopSmokeEnvironment(
       env.HOME!,
       "Library",
       "Application Support",
-      options.executableName === "synara-beta" || options.executableName === "synara-remote"
-        ? options.executableName
-        : "synara",
+      options.executableName === "synara-remote" ? options.executableName : "synara",
     );
     mkdirSync(userDataPath, { recursive: true });
     // Prevent the packaged app's update-only icon repair from registering this
@@ -517,11 +513,7 @@ export async function verifyPackagedDesktopStartup(
     await verifyPackagedRuntimeDependencies(launch.runtime, env, options.timeoutMs);
     // Isolated release flavors never use Stable's data home.
     const appHome =
-      options.executableName === "synara-remote"
-        ? env.SYNARA_REMOTE_HOME!
-        : options.executableName === "synara-beta"
-          ? env.SYNARA_BETA_HOME!
-          : env.SYNARA_HOME!;
+      options.executableName === "synara-remote" ? env.SYNARA_REMOTE_HOME! : env.SYNARA_HOME!;
     logDirectory = join(appHome, "userdata", "logs");
     const logPath = join(logDirectory, "desktop-main.log");
     child = spawn(launch.command, [...launch.args], {

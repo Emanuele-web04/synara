@@ -16,7 +16,7 @@ import { buildExpandedImagePreview, type ExpandedImagePreview } from "./Expanded
 import { useTranslation } from "~/i18n";
 
 interface ComposerImageAttachmentChipProps {
-  image: ComposerImageAttachment;
+  image: Pick<ComposerImageAttachment, "id" | "name" | "previewUrl" | "source">;
   images: readonly ComposerImageAttachment[];
   nonPersisted: boolean;
   onExpandImage: (preview: ExpandedImagePreview) => void;

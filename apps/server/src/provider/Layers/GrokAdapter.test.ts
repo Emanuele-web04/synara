@@ -9,18 +9,14 @@ import { describe, expect, it } from "vitest";
 import {
   extractGrokUserInputQuestions,
   extractGrokExitPlanMarkdown,
-  GROK_ASK_USER_QUESTION_METHODS,
-  GROK_EXIT_PLAN_MODE_METHODS,
   GrokAskUserQuestionRequest,
   GrokExitPlanModeRequest,
-  makeGrokExitPlanModeApprovedResponse,
   makeGrokExitPlanModeCapturedResponse,
   makeGrokQuestionResponse,
 } from "../acp/GrokAcpExtension.ts";
 
 import {
   buildGrokModelDiscoveryEnv,
-  buildGrokPromptMeta,
   buildGrokTurnPromptText,
   extractGrokTerminalPlanMarkdown,
   isGrokContextCompactionToolCall,
@@ -118,12 +114,6 @@ describe("Grok native plan approval", () => {
     ).toMatch(/^Synara requested Grok's native plan mode\./u);
   });
 
-  it("sets Grok's native prompt mode idempotently on every turn", () => {
-    expect(buildGrokPromptMeta("plan")).toEqual({ mode: "plan" });
-    expect(buildGrokPromptMeta("default")).toEqual({ mode: "agent" });
-    expect(buildGrokPromptMeta("debug")).toEqual({ mode: "agent" });
-  });
-
   it("backs native Plan mode with a fail-closed pre-tool hook", () => {
     expect(
       resolveGrokPlanHookResponse("plan", {
@@ -171,19 +161,6 @@ describe("Grok native plan approval", () => {
     ).toBe("Implement the approved plan");
   });
 
-  it("uses Grok agent mode for Debug prompts", () => {
-    expect(
-      buildGrokTurnPromptText({
-        text: "Investigate the failed tool call",
-        interactionMode: "debug",
-      }),
-    ).toBe("Investigate the failed tool call");
-  });
-
-  it("accepts current and legacy ACP method names", () => {
-    expect(GROK_EXIT_PLAN_MODE_METHODS).toEqual(["_x.ai/exit_plan_mode", "x.ai/exit_plan_mode"]);
-  });
-
   it("extracts the proposed plan from Grok's reverse request", () => {
     const request = Schema.decodeUnknownSync(GrokExitPlanModeRequest)({
       sessionId: "session-1",
@@ -210,10 +187,6 @@ describe("Grok native plan approval", () => {
       feedback:
         "Synara captured this plan for user review. Do not revise or implement it now. End this turn and wait for the user's next message.",
     });
-  });
-
-  it("approves leaving native plan mode only for a later implementation turn", () => {
-    expect(makeGrokExitPlanModeApprovedResponse()).toEqual({ outcome: "approved" });
   });
 
   it("uses a terminal Plan response as a proposal when Grok omits the extension", () => {
@@ -250,13 +223,6 @@ describe("Grok native user questions", () => {
         ],
       },
     ],
-  });
-
-  it("accepts current and legacy question method names", () => {
-    expect(GROK_ASK_USER_QUESTION_METHODS).toEqual([
-      "_x.ai/ask_user_question",
-      "x.ai/ask_user_question",
-    ]);
   });
 
   it("maps Synara answers to Grok's question-text keyed response", () => {

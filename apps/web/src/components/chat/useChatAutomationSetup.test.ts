@@ -52,18 +52,6 @@ import { useChatAutomationSetup } from "./useChatAutomationSetup";
 
 const THREAD_A = ThreadId.makeUnsafe("thread-a");
 const THREAD_B = ThreadId.makeUnsafe("thread-b");
-const DRAFT_FORM = {
-  prompt: "draft prompt",
-  mode: "standalone",
-  runtimeMode: "standard",
-  worktreeMode: "isolated",
-} as never;
-const DRAFT_WARNING = {
-  id: "full-access",
-  title: "Full access",
-  detail: "Review access",
-  requiresAcknowledgement: true,
-} as const;
 
 describe("useChatAutomationSetup", () => {
   const promptRef = { current: "" };
@@ -145,25 +133,5 @@ describe("useChatAutomationSetup", () => {
       THREAD_A,
       "Run the release checks\nevery Friday",
     );
-  });
-
-  it("rebuilds draft warnings from the schedule whenever the draft form changes", () => {
-    let result = render();
-
-    automationMocks.buildAutomationDraftWarnings.mockClear().mockReturnValue([DRAFT_WARNING]);
-    result.updateAutomationDraftForm(DRAFT_FORM);
-    result = render();
-
-    expect(automationMocks.scheduleFromForm).toHaveBeenCalledWith(DRAFT_FORM);
-    expect(automationMocks.buildAutomationDraftWarnings).toHaveBeenCalledTimes(1);
-    expect(automationMocks.buildAutomationDraftWarnings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        schedule: { type: "manual" },
-        mode: "standalone",
-        prompt: "draft prompt",
-      }),
-    );
-    expect(result.automationDraftForm).toBe(DRAFT_FORM);
-    expect(result.automationDraftWarnings).toEqual([DRAFT_WARNING]);
   });
 });

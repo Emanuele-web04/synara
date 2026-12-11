@@ -3658,6 +3658,51 @@ describe("OrchestrationEngine", () => {
     await runtime.dispose();
   });
 
+  it("restores projection rows before releasing callers of an interrupted repair", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
+    try {
+      const projectId = asProjectId("interrupted-repair");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("create-interrupted-repair"),
+          projectId,
+          title: "Keep this project",
+          workspaceRoot: "/tmp/interrupted-repair",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      const projectRows = sql`SELECT project_id FROM projection_projects WHERE project_id = ${projectId}`;
+      const cursors = sql`SELECT * FROM projection_state ORDER BY projector`;
+      const before = await system.run(cursors);
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
+
+      const started = Promise.withResolvers<void>();
+      Object.assign(projectionPipeline, {
+        bootstrap: Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
+      });
+      const leader = Effect.runFork(engine.repairState());
+      await started.promise;
+      expect(await system.run(projectRows)).toEqual([]);
+      const joiner = system.run(engine.repairState());
+      const rejected = expect(joiner).rejects.toThrow("Projection repair was interrupted");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await system.run(Fiber.interrupt(leader));
+      await rejected;
+
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
+      expect(await system.run(cursors)).toEqual(before);
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await expect(system.run(engine.repairState())).resolves.toBeDefined();
+    } finally {
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
+    }
+  });
+
   it("retires an empty existing project when re-adding the same workspace root", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;
@@ -3888,50 +3933,6 @@ describe("OrchestrationEngine", () => {
     await system.dispose();
   });
 
-  it("rejects moving a Studio container onto another Studio workspace root", async () => {
-    const system = await createOrchestrationSystem();
-    const { engine } = system;
-    const createdAt = now();
-
-    await system.run(
-      engine.dispatch({
-        type: "project.create",
-        commandId: CommandId.makeUnsafe("cmd-studio-source-create"),
-        projectId: asProjectId("project-studio-source"),
-        kind: "studio",
-        title: "Studio",
-        workspaceRoot: "/tmp/synara-studio-source",
-        defaultModelSelection: null,
-        createdAt,
-      }),
-    );
-    await system.run(
-      engine.dispatch({
-        type: "project.create",
-        commandId: CommandId.makeUnsafe("cmd-studio-target-create"),
-        projectId: asProjectId("project-studio-target"),
-        kind: "studio",
-        title: "Studio",
-        workspaceRoot: "/tmp/synara-studio-target",
-        defaultModelSelection: null,
-        createdAt,
-      }),
-    );
-
-    await expect(
-      system.run(
-        engine.dispatch({
-          type: "project.meta.update",
-          commandId: CommandId.makeUnsafe("cmd-studio-target-root-update"),
-          projectId: asProjectId("project-studio-target"),
-          workspaceRoot: "/tmp/synara-studio-source",
-        }),
-      ),
-    ).rejects.toThrow("already uses workspace root");
-
-    await system.dispose();
-  });
-
   it("rejects duplicate thread creation", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;
@@ -4047,6 +4048,411 @@ describe("OrchestrationEngine", () => {
       expect(drained).toBe(true);
     } finally {
       fingerprintPoison.delete(poisonedCommandId);
+      await system.dispose();
+    }
+  });
+
+  it.each([
+    "checkpoint revert",
+    "conversation rollback",
+    "checkpoint revert after an ambiguous commit",
+    "checkpoint revert with an answer in another chat",
+  ] as const)(
+    "keeps the surviving turn and plan after %s with tool output eviction",
+    async (rewind) => {
+      const system = await createOrchestrationSystem();
+      const { engine } = system;
+      const threadId = ThreadId.makeUnsafe("rewind-large-output");
+      const responseThreadId =
+        rewind === "checkpoint revert with an answer in another chat"
+          ? ThreadId.makeUnsafe("rewind-other-chat")
+          : threadId;
+      const projectId = asProjectId("rewind-large-output-project");
+      const createdAt = now();
+      const turnIds = [asTurnId("retained-turn"), asTurnId("removed-turn")];
+      const messageIds = [asMessageId("retained-message"), asMessageId("removed-message")];
+      const planIds = ["retained-plan", "removed-plan"];
+      const questionId = asMessageId("retained-question");
+      const dispatch = (command: OrchestrationCommand) => system.run(engine.dispatch(command));
+      const createThread = (id: ThreadId) =>
+        dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe(`rewind-thread-${id}`),
+          threadId: id,
+          projectId,
+          title: "Rewind chat",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          branch: null,
+          worktreePath: null,
+          createdAt,
+        });
+      const recordQuestion = (id: ThreadId, questionAt: string, turnId?: TurnId) =>
+        dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.makeUnsafe("rewind-question"),
+          threadId: id,
+          ...(turnId !== undefined ? { turnId } : {}),
+          messageId: questionId,
+          asyncQuestions: [{ title: "Which option?" }],
+          createdAt: questionAt,
+        });
+
+      try {
+        await dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("rewind-project"),
+          projectId,
+          title: "Rewind project",
+          workspaceRoot: "/tmp/rewind-project",
+          defaultModelSelection: null,
+          createdAt,
+        });
+        await createThread(threadId);
+        for (const [index, turnId] of turnIds.entries()) {
+          const turnAt = new Date(Date.parse(createdAt) + index + 1).toISOString();
+          const messageId = messageIds[index]!;
+          await dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`rewind-start-${index}`),
+            threadId,
+            message: { messageId, role: "user", text: `Turn ${index + 1}`, attachments: [] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.message.user.bind-turn",
+            commandId: CommandId.makeUnsafe(`rewind-bind-${index}`),
+            threadId,
+            turnId,
+            messageId,
+            createdAt: turnAt,
+          });
+          if (index === 0 && responseThreadId === threadId) {
+            await recordQuestion(threadId, turnAt, turnId);
+          }
+          await dispatch({
+            type: "thread.turn.diff.complete",
+            commandId: CommandId.makeUnsafe(`rewind-checkpoint-${index}`),
+            threadId,
+            turnId,
+            checkpointTurnCount: index + 1,
+            checkpointRef: asCheckpointRef(`rewind-ref-${index}`),
+            status: "ready",
+            files: [],
+            createdAt: turnAt,
+            completedAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.proposed-plan.upsert",
+            commandId: CommandId.makeUnsafe(`rewind-plan-${index}`),
+            threadId,
+            proposedPlan: {
+              id: planIds[index]!,
+              turnId,
+              planMarkdown: `Plan ${index + 1}`,
+              implementedAt: null,
+              implementationThreadId: null,
+              createdAt: turnAt,
+              updatedAt: turnAt,
+            },
+            createdAt: turnAt,
+          });
+          await dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`rewind-ready-${index}`),
+            threadId,
+            session: {
+              threadId,
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              status: "ready",
+              activeTurnId: null,
+              lastError: null,
+              updatedAt: turnAt,
+            },
+            createdAt: turnAt,
+          });
+        }
+        await dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe("rewind-large-tool-output"),
+          threadId,
+          activity: {
+            id: EventId.makeUnsafe("rewind-large-tool-output"),
+            tone: "tool",
+            kind: "tool.completed",
+            summary: "Tool output",
+            payload: { output: "x".repeat(2 * 1024 * 1024) },
+            turnId: turnIds[1]!,
+            createdAt,
+          },
+          createdAt,
+        });
+
+        const rewindAt = new Date(Date.parse(createdAt) + 3).toISOString();
+        const completion = {
+          commandId: CommandId.makeUnsafe("rewind-complete"),
+          threadId,
+          createdAt: rewindAt,
+        };
+        const rewindCommand: OrchestrationCommand =
+          rewind === "conversation rollback"
+            ? {
+                ...completion,
+                type: "thread.conversation.rollback.complete",
+                messageId: messageIds[1]!,
+                numTurns: 1,
+                removedTurnIds: [turnIds[1]!],
+              }
+            : { ...completion, type: "thread.revert.complete", turnCount: 1 };
+        const originalTransaction = system.sql.withTransaction;
+        const transaction =
+          rewind === "checkpoint revert after an ambiguous commit"
+            ? vi
+                .spyOn(system.sql, "withTransaction")
+                .mockImplementationOnce((effect) =>
+                  originalTransaction(effect).pipe(
+                    Effect.andThen(Effect.die(new Error("connection failed after commit"))),
+                  ),
+                )
+            : undefined;
+        const { sequence: rewindSequence } = await dispatch(rewindCommand).finally(() =>
+          transaction?.mockRestore(),
+        );
+        const { sequence: resumeSequence } = await dispatch({
+          type: "thread.turn.resume",
+          commandId: CommandId.makeUnsafe("rewind-resume"),
+          threadId,
+          createdAt: rewindAt,
+        });
+        const [resume] = await system.run(
+          Stream.runCollect(
+            engine.readThreadEventsThrough(threadId, rewindSequence, resumeSequence),
+          ),
+        );
+        expect(resume).toMatchObject({
+          type: "thread.goal-continuation-requested",
+          payload: { sourceTurnId: turnIds[0] },
+        });
+
+        if (responseThreadId !== threadId) {
+          await createThread(responseThreadId);
+          await recordQuestion(responseThreadId, rewindAt);
+        }
+        const implementPlan = (planId: string) =>
+          dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`rewind-implement-${planId}`),
+            threadId: responseThreadId,
+            message: {
+              messageId: asMessageId(`rewind-implement-${planId}`),
+              role: "user",
+              text: "Implement this plan",
+              attachments: [],
+            },
+            sourceProposedPlan: { threadId, planId },
+            asyncUserInputResponse: { messageId: questionId, answers: ["First"] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt: rewindAt,
+          });
+        await expect(implementPlan(planIds[1]!)).rejects.toThrow("does not exist");
+        await expect(implementPlan(planIds[0]!)).resolves.toMatchObject({
+          sequence: expect.any(Number),
+        });
+      } finally {
+        await system.dispose();
+      }
+    },
+  );
+
+  it("compacts idle thread detail in commandReadModel beyond LRU cap while preserving durable replay and bind-turn", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine } = system;
+    const createdAt = now();
+    const projectId = asProjectId("project-lru-compact");
+
+    try {
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("cmd-project-lru-compact"),
+          projectId,
+          title: "LRU Compact",
+          workspaceRoot: "/tmp/project-lru-compact",
+          defaultModelSelection: null,
+          createdAt,
+        }),
+      );
+
+      const threadIds = Array.from({ length: 6 }, (_, index) =>
+        ThreadId.makeUnsafe(`thread-lru-${index}`),
+      );
+      for (const [index, threadId] of threadIds.entries()) {
+        await system.run(
+          engine.dispatch({
+            type: "thread.create",
+            commandId: CommandId.makeUnsafe(`cmd-create-lru-${index}`),
+            threadId,
+            projectId,
+            title: `LRU ${index}`,
+            modelSelection: { provider: "codex", model: "gpt-5-codex" },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          }),
+        );
+        await system.run(
+          engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`cmd-turn-lru-${index}`),
+            threadId,
+            message: {
+              messageId: asMessageId(`msg-user-lru-${index}`),
+              role: "user",
+              text: `hello from thread ${index}`,
+              attachments: [],
+            },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt,
+          }),
+        );
+        await system.run(
+          engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`cmd-session-ready-lru-${index}`),
+            threadId,
+            session: {
+              threadId,
+              status: "ready",
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: null,
+              lastError: null,
+              updatedAt: createdAt,
+            },
+            createdAt,
+          }),
+        );
+      }
+
+      const readModel = await system.run(engine.getReadModel());
+      const oldestThread = readModel.threads.find((entry) => entry.id === threadIds[0]);
+      const newestThread = readModel.threads.find((entry) => entry.id === threadIds[5]);
+      expect(oldestThread?.messages).toEqual([]);
+      expect(newestThread?.messages).toHaveLength(1);
+
+      // Tool output belongs to the durable transcript even when it would exhaust
+      // the entire idle cache. Keep its active turn and the smaller neighbour.
+      const largeThreadId = threadIds[5]!;
+      const neighbourId = threadIds[4]!;
+      const session = {
+        threadId: largeThreadId,
+        providerName: "codex",
+        runtimeMode: "approval-required" as const,
+        activeTurnId: null,
+        lastError: null,
+        updatedAt: createdAt,
+      };
+      const setStatus = (status: "running" | "ready") =>
+        system.run(
+          engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.makeUnsafe(`large-output-${status}`),
+            threadId: largeThreadId,
+            session: { ...session, status },
+            createdAt,
+          }),
+        );
+      await setStatus("running");
+      const payload = { data: { chunks: ["x".repeat(2 * 1024 * 1024)] } };
+      const recorded = await system.run(
+        engine.dispatch({
+          type: "thread.activity.append",
+          commandId: CommandId.makeUnsafe("large-output"),
+          threadId: largeThreadId,
+          activity: {
+            id: EventId.makeUnsafe("large-tool-output"),
+            tone: "tool",
+            kind: "tool.completed",
+            summary: "Tool output",
+            payload,
+            turnId: null,
+            createdAt,
+          },
+          createdAt,
+        }),
+      );
+      const active = (await system.run(engine.getReadModel())).threads.find(
+        (t) => t.id === largeThreadId,
+      );
+      expect(active?.activities.some((a) => a.id === "large-tool-output")).toBe(true);
+      await setStatus("ready");
+      const idle = (await system.run(engine.getReadModel())).threads;
+      expect(idle.find((t) => t.id === largeThreadId)?.activities).toHaveLength(0);
+      expect(idle.find((t) => t.id === neighbourId)?.messages).toHaveLength(1);
+      const replay = await system.run(
+        Stream.runCollect(
+          engine.readThreadEventsThrough(largeThreadId, recorded.sequence - 1, recorded.sequence),
+        ),
+      );
+      expect(replay[0]).toMatchObject({ payload: { activity: { payload } } });
+
+      const threadId = threadIds[0]!;
+      const questionId = asMessageId("async-question-after-compaction");
+      await system.run(
+        engine.dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.makeUnsafe("cmd-ask-after-compact"),
+          threadId,
+          messageId: questionId,
+          asyncQuestions: [{ title: "Which option?" }],
+          createdAt,
+        }),
+      );
+      const answer = (id: string) =>
+        system.run(
+          engine.dispatch({
+            type: "thread.turn.start",
+            commandId: CommandId.makeUnsafe(`cmd-answer-${id}`),
+            threadId,
+            message: {
+              messageId: asMessageId(id),
+              role: "user",
+              text: "Selected",
+              attachments: [],
+            },
+            asyncUserInputResponse: { messageId: questionId, answers: ["Selected"] },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            createdAt,
+          }),
+        );
+      await expect(answer("msg-user-lru-0")).rejects.toThrow("new response message id");
+      await expect(answer("fresh-response")).resolves.toMatchObject({
+        sequence: expect.any(Number),
+      });
+
+      // Even after commandReadModel compaction, bind-turn loads the user message lazily from SQLite.
+      await expect(
+        system.run(
+          engine.dispatch({
+            type: "thread.message.user.bind-turn",
+            commandId: CommandId.makeUnsafe("cmd-bind-turn-after-compact"),
+            threadId: threadIds[0]!,
+            messageId: asMessageId("msg-user-lru-0"),
+            turnId: TurnId.makeUnsafe("turn-after-compact"),
+            createdAt,
+          }),
+        ),
+      ).resolves.toMatchObject({ sequence: expect.any(Number) });
+    } finally {
       await system.dispose();
     }
   });

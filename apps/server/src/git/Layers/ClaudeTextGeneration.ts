@@ -18,6 +18,7 @@ import {
 } from "../Services/TextGeneration.ts";
 import {
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildAutomationIntentPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -41,6 +42,8 @@ import { buildClaudeInstanceProcessEnv } from "../../provider/claudeEnvironment.
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 const CLAUDE_SAFE_MODE_ENV_KEY = "CLAUDE_CODE_SAFE_MODE";
+const CLAUDE_AUXILIARY_SYSTEM_PROMPT =
+  "You are a concise structured-output generator. Follow the user prompt and return only valid JSON matching the requested schema.";
 
 const ClaudeOutputEnvelope = Schema.Struct({
   structured_output: Schema.Unknown,
@@ -215,6 +218,11 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
         "--model",
         resolveApiModelId(modelSelection),
         ...(effort ? ["--effort", effort] : []),
+        // Replace the full default coding-agent system prompt so auxiliary JSON
+        // calls (titles, branches, predictions) do not pay thousands of unused
+        // prompt tokens on every side-call.
+        "--system-prompt",
+        CLAUDE_AUXILIARY_SYSTEM_PROMPT,
         // Pure JSON generation over prompt text: no tools, so untrusted diff
         // or thread content cannot prompt-inject workspace reads or edits.
         "--tools",
@@ -552,6 +560,24 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       });
     });
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+    "ClaudeTextGeneration.extractMemoryNotes",
+  )(function* (input) {
+    const modelSelection = yield* requireClaudeModelSelection(
+      "extractMemoryNotes",
+      input.modelSelection,
+    );
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return yield* runClaudeJson({
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      modelSelection,
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -563,6 +589,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

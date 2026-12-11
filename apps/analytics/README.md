@@ -1,8 +1,11 @@
-# Synara analytics and Beta diagnostics
+# Synara analytics and desktop diagnostics
 
 This workspace owns the Cloudflare receiving Worker, private dashboard, D1
 migrations, legacy ingestion forwarder and their tests. It includes Product
-Overview, Providers, Tokens and Reliability, plus Beta release/crash diagnostics.
+Overview, Providers, Tokens and Reliability, plus Synara Remote release/crash
+diagnostics. Synara Beta is retired: `/v1/events` answers Beta-flavor uploads from
+installed Beta apps with `200` and discards them, and already-stored Beta history
+stays readable in the dashboard. The `synara-beta-*` resource names are historical.
 
 - Live: https://synara-beta-diagnostics.synara-orgs.workers.dev/#/product
 - Privacy and client contract: [diagnostics](../../docs/diagnostics.md).
@@ -85,8 +88,8 @@ procedure and order: bookmark, apply only this file, record it in `d1_migrations
 check `PRAGMA table_info(product_events)` shows `network` and `route`, then deploy the
 receiver. `0014` must already be applied. A receiver deployed before `0015` fails every
 product-event insert with 500. The previous receiver works against the migrated schema,
-but rejects the new iPhone/iPad connection failure values and Desktop Beta
-host reliability codes. Ship these client updates after the receiver. To undo
+but rejects the new iPhone/iPad connection failure values and the host reliability
+codes that only the retired Desktop Beta sent. Ship these client updates after the receiver. To undo
 the schema, drop the two columns.
 
 `POST /v1/product-events` accepts bounded, consented desktop/iOS/iPadOS reports;
@@ -98,7 +101,8 @@ project and active-thread counts, remain under that policy. Provider turns and
 token samples currently describe observed
 desktop completions, not account-wide billing or globally deduplicated execution.
 Native clients contribute lifecycle, feature, connection and request events under
-their own consent. Beta `/v1/events` keeps its separate collection policy but the same content exclusions; `/v1/crash` is retired.
+their own consent. Remote `/v1/events` keeps its separate collection policy but the same content exclusions;
+retired Beta-flavor events are acknowledged and discarded, and `/v1/crash` is retired.
 
 No local state, credentials, D1 data, R2 dumps or exports are tracked here.
 
@@ -111,7 +115,7 @@ migration-first rollout and queue/retry/privacy contract.
 
 ## Diagnostics content boundary
 
-Beta and Remote diagnostics keep fixed error/issue categories and numeric source
+Remote diagnostics and retained Beta history keep fixed error/issue categories and numeric source
 positions only. Error prose, log tails and raw crash memory are excluded for all
 flavors. Raw dump routes, including legacy forwarding/downloads, are retired.
 Old queue rows are reconstructed before upload; historical API reads are guarded.

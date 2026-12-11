@@ -12,7 +12,7 @@ export const THREAD_DETAIL_PREWARM_RELEASE_MS = 10_000;
 export const THREAD_DETAIL_PREWARM_LIMIT = 5;
 
 type TimeoutHandle = ReturnType<typeof setTimeout>;
-type RetainThreadDetailSubscription = (threadId: ThreadId) => () => void;
+type RetainThreadDetailSubscription = typeof retainThreadDetailSubscription;
 
 interface ThreadDetailPrewarmClock {
   setTimeout(callback: () => void, delayMs: number): TimeoutHandle;
@@ -120,16 +120,20 @@ export function createThreadDetailPrewarmController(
     // Cold: one speculative full-snapshot subscription at a time, so a burst of
     // presses (or presses that turn into drags) cannot fan out snapshot streams.
     if (coldActivationThreadId !== null) releaseThread(coldActivationThreadId);
-    retainThread(threadId, undefined);
+    retainThread(threadId, undefined, { speculative: true });
     coldActivationThreadId = threadId;
   };
 
-  const retainThread = (threadId: ThreadId, existing: RetainedThreadPrewarmEntry | undefined) => {
+  const retainThread = (
+    threadId: ThreadId,
+    existing: RetainedThreadPrewarmEntry | undefined,
+    options?: Parameters<RetainThreadDetailSubscription>[1],
+  ) => {
     if (existing) {
       clock.clearTimeout(existing.timeoutId);
     }
 
-    const release = existing?.release ?? retainThreadDetail(threadId);
+    const release = existing?.release ?? retainThreadDetail(threadId, options);
     const timeoutId = clock.setTimeout(() => {
       const current = retainedThreadById.get(threadId);
       if (!current || current.release !== release) {

@@ -106,6 +106,8 @@ import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLoggi
 import {
   forkAcpTurnIdleWatchdog,
   isAcpTurnProgressEventTag,
+  type TurnIdlePolicy,
+  turnIdleBudgetMs,
   resolveAcpTurnIdleTimeoutMs,
 } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
@@ -187,7 +189,7 @@ function isOmpAcpDebugEnabled(): boolean {
   return process.env[OMP_ACP_DEBUG_ENV] === "1";
 }
 
-export interface OmpAdapterLiveOptions {
+export interface OmpAdapterLiveOptions extends TurnIdlePolicy {
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
@@ -1859,22 +1861,25 @@ export function makeOmpAdapter(
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
         // turn settles; pauses while a human approval is pending.
-        yield* forkAcpTurnIdleWatchdog({
-          idleTimeoutMs: OMP_TURN_IDLE_TIMEOUT_MS,
-          currentIdleTimeoutMs: () =>
-            ctx.activeNestedTaskToolCallIds.size > 0
-              ? OMP_NESTED_TASK_IDLE_TIMEOUT_MS
-              : OMP_TURN_IDLE_TIMEOUT_MS,
-          checkIntervalMs: OMP_TURN_WATCHDOG_INTERVAL_MS,
-          scope: ctx.scope,
-          isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
-          isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
-          lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
-          touchActivity: () => {
-            ctx.lastTurnActivityAt = Date.now();
-          },
-          onIdleTimeout: (idleMs) => failOmpTurnAsTimedOut(ctx, turnId, idleMs),
-        });
+        const idleTimeoutMs = turnIdleBudgetMs(options, OMP_TURN_IDLE_TIMEOUT_MS);
+        if (Number.isFinite(idleTimeoutMs)) {
+          yield* forkAcpTurnIdleWatchdog({
+            idleTimeoutMs,
+            currentIdleTimeoutMs: () =>
+              ctx.activeNestedTaskToolCallIds.size > 0
+                ? Math.max(idleTimeoutMs, OMP_NESTED_TASK_IDLE_TIMEOUT_MS)
+                : idleTimeoutMs,
+            checkIntervalMs: OMP_TURN_WATCHDOG_INTERVAL_MS,
+            scope: ctx.scope,
+            isTurnActive: () => ctx.activeTurnId === turnId && !ctx.stopped,
+            isAwaitingHuman: () => ctx.pendingApprovals.size > 0 || ctx.pendingUserInputs.size > 0,
+            lastActivityAt: () => ctx.lastTurnActivityAt ?? Date.now(),
+            touchActivity: () => {
+              ctx.lastTurnActivityAt = Date.now();
+            },
+            onIdleTimeout: (idleMs) => failOmpTurnAsTimedOut(ctx, turnId, idleMs),
+          });
+        }
 
         return {
           threadId: input.threadId,

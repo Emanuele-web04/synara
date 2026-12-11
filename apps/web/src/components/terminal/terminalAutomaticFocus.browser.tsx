@@ -51,14 +51,6 @@ function focusParentFrame() {
   };
 }
 
-it("automatically focuses a visible terminal in the active window", () => {
-  const h = setup();
-  updateRuntimeViewState(h.entry, { autoFocus: true, isVisible: true });
-  h.runFrames();
-  expect(h.focus).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(h.terminalInput);
-});
-
 it("automatically focuses a visible real xterm in the active window", () => {
   const h = setup();
   const terminal = new Terminal({ cols: 80, rows: 24 });

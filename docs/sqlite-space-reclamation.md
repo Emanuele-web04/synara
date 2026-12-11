@@ -68,7 +68,7 @@ installed, run its maintenance command with the absolute database path:
 synara-compact-database "$HOME/.synara/userdata/state.sqlite"
 ```
 
-For Beta, explicitly select `$HOME/.synara-beta/userdata/state.sqlite` instead.
+For a remaining installation of the retired Synara Beta, explicitly select `$HOME/.synara-beta/userdata/state.sqlite` instead.
 For Synara Remote, explicitly select `$HOME/.synara-remote/userdata/state.sqlite`.
 Custom homes and development databases require their own actual path. The command
 does not discover homes, open another channel's database, start the server, or

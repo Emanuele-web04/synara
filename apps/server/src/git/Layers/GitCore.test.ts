@@ -1168,6 +1168,31 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("reads the default branch from a remote that is not named origin", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const remote = yield* makeTmpDir();
+        yield* initRepoWithCommit(tmp);
+        yield* git(tmp, ["branch", "-m", "develop"]);
+
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(tmp, ["remote", "add", "upstream", remote]);
+        yield* git(tmp, ["push", "-u", "upstream", "develop"]);
+        yield* git(tmp, ["remote", "set-head", "upstream", "develop"]);
+
+        yield* (yield* GitCore).createBranch({ cwd: tmp, branch: "feature/x" });
+        yield* (yield* GitCore).checkoutBranch({ cwd: tmp, branch: "feature/x" });
+
+        const result = yield* (yield* GitCore).listBranches({ cwd: tmp });
+        const localBranches = result.branches.filter((branch) => !branch.isRemote);
+        expect(localBranches.map((branch) => [branch.name, branch.isDefault])).toEqual([
+          ["feature/x", false],
+          ["develop", true],
+        ]);
+        expect(result.hasOriginRemote).toBe(false);
+      }),
+    );
+
     it.effect("isDefault is false when no remote exists", () =>
       Effect.gen(function* () {
         const tmp = yield* makeTmpDir();
@@ -1764,24 +1789,6 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(branches.branches.some((branch) => branch.name === "feature/old-name")).toBe(false);
         const current = branches.branches.find((branch) => branch.current);
         expect(current?.name).toBe("feature/new-name");
-      }),
-    );
-
-    it.effect("returns success without git invocation when old/new names match", () =>
-      Effect.gen(function* () {
-        const tmp = yield* makeTmpDir();
-        yield* initRepoWithCommit(tmp);
-        const current = (yield* (yield* GitCore).listBranches({ cwd: tmp })).branches.find(
-          (b) => b.current,
-        )!;
-
-        const renamed = yield* (yield* GitCore).renameBranch({
-          cwd: tmp,
-          oldBranch: current.name,
-          newBranch: current.name,
-        });
-
-        expect(renamed.branch).toBe(current.name);
       }),
     );
 

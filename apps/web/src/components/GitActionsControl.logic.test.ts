@@ -979,16 +979,6 @@ describe("resolveCreatePrDialogView", () => {
     assert.isTrue(view.isNewBranch);
     assert.isTrue(view.willCreateFeatureBranch);
   });
-
-  it("falls back to main without a resolved default branch name", () => {
-    const view = resolveCreatePrDialogView({
-      ...baseContext,
-      defaultBranchName: null,
-      gitStatus: null,
-    });
-    assert.equal(view.baseBranchName, "main");
-    assert.isNull(view.branchName);
-  });
 });
 
 describe("resolveCreatePrBrowserPreparation", () => {

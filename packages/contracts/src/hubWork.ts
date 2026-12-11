@@ -63,6 +63,9 @@ export const HubWorkItem = Schema.Struct({
   taskKey: Schema.optional(HubWorkTaskKey),
   /** Short routing reason recorded when the task was decided. */
   routingReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+  /** The coordinator turn that started this task. Absent when that turn is unknown and from
+   * hosts that predate it. */
+  delegationTurnId: Schema.optional(TurnId),
 });
 export type HubWorkItem = typeof HubWorkItem.Type;
 
@@ -80,7 +83,6 @@ export type HubWorkSourceMessage = typeof HubWorkSourceMessage.Type;
 export const HubWorkRecord = Schema.Struct({
   ...HubWorkItem.fields,
   projectId: ProjectId,
-  delegationTurnId: Schema.optional(TurnId),
   targetProjectId: ProjectId,
   requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   scopeKey: TrimmedNonEmptyString,
@@ -130,6 +132,7 @@ export function hubWorkItem(record: HubWorkRecord): HubWorkItem {
     updatedAt: record.updatedAt,
     ...(record.taskKey !== undefined ? { taskKey: record.taskKey } : {}),
     ...(record.routingReason !== undefined ? { routingReason: record.routingReason } : {}),
+    ...(record.delegationTurnId !== undefined ? { delegationTurnId: record.delegationTurnId } : {}),
   };
 }
 

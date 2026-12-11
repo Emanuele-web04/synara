@@ -45,6 +45,7 @@ function managedBlob(input: {
     mimeType: input.kind === "image" ? "image/png" : "text/plain",
     reservedBytes: 4,
     sizeBytes: 4,
+    thumbnailBytes: 0,
     sha256: "0".repeat(64),
     relativePath: input.relativePath,
     state: "claimed",

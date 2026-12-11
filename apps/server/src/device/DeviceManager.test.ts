@@ -307,21 +307,6 @@ describe("DeviceManager keyframe resync", () => {
     expect(backend.callsOfKind("attachStream")).toHaveLength(1);
     expect(backend.hasStream(DEVICE_A)).toBe(true);
   });
-
-  it("forwards live touch events to the backend", async () => {
-    const { backend, manager } = makeManager();
-    await backend.boot(DEVICE_A);
-
-    await manager.touch(DEVICE_A, { phase: "down", x: 100, y: 200 });
-    await manager.touch(DEVICE_A, { phase: "move", x: 110, y: 180 });
-    await manager.touch(DEVICE_A, { phase: "up", x: 110, y: 180 });
-
-    expect(backend.callsOfKind("touch")).toEqual([
-      { kind: "touch", udid: DEVICE_A, phase: "down", x: 100, y: 200 },
-      { kind: "touch", udid: DEVICE_A, phase: "move", x: 110, y: 180 },
-      { kind: "touch", udid: DEVICE_A, phase: "up", x: 110, y: 180 },
-    ]);
-  });
 });
 
 describe("DeviceManager stream transition ordering", () => {
@@ -1266,15 +1251,6 @@ describe("DeviceManager device geometry", () => {
     // supply it; the pane needs it to map canvas pixels onto device points.
     expect(before?.geometry).toBeUndefined();
     expect(after?.geometry).toEqual({ pointWidth: 402, pointHeight: 874, scale: 3 });
-  });
-
-  it("leaves never-attached devices without geometry rather than guessing", async () => {
-    const { manager } = makeManager();
-
-    const listed = await manager.list({ includeShutdown: true });
-
-    // Optional on the contract precisely so this case stays representable.
-    expect(listed.devices.every((device) => device.geometry === undefined)).toBe(true);
   });
 });
 

@@ -14,6 +14,8 @@ import {
   type GitHubLinkOpenTarget,
   type VoiceEnterBehavior,
 } from "~/appSettings";
+import { CHAT_RECAPS_ON } from "~/betaFeatures";
+import { useChatRecapsStore } from "~/chatRecaps/chatRecapsStore";
 import { BooleanSettingRow } from "~/components/settings/BooleanSettingRow";
 import {
   SettingResetButton,
@@ -53,6 +55,23 @@ const VOICE_ENTER_BEHAVIOR_OPTIONS = [
   { value: "send", label: "settings:stopAndSend" },
 ] as const satisfies ReadonlyArray<{ value: VoiceEnterBehavior; label: string }>;
 
+type EffortDisplay = "both" | "bars" | "label";
+
+const EFFORT_DISPLAY_OPTIONS = [
+  { value: "both", label: "settings:effortDisplay_both" },
+  { value: "bars", label: "settings:effortDisplay_bars" },
+  { value: "label", label: "settings:effortDisplay_label" },
+] as const satisfies ReadonlyArray<{ value: EffortDisplay; label: string }>;
+
+// Two stored switches back the one choice; bars off always keeps the name.
+function resolveEffortDisplay(settings: {
+  readonly composerEffortBars: boolean;
+  readonly composerEffortLabel: boolean;
+}): EffortDisplay {
+  if (!settings.composerEffortBars) return "label";
+  return settings.composerEffortLabel ? "both" : "bars";
+}
+
 // ── Settings UI primitives ────────────────────────────────────────────────
 
 // Shared settings controls live in ~/components/settings/SettingControls.
@@ -60,6 +79,7 @@ const VOICE_ENTER_BEHAVIOR_OPTIONS = [
 export function ChatsSettingsView(binding: AppSettingsBinding) {
   const { settings, defaults, updateSettings } = binding;
   const { t } = useTranslation();
+  const recapsStatus = useChatRecapsStore((store) => store.status);
   const [defaultDiffRenderMode, setDefaultDiffRenderMode] = useLocalStorage(
     DIFF_RENDER_MODE_STORAGE_KEY,
     DEFAULT_DIFF_RENDER_MODE,
@@ -225,14 +245,37 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           ariaLabel="settings:showEffortSliderInTheComposer"
         />
 
-        <BooleanSettingRow
-          {...binding}
+        <SettingsRow
           id="setting-effort-bars"
-          settingKey="composerEffortBars"
-          title="settings:effortBars"
-          description="settings:showReasoningEffortAsBarsNextToTheModel"
-          resetLabel="settings:effortBars2"
-          ariaLabel="settings:showEffortBarsInTheComposer"
+          title="settings:effortDisplay"
+          description="settings:effortDisplayDescription"
+          resetAction={
+            settings.composerEffortBars !== defaults.composerEffortBars ||
+            settings.composerEffortLabel !== defaults.composerEffortLabel ? (
+              <SettingResetButton
+                label={t("settings:effortDisplay")}
+                onClick={() =>
+                  updateSettings({
+                    composerEffortBars: defaults.composerEffortBars,
+                    composerEffortLabel: defaults.composerEffortLabel,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <SettingsSegmentedControl
+              value={resolveEffortDisplay(settings)}
+              onValueChange={(value) =>
+                updateSettings({
+                  composerEffortBars: value !== "label",
+                  composerEffortLabel: value !== "bars",
+                })
+              }
+              ariaLabel={t("settings:effortDisplay")}
+              options={EFFORT_DISPLAY_OPTIONS}
+            />
+          }
         />
 
         <BooleanSettingRow
@@ -244,6 +287,17 @@ export function ChatsSettingsView(binding: AppSettingsBinding) {
           resetLabel="settings:showSuggestions2"
           ariaLabel="settings:showPredictedNextMessagesInTheComposer"
         />
+        {CHAT_RECAPS_ON && recapsStatus !== "subscription_required" ? (
+          <BooleanSettingRow
+            {...binding}
+            id="setting-inbox-chat-recaps"
+            settingKey="inboxChatRecapsEnabled"
+            title="settings:inboxChatRecaps"
+            description="settings:inboxChatRecapsDescription"
+            resetLabel="settings:inboxChatRecapsReset"
+            ariaLabel="settings:inboxChatRecapsAria"
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection title="chat:review">

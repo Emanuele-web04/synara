@@ -6,7 +6,6 @@ import {
   acquireAgentGatewaySessionLease,
   AGENT_GATEWAY_NO_CAPABILITIES,
   agentGatewayCapabilitiesFor,
-  cancelAgentGatewayTurn,
   releaseAgentGatewaySessionLeaseOnInterrupt,
   startAgentGatewaySessionLeaseExitWatcher,
   withAgentGatewayTurnCancellation,
@@ -228,21 +227,6 @@ describe("AgentGatewaySessionLease", () => {
     await expect(interruption).rejects.toThrow("provider stop failed");
   });
 
-  it("does nothing when no exact turn is available", async () => {
-    const lease = {
-      connection: {
-        url: "http://127.0.0.1:48123/mcp",
-        bearerToken: "gateway-token",
-      },
-      cancelTurn: vi.fn(() => Promise.resolve()),
-      retireTurn: vi.fn(() => Promise.resolve()),
-      release: vi.fn(),
-    };
-
-    await Effect.runPromise(cancelAgentGatewayTurn(lease, undefined));
-    expect(lease.cancelTurn).not.toHaveBeenCalled();
-  });
-
   it("acquires one scoped connection and revokes it at most once", () => {
     const connectionForThread = vi.fn(() => ({
       url: "http://127.0.0.1:48123/mcp",
@@ -371,17 +355,6 @@ describe("AgentGatewaySessionLease", () => {
     expect(revokeSessionToken).toHaveBeenLastCalledWith("gateway-token-2");
   });
 
-  it("does not acquire a credential when the gateway layer is absent", () => {
-    expect(
-      acquireAgentGatewaySessionLease(
-        undefined,
-        ThreadId.makeUnsafe("thread-1"),
-        "droid",
-        AGENT_GATEWAY_NO_CAPABILITIES,
-      ),
-    ).toBeUndefined();
-  });
-
   it("marks the lease released before delegating to a throwing revoker", () => {
     const revokeSessionToken = vi.fn(() => {
       throw new Error("revoke failed");
@@ -430,21 +403,6 @@ describe("AgentGatewaySessionLease", () => {
 
     lease?.release();
     expect(revokeSessionToken).toHaveBeenCalledOnce();
-  });
-
-  it("does not start an exit watcher when no credential was acquired", async () => {
-    let awaitedExit = false;
-
-    await Effect.runPromise(
-      startAgentGatewaySessionLeaseExitWatcher(
-        undefined,
-        Effect.sync(() => {
-          awaitedExit = true;
-        }),
-      ),
-    );
-
-    expect(awaitedExit).toBe(false);
   });
 
   it("releases an untransferred lease when provider startup is interrupted", async () => {

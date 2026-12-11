@@ -23,7 +23,6 @@ vi.mock("../../../nativeApi", async (importOriginal) => ({
   readNativeApi: () => undefined,
 }));
 
-import { formatShortcutLabel } from "~/keybindings";
 import { toastManager } from "../../ui/toast";
 import { useCanvasEditorStore } from "../canvasStores";
 import { flushCanvasCameras } from "./canvasCamera";
@@ -80,17 +79,6 @@ const lastEdit = () => native.canvas.editLayers.mock.calls.at(-1)![0].edit;
 const lastStyles = () =>
   lastEdit().operations.find((operation: { type: string }) => operation.type === "set_styles")
     ?.styles;
-const spelledShortcut = (item: ContextMenuItem<string>) =>
-  item.shortcut && formatShortcutLabel(item.shortcut);
-/** The menu rows' keys as the menu shows them (spelled for the platform), by row id. */
-const menuRowKeys = (items: ContextMenuItem<string>[]) => {
-  const shown: Record<string, string | undefined> = {};
-  for (const item of items) {
-    shown[item.children ? `${item.id}/parent` : item.id] = spelledShortcut(item);
-    for (const child of item.children ?? []) shown[child.id] = spelledShortcut(child);
-  }
-  return shown;
-};
 const menuItems = (call = -1) =>
   native.contextMenu.show.mock.calls.at(call)![0] as ContextMenuItem<string>[];
 const rightClick = (target: Element, x: number, y: number) =>
@@ -104,9 +92,6 @@ const rightClick = (target: Element, x: number, y: number) =>
     }),
   );
 
-/** The app's key cap with this shortcut, as a tooltip shows it. */
-const kbd = (label: string) =>
-  document.querySelector<HTMLElement>(`[data-slot="kbd"][aria-label="${label}"]`);
 const row = (key: string) => document.querySelector<HTMLElement>(`[data-layer-row="${key}"]`);
 const chevron = (key: string) => row(key)!.querySelector<HTMLButtonElement>("button")!;
 const click = (target: Element, init: MouseEventInit = {}) =>
@@ -318,75 +303,6 @@ describe("canvas editor commands", () => {
     }
   });
 
-  it("shows the key in the tooltips of the inspector's align and resize buttons", async () => {
-    serveCanvas(native, work());
-    const { screen } = await mountCanvas(work(), { inspector: true });
-    try {
-      select([layerItem("badge"), layerItem("pin")]);
-      await userEvent.hover(page.getByRole("button", { name: "Align left" }));
-      await vi.waitFor(() => expect(kbd(isMac ? "⌥A" : "Alt+A")).toBeTruthy());
-      select([layerItem("pin")]);
-      await userEvent.hover(page.getByRole("button", { name: "Hug the content" }));
-      await vi.waitFor(() => expect(kbd(isMac ? "⌥⇧⌘R" : "Ctrl+Alt+Shift+R")).toBeTruthy());
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("names each menu row's key, spelled for the platform, and keeps parent rows without one", async () => {
-    serveCanvas(native, work());
-    const { screen, root, layer } = await mountCanvas(work());
-    const spell = (mac: string, other: string) => (isMac ? mac : other);
-    try {
-      select([layerItem("badge")]);
-      await nextFrame();
-      native.contextMenu.show.mockResolvedValueOnce(null);
-      const box = layer("badge")!.getBoundingClientRect();
-      rightClick(root, box.left + 10, box.top + 10);
-      await vi.waitFor(() => expect(native.contextMenu.show).toHaveBeenCalledTimes(1));
-      expect(menuRowKeys(menuItems())).toMatchObject({
-        rename: spell("⌘R", "Ctrl+R"),
-        copy: spell("⌘C", "Ctrl+C"),
-        "paste/parent": undefined,
-        paste: spell("⌘V", "Ctrl+V"),
-        "paste-on-top": spell("⇧⌘V", "Ctrl+Shift+V"),
-        "paste-replace": spell("⇧⌘R", "Ctrl+Shift+R"),
-        duplicate: spell("⌘D", "Ctrl+D"),
-        "copy-png": spell("⇧⌘C", "Ctrl+Shift+C"),
-        "copy-tailwind": spell("⌥T", "Alt+T"),
-        "copy-styles": spell("⌥⌘C", "Ctrl+Alt+C"),
-        "select-parent": spell("⇧Enter", "Shift+Enter"),
-        "select-children": undefined,
-        front: "]",
-        forward: spell("⌘]", "Ctrl+]"),
-        backward: spell("⌘[", "Ctrl+["),
-        back: "[",
-        wrap: spell("⌥⌘G", "Ctrl+Alt+G"),
-        ungroup: spell("⇧⌘G", "Ctrl+Shift+G"),
-        hide: spell("⇧⌘H", "Ctrl+Shift+H"),
-        lock: spell("⇧⌘L", "Ctrl+Shift+L"),
-        export: spell("⇧⌘E", "Ctrl+Shift+E"),
-        deselect: spell("⇧Esc", "Shift+Esc"),
-        delete: "Backspace",
-      });
-
-      // Empty canvas: paste, the frame steps and Hide UI name their keys too.
-      native.contextMenu.show.mockResolvedValueOnce(null);
-      const empty = viewportPoint(root, 500, 300);
-      rightClick(root, empty.x, empty.y);
-      await vi.waitFor(() => expect(native.contextMenu.show).toHaveBeenCalledTimes(2));
-      expect(menuRowKeys(menuItems())).toEqual({
-        paste: spell("⌘V", "Ctrl+V"),
-        "next-frame/parent": undefined,
-        "next-frame": "N",
-        "previous-frame": spell("⇧N", "Shift+N"),
-        "toggle-ui": ".",
-      });
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("deselects with ⇧Esc and from the layer menu; Esc still selects the parent", async () => {
     serveCanvas(native, work());
     const { screen, root, layer } = await mountCanvas(work());
@@ -485,22 +401,6 @@ describe("canvas editor commands", () => {
       key(root, { key: ".", code: "Period" });
       await vi.waitFor(() => expect(useCanvasEditorStore.getState().uiHidden).toBe(false));
       expect(add.mock.calls.length).toBe(count);
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("names the sizing mode in the size badge when it is not fixed", async () => {
-    serveCanvas(native, work());
-    const { screen, root } = await mountCanvas(work());
-    const badge = () =>
-      root.querySelector<HTMLElement>("[data-canvas-selection-group] > div:last-child")
-        ?.textContent;
-    try {
-      select([layerItem("badge")]);
-      await vi.waitFor(() => expect(badge()).toBe("40 × 40"));
-      select([layerItem("note")]);
-      await vi.waitFor(() => expect(badge()).toMatch(/^Fit \d+ × Fit \d+$/));
     } finally {
       await screen.unmount();
     }

@@ -30,7 +30,7 @@ export function TaskProgressSteps({
         >
           <div
             className={cn(
-              "mt-[3px] flex shrink-0 items-center gap-1.5 text-ui",
+              "flex h-5 shrink-0 items-center gap-1.5 text-ui leading-5",
               step.status === "completed"
                 ? "text-[var(--color-text-foreground-tertiary)]"
                 : step.status === "inProgress"

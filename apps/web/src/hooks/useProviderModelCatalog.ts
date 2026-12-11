@@ -84,8 +84,8 @@ function selectQueryData<Data>(
   return results.map((result) => result.data);
 }
 
+// Antigravity is left out: its catalog belongs to the account and is the same in every project.
 const CWD_SCOPED_MODEL_DISCOVERY_PROVIDERS: ReadonlySet<ProviderKind> = new Set([
-  "antigravity",
   "droid",
   "opencode",
   "pi",

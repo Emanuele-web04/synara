@@ -11,7 +11,6 @@ import {
   WsRpcError,
 } from "@synara/contracts";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_CANARY_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_DEVELOPMENT_BUNDLE_ID,
@@ -72,7 +71,6 @@ describe("design canvas access", () => {
     ).toBe(true);
     for (const bundleId of [
       SYNARA_PRODUCTION_BUNDLE_ID,
-      SYNARA_BETA_BUNDLE_ID,
       SYNARA_CANARY_BUNDLE_ID,
       SYNARA_REMOTE_BUNDLE_ID,
     ])
@@ -85,11 +83,11 @@ describe("design canvas access", () => {
       ).toBe(false);
   });
 
-  it("is locked with nothing registered, and follows Synara Pro on Stable and Beta", () => {
+  it("is locked with nothing registered, and follows Synara Pro on Stable and Remote", () => {
     vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "");
     expect(isDesignCanvasEnabled()).toBe(false);
     expect(designCanvasAccess()).toEqual({ access: "locked" });
-    for (const bundleId of [SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_BETA_BUNDLE_ID]) {
+    for (const bundleId of [SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_REMOTE_BUNDLE_ID]) {
       vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);
       vi.stubEnv(DESIGN_CANVAS_OPT_IN_ENV, "1");
       const { state, source } = proSource(false);

@@ -148,20 +148,22 @@ export function makeAgentGatewayMcpTransport(input: {
       ...tool.definition,
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     };
-  // What one caller may see: tools it holds the capability for, minus
-  // discovery-only tools and tools the host is not entitled to right now.
-  const listableDefinitions = (
-    context: Omit<ToolContext, "jsonRpcRequestId">,
-  ): Array<ToolEntry["definition"]> =>
-    filterToolsByCapability(input.tools, context.callerCapabilities)
-      .filter((tool) => tool.discoveryOnly !== true)
-      .filter((tool) => tool.unavailable?.() == null)
-      .map(servedDefinition);
-  const findTools = (
+  // Both discovery methods honor caller visibility and current host entitlements.
+  const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
+    Effect.filter(
+      filterToolsByCapability(input.tools, context.callerCapabilities).filter(
+        (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
+      ),
+      (tool) =>
+        tool.advertisedTo
+          ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
+          : Effect.succeed(true),
+    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+  const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,
-  ) => {
-    const definitions = listableDefinitions(context);
+  ) {
+    const definitions = yield* listableDefinitions(context);
     const query = typeof args.query === "string" ? args.query.trim() : "";
     if (query.length === 0) {
       return mcpToolResultJson({ names: definitions.map((definition) => definition.name) });
@@ -176,7 +178,7 @@ export function makeAgentGatewayMcpTransport(input: {
       : mcpToolResultError(
           `No Synara tool matches "${query}". Call ${FIND_TOOLS_TOOL_NAME} without a query to list every name.`,
         );
-  };
+  });
   const handleRequest = (
     request: JsonRpcRequest,
     context: Omit<ToolContext, "jsonRpcRequestId">,
@@ -198,7 +200,7 @@ export function makeAgentGatewayMcpTransport(input: {
           );
         case "ping":
           return jsonRpcResult(request.id, {});
-        case "tools/list":
+        case "tools/list": {
           yield* Effect.logDebug("agent_gateway.mcp.catalog_served", {
             provider: context.callerProvider,
             threadId: context.callerThreadId,
@@ -207,11 +209,12 @@ export function makeAgentGatewayMcpTransport(input: {
             // Discovery-only tools stay callable by exact name — toolsByName
             // is built from the unfiltered catalog — but do not advertise.
             tools: [
-              ...listableDefinitions(context),
+              ...(yield* listableDefinitions(context)),
               // Clients that drop large tools get the find-and-call fallback.
               ...(advertisesToolFallback(context.callerProvider) ? TOOL_FALLBACK_DEFINITIONS : []),
             ],
           });
+        }
         case "tools/call": {
           const toolName = request.params.name;
           if (typeof toolName !== "string") {
@@ -240,7 +243,7 @@ export function makeAgentGatewayMcpTransport(input: {
           if (toolName === FIND_TOOLS_TOOL_NAME) {
             return jsonRpcResult(
               request.id,
-              findTools(asRecord(request.params.arguments) ?? {}, context),
+              yield* findTools(asRecord(request.params.arguments) ?? {}, context),
             );
           }
           if (toolName === CALL_TOOL_TOOL_NAME) {

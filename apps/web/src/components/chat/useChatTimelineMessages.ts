@@ -161,8 +161,10 @@ export function useChatTimelineMessages({
                 return attachment;
               }
               changed = true;
+              // The local copy is already decoded; the host thumbnail may still be uploading.
+              const { thumbnailUrl: _hostThumbnail, ...rest } = attachment;
               return {
-                ...attachment,
+                ...rest,
                 previewUrl: handoffPreviewUrl,
               };
             });

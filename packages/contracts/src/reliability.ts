@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 
-// Keep new Remote host failure signals on the desktop Beta channel.
+// Remote host failure signals accepted only from the retired desktop Beta
+// channel. No current build reports them; Stable and Remote keep filtering them
+// out, and the receiver still decodes reports from installed Beta apps.
 const BETA_HOST_RELIABILITY_CODES = [
   "remote.admission_refused",
   "remote.pairing_invitation_failed",
@@ -82,7 +84,10 @@ export const isReliabilityChannel = Schema.is(ReliabilityChannel);
 
 const betaHostReliabilityCodes: ReadonlySet<ReliabilityCode> = new Set(BETA_HOST_RELIABILITY_CODES);
 
-/** Legacy codes retain their existing channels. New host failure codes are Beta-only. */
+/**
+ * Legacy codes retain their existing channels. The host failure codes above
+ * were restricted to the retired Beta channel, so current builds never send them.
+ */
 export function isReliabilityCodeAllowedForChannel(
   code: ReliabilityCode,
   channel: ReliabilityChannel,

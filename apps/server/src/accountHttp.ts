@@ -3,7 +3,11 @@
 //          polls 10-60 s apart reuse one TLS connection instead of opening one each.
 // Layer: Server account transport
 
-import { createAccountClient, type AccountClient } from "@synara/shared/account";
+import {
+  accountTransportUrl,
+  createAccountClient,
+  type AccountClient,
+} from "@synara/shared/account";
 import { lazyModule } from "./lazyModule.ts";
 
 /**
@@ -60,7 +64,10 @@ export const accountFetch: typeof fetch = (async (
     : fetch(input, init);
 }) as typeof fetch;
 
-/** The account client every server path uses, on the kept-alive transport. */
-export function createServerAccountClient(baseUrl: string): AccountClient {
-  return createAccountClient({ baseUrl, fetch: accountFetch });
+/**
+ * The account client every server path uses, on the kept-alive transport.
+ * `accountUrl` is the stored identity; requests go to its configured address.
+ */
+export function createServerAccountClient(accountUrl: string): AccountClient {
+  return createAccountClient({ baseUrl: accountTransportUrl(accountUrl), fetch: accountFetch });
 }

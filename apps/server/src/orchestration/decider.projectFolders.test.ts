@@ -56,14 +56,6 @@ describe("multi-folder projects", () => {
     expect(project?.additionalFolders).toEqual(["/repos/api", "/repos/shared"]);
   });
 
-  it("leaves an ordinary project single-folder", async () => {
-    const model = await apply(
-      createEmptyReadModel(now),
-      createMultiFolder({ additionalFolders: undefined }),
-    );
-    expect(model.projects[0]?.additionalFolders).toEqual([]);
-  });
-
   it("rejects duplicate and nested folders", async () => {
     const empty = createEmptyReadModel(now);
     expect(

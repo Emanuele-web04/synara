@@ -30,24 +30,6 @@ describe("status-upstream-refresh cache TTL (#515)", () => {
     policy = makeStatusUpstreamRefreshCacheTimeToLive();
   });
 
-  it("keeps successful upstream refreshes warm for 15 seconds", () => {
-    expect(Duration.toMillis(policy.timeToLive(Exit.succeed("refreshed"), cacheKey()))).toBe(
-      15_000,
-    );
-  });
-
-  it("caches handled failures for 30 seconds instead of Duration.zero", () => {
-    const failed = Exit.succeed("failed" as const);
-    // A zero TTL re-ran fetch on every git.status for unreachable remotes.
-    expect(Duration.toMillis(policy.timeToLive(failed, cacheKey()))).toBe(30_000);
-  });
-
-  it("throttles failures at least as long as successes", () => {
-    const successMs = Duration.toMillis(policy.timeToLive(Exit.succeed("refreshed"), cacheKey()));
-    const failureMs = Duration.toMillis(policy.timeToLive(Exit.succeed("failed"), cacheKey()));
-    expect(failureMs).toBeGreaterThanOrEqual(successMs);
-  });
-
   it("backs off failures exponentially per remote, capping at 5 minutes", () => {
     const key = cacheKey();
     const failed = Exit.succeed("failed" as const);

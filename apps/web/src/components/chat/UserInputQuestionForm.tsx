@@ -5,9 +5,10 @@ import {
   splitRecommendedOptionLabel,
   type PendingUserInputDraftAnswer,
 } from "../../pendingUserInput";
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "~/lib/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
+import { IconButton } from "../ui/icon-button";
 import { Kbd } from "../ui/kbd";
 import { ComposerChoiceRow } from "./ComposerChoiceRow";
 import { COMPOSER_INPUT_SURFACE_CLASS_NAME } from "./composerPickerStyles";
@@ -29,6 +30,7 @@ export function UserInputQuestionForm({
   onAdvance,
   onPrevious,
   onCancel,
+  onHide,
   autoAdvance = true,
   keyboardShortcuts = "global",
   children,
@@ -42,6 +44,7 @@ export function UserInputQuestionForm({
   onAdvance: (answerOverrides?: Record<string, PendingUserInputDraftAnswer>) => void;
   onPrevious: () => void;
   onCancel?: () => void;
+  onHide?: () => void;
   autoAdvance?: boolean;
   keyboardShortcuts?: "global" | "local";
   children?: ReactNode;
@@ -88,6 +91,16 @@ export function UserInputQuestionForm({
       autoAdvanceTimerRef.current = null;
     }
     onCancel?.();
+  };
+  const handleHide = () => {
+    // Hiding must not let a choice that was just picked advance the question while the
+    // card is collapsed. The next render unmounts this form anyway; clearing here keeps
+    // the callback from firing in the gap.
+    if (autoAdvanceTimerRef.current !== null) {
+      window.clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    onHide?.();
   };
   const handleShortcut = (
     event: Pick<
@@ -148,34 +161,48 @@ export function UserInputQuestionForm({
         <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
           {activeQuestion.question}
         </p>
-        {showNavigation ? (
+        {showNavigation || onHide ? (
           // Navigation chrome keeps its own left-to-right order so the chevrons keep their
           // meaning even when an RTL question mirrors the header row.
           <div
             dir="ltr"
             className="flex shrink-0 items-center gap-0.5 pt-px text-[var(--color-text-foreground-tertiary)]"
           >
-            <button
-              type="button"
-              disabled={!canGoBack || isResponding}
-              onClick={onPrevious}
-              className={NAV_BUTTON_CLASS_NAME}
-              aria-label={t("chat:composerPendingUserInputPanel_previousQuestion")}
-            >
-              <ChevronLeftIcon className="size-3.5" />
-            </button>
-            <span className="px-0.5 text-ui-sm tabular-nums">
-              {progress.questionIndex + 1} {t("onboarding:of")} {questionCount}
-            </span>
-            <button
-              type="button"
-              disabled={!canGoForward || isResponding}
-              onClick={() => onAdvance()}
-              className={NAV_BUTTON_CLASS_NAME}
-              aria-label={t("chat:composerPendingUserInputPanel_nextQuestion")}
-            >
-              <ChevronRightIcon className="size-3.5" />
-            </button>
+            {showNavigation ? (
+              <>
+                <button
+                  type="button"
+                  disabled={!canGoBack || isResponding}
+                  onClick={onPrevious}
+                  className={NAV_BUTTON_CLASS_NAME}
+                  aria-label={t("chat:composerPendingUserInputPanel_previousQuestion")}
+                >
+                  <ChevronLeftIcon className="size-3.5" />
+                </button>
+                <span className="px-0.5 text-ui-sm tabular-nums">
+                  {progress.questionIndex + 1} {t("onboarding:of")} {questionCount}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canGoForward || isResponding}
+                  onClick={() => onAdvance()}
+                  className={NAV_BUTTON_CLASS_NAME}
+                  aria-label={t("chat:composerPendingUserInputPanel_nextQuestion")}
+                >
+                  <ChevronRightIcon className="size-3.5" />
+                </button>
+              </>
+            ) : null}
+            {onHide ? (
+              <IconButton
+                label={t("chat:composerPendingUserInputPanel_hideQuestion")}
+                size="icon-xs"
+                disabled={isResponding}
+                onClick={handleHide}
+              >
+                <ChevronDownIcon />
+              </IconButton>
+            ) : null}
           </div>
         ) : null}
       </div>

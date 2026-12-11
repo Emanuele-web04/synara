@@ -4,6 +4,7 @@
 // Layer: Route/UI support
 // Exports: entry type, the index, section label lookup, and the ranking helper
 
+import { inboxChatOpens } from "~/chatRecaps/chatRecapsStore";
 import { isElectron } from "~/env";
 import { rankProviderDiscoveryItems } from "~/lib/providerDiscovery";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
@@ -17,6 +18,7 @@ import {
   isSettingsSectionAvailable,
   providerAccountAnchorId,
   SETTINGS_NAV_ITEMS,
+  SETTINGS_TARGETS,
   type SettingsSectionId,
 } from "./settingsNavigation";
 
@@ -203,6 +205,8 @@ export const ROW_APPLIES: Readonly<Record<string, (context: SettingsSearchContex
   // Only the desktop app can keep the machine awake for remote access.
   "setting-stay-awake-for-remote-access": () =>
     typeof window !== "undefined" && Boolean(window.desktopBridge?.keepAwake),
+  // Inbox chat recaps: off on hosts without them; Stable without Synara Alto hides them too.
+  "setting-inbox-chat-recaps": () => inboxChatOpens(),
 };
 
 function generatedRowEntry(row: GeneratedSettingsSearchRow): SettingsSearchEntry {
@@ -330,6 +334,40 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     keywords: ["settings:everySkillFoundAcrossProvidersWithTogglesToControl"],
     target: null,
   },
+  // ── Mates (Beta) ─────────────────────────────────────────────────────────────
+  {
+    target: SETTINGS_TARGETS.matesRecap,
+    id: "mates:recap",
+    section: "mates",
+    title: "matesEditor:recap",
+    keywords: ["matesEditor:recapKeywords"],
+    applies: () => isSettingsSectionAvailable("mates"),
+  },
+  {
+    target: SETTINGS_TARGETS.matesControlChats,
+    id: "mates:control-chats",
+    section: "mates",
+    title: "matesEditor:controlChats",
+    keywords: ["matesEditor:controlChatsKeywords"],
+    applies: () => isSettingsSectionAvailable("mates"),
+  },
+  {
+    target: SETTINGS_TARGETS.matesMergeProof,
+    id: "mates:merge-proof",
+    section: "mates",
+    title: "matesEditor:mergeProof",
+    keywords: ["matesEditor:mergeProofKeywords"],
+    applies: () => isSettingsSectionAvailable("mates"),
+  },
+  {
+    target: SETTINGS_TARGETS.matesParallelTasks,
+    id: "mates:parallel-tasks",
+    section: "mates",
+    title: "matesEditor:parallelTasks",
+    keywords: ["matesEditor:parallelTasksKeywords"],
+    applies: () => isSettingsSectionAvailable("mates"),
+  },
+
   {
     id: "usage:usage",
     section: "usage",

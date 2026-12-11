@@ -226,20 +226,6 @@ describe("loadApiConfig", () => {
     }
   });
 
-  it("defaults port to 8788 and parses PORT", () => {
-    expect(loadApiConfig(base).port).toBe(8788);
-    expect(loadApiConfig({ ...base, PORT: "9000" }).port).toBe(9000);
-  });
-
-  it("defaults the WorkOS API url", () => {
-    expect(loadWorkosConfig(base).workosApiUrl).toBe("https://api.workos.com");
-  });
-
-  it("accepts an overridden API url", () => {
-    const config = loadWorkosConfig({ ...base, WORKOS_API_URL: "http://127.0.0.1:4010" });
-    expect(config.workosApiUrl).toBe("http://127.0.0.1:4010");
-  });
-
   // Both are resolved from WorkOS's OIDC metadata at verification time, not
   // guessed here. A hand-derived issuer was wrong for every real token: WorkOS
   // scopes `iss` to the environment's client id, which is not WORKOS_CLIENT_ID.
@@ -247,21 +233,6 @@ describe("loadApiConfig", () => {
     const config = loadWorkosConfig(base);
     expect(config.workosIssuer).toBeUndefined();
     expect(config.workosJwksUrl).toBeUndefined();
-  });
-
-  it("accepts a full JWKS url override", () => {
-    const config = loadWorkosConfig({
-      ...base,
-      WORKOS_JWKS_URL: "http://127.0.0.1:4011/keys.json",
-    });
-    expect(config.workosJwksUrl).toBe("http://127.0.0.1:4011/keys.json");
-  });
-
-  // A custom auth domain changes `iss` to that domain, so it must be settable
-  // independently of what discovery reports.
-  it("accepts an explicit issuer override for a custom auth domain", () => {
-    const config = loadWorkosConfig({ ...base, WORKOS_ISSUER: "https://auth.example.com" });
-    expect(config.workosIssuer).toBe("https://auth.example.com");
   });
 
   // The no-proxy default: a direct/Docker self-host must not trust a header

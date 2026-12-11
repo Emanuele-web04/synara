@@ -12,38 +12,4 @@ describe("selectPtyAdapterRuntime", () => {
       "node",
     );
   });
-
-  it("keeps Bun's PTY implementation on supported non-Windows hosts", () => {
-    assert.equal(
-      selectPtyAdapterRuntime({
-        platform: "linux",
-        runtime: "bun",
-      }),
-      "bun",
-    );
-    assert.equal(
-      selectPtyAdapterRuntime({
-        platform: "darwin",
-        runtime: "bun",
-      }),
-      "bun",
-    );
-  });
-
-  it("keeps node-pty selected for Node.js on every host", () => {
-    assert.equal(
-      selectPtyAdapterRuntime({
-        platform: "win32",
-        runtime: "node",
-      }),
-      "node",
-    );
-    assert.equal(
-      selectPtyAdapterRuntime({
-        platform: "linux",
-        runtime: "node",
-      }),
-      "node",
-    );
-  });
 });

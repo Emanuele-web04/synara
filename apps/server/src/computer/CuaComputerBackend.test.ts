@@ -4408,22 +4408,6 @@ describe("Cua hardening", () => {
     },
   );
 
-  it("pauses input while an auth sheet holds focus, keeping observation available", async () => {
-    const f = fixture();
-    f.actionResult({
-      effect: "refused",
-      code: "auth_sheet_focused",
-      message: "An authentication sheet has focus.",
-    });
-    await expect(f.backend.typeText("abc", "cua:10:20")).rejects.toMatchObject({
-      effect: "not-dispatched",
-      code: "auth_sheet_focused",
-      inputPause: { windowId: "cua:10:20" },
-    });
-    await expect(f.backend.getState({ windowId: "cua:10:20" })).resolves.toMatchObject({
-      computerId: "desktop",
-    });
-  });
   it("flips health on capture failure without blocking input, and heals on refresh", async () => {
     const f = fixture();
     f.captureWindow(21);

@@ -24,6 +24,7 @@ const buildVariables = [
   "SYNARA_SERVER_SOURCEMAP",
   "SYNARA_DESKTOP_SOURCEMAP",
   "SYNARA_STABLE_ACCOUNT_URL",
+  "SYNARA_STABLE_ACCOUNT_ISSUER",
   "VITE_WS_URL",
 ];
 export const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");

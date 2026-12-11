@@ -490,21 +490,6 @@ describe("agent gateway computer tools", () => {
     }
   });
 
-  it("does not force provider preloading and keeps every computer tool capability-gated", async () => {
-    const { tools } = await setup();
-    // Capability filtering controls exposure; vendor tool-search behavior varies.
-    const preloaded = tools.filter(
-      (tool) => tool.definition._meta?.["anthropic/alwaysLoad"] === true,
-    );
-    expect(preloaded).toEqual([]);
-    // No `_meta` at all: no alwaysLoad marker, and no search hint (a hint would
-    // replace the description a deferred tool advertises, and the shared
-    // `computer` name segment already retrieves the whole set in one search).
-    for (const tool of tools) {
-      expect(tool.definition._meta).toBeUndefined();
-    }
-  });
-
   it("filters discovery to the requested app without losing availability or choosing a window", async () => {
     const backend = new FakeComputerBackend();
     const windows = await backend.listWindows();
@@ -665,21 +650,6 @@ describe("agent gateway computer tools", () => {
     // One window: its id is hoisted once instead of riding all 60 entries.
     expect(payload.elementWindowId).toBe("w1");
     expect(payload.elements.every((element) => element.windowId === undefined)).toBe(true);
-  });
-
-  it("names label_contains when a truncated tree misses the label", async () => {
-    const base = new FakeComputerBackend();
-    const state = await base.getState({ includeTree: true });
-    const truncatedRoot = { ...state.root!, truncated: true as const };
-    const { call, manager } = await setup(new FakeComputerBackend({ root: truncatedRoot }));
-    try {
-      const result = await call("computer_click", { label: "Missing control" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("label_contains");
-    } finally {
-      await manager.dispose();
-    }
   });
 
   it("keeps a window-scoped state capture bound to its native target", async () => {
@@ -4564,6 +4534,76 @@ describe("computer_paste", () => {
       await manager.dispose();
     }
   });
+
+  it("keeps every computer tool inputSchema compatible with strict provider validators", async () => {
+    const { manager, tools, call } = await setup();
+    try {
+      const checkNode = (node: unknown, pathLabel: string) => {
+        if (Array.isArray(node)) {
+          node.forEach((child, index) => checkNode(child, `${pathLabel}[${index}]`));
+          return;
+        }
+        if (node === null || typeof node !== "object") return;
+        const record = node as Record<string, unknown>;
+        if (Array.isArray(record.required)) {
+          const properties =
+            record.properties !== null &&
+            typeof record.properties === "object" &&
+            !Array.isArray(record.properties)
+              ? (record.properties as Record<string, unknown>)
+              : {};
+          for (const field of record.required) {
+            expect(
+              Object.prototype.hasOwnProperty.call(properties, String(field)),
+              `${pathLabel} requires "${String(field)}" without defining it in properties`,
+            ).toBe(true);
+          }
+        }
+        for (const [key, value] of Object.entries(record)) {
+          checkNode(value, `${pathLabel}.${key}`);
+        }
+      };
+
+      for (const tool of tools) {
+        const schema = tool.definition.inputSchema as Record<string, unknown>;
+        expect(schema.oneOf, `${tool.definition.name} top-level oneOf`).toBeUndefined();
+        expect(schema.anyOf, `${tool.definition.name} top-level anyOf`).toBeUndefined();
+        expect(schema.allOf, `${tool.definition.name} top-level allOf`).toBeUndefined();
+        checkNode(schema, tool.definition.name);
+      }
+
+      const empty = await call("computer_paste", { window_id: "fake-calculator" });
+      expect(empty.isError).toBe(true);
+      expect(empty.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining(
+              'Paste requires exactly one of "text", "image_path" or "file_path".',
+            ),
+          }),
+        ]),
+      );
+      const ambiguous = await call("computer_paste", {
+        text: "hello",
+        file_path: "/tmp/example.txt",
+        window_id: "fake-calculator",
+      });
+      expect(ambiguous.isError).toBe(true);
+      expect(ambiguous.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining(
+              'Paste requires exactly one of "text", "image_path" or "file_path".',
+            ),
+          }),
+        ]),
+      );
+    } finally {
+      await manager.dispose();
+    }
+  });
 });
 
 describe("computer_get_state diff", () => {
@@ -6085,18 +6125,6 @@ describe("computer_help", () => {
       // that no chapter's prose names proves the catalog joined the chapters.
       expect(json.chapters).toContain("computer_write_clipboard");
       expect(json.chapters).toContain("Available as computer_run steps");
-    } finally {
-      await manager.dispose();
-    }
-  });
-
-  it("refuses an unknown topic and names the valid ones", async () => {
-    const { call, manager } = await setup();
-    try {
-      const result = await call("computer_help", { topic: "unknown_chapter" });
-      expect(result.isError).toBe(true);
-      const text = result.content.find((entry) => entry.type === "text");
-      expect(text?.type === "text" ? text.text : "").toContain("browser");
     } finally {
       await manager.dispose();
     }

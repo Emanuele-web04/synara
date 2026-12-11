@@ -281,6 +281,7 @@ export function SurfaceTabChip({
   tabId,
   tabPanelId,
   onSelect,
+  onPointerDown,
   onClose,
   onLabelDoubleClick,
   onContextMenu,
@@ -306,6 +307,7 @@ export function SurfaceTabChip({
   tabId?: string | undefined;
   tabPanelId?: string | undefined;
   onSelect?: (() => void) | undefined;
+  onPointerDown?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   onLabelDoubleClick?: (() => void) | undefined;
   /** Opens the tab's own menu at the pointer, in place of the default context menu. */
@@ -360,6 +362,18 @@ export function SurfaceTabChip({
       ref={sortable?.setNodeRef}
       style={sortable?.style}
       {...sortable?.listeners}
+      onPointerDown={(event) => {
+        if (
+          event.button === 0 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          onPointerDown?.();
+        }
+        sortable?.listeners?.onPointerDown?.(event);
+      }}
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(

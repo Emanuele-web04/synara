@@ -22,6 +22,143 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "2.0.0",
+    date: "Dec 10",
+    features: [
+      {
+        id: "mates",
+        title: "Meet Mates, your team of AI collaborators",
+        description:
+          "Talk to SynMate, create specialist mates, and let them hand work to each other. Each mate has its own role, memory, chat, and customizable 3D mascot.",
+        details:
+          "Tasks run in their own worktrees, with progress, approvals, and a recap in your conversation. Mates are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "mates-control",
+        title: "Follow and control the work",
+        description:
+          "See hand-offs and task progress, choose whether a mate asks before starting, and stop individual work or all active mates.",
+        details:
+          "By default, up to three tasks run at once; you can choose 1–8 in Settings. Optional merge proof helps you review a pull request before you decide to merge.",
+      },
+      {
+        id: "inbox-recaps",
+        title: "Chat recaps in your Inbox",
+        description:
+          "Get a conversational recap when a chat finishes, and reply in the Inbox to keep the conversation moving.",
+        details: "Inbox chat recaps are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "provider-reliability",
+        title: "More reliable providers and voice",
+        description:
+          "Pi sessions can use configured MCP tools, Claude model aliases stay aligned with the model that runs, and long voice recordings are transcribed in clips.",
+        details:
+          "Configure the active-turn inactivity timeout under Settings → Providers → Performance, including an option to turn it off.",
+      },
+      {
+        id: "desktop-and-remote",
+        title: "A calmer start and more reliable pairing",
+        description:
+          "First launch has fewer interruptions, macOS uses the dark app icon by default, and imported databases can pair devices again.",
+        details:
+          "The separate Synara Beta app is retired and will no longer receive updates. Its local data stays in place and is not imported into Stable.",
+      },
+    ],
+  },
+  {
+    version: "1.8.1",
+    date: "Dec 7",
+    features: [
+      {
+        id: "desktop-updates",
+        title: "Desktop update checks work again",
+        description:
+          "Synara restores the desktop updater initialization that could prevent Check for Updates from working in versions 1.7.5 and 1.8.0.",
+        details:
+          "If you are stuck on an affected version, install 1.8.1 over your existing app from the official download page. Keep your Synara data and settings; do not delete the data directory.",
+      },
+      {
+        id: "remote-chat-handoff",
+        title: "Continue a chat on another computer",
+        description:
+          "Copy a settled conversation and its Git workspace to an existing project on a paired computer, then continue there in a separate worktree.",
+        details:
+          "The source and destination checkouts stay intact. Both hosts need a compatible connection and a shared Git ancestor; attachments, host-bound references and oversized histories cannot be transferred.",
+      },
+    ],
+  },
+  {
+    version: "1.8.0",
+    date: "Dec 7",
+    features: [
+      {
+        id: "idle-performance",
+        title: "Less work when Synara is idle",
+        description:
+          "In an isolated desktop benchmark, total idle CPU fell from 2.288% to 0.273–0.407% after background polling was reduced.",
+        details:
+          "In a separate 20-chat switching fixture, median renderer memory after settling fell 14% over three runs; results vary by workload.",
+      },
+      {
+        id: "faster-chat-switching",
+        title: "Faster returns to long conversations",
+        description:
+          "In a Chromium fixture with 1,000 completed activities, returning to a conversation took a median 39.0 ms instead of 46.8 ms across five trials.",
+        details:
+          "Synara reuses more timeline and thread state, preloads likely destinations, and moves syntax highlighting off the main thread.",
+      },
+      {
+        id: "images",
+        title: "More images, lighter transcripts",
+        description:
+          "Attach up to 20 files to a message. Draft and queued images survive reloads using local browser storage, while sent image tiles load smaller thumbnails.",
+        details:
+          "In one screenshot fixture, 20 originals totaled 64 MiB and their thumbnails 219 KiB. Expanding an image still loads the original; older images fall back when a thumbnail is unavailable.",
+      },
+      {
+        id: "claude-speed",
+        title: "A quicker start for Claude drafts",
+        description:
+          "Synara can prepare Claude while you type a new draft and avoids redundant fresh-session probes.",
+        details:
+          "With a local replay server and the real Claude CLI, median time from Enter to the first rendered token fell from 500 to 337 ms in the measured fixture. Some draft modes start cold.",
+      },
+      {
+        id: "secret-requests",
+        title: "Share a secret through a private request",
+        description:
+          "When an agent needs a password or token, a private card lets you save it securely or decline without putting the value in the conversation.",
+        details:
+          "Synara provides the agent with a temporary file path. The secret is not stored in transcript events; temporary files are swept after 24 hours.",
+      },
+      {
+        id: "agent-progress",
+        title: "See more of your agents’ work",
+        description:
+          "Running forked Claude Skills show their step count and latest command. OpenCode background tasks and Antigravity checklists, failures, and file diffs are clearer.",
+        details:
+          "Hub worker waves can start independent workers concurrently. In a simulated four-worker fixture, median dispatch time fell from 376.1 to 96.3 ms.",
+      },
+      {
+        id: "chat-controls",
+        title: "More control while you work",
+        description:
+          "Hide a pending question to read the conversation without cancelling it, open folder references in your file manager, and access Synara Design with /design.",
+        details:
+          "Composer predictions reveal the full suggestion with Tab, and each chat keeps its own draft when you switch.",
+      },
+      {
+        id: "providers-reliability",
+        title: "More reliable providers and Remote",
+        description:
+          "Claude can retry once after refreshing an expired login; OpenCode reports background tasks and recovers more safely from startup timeouts.",
+        details:
+          "Claude’s 400k auto-compact context is supported, Antigravity shares its model catalog by account, and Remote can compress compatible WebSocket traffic.",
+      },
+    ],
+  },
+  {
     version: "1.7.5",
     date: "Dec 3",
     features: [

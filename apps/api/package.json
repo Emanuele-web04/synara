@@ -12,6 +12,7 @@
     "cf:deploy": "wrangler deploy",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
+    "db:weekly-active": "bun run scripts/weekly-active-accounts.ts",
     "db:migrate": "bun run src/db/migrate.ts"
   },
   "dependencies": {

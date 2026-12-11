@@ -1,22 +1,16 @@
 import type { DesktopSafariAccessInfo } from "@synara/contracts";
-import { Schema } from "effect";
 import { SettingsIcon } from "~/lib/icons";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Key01Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
-import { useLocalStorage } from "../hooks/useLocalStorage";
 import { AnnouncementSheetPopup } from "./AnnouncementSheet";
 import { DIALOG_HERO_ITEM_SHADOW_CLASS_NAME, DialogHeroLink } from "./DialogHeroBand";
 import { Button } from "./ui/button";
-import { useAnnouncementSheetSlot, useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
 import { Dialog } from "./ui/dialog";
 import { useTranslation } from "~/i18n";
 import { settleAttempt } from "~/lib/settle";
 
-export const SAFARI_ACCESS_STORAGE_KEY = "synara:safari-access-onboarding:v1";
 const OPEN_EVENT = "synara:safari-access-setup";
-/** "continued" is a legacy value from the earlier two-button intro; treat it like "later". */
-const Decision = Schema.Literals(["unseen", "later", "continued"]);
 const SAFARI_ICON_SRC = "/app-icons/safari.png";
 const SYNARA_ICON_SRC = "/app-icons/dark.png";
 
@@ -60,41 +54,23 @@ export function SafariAccessSetupButton() {
 }
 
 /**
- * Intro decisions are persisted, never permission claims. Full Disk Access is
- * reported per launch by the desktop process that reads Safari's cookies.
+ * Opens only when the user asks for it from Settings › Privacy; it never shows at
+ * startup. Full Disk Access is reported per launch by the desktop process that reads
+ * Safari's cookies.
  */
-export function SafariAccessOnboarding({
-  children,
-  startup: startupProp,
-}: {
-  children?: ReactNode;
-  /** The root opts automatic first-launch guidance into startup arbitration. */
-  startup?: boolean;
-}) {
+export function SafariAccessOnboarding() {
   const { t } = useTranslation();
-  // Defaulted in the body: React Compiler cannot lower a default in the props pattern.
-  const startup = startupProp ?? false;
 
   const info = useSafariAccessInfo();
-  const [decision, setDecision] = useLocalStorage(SAFARI_ACCESS_STORAGE_KEY, "unseen", Decision);
-  const [revisit, setRevisit] = useState(false);
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
-  const granted = info?.supported === true && info.fullDiskAccess === "granted";
-  // Once access is on there is nothing left to set up, so only a deliberate
-  // revisit opens the sheet; the stored decision is left untouched.
-  const wantsOpen = info?.supported === true && ((decision === "unseen" && !granted) || revisit);
-  const { open: startupOpen } = useAnnouncementSheetSlot(startup && wantsOpen && !revisit);
-  // Local setup and deliberate Settings revisits must not depend on the root's
-  // first-run gate or wait behind an automatic announcement.
-  const open = wantsOpen && (!startup || revisit || startupOpen);
-  const handedOff = useAnnouncementSheetSlotStore((state) => state.handedOff);
 
   useEffect(() => {
     const show = () => {
       setStatus(null);
-      setRevisit(true);
+      setOpen(true);
     };
     window.addEventListener(OPEN_EVENT, show);
     return () => {
@@ -107,8 +83,7 @@ export function SafariAccessOnboarding({
     generation.current++;
     setBusy(false);
     setStatus(null);
-    setRevisit(false);
-    setDecision("later");
+    setOpen(false);
   };
   const run = async (action: "openSettings" | "revealApp") => {
     if (busy) return;
@@ -137,9 +112,8 @@ export function SafariAccessOnboarding({
 
   return (
     <>
-      {info && (!wantsOpen || revisit || handedOff) ? children : null}
       <Dialog
-        open={open}
+        open={open && info?.supported === true}
         onOpenChange={(value) => {
           if (!value) close();
         }}

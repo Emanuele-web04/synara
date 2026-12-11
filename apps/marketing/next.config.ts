@@ -19,6 +19,9 @@ const VERCEL_ALIAS_HOST = ["dp", "code", "-website.vercel.app"].join("");
 
 const nextConfig: NextConfig = {
   images: {
+    // Docs screenshots request quality 90. Next 16.4 defaults to [75] and
+    // silently serves the closest allowed value, so keep both.
+    qualities: [75, 90],
     remotePatterns: [
       // Sponsor avatars on /sponsor. GitHub serves every user avatar from this
       // host, so the pathname stays open rather than listing one id per sponsor.
@@ -38,6 +41,18 @@ const nextConfig: NextConfig = {
         // website URL. Send that legacy crawl target to the command docs.
         source: "/export",
         destination: "/docs/reference/slash-commands",
+        permanent: true,
+      },
+      {
+        // Synara Beta was retired; its guide was removed. Send old links to the
+        // desktop install and update guide.
+        source: "/docs/features/synara-beta",
+        destination: "/docs/troubleshooting/desktop-and-updates",
+        permanent: true,
+      },
+      {
+        source: "/docs/features/synara-beta.md",
+        destination: "/docs/troubleshooting/desktop-and-updates.md",
         permanent: true,
       },
     ];

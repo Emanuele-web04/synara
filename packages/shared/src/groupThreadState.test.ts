@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   canSessionAnswerPendingRequests,
   groupThreadNeedsAttention,
-  groupThreadStateLabel,
   isLatestTurnSettled,
   isThreadActivelyWorking,
   resolveGroupCoordinatorStatus,
@@ -230,12 +229,6 @@ describe("session helpers", () => {
     expect(
       isLatestTurnSettled({ state: "running", startedAt: "2026-01-01T00:00:00.000Z" }, null),
     ).toBe(false);
-  });
-
-  it("labels every state", () => {
-    expect(groupThreadStateLabel("waiting")).toBe("Waiting on you");
-    expect(groupThreadStateLabel("landing")).toBe("Landing");
-    expect(groupThreadStateLabel("resolved")).toBe("Resolved");
   });
 
   it("masks attention on archived and dead-session threads", () => {

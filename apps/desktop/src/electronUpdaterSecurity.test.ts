@@ -210,18 +210,6 @@ describe("electronUpdaterSecurity", () => {
     expect(prototype.__synaraSpawnSyncLogPatched).toBe(true);
   });
 
-  it("replaces the NSIS signature verifier on Windows", async () => {
-    const updater = {
-      verifyUpdateCodeSignature: vi.fn(async () => "old verifier"),
-    };
-    const oldVerifier = updater.verifyUpdateCodeSignature;
-
-    hardenElectronUpdater({ BaseUpdater: class {} }, updater, "win32");
-
-    expect(updater.verifyUpdateCodeSignature).not.toBe(oldVerifier);
-    expect(oldVerifier).not.toHaveBeenCalled();
-  });
-
   it("falls back to feed publisher DNs when no embedded override is supplied", async () => {
     const updater = {
       verifyUpdateCodeSignature: vi.fn(

@@ -7,7 +7,7 @@ The composer is more than a text box. The more precise the context you attach, t
 
 ## Compact composer and work capsules
 
-In Stable 1.0.5 and Beta, a started chat uses a single row while its draft fits on one line. A newline or longer draft expands it; shortening the draft collapses it again. Goals, active tasks and changes appear in floating capsules above the input. Open a capsule for details, use **+** for extras, and open the plan from its control even when no task capsule is present. Queue and permission notices remain actionable above the composer.
+In Stable 1.0.5 and later, a started chat uses a single row while its draft fits on one line. A newline or longer draft expands it; shortening the draft collapses it again. Goals, active tasks and changes appear in floating capsules above the input. Open a capsule for details, use **+** for extras, and open the plan from its control even when no task capsule is present. Queue and permission notices remain actionable above the composer.
 
 Empty chats show a dithered backdrop in your accent color: a Greek temple by default, or soft gradient waves that slowly drift. Pick **Temple**, **Gradient** or **Off** in **Settings → Appearance → Empty chat background**. Clicks on empty space send a ripple, reduced motion keeps it still (no ripples, no drift), and forced-colors or high-contrast modes hide it.
 
@@ -82,6 +82,6 @@ Supported Codex question cards can be non-blocking, so the agent may continue wh
 
 ## Pause and resume queued messages
 
-In 1.0.2 Stable and Beta, **Stop** holds waiting follow-ups after the active turn settles. A failed turn or a usage-limit rejection also pauses the queue. The notice offers **Resume** when you are ready. Stop markers persist with the composer draft through reload; sending a message manually or emptying the queue also clears a Stop hold. Resume acknowledges the failed or limited turn. An older turn's rate-limit event does not pause a newer unrelated turn.
+In 1.0.2 Stable and later, **Stop** holds waiting follow-ups after the active turn settles. A failed turn or a usage-limit rejection also pauses the queue. The notice offers **Resume** when you are ready. Stop markers persist with the composer draft through reload; sending a message manually or emptying the queue also clears a Stop hold. Resume acknowledges the failed or limited turn. An older turn's rate-limit event does not pause a newer unrelated turn.
 
 A cached conversation cannot automatically dispatch queued work until authoritative synchronization returns. Draft text and attachments remain recoverable after a failed send or thread creation. See [conversation history](/docs/features/conversation-history) for reload and connection behavior.

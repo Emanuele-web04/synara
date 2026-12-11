@@ -4,6 +4,7 @@ import { MODEL_SCREEN_IMAGE_MAX_DIMENSION } from "@synara/shared/modelImageBudge
 // Layer: Web composer utility
 
 import {
+  ATTACHMENT_THUMBNAIL_MAX_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_IMPORT_BYTES,
 } from "@synara/contracts";
@@ -21,6 +22,13 @@ const COMPOSER_IMAGE_MAX_RENDER_PIXELS = 24_000_000;
 const COMPOSER_IMAGE_MAX_RENDER_EDGE = 8_192;
 const COMPOSER_IMAGE_QUALITY = 0.92;
 const COMPOSER_IMAGE_MAX_RESIZE_ATTEMPTS = 3;
+// Transcript thumbnails render at 60 CSS px with object-cover, so the short edge
+// covers a 3x display with headroom; the long-edge cap bounds very tall captures.
+const THUMBNAIL_SHORT_EDGE = 256;
+const THUMBNAIL_LONG_EDGE = 1024;
+const THUMBNAIL_QUALITY = 0.8;
+// The original is already about thumbnail-sized: the host serves it instead.
+const THUMBNAIL_MIN_SOURCE_BYTES = 160 * 1024;
 const AUTOMATICALLY_OPTIMIZABLE_IMAGE_TYPES = new Set([
   "image/bmp",
   "image/jpeg",
@@ -330,10 +338,24 @@ async function optimizeOnMainThread(
   }
 }
 
+interface WorkerEncodeOptions {
+  readonly quality: number;
+  readonly targetBytes: number;
+  readonly maxResizeAttempts: number;
+  readonly preserveOrientation?: boolean;
+}
+
+const COMPOSER_IMAGE_ENCODE_OPTIONS: WorkerEncodeOptions = {
+  quality: COMPOSER_IMAGE_QUALITY,
+  targetBytes: COMPOSER_IMAGE_OPTIMIZED_TARGET_BYTES,
+  maxResizeAttempts: COMPOSER_IMAGE_MAX_RESIZE_ATTEMPTS,
+};
+
 function optimizeInWorker(
   file: File,
   initialSize: ImageDimensions,
   mimeType: "image/jpeg" | "image/webp",
+  options: WorkerEncodeOptions = COMPOSER_IMAGE_ENCODE_OPTIONS,
 ): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./composerImagePreparation.worker.ts", import.meta.url), {
@@ -366,10 +388,11 @@ function optimizeInWorker(
       file,
       width: initialSize.width,
       height: initialSize.height,
+      preserveOrientation: options.preserveOrientation,
       mimeType,
-      quality: COMPOSER_IMAGE_QUALITY,
-      targetBytes: COMPOSER_IMAGE_OPTIMIZED_TARGET_BYTES,
-      maxResizeAttempts: COMPOSER_IMAGE_MAX_RESIZE_ATTEMPTS,
+      quality: options.quality,
+      targetBytes: options.targetBytes,
+      maxResizeAttempts: options.maxResizeAttempts,
     });
   });
 }
@@ -435,4 +458,46 @@ export async function prepareModelScreenImage(file: File): Promise<File> {
   if (Math.max(dimensions.width, dimensions.height) <= MODEL_SCREEN_IMAGE_MAX_DIMENSION)
     return file;
   return optimizeOversizedComposerImage(file, MODEL_SCREEN_IMAGE_MAX_DIMENSION);
+}
+
+/**
+ * A small copy of a sent image for transcript thumbnails, so other devices do
+ * not download the original to draw a 60px tile. Returns null when the image
+ * is small already, its format cannot be resized, or this browser cannot resize
+ * it off the UI thread; the host then serves the original.
+ */
+export async function createComposerImageThumbnail(file: File): Promise<Blob | null> {
+  if (
+    file.size <= THUMBNAIL_MIN_SOURCE_BYTES ||
+    !AUTOMATICALLY_OPTIMIZABLE_IMAGE_TYPES.has(file.type.toLowerCase()) ||
+    typeof Worker !== "function" ||
+    typeof OffscreenCanvas !== "function"
+  ) {
+    return null;
+  }
+  try {
+    const { width, height } = await readImageDimensions(file);
+    const scale = Math.min(
+      1,
+      THUMBNAIL_SHORT_EDGE / Math.min(width, height),
+      THUMBNAIL_LONG_EDGE / Math.max(width, height),
+    );
+    const blob = await optimizeInWorker(
+      file,
+      {
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+      },
+      "image/webp",
+      {
+        quality: THUMBNAIL_QUALITY,
+        targetBytes: ATTACHMENT_THUMBNAIL_MAX_BYTES / 2,
+        maxResizeAttempts: 2,
+        preserveOrientation: true,
+      },
+    );
+    return blob.size > 0 && blob.size <= ATTACHMENT_THUMBNAIL_MAX_BYTES ? blob : null;
+  } catch {
+    return null;
+  }
 }

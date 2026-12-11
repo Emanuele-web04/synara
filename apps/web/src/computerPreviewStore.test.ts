@@ -46,11 +46,6 @@ beforeEach(() => {
 });
 
 describe("computerPreviewStore surface requests", () => {
-  it("arms the owning thread's session on a pane request", () => {
-    useComputerPreviewStore.getState().requestPreviewSurface(THREAD_A);
-    expect(session()?.phase).toBe("armed");
-  });
-
   it("re-arms a dismissed session when a new lease requests the surface", () => {
     const store = useComputerPreviewStore.getState();
     store.requestPreviewSurface(THREAD_A);

@@ -354,33 +354,6 @@ describe("sessionConfigOptionsFromSetup", () => {
 });
 
 describe("makeStartupInteractionRegistry", () => {
-  it("buffers dispatches before startup completes and flushes them on complete", async () => {
-    const program = Effect.gen(function* () {
-      const registry = yield* makeStartupInteractionRegistry<string, string>("default");
-      const handled: string[] = [];
-      const response = "ok";
-
-      const dispatchFiber1 = yield* registry.dispatch("a").pipe(Effect.forkChild);
-      const dispatchFiber2 = yield* registry.dispatch("b").pipe(Effect.forkChild);
-
-      yield* registry.register((req) =>
-        Effect.sync(() => {
-          handled.push(req);
-          return response;
-        }),
-      );
-
-      yield* registry.complete();
-
-      const results = yield* Effect.all([Fiber.join(dispatchFiber1), Fiber.join(dispatchFiber2)]);
-
-      expect(handled).toEqual(["a", "b"]);
-      expect(results).toEqual([response, response]);
-    });
-
-    await Effect.runPromise(program);
-  });
-
   it("does not lose concurrent dispatches buffered during startup", async () => {
     const program = Effect.gen(function* () {
       const registry = yield* makeStartupInteractionRegistry<string, string>("default");

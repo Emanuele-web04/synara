@@ -56,6 +56,7 @@ vi.mock("~/components/chat/ChatThreadSurfacePrimitives", () => ({
     <div data-testid="dock-sidechat">{threadId}</div>
   ),
   noopChatSurfaceAction: () => undefined,
+  EMBEDDED_CHAT_PANEL_STATE: {},
 }));
 
 import { GitHubInbox } from "./GitHubInbox";

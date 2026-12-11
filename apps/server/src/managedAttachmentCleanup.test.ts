@@ -33,6 +33,10 @@ async function makeFixture(options: { readonly finalPathIsDirectory?: boolean } 
   if (options.finalPathIsDirectory) await fs.mkdir(finalPath);
   else await fs.writeFile(finalPath, "final");
   await fs.writeFile(stagingPath, "partial");
+  const thumbnailPath = `${finalPath}.thumb`;
+  const thumbnailStagingPath = path.join(root, ".staging", `${attachmentId}.thumb.part`);
+  await fs.writeFile(thumbnailPath, "thumbnail");
+  await fs.writeFile(thumbnailStagingPath, "partial thumbnail");
 
   const job: ManagedAttachmentCleanupJob = {
     attachmentId,
@@ -46,7 +50,7 @@ async function makeFixture(options: { readonly finalPathIsDirectory?: boolean } 
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
   };
-  return { root, finalPath, stagingPath, job };
+  return { root, finalPath, stagingPath, thumbnailPath, thumbnailStagingPath, job };
 }
 
 function makeRepository(job: ManagedAttachmentCleanupJob) {
@@ -75,7 +79,7 @@ function makeRepository(job: ManagedAttachmentCleanupJob) {
 }
 
 describe("managed attachment cleanup", () => {
-  it("removes both crash-left staging bytes and the final blob before completing the job", async () => {
+  it("removes crash-left staging bytes, the thumbnail and the final blob before completing the job", async () => {
     const fixture = await makeFixture();
     const state = makeRepository(fixture.job);
     await Effect.runPromise(
@@ -93,6 +97,8 @@ describe("managed attachment cleanup", () => {
 
     await expect(fs.stat(fixture.finalPath)).rejects.toMatchObject({ code: "ENOENT" });
     await expect(fs.stat(fixture.stagingPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.stat(fixture.thumbnailPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(fs.stat(fixture.thumbnailStagingPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(state.completed).toEqual([fixture.job.attachmentId]);
     expect(state.retried).toEqual([]);
   });

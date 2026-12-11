@@ -48,6 +48,7 @@ import {
   Result,
   Schema,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -77,6 +78,7 @@ import {
   resolveCursorAgentBinaryPath,
 } from "../acp/CursorAcpCommand";
 import { hasDroidApiKeyEnv, resolveDroidCliBinaryPath } from "../acp/DroidAcpSupport";
+import { withAntigravityFileTokenStore } from "../antigravityCli";
 import { hasGrokApiKeyEnv } from "../acp/GrokAcpSupport";
 import { resolveOmpCliBinaryPath } from "../acp/OmpAcpSupport";
 import {
@@ -2171,14 +2173,15 @@ export const checkAntigravityProviderStatus = (
     const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
     if (!prepared.ok)
       return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
-    const probeEnv = {
+    // An account on agy's file store is checked as if over SSH, like its sign-in and chats.
+    const probeEnv = withAntigravityFileTokenStore({
       ...prepared.env,
       NO_BROWSER: "true",
       // Health probes are read-only. Prevent Antigravity from starting its
       // detached updater, which can flash a console on Windows when Synara
       // refreshes provider status (#1029).
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
-    };
+    });
     const versionProbe = yield* probeProviderCliVersion(
       runAntigravityCommand(["--version"], executable, probeEnv),
       DEFAULT_TIMEOUT_MS,
@@ -2264,16 +2267,29 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
+    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
+    // definitive unauthenticated answer instead of unknown, so the composer fallback and
+    // the send path do not treat a signed-out provider as usable.
+    const probeOutput =
+      Result.isSuccess(models) && Option.isSome(models.success)
+        ? `${models.success.value.stdout}
+${models.success.value.stderr}`
+        : "";
+    const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
+      probeOutput,
+    );
     return {
       provider: ANTIGRAVITY_PROVIDER,
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: true,
-      authStatus: "unknown",
+      available: !signedOut,
+      authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
-      message: "Antigravity CLI is installed, but Synara could not verify login by listing models.",
+      message: signedOut
+        ? "Antigravity CLI is installed but not signed in. Sign in to use it."
+        : "Antigravity CLI is installed, but Synara could not verify login by listing models.",
     } satisfies ServerProviderStatus;
   });
 
@@ -3055,6 +3071,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         new Map(),
       );
       const refreshFiberRef = yield* Ref.make<Fiber.Fiber<ProviderStatuses, never> | null>(null);
+      // Serializes claiming and clearing the shared refresh fiber, so two callers
+      // cannot both fork one and a finished fiber cannot clear its successor.
+      const refreshFiberLock = yield* Semaphore.make(1);
       const refreshNeedsFollowUpRef = yield* Ref.make(false);
       const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
         makeAlreadyRunningError: (provider) =>
@@ -3583,6 +3602,8 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       // Keep a single refresh in flight so repeated config reads do not spawn
       // overlapping CLI probes while the cache already gives us a usable answer.
       function ensureRefreshFiber(): Effect.Effect<Fiber.Fiber<ProviderStatuses, never>> {
+        // The scope owns the probe as soon as it forks. Register it even if
+        // this particular caller is interrupted before it can join.
         return Effect.gen(function* () {
           const inFlight = yield* Ref.get(refreshFiberRef);
           if (inFlight) {
@@ -3608,7 +3629,13 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                yield* Ref.set(refreshFiberRef, null);
+                // Waits for the claim that forked this fiber to install it, then
+                // clears the slot only if it still holds this fiber.
+                yield* Effect.withFiber((self) =>
+                  refreshFiberLock.withPermits(1)(
+                    Ref.update(refreshFiberRef, (current) => (current === self ? null : current)),
+                  ),
+                );
                 if (!(yield* Ref.getAndSet(refreshNeedsFollowUpRef, false))) {
                   return;
                 }
@@ -3626,7 +3653,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           );
           yield* Ref.set(refreshFiberRef, refreshFiber);
           return refreshFiber;
-        });
+        }).pipe(Effect.uninterruptible, refreshFiberLock.withPermits(1));
       }
 
       // New-chat defaults change with every composer pick and never affect

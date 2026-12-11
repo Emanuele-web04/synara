@@ -8,7 +8,11 @@ import {
 } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
-import { derivePendingApprovals, derivePendingUserInputs } from "./pendingInteractionDerivation";
+import {
+  deriveAnsweredApprovals,
+  derivePendingApprovals,
+  derivePendingUserInputs,
+} from "./pendingInteractionDerivation";
 import {
   buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
@@ -432,6 +436,62 @@ describe("derivePendingApprovals", () => {
         createdAt: "2026-02-23T00:00:02.000Z",
       },
     ]);
+  });
+});
+
+describe("deriveAnsweredApprovals", () => {
+  const asked = (requestId: string, createdAt: string, generation?: string) =>
+    makeActivity({
+      kind: "approval.requested",
+      tone: "approval",
+      createdAt,
+      payload: {
+        requestId,
+        requestKind: "command",
+        detail: "/bin/zsh -lc 'git status'",
+        ...(generation ? { lifecycleGeneration: generation } : {}),
+      },
+    });
+  const resolved = (requestId: string, createdAt: string, decision?: string, generation?: string) =>
+    makeActivity({
+      kind: "approval.resolved",
+      tone: "approval",
+      createdAt,
+      payload: {
+        requestId,
+        ...(decision ? { decision } : {}),
+        ...(generation ? { lifecycleGeneration: generation } : {}),
+      },
+    });
+
+  it("pairs each answered request with its decision, oldest first", () => {
+    const answered = deriveAnsweredApprovals([
+      resolved("b", "2026-02-23T00:00:04.000Z", "decline"),
+      asked("a", "2026-02-23T00:00:01.000Z"),
+      resolved("a", "2026-02-23T00:00:02.000Z", "accept"),
+      asked("b", "2026-02-23T00:00:03.000Z"),
+    ]);
+    expect(answered.map((entry) => [entry.approval.requestId, entry.decision])).toEqual([
+      ["a", "accept"],
+      ["b", "decline"],
+    ]);
+    expect(answered[0]).toMatchObject({
+      answeredAt: "2026-02-23T00:00:02.000Z",
+      approval: { requestKind: "command", detail: "/bin/zsh -lc 'git status'" },
+    });
+  });
+
+  it("leaves out a request that is still open, expired without a decision, or of another lifecycle", () => {
+    expect(
+      deriveAnsweredApprovals([
+        asked("open", "2026-02-23T00:00:01.000Z"),
+        asked("expired", "2026-02-23T00:00:02.000Z"),
+        resolved("expired", "2026-02-23T00:00:03.000Z"),
+        asked("old", "2026-02-23T00:00:04.000Z", "g1"),
+        resolved("old", "2026-02-23T00:00:05.000Z", "accept", "g2"),
+        resolved("orphan", "2026-02-23T00:00:06.000Z", "accept"),
+      ]),
+    ).toEqual([]);
   });
 });
 

@@ -485,6 +485,12 @@ const RequestOpenedPayload = Schema.Struct({
   requestType: CanonicalRequestType,
   detail: Schema.optional(TrimmedNonEmptyStringSchema),
   args: Schema.optional(Schema.Unknown),
+  /**
+   * The provider tool call this approval gates, when the protocol names one.
+   * Lets the transcript tie a declined approval to its tool row. Absent on
+   * events recorded before it existed.
+   */
+  toolCallId: Schema.optional(TrimmedNonEmptyStringSchema),
 });
 export type RequestOpenedPayload = typeof RequestOpenedPayload.Type;
 
@@ -492,6 +498,8 @@ const RequestResolvedPayload = Schema.Struct({
   requestType: CanonicalRequestType,
   decision: Schema.optional(TrimmedNonEmptyStringSchema),
   resolution: Schema.optional(Schema.Unknown),
+  /** Same as `RequestOpenedPayload.toolCallId`. */
+  toolCallId: Schema.optional(TrimmedNonEmptyStringSchema),
 });
 export type RequestResolvedPayload = typeof RequestResolvedPayload.Type;
 

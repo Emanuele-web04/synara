@@ -3,7 +3,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { MessageId, ThreadId, type HubWorkSourceMessage } from "@synara/contracts";
+import {
+  MessageId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  ThreadId,
+  type HubWorkSourceMessage,
+} from "@synara/contracts";
 import { Effect, Layer, Option } from "effect";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
@@ -385,7 +390,7 @@ it.effect("rejects too many delegated attachments before allocating storage", ()
   withStore((store) =>
     Effect.gen(function* () {
       const attachments = Array.from(
-        { length: 9 },
+        { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS + 1 },
         (_, index) =>
           ({
             type: "assistant-selection",

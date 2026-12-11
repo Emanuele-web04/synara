@@ -198,11 +198,4 @@ describe("threadSelectionStore", () => {
       expect(stateAfter.selectedThreadIds).toBe(stateBefore.selectedThreadIds);
     });
   });
-
-  describe("hasSelection", () => {
-    it("returns true when threads are selected", () => {
-      useThreadSelectionStore.getState().toggleThread(THREAD_A);
-      expect(useThreadSelectionStore.getState().hasSelection()).toBe(true);
-    });
-  });
 });

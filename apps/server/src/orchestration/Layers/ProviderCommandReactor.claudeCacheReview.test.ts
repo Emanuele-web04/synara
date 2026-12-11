@@ -6,7 +6,6 @@
 // Note: one contiguous slice of the former single ProviderCommandReactor.test.ts, in its
 //       original order, so CI can run the slices on separate workers.
 
-import * as betaOperationalIssue from "../../betaOperationalIssue";
 import type {
   ClaudeCacheObservation,
   ModelSelection,
@@ -1323,18 +1322,7 @@ describe("ProviderCommandReactor", () => {
           }),
         ),
       );
-      const issueReport = vi
-        .spyOn(betaOperationalIssue, "reportBetaOperationalIssue")
-        .mockImplementation(() => {});
-      try {
-        await respondToReview(harness, review, "compact");
-        expect(issueReport).toHaveBeenCalledWith({
-          code: "claude.cache.failed",
-          reason: "unknown",
-        });
-      } finally {
-        issueReport.mockRestore();
-      }
+      await respondToReview(harness, review, "compact");
       const blocker = await Effect.runPromise(
         harness.deliveryRepository.firstBlockingDeliveryForThread({
           consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,

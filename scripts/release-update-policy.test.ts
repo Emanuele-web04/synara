@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   channelManifestNames,
   prepareReleaseUpdateManifests,
+  RETIRED_BETA_RELEASE_ERROR,
   resolveReleaseUpdatePolicy,
   type ReleaseUpdatePolicyConfig,
 } from "./lib/release-update-policy";
@@ -51,12 +52,42 @@ describe("release update policy", () => {
       bridgeTag: "v0.4.2",
       channel: "synara",
     });
-    expect(resolveReleaseUpdatePolicy("0.6.0-beta.1", cleanConfig)).toMatchObject({
+    expect(resolveReleaseUpdatePolicy("1.0.6-remote.1", cleanConfig)).toMatchObject({
       isPrerelease: true,
       makeLatest: false,
       mirrorToStableChannel: false,
-      channel: "beta",
-      desktopFlavor: "beta",
+    });
+  });
+
+  it("refuses retired Beta versions and tags instead of publishing them on another lane", () => {
+    expect(RETIRED_BETA_RELEASE_ERROR).toBe(
+      "Synara Beta has been retired; beta release tags (vX.Y.Z-beta.N) can no longer be published.",
+    );
+    for (const version of [
+      "0.6.0-beta.1",
+      "v0.6.0-beta.4",
+      "1.2.3-beta",
+      "v1.2.3-beta.1.2",
+      "1.2.3-BETA.1",
+    ]) {
+      expect(() => resolveReleaseUpdatePolicy(version, cleanConfig)).toThrow(
+        RETIRED_BETA_RELEASE_ERROR,
+      );
+    }
+    // The bridge lane must not turn a beta tag into its own lane error either.
+    expect(() =>
+      resolveReleaseUpdatePolicy("0.4.2-beta.1", { ...cleanConfig, lane: "bridge" }),
+    ).toThrow(RETIRED_BETA_RELEASE_ERROR);
+    // Only the first prerelease identifier selects the retired lane.
+    expect(resolveReleaseUpdatePolicy("1.2.3-rc.1.beta", cleanConfig)).toMatchObject({
+      channel: "synara",
+      desktopFlavor: "production",
+      isPrerelease: true,
+    });
+    expect(resolveReleaseUpdatePolicy("1.2.3-betaish.1", cleanConfig)).toMatchObject({
+      channel: "synara",
+      desktopFlavor: "production",
+      isPrerelease: true,
     });
   });
 
@@ -65,10 +96,17 @@ describe("release update policy", () => {
       channel: "synara",
       desktopFlavor: "production",
     });
-    expect(resolveReleaseUpdatePolicy("0.6.0-beta.4", cleanConfig)).toMatchObject({
-      channel: "beta",
-      desktopFlavor: "beta",
-      isPrerelease: true,
+    expect(resolveReleaseUpdatePolicy("v1.0.6", cleanConfig)).toMatchObject({
+      tag: "v1.0.6",
+      channel: "synara",
+      desktopFlavor: "production",
+      isPrerelease: false,
+      makeLatest: true,
+    });
+    expect(resolveReleaseUpdatePolicy("v1.0.6-remote.1", cleanConfig)).toMatchObject({
+      tag: "v1.0.6-remote.1",
+      channel: "remote",
+      desktopFlavor: "remote",
     });
     expect(resolveReleaseUpdatePolicy("1.0.6-remote.1", cleanConfig)).toMatchObject({
       channel: "remote",
@@ -107,47 +145,9 @@ describe("release update policy", () => {
       expect(readFileSync(resolve(root, "remote-mac.yml"), "utf8")).toBe(
         "version: 1.0.6-remote.1\n",
       );
-      for (const name of [
-        ...defaultManifestNames,
-        ...channelManifestNames("synara"),
-        ...channelManifestNames("beta"),
-      ]) {
+      for (const name of [...defaultManifestNames, ...channelManifestNames("synara")]) {
         expect(existsSync(resolve(root, name))).toBe(false);
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("copies manifests under the resolved beta channel name", () => {
-    const root = mkdtempSync(join(tmpdir(), "synara-release-policy-"));
-    try {
-      for (const name of [...defaultManifestNames, "latest-linux-arm64.yml"]) {
-        writeFileSync(resolve(root, name), name);
-      }
-      writeFileSync(resolve(root, "latest-linux.yml"), linuxX64Manifest());
-      stageLinuxArm64(root);
-
-      expect(prepareReleaseUpdateManifests(root, cleanConfig, "beta")).toEqual([
-        ...defaultManifestNames,
-        ...channelManifestNames("beta"),
-        "beta-linux-arm64.yml",
-        "latest-linux-arm64.yml",
-      ]);
-      for (const channelName of channelManifestNames("synara")) {
-        expect(existsSync(resolve(root, channelName))).toBe(false);
-      }
-      for (const [index, channelName] of channelManifestNames("beta").entries()) {
-        const defaultName = defaultManifestNames[index];
-        if (!defaultName) throw new Error(`Missing default manifest mapping for ${channelName}`);
-        expect(readFileSync(resolve(root, channelName), "utf8")).toBe(
-          readFileSync(resolve(root, defaultName), "utf8"),
-        );
-      }
-      expect(readFileSync(resolve(root, "beta-linux-arm64.yml"), "utf8")).toBe(
-        linuxArm64Manifest(),
-      );
-      expect(existsSync(resolve(root, "latest-linux-arm64.yml"))).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -180,52 +180,52 @@ describe("release update policy", () => {
     }
   });
 
-  it.each([
-    { channel: "synara", version: "1.5.1" },
-    { channel: "beta", version: "1.5.2-beta.1" },
-  ])("validates the staged AppImage before copying the $channel feed", ({ channel, version }) => {
-    const root = mkdtempSync(join(tmpdir(), "synara-release-policy-"));
-    try {
-      for (const name of defaultManifestNames) writeFileSync(resolve(root, name), name);
-      writeFileSync(resolve(root, "latest-linux.yml"), linuxX64Manifest(version));
-      stageLinuxArm64(root, version);
-      const artifact = resolve(root, arm64AppImageName(version));
-      const channelManifest = resolve(root, `${channel}-linux-arm64.yml`);
+  it.each([{ channel: "synara", version: "1.5.1" }])(
+    "validates the staged AppImage before copying the $channel feed",
+    ({ channel, version }) => {
+      const root = mkdtempSync(join(tmpdir(), "synara-release-policy-"));
+      try {
+        for (const name of defaultManifestNames) writeFileSync(resolve(root, name), name);
+        writeFileSync(resolve(root, "latest-linux.yml"), linuxX64Manifest(version));
+        stageLinuxArm64(root, version);
+        const artifact = resolve(root, arm64AppImageName(version));
+        const channelManifest = resolve(root, `${channel}-linux-arm64.yml`);
 
-      rmSync(artifact);
-      expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow(
-        "staged AppImage",
-      );
-      expect(existsSync(channelManifest)).toBe(false);
+        rmSync(artifact);
+        expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow(
+          "staged AppImage",
+        );
+        expect(existsSync(channelManifest)).toBe(false);
 
-      writeFileSync(artifact, Buffer.alloc(1));
-      expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow("size");
-      expect(existsSync(channelManifest)).toBe(false);
+        writeFileSync(artifact, Buffer.alloc(1));
+        expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow("size");
+        expect(existsSync(channelManifest)).toBe(false);
 
-      writeFileSync(artifact, Buffer.alloc(appImageBytes.length));
-      expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow("SHA-512");
-      expect(existsSync(channelManifest)).toBe(false);
+        writeFileSync(artifact, Buffer.alloc(appImageBytes.length));
+        expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow("SHA-512");
+        expect(existsSync(channelManifest)).toBe(false);
 
-      writeFileSync(artifact, appImageBytes);
-      const manifestPath = resolve(root, "latest-linux-arm64.yml");
-      writeFileSync(
-        manifestPath,
-        linuxArm64Manifest(version).replace("path: Synara-", "path: Other-"),
-      );
-      expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow(
-        "conflicting AppImage metadata",
-      );
-      expect(existsSync(channelManifest)).toBe(false);
+        writeFileSync(artifact, appImageBytes);
+        const manifestPath = resolve(root, "latest-linux-arm64.yml");
+        writeFileSync(
+          manifestPath,
+          linuxArm64Manifest(version).replace("path: Synara-", "path: Other-"),
+        );
+        expect(() => prepareReleaseUpdateManifests(root, cleanConfig, channel)).toThrow(
+          "conflicting AppImage metadata",
+        );
+        expect(existsSync(channelManifest)).toBe(false);
 
-      writeFileSync(manifestPath, linuxArm64Manifest(version));
-      expect(prepareReleaseUpdateManifests(root, cleanConfig, channel)).toContain(
-        `${channel}-linux-arm64.yml`,
-      );
-      expect(readFileSync(channelManifest, "utf8")).toBe(linuxArm64Manifest(version));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+        writeFileSync(manifestPath, linuxArm64Manifest(version));
+        expect(prepareReleaseUpdateManifests(root, cleanConfig, channel)).toContain(
+          `${channel}-linux-arm64.yml`,
+        );
+        expect(readFileSync(channelManifest, "utf8")).toBe(linuxArm64Manifest(version));
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("rejects an arm64 feed that describes another release or payload", () => {
     const root = mkdtempSync(join(tmpdir(), "synara-release-policy-"));

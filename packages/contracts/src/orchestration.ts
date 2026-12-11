@@ -42,6 +42,7 @@ import {
   ApprovalRequestId,
   CheckpointRef,
   CommandId,
+  EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -575,12 +576,16 @@ export const OrchestrationMessageSource = Schema.Literals([
 export type OrchestrationMessageSource = typeof OrchestrationMessageSource.Type;
 
 export const PROVIDER_SEND_TURN_MAX_INPUT_CHARS = 120_000;
-export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 8;
+export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 20;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 // Raw local images may exceed the provider-safe payload limit when they can be
 // normalized on-device before upload (for example Retina PNG screenshots).
 export const PROVIDER_SEND_TURN_MAX_IMAGE_IMPORT_BYTES = 32 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 25 * 1024 * 1024;
+// A downscaled copy of a sent image that clients show in the transcript instead
+// of downloading the original. It is optional: hosts serve the original when no
+// thumbnail was stored.
+export const ATTACHMENT_THUMBNAIL_MAX_BYTES = 256 * 1024;
 export const MAX_PINNED_PROJECTS = 3;
 const CHAT_ATTACHMENT_ID_MAX_CHARS = 128;
 export const CHAT_ASSISTANT_SELECTION_TEXT_MAX_CHARS = 4_000;
@@ -825,6 +830,7 @@ export type OrchestrationMessage = typeof OrchestrationMessage.Type;
 
 export const ThreadHandoff = Schema.Struct({
   sourceThreadId: ThreadId,
+  sourceEnvironmentId: Schema.optional(EnvironmentId),
   // Handoff metadata is durable: a removed source provider must not make the
   // whole thread row (and with it the thread list) undecodable.
   sourceProvider: PersistedProviderKind,
@@ -915,12 +921,31 @@ export const OrchestrationThreadActivityTone = Schema.Literals([
 ]);
 export type OrchestrationThreadActivityTone = typeof OrchestrationThreadActivityTone.Type;
 
+// Activity payloads arrive via JSON.parse (SQLite payload_json and WebSocket JSON
+// RPC frames), where nested JSON validity is already guaranteed by the parser.
+// Validating the top-level value in O(1) instead of recursively walking every
+// nested node via Schema.Json avoids ~15–20 ms of redundant traversal per large
+// thread snapshot while keeping the exact Schema.Json type and wire codec.
+const ActivityPayloadJson: Schema.Codec<Schema.Json, Schema.Json> = Schema.declare(
+  (input): input is Schema.Json =>
+    input === null ||
+    typeof input === "string" ||
+    typeof input === "boolean" ||
+    (typeof input === "number" && Number.isFinite(input)) ||
+    typeof input === "object",
+  {
+    identifier: "ActivityPayloadJson",
+    toCodecJson: () => Schema.link<Schema.Json>()(Schema.Any, SchemaTransformation.passthrough()),
+    toJsonSchema: () => ({}),
+  },
+);
+
 export const OrchestrationThreadActivity = Schema.Struct({
   id: EventId,
   tone: OrchestrationThreadActivityTone,
   kind: TrimmedNonEmptyString,
   summary: TrimmedNonEmptyString,
-  payload: Schema.Json,
+  payload: ActivityPayloadJson,
   turnId: Schema.NullOr(TurnId),
   /** Provider runtime sequence, or the orchestration event sequence when `sequenceSource` says so. */
   sequence: Schema.optional(NonNegativeInt),
@@ -948,6 +973,10 @@ export const OrchestrationLatestTurn = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  // The user message that requested this turn. A turn can terminate before it
+  // produces any assistant message (provider/model failure), so this is the only
+  // durable link from that message to the turn it started.
+  pendingMessageId: Schema.optional(Schema.NullOr(MessageId)),
   assistantMessageId: Schema.NullOr(MessageId),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
 });
@@ -1614,6 +1643,14 @@ const ThreadHandoffCreateCommand = Schema.Struct({
   ),
   importedMessages: Schema.Array(ThreadHandoffImportedMessage),
   createdAt: IsoDateTime,
+});
+
+// Only the checked handoff receiver may create a thread with foreign provenance.
+const ThreadRemoteHandoffCreateCommand = Schema.Struct({
+  ...ThreadHandoffCreateCommand.fields,
+  type: Schema.Literal("thread.remote-handoff.create"),
+  sourceEnvironmentId: EnvironmentId,
+  sourceProvider: PersistedProviderKind,
 });
 
 const ThreadForkCreateCommand = Schema.Struct({
@@ -2363,6 +2400,7 @@ const ThreadUsageLimitCancelCommand = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  ThreadRemoteHandoffCreateCommand,
   ThreadUsageLimitAdmitCommand,
   ThreadUsageLimitSourceCommand,
   ThreadUsageLimitScheduleCommand,

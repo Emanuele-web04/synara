@@ -125,6 +125,8 @@ type ComposerModelPickerProps = {
   contextWindowLabel?: string | null;
   // Effort bars beside the trigger (on by default; off via the setting or a narrow footer).
   showEffortBars?: boolean;
+  /** Off drops the effort name while the bars show it; without bars the name stays. */
+  showEffortLabel?: boolean;
   // Set when the thread's provider reported that the requested fast mode is not serving.
   fastModeNotice?: FastModeNotice | null;
   disabled?: boolean;
@@ -573,8 +575,12 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountName={activeProviderTab?.dotted ? activeProviderTab.name : null}
         accountAccentColor={activeProviderTab?.accentColor}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
-        statusLabel={resolveComposerTraitStatusLabel(currentTraitSelection, t)}
-        effortLevels={effortBarsLadder?.levels}
+        statusLabel={
+          effortBarsLadder && props.showEffortLabel === false
+            ? null
+            : resolveComposerTraitStatusLabel(currentTraitSelection, t)
+        }
+        hasTrailingEffortBars={effortBarsLadder !== null}
         contextWindowLabel={activeProvider === "claudeAgent" ? props.contextWindowLabel : null}
         showsFastBadge={showsComposerFastModeBadge(currentTraitSelection)}
         showsUltrafastBadge={currentTraitSelection.ultrafastModeEnabled}

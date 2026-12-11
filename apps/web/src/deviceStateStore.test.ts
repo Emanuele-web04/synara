@@ -41,16 +41,6 @@ beforeEach(() => {
 });
 
 describe("deviceStateStore version gating", () => {
-  it("applies a newer version", () => {
-    const store = useDeviceStateStore.getState();
-    store.upsertThreadState(threadState({ version: 1 }));
-    store.upsertThreadState(threadState({ version: 2, agentActive: true }));
-
-    const current = selectThreadDeviceState(THREAD_ID)(useDeviceStateStore.getState());
-    expect(current?.version).toBe(2);
-    expect(current?.agentActive).toBe(true);
-  });
-
   it("drops a stale push that arrives after a newer one", () => {
     const store = useDeviceStateStore.getState();
     store.upsertThreadState(

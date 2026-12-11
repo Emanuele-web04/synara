@@ -4,10 +4,10 @@ description: Coordinate related work across agents and repositories with shared 
 ---
 
 <Callout type="info" title="Synara 1.0.2">
-  Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**.
+  Hubs are available in **Synara 1.0.2 Stable** and later.
 </Callout>
 
-Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
+Hubs are available in **Synara 1.0.2 Stable** and later. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
 
 ## Create a Hub
 
@@ -20,6 +20,8 @@ Tell the coordinator what outcome you want. It can answer directly, follow up wi
 Task cards beneath your request show queued, starting, working, waiting, completed, failed, or cancelled work. Open a card to inspect its worker. Original request text and attachment references travel with the brief; keep source messages containing files until queued work starts.
 
 New Hubs allow **3 parallel threads**. In Hub settings → **General → Parallel threads**, choose 1–8. Excess tasks wait in a persistent queue. Repository workers default to isolated worktrees; general work and non-Git folders use a local workspace. Pausing or archiving the Hub prevents new queue starts.
+
+To share a checkout, ask the coordinator to use the **local** environment for each task in the same linked repository. Workers keep separate chats and use the branch currently checked out there. For a write → review → fix sequence, ask the coordinator to start each worker after the previous one finishes so they see the same changes without editing at the same time.
 
 The Hubs panel groups threads by whether they need you, are working, are ready for review, are idle, or are resolved. It also collects their pull requests, automations, and shared context. The server tracks delegated workers and reports completion, errors, and requests for input. It never approves a worker's pending request for you. If recovery needs your help, use **Retry**, **Stop worker**, or **Open thread**.
 
@@ -39,13 +41,13 @@ For a remote backup, configure **Environment → Library hosting → Git remote*
 
 Deleting a Hub removes its coordinator, context, and automations after name confirmation. Linked repositories and their chats remain. A custom Library folder is kept, while the default Library is moved to Trash when possible. Read the deletion notice for retained folders.
 
-Hubs use the running app's data home; Stable and Beta keep separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Beta data is not copied back to Stable; see [Synara Beta](/docs/features/synara-beta) for isolation and data-copy behavior.
+Hubs use the running app's data home; each app keeps separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Data from the retired Synara Beta app is never copied into Stable.
 
 ## Worker approvals in the coordinator chat
 
 In 1.0.2-beta.1, pending worker approvals appear above the coordinator composer. Open the named worker or choose **Approve once**, **Always allow this session** when supported, **Decline**, or **Cancel turn**. Answering in either conversation clears the request in both. These are human controls; agents have no tool for approving a worker.
 
-A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn. Hubs are available in Stable and Beta.
+A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn.
 
 ## Routing and follow-ups in 1.0.8
 

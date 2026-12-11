@@ -10,7 +10,10 @@ import type {
   ServerVoiceTranscriptionInput,
   ServerVoiceTranscriptionResult,
 } from "@synara/contracts";
-import { SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES } from "@synara/contracts";
+import {
+  SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES,
+  SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS,
+} from "@synara/contracts";
 import {
   CHATGPT_VOICE_TRANSCRIPTION_URL,
   requestChatGptVoiceTranscription,
@@ -21,8 +24,6 @@ import {
   type OutboundHttpResponse,
 } from "@synara/shared/outboundHttp";
 import { SERVER_TRANSCRIBE_VOICE_CHANNEL } from "./ipcChannels";
-
-const MAX_VOICE_DURATION_MS = 120_000;
 
 // --- Input validation ------------------------------------------------------
 
@@ -53,7 +54,7 @@ function decodeDesktopVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
   if (input.durationMs <= 0) {
     throw new Error("Voice messages must include a positive duration.");
   }
-  if (input.durationMs > MAX_VOICE_DURATION_MS) {
+  if (input.durationMs > SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS) {
     throw new Error("Voice messages are limited to 120 seconds.");
   }
 

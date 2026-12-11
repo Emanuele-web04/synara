@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Stream } from "effect";
 
 import { AgentGatewayCredentialsWithSecretsLive } from "../agentGateway/Layers/AgentGatewayCredentials";
 import { ServerSecretStoreLive } from "../auth/Layers/ServerSecretStore";
@@ -37,6 +37,19 @@ export function makeServerProviderLayer(
   return Effect.gen(function* () {
     const credentials = yield* ProviderCredentials;
     const serverSettings = yield* ServerSettingsService;
+    yield* serverSettings.start.pipe(Effect.orDie);
+    const changes = yield* serverSettings.subscribeChanges;
+    let idleTimeout = (yield* serverSettings.getSettings.pipe(Effect.orDie)).turnIdleTimeout;
+    yield* changes.pipe(
+      Stream.runForEach((settings) =>
+        Effect.sync(() => {
+          idleTimeout = settings.turnIdleTimeout;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    const watchdogOptions = { readTurnIdleTimeout: () => idleTimeout };
+
     const resolveProviderServerPassword = makeProviderServerPasswordResolver(credentials);
     const { logProviderEvents, providerEventLogPath, stateDir } = yield* ServerConfig;
     const nativeEventLogger = logProviderEvents
@@ -58,20 +71,24 @@ export function makeServerProviderLayer(
     const agentGatewayCredentialsLayer =
       options.agentGatewayCredentialsLayer ?? AgentGatewayCredentialsWithSecretsLive;
     const settingsLayer = Layer.succeed(ServerSettingsService, serverSettings);
+    const timedAdapterOptions = {
+      ...watchdogOptions,
+      ...(nativeEventLogger ? { nativeEventLogger } : {}),
+    };
     const adaptersLayer = Layer.mergeAll(
-      makeCodexAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
+      makeCodexAdapterLive(timedAdapterOptions),
       makeClaudeAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeCursorAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeDevinAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeAntigravityAdapterLive(),
-      makeGrokAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeDroidAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
+      makeCursorAdapterLive({}, timedAdapterOptions),
+      makeDevinAdapterLive({}, timedAdapterOptions),
+      makeAntigravityAdapterLive(watchdogOptions),
+      makeGrokAdapterLive({}, timedAdapterOptions),
+      makeDroidAdapterLive({}, timedAdapterOptions),
       makeOpenCodeAdapterLive({
         ...(nativeEventLogger ? { nativeEventLogger } : {}),
         resolveServerPassword: resolveProviderServerPassword,
       }),
       makePiAdapterLive(nativeEventLogger ? { nativeEventLogger } : undefined),
-      makeOmpAdapterLive({}, nativeEventLogger ? { nativeEventLogger } : undefined),
+      makeOmpAdapterLive({}, timedAdapterOptions),
     ).pipe(Layer.provide(agentGatewayCredentialsLayer));
     const adapterRegistryLayer = ProviderAdapterRegistryLive.pipe(
       Layer.provide(Layer.mergeAll(adaptersLayer, providerSessionDirectoryLayer, settingsLayer)),

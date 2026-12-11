@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
   SYNARA_PRODUCTION_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
 import { Effect, FileSystem, Layer } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +43,7 @@ describe("ServerEnvironmentLive", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.runPromise);
   });
 
-  it.each([SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_BETA_BUNDLE_ID])(
+  it.each([SYNARA_PRODUCTION_BUNDLE_ID, SYNARA_REMOTE_BUNDLE_ID])(
     "advertises composer predictions in the desktop app (%s)",
     async (bundleId) => {
       vi.stubEnv(SYNARA_DESKTOP_BUNDLE_ID_ENV, bundleId);

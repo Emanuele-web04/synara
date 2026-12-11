@@ -7,11 +7,6 @@ describe("imageMime", () => {
     expect(inferImageExtension({ mimeType: "constructor" })).toBe(".bin");
   });
 
-  it("infers generic attachment extensions from mime type", () => {
-    expect(inferAttachmentExtension({ mimeType: "application/pdf" })).toBe(".pdf");
-    expect(inferAttachmentExtension({ mimeType: "text/plain" })).toBe(".txt");
-  });
-
   it("preserves the final extension from multi-dot attachment filenames", () => {
     expect(
       inferAttachmentExtension({

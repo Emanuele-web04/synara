@@ -208,4 +208,48 @@ describe("ComputerFrameTap", () => {
     }
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
   });
+
+  it("reports a shutdown diagnostic delivered after exit and replacement", async () => {
+    const { tap, spawn, children, onError } = createTap();
+    tap.setSubscribed(true);
+    tap.update(target);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+
+    const original = children[0]!;
+    original.kill.mockReturnValue(true);
+    tap.update({ ...target, windowId: target.windowId + 1 });
+    await vi.waitFor(() => expect(original.kill).toHaveBeenCalledWith("SIGTERM"));
+
+    // Node can report process exit before delivering the remaining stdout.
+    original.emit("exit", 1, null);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    original.stdout.end('{"type":"error","code":"capture_stop_timed_out"}\n');
+    original.emit("close", 1, null);
+
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      new Error("Computer frame tap: capture_stop_timed_out"),
+    );
+    expect(children[1]?.kill).not.toHaveBeenCalled();
+  });
+
+  it("allows a slow native stop to finish before starting the next preview", async () => {
+    const { tap, spawn, children } = createTap();
+    tap.setSubscribed(true);
+    tap.update(target);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    const original = children[0]!;
+    original.kill.mockReturnValue(true);
+    vi.useFakeTimers();
+    try {
+      tap.update({ ...target, windowId: target.windowId + 1 });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(original.kill.mock.calls).toEqual([["SIGTERM"]]);
+      expect(spawn).toHaveBeenCalledOnce();
+    } finally {
+      original.emit("exit", 0, null);
+      original.emit("close", 0, null);
+      vi.useRealTimers();
+    }
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  });
 });

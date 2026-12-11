@@ -764,6 +764,7 @@ function makeProviderServiceLayer(
     layer,
     rawLayer,
     providerAdapterLayer,
+    registry,
   };
 }
 
@@ -3430,6 +3431,133 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("prewarms a draft through the adapter without binding or starting it", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-draft-prewarm");
+      const otherThreadId = asThreadId("thread-draft-prewarm-other");
+      const draftInput = (id: ThreadId) =>
+        ({ provider: "codex", threadId: id, runtimeMode: "full-access" }) as const;
+      const adapter: {
+        -readonly [K in keyof ProviderAdapterShape<ProviderAdapterError>]: ProviderAdapterShape<ProviderAdapterError>[K];
+      } = routing.codex.adapter;
+      const startsBefore = routing.codex.startSession.mock.calls.length;
+
+      // An adapter without the capability is left exactly as it was.
+      assert.strictEqual(
+        yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+        false,
+      );
+
+      const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
+        Effect.succeed(true),
+      );
+      const releasePrewarmedSession = vi.fn<NonNullable<typeof adapter.releasePrewarmedSession>>(
+        () => Effect.void,
+      );
+      Object.assign(adapter, { prewarmSession, releasePrewarmedSession });
+      const previousGetByInstance = routing.registry.getByInstance;
+      // The registry creates a new facade each time, even for the same provider account.
+      Object.assign(routing.registry, { getByInstance: () => Effect.succeed({ ...adapter }) });
+      yield* Effect.gen(function* () {
+        assert.strictEqual(
+          yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+          true,
+        );
+        assert.deepInclude(prewarmSession.mock.calls[0]?.[0], {
+          threadId,
+          provider: "codex",
+          runtimeMode: "full-access",
+          enableComputerControl: false,
+          autoApproveSynaraTools: false,
+        });
+        assert.strictEqual(routing.codex.startSession.mock.calls.length, startsBefore);
+        // Nothing was bound: the ordinary prewarm still finds no runtime to resume.
+        assert.strictEqual(yield* provider.prewarmSession!({ threadId }), false);
+
+        yield* provider.prewarmDraftSession!(threadId, draftInput(threadId));
+        assert.strictEqual(prewarmSession.mock.calls.length, 2);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, []);
+
+        // One holder: another draft releases the first before taking its place.
+        yield* provider.prewarmDraftSession!(otherThreadId, draftInput(otherThreadId));
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, [[threadId]]);
+
+        yield* provider.releaseDraftPrewarm!(threadId);
+        assert.strictEqual(releasePrewarmedSession.mock.calls.length, 1);
+        yield* provider.releaseDraftPrewarm!(otherThreadId);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls.at(-1), [otherThreadId]);
+
+        // A thread that already runs is never prewarmed as a draft.
+        yield* provider.startSession(threadId, draftInput(threadId));
+        const prewarmsBefore = prewarmSession.mock.calls.length;
+        assert.strictEqual(
+          yield* provider.prewarmDraftSession!(threadId, draftInput(threadId)),
+          false,
+        );
+        assert.strictEqual(prewarmSession.mock.calls.length, prewarmsBefore);
+        yield* provider.stopSession({ threadId });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            delete adapter.prewarmSession;
+            delete adapter.releasePrewarmedSession;
+            if (previousGetByInstance) {
+              Object.assign(routing.registry, { getByInstance: previousGetByInstance });
+            } else {
+              Reflect.deleteProperty(routing.registry, "getByInstance");
+            }
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("releases a draft left while its runtime is still launching", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-draft-prewarm-release-in-flight");
+      const adapter: {
+        -readonly [K in keyof ProviderAdapterShape<ProviderAdapterError>]: ProviderAdapterShape<ProviderAdapterError>[K];
+      } = routing.codex.adapter;
+      const started = yield* Deferred.make<void>();
+      const complete = yield* Deferred.make<void>();
+      const releasePrewarmedSession = vi.fn<NonNullable<typeof adapter.releasePrewarmedSession>>(
+        () => Effect.void,
+      );
+      Object.assign(adapter, {
+        prewarmSession: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(complete)),
+            Effect.as(true),
+          ),
+        releasePrewarmedSession,
+      });
+      yield* Effect.gen(function* () {
+        const prewarming = yield* provider.prewarmDraftSession!(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const leaving = yield* provider.releaseDraftPrewarm!(threadId).pipe(Effect.forkChild);
+        yield* sleep(20);
+        yield* Deferred.succeed(complete, undefined);
+        yield* Fiber.join(prewarming);
+        yield* Fiber.join(leaving);
+        assert.deepStrictEqual(releasePrewarmedSession.mock.calls, [[threadId]]);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(complete, undefined)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            delete adapter.prewarmSession;
+            delete adapter.releasePrewarmedSession;
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("finishes prewarm recovery when its requesting client disconnects", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
@@ -5775,6 +5903,53 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.equal(current.lifecycleGeneration, observed.lifecycleGeneration);
         yield* provider.stopSession({ threadId });
       }),
+  );
+
+  it.effect("rejects an exact Stop if a different turn owns the same runtime", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("thread-exact-stop-replacement");
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      const replacement = yield* provider.sendTurn({
+        threadId,
+        input: "replacement turn",
+        attachments: [],
+      });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "running",
+        activeTurnId: replacement.turnId,
+      }));
+      yield* directory.upsert({
+        threadId,
+        provider: "codex",
+        runtimePayload: { activeTurnId: replacement.turnId },
+      });
+      const observed = yield* provider.getRuntimeSessionStopTarget!({ threadId });
+      assert.isDefined(observed.session?.activeTurnId);
+      const interrupts = routing.codex.interruptTurn.mock.calls.length;
+      const stops = routing.codex.stopSession.mock.calls.length;
+
+      const result = yield* provider
+        .interruptTurn({
+          threadId,
+          turnId: asTurnId("settled-handoff"),
+          exactTurnId: true,
+          expectedLifecycleGeneration: observed.lifecycleGeneration,
+          controlRequestId: "event:exact-stop-replacement",
+        })
+        .pipe(Effect.result);
+      assert.strictEqual(result._tag, "Failure");
+      assert.lengthOf(routing.codex.interruptTurn.mock.calls, interrupts);
+      assert.lengthOf(routing.codex.stopSession.mock.calls, stops);
+      assert.deepStrictEqual(yield* provider.getRuntimeSessionStopTarget!({ threadId }), observed);
+      yield* provider.stopSession({ threadId });
+    }),
   );
 
   it.effect("does not transfer an accepted pending Stop to another turn in the same epoch", () =>
@@ -8861,7 +9036,33 @@ restartRollbackRouting.layer("ProviderServiceLive restart-based rollback", (it) 
       if (Option.isSome(binding)) {
         assert.equal(binding.value.status, "stopped");
         assert.equal(binding.value.resumeCursor, null);
+        assert.equal(
+          (binding.value.runtimePayload as Record<string, unknown> | null)
+            ?.priorTranscriptBootstrapPending,
+          true,
+        );
       }
+
+      const restarted = yield* provider.startSessionWithOutcome!(threadId, {
+        provider: "droid",
+        threadId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      assert.equal(restarted.priorTranscriptBootstrapPending, true);
+
+      yield* provider.completePriorTranscriptBootstrap!({ threadId });
+      const bindingAfterComplete = yield* directory.getBinding(threadId);
+      assert.equal(Option.isSome(bindingAfterComplete), true);
+      if (Option.isSome(bindingAfterComplete)) {
+        assert.equal(
+          (bindingAfterComplete.value.runtimePayload as Record<string, unknown> | null)
+            ?.priorTranscriptBootstrapPending,
+          false,
+        );
+      }
+
+      yield* provider.stopSession({ threadId });
     }),
   );
 });

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DESKTOP_BACKEND_SHUTDOWN_PATH,
-  PosixBackendShutdownTimeoutError,
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
   runAfterDesktopShutdown,
@@ -263,23 +262,6 @@ describe("stopPosixBackendAndWait", () => {
       }),
     ).rejects.toThrow(RangeError);
     expect(child.killSignals).toEqual([]);
-  });
-
-  it("exposes whether the force-kill attempt ran before timeout", async () => {
-    const child = makeTestBackendShutdownProcess();
-    const shutdown = stopPosixBackendAndWait({
-      child,
-      backendHttpUrl: "http://127.0.0.1:3773",
-      shutdownToken: "desktop-only-token",
-      terminateDelayMs: 6_000,
-      forceKillDelayMs: 8_000,
-      timeoutMs: 10_000,
-      startRequest: () => makePendingRequest(),
-    });
-
-    const rejection = expect(shutdown).rejects.toBeInstanceOf(PosixBackendShutdownTimeoutError);
-    await vi.advanceTimersByTimeAsync(10_000);
-    await rejection;
   });
 
   it("cancels a request created during a synchronous child-exit race", async () => {

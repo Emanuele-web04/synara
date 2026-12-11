@@ -10,6 +10,11 @@ import {
   type SaveInboxRecapRequest,
 } from "@synara/contracts";
 import { eq } from "drizzle-orm";
+import {
+  createAccountActivity,
+  pruneAccountActivity,
+  type AccountActivity,
+} from "../accountActivity";
 import { Schema } from "effect";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -17,7 +22,7 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_MAX_BODY_BYTES } from "../app";
 import { createAccountDeletionService, type AccountDeletionService } from "../accountDeletion";
-import { accountDeletions, hostSecrets } from "../db/schema";
+import { accountActivity, accountDeletions, hostSecrets } from "../db/schema";
 import type { WorkosApiConfig } from "../config";
 import { createDb } from "../db";
 import { runMigrations } from "../db/migrate";
@@ -123,6 +128,7 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
 
   type BuildAppOptions = {
     accountDeletion?: AccountDeletionService;
+    accountActivity?: AccountActivity;
     trustedProxyHops?: number;
     avatarStorage?: AvatarStorage;
     profileProxySecret?: string;
@@ -145,6 +151,7 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
     const { verifier, grants } = createWorkosIdentityProvider(forConfig);
     return createV1Routes({
       ...(options.accountDeletion ? { accountDeletion: options.accountDeletion } : {}),
+      ...(options.accountActivity ? { accountActivity: options.accountActivity } : {}),
       verifier,
       grants,
       signing: testSigning,
@@ -199,6 +206,81 @@ describe.skipIf(!TEST_DATABASE_URL)("createV1Routes", () => {
   beforeEach(() => {
     clearOrgCache();
     clearUserCache();
+  });
+
+  it("counts authenticated openings once per account across devices, expires receipts, and respects erasure", async () => {
+    const { db } = database;
+    const activity = createAccountActivity(
+      db,
+      createHash("sha256").update(randomUUID()).digest("hex"),
+    );
+    const { app } = buildApp({ accountActivity: activity });
+    const owner = await signIn();
+    const anotherDevice = await workos.signAccessToken({
+      sub: owner.userId,
+      sid: `session_${randomUUID()}`,
+      orgId: owner.orgId,
+    });
+    const other = await signIn();
+    const open = (token?: string) =>
+      app.request("/api/v1/account-activity/open", {
+        method: "POST",
+        ...(token ? { headers: authHeaders(token) } : {}),
+      });
+
+    expect((await open()).status).toBe(401);
+    expect(
+      (
+        await buildApp().app.request("/api/v1/account-activity/open", {
+          method: "POST",
+          headers: authHeaders(owner.token),
+        })
+      ).status,
+    ).toBe(404);
+
+    const existing = new Set(
+      (await db.select().from(accountActivity)).map((row) => row.accountKey),
+    );
+    const acknowledgements = await Promise.all([
+      open(owner.token),
+      open(anotherDevice),
+      open(owner.token),
+    ]);
+    expect(acknowledgements.map((response) => response.status)).toEqual([200, 200, 200]);
+    expect((await activity.weeklyOpenings()).weeklyActiveAccounts).toBe(1);
+
+    const receipts = (await db.select().from(accountActivity)).filter(
+      (row) => !existing.has(row.accountKey),
+    );
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]!.accountKey).not.toContain(owner.userId);
+    await db
+      .update(accountActivity)
+      .set({ lastOpenedHour: new Date(0) })
+      .where(eq(accountActivity.accountKey, receipts[0]!.accountKey));
+    expect((await activity.weeklyOpenings()).weeklyActiveAccounts).toBe(0);
+    await pruneAccountActivity(db);
+    expect(
+      await db
+        .select()
+        .from(accountActivity)
+        .where(eq(accountActivity.accountKey, receipts[0]!.accountKey)),
+    ).toEqual([]);
+
+    expect((await open(other.token)).status).toBe(200);
+    expect((await open(owner.token)).status).toBe(200);
+    expect((await activity.weeklyOpenings()).weeklyActiveAccounts).toBe(2);
+
+    const user = await createWorkosIdentityProvider(config).verifier.getUser(owner.userId);
+    const deletion = await app.request("/api/v1/me", {
+      method: "DELETE",
+      headers: authHeaders(owner.token),
+      body: JSON.stringify({ confirmation: "delete", email: user.email }),
+    });
+    expect(deletion.status).toBe(202);
+    expect((await open(anotherDevice)).status).toBe(401);
+    expect((await activity.weeklyOpenings()).weeklyActiveAccounts).toBe(1);
+    await db.transaction((tx) => activity.erase(tx, other.userId));
   });
 
   describe("account erasure", () => {

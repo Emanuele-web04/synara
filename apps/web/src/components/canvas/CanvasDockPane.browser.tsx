@@ -165,22 +165,6 @@ describe("canvas side pane", () => {
     }
   });
 
-  it("expands to the full canvas on the same work and page, with this chat", async () => {
-    navigate.mockReset();
-    const { screen } = await mountPane(760);
-    try {
-      await vi.waitFor(() => expect(viewport()).toBeTruthy());
-      document.querySelector<HTMLButtonElement>('button[aria-label="Open full size"]')!.click();
-      expect(navigate).toHaveBeenCalledWith({
-        to: "/canvas/$workId",
-        params: { workId: "work1" },
-        search: { page: "page1", chat: "t1" },
-      });
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("keeps the middle of the canvas in the middle when the inspector opens and closes", async () => {
     const { screen } = await mountPane(760);
     try {

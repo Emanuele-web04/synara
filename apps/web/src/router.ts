@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query
 import { createRouter } from "@tanstack/react-router";
 
 import { watchAccountIdentityChanges } from "./lib/accountReactQuery";
+import { attachRendererIdleMemoryReclamationBridge } from "./lib/rendererIdleMemoryReclamationBridge";
 import { routeTree } from "./routeTree.gen";
 import { StoreProvider } from "./store";
 
@@ -35,7 +36,7 @@ export function getRouter(history: RouterHistory) {
     drafts: () => readWorkspaceEditorDrafts(queryClient),
   });
 
-  return createRouter({
+  const router = createRouter({
     routeTree,
     history,
     // Routes are auto-code-split and have no loaders, so intent preloading only
@@ -52,6 +53,8 @@ export function getRouter(history: RouterHistory) {
         createElement(StoreProvider, null, children),
       ),
   });
+  attachRendererIdleMemoryReclamationBridge(router);
+  return router;
 }
 
 export type AppRouter = ReturnType<typeof getRouter>;

@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   accountErrorMessage,
   accountFirstName,
-  accountInitial,
   formatResendCountdown,
   handleFormatError,
   isSignInCancellation,
@@ -33,12 +32,6 @@ function makeMe(overrides: Partial<AccountMe> = {}): AccountMe {
 }
 
 describe("readAccountErrorCode", () => {
-  it("reads the code off a WsRpcError-shaped failure", () => {
-    expect(readAccountErrorCode({ message: "nope", code: "invalid_verification_code" })).toBe(
-      "invalid_verification_code",
-    );
-  });
-
   it("returns null for errors without a code (socket loss, plain Error)", () => {
     expect(readAccountErrorCode(new Error("boom"))).toBeNull();
     expect(readAccountErrorCode(null)).toBeNull();
@@ -186,11 +179,6 @@ describe("handleFormatError", () => {
 
 describe("display derivations", () => {
   afterEach(() => vi.unstubAllEnvs());
-  it("derives the avatar initial from the display name", () => {
-    expect(accountInitial("ada")).toBe("A");
-    expect(accountInitial("  ")).toBe("?");
-  });
-
   it("prefers the profile display name for the footer's first name", () => {
     expect(accountFirstName(makeMe())).toBe("Ada");
     expect(

@@ -19,6 +19,8 @@ import {
   OrchestrationThreadDetailSnapshot,
   OrchestrationThreadPullRequest,
   PendingClaudeCacheReview,
+  REMOTE_THREAD_HANDOFF_MAX_BYTES,
+  REMOTE_THREAD_HANDOFF_MAX_MESSAGES,
   ThreadPinnedMessages,
   ThreadSidechatContext,
   ThreadGoalAchievements,
@@ -40,7 +42,7 @@ import {
   type OrchestrationSession,
   OrchestrationThread,
   type OrchestrationThreadShell,
-  type OrchestrationThreadActivity,
+  OrchestrationThreadActivity,
   ThreadHandoff,
   UsageLimitRecovery,
   UsageLimitRecoverySource,
@@ -89,6 +91,8 @@ import { ProjectionThreadSession } from "../../persistence/Services/ProjectionTh
 import { ProjectionThread } from "../../persistence/Services/ProjectionThreads.ts";
 import { ORCHESTRATION_PROJECTOR_NAMES } from "./ProjectionPipeline.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { threadHasInFlightTurn } from "../commandInvariants.ts";
+import { hasMachineLocalPromptContext } from "../handoff.ts";
 import {
   formatThreadLatestReplyPreview,
   THREAD_LATEST_REPLY_PREVIEW_ENCODED_SOURCE_LENGTH,
@@ -117,8 +121,6 @@ import {
 } from "../Services/ProjectionSnapshotQuery.ts";
 
 const decodeReadModel = Schema.decodeUnknownEffect(OrchestrationReadModel);
-const decodeThreadDetail = Schema.decodeUnknownEffect(OrchestrationThread);
-const decodeThreadDetailSnapshot = Schema.decodeUnknownEffect(OrchestrationThreadDetailSnapshot);
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeModelSelectionSync = Schema.decodeUnknownSync(ModelSelection);
@@ -247,7 +249,7 @@ const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
   Struct.assign({
     kind: TrimmedNonEmptyString,
     summary: TrimmedNonEmptyString,
-    payload: Schema.fromJsonString(Schema.Json),
+    payload: Schema.fromJsonString(OrchestrationThreadActivity.fields.payload),
     sequence: Schema.NullOr(NonNegativeInt),
     sequenceSource: Schema.optional(Schema.NullOr(Schema.Literal("orchestration"))),
   }),
@@ -313,6 +315,7 @@ const ProjectionLatestTurnDbRowSchema = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  pendingMessageId: Schema.optional(Schema.NullOr(MessageId)),
   assistantMessageId: Schema.NullOr(MessageId),
   sourceProposedPlanThreadId: Schema.NullOr(ThreadId),
   sourceProposedPlanId: Schema.NullOr(OrchestrationProposedPlanId),
@@ -678,6 +681,7 @@ function toProjectedLatestTurn(row: ProjectionLatestTurnDbRow): OrchestrationLat
     requestedAt: row.requestedAt,
     startedAt: row.startedAt,
     completedAt: row.completedAt,
+    pendingMessageId: row.pendingMessageId ?? null,
     assistantMessageId: row.assistantMessageId,
     ...(row.sourceProposedPlanThreadId !== null && row.sourceProposedPlanId !== null
       ? {
@@ -1977,6 +1981,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           latest.requested_at AS "requestedAt",
           latest.started_at AS "startedAt",
           latest.completed_at AS "completedAt",
+          latest.pending_message_id AS "pendingMessageId",
           latest.assistant_message_id AS "assistantMessageId",
           latest.source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           latest.source_proposed_plan_id AS "sourceProposedPlanId",
@@ -3017,6 +3022,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           requested_at AS "requestedAt",
           started_at AS "startedAt",
           completed_at AS "completedAt",
+          pending_message_id AS "pendingMessageId",
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
@@ -3073,6 +3079,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           requested_at AS "requestedAt",
           started_at AS "startedAt",
           completed_at AS "completedAt",
+          pending_message_id AS "pendingMessageId",
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
@@ -3083,6 +3090,19 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         LIMIT 1
       `,
   });
+
+  const getLatestTurnByThreadId: ProjectionSnapshotQueryShape["getLatestTurnByThreadId"] = (
+    threadId,
+  ) =>
+    getLatestTurnRowByThread({ threadId }).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.getLatestTurnByThreadId:query",
+          "ProjectionSnapshotQuery.getLatestTurnByThreadId:decodeRow",
+        ),
+      ),
+      Effect.map((row) => Option.getOrNull(Option.map(row, toProjectedLatestTurn))),
+    );
 
   const getThreadCheckpointContextThreadRow = SqlSchema.findOneOption({
     Request: ThreadIdLookupInput,
@@ -4521,9 +4541,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       return Option.some(thread);
     });
 
-  // Read the raw detail in one transaction, then validate it after the
-  // transaction commits: the decode of a full transcript is CPU-bound and must
-  // not hold the shared SQL connection (same split as getThreadDetailSnapshotById).
+  // Read the raw detail in one transaction. Every constituent row is already
+  // validated by its SqlSchema decoder inside loadThreadDetailRaw, so skipping
+  // a redundant whole-thread re-decode avoids walking thousands of activities
+  // and messages a second time on every detail read.
   const readThreadDetail = (
     threadId: ThreadId,
     options: {
@@ -4533,16 +4554,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     },
   ) =>
     sql.withTransaction(loadThreadDetailRaw(threadId, options)).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(Option.none<OrchestrationThread>()),
-          onSome: (thread) =>
-            decodeThreadDetail(thread).pipe(
-              Effect.map((decodedThread) => Option.some(decodedThread)),
-              Effect.mapError(toPersistenceDecodeError(`${options.tracePrefix}:decodeThread`)),
-            ),
-        }),
-      ),
       Effect.mapError((error) => {
         if (isPersistenceError(error)) {
           return error;
@@ -4647,6 +4658,125 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         tracePrefix: "ProjectionSnapshotQuery.getThreadDetailForExportById",
       });
 
+  // Reject large or unsettled conversations before materializing any message bodies.
+  const readThreadForRemoteHandoff: ProjectionSnapshotQueryShape["readThreadForRemoteHandoff"] = (
+    threadId,
+  ) => {
+    const trace = "ProjectionSnapshotQuery.readThreadForRemoteHandoff";
+    return sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const row = yield* getThreadRowById({ threadId }).pipe(
+            Effect.flatMap((option) =>
+              decodeProjectionThreadOptionForCurrentSettings(option, trace),
+            ),
+          );
+          if (Option.isNone(row)) return { status: "missing" } as const;
+          const [latestTurn, session, [state], [size]] = yield* Effect.all([
+            getLatestTurnRowByThread({ threadId }),
+            getThreadSessionRowByThread({ threadId }),
+            sql<{ readonly busy: number }>`
+              SELECT (
+                EXISTS(SELECT 1 FROM provider_session_runtime AS runtime WHERE thread_id = ${threadId}
+                  AND json_extract(runtime_payload_json, '$.activeTurnId') IS NOT NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM projection_turns AS turn WHERE turn.thread_id = runtime.thread_id
+                      AND turn.turn_id = json_extract(runtime.runtime_payload_json, '$.activeTurnId')
+                      AND turn.state IN ('completed', 'interrupted', 'error')
+                  ))
+                OR EXISTS(SELECT 1 FROM queued_turn_promotions WHERE thread_id = ${threadId}
+                  AND state IN ('queued', 'promoting'))
+                OR EXISTS(SELECT 1 FROM projection_turns WHERE thread_id = ${threadId}
+                  AND turn_id IS NULL AND state = 'pending' AND checkpoint_turn_count IS NULL)
+                OR EXISTS(SELECT 1 FROM projection_pending_interactions WHERE thread_id = ${threadId}
+                  AND status <> 'confirmed')
+                OR EXISTS(SELECT 1 FROM projection_thread_messages WHERE thread_id = ${threadId}
+                  AND is_streaming = 1)
+                OR (
+                  SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events
+                ) > (
+                  SELECT COALESCE(MIN(last_applied_sequence), 0) FROM projection_state
+                  WHERE ${sql.in("projector", REQUIRED_SNAPSHOT_PROJECTORS)}
+                    AND (SELECT COUNT(*) FROM projection_state WHERE ${sql.in("projector", REQUIRED_SNAPSHOT_PROJECTORS)})
+                      = ${REQUIRED_SNAPSHOT_PROJECTORS.length}
+                )
+              ) AS busy
+            `,
+            sql<{ readonly count: number; readonly bytes: number; readonly unsupported: number }>`
+              SELECT
+                COUNT(*) AS count,
+                COALESCE(SUM(length(CAST(COALESCE(text_json, text) AS BLOB))), 0)
+                  + (SELECT COALESCE(SUM(length(CAST(text_json AS BLOB))), 0)
+                     FROM message_text_chunks WHERE thread_id = ${threadId}) AS bytes,
+                COALESCE(MAX(
+                  role NOT IN ('user', 'assistant')
+                  OR COALESCE(json_array_length(attachments_json), 0) > 0
+                  OR COALESCE(json_array_length(skills_json), 0) > 0
+                  OR COALESCE(json_array_length(mentions_json), 0) > 0
+                  OR async_user_input_json IS NOT NULL
+                ), 0) AS unsupported
+              FROM projection_thread_messages
+              WHERE thread_id = ${threadId}
+            `,
+          ]);
+          if (
+            state?.busy ||
+            row.value.claudeCacheReview ||
+            row.value.usageLimitRecovery ||
+            threadHasInFlightTurn({
+              latestTurn: Option.getOrNull(Option.map(latestTurn, toProjectedLatestTurn)),
+              session: Option.getOrNull(Option.map(session, toProjectedSession)),
+            })
+          ) {
+            return { status: "busy" } as const;
+          }
+          if (!size?.count) return { status: "empty" } as const;
+          if (
+            size.count > REMOTE_THREAD_HANDOFF_MAX_MESSAGES ||
+            size.bytes > REMOTE_THREAD_HANDOFF_MAX_BYTES
+          )
+            return { status: "oversized" } as const;
+          if (row.value.isProjectImport || size.unsupported)
+            return { status: "unsupported" } as const;
+
+          const messages = yield* listThreadMessageRowsByThread({ threadId, maxMessages: null });
+          const portable = [];
+          for (const message of messages) {
+            if (message.isStreaming === 1) return { status: "busy" } as const;
+            if (message.role === "system") return { status: "unsupported" } as const;
+            const text = joinMessageTextChunks(message);
+            if (message.role === "user" && hasMachineLocalPromptContext(text, message.messageId))
+              return { status: "unsupported" } as const;
+            portable.push({
+              messageId: message.messageId,
+              role: message.role,
+              text,
+              ...(message.dispatchOrigin ? { dispatchOrigin: message.dispatchOrigin } : {}),
+              createdAt: message.createdAt,
+              updatedAt: message.updatedAt,
+            });
+          }
+          if (!portable.some((message) => message.text.trim().length > 0))
+            return { status: "empty" } as const;
+          return {
+            status: "ready",
+            transcript: {
+              title: row.value.title,
+              sourceProvider: row.value.modelSelection.provider,
+              messages: portable,
+            },
+          } as const;
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlOrDecodeError(`${trace}:query`, `${trace}:decode`)(error),
+        ),
+      );
+  };
+
   // Capture the projection cursor and thread detail in one transaction so the
   // snapshot fence cannot advance past the detail payload the client receives.
   // Schema validation runs once, after the transaction commits: the decode of a
@@ -4697,19 +4827,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             return Effect.succeed(Option.none<OrchestrationThreadDetailSnapshot>());
           }
           return computeSnapshotSequence(stateRows).pipe(
-            Effect.flatMap((snapshotSequence) =>
-              decodeThreadDetailSnapshot({
+            Effect.map((snapshotSequence) =>
+              Option.some<OrchestrationThreadDetailSnapshot>({
                 snapshotSequence,
                 thread: threadDetail.value,
-                historyRevisionSequence: revisions[0]?.historyRevisionSequence ?? 0,
-              }).pipe(
-                Effect.map((snapshot) => Option.some(snapshot)),
-                Effect.mapError(
-                  toPersistenceDecodeError(
-                    "ProjectionSnapshotQuery.getThreadDetailSnapshotById:decodeSnapshot",
-                  ),
+                historyRevisionSequence: Math.max(
+                  0,
+                  Math.trunc(revisions[0]?.historyRevisionSequence ?? 0),
                 ),
-              ),
+              }),
             ),
           );
         }),
@@ -4827,6 +4953,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getFirstActiveThreadIdByProjectId,
     getThreadCheckpointContext,
     getThreadTurnDiffContext,
+    getLatestTurnByThreadId,
     listGeneratedImageActivitiesByTurn,
     listTaskLifecycleActivitiesByThreads,
     getFullThreadDiffContext,
@@ -4838,6 +4965,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getThreadDetailWithoutActivitiesById,
     getThreadMentionContextById,
     getThreadDetailForExportById,
+    readThreadForRemoteHandoff,
     getThreadDetailSnapshotById,
   } satisfies ProjectionSnapshotQueryShape;
 });

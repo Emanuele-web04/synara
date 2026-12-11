@@ -40,7 +40,8 @@ const wavesByCreatorTurn = (wakes: ReadonlyArray<GatewayCompletionWake>) => {
 const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
-    for (const row of yield* repository.pending()) {
+    const pendingRows = yield* repository.pending();
+    for (const row of pendingRows) {
       yield* Effect.gen(function* () {
         const childThreadId = ThreadId.makeUnsafe(row.childThreadId);
         // Session settlement precedes buffered assistant finalization. Wait for
@@ -182,13 +183,15 @@ const recordCompletions = (dependencies: CompletionDeliveryDependencies) =>
         ),
       );
     }
+    return pendingRows.length > 0;
   });
 
 /** Resumes each idle creator once for the delegated work one of its turns started. */
 const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
     const { repository, snapshotQuery, projectionTurns, orchestrationEngine } = dependencies;
-    for (const wave of wavesByCreatorTurn(yield* repository.pendingWakes())) {
+    const pendingWakes = yield* repository.pendingWakes();
+    for (const wave of wavesByCreatorTurn(pendingWakes)) {
       // The first wave carries the follow-up for every finished wave of its turn.
       const wake = wave[0]!;
       const finishWave = (operationIds: ReadonlyArray<string>) =>
@@ -323,11 +326,13 @@ const resumeCreators = (dependencies: CompletionDeliveryDependencies) =>
         ),
       );
     }
+    return pendingWakes.length > 0;
   });
 
 /** Re-read durable state on every pass; no in-memory terminal-event ownership. */
 export const deliverGatewayCompletions = (dependencies: CompletionDeliveryDependencies) =>
   Effect.gen(function* () {
-    yield* recordCompletions(dependencies);
-    yield* resumeCreators(dependencies);
+    const hadPendingCompletions = yield* recordCompletions(dependencies);
+    const hadPendingWakes = yield* resumeCreators(dependencies);
+    return hadPendingCompletions || hadPendingWakes;
   });

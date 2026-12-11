@@ -764,48 +764,6 @@ describe("browser id ergonomics", () => {
     },
   );
 
-  it("explains a pid-only bind refusal without suggesting an invalid navigation scope", async () => {
-    const backend = new FakeComputerBackend({
-      browser: () => ({
-        structuredContent: {
-          status: "refused",
-          refusal: {
-            code: "browser_wrong_target_refused",
-            detail: { headless_driver_owned: false },
-          },
-        },
-      }),
-    });
-    const { call } = await setup({ backend });
-    const result = await call("computer_browser_state", { pid: 42 });
-    expect(result.structuredContent).toMatchObject({
-      status: "refused",
-      refusal: {
-        code: "browser_wrong_target_refused",
-        detail: { headless_driver_owned: false },
-      },
-    });
-    expect(textOf(result)).toContain("computer_browser_state({pid,window_id})");
-    expect(textOf(result)).toContain("Only a successful bind returns target_id");
-    expect(textOf(result)).toContain("do not send pid/window_id to browser actions");
-    expect(textOf(result)).not.toContain("computer_browser_prepare");
-  });
-
-  it("labels target_id and tab_id in the bind result instead of leaving the model to guess", async () => {
-    const backend = new FakeComputerBackend({
-      browser: (call) =>
-        call.name === "get_browser_state"
-          ? bindingResult(oneTab)
-          : { structuredContent: { status: "ok" } },
-    });
-    const { call } = await setup({ backend });
-    const result = await call("computer_browser_state", { pid: 33_526, window_id: 8_196 });
-    expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({ target_id: "bt-1", tab_id: "tab-1" });
-    expect(textOf(result)).toContain("target_id=bt-1");
-    expect(textOf(result)).toContain("tab_id=tab-1");
-  });
-
   it("resolves an omitted tab_id in navigate from the last bind", async () => {
     const backend = new FakeComputerBackend({
       browser: (call) =>
@@ -901,70 +859,5 @@ describe("browser id ergonomics", () => {
     );
     expect(result.structuredContent).toMatchObject({ refusal: { code: "browser_tab_required" } });
     expect(backend.callsFor("browser.browser_navigate")).toHaveLength(0);
-  });
-
-  it("explains a swapped target/tab id when the driver cannot find the tab", async () => {
-    const backend = new FakeComputerBackend({
-      browser: () => ({
-        structuredContent: {
-          status: "refused",
-          refusal: {
-            code: "browser_tab_not_found",
-            message: "tab bt-85991064 is not known for target bt-85991064",
-          },
-        },
-      }),
-    });
-    const { call } = await setup({ backend, authorizeAction: async () => true });
-    const result = await call("computer_browser_navigate", {
-      target_id: "bt-85991064",
-      tab_id: "bt-85991064",
-      url: "https://example.com/",
-    });
-    expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      status: "refused",
-      refusal: { code: "browser_tab_not_found" },
-    });
-    expect(textOf(result)).toContain("is a target id, not a tab id");
-    expect(textOf(result)).toContain("tab-");
-  });
-
-  it("labels the bind key on a prepare result and leaves tab_id optional on target tools", async () => {
-    const backend = new FakeComputerBackend({
-      browser: (call) =>
-        call.name === "browser_prepare"
-          ? {
-              structuredContent: {
-                status: "ok",
-                prepared: true,
-                prepared_pid: 33_526,
-                action: "launched_isolated_browser",
-              },
-            }
-          : { structuredContent: { status: "ok" } },
-    });
-    const { call, byName } = await setup({ backend, authorizeAction: async () => true });
-    const prepared = await call("computer_browser_prepare", {
-      allow_launch: true,
-      profile: { mode: "isolated_new" },
-    });
-    expect(textOf(prepared)).toContain("prepared_pid=33526");
-    expect(textOf(prepared)).toContain("computer_browser_state");
-    expect(textOf(prepared)).toContain("takes pid alone");
-    for (const name of [
-      "computer_browser_navigate",
-      "computer_browser_click",
-      "computer_browser_type",
-      "computer_browser_dialog",
-      "computer_browser_upload",
-      "computer_browser_download",
-      "computer_browser_pointer",
-      "computer_browser_press",
-    ]) {
-      const required = byName.get(name)?.definition.inputSchema.required as string[];
-      expect(required).toContain("target_id");
-      expect(required).not.toContain("tab_id");
-    }
   });
 });

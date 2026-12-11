@@ -19,6 +19,7 @@ import {
   joinWorkspaceRelativePath,
 } from "@synara/shared/path";
 import { isScratchWorkspacePath } from "@synara/shared/threadWorkspace";
+import { isDirectoryPathError } from "@synara/shared/workspacePathErrors";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Component,
@@ -481,6 +482,11 @@ export interface WorkspaceFilePreviewProps {
   onAskWhyInChat?: ((reference: ChatFileReference) => void) | undefined;
   onCommentInChat?: ((comment: FileCommentSelection) => void) | undefined;
   onEditFile?: ((filePath: string) => void) | undefined;
+  /**
+   * Runs when the requested path is an existing directory. Return false when
+   * the surface could not route it, so the preview keeps showing the error.
+   */
+  onOpenDirectory?: ((filePath: string) => Promise<boolean> | boolean) | undefined;
 }
 
 export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
@@ -643,10 +649,52 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   // workspace file invalidation restore that priority when the local file is
   // created later.
   const binaryPreviewFailed = binaryPreviewErrorKey === relocationRequestKey;
+  const directoryPathError =
+    (isDirectoryPathError(localPreviewGrantQuery.error) && localPreviewGrantQuery.error) ||
+    (isDirectoryPathError(fileQuery.error) && fileQuery.error) ||
+    null;
+  const directoryRedirectKey = `${relocationRequestKey}\0${directoryPathError?.code ?? ""}`;
+  const [directoryRedirect, setDirectoryRedirect] = useState<{
+    key: string;
+    failed: boolean;
+  } | null>(null);
+  const directoryRedirectStartedRef = useRef<string | null>(null);
+  const directoryRedirectState =
+    directoryRedirect?.key === directoryRedirectKey ? directoryRedirect : null;
+  useEffect(() => {
+    if (!directoryPathError || !props.onOpenDirectory || filePath === null) {
+      return;
+    }
+    if (
+      directoryRedirectState !== null ||
+      directoryRedirectStartedRef.current === directoryRedirectKey
+    ) {
+      return;
+    }
+    directoryRedirectStartedRef.current = directoryRedirectKey;
+    setDirectoryRedirect({ key: directoryRedirectKey, failed: false });
+    void Promise.resolve(props.onOpenDirectory(filePath)).then(
+      (opened) => {
+        if (!opened) {
+          setDirectoryRedirect({ key: directoryRedirectKey, failed: true });
+        }
+      },
+      () => {
+        setDirectoryRedirect({ key: directoryRedirectKey, failed: true });
+      },
+    );
+  }, [
+    directoryPathError,
+    directoryRedirectKey,
+    directoryRedirectState,
+    filePath,
+    props.onOpenDirectory,
+  ]);
   const fileReadFailedWithoutContents =
     fileQuery.isError &&
     fileQuery.data === undefined &&
-    !isRpcCapacityExceededError(fileQuery.error);
+    !isRpcCapacityExceededError(fileQuery.error) &&
+    !isDirectoryPathError(fileQuery.error);
   const outOfRootResolutionEnabled =
     workspaceRoot !== null &&
     requestedFilePath !== null &&
@@ -964,6 +1012,16 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
         </PanelStateMessage>
       )
     );
+  }
+  // A folder reference must leave the text preview instead of rendering a read
+  // error. The surface routes it to Explorer (inside the workspace) or the
+  // external editor (outside), and reports false when neither was possible.
+  if (
+    directoryPathError !== null &&
+    props.onOpenDirectory !== undefined &&
+    directoryRedirectState?.failed !== true
+  ) {
+    return <FilePreviewLoadingState />;
   }
   if (fileNeedsLocalPreviewGrant && !localPreviewGrant && !videoHadGrant) {
     if (localPreviewGrantQuery.error) {

@@ -96,6 +96,8 @@ import {
 
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 
+const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto";
+
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
 // Node classes imported from ./composer-nodes
@@ -509,6 +511,11 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /**
+   * Takes DOM focus with the caret at the end, without reporting a change.
+   * For callers inside a commit, where the draft may still be settling.
+   */
+  claimFocusAtEnd: () => void;
   isFocused: () => boolean;
   readSnapshot: () => {
     value: string;
@@ -1106,6 +1113,24 @@ function ComposerPromptEditorInner({
     [editor],
   );
 
+  const claimFocusAtEnd = useCallback(() => {
+    const rootElement = editor.getRootElement();
+    if (!rootElement) return;
+    const endCursor = collapseExpandedComposerCursor(
+      snapshotRef.current.value,
+      snapshotRef.current.value.length,
+    );
+    rootElement.focus();
+    // Same guard as a controlled update: the caret move must not surface as a user edit.
+    isApplyingControlledUpdateRef.current = true;
+    editor.update(() => {
+      $setSelectionAtComposerOffset(endCursor);
+    });
+    queueMicrotask(() => {
+      isApplyingControlledUpdateRef.current = false;
+    });
+  }, [editor]);
+
   const blurEditor = useCallback(() => {
     editor.getRootElement()?.blur();
   }, [editor]);
@@ -1175,10 +1200,11 @@ function ComposerPromptEditorInner({
           ),
         );
       },
+      claimFocusAtEnd,
       isFocused: isEditorFocused,
       readSnapshot,
     }),
-    [blurEditor, focusAt, isEditorFocused, readSnapshot],
+    [blurEditor, claimFocusAtEnd, focusAt, isEditorFocused, readSnapshot],
   );
 
   const handleEditorChange = useCallback((editorState: EditorState) => {
@@ -1235,15 +1261,16 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerRemoveTerminalContextContext.Provider value={onRemoveTerminalContext}>
-      {/* With a prediction, the editor and its ghost text share one grid cell, so the field is
-          as tall as whichever is taller: the ghost's rows grow the composer instead of
-          spilling over the controls below. */}
-      <div className={cn("relative", prediction && "grid")}>
+      {/* The prediction shares the editor's viewport without letting a narrow composer
+          grow past the draft's scroll limit. */}
+      <div className={cn("relative", prediction && ["grid", COMPOSER_TEXT_SCROLL_CLASS_NAME])}>
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
-                "block max-h-[200px] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                // The shared grid scrolls the ghost and its editable hit area together.
+                !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
                 COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
@@ -1262,7 +1289,6 @@ function ComposerPromptEditorInner({
             terminalContexts.length > 0 ? null : prediction ? (
               <ComposerPredictionGhost
                 suggestion={prediction}
-                layoutKey={singleLine ? "row" : "block"}
                 className="col-start-1 row-start-1 self-start"
               />
             ) : (

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Synara's providers.grok.binaryPath points here during SynMate scenarios.
+exec "${MATES_NODE:-node}" "$(dirname "$0")/../fake-grok.ts" "$@"

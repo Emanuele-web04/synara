@@ -9,6 +9,7 @@ import {
   prewarmWorkspaceSearchIndex,
   resolveWorkspaceFileBySuffix,
   resolveWorkspaceFileReferences,
+  resolveWorkspaceEntry,
   searchLocalEntries,
   searchWorkspaceContent,
   searchWorkspaceEntries,
@@ -61,6 +62,11 @@ export const WorkspaceEntriesLive = Layer.succeed(WorkspaceEntries, {
     Effect.tryPromise({
       try: () => resolveWorkspaceFileReferences(input),
       catch: (cause) => toWorkspaceEntriesError("resolve workspace file references", cause),
+    }),
+  resolveEntry: (input) =>
+    Effect.tryPromise({
+      try: () => resolveWorkspaceEntry(input),
+      catch: (cause) => toWorkspaceEntriesError("resolve workspace entry", cause),
     }),
   invalidate: (cwd) => Effect.sync(() => clearWorkspaceIndexCache(cwd)),
 });

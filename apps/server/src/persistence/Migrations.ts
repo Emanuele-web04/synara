@@ -169,6 +169,15 @@ import Migration0143 from "./Migrations/143_UsageAnalyticsDeletedTokens.ts";
 import Migration0144 from "./Migrations/144_ProjectionThreadsPullRequestLinks.ts";
 import Migration0145 from "./Migrations/145_ProjectionThreadSessionSteering.ts";
 import Migration0146 from "./Migrations/146_AgentGatewayOperationWaves.ts";
+import Migration0147 from "./Migrations/147_ManagedAttachmentThumbnailQuota.ts";
+import Migration0148 from "./Migrations/148_SynMate.ts";
+import Migration0149 from "./Migrations/149_SynMateMessageState.ts";
+import Migration0150 from "./Migrations/150_SynMateApprovalRules.ts";
+import Migration0151 from "./Migrations/151_InboxChatRecaps.ts";
+import Migration0152 from "./Migrations/152_ImportedScopedAuth.ts";
+import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts";
+import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
+import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -331,6 +340,15 @@ export const migrationEntries = [
   [144, "ProjectionThreadsPullRequestLinks", Migration0144],
   [145, "ProjectionThreadSessionSteering", Migration0145],
   [146, "AgentGatewayOperationWaves", Migration0146],
+  [147, "ManagedAttachmentThumbnailQuota", Migration0147],
+  [148, "SynMate", Migration0148],
+  [149, "SynMateMessageState", Migration0149],
+  [150, "SynMateApprovalRules", Migration0150],
+  [151, "InboxChatRecaps", Migration0151],
+  [152, "ImportedScopedAuth", Migration0152],
+  [153, "ArchivedAntigravityUsageIdentity", Migration0153],
+  [154, "AutomationWatchGate", Migration0154],
+  [155, "MateMemoryCapture", Migration0155],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

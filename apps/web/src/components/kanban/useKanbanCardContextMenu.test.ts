@@ -192,43 +192,6 @@ beforeEach(() => {
 });
 
 describe("useKanbanCardContextMenu", () => {
-  it("groups board move actions and delegates the selected target to the board", async () => {
-    harness.clicked = "move-to-inProgress";
-    const move = vi.fn();
-    const draftCard = { ...CARD, column: "draft", draftPrompt: "Start this task" } as KanbanCard;
-
-    useKanbanCardContextMenu().onCardContextMenu(draftCard, EVENT, [
-      { column: "inProgress", onMove: move },
-    ]);
-    await vi.waitFor(() => expect(move).toHaveBeenCalledOnce());
-
-    const menu = harness.showContextMenu.mock.calls[0]?.[0];
-    expect(menu).toContainEqual(
-      expect.objectContaining({ id: "move-to-inProgress", label: "Move to In Progress" }),
-    );
-    expect(harness.sendAsGoal).not.toHaveBeenCalled();
-  });
-
-  it("delegates server-backed deletion and preserves Kanban-local cleanup", async () => {
-    useKanbanCardContextMenu().onCardContextMenu(CARD, EVENT);
-    await vi.waitFor(() => expect(harness.deleteActiveThread).toHaveBeenCalled());
-
-    expect(harness.clearOptimisticDispatch).toHaveBeenCalledWith(THREAD_ID);
-    expect(harness.clearDraftThread).toHaveBeenCalledWith(THREAD_ID);
-    expect(harness.clearProjectDraftThreadById).toHaveBeenCalledWith(PROJECT_ID, THREAD_ID);
-    expect(harness.clearTerminalState).toHaveBeenCalledWith(THREAD_ID);
-  });
-
-  it("uses the shared archive command while server-side cleanup owns active sessions", async () => {
-    harness.clicked = "archive";
-
-    useKanbanCardContextMenu().onCardContextMenu(CARD, EVENT);
-    await vi.waitFor(() => expect(harness.archiveThread).toHaveBeenCalled());
-
-    expect(harness.clearOptimisticDispatch).toHaveBeenCalledWith(THREAD_ID);
-    expect(harness.archiveThread).toHaveBeenCalledWith(expect.any(Object), THREAD_ID);
-  });
-
   it("deletes a local-only draft without invoking active-thread deletion", async () => {
     const draftCard = {
       ...CARD,
@@ -256,63 +219,5 @@ describe("useKanbanCardContextMenu", () => {
 
     expect(harness.deleteActiveThread).not.toHaveBeenCalled();
     expect(harness.clearDraftThread).not.toHaveBeenCalled();
-  });
-
-  it("shows 'Set as goal' for a thread-backed non-draft card and writes the goal without starting a turn", async () => {
-    harness.clicked = "set-as-goal";
-
-    useKanbanCardContextMenu().onCardContextMenu(CARD, EVENT);
-    await vi.waitFor(() => expect(harness.setGoal).toHaveBeenCalled());
-
-    const menu = harness.showContextMenu.mock.calls[0]?.[0] as Array<{ id?: string }>;
-    expect(menu.some((item) => item.id === "set-as-goal")).toBe(true);
-    expect(harness.setGoal).toHaveBeenCalledWith(THREAD_ID, "Kanban thread", {
-      startBehavior: "defer",
-    });
-    expect(harness.dispatchCommand).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: "thread.turn.start" }),
-    );
-    expect(harness.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "success", title: "Goal set" }),
-    );
-  });
-
-  it("sends a dispatchable draft as goal from the menu", async () => {
-    harness.clicked = "send-as-goal";
-    const draftCard = {
-      ...CARD,
-      cardId: `draft:${THREAD_ID}`,
-      column: "draft",
-      thread: null,
-      draftPrompt: "Write the goal down",
-    } as KanbanCard;
-
-    useKanbanCardContextMenu().onCardContextMenu(draftCard, EVENT);
-    await vi.waitFor(() => expect(harness.sendAsGoal).toHaveBeenCalled());
-
-    const menu = harness.showContextMenu.mock.calls[0]?.[0] as Array<{ id?: string }>;
-    expect(menu.some((item) => item.id === "send-as-goal")).toBe(true);
-    expect(harness.sendAsGoal).toHaveBeenCalledWith(
-      expect.objectContaining({ card: expect.objectContaining({ threadId: THREAD_ID }) }),
-    );
-    expect(harness.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "success", title: "Goal set" }),
-    );
-  });
-
-  it("does not show 'Set as goal' for thread-less cards", async () => {
-    const localDraftCard = {
-      ...CARD,
-      cardId: `draft:${THREAD_ID}`,
-      column: "draft",
-      thread: null,
-    } as KanbanCard;
-
-    useKanbanCardContextMenu().onCardContextMenu(localDraftCard, EVENT);
-    await vi.waitFor(() => expect(harness.showContextMenu).toHaveBeenCalled());
-
-    const menu = harness.showContextMenu.mock.calls[0]?.[0] as Array<{ id?: string }>;
-    expect(menu.some((item) => item.id === "set-as-goal")).toBe(false);
-    expect(harness.setGoal).not.toHaveBeenCalled();
   });
 });

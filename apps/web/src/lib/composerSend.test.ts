@@ -9,6 +9,7 @@ import type {
   PersistedComposerImageAttachment,
 } from "../composerDraftStore";
 import * as composerImageBlobStore from "./composerImageBlobStore";
+import * as composerImagePreparation from "./composerImagePreparation";
 import {
   buildComposerFileAttachmentsFromFiles,
   stageUploadComposerAttachments,
@@ -275,6 +276,70 @@ describe("composerSend attachment builders", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it("stages every required attachment before optional thumbnails can consume quota", async () => {
+    const images = ["one", "two"].map((name) => {
+      const file = new File([name], `${name}.png`, { type: "image/png" });
+      return {
+        type: "image" as const,
+        id: `draft-${name}`,
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: `blob:${file.name}`,
+        file,
+      };
+    });
+    const createThumbnail = vi
+      .spyOn(composerImagePreparation, "createComposerImageThumbnail")
+      .mockResolvedValue(new Blob(["thumbnail"], { type: "image/webp" }));
+    const events: string[] = [];
+    let startedOriginals = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (url) => {
+        const pathname = new URL(String(url), "http://localhost").pathname;
+        if (pathname === "/api/attachments/thumbnail") {
+          events.push("thumbnail");
+          return new Response(null, { status: 204 });
+        }
+        if (pathname === "/api/attachments/cancel") {
+          return Response.json({ cancelled: true });
+        }
+        const index = startedOriginals++;
+        if (index === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (events.includes("thumbnail")) {
+            return Response.json({ error: "Attachment storage is full." }, { status: 507 });
+          }
+        }
+        events.push("original");
+        const image = images[index]!;
+        return Response.json(
+          {
+            type: image.type,
+            id: `att_v2_${String(index + 1).repeat(32)}`,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    try {
+      const staged = await stageUploadComposerAttachments({
+        threadId: "thread-1",
+        images,
+        assistantSelections: [],
+      });
+      expect(staged.attachments).toHaveLength(2);
+      expect(events).toEqual(["original", "original", "thumbnail", "thumbnail"]);
+    } finally {
+      createThumbnail.mockRestore();
     }
   });
 

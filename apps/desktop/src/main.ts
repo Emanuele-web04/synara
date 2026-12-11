@@ -1,3 +1,4 @@
+import { importElectronUpdater } from "./electronUpdaterModule";
 import {
   attachDesktopUpdateControl,
   DESKTOP_UPDATE_IPC_ENV,
@@ -6,7 +7,6 @@ import {
 import { registerRemoteResourceBroker, REMOTE_RESOURCE_SCHEME } from "./remoteResourceBroker";
 import { showDiagnosticStartupDialog } from "./startupDiagnosticDialog";
 import { t } from "./i18n";
-import { BackendIssueDetector } from "./backendIssueDetector";
 import { attachAppSubframeNavigationGuard } from "./subframeNavigationGuard";
 import { CuaDriverHost, sweepOrphanedCuaDriversInBackground } from "./cuaDriverHost";
 import {
@@ -21,6 +21,8 @@ import { ComputerShield } from "./computerShield";
 import { ProductAnalytics } from "./productAnalytics";
 import { attachBackendReliability } from "./backendReliability";
 import { attachProductAnalyticsIpc } from "./productAnalyticsIpc";
+import { parseAttentionBadgeCount, resolveAppBadgeCount } from "./appBadge";
+import { readNotificationIconDataUrl } from "./notificationIcon";
 import { createDesktopNotificationRetainer } from "./notificationRetention";
 import { registerComputerDesktopLifecycle } from "./computerDesktopLifecycle";
 import { COMPUTER_PERMISSION_KINDS } from "@synara/shared/computerGrants";
@@ -74,17 +76,18 @@ import type {
   MessageBoxOptions,
 } from "electron";
 import type {
-  DesktopAppIcon,
   DesktopTheme,
   DesktopUpdateActionResult,
   DesktopUpdateState,
   DesktopWindowButtonLayout,
+  DesktopWindowState,
 } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
 import { isKeyboardShortcutsHelpChord } from "@synara/shared/browserShortcuts";
 import { getMacTrafficLightPosition } from "@synara/shared/desktopChrome";
+import { formatBytes } from "@synara/shared/formatBytes";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import {
   desktopUpdateChannel,
@@ -132,15 +135,14 @@ import {
   monitorBackendStartupHealth,
   waitForBackendStartupReady,
 } from "./backendStartupReadiness";
-import { DesktopBetaChannel, readBetaImportResult, resolveBetaHomeDir } from "./betaChannel";
-import type { ExpectedTeamId } from "./betaInstaller";
 import { BetaDiagnostics, type BetaDiagnosticsEventName } from "./betaDiagnostics";
 import { attachBetaRendererDiagnostics } from "./betaRendererDiagnostics";
 import { guardDesktopWindowClose, showDesktopConfirmDialog } from "./confirmDialog";
 import {
   desktopAppIconResourceName,
-  isDesktopAppIcon,
+  isSelectableDesktopAppIcon,
   readDesktopAppIconPreference,
+  type SelectableDesktopAppIcon,
   shouldUpdateDesktopAppIcon,
   usesMacBundleAppIcon,
   writeDesktopAppIconPreference,
@@ -262,6 +264,7 @@ import {
   resolveDesktopPhysicalZoomAction,
   resolveDesktopZoomShortcutAction,
   resolveKeyboardShortcutsMenuAccelerator,
+  resolveMatesMenuAccelerator,
   resolveReportedMenuAccelerators,
   sameDesktopMenuAccelerators,
   shouldUseNativeZoomMenuRoles,
@@ -341,6 +344,7 @@ import {
   writeCustomTitleBarPreference,
 } from "./desktopCustomTitleBar";
 import { readLinuxWindowButtonLayout } from "./linuxWindowButtonLayout";
+import { resolveHyprlandWindowControls } from "./hyprlandWindowControls";
 import {
   normalizeAgentCursorStylePreference,
   readAgentCursorPreference,
@@ -371,7 +375,11 @@ import {
   listAudioInputDevices,
   MAX_MICROPHONE_ID_LENGTH,
 } from "./audioLevelMonitor";
-import { AUDIO_TRAIL_BETA_FEATURE, isBetaFeatureEnabled } from "@synara/shared/betaFeatures";
+import {
+  AUDIO_TRAIL_BETA_FEATURE,
+  isBetaFeatureEnabled,
+  MATES_BETA_FEATURE,
+} from "@synara/shared/betaFeatures";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
 import {
@@ -433,14 +441,12 @@ const desktopFlavor = resolveSynaraDesktopRuntimeFlavor({
 const desktopIdentity = isSourceDesktopBuild
   ? synaraSourceDesktopIdentity(synaraDesktopIdentity(desktopFlavor))
   : synaraDesktopIdentity(desktopFlavor);
-// Beta and Remote ignore SYNARA_HOME so a globally exported Stable home
-// cannot make a parallel app open (and migrate) Stable's database.
+// Remote ignores SYNARA_HOME so a globally exported Stable home cannot make
+// a parallel app open (and migrate) Stable's database.
 const BASE_DIR =
   (desktopFlavor === "remote"
     ? process.env.SYNARA_REMOTE_HOME?.trim()
-    : desktopFlavor === "beta"
-      ? process.env.SYNARA_BETA_HOME?.trim()
-      : process.env.SYNARA_HOME?.trim()) ||
+    : process.env.SYNARA_HOME?.trim()) ||
   Path.join(OS.homedir(), desktopIdentity.defaultHomeDirectoryName);
 const STATE_DIR = Path.join(BASE_DIR, "userdata");
 const DESKTOP_WINDOW_STATE_PATH = Path.join(STATE_DIR, "desktop-window-state.json");
@@ -491,25 +497,23 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 // Stable never runs the release diagnostics sender.
 const productAnalytics = new ProductAnalytics({
   homeDir: BASE_DIR,
-  channel: desktopFlavor === "beta" ? "beta" : desktopFlavor === "remote" ? "remote" : "stable",
+  channel: desktopFlavor === "remote" ? "remote" : "stable",
   appVersion: app.getVersion(),
   platform: process.platform,
   defaultEnabled: desktopFlavor === "production" || desktopFlavor === "remote",
 });
 if (hasSingleInstanceLock) productAnalytics.initialize();
 
-// Diagnostics are constructed only for the Beta and Remote build flavors, so
-// production binaries never run a collection path. The payload schema is an
-// allowlist; error text may still contain fragments of user data. Remote follows
-// the sharing switch and never uploads raw crash dumps (process memory).
+// Diagnostics are constructed only for the Remote build flavor, so production
+// binaries never run a collection path. The payload schema is an allowlist;
+// error text may still contain fragments of user data. Remote follows the
+// sharing switch and never uploads raw crash dumps (process memory).
 const betaDiagnostics =
-  desktopFlavor === "beta" || desktopFlavor === "remote"
+  desktopFlavor === "remote"
     ? new BetaDiagnostics({
         homeDir: BASE_DIR,
         flavor: desktopFlavor,
-        ...(desktopFlavor === "remote"
-          ? { isEnabled: () => productAnalytics.getState().enabled }
-          : {}),
+        isEnabled: () => productAnalytics.getState().enabled,
         appVersion: app.getVersion(),
         platform: process.platform,
         arch: process.arch,
@@ -598,7 +602,7 @@ const POSIX_BACKEND_TERMINATE_DELAY_MS = 15_000;
 const POSIX_BACKEND_FORCE_KILL_DELAY_MS = 18_000;
 const POSIX_BACKEND_SHUTDOWN_TIMEOUT_MS = 20_000;
 const BACKEND_MAX_OLD_SPACE_ENV_KEYS = ["SYNARA_BACKEND_MAX_OLD_SPACE_MB"] as const;
-const DESKTOP_UPDATE_ALLOW_PRERELEASE = desktopFlavor === "beta" || desktopFlavor === "remote";
+const DESKTOP_UPDATE_ALLOW_PRERELEASE = desktopFlavor === "remote";
 const BROWSER_PERF_SAMPLE_INTERVAL_MS = 5_000;
 const DESKTOP_MENU_ZOOM_FACTOR_STEP = 1.1;
 // User keybindings mirrored onto View menu items. Every window reports the same
@@ -658,6 +662,8 @@ let desktopLogSink: RotatingFileSink | null = null;
 let backendLogSink: RotatingFileSink | null = null;
 let restoreStdIoCapture: (() => void) | null = null;
 let unreadBackgroundNotificationCount = 0;
+// SynMate's mates waiting on the user, as the renderer reports them (Beta only).
+let attentionBadgeCount = 0;
 const desktopNotificationRetainer = createDesktopNotificationRetainer<Notification>();
 let browserPerfInterval: ReturnType<typeof setInterval> | null = null;
 const annotationGuestPreload = Path.join(__dirname, "guestPreload.js");
@@ -855,19 +861,26 @@ function getSafeTheme(rawTheme: unknown): DesktopTheme | null {
   return null;
 }
 
-function getDesktopWindowState(window: BrowserWindow): {
-  isMaximized: boolean;
-  isFullscreen: boolean;
-} {
+const HYPRLAND_STATE_REFRESH_DELAY_MS = 150;
+const hyprlandWindowControls = resolveHyprlandWindowControls({
+  platform: process.platform,
+  env: process.env,
+  pid: process.pid,
+});
+
+async function readWindowControlState(window: BrowserWindow): Promise<DesktopWindowState> {
+  const hyprlandIsMaximized = await hyprlandWindowControls?.readIsMaximized();
   return {
-    isMaximized: window.isMaximized(),
+    isMaximized: hyprlandIsMaximized ?? window.isMaximized(),
     isFullscreen: window.isFullScreen(),
   };
 }
 
 function emitDesktopWindowState(window: BrowserWindow | null = mainWindow): void {
   if (!window || window.isDestroyed()) return;
-  window.webContents.send(IPC.windowState, getDesktopWindowState(window));
+  void readWindowControlState(window).then((state) => {
+    if (!window.isDestroyed()) window.webContents.send(IPC.windowState, state);
+  });
 }
 
 function isSaveFileInput(input: unknown): input is {
@@ -919,7 +932,7 @@ function loadElectronUpdater(): Promise<ElectronUpdaterModule> {
   if (loadedElectronUpdater) {
     return Promise.resolve(loadedElectronUpdater);
   }
-  electronUpdaterModulePromise ??= import("electron-updater").then((module) => {
+  electronUpdaterModulePromise ??= importElectronUpdater().then((module) => {
     loadedElectronUpdater = module;
     return module;
   });
@@ -2277,6 +2290,30 @@ function configureApplicationMenu(): void {
         { role: "togglefullscreen" },
       ],
     },
+    // Beta: SynMate's page, a new mate and Stop all, handled by the renderer's menu actions.
+    ...(isBetaFeatureEnabled(MATES_BETA_FEATURE, desktopFlavor)
+      ? [
+          {
+            label: t("desktop:matesMenu"),
+            submenu: [
+              {
+                label: t("desktop:openMates"),
+                ...acceleratorProps(resolveMatesMenuAccelerator(process.platform) ?? null),
+                click: () => dispatchMenuAction("mates-open"),
+              },
+              { type: "separator" as const },
+              {
+                label: t("desktop:newMate"),
+                click: () => dispatchMenuAction("mates-new-mate"),
+              },
+              {
+                label: t("desktop:stopAllMates"),
+                click: () => dispatchMenuAction("mates-stop-all"),
+              },
+            ],
+          },
+        ]
+      : []),
     { role: "windowMenu" },
     {
       role: "help",
@@ -2494,7 +2531,7 @@ function initializeDesktopAppSnap(): void {
 
 // Keep the app badge aligned with desktop notifications that arrive off-focus.
 function syncUnreadNotificationBadge(): void {
-  app.setBadgeCount(unreadBackgroundNotificationCount);
+  app.setBadgeCount(resolveAppBadgeCount(unreadBackgroundNotificationCount, attentionBadgeCount));
 }
 
 // Count minimized, hidden, or unfocused windows as background notification targets.
@@ -2549,6 +2586,8 @@ function showDesktopNotification(input: {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: string;
+  /** The sender's picture (a mate's mascot) as a PNG data URL, in place of the app icon. */
+  iconDataUrl?: string;
 }): boolean {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
@@ -2560,12 +2599,15 @@ function showDesktopNotification(input: {
     return false;
   }
 
-  const iconPath = resolveNotificationIconPath();
+  // macOS always draws the app icon itself; a sender's picture becomes the notification's
+  // image attachment there, and replaces the app icon on Windows and Linux.
+  const senderIcon = input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null;
+  const icon = senderIcon && !senderIcon.isEmpty() ? senderIcon : resolveNotificationIconPath();
   const notification = new Notification({
     title,
     body,
     silent: input.silent === true,
-    ...(iconPath ? { icon: iconPath } : {}),
+    ...(icon ? { icon } : {}),
   });
   if (!isMainWindowForeground(mainWindow)) {
     incrementUnreadNotificationBadge();
@@ -2640,28 +2682,25 @@ function configureAppIdentity(): void {
 }
 
 // Older macOS needs pre-rounded artwork as a runtime Dock override. macOS 26+
-// renders the Icon Composer asset for Stable Default and Beta Beta choices.
+// renders the Icon Composer asset for the Dark choice.
 function usesLegacyMacDockIcon(): boolean {
   if (process.platform !== "darwin") return false;
   const darwinMajor = Number.parseInt(OS.release().split(".")[0] ?? "", 10);
   return Number.isFinite(darwinMajor) && darwinMajor < 25;
 }
 
-function readDesktopAppIcon(): DesktopAppIcon {
-  const requestedFallback = desktopFlavor === "beta" ? "beta" : "default";
-  const fallbackIcon = isDesktopAppIcon(requestedFallback) ? requestedFallback : "default";
+function readDesktopAppIcon(): SelectableDesktopAppIcon {
+  const fallbackIcon =
+    desktopFlavor === "production" && process.platform === "darwin" ? "dark" : "default";
   return readDesktopAppIconPreference(DESKTOP_APP_ICON_PATH, {
     fallbackIcon,
-    // Stable leaves a Beta choice inert. Builds without the Beta icon retain
-    // the token too, so returning to a build that supports it restores it.
-    inactiveIcons: desktopFlavor === "beta" && isDesktopAppIcon("beta") ? [] : ["beta"],
     onResetError: (error) => {
       safeConsoleError("[desktop] Failed to reset unrecognized app icon preference", error);
     },
   });
 }
 
-function persistDesktopAppIcon(icon: DesktopAppIcon): void {
+function persistDesktopAppIcon(icon: SelectableDesktopAppIcon): void {
   writeDesktopAppIconPreference(DESKTOP_APP_ICON_PATH, icon);
 }
 
@@ -2735,7 +2774,7 @@ function syncWindowsTaskbarShortcuts(shellIconPath: string): string[] {
   return matched;
 }
 
-function materializeWindowsShellIcon(icon: DesktopAppIcon, sourcePath: string): string {
+function materializeWindowsShellIcon(icon: SelectableDesktopAppIcon, sourcePath: string): string {
   const bytes = toWindowsTaskbarIcoBytes(sourcePath);
   const contentKey = windowsShellIconContentKey(icon, bytes);
   const cacheKey = nextWindowsShellIconCacheKey(contentKey);
@@ -2907,7 +2946,7 @@ function syncLinuxAppImageIntegration(): void {
 }
 
 async function applyDesktopAppIcon(
-  icon: DesktopAppIcon,
+  icon: SelectableDesktopAppIcon,
   window: BrowserWindow | null = mainWindow,
   options?: { reregisterTaskbarButton?: boolean; flushShellIconCache?: boolean },
 ): Promise<void> {
@@ -2933,7 +2972,7 @@ function enqueueDesktopAppIconJob(job: () => Promise<void>): Promise<void> {
 }
 
 async function applyDesktopAppIconUnlocked(
-  icon: DesktopAppIcon,
+  icon: SelectableDesktopAppIcon,
   window: BrowserWindow | null = mainWindow,
   options?: { reregisterTaskbarButton?: boolean; flushShellIconCache?: boolean },
 ): Promise<void> {
@@ -2949,7 +2988,6 @@ async function applyDesktopAppIconUnlocked(
       icon,
       platform: process.platform,
       usesLegacyDockIcon: usesLegacyMacDockIcon(),
-      isBetaFlavor: desktopFlavor === "beta",
     })
   ) {
     // Remove the persistent override before asking AppKit to reload the bundle
@@ -2963,7 +3001,6 @@ async function applyDesktopAppIconUnlocked(
     icon,
     platform: process.platform,
     isDarkAppearance: process.platform === "darwin" && nativeTheme.shouldUseDarkColors,
-    isBetaFlavor: desktopFlavor === "beta",
   });
   const iconPath = resolveResourcePath(resourceName);
   if (!iconPath) return;
@@ -3059,8 +3096,8 @@ function registerMacAppearanceIconSync(): void {
     return;
   }
   // macOS does not swap a runtime dock image when the system appearance
-  // changes, so re-apply the persisted preference. On macOS 26, Stable's
-  // Default and Beta's Beta choices use the bundle icon, which adapts on its own.
+  // changes, so re-apply the persisted preference. On macOS 26, the Default
+  // choice uses the bundle icon, which adapts on its own.
   nativeTheme.on("updated", () => {
     void applyPersistedDesktopAppIcon().catch((error) => {
       safeConsoleError("[desktop] Failed to persist the macOS app icon", error);
@@ -3144,7 +3181,8 @@ function refreshMacIconCacheOnVersionChange(): void {
 // How often the bundle-swap watcher stats app.asar. A stat is cheap; the cost of
 // missing a swap is every subsequent asar read returning bytes from the wrong
 // file (invisible icons, corrupted lazy-loaded route chunks), so poll briskly.
-const BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS = 15_000;
+const BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS = 60_000;
 
 let bundleSwapPollTimer: NodeJS.Timeout | null = null;
 let bundleSwapPromptOpen = false;
@@ -3214,7 +3252,7 @@ function startBundleSwapWatcher(): void {
     return;
   }
 
-  bundleSwapPollTimer = setInterval(() => {
+  const checkBundleSwap = () => {
     // The updater owns the quit/relaunch during its own install handoff, and a
     // quitting app is about to re-read the new archive anyway.
     if (isQuitting || isUpdaterInstallPreparing || bundleSwapPromptOpen) {
@@ -3251,8 +3289,29 @@ function startBundleSwapWatcher(): void {
       .catch(() => {
         bundleSwapPromptOpen = false;
       });
-  }, BUNDLE_SWAP_POLL_INTERVAL_MS);
-  bundleSwapPollTimer.unref();
+  };
+
+  // Slow the stat only while unfocused. A window that stays focused will
+  // never receive another focus event to catch a replacement.
+  const scheduleBundleSwapCheck = (focused = BrowserWindow.getFocusedWindow() !== null) => {
+    if (bundleSwapPollTimer) clearTimeout(bundleSwapPollTimer);
+    bundleSwapPollTimer = setTimeout(
+      () => {
+        try {
+          checkBundleSwap();
+        } finally {
+          scheduleBundleSwapCheck();
+        }
+      },
+      focused ? FOCUSED_BUNDLE_SWAP_POLL_INTERVAL_MS : BACKGROUND_BUNDLE_SWAP_POLL_INTERVAL_MS,
+    );
+    bundleSwapPollTimer.unref();
+  };
+  scheduleBundleSwapCheck();
+  app.on("browser-window-focus", () => {
+    checkBundleSwap();
+    scheduleBundleSwapCheck(true);
+  });
 }
 
 function clearUpdatePollTimer(): void {
@@ -4166,7 +4225,6 @@ async function configureAutoUpdater(): Promise<void> {
   if (isQuitting) {
     return;
   }
-  updaterConfigured = true;
   hardenElectronUpdater(
     { BaseUpdater },
     autoUpdater,
@@ -4175,6 +4233,7 @@ async function configureAutoUpdater(): Promise<void> {
   );
 
   autoUpdater.autoDownload = false;
+  updaterConfigured = true;
   autoUpdater.autoInstallOnAppQuit = false;
   // The dedicated channel keeps the permanent compatibility release on the
   // default feed while Synara versions advance independently.
@@ -4582,6 +4641,7 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
 }
 
 declare const __SYNARA_STABLE_ACCOUNT_URL__: string;
+declare const __SYNARA_STABLE_ACCOUNT_ISSUER__: string;
 
 function backendEnv(): NodeJS.ProcessEnv {
   const servedStaticRoot = resolveServedStaticRoot();
@@ -4591,8 +4651,15 @@ function backendEnv(): NodeJS.ProcessEnv {
     app.isPackaged && !isSourceDesktopBuild && desktopFlavor === "production"
       ? __SYNARA_STABLE_ACCOUNT_URL__
       : "";
-  const accountUrl =
-    process.env.SYNARA_ACCOUNT_URL?.trim() || stableAccountUrl || desktopIdentity.defaultAccountUrl;
+  const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
+  const accountUrl = userAccountUrl || stableAccountUrl || desktopIdentity.defaultAccountUrl;
+  // The built-in issuer belongs to the built-in address only: an operator who
+  // points the app elsewhere supplies that service's issuer themselves.
+  const accountIssuer = userAccountUrl
+    ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
+    : stableAccountUrl
+      ? __SYNARA_STABLE_ACCOUNT_ISSUER__
+      : undefined;
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4621,6 +4688,8 @@ function backendEnv(): NodeJS.ProcessEnv {
     SYNARA_DESKTOP_SHUTDOWN_TOKEN: DESKTOP_BACKEND_SHUTDOWN_TOKEN,
     // Packaged launches supply their account authority without shell setup.
     ...(accountUrl ? { SYNARA_ACCOUNT_URL: accountUrl } : {}),
+    // Always set: an inherited issuer must never alias an address it was not given for.
+    SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
     ...(stableAccountUrl && process.env.SYNARA_REMOTE_CONNECTIONS === undefined
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),
@@ -5027,6 +5096,38 @@ function handleBackendStartupBlock(block: BackendStartupBlock): void {
       return;
     }
 
+    if (block.kind === "migration-backup-space") {
+      for (;;) {
+        const result = await showBlockDialog({
+          type: "warning",
+          title: t("desktop:notEnoughDiskSpaceToUpdateSynara"),
+          message: t("desktop:synaraNeedsToBackUpItsDatabaseBeforeUpgradingIt"),
+          detail: t("desktop:aboutIsNeededInButOnlyIsFreeFreeUpDiskSpaceThenTryAgain", {
+            value0: formatBytes(block.block.requiredBytes),
+            value1: block.block.backupDirectory,
+            value2: formatBytes(block.block.availableBytes),
+          }),
+          buttons: [t("desktop:profile_tryAgain"), t("desktop:openLogs"), t("desktop:quit3")],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        });
+        if (result.response === 1) {
+          await openDesktopLogDirectory();
+          continue;
+        }
+        if (result.response === 0) {
+          // Let a fast failed retry present the block again instead of racing this
+          // dialog task's finalizer and leaving the window inert.
+          backendLifecycleDialogInFlight = null;
+          await restartBackendAfterCrash("migration backup space retry", "lifecycle");
+        } else {
+          requestGracefulAppQuit("migration backup space");
+        }
+        return;
+      }
+    }
+
     if (block.kind === "migration-recovery-required") {
       const result = await showBlockDialog({
         type: "warning",
@@ -5137,23 +5238,18 @@ async function restartBackendAfterCrash(
 type BackendStartTrigger = "lifecycle" | "crash-restart";
 
 /**
- * Emits beta.installed once, on the first backend readiness while the
- * install-pending marker exists. The marker is written when the install id is
- * created, so a first launch whose backend never came up reports on the next
- * launch instead. The server consumes any pending import marker before it
- * listens, so import-result.json is final at this point.
+ * Emits the install event (historical name `beta.installed`, outcome "fresh")
+ * once, on the first backend readiness while the install-pending marker exists.
+ * The marker is written when the install id is created, so a first launch whose
+ * backend never came up reports on the next launch instead.
  */
-let betaInstalledEventEmitted = false;
-function maybeTrackBetaInstalled(): void {
-  if (!betaDiagnostics || betaInstalledEventEmitted || !betaDiagnostics.hasInstallPending()) {
+let installedEventEmitted = false;
+function maybeTrackInstalled(): void {
+  if (!betaDiagnostics || installedEventEmitted || !betaDiagnostics.hasInstallPending()) {
     return;
   }
-  betaInstalledEventEmitted = true;
-  const result = readBetaImportResult(BASE_DIR);
-  trackBetaDiagnostics("beta.installed", {
-    kind: "beta",
-    outcome: result === null ? "fresh" : result.ok ? "imported" : "import-failed",
-  });
+  installedEventEmitted = true;
+  trackBetaDiagnostics("beta.installed", { kind: "beta", outcome: "fresh" });
   betaDiagnostics.clearInstallPending();
 }
 
@@ -5269,18 +5365,7 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
     writeStderr: (chunk) => {
       process.stderr.write(chunk);
     },
-    detectors: [
-      listeningDetector,
-      startupBlockDetector,
-      outputTailDetector,
-      ...(betaDiagnostics
-        ? [
-            new BackendIssueDetector((issue) => {
-              betaDiagnostics.trackIssue("main", issue);
-            }),
-          ]
-        : []),
-    ],
+    detectors: [listeningDetector, startupBlockDetector, outputTailDetector],
   });
 
   // Readiness is authoritative even when the optional log marker is delayed or
@@ -5323,7 +5408,7 @@ function startBackend(trigger: BackendStartTrigger = "lifecycle"): void {
       // Startup blocks are classified only before readiness; stop scanning
       // every later output chunk for the rest of this backend's life.
       startupBlockDetector.freeze();
-      maybeTrackBetaInstalled();
+      maybeTrackInstalled();
     },
   });
 
@@ -5603,48 +5688,6 @@ async function confirmRunningChatsThenQuit(reason: string): Promise<void> {
   requestGracefulAppQuit(reason);
 }
 
-function ownMacAppBundlePath(): string {
-  return Path.resolve(process.execPath, "..", "..", "..");
-}
-
-/**
- * Team id of the running app's signature, used to verify a downloaded beta
- * bundle before it is installed. Unsigned builds (dev, local, demo) yield
- * "not set" or a "not signed" exit — the install then skips the check. Any
- * other lookup failure on a packaged app resolves to "unavailable" so the
- * installer fails closed instead of silently skipping verification; a lookup
- * failure must never break startup.
- */
-function ownAppTeamId(): ExpectedTeamId {
-  if (process.platform !== "darwin" || !app.isPackaged) return null;
-  try {
-    const result = ChildProcess.spawnSync(
-      "codesign",
-      ["-dv", "--verbose=4", ownMacAppBundlePath()],
-      { encoding: "utf8" },
-    );
-    if (result.status !== 0) {
-      const output = `${result.stderr ?? ""}\n${result.stdout ?? ""}`;
-      return /not signed|unsigned/i.test(output) ? null : "unavailable";
-    }
-    const teamId = /^TeamIdentifier=(\S+)$/m.exec(result.stderr ?? "")?.[1];
-    if (teamId === undefined) return "unavailable";
-    return teamId === "not set" ? null : teamId;
-  } catch {
-    return "unavailable";
-  }
-}
-
-/** Only ever trash the packaged beta bundle this process runs from. */
-function isTrashableBetaBundle(): boolean {
-  return (
-    desktopFlavor === "beta" &&
-    process.platform === "darwin" &&
-    app.isPackaged &&
-    Path.basename(ownMacAppBundlePath()) === `${APP_DISPLAY_NAME}.app`
-  );
-}
-
 function requestGracefulAppQuit(reason: string): void {
   if (isUpdaterInstallPreparing) {
     deferDesktopQuitUntilUpdaterSettles(reason);
@@ -5773,6 +5816,19 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (app.isReady()) configureApplicationMenu();
   });
 
+  // Beta: SynMate's mates that need the user join the Dock badge. Stable ignores the report.
+  ipcMain.removeAllListeners(IPC.setAttentionBadgeCount);
+  ipcMain.on(IPC.setAttentionBadgeCount, (event: IpcMainEvent, rawCount: unknown) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return;
+    }
+    if (!isBetaFeatureEnabled(MATES_BETA_FEATURE, desktopFlavor)) return;
+    const count = parseAttentionBadgeCount(rawCount);
+    if (count === attentionBadgeCount) return;
+    attentionBadgeCount = count;
+    syncUnreadNotificationBadge();
+  });
+
   ipcMain.removeHandler(IPC.setTheme);
   ipcMain.handle(IPC.setTheme, async (_event, rawTheme: unknown) => {
     const theme = getSafeTheme(rawTheme);
@@ -5795,16 +5851,20 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.handle(IPC.getAppIcon, () => readDesktopAppIcon());
 
   ipcMain.removeHandler(IPC.setAppIcon);
-  const enqueueDesktopAppIconApply = createExclusiveApplyQueue(async (icon: DesktopAppIcon) => {
-    const shouldPersist = shouldUpdateDesktopAppIcon(readDesktopAppIcon(), icon);
-    if (shouldPersist) persistDesktopAppIcon(icon);
-    // Renderer hydration mirrors this native preference. Explicit clicks on
-    // macOS/Windows can retry a failed shell update even if the choice is saved.
-    if (!shouldPersist && process.platform !== "win32" && process.platform !== "darwin") return;
-    await applyDesktopAppIcon(icon, mainWindow, { flushShellIconCache: true });
-  });
+  const enqueueDesktopAppIconApply = createExclusiveApplyQueue(
+    async (icon: SelectableDesktopAppIcon) => {
+      const shouldPersist = shouldUpdateDesktopAppIcon(readDesktopAppIcon(), icon);
+      if (shouldPersist) persistDesktopAppIcon(icon);
+      // Renderer hydration mirrors this native preference. Explicit clicks on
+      // macOS/Windows can retry a failed shell update even if the choice is saved.
+      if (!shouldPersist && process.platform !== "win32" && process.platform !== "darwin") return;
+      await applyDesktopAppIcon(icon, mainWindow, { flushShellIconCache: true });
+    },
+  );
   ipcMain.handle(IPC.setAppIcon, async (_event, rawIcon: unknown) => {
-    if (!isDesktopAppIcon(rawIcon) || (rawIcon === "beta" && desktopFlavor !== "beta")) return;
+    // "beta" stays decodable for preferences written by older builds, but its
+    // artwork no longer ships, so it can never be selected.
+    if (!isSelectableDesktopAppIcon(rawIcon)) return;
     await enqueueDesktopAppIconApply(rawIcon);
   });
 
@@ -5923,6 +5983,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowMinimize);
   ipcMain.handle(IPC.windowMinimize, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+    if (await hyprlandWindowControls?.minimize()) return;
     window?.minimize();
   });
 
@@ -5932,12 +5993,15 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (!window) {
       return { isMaximized: false, isFullscreen: false };
     }
-    if (window.isMaximized()) {
-      window.unmaximize();
-    } else {
-      window.maximize();
+    const handledByHyprland = await hyprlandWindowControls?.toggleMaximize();
+    if (!handledByHyprland) {
+      if (window.isMaximized()) {
+        window.unmaximize();
+      } else {
+        window.maximize();
+      }
     }
-    const state = getDesktopWindowState(window);
+    const state = await readWindowControlState(window);
     window.webContents.send(IPC.windowState, state);
     return state;
   });
@@ -5951,7 +6015,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowGetState);
   ipcMain.handle(IPC.windowGetState, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-    return window ? getDesktopWindowState(window) : { isMaximized: false, isFullscreen: false };
+    return window ? readWindowControlState(window) : { isMaximized: false, isFullscreen: false };
   });
 
   ipcMain.removeHandler(IPC.customTitleBarGetState);
@@ -6114,63 +6178,6 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     return listAudioInputDevices(resolveAppSnapHelperPath());
   });
 
-  const betaChannel = new DesktopBetaChannel({
-    platform: process.platform,
-    homeDir: OS.homedir(),
-    betaHomeDir: resolveBetaHomeDir(),
-    flavor: desktopFlavor === "development" ? "production" : desktopFlavor,
-    feedUrlOverride: process.env.SYNARA_BETA_FEED_URL,
-    installDirOverride: process.env.SYNARA_BETA_INSTALL_DIR,
-    expectedTeamId: ownAppTeamId(),
-    betaUserDataDir: process.env.SYNARA_BETA_USER_DATA,
-    stableExecutablePath: desktopFlavor === "production" ? process.execPath : undefined,
-    stableHomeDir: desktopFlavor === "production" ? BASE_DIR : undefined,
-    canTrashOwnBundle: isTrashableBetaBundle(),
-  });
-
-  ipcMain.removeHandler(IPC.beta.getState);
-  ipcMain.handle(IPC.beta.getState, async () => betaChannel.getState());
-
-  ipcMain.removeHandler(IPC.beta.install);
-  ipcMain.handle(IPC.beta.install, async () => betaChannel.install());
-
-  ipcMain.removeHandler(IPC.beta.launch);
-  ipcMain.handle(IPC.beta.launch, async () => betaChannel.launch());
-
-  ipcMain.removeHandler(IPC.beta.importAndLaunch);
-  ipcMain.handle(IPC.beta.importAndLaunch, async () => betaChannel.importAndLaunch(BASE_DIR));
-
-  ipcMain.removeHandler(IPC.beta.leave);
-  ipcMain.handle(IPC.beta.leave, async (_event, rawInput: unknown) => {
-    const result = await betaChannel.leave();
-    if (!result.ok) return result;
-    const moveToTrash =
-      typeof rawInput === "object" &&
-      rawInput !== null &&
-      (rawInput as { moveToTrash?: unknown }).moveToTrash === true;
-    if (moveToTrash && isTrashableBetaBundle()) {
-      try {
-        await shell.trashItem(ownMacAppBundlePath());
-      } catch (error) {
-        return {
-          ok: false,
-          error: "internal" as const,
-          message: t("desktop:synaraIsOpenButSynaraBetaCouldNotBe", {
-            value0: formatErrorMessage(error),
-          }),
-        };
-      }
-    }
-    trackBetaDiagnostics("beta.left", {
-      kind: "beta",
-      outcome: moveToTrash && isTrashableBetaBundle() ? "trash" : "keep",
-    });
-    // The quit path flushes queued events via dispose() with the bounded
-    // timeout; the event above is already queued by then.
-    setImmediate(() => requestGracefulAppQuit("beta-leave"));
-    return result;
-  });
-
   ipcMain.removeHandler(IPC.updateGetState);
   ipcMain.handle(IPC.updateGetState, async () => {
     // The state is readable even when updater setup failed; it then reports the
@@ -6229,17 +6236,21 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
             silent?: unknown;
             suppressWhenForeground?: unknown;
             threadId?: unknown;
+            icon?: unknown;
           }
         | null
         | undefined,
-    ) =>
-      showDesktopNotification({
+    ) => {
+      const iconDataUrl = readNotificationIconDataUrl(input?.icon);
+      return showDesktopNotification({
         title: typeof input?.title === "string" ? input.title : "",
         body: typeof input?.body === "string" ? input.body : "",
         silent: input?.silent === true,
         suppressWhenForeground: input?.suppressWhenForeground === true,
         ...(typeof input?.threadId === "string" ? { threadId: input.threadId } : {}),
-      }),
+        ...(iconDataUrl ? { iconDataUrl } : {}),
+      });
+    },
   );
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
@@ -6307,7 +6318,6 @@ function getIconOption(): { icon: string } | Record<string, never> {
     icon,
     platform: process.platform,
     isDarkAppearance: false,
-    isBetaFlavor: desktopFlavor === "beta",
   });
   const iconPath = resolveResourcePath(resourceName);
   if (!iconPath) return {};
@@ -6433,6 +6443,8 @@ function createWindow(): BrowserWindow {
   // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
   // Never put the backend URL here: it carries the auth token, and process
   // arguments are readable by other local processes (e.g. `ps`, /proc).
+  const rendererIdleMemoryReclamationEnabled =
+    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
   const preloadBootConfig = Buffer.from(
     JSON.stringify({
       windowTranslucency: desktopWindowTranslucency ?? null,
@@ -6440,9 +6452,18 @@ function createWindow(): BrowserWindow {
       hasStorageMigrationSnapshot: FS.existsSync(
         resolveSynaraStorageSnapshotPath(app.getPath("userData")),
       ),
+      rendererIdleMemoryReclamationEnabled,
     }),
     "utf8",
   ).toString("base64url");
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    `--synara-boot-config=${preloadBootConfig}`,
+    ...(rendererIdleMemoryReclamationEnabled
+      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
+      : []),
+  ];
   const window = new BrowserWindow({
     ...restoredBounds,
     minWidth: 840,
@@ -6455,7 +6476,7 @@ function createWindow(): BrowserWindow {
     ...getWindowMaterialOptions(),
     webPreferences: {
       preload: Path.join(__dirname, "preload.js"),
-      additionalArguments: [`--synara-boot-config=${preloadBootConfig}`],
+      additionalArguments: mainWindowAdditionalArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -6562,6 +6583,17 @@ function createWindow(): BrowserWindow {
   window.on("unmaximize", () => emitDesktopWindowState(window));
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
+  if (hyprlandWindowControls) {
+    // Hyprland sends no maximize events, but every maximize toggle resizes the window.
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    window.on("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(
+        () => emitDesktopWindowState(window),
+        HYPRLAND_STATE_REFRESH_DELAY_MS,
+      );
+    });
+  }
   if (process.platform === "darwin") {
     guardDesktopWindowClose(
       window,

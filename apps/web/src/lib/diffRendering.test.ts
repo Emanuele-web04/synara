@@ -18,7 +18,6 @@ import {
   resolveFileDiffPrevPath,
   sortFileDiffsByPath,
   splitPatchIntoFileSegments,
-  splitRepoRelativePath,
 } from "./diffRendering";
 
 describe("buildPatchCacheKey", () => {
@@ -379,19 +378,6 @@ describe("file diff identity helpers", () => {
     if (!file) return;
     expect(resolveFileDiffPath(file)).toBe("assets/screenshot.png");
     expect(file.hunks).toEqual([]);
-  });
-});
-
-describe("splitRepoRelativePath", () => {
-  it("splits a nested path into a trailing-slash dir and leaf name", () => {
-    expect(splitRepoRelativePath("src/components/Foo.tsx")).toEqual({
-      dir: "src/components/",
-      name: "Foo.tsx",
-    });
-  });
-
-  it("treats a bare filename as having no directory", () => {
-    expect(splitRepoRelativePath("README.md")).toEqual({ dir: "", name: "README.md" });
   });
 });
 

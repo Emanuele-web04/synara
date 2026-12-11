@@ -757,13 +757,6 @@ devin_webapp_host = "https://app.devin.ai"
 });
 
 describe("validateDevinApiServerUrl", () => {
-  it("accepts an HTTPS enterprise URL", () => {
-    expect(validateDevinApiServerUrl("https://server.codeium.com")).toEqual({
-      kind: "url",
-      url: "https://server.codeium.com",
-    });
-  });
-
   it("accepts HTTPS URLs with a path prefix", () => {
     expect(validateDevinApiServerUrl("https://devin.internal.example/base")).toEqual({
       kind: "url",

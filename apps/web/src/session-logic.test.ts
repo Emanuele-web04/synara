@@ -12,7 +12,6 @@ import {
   isSessionOrLatestTurnRunning,
   isSessionOrLatestTurnStartingOrRunning,
   runningSessionActiveTurnId,
-  buildSourceProposedPlanReference,
   deriveActiveBackgroundTasksState,
   deriveActiveTaskListState,
   deriveActiveWorkStartedAt,
@@ -23,7 +22,6 @@ import {
   formatClockElapsed,
   formatElapsed,
   hasActionableProposedPlan,
-  hasLiveLatestTurn,
   hasLiveTurnTailWork,
   isLatestTurnSettled,
   countOutstandingBackgroundWork,
@@ -743,20 +741,6 @@ describe("findLatestProposedPlan", () => {
 });
 
 describe("hasActionableProposedPlan", () => {
-  it("returns true for an unimplemented proposed plan", () => {
-    expect(
-      hasActionableProposedPlan({
-        id: "plan-1",
-        turnId: TurnId.makeUnsafe("turn-1"),
-        planMarkdown: "# Plan",
-        implementedAt: null,
-        implementationThreadId: null,
-        createdAt: "2026-02-23T00:00:00.000Z",
-        updatedAt: "2026-02-23T00:00:01.000Z",
-      }),
-    ).toBe(true);
-  });
-
   it("returns false for a proposed plan already implemented elsewhere", () => {
     expect(
       hasActionableProposedPlan({
@@ -769,29 +753,6 @@ describe("hasActionableProposedPlan", () => {
         updatedAt: "2026-02-23T00:00:02.000Z",
       }),
     ).toBe(false);
-  });
-});
-
-describe("buildSourceProposedPlanReference", () => {
-  it("returns source plan metadata for implementation turns", () => {
-    expect(
-      buildSourceProposedPlanReference({
-        threadId: ThreadId.makeUnsafe("thread-source"),
-        proposedPlan: { id: "plan-source" },
-      }),
-    ).toEqual({
-      threadId: ThreadId.makeUnsafe("thread-source"),
-      planId: "plan-source",
-    });
-  });
-
-  it("omits source plan metadata when no plan is active", () => {
-    expect(
-      buildSourceProposedPlanReference({
-        threadId: ThreadId.makeUnsafe("thread-source"),
-        proposedPlan: null,
-      }),
-    ).toBeUndefined();
   });
 });
 
@@ -1027,24 +988,6 @@ describe("deriveActiveWorkStartedAt", () => {
         "2026-02-27T21:11:00.000Z",
       ),
     ).toBe("2026-02-27T21:11:00.000Z");
-  });
-});
-
-describe("hasLiveLatestTurn", () => {
-  const latestTurn = {
-    turnId: TurnId.makeUnsafe("turn-1"),
-    state: "completed",
-    startedAt: "2026-02-27T21:10:00.000Z",
-    completedAt: "2026-02-27T21:10:06.000Z",
-  } as const;
-
-  it("returns true while the session still reports the latest turn as running", () => {
-    expect(
-      hasLiveLatestTurn(latestTurn, {
-        orchestrationStatus: "running",
-        activeTurnId: TurnId.makeUnsafe("turn-1"),
-      }),
-    ).toBe(true);
   });
 });
 

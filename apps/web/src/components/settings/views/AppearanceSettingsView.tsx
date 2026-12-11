@@ -50,7 +50,6 @@ import { Switch } from "~/components/ui/switch";
 import { Slider } from "~/components/ui/slider";
 import { isElectron } from "~/env";
 import { useCustomTitleBarPreference } from "~/hooks/useCustomTitleBarPreference";
-import { useDefaultDesktopAppIcon } from "~/hooks/useDefaultDesktopAppIcon";
 import { useTranslation } from "~/i18n";
 import { isUiDensity } from "~/lib/appDensity";
 import { isAudioLevelAvailable } from "~/lib/audioLevel";
@@ -229,7 +228,6 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
   const { resolvedTheme, theme, setTheme, systemUiFont, setSystemUiFont } = useTheme();
   const platform = getNavigatorPlatform();
   const shouldShowFontSmoothing = isMacPlatform(platform);
-  const defaultDesktopAppIcon = useDefaultDesktopAppIcon();
   const customTitleBar = useCustomTitleBarPreference(binding);
   const visibleTerminalFontFamilySuggestions = useMemo(() => {
     const query = settings.terminalFontFamily.trim().toLowerCase();
@@ -282,10 +280,10 @@ export function AppearanceSettingsView(binding: AppSettingsBinding) {
             title="settings:appIcon"
             description="settings:chooseTheIconSynaraUsesInTheDockOr"
             resetAction={
-              settings.desktopAppIcon !== defaultDesktopAppIcon ? (
+              settings.desktopAppIcon !== defaults.desktopAppIcon ? (
                 <SettingResetButton
                   label={t("settings:appIcon2")}
-                  onClick={() => updateSettings({ desktopAppIcon: defaultDesktopAppIcon })}
+                  onClick={() => updateSettings({ desktopAppIcon: defaults.desktopAppIcon })}
                 />
               ) : null
             }

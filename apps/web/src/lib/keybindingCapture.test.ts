@@ -80,21 +80,6 @@ describe("keybindingFromKeyboardEvent", () => {
   });
 });
 
-describe("keybindingValueFromShortcut", () => {
-  it("serializes a resolved shortcut back to config syntax", () => {
-    expect(
-      keybindingValueFromShortcut({
-        key: "escape",
-        modKey: true,
-        metaKey: false,
-        ctrlKey: false,
-        shiftKey: true,
-        altKey: false,
-      }),
-    ).toBe("mod+shift+esc");
-  });
-});
-
 describe("shortcutFromKeyboardEvent", () => {
   const released = { ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
 

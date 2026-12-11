@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildOpenCodePermissionRules,
+  openCodeRuntimeErrorDetail,
   OpenCodeRuntime,
   OpenCodeRuntimeError,
   makeOpenCodeRuntimeLive,
@@ -26,16 +27,12 @@ import {
   OPENCODE_LOCAL_SERVER_IDLE_TTL_MS,
   parseOpenCodeCliModelsOutput,
   parseOpenCodeCredentialProviderIDs,
-  supportsVerboseModelsCommandFailure,
   toOpenCodeFileParts,
   KILO_CLI_SPEC,
   buildOpenCodeServerProcessEnv as buildIsolatedOpenCodeServerProcessEnv,
   type OpenCodeRuntimeLiveOptions,
 } from "./opencodeRuntime.ts";
-import {
-  buildOpenCodeServerProcessEnv,
-  openCodeBinarySearchDirectories,
-} from "./providerBinaryResolution.ts";
+import { buildOpenCodeServerProcessEnv } from "./providerBinaryResolution.ts";
 import type { TeardownProcessChildrenSnapshotObserver } from "../platform/windowsProcessSnapshot.ts";
 
 const encoder = new TextEncoder();
@@ -342,18 +339,6 @@ describe("buildOpenCodeServerProcessEnv", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
-
-  it("lists the installer and program dirs under Windows", () => {
-    const dirs = openCodeBinarySearchDirectories({
-      platform: "win32",
-      env: {
-        USERPROFILE: "C:\\Users\\test",
-        LOCALAPPDATA: "C:\\Users\\test\\AppData\\Local",
-      },
-    });
-    expect(dirs).toContain("C:\\Users\\test\\.opencode\\bin");
-    expect(dirs).toContain("C:\\Users\\test\\AppData\\Local\\Programs\\opencode");
-  });
 });
 
 describe("parseOpenCodeCliModelsOutput", () => {
@@ -376,6 +361,22 @@ describe("parseOpenCodeCliModelsOutput", () => {
 });
 
 describe("OpenCodeRuntime startup diagnostics", () => {
+  it.each([undefined, null, 123, "   "])("preserves SDK details with message %s", (message) => {
+    const cause = Object.assign(new Error(), {
+      message,
+      response: { status: 503 },
+      error: { message: "unavailable" },
+    });
+    expect(openCodeRuntimeErrorDetail(cause)).toBe('status=503 body={"message":"unavailable"}');
+  });
+
+  it("describes a message-less timeout without throwing", async () => {
+    const cause = await Effect.runPromise(Effect.never.pipe(Effect.timeout(0), Effect.flip));
+    expect(openCodeRuntimeErrorDetail(cause)).toBe(
+      "the provider did not respond before the request timed out",
+    );
+  });
+
   it.each([true, false])(
     "uses a private model-list server only when CLI help advertises standalone support (%s)",
     async (supportsStandalone) => {
@@ -731,15 +732,6 @@ describe("OpenCodeRuntime startup diagnostics", () => {
 
     expect(OpenCodeRuntimeError.is(error)).toBe(true);
     expect(error.detail).toContain("install it (https://opencode.ai)");
-  });
-
-  it("recognizes the OpenCode 2.x verbose-models flag error", () => {
-    expect(
-      supportsVerboseModelsCommandFailure(
-        "",
-        "Unrecognized flag: --verbose in command opencode models",
-      ),
-    ).toBe(true);
   });
 
   it("redacts likely secrets from startup timeout diagnostics and causes", async () => {

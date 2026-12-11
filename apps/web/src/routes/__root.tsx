@@ -6,6 +6,7 @@ import {
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
+  WS_STREAM_LIMITS,
   type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
@@ -25,6 +26,8 @@ import {
   type ErrorComponentProps,
   useNavigate,
   useParams,
+  useRouter,
+  useSearch,
 } from "@tanstack/react-router";
 import {
   Suspense,
@@ -36,20 +39,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
-import { isBetaFeatureOn } from "../betaFeatures";
+import { isBetaFeatureOn, MATES_ON } from "../betaFeatures";
 import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { RunningChatsQuitCoordinator } from "../components/RunningChatsQuitCoordinator";
 import { AppSnapCoordinator } from "../components/AppSnapCoordinator";
-import { AppSnapWelcomeDialog } from "../components/AppSnapWelcomeDialog";
-import { BetaWelcomeDialog } from "../components/BetaWelcomeDialog";
+import { ComposerImageBlobCoordinator } from "../components/ComposerImageBlobCoordinator";
 import { useOnboarding } from "../onboarding/useOnboarding";
-import { ProjectImportAnnouncementDialog } from "../projectImport/ProjectImportAnnouncementDialog";
-import { ConnectionLaunchAnnouncements } from "../components/hosts/IosBetaAnnouncement";
+import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
 import { FeatureTourDialog } from "../components/FeatureTourDialog";
@@ -82,7 +84,12 @@ import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
-import { AnchoredToastProvider, ToastProvider, toastManager } from "../components/ui/toast";
+import {
+  AnchoredToastProvider,
+  ToastPageThreadIdsProvider,
+  ToastProvider,
+  toastManager,
+} from "../components/ui/toast";
 import { useGitProgressToastPreview } from "../components/useGitProgressToastPreview";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
@@ -99,6 +106,7 @@ import {
   serverQueryKeys,
   serverSettingsQueryOptions,
 } from "../lib/serverReactQuery";
+import { productAnalyticsBridge } from "../lib/productAnalytics";
 import { ensureNativeApi, readNativeApi } from "../nativeApi";
 import { registerThreadDetailSyncRetry, retryThreadDetailSync } from "../threadDetailSyncRetry";
 import {
@@ -138,13 +146,20 @@ import {
 import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
+import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
+import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
+import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
+import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
+  getRetainedThreadDetailIdsSnapshot,
   isThreadDetailRetained,
   isThreadDetailVisible,
   resolveThreadDetailSubscriptionLeaseIds,
+  retainThreadDetailSubscription,
   setVisibleThreadDetailIds,
+  subscribeRetainedThreadDetailIds,
   subscribeThreadDetailEvictions,
   subscribeVisibleThreadDetailIds,
   useRetainedThreadDetailIds,
@@ -156,7 +171,7 @@ import {
   getThreadDetailResumeCursor,
   setThreadDetailResumeCursor,
 } from "../threadDetailResumeCursors";
-import { hasPendingTurnDispatch } from "../pendingTurnDispatch";
+import { hasPendingTurnDispatch, subscribePendingTurnDispatch } from "../pendingTurnDispatch";
 import { derivePendingApprovals, derivePendingUserInputs } from "../pendingInteractionDerivation";
 import { canApplyThreadSnapshot, selectOrphanedThreadDetailIds } from "./-threadDetailOwnership";
 import {
@@ -164,12 +179,15 @@ import {
   createPreSnapshotThreadEventBuffer,
   drainPreSnapshotThreadEvents,
   shouldApplyThreadStreamSnapshot,
-  type PreSnapshotThreadEventBuffer,
 } from "./-threadDetailSnapshotOrdering";
 import {
   doesSnapshotSatisfyTerminalFence,
   isTerminalThreadSessionStatus,
 } from "./-threadTerminalFence";
+import {
+  ThreadSubscriptionRegistry,
+  type ThreadCatchupBackoff,
+} from "./-threadSubscriptionRegistry";
 import { getThreadFromState, getThreadsFromState } from "../threadDerivation";
 import {
   coalesceOrchestrationUiEvents,
@@ -347,6 +365,26 @@ function RootRouteView() {
   useNativeFontSmoothing();
   useSyncDesktopTopBarTrafficLightGutterZoom();
   useTheme();
+  useEffect(() => {
+    if (readWorkspaceFrame()) return;
+    const bridge = productAnalyticsBridge();
+    if (!bridge) return;
+    let disposed = false;
+    const reportOpening = async () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      const sharing = await bridge.getState();
+      if (!disposed && sharing.enabled && document.hasFocus()) {
+        await readNativeApi()?.account.recordOpening();
+      }
+    };
+    const onFocus = () => void reportOpening().catch(() => undefined);
+    window.addEventListener("focus", onFocus);
+    onFocus();
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, []);
   const [compatibilityIssue, setCompatibilityIssue] = useState<WsCompatibilityError | null>(() =>
     readLatestWsCompatibilityIssue(),
   );
@@ -407,7 +445,7 @@ function RootRouteView() {
   }
 
   return (
-    <>
+    <MatesPageToastThreads>
       <ToastProvider position="top-center">
         <AnchoredToastProvider>
           <GitProgressToastPreviewDev />
@@ -424,6 +462,7 @@ function RootRouteView() {
           {!readWorkspaceFrame() && <HostDiscoverabilityPrompt />}
           {!readWorkspaceFrame() && <GlobalWhatsNewSurface />}
           <TaskCompletionNotifications />
+          {MATES_ON && !readWorkspaceFrame() ? <MatesDesktopBridge /> : null}
           {/* Subscribes only while the host serves the canvas (Synara Pro). */}
           <CanvasEventBridge />
           <QueuedComposerDrainCoordinator />
@@ -432,27 +471,25 @@ function RootRouteView() {
             <>
               {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
               <AgentCursorDesktopSync />
-              {/* Beta welcome resolves the first-run gate while Safari is queued. */}
-              <BetaWelcomeDialog />
-              <SafariAccessOnboarding startup>
-                <AppSnapWelcomeDialog>
-                  <FeatureTourDialog />
-                </AppSnapWelcomeDialog>
-              </SafariAccessOnboarding>
+              {/* First launch shows onboarding only. The tour and Safari setup open
+                  on request from Settings; feature launches do not pop sheets.
+                  Remote notices come only from the published announcement feed. */}
+              <SafariAccessOnboarding />
+              <FeatureTourDialog />
               <GlobalOnboardingDialog />
-              <ProjectImportAnnouncementDialog />
               <ProductAnalyticsAnnouncement />
-              <ConnectionLaunchAnnouncements />
+              <RemoteAnnouncementDialog />
             </>
           )}
           <GlobalProjectImportDialog />
           <AppSnapCoordinator />
+          <ComposerImageBlobCoordinator />
           <DesktopProjectBootstrap />
           <Outlet />
         </AnchoredToastProvider>
       </ToastProvider>
       {desktopChrome}
-    </>
+    </MatesPageToastThreads>
   );
 }
 
@@ -498,6 +535,12 @@ function TransportCompatibilityView({ issue }: { issue: WsCompatibilityError }) 
       </section>
     </div>
   );
+}
+
+/** Lets toasts for the Mates page's chat and open task show while that page is on screen. */
+function MatesPageToastThreads({ children }: { readonly children: ReactNode }) {
+  const pageThreadIds = useMatesPageThreadIds();
+  return <ToastPageThreadIdsProvider value={pageThreadIds}>{children}</ToastPageThreadIdsProvider>;
 }
 
 function GitProgressToastPreviewDev() {
@@ -1351,6 +1394,7 @@ function EventRouter() {
   const serverThreadIds = useStore((store) => store.threadIds ?? EMPTY_THREAD_IDS);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
   const pathname = useCommittedPathname();
   const canvasWorkId = useParams({ strict: false, select: (params) => params.workId ?? null });
   const routeThreadId = useParams({
@@ -1376,9 +1420,29 @@ function EventRouter() {
   // The Inbox route (`/pull-requests`) hosts a thread-less dock for standalone side chats.
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
+  // The Mates page shows a mate's chat and a task beside it without a `$threadId` route, so it
+  // names them here: on screen, they lease ahead of retained threads like any chat route's.
+  const isMatesRoute = isMatesPagePath(pathname);
+  const matesSearchMate = useSearch({
+    strict: false,
+    select: (search) => (typeof search.mate === "string" ? search.mate : null),
+  });
+  const matesSearchTask = useSearch({
+    strict: false,
+    select: (search) => (typeof search.task === "string" ? search.task : null),
+  });
+  const matesData = useMatesStore((store) => store.data);
+  const matesPageThreads = useMemo(
+    () =>
+      isMatesRoute
+        ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
+        : EMPTY_THREAD_IDS,
+    [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
+  );
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
+      ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
         dockStateByThreadId,
@@ -1389,7 +1453,14 @@ function EventRouter() {
             : hostThreadIds,
       }),
     ],
-    [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
+    [
+      canvasWorkId,
+      dockStateByThreadId,
+      hostThreadIds,
+      isGitHubInboxRoute,
+      matesPageThreads,
+      routeSearch.view,
+    ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
   const threadsHydrated = useStore((store) => store.threadsHydrated);
@@ -1430,6 +1501,28 @@ function EventRouter() {
       ),
     [serverThreadIds, sidebarThreadSummaryById],
   );
+  const sidechatThreadIdSetRef = useRef(sidechatThreadIdSet);
+  const currentVisibleThreadIdsRef = useRef(visibleThreadIds);
+  const nextRetainableVisibleThreadIds = useMemo(
+    () =>
+      visibleThreadIds.filter(
+        (threadId) => serverThreadIdSet.has(threadId) && !sidechatThreadIdSet.has(threadId),
+      ),
+    [serverThreadIdSet, sidechatThreadIdSet, visibleThreadIds],
+  );
+  const [stableRetainableVisibleThreadIds, setStableRetainableVisibleThreadIds] = useState(
+    nextRetainableVisibleThreadIds,
+  );
+  const retainableVisibleThreadIdsChanged = !arraysShallowEqual(
+    stableRetainableVisibleThreadIds,
+    nextRetainableVisibleThreadIds,
+  );
+  if (retainableVisibleThreadIdsChanged) {
+    setStableRetainableVisibleThreadIds(nextRetainableVisibleThreadIds);
+  }
+  const retainableVisibleThreadIds = retainableVisibleThreadIdsChanged
+    ? nextRetainableVisibleThreadIds
+    : stableRetainableVisibleThreadIds;
   // Stabilize the lease array by content: `serverThreads` re-emits on every
   // streaming update, and an identity-changing lease list would enqueue a no-op
   // subscription reconcile per render onto the serialized subscribe chain.
@@ -1465,10 +1558,26 @@ function EventRouter() {
   useEffect(() => {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
+    currentVisibleThreadIdsRef.current = visibleThreadIds;
+    sidechatThreadIdSetRef.current = sidechatThreadIdSet;
     // Retention must know what is on screen: an evicted visible thread keeps its
     // shell row and renders as an empty conversation until a snapshot lands.
     setVisibleThreadDetailIds(visibleThreadIds);
-  }, [pathname, subscribedThreadIds, visibleThreadIds]);
+  }, [pathname, sidechatThreadIdSet, subscribedThreadIds, visibleThreadIds]);
+
+  // Every viewed saved thread enters the bounded 15-minute LRU cache while
+  // visible so switching away releases its refCount to 0 without immediately
+  // wiping cached detail or interrupting-and-resubscribing its live stream.
+  useLayoutEffect(() => {
+    const releases = retainableVisibleThreadIds.map((threadId) =>
+      retainThreadDetailSubscription(threadId),
+    );
+    return () => {
+      for (const release of releases) {
+        release();
+      }
+    };
+  }, [retainableVisibleThreadIds]);
 
   useEffect(() => {
     const api = readNativeApi();
@@ -1491,6 +1600,27 @@ function EventRouter() {
     let backgroundDomainEventFlushTimer: number | null = null;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_VISIBLE_MS = 1_000;
     const BACKGROUND_DOMAIN_EVENT_FLUSH_HIDDEN_MS = 2_500;
+    const QUERY_INVALIDATION_THROTTLE_MS = 1_000;
+    const MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS = 2;
+    let consecutiveInputYieldDeferrals = 0;
+    let inputYieldFlushTimer: number | null = null;
+    const hasPendingUserInput = (): boolean => {
+      if (typeof navigator === "undefined") return false;
+      const scheduling = (
+        navigator as Navigator & {
+          readonly scheduling?: { readonly isInputPending?: () => boolean };
+        }
+      ).scheduling;
+      return scheduling?.isInputPending?.() === true;
+    };
+    const isPureStreamingTextBatch = (events: ReadonlyArray<OrchestrationEvent>): boolean =>
+      events.length > 0 &&
+      events.every(
+        (event) =>
+          event.type === "thread.message-sent" &&
+          event.payload.role === "assistant" &&
+          event.payload.streaming === true,
+      );
     const immediatelyFlushedAssistantMessageIds = new Set<string>();
     // Set while a batched cursor-resume replay is being queued: the batch ends
     // with one synchronous flush, so no event inside it may flush on its own.
@@ -1500,53 +1630,24 @@ function EventRouter() {
     let shellSubscriptionGeneration = 0;
     let shellSnapshotReceivedGeneration = -1;
     let pendingShellEvents: OrchestrationShellStreamEvent[] = [];
-    const subscribedThreadIds = new Set<ThreadId>();
-    const threadSnapshotSequenceById = new Map<ThreadId, number>();
-    const pendingThreadEventsById = new Map<
-      ThreadId,
-      PreSnapshotThreadEventBuffer<OrchestrationEvent>
-    >();
-    // Cached resume cursor each subscription started from, until a current
-    // snapshot confirms the subscription. Before that, a lower snapshot can be a server reset.
-    const threadResumeSeedSequenceById = new Map<ThreadId, number>();
-    const threadSnapshotRequestInFlight = new Set<ThreadId>();
-    const threadSnapshotRefreshPending = new Set<ThreadId>();
-    const threadSnapshotNotFoundRetryAttempted = new Set<ThreadId>();
-    const threadReplayRequestInFlight = new Set<ThreadId>();
-    const threadProjectionReconcileInFlight = new Map<ThreadId, number>();
-    const threadProjectionReconcilePendingById = new Map<ThreadId, number>();
-    const threadProjectionTerminalFencePending = new Set<ThreadId>();
-    // Sequence of the session-set / shell upsert that armed each terminal fence.
-    // Cleared only once a detail snapshot proves post-settle assistant finals
-    // have been projected (see doesSnapshotSatisfyTerminalFence).
-    const threadProjectionTerminalFenceSequenceById = new Map<ThreadId, number>();
-    const threadProjectionTerminalFenceArmedAtById = new Map<ThreadId, number>();
-    const threadSubscriptionGenerationById = new Map<ThreadId, number>();
-    const nextThreadProjectionReconcileAtById = new Map<ThreadId, number>();
+    // Every per-thread subscription field lives here; see -threadSubscriptionRegistry.
+    const threadStates = new ThreadSubscriptionRegistry();
     let nextThreadSubscriptionGeneration = 0;
     let reconcileThreadSubscriptionsChain = Promise.resolve();
 
     const armThreadProjectionTerminalFence = (threadId: ThreadId, sequence: number): void => {
-      threadProjectionTerminalFencePending.add(threadId);
       // Keep the earliest arming sequence / clock: a later ready upsert must not
       // raise the bar past finals that already landed after the first settle.
-      const previousSequence = threadProjectionTerminalFenceSequenceById.get(threadId);
-      if (previousSequence === undefined || sequence < previousSequence) {
-        threadProjectionTerminalFenceSequenceById.set(threadId, sequence);
-      }
-      if (!threadProjectionTerminalFenceArmedAtById.has(threadId)) {
-        threadProjectionTerminalFenceArmedAtById.set(threadId, Date.now());
-      }
-      nextThreadProjectionReconcileAtById.set(
+      threadStates.armTerminalFence(threadId, sequence, Date.now());
+      threadStates.set(
         threadId,
+        "nextProjectionReconcileAt",
         Date.now() + THREAD_DETAIL_TERMINAL_FENCE_RECONCILE_DELAY_MS,
       );
     };
 
     const clearThreadProjectionTerminalFence = (threadId: ThreadId): void => {
-      threadProjectionTerminalFencePending.delete(threadId);
-      threadProjectionTerminalFenceSequenceById.delete(threadId);
-      threadProjectionTerminalFenceArmedAtById.delete(threadId);
+      threadStates.clear(threadId, "terminalFence");
     };
 
     const isDraftThreadAwaitingProjection = (threadId: ThreadId): boolean => {
@@ -1554,33 +1655,17 @@ function EventRouter() {
         return false;
       }
       return (
-        !threadSnapshotSequenceById.has(threadId) ||
+        threadStates.get(threadId, "snapshotSequence") === undefined ||
         getThreadFromState(useStore.getState(), threadId) === undefined
       );
     };
 
-    // Catch-up poll backoff, keyed by (threadId, turnId): a new turn resets the
-    // cadence so fresh activity repairs fast, while consecutive no-op polls
-    // during a healthy stream stretch toward their bounded caps.
-    interface ThreadCatchupBackoff {
-      turnId: string | null;
-      replayNoopStreak: number;
-      nextReplayAt: number;
-      reconcileNoopStreak: number;
-      /** Monotonic count of detail events applied (live or replayed) for this entry. */
-      appliedEventSerial: number;
-      /** `appliedEventSerial` when the latest replay resolved empty; null until one does. */
-      emptyReplayAtEventSerial: number | null;
-      /** Time a full projection snapshot was last applied during this turn. */
-      lastProjectionReconciledAt: number | null;
-    }
-    const threadCatchupBackoffById = new Map<ThreadId, ThreadCatchupBackoff>();
-    // When each subscribed thread's own live stream last applied an event; replay
-    // polls wait for a delivering stream to go quiet (threadDetailCatchupPolicy).
-    const lastLiveThreadEventAtById = new Map<ThreadId, number>();
+    // Catch-up poll backoff (ThreadCatchupBackoff) is keyed by (threadId, turnId):
+    // a new turn resets the cadence so fresh activity repairs fast. Replay polls
+    // wait for a delivering live stream to go quiet (threadDetailCatchupPolicy).
     const resolveThreadCatchupBackoff = (threadId: ThreadId): ThreadCatchupBackoff => {
       const turnId = getThreadFromState(useStore.getState(), threadId)?.latestTurn?.turnId ?? null;
-      let entry = threadCatchupBackoffById.get(threadId);
+      let entry = threadStates.get(threadId, "catchupBackoff");
       if (entry === undefined || entry.turnId !== turnId) {
         entry = {
           turnId,
@@ -1591,7 +1676,7 @@ function EventRouter() {
           emptyReplayAtEventSerial: null,
           lastProjectionReconciledAt: null,
         };
-        threadCatchupBackoffById.set(threadId, entry);
+        threadStates.set(threadId, "catchupBackoff", entry);
       }
       return entry;
     };
@@ -1623,10 +1708,10 @@ function EventRouter() {
     };
     // Repair paths never back off and never skip: they exist to fix a client that is
     // known (or suspected) to be out of sync, and delaying them delays recovery.
+    // An unsent local draft without an active turn dispatch is not out of sync;
+    // let its projection poll back off instead of polling SQLite every 5s forever.
     const hasThreadProjectionRepairPending = (threadId: ThreadId): boolean =>
-      threadProjectionTerminalFencePending.has(threadId) ||
-      isDraftThreadAwaitingProjection(threadId) ||
-      hasPendingTurnDispatch(threadId);
+      threadStates.get(threadId, "terminalFence") !== undefined || hasPendingTurnDispatch(threadId);
     const nextThreadProjectionReconcileDelayMs = (threadId: ThreadId): number => {
       if (hasThreadProjectionRepairPending(threadId)) {
         const entry = resolveThreadCatchupBackoff(threadId);
@@ -1644,28 +1729,13 @@ function EventRouter() {
       // is also what previously triggered the unsubscribe-resubscribe race that
       // re-shipped full history.
       const resumeCursor = getThreadDetailResumeCursor(threadId);
-      if (resumeCursor === undefined) {
-        threadSnapshotSequenceById.delete(threadId);
-        threadResumeSeedSequenceById.delete(threadId);
-      } else {
-        threadSnapshotSequenceById.set(threadId, resumeCursor);
-        threadResumeSeedSequenceById.set(threadId, resumeCursor);
-      }
-      pendingThreadEventsById.set(threadId, createPreSnapshotThreadEventBuffer());
-      threadSnapshotRequestInFlight.delete(threadId);
-      threadSnapshotRefreshPending.delete(threadId);
-      threadSnapshotNotFoundRetryAttempted.delete(threadId);
-      threadProjectionReconcileInFlight.delete(threadId);
-      threadProjectionReconcilePendingById.delete(threadId);
-      clearThreadProjectionTerminalFence(threadId);
-      threadCatchupBackoffById.delete(threadId);
-      lastLiveThreadEventAtById.delete(threadId);
       nextThreadSubscriptionGeneration += 1;
-      threadSubscriptionGenerationById.set(threadId, nextThreadSubscriptionGeneration);
-      nextThreadProjectionReconcileAtById.set(
-        threadId,
-        Date.now() + THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS,
-      );
+      threadStates.beginSubscription(threadId, {
+        resumeCursor,
+        pendingEvents: createPreSnapshotThreadEventBuffer(),
+        subscriptionGeneration: nextThreadSubscriptionGeneration,
+        nextProjectionReconcileAt: Date.now() + THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS,
+      });
     };
 
     const threadOverflowToastId = (threadId: ThreadId) => `stream-overflow:thread:${threadId}`;
@@ -1684,15 +1754,15 @@ function EventRouter() {
     ): boolean => {
       const state = useStore.getState();
       if (!getThreadFromState(state, threadId)) {
-        threadSnapshotSequenceById.delete(threadId);
-        pendingThreadEventsById.delete(threadId);
+        threadStates.clear(threadId, "snapshotSequence");
+        threadStates.clear(threadId, "pendingEvents");
         clearThreadDetailResumeCursor(threadId);
-        if (subscribedThreadIds.has(threadId)) {
+        if (threadStates.isSubscribed(threadId)) {
           void reconcileThreadProjection(threadId).catch(() => undefined);
         }
         return false;
       }
-      threadSnapshotSequenceById.set(threadId, event.sequence);
+      threadStates.set(threadId, "snapshotSequence", event.sequence);
       advanceThreadDetailResumeCursor(threadId, event.sequence);
       queueDomainEvent(event);
       // Catch-up replay can advance a dead stream's cursor; only that stream's
@@ -1703,28 +1773,28 @@ function EventRouter() {
       }
       // Any applied event — live or replayed — is fresh activity: drop the
       // replay backoff so a subsequently lost event repairs at base cadence.
-      const backoff = threadCatchupBackoffById.get(threadId);
+      const backoff = threadStates.get(threadId, "catchupBackoff");
       if (backoff !== undefined) {
         backoff.replayNoopStreak = 0;
         backoff.nextReplayAt = 0;
         backoff.appliedEventSerial += 1;
       }
-      if (source === "stream") lastLiveThreadEventAtById.set(threadId, Date.now());
+      if (source === "stream") threadStates.set(threadId, "lastLiveEventAt", Date.now());
       return true;
     };
 
     const flushThreadBuffer = (threadId: ThreadId, snapshotSequence: number) => {
       const { events, lostEvents } = drainPreSnapshotThreadEvents(
-        pendingThreadEventsById.get(threadId),
-        threadSnapshotSequenceById.get(threadId) ?? snapshotSequence,
+        threadStates.get(threadId, "pendingEvents"),
+        threadStates.get(threadId, "snapshotSequence") ?? snapshotSequence,
       );
-      pendingThreadEventsById.delete(threadId);
+      threadStates.clear(threadId, "pendingEvents");
       if (lostEvents) {
         // Buffer overflow dropped events the applied snapshot does not cover.
         // Applying the rest would leave a hole in streamed text, so keep the
         // snapshot, buffer live events again, and resync from a fresh snapshot.
-        threadSnapshotSequenceById.delete(threadId);
-        pendingThreadEventsById.set(threadId, createPreSnapshotThreadEventBuffer());
+        threadStates.clear(threadId, "snapshotSequence");
+        threadStates.set(threadId, "pendingEvents", createPreSnapshotThreadEventBuffer());
         void refreshThreadSnapshot(threadId);
         return;
       }
@@ -1748,74 +1818,88 @@ function EventRouter() {
 
     const reconcileThreadSubscriptions = async (threadIds: readonly ThreadId[]) => {
       const nextThreadIds = new Set(threadIds);
-      const removals = [...subscribedThreadIds].filter((threadId) => !nextThreadIds.has(threadId));
-      const additions = [...nextThreadIds].filter((threadId) => !subscribedThreadIds.has(threadId));
+      const leasedBeforeRemovals = threadStates.subscribedThreadIds();
+      const activeCountBeforeRemovals = leasedBeforeRemovals.length;
+      const removals = leasedBeforeRemovals.filter((threadId) => !nextThreadIds.has(threadId));
+      const additions = [...nextThreadIds].filter(
+        (threadId) => !threadStates.isSubscribed(threadId),
+      );
+      if (removals.length === 0 && additions.length === 0) {
+        return;
+      }
 
-      // Release dropped leases before subscribing additions: the server enforces a
-      // per-client thread-stream budget, and subscribing while a stale lease still
-      // holds its slot gets the new thread's stream rejected at admission.
+      // Release dropped leases before subscribing additions when the server's
+      // per-client stream budget would otherwise be exceeded; when spare slots
+      // exist, issue subscriptions in parallel so switches do not wait on teardown.
+      const mustReleaseBeforeSubscribing =
+        removals.length > 0 &&
+        activeCountBeforeRemovals + additions.length > WS_STREAM_LIMITS.threadPerClient;
       for (const threadId of removals) {
-        threadSnapshotSequenceById.delete(threadId);
-        threadResumeSeedSequenceById.delete(threadId);
-        pendingThreadEventsById.delete(threadId);
-        threadSnapshotRequestInFlight.delete(threadId);
-        threadSnapshotRefreshPending.delete(threadId);
-        threadSnapshotNotFoundRetryAttempted.delete(threadId);
-        threadReplayRequestInFlight.delete(threadId);
-        threadProjectionReconcileInFlight.delete(threadId);
-        threadProjectionReconcilePendingById.delete(threadId);
-        clearThreadProjectionTerminalFence(threadId);
-        threadSubscriptionGenerationById.delete(threadId);
-        nextThreadProjectionReconcileAtById.delete(threadId);
-        threadCatchupBackoffById.delete(threadId);
-        lastLiveThreadEventAtById.delete(threadId);
-        subscribedThreadIds.delete(threadId);
+        threadStates.forget(threadId);
       }
       // A retention eviction can refresh a thread whose lease is dropping in the
       // same tick, so the refreshed snapshot may already have landed. Retention
       // no longer owns the entry, and eviction only runs from retention entries,
       // so without this the restored slices stay in the store forever.
       releaseOrphanedThreadDetail({ releasedThreadIds: removals });
-      await Promise.all(
-        removals.map((threadId) =>
-          api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
-        ),
-      );
+      const unsubscribePromise =
+        removals.length > 0
+          ? Promise.all(
+              removals.map((threadId) =>
+                api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
+              ),
+            )
+          : null;
+      if (mustReleaseBeforeSubscribing && unsubscribePromise) {
+        await unsubscribePromise;
+        if (disposed) return;
+      }
 
       for (const threadId of additions) {
         beginThreadSubscription(threadId);
-        subscribedThreadIds.add(threadId);
+        threadStates.markSubscribed(threadId);
       }
-      await Promise.all(
-        additions.map((threadId) =>
-          api.orchestration
-            .subscribeThread(buildThreadSubscribeInput(threadId))
-            .catch(() => undefined),
-        ),
-      );
+      const subscribePromise =
+        additions.length > 0
+          ? Promise.all(
+              additions.map((threadId) =>
+                api.orchestration
+                  .subscribeThread(buildThreadSubscribeInput(threadId))
+                  .catch(() => undefined),
+              ),
+            )
+          : null;
+      if (subscribePromise) {
+        await subscribePromise;
+      }
+      if (!mustReleaseBeforeSubscribing && unsubscribePromise) {
+        await unsubscribePromise;
+      }
     };
 
     const enqueueThreadSubscriptionOperation = (operation: () => Promise<void>) => {
       reconcileThreadSubscriptionsChain = reconcileThreadSubscriptionsChain
         .catch(() => undefined)
-        .then(operation);
+        .then(() => {
+          if (!disposed) return operation();
+        });
       return reconcileThreadSubscriptionsChain;
     };
 
     const unregisterThreadDetailSyncRetry = registerThreadDetailSyncRetry((threadId) =>
       enqueueThreadSubscriptionOperation(async () => {
-        if (disposed || !subscribedThreadIds.has(threadId)) return;
+        if (disposed || !threadStates.isSubscribed(threadId)) return;
         // Both retry surfaces use the owner's normal cursor/fence initialization.
         beginThreadSubscription(threadId);
-        const generation = threadSubscriptionGenerationById.get(threadId);
+        const generation = threadStates.get(threadId, "subscriptionGeneration");
         useStore.getState().clearThreadDetailSyncFailure(threadId);
         try {
           await api.orchestration.subscribeThread(buildThreadSubscribeInput(threadId));
         } catch {
           if (
             disposed ||
-            !subscribedThreadIds.has(threadId) ||
-            threadSubscriptionGenerationById.get(threadId) !== generation
+            !threadStates.isSubscribed(threadId) ||
+            threadStates.get(threadId, "subscriptionGeneration") !== generation
           )
             return;
           useStore.getState().markThreadDetailSyncFailed(threadId);
@@ -1836,20 +1920,20 @@ function EventRouter() {
     };
 
     const refreshThreadSnapshot = (threadId: ThreadId): Promise<void> => {
-      if (threadSnapshotRequestInFlight.has(threadId)) {
+      if (threadStates.get(threadId, "snapshotRequestInFlight")) {
         // The in-flight snapshot predates whatever triggered this call (a
         // retention eviction wiped detail the running request cannot know about),
         // so re-arm instead of dropping it and leaving the thread blank.
-        threadSnapshotRefreshPending.add(threadId);
+        threadStates.set(threadId, "snapshotRefreshPending", true);
         return Promise.resolve();
       }
-      threadSnapshotRequestInFlight.add(threadId);
+      threadStates.set(threadId, "snapshotRequestInFlight", true);
       return enqueueThreadSubscriptionOperation(async () => {
-        if (disposed || !subscribedThreadIds.has(threadId)) {
+        if (disposed || !threadStates.isSubscribed(threadId)) {
           return;
         }
         await api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined);
-        if (disposed || !subscribedThreadIds.has(threadId)) {
+        if (disposed || !threadStates.isSubscribed(threadId)) {
           return;
         }
         // Every caller of this restart wants authoritative history (wiped or
@@ -1858,11 +1942,11 @@ function EventRouter() {
         clearThreadDetailResumeCursor(threadId);
         await api.orchestration.subscribeThread({ threadId }).catch(() => undefined);
       }).finally(() => {
-        threadSnapshotRequestInFlight.delete(threadId);
-        if (!threadSnapshotRefreshPending.delete(threadId)) {
+        threadStates.clear(threadId, "snapshotRequestInFlight");
+        if (!threadStates.take(threadId, "snapshotRefreshPending")) {
           return;
         }
-        if (disposed || !subscribedThreadIds.has(threadId)) {
+        if (disposed || !threadStates.isSubscribed(threadId)) {
           return;
         }
         void refreshThreadSnapshot(threadId);
@@ -1892,12 +1976,12 @@ function EventRouter() {
       const draftsByThreadId = useComposerDraftStore.getState().draftThreadsByThreadId;
       return threads
         .map((thread) => thread.id)
-        .filter((threadId) => subscribedThreadIds.has(threadId) && threadId in draftsByThreadId);
+        .filter((threadId) => threadStates.isSubscribed(threadId) && threadId in draftsByThreadId);
     }
 
     function reconcileMissingSubscribedThreadProjections(threadIds: readonly ThreadId[]) {
       for (const threadId of threadIds) {
-        if (!threadSnapshotSequenceById.has(threadId)) {
+        if (threadStates.get(threadId, "snapshotSequence") === undefined) {
           void reconcileThreadProjection(threadId).catch(() => undefined);
         }
       }
@@ -2039,22 +2123,7 @@ function EventRouter() {
           .subscribeShell()
           .catch(() => loadBootstrapShellSnapshotIfMissing(generation));
         const reconcileThreadsPromise = enqueueThreadSubscriptionOperation(async () => {
-          threadSnapshotSequenceById.clear();
-          threadResumeSeedSequenceById.clear();
-          pendingThreadEventsById.clear();
-          threadSnapshotRequestInFlight.clear();
-          threadSnapshotRefreshPending.clear();
-          threadReplayRequestInFlight.clear();
-          threadProjectionReconcileInFlight.clear();
-          threadProjectionTerminalFencePending.clear();
-          threadProjectionTerminalFenceSequenceById.clear();
-          threadProjectionTerminalFenceArmedAtById.clear();
-          threadSubscriptionGenerationById.clear();
-          nextThreadProjectionReconcileAtById.clear();
-          threadCatchupBackoffById.clear();
-          lastLiveThreadEventAtById.clear();
-          const previousThreadIds = [...subscribedThreadIds];
-          subscribedThreadIds.clear();
+          const previousThreadIds = threadStates.resetForReconnect();
           // Reconnect drops every lease at once, so the reconcile below sees no
           // removals to clean up. Free detail for threads that retention does not
           // own and the reconcile will not re-lease, while leaving the threads it
@@ -2068,7 +2137,7 @@ function EventRouter() {
               api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
             ),
           );
-          await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
+          if (!disposed) await reconcileThreadSubscriptions(visibleThreadIdsRef.current);
         });
         await Promise.all([subscribeShellPromise, reconcileThreadsPromise]);
       })().finally(() => {
@@ -2180,20 +2249,7 @@ function EventRouter() {
       }, delayMs);
     };
 
-    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
-      if (options?.includeBackground) {
-        const backgroundEvents = drainAllBackgroundDomainEvents();
-        if (backgroundEvents.length > 0) {
-          pendingDomainEvents =
-            pendingDomainEvents.length > 0
-              ? [...pendingDomainEvents, ...backgroundEvents]
-              : backgroundEvents;
-        }
-      }
-      if (pendingDomainEvents.length > 0) {
-        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
-        pendingDomainEvents = [];
-      }
+    const flushPendingQueryInvalidations = () => {
       if (needsProviderInvalidation) {
         needsProviderInvalidation = false;
         pendingProjectFileInvalidationThreadIds = new Set();
@@ -2283,6 +2339,58 @@ function EventRouter() {
       }
     };
 
+    const queryInvalidationThrottler = new Throttler(
+      () => {
+        if (disposed) return;
+        flushPendingQueryInvalidations();
+      },
+      {
+        wait: QUERY_INVALIDATION_THROTTLE_MS,
+        leading: false,
+        trailing: true,
+      },
+    );
+
+    const hasPendingQueryInvalidations = () =>
+      needsProviderInvalidation ||
+      needsBroadGitInvalidation ||
+      pendingTurnDiffInvalidationThreadIds.size > 0 ||
+      pendingProjectFileInvalidationThreadIds.size > 0 ||
+      pendingStudioOutputInvalidationThreadIds.size > 0 ||
+      pendingGitInvalidationThreadIds.size > 0 ||
+      pendingLocalGitInvalidationThreadIds.size > 0;
+
+    const flushPendingDomainEvents = (options?: { readonly includeBackground?: boolean }) => {
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
+      consecutiveInputYieldDeferrals = 0;
+      if (options?.includeBackground) {
+        const backgroundEvents = drainAllBackgroundDomainEvents();
+        if (backgroundEvents.length > 0) {
+          pendingDomainEvents =
+            pendingDomainEvents.length > 0
+              ? [...pendingDomainEvents, ...backgroundEvents]
+              : backgroundEvents;
+        }
+      }
+      if (pendingDomainEvents.length > 0) {
+        applyOrchestrationEventsHotPath(coalesceOrchestrationUiEvents(pendingDomainEvents));
+        pendingDomainEvents = [];
+      }
+      if (
+        options?.includeBackground ||
+        needsProviderInvalidation ||
+        pendingTurnDiffInvalidationThreadIds.size > 0
+      ) {
+        queryInvalidationThrottler.cancel();
+        flushPendingQueryInvalidations();
+      } else if (hasPendingQueryInvalidations()) {
+        queryInvalidationThrottler.maybeExecute();
+      }
+    };
+
     // Every queued event already advanced its thread cursor, so any snapshot the
     // router accepts (at or past that cursor) contains it. Apply the queue first:
     // flushing it on top of the snapshot would re-append streamed deltas and
@@ -2353,16 +2461,10 @@ function EventRouter() {
       }
       if (deferBackground) {
         scheduleBackgroundDomainEventFlush();
-        if (
-          needsProviderInvalidation ||
-          needsBroadGitInvalidation ||
-          pendingTurnDiffInvalidationThreadIds.size > 0 ||
-          pendingProjectFileInvalidationThreadIds.size > 0 ||
-          pendingStudioOutputInvalidationThreadIds.size > 0 ||
-          pendingGitInvalidationThreadIds.size > 0 ||
-          pendingLocalGitInvalidationThreadIds.size > 0
-        ) {
+        if (needsProviderInvalidation || pendingTurnDiffInvalidationThreadIds.size > 0) {
           domainEventFlushThrottler.maybeExecute();
+        } else if (hasPendingQueryInvalidations()) {
+          queryInvalidationThrottler.maybeExecute();
         }
         return;
       }
@@ -2387,22 +2489,30 @@ function EventRouter() {
       threadId: ThreadId,
       targetSequence?: number,
     ): Promise<number | null> => {
-      if (disposed || threadReplayRequestInFlight.has(threadId)) {
+      const generation = threadStates.get(threadId, "subscriptionGeneration");
+      if (
+        disposed ||
+        generation === undefined ||
+        threadStates.get(threadId, "replayRequestInFlight")
+      ) {
         return null;
       }
-      const fromSequence = threadSnapshotSequenceById.get(threadId);
+      const fromSequence = threadStates.get(threadId, "snapshotSequence");
       if (
         fromSequence === undefined ||
         (targetSequence !== undefined && fromSequence >= targetSequence)
       ) {
         return null;
       }
-      threadReplayRequestInFlight.add(threadId);
+      const ownsReplay = () =>
+        !disposed && threadStates.get(threadId, "subscriptionGeneration") === generation;
+      threadStates.set(threadId, "replayRequestInFlight", true);
       // Promise chain keeps the run-always cleanup (finally) and lets a replay
       // rejection propagate to callers exactly as the try/finally did.
       return await api.orchestration
         .replayEvents(fromSequence, threadId)
         .then((replayedEvents) => {
+          if (!ownsReplay()) return null;
           let appliedEventCount = 0;
           for (const event of replayedEvents
             .filter((candidate) => isThreadDetailEventForThread(candidate, threadId))
@@ -2410,7 +2520,8 @@ function EventRouter() {
               (candidate) => targetSequence === undefined || candidate.sequence <= targetSequence,
             )
             .toSorted((left, right) => left.sequence - right.sequence)) {
-            const latestThreadSequence = threadSnapshotSequenceById.get(threadId) ?? fromSequence;
+            const latestThreadSequence =
+              threadStates.get(threadId, "snapshotSequence") ?? fromSequence;
             if (event.sequence <= latestThreadSequence) {
               continue;
             }
@@ -2425,13 +2536,13 @@ function EventRouter() {
             // events (they applied first, so every replayed event was skipped)
             // must not feed the no-op backoff.
             const cursorAdvancedDuringReplay =
-              (threadSnapshotSequenceById.get(threadId) ?? fromSequence) > fromSequence;
+              (threadStates.get(threadId, "snapshotSequence") ?? fromSequence) > fromSequence;
             return cursorAdvancedDuringReplay ? null : 0;
           }
           return appliedEventCount;
         })
         .finally(() => {
-          threadReplayRequestInFlight.delete(threadId);
+          if (ownsReplay()) threadStates.clear(threadId, "replayRequestInFlight");
         });
     };
 
@@ -2439,31 +2550,40 @@ function EventRouter() {
       threadId: ThreadId,
       options?: { readonly queueIfInFlight?: boolean },
     ): Promise<void> => {
-      const subscriptionGeneration = threadSubscriptionGenerationById.get(threadId);
-      if (disposed || !subscribedThreadIds.has(threadId) || subscriptionGeneration === undefined) {
+      const subscriptionGeneration = threadStates.get(threadId, "subscriptionGeneration");
+      if (
+        disposed ||
+        !threadStates.isSubscribed(threadId) ||
+        subscriptionGeneration === undefined
+      ) {
         return;
       }
-      if (threadProjectionReconcileInFlight.has(threadId)) {
+      if (threadStates.get(threadId, "projectionReconcileInFlight") !== undefined) {
         if (options?.queueIfInFlight === true) {
-          threadProjectionReconcilePendingById.set(threadId, subscriptionGeneration);
+          threadStates.set(threadId, "projectionReconcilePending", subscriptionGeneration);
         }
         return;
       }
-      threadProjectionReconcileInFlight.set(threadId, subscriptionGeneration);
+      threadStates.set(threadId, "projectionReconcileInFlight", subscriptionGeneration);
       let projectionConfirmed = false;
       let projectionSatisfiesTerminalFence = false;
       let projectionAttemptFailed = false;
       try {
         const snapshot = await api.orchestration.getThreadDetailSnapshot({ threadId });
         if (
-          snapshot === null ||
           disposed ||
-          threadSubscriptionGenerationById.get(threadId) !== subscriptionGeneration ||
-          !canApplyThreadSnapshot({ threadId, leasedThreadIds: subscribedThreadIds })
+          threadStates.get(threadId, "subscriptionGeneration") !== subscriptionGeneration ||
+          !canApplyThreadSnapshot({ threadId, leasedThreadIds: threadStates.leasedThreadIds() })
         ) {
           return;
         }
-        const currentSequence = threadSnapshotSequenceById.get(threadId) ?? -1;
+        if (snapshot === null) {
+          if (isDraftThreadAwaitingProjection(threadId)) {
+            noteThreadReconcileResult(threadId, true);
+          }
+          return;
+        }
+        const currentSequence = threadStates.get(threadId, "snapshotSequence") ?? -1;
         // The RPC response can race a newer stream event. An older projection is
         // authoritative only for its own fence; applying it after the live cursor
         // advances would roll the thread back and the already-consumed event is no
@@ -2472,16 +2592,18 @@ function EventRouter() {
           return;
         }
         const currentThread = getThreadFromState(useStore.getState(), threadId);
-        const projectionRepairsTerminalFence = threadProjectionTerminalFencePending.has(threadId);
+        const projectionRepairsTerminalFence =
+          threadStates.get(threadId, "terminalFence") !== undefined;
         const projectionSettlesCurrentTurn =
           currentThread?.latestTurn?.state === "running" &&
           snapshot.thread.latestTurn !== null &&
           snapshot.thread.latestTurn.turnId === currentThread.latestTurn.turnId &&
           snapshot.thread.latestTurn.state !== "running" &&
           snapshot.thread.latestTurn.completedAt !== null;
-        const fenceIsPending = threadProjectionTerminalFencePending.has(threadId);
-        const fenceSequence = threadProjectionTerminalFenceSequenceById.get(threadId) ?? -1;
-        const fenceArmedAtMs = threadProjectionTerminalFenceArmedAtById.get(threadId) ?? Date.now();
+        const terminalFence = threadStates.get(threadId, "terminalFence");
+        const fenceIsPending = terminalFence !== undefined;
+        const fenceSequence = terminalFence?.sequence ?? -1;
+        const fenceArmedAtMs = terminalFence?.armedAt ?? Date.now();
         projectionSatisfiesTerminalFence =
           fenceIsPending &&
           doesSnapshotSatisfyTerminalFence({
@@ -2493,8 +2615,9 @@ function EventRouter() {
             armedAtMs: fenceArmedAtMs,
             nowMs: Date.now(),
           });
-        threadSnapshotSequenceById.set(
+        threadStates.set(
           threadId,
+          "snapshotSequence",
           Math.max(currentSequence, snapshot.snapshotSequence),
         );
         advanceThreadDetailResumeCursor(threadId, snapshot.snapshotSequence);
@@ -2512,7 +2635,7 @@ function EventRouter() {
           snapshot.snapshotSequence,
           snapshot.historyRevisionSequence,
         );
-        threadResumeSeedSequenceById.delete(threadId);
+        threadStates.clear(threadId, "resumeSeedSequence");
         reconcilePromotedDraftFromThreadDetail(snapshot.thread);
         flushThreadBuffer(threadId, snapshot.snapshotSequence);
         projectionConfirmed = true;
@@ -2538,12 +2661,12 @@ function EventRouter() {
         projectionAttemptFailed = true;
         throw error;
       } finally {
-        if (threadProjectionReconcileInFlight.get(threadId) === subscriptionGeneration) {
-          threadProjectionReconcileInFlight.delete(threadId);
+        if (threadStates.get(threadId, "projectionReconcileInFlight") === subscriptionGeneration) {
+          threadStates.clear(threadId, "projectionReconcileInFlight");
         }
-        if (threadSubscriptionGenerationById.get(threadId) === subscriptionGeneration) {
-          if (threadProjectionReconcilePendingById.get(threadId) === subscriptionGeneration) {
-            threadProjectionReconcilePendingById.delete(threadId);
+        if (threadStates.get(threadId, "subscriptionGeneration") === subscriptionGeneration) {
+          if (threadStates.get(threadId, "projectionReconcilePending") === subscriptionGeneration) {
+            threadStates.clear(threadId, "projectionReconcilePending");
             void reconcileThreadProjection(threadId).catch(() => undefined);
           } else {
             if (projectionAttemptFailed) {
@@ -2558,35 +2681,82 @@ function EventRouter() {
               clearThreadProjectionTerminalFence(threadId);
             }
             if (
-              threadProjectionTerminalFencePending.has(threadId) ||
+              threadStates.get(threadId, "terminalFence") !== undefined ||
               shouldReconcileThreadProjection(threadId) ||
               isDraftThreadAwaitingProjection(threadId)
             ) {
-              nextThreadProjectionReconcileAtById.set(
+              threadStates.set(
                 threadId,
+                "nextProjectionReconcileAt",
                 Date.now() + nextThreadProjectionReconcileDelayMs(threadId),
               );
             } else {
-              nextThreadProjectionReconcileAtById.delete(threadId);
+              threadStates.clear(threadId, "nextProjectionReconcileAt");
             }
           }
         }
       }
     };
 
-    const domainEventFlushThrottler = new Throttler(
-      () => {
-        flushPendingDomainEvents();
-      },
-      {
-        wait: 100,
-        leading: false,
-        trailing: true,
-      },
-    );
+    const flushAfterInput = () => {
+      if (
+        isPureStreamingTextBatch(pendingDomainEvents) &&
+        hasPendingUserInput() &&
+        consecutiveInputYieldDeferrals < MAX_CONSECUTIVE_INPUT_YIELD_DEFERRALS
+      ) {
+        consecutiveInputYieldDeferrals += 1;
+        if (inputYieldFlushTimer === null) {
+          inputYieldFlushTimer = window.setTimeout(() => {
+            inputYieldFlushTimer = null;
+            if (disposed) return;
+            flushAfterInput();
+          }, 16);
+        }
+        return;
+      }
+      flushPendingDomainEvents();
+    };
+    const domainEventFlushThrottler = new Throttler(flushAfterInput, {
+      wait: 100,
+      leading: false,
+      trailing: true,
+    });
 
     reconcileThreadSubscriptionsRef.current = (threadIds) =>
       enqueueThreadSubscriptionReconcile(threadIds);
+
+    // Kick off the target thread's detail subscription as soon as navigation begins,
+    // overlapping snapshot IO with React rendering the chat surface instead of waiting
+    // 15–35 ms for the post-commit layout effect to send subscribeThread.
+    const unsubRouterBeforeLoad = router.subscribe(
+      "onBeforeLoad",
+      ({ toLocation, pathChanged }) => {
+        if (disposed || !pathChanged) {
+          return;
+        }
+        const match = /^\/([^/]+)$/.exec(toLocation.pathname);
+        if (!match) {
+          return;
+        }
+        let candidateId: ThreadId;
+        try {
+          candidateId = ThreadId.makeUnsafe(decodeURIComponent(match[1]!));
+        } catch {
+          return;
+        }
+        const state = useStore.getState();
+        if (!state.threadShellById?.[candidateId] || threadStates.isSubscribed(candidateId)) {
+          return;
+        }
+        const nextIds = resolveThreadDetailSubscriptionLeaseIds({
+          visibleThreadIds: [candidateId, ...currentVisibleThreadIdsRef.current],
+          retainedThreadIds: getRetainedThreadDetailIdsSnapshot(),
+          serverThreadIds: new Set(state.threadIds ?? EMPTY_THREAD_IDS),
+          retentionExcludedThreadIds: sidechatThreadIdSetRef.current,
+        });
+        void enqueueThreadSubscriptionReconcile(nextIds);
+      },
+    );
 
     const unsubShellEvent = api.orchestration.onShellEvent((item) => {
       if (item.kind === "snapshot") {
@@ -2686,7 +2856,7 @@ function EventRouter() {
       }
       if (
         item.kind === "thread-upserted" &&
-        subscribedThreadIds.has(item.thread.id) &&
+        threadStates.isSubscribed(item.thread.id) &&
         item.thread.session !== null &&
         isTerminalThreadSessionStatus(item.thread.session.status)
       ) {
@@ -2698,7 +2868,7 @@ function EventRouter() {
         }
       } else if (
         item.kind === "thread-upserted" &&
-        subscribedThreadIds.has(item.thread.id) &&
+        threadStates.isSubscribed(item.thread.id) &&
         item.thread.session !== null
       ) {
         // A new turn needs its own terminal fence and hold clock. Do not let an
@@ -2707,8 +2877,8 @@ function EventRouter() {
       }
       if (
         item.kind === "thread-upserted" &&
-        subscribedThreadIds.has(item.thread.id) &&
-        !threadSnapshotSequenceById.has(item.thread.id)
+        threadStates.isSubscribed(item.thread.id) &&
+        threadStates.get(item.thread.id, "snapshotSequence") === undefined
       ) {
         // The draft's live stream may still be waiting on a snapshot request
         // that started before the thread projection existed. Read the now-real
@@ -2719,7 +2889,7 @@ function EventRouter() {
       }
       if (
         item.kind === "thread-upserted" &&
-        subscribedThreadIds.has(item.thread.id) &&
+        threadStates.isSubscribed(item.thread.id) &&
         isPendingInteractionDetailMissing(item.thread.id)
       ) {
         // A shell summary can expose an approval before its detail event reaches
@@ -2730,18 +2900,18 @@ function EventRouter() {
           () => undefined,
         );
       }
-      if (item.kind === "thread-upserted" && subscribedThreadIds.has(item.thread.id)) {
+      if (item.kind === "thread-upserted" && threadStates.isSubscribed(item.thread.id)) {
         void replayThreadEvents(item.thread.id, item.sequence).catch(() => undefined);
       }
     });
     const applyThreadStreamEvent = (event: OrchestrationEvent) => {
       const threadId = ThreadId.makeUnsafe(String(event.aggregateId));
-      const latestThreadSequence = threadSnapshotSequenceById.get(threadId);
+      const latestThreadSequence = threadStates.get(threadId, "snapshotSequence");
       if (latestThreadSequence === undefined) {
         const pendingThreadEvents =
-          pendingThreadEventsById.get(threadId) ?? createPreSnapshotThreadEventBuffer();
+          threadStates.get(threadId, "pendingEvents") ?? createPreSnapshotThreadEventBuffer();
         bufferPreSnapshotThreadEvent(pendingThreadEvents, event, PENDING_THREAD_EVENT_BUFFER_LIMIT);
-        pendingThreadEventsById.set(threadId, pendingThreadEvents);
+        threadStates.set(threadId, "pendingEvents", pendingThreadEvents);
         if (
           event.type === "thread.session-set" &&
           isTerminalThreadSessionStatus(event.payload.session.status)
@@ -2752,7 +2922,7 @@ function EventRouter() {
         } else if (event.type === "thread.session-set") {
           clearThreadProjectionTerminalFence(threadId);
         }
-        if (subscribedThreadIds.has(threadId)) {
+        if (threadStates.isSubscribed(threadId)) {
           void reconcileThreadProjection(threadId).catch(() => undefined);
         }
         return;
@@ -2774,8 +2944,9 @@ function EventRouter() {
         if (event.type === "thread.session-set") {
           clearThreadProjectionTerminalFence(threadId);
         }
-        nextThreadProjectionReconcileAtById.set(
+        threadStates.set(
           threadId,
+          "nextProjectionReconcileAt",
           Date.now() + THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS,
         );
       }
@@ -2783,13 +2954,15 @@ function EventRouter() {
     const unsubThreadEvent = api.orchestration.onThreadEvent((item) => {
       if (item.kind === "snapshot") {
         const threadId = item.snapshot.thread.id;
-        threadSnapshotRequestInFlight.delete(threadId);
+        threadStates.clear(threadId, "snapshotRequestInFlight");
         // The lease can drop while its refreshed snapshot is in flight. Applying it
         // then would restore detail slices that no retention entry owns, and since
         // eviction only runs from retention entries nothing would ever free them.
-        if (!canApplyThreadSnapshot({ threadId, leasedThreadIds: subscribedThreadIds })) {
-          threadSnapshotSequenceById.delete(threadId);
-          pendingThreadEventsById.delete(threadId);
+        if (
+          !canApplyThreadSnapshot({ threadId, leasedThreadIds: threadStates.leasedThreadIds() })
+        ) {
+          threadStates.clear(threadId, "snapshotSequence");
+          threadStates.clear(threadId, "pendingEvents");
           clearThreadDetailResumeCursor(threadId);
           return;
         }
@@ -2799,8 +2972,8 @@ function EventRouter() {
         if (
           !shouldApplyThreadStreamSnapshot({
             snapshotSequence: item.snapshot.snapshotSequence,
-            appliedSequence: threadSnapshotSequenceById.get(threadId),
-            resumeSeedSequence: threadResumeSeedSequenceById.get(threadId),
+            appliedSequence: threadStates.get(threadId, "snapshotSequence"),
+            resumeSeedSequence: threadStates.get(threadId, "resumeSeedSequence"),
           })
         ) {
           return;
@@ -2817,20 +2990,21 @@ function EventRouter() {
         // was never stored. `threadDetailSyncById` flips to "synced" only when
         // the detail was actually applied.
         if (useStore.getState().threadDetailSyncById?.[threadId] !== "synced") {
-          threadSnapshotSequenceById.delete(threadId);
-          pendingThreadEventsById.delete(threadId);
+          threadStates.clear(threadId, "snapshotSequence");
+          threadStates.clear(threadId, "pendingEvents");
           clearThreadDetailResumeCursor(threadId);
           return;
         }
-        threadSnapshotSequenceById.set(threadId, item.snapshot.snapshotSequence);
-        threadResumeSeedSequenceById.delete(threadId);
+        threadStates.set(threadId, "snapshotSequence", item.snapshot.snapshotSequence);
+        threadStates.clear(threadId, "resumeSeedSequence");
         toastManager.close(threadOverflowToastId(threadId));
-        threadSnapshotNotFoundRetryAttempted.delete(threadId);
+        threadStates.clear(threadId, "snapshotNotFoundRetryAttempted");
         // Snapshots replace cached detail wholesale, so overwrite the cursor
         // even when it is lower than the previous one (server-side reset).
         setThreadDetailResumeCursor(threadId, item.snapshot.snapshotSequence);
-        nextThreadProjectionReconcileAtById.set(
+        threadStates.set(
           threadId,
+          "nextProjectionReconcileAt",
           Date.now() + THREAD_DETAIL_PROJECTION_RECONCILE_INTERVAL_MS,
         );
         reconcilePromotedDraftFromThreadDetail(item.snapshot.thread);
@@ -2893,17 +3067,17 @@ function EventRouter() {
     });
     const unsubThreadStreamFailure = onThreadStreamFailure((failure) => {
       const threadId = ThreadId.makeUnsafe(failure.threadId);
-      if (disposed || !subscribedThreadIds.has(threadId)) {
+      if (disposed || !threadStates.isSubscribed(threadId)) {
         return;
       }
       // Overflow retries preserve the last applied cursor, including exhaustion.
       // Other terminal faults still request a fresh snapshot on resubscribe.
       if (failure.code !== ORCHESTRATION_STREAM_OVERFLOW_CODE) {
         clearThreadDetailResumeCursor(threadId);
-        threadSnapshotSequenceById.delete(threadId);
+        threadStates.clear(threadId, "snapshotSequence");
       }
-      threadSnapshotRequestInFlight.delete(threadId);
-      threadSnapshotRefreshPending.delete(threadId);
+      threadStates.clear(threadId, "snapshotRequestInFlight");
+      threadStates.clear(threadId, "snapshotRefreshPending");
       useStore.getState().markThreadDetailSyncFailed(threadId);
       if (failure.code === ORCHESTRATION_STREAM_OVERFLOW_CODE) {
         const toastId = threadOverflowToastId(threadId);
@@ -2922,7 +3096,7 @@ function EventRouter() {
             children: "Retry updates",
             onClick: () => {
               toastManager.close(toastId);
-              if (disposed || !subscribedThreadIds.has(threadId)) return;
+              if (disposed || !threadStates.isSubscribed(threadId)) return;
               void retryThreadDetailSync(threadId).catch(() => undefined);
             },
           },
@@ -2931,26 +3105,46 @@ function EventRouter() {
 
       if (
         failure.code === "THREAD_SNAPSHOT_NOT_FOUND" &&
-        !threadSnapshotNotFoundRetryAttempted.has(threadId) &&
+        !threadStates.get(threadId, "snapshotNotFoundRetryAttempted") &&
         getThreadFromState(useStore.getState(), threadId)
       ) {
-        threadSnapshotNotFoundRetryAttempted.add(threadId);
+        threadStates.set(threadId, "snapshotNotFoundRetryAttempted", true);
         useStore.getState().clearThreadDetailSyncFailure(threadId);
         void refreshThreadSnapshot(threadId);
       }
     });
-    // Retention can evict a thread's detail slices while its stream lease stays
-    // active. The wiped messages never refresh on their own, so drop the cursor
-    // and restart the stream to fetch a fresh snapshot.
+    // Retention can evict a thread's detail slices while the thread still holds
+    // its stream lease. The wiped messages never refresh on their
+    // own, but an evicted background thread is about to lose its lease in the
+    // reconcile this eviction triggers: restarting its stream here would fetch
+    // a full snapshot only to discard it. Remember it instead, and restart the
+    // stream only if the thread is opened or retained again while still leased.
+    const refreshEvictedLeasesStillInUse = () => {
+      // Dropping a lease (forget / reconnect) clears the eviction flag, so only
+      // leased threads can carry it.
+      for (const threadId of threadStates.subscribedThreadIds()) {
+        if (
+          threadStates.get(threadId, "evictedLease") &&
+          (isThreadDetailVisible(threadId) || isThreadDetailRetained(threadId))
+        ) {
+          threadStates.clear(threadId, "evictedLease");
+          void refreshThreadSnapshot(threadId);
+        }
+      }
+    };
     const unsubThreadDetailEviction = subscribeThreadDetailEvictions((threadId) => {
       // Retention already dropped the resume cursor when it wiped the detail;
       // here only the live-stream bookkeeping for leased threads remains.
-      if (disposed || !subscribedThreadIds.has(threadId)) {
+      if (disposed || !threadStates.isSubscribed(threadId)) {
         return;
       }
-      threadSnapshotSequenceById.delete(threadId);
-      pendingThreadEventsById.set(threadId, createPreSnapshotThreadEventBuffer());
-      void refreshThreadSnapshot(threadId);
+      threadStates.clear(threadId, "snapshotSequence");
+      threadStates.set(threadId, "pendingEvents", createPreSnapshotThreadEventBuffer());
+      threadStates.set(threadId, "evictedLease", true);
+      refreshEvictedLeasesStillInUse();
+    });
+    const unsubRetainedThreadDetailIds = subscribeRetainedThreadDetailIds(() => {
+      if (!disposed) refreshEvictedLeasesStillInUse();
     });
     const pendingHibernatedTerminalAckBytes = new Map<
       string,
@@ -3221,21 +3415,69 @@ function EventRouter() {
     const unsubscribeVisibleThreads = subscribeVisibleThreadDetailIds(() => {
       if (disposed) return;
       flushPendingBackgroundDomainEvents(true);
+      refreshEvictedLeasesStillInUse();
     });
     let hiddenCatchupTickCount = 0;
+    const THREAD_DETAIL_CATCHUP_IDLE_INTERVAL_MS = 30_000;
+    let threadDetailCatchupTimer: number | null = null;
+    let threadDetailCatchupSleepingIdle = false;
+
+    const hasActiveThreadDetailCatchupWork = (): boolean => {
+      for (const threadId of threadStates.subscribedThreadIds()) {
+        if (
+          shouldPollThreadDetailCatchup(threadId) ||
+          threadStates.get(threadId, "terminalFence") !== undefined ||
+          shouldReconcileThreadProjection(threadId) ||
+          isDraftThreadAwaitingProjection(threadId)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const scheduleThreadDetailCatchupTick = (forceActive = false) => {
+      if (disposed) return;
+      const hasWork = forceActive || hasActiveThreadDetailCatchupWork();
+      if (threadDetailCatchupTimer !== null) {
+        if (threadDetailCatchupSleepingIdle === !hasWork) return;
+        window.clearInterval(threadDetailCatchupTimer);
+      }
+      threadDetailCatchupSleepingIdle = !hasWork;
+      const delayMs = hasWork
+        ? THREAD_DETAIL_CATCHUP_INTERVAL_MS
+        : THREAD_DETAIL_CATCHUP_IDLE_INTERVAL_MS;
+      threadDetailCatchupTimer = window.setInterval(() => {
+        if (disposed) return;
+        runThreadDetailCatchupTick();
+        scheduleThreadDetailCatchupTick();
+      }, delayMs);
+    };
+
+    const wakeThreadDetailCatchupIfIdle = () => {
+      if (disposed || !threadDetailCatchupSleepingIdle) return;
+      if (hasActiveThreadDetailCatchupWork()) {
+        scheduleThreadDetailCatchupTick(true);
+      }
+    };
+
+    const unsubscribeCatchupStoreWake = useStore.subscribe(wakeThreadDetailCatchupIfIdle);
+    const unsubscribeDispatchWake = subscribePendingTurnDispatch(wakeThreadDetailCatchupIfIdle);
+
     const handleDocumentVisibilityChange = () => {
       if (disposed || document.visibilityState !== "visible") return;
       hiddenCatchupTickCount = 0;
       flushPendingBackgroundDomainEvents(true);
+      wakeThreadDetailCatchupIfIdle();
     };
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleDocumentVisibilityChange);
     }
-    const threadDetailCatchupInterval = window.setInterval(() => {
+    const runThreadDetailCatchupTick = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         hiddenCatchupTickCount += 1;
         let hasUrgentPendingDispatch = false;
-        for (const threadId of subscribedThreadIds) {
+        for (const threadId of threadStates.subscribedThreadIds()) {
           if (hasPendingTurnDispatch(threadId)) {
             hasUrgentPendingDispatch = true;
             break;
@@ -3253,12 +3495,13 @@ function EventRouter() {
       const now = Date.now();
       let availableProjectionReconcileSlots = Math.max(
         0,
-        THREAD_DETAIL_PROJECTION_RECONCILE_MAX_CONCURRENCY - threadProjectionReconcileInFlight.size,
+        THREAD_DETAIL_PROJECTION_RECONCILE_MAX_CONCURRENCY -
+          threadStates.countProjectionReconcilesInFlight(),
       );
-      for (const threadId of subscribedThreadIds) {
+      for (const threadId of threadStates.subscribedThreadIds()) {
         const draftThreadAwaitingProjection = isDraftThreadAwaitingProjection(threadId);
         if (shouldPollThreadDetailCatchup(threadId)) {
-          if (!threadSnapshotSequenceById.has(threadId)) {
+          if (threadStates.get(threadId, "snapshotSequence") === undefined) {
             // Missing snapshot is a repair path — never backed off.
             void reconcileThreadProjection(threadId).catch(() => undefined);
           } else if (
@@ -3269,7 +3512,7 @@ function EventRouter() {
             hasPendingTurnDispatch(threadId) ||
             (now >= resolveThreadCatchupBackoff(threadId).nextReplayAt &&
               !isLiveThreadStreamDelivering(
-                lastLiveThreadEventAtById.get(threadId) ?? null,
+                threadStates.get(threadId, "lastLiveEventAt") ?? null,
                 now,
                 THREAD_DETAIL_CATCHUP_INTERVAL_MS,
               ))
@@ -3277,12 +3520,16 @@ function EventRouter() {
             // A late replay result must not recreate backoff state for a thread
             // whose lease was dropped (cleanup deleted it) or re-leased (a new
             // generation starts fresh) while the request was in flight.
-            const replaySubscriptionGeneration = threadSubscriptionGenerationById.get(threadId);
+            const replaySubscriptionGeneration = threadStates.get(
+              threadId,
+              "subscriptionGeneration",
+            );
             void replayThreadEvents(threadId)
               .then((appliedEventCount) => {
                 if (
                   appliedEventCount !== null &&
-                  threadSubscriptionGenerationById.get(threadId) === replaySubscriptionGeneration
+                  threadStates.get(threadId, "subscriptionGeneration") ===
+                    replaySubscriptionGeneration
                 ) {
                   noteThreadReplayResult(threadId, appliedEventCount);
                 }
@@ -3291,18 +3538,19 @@ function EventRouter() {
           }
         }
         if (
-          !threadProjectionTerminalFencePending.has(threadId) &&
+          threadStates.get(threadId, "terminalFence") === undefined &&
           !shouldReconcileThreadProjection(threadId) &&
           !draftThreadAwaitingProjection
         ) {
-          nextThreadProjectionReconcileAtById.delete(threadId);
+          threadStates.clear(threadId, "nextProjectionReconcileAt");
           continue;
         }
-        const nextProjectionReconcileAt = nextThreadProjectionReconcileAtById.get(threadId) ?? now;
+        const nextProjectionReconcileAt =
+          threadStates.get(threadId, "nextProjectionReconcileAt") ?? now;
         const catchupBackoff = resolveThreadCatchupBackoff(threadId);
         if (
           now >= nextProjectionReconcileAt &&
-          !threadProjectionReconcileInFlight.has(threadId) &&
+          threadStates.get(threadId, "projectionReconcileInFlight") === undefined &&
           !hasThreadProjectionRepairPending(threadId) &&
           catchupBackoff.lastProjectionReconciledAt !== null &&
           now <
@@ -3317,8 +3565,9 @@ function EventRouter() {
           // let the cadence back off within the deadline from the last actual resync.
           // A skip must not restart that deadline; a new turn or repair bypasses it.
           noteThreadReconcileResult(threadId, true);
-          nextThreadProjectionReconcileAtById.set(
+          threadStates.set(
             threadId,
+            "nextProjectionReconcileAt",
             Math.min(
               now + nextThreadProjectionReconcileDelayMs(threadId),
               catchupBackoff.lastProjectionReconciledAt +
@@ -3329,14 +3578,15 @@ function EventRouter() {
         }
         if (
           availableProjectionReconcileSlots > 0 &&
-          !threadProjectionReconcileInFlight.has(threadId) &&
+          threadStates.get(threadId, "projectionReconcileInFlight") === undefined &&
           now >= nextProjectionReconcileAt
         ) {
           availableProjectionReconcileSlots -= 1;
           void reconcileThreadProjection(threadId).catch(() => undefined);
         }
       }
-    }, THREAD_DETAIL_CATCHUP_INTERVAL_MS);
+    };
+    scheduleThreadDetailCatchupTick();
 
     return () => {
       flushPendingDomainEvents({ includeBackground: true });
@@ -3344,6 +3594,8 @@ function EventRouter() {
       clearBackgroundDomainEventFlushTimer();
       flushHibernatedTerminalAcks();
       unsubscribeVisibleThreads();
+      unsubscribeCatchupStoreWake();
+      unsubscribeDispatchWake();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleDocumentVisibilityChange);
       }
@@ -3351,22 +3603,23 @@ function EventRouter() {
         window.clearTimeout(shellSnapshotFallbackTimer);
         shellSnapshotFallbackTimer = null;
       }
-      window.clearInterval(threadDetailCatchupInterval);
+      if (threadDetailCatchupTimer !== null) {
+        window.clearInterval(threadDetailCatchupTimer);
+        threadDetailCatchupTimer = null;
+      }
       needsProviderInvalidation = false;
       needsBroadGitInvalidation = false;
       pendingGitInvalidationThreadIds = new Set();
       pendingLocalGitInvalidationThreadIds = new Set();
       pendingTurnDiffInvalidationThreadIds = new Set();
       pendingStudioOutputInvalidationThreadIds = new Set();
-      threadProjectionReconcileInFlight.clear();
-      threadProjectionTerminalFencePending.clear();
-      threadProjectionTerminalFenceSequenceById.clear();
-      threadProjectionTerminalFenceArmedAtById.clear();
-      threadSubscriptionGenerationById.clear();
-      nextThreadProjectionReconcileAtById.clear();
-      threadCatchupBackoffById.clear();
-      lastLiveThreadEventAtById.clear();
+      threadStates.resetForDispose();
       domainEventFlushThrottler.cancel();
+      queryInvalidationThrottler.cancel();
+      if (inputYieldFlushTimer !== null) {
+        window.clearTimeout(inputYieldFlushTimer);
+        inputYieldFlushTimer = null;
+      }
       reconcileThreadSubscriptionsRef.current = null;
       unregisterEmptyRouteRestoreRefresh();
       unregisterShellSnapshotRefresh();
@@ -3376,19 +3629,23 @@ function EventRouter() {
       // only the visible threads. Keeping those avoids blanking the open chat, and
       // anything recently viewed is owned by retention, which evicts it on schedule.
       releaseOrphanedThreadDetail({
-        releasedThreadIds: [...subscribedThreadIds],
+        releasedThreadIds: threadStates.subscribedThreadIds(),
         keptThreadIds: new Set(visibleThreadIdsRef.current),
       });
       void Promise.all(
-        [...subscribedThreadIds].map((threadId) =>
-          api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
-        ),
+        threadStates
+          .subscribedThreadIds()
+          .map((threadId) =>
+            api.orchestration.unsubscribeThread({ threadId }).catch(() => undefined),
+          ),
       );
       unsubShellEvent();
       unsubThreadEvent();
+      unsubRouterBeforeLoad();
       unsubThreadStreamFailure();
       unsubShellStreamFailure();
       unsubThreadDetailEviction();
+      unsubRetainedThreadDetailIds();
       unsubTerminalEvent();
       unsubDevServerEvent();
       unsubWelcome();
@@ -3405,6 +3662,7 @@ function EventRouter() {
     navigate,
     queryClient,
     removeOrphanedTerminalStates,
+    router,
     setProjectExpanded,
     setServerWorkspacePaths,
     syncServerShellSnapshot,

@@ -15,6 +15,7 @@ import {
   parseQuitConfirmationRequest,
   parseQuitConfirmationResponse,
 } from "./runningChatsQuitGuard";
+import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
 // Live computerPreview.onFrame listeners in this renderer.
@@ -24,6 +25,7 @@ interface PreloadBootConfig {
   readonly windowTranslucency: DesktopWindowTranslucency | null;
   readonly betaDiagnosticsEnabled: boolean;
   readonly hasStorageMigrationSnapshot: boolean;
+  readonly rendererIdleMemoryReclamationEnabled: boolean;
 }
 
 function readPreloadBootConfig(): PreloadBootConfig | null {
@@ -42,6 +44,7 @@ function readPreloadBootConfig(): PreloadBootConfig | null {
       windowTranslucency: translucency,
       betaDiagnosticsEnabled: parsed.betaDiagnosticsEnabled === true,
       hasStorageMigrationSnapshot: parsed.hasStorageMigrationSnapshot === true,
+      rendererIdleMemoryReclamationEnabled: parsed.rendererIdleMemoryReclamationEnabled !== false,
     };
   } catch {
     return null;
@@ -199,9 +202,88 @@ function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
   }
 }
 
+interface ChromiumPerformanceMemory {
+  readonly usedJSHeapSize: number;
+  readonly totalJSHeapSize: number;
+}
+
+function sampleRendererMemory() {
+  let jsHeapUsedBytes = 0;
+  let jsHeapTotalBytes = 0;
+  try {
+    const perfMemory = (
+      performance as Performance & { readonly memory?: ChromiumPerformanceMemory }
+    ).memory;
+    if (perfMemory) {
+      jsHeapUsedBytes = perfMemory.usedJSHeapSize;
+      jsHeapTotalBytes = perfMemory.totalJSHeapSize;
+    }
+  } catch {
+    // ignore
+  }
+  let blinkTotalBytes = 0;
+  try {
+    const blinkInfo = (
+      process as NodeJS.Process & {
+        readonly getBlinkMemoryInfo?: () => { readonly total: number };
+      }
+    ).getBlinkMemoryInfo?.();
+    if (blinkInfo && Number.isFinite(blinkInfo.total)) {
+      blinkTotalBytes = Math.max(0, blinkInfo.total * 1024);
+    }
+  } catch {
+    // ignore
+  }
+  let reclaimableWebCacheBytes = 0;
+  try {
+    const usage = webFrame.getResourceUsage();
+    for (const bucket of Object.values(usage)) {
+      if (bucket && typeof bucket.size === "number" && typeof bucket.liveSize === "number") {
+        reclaimableWebCacheBytes += Math.max(0, bucket.size - bucket.liveSize);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    jsHeapUsedBytes,
+    jsHeapTotalBytes,
+    blinkTotalBytes,
+    reclaimableWebCacheBytes,
+  };
+}
+
+const exposedGc =
+  typeof (globalThis as { readonly gc?: unknown }).gc === "function"
+    ? () => {
+        (globalThis as unknown as { gc: () => void }).gc();
+      }
+    : null;
+
+const rendererIdleReclamation = createRendererIdleMemoryReclamation({
+  enabled: preloadBootConfig?.rendererIdleMemoryReclamationEnabled ?? true,
+  sampleMemory: sampleRendererMemory,
+  clearCache: () => webFrame.clearCache(),
+  collectGarbage: exposedGc,
+  scheduleIdle: (run) => {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => run(), { timeout: 2_000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  },
+});
+
+const memoryReclamationBridge: NonNullable<DesktopBridge["memoryReclamation"]> = {
+  notifyCandidate: () => rendererIdleReclamation.notifyCandidate(),
+  setBusy: (busy) => rendererIdleReclamation.setBusy(busy),
+};
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   productAnalytics: productAnalyticsBridge,
   ...(betaDiagnosticsBridge ? { betaDiagnostics: betaDiagnosticsBridge } : {}),
+  memoryReclamation: memoryReclamationBridge,
   getWsUrl: getDesktopWsUrl,
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
@@ -323,6 +405,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   setMenuShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.setMenuShortcuts, shortcuts),
+  setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
   onQuitConfirmationRequest: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       const request = parseQuitConfirmationRequest(payload);
@@ -353,13 +436,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(IPC.zoomFactorChanged, wrappedListener);
     };
-  },
-  beta: {
-    getState: () => ipcRenderer.invoke(IPC.beta.getState),
-    install: () => ipcRenderer.invoke(IPC.beta.install),
-    launch: () => ipcRenderer.invoke(IPC.beta.launch),
-    importAndLaunch: () => ipcRenderer.invoke(IPC.beta.importAndLaunch),
-    leave: (input: { readonly moveToTrash: boolean }) => ipcRenderer.invoke(IPC.beta.leave, input),
   },
   getUpdateState: () => ipcRenderer.invoke(IPC.updateGetState),
   checkForUpdates: () => ipcRenderer.invoke(IPC.updateCheck),
@@ -542,23 +618,26 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
 } satisfies DesktopBridge);
 
-// Release decoded Blink WebCache memory after the window stays hidden,
-// keeping foreground switching fast while trimming long-running background RSS.
-const HIDDEN_WEB_CACHE_CLEAR_DELAY_MS = 30_000;
+// Event-driven idle reclamation (V8/Oilpan GC + decoded Blink WebCache) when
+// settled after navigation/work or after the window stays hidden. Zero timers
+// remain armed at rest.
 if (typeof document !== "undefined") {
-  let hiddenCacheClearTimer: ReturnType<typeof setTimeout> | null = null;
   document.addEventListener("visibilitychange", () => {
-    if (hiddenCacheClearTimer !== null) {
-      clearTimeout(hiddenCacheClearTimer);
-      hiddenCacheClearTimer = null;
-    }
-    if (document.visibilityState === "hidden") {
-      hiddenCacheClearTimer = setTimeout(() => {
-        hiddenCacheClearTimer = null;
-        if (document.visibilityState === "hidden") {
-          webFrame.clearCache();
-        }
-      }, HIDDEN_WEB_CACHE_CLEAR_DELAY_MS);
-    }
+    rendererIdleReclamation.onVisibilityChange(document.visibilityState === "hidden");
   });
+}
+if (typeof window !== "undefined") {
+  const onRouteNavigation = () => rendererIdleReclamation.notifyCandidate();
+  window.addEventListener("hashchange", onRouteNavigation, { passive: true });
+  window.addEventListener("popstate", onRouteNavigation, { passive: true });
+  let lastInputSampleAt = Number.NEGATIVE_INFINITY;
+  const onUserInput = () => {
+    const now = Date.now();
+    if (now - lastInputSampleAt < 1_000) return;
+    lastInputSampleAt = now;
+    rendererIdleReclamation.recordUserInput();
+  };
+  window.addEventListener("keydown", onUserInput, { passive: true, capture: true });
+  window.addEventListener("pointerdown", onUserInput, { passive: true, capture: true });
+  window.addEventListener("wheel", onUserInput, { passive: true, capture: true });
 }

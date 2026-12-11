@@ -24,7 +24,6 @@ beforeEach(() => {
   useOnboardingDialogStore.setState({
     startupGateSettled: true,
     isOpen: false,
-    betaWelcomePending: false,
   });
 });
 afterEach(() => localStorage.removeItem(storageKey));

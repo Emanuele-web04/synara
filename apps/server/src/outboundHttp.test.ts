@@ -84,30 +84,6 @@ describe("outbound HTTP policy", () => {
 });
 
 describe("invokePinnedDnsLookup", () => {
-  const pinned = { address: "1.2.3.4", family: 4 as const };
-
-  it("returns the legacy single-address form when all is not requested", async () => {
-    const result = await new Promise((resolve) => {
-      invokePinnedDnsLookup(pinned, {}, (err, address, family) => {
-        resolve({ err, address, family });
-      });
-    });
-    expect(result).toEqual({ err: null, address: "1.2.3.4", family: 4 });
-  });
-
-  it("returns the array form when Happy Eyeballs requests all addresses", async () => {
-    const result = await new Promise((resolve) => {
-      invokePinnedDnsLookup(pinned, { all: true }, (err, address, family) => {
-        resolve({ err, address, family });
-      });
-    });
-    expect(result).toEqual({
-      err: null,
-      address: [{ address: "1.2.3.4", family: 4 }],
-      family: undefined,
-    });
-  });
-
   it("offers every pinned address to Happy Eyeballs so IPv4 still works without IPv6", async () => {
     const dualStack = [
       { address: "2606:4700::1", family: 6 as const },

@@ -34,6 +34,7 @@ export const DesktopUpdateWireState = Schema.Struct({
   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
   canRetry: Schema.Boolean,
   installFailureCount: NonNegativeInt,
+  // "beta" is decode-only: already-installed Synara Beta hosts (retired) still report it.
   flavor: Schema.Literals(["production", "beta", "canary", "cua", "remote"]),
   releaseUrl: Schema.NullOr(boundedTrimmedNonEmptyString(2_048)),
 });

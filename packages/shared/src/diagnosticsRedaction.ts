@@ -1,7 +1,7 @@
 // FILE: diagnosticsRedaction.ts
 // Purpose: Technical-only diagnostics payloads and local free-text redaction.
 // Telemetry uses the fixed-category helpers; text redaction alone is not a content boundary.
-// Layer: Shared text processing — used by the beta desktop diagnostics client
+// Layer: Shared text processing — used by the Remote desktop diagnostics client
 // and re-run by the ingest worker as defense in depth.
 
 import {

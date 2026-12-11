@@ -23,6 +23,18 @@ export class WorkspaceFileSystemError extends Schema.TaggedErrorClass<WorkspaceF
   }
 }
 
+export class WorkspacePathIsDirectoryError extends Schema.TaggedErrorClass<WorkspacePathIsDirectoryError>()(
+  "WorkspacePathIsDirectoryError",
+  {
+    cwd: Schema.String,
+    relativePath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return "This path is a folder, not a file.";
+  }
+}
+
 export class WorkspaceFileConflictError extends Schema.TaggedErrorClass<WorkspaceFileConflictError>()(
   "WorkspaceFileConflictError",
   {
@@ -52,7 +64,7 @@ export interface WorkspaceFileSystemShape {
     input: ProjectReadFileInput,
   ) => Effect.Effect<
     ProjectReadFileResult,
-    WorkspaceFileSystemError | WorkspacePathOutsideRootError
+    WorkspaceFileSystemError | WorkspacePathIsDirectoryError | WorkspacePathOutsideRootError
   >;
   readonly writeFile: (
     input: ProjectWriteFileInput,

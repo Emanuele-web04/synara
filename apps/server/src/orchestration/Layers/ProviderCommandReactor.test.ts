@@ -30,7 +30,6 @@ import { PROVIDER_COMMAND_REACTOR_CONSUMER } from "../../persistence/Services/Or
 import {
   awaitInflightClaimSettlement,
   classifyProviderAttemptOutcome,
-  hasBoundProviderSession,
   isSafeLegacyProviderBlocker,
   resolvePreTurnBaselineTimeoutMs,
 } from "./ProviderCommandReactor.ts";
@@ -125,21 +124,6 @@ describe("legacy provider blocker recovery", () => {
     expect(isSafeLegacyProviderBlocker("Provider process tree did not prove exit.")).toBe(false);
     expect(isSafeLegacyProviderBlocker("Session stopped before request completed.")).toBe(false);
     expect(isSafeLegacyProviderBlocker("The provider rejected the prompt.")).toBe(false);
-  });
-});
-
-describe("hasBoundProviderSession", () => {
-  it.each([
-    [null, false],
-    ["stopped", false],
-    ["error", false],
-    ["starting", true],
-    ["running", true],
-    ["idle", true],
-    ["ready", true],
-    ["interrupted", true],
-  ] as const)("treats %s status as bound=%s", (status, expected) => {
-    expect(hasBoundProviderSession(status === null ? null : { status })).toBe(expected);
   });
 });
 

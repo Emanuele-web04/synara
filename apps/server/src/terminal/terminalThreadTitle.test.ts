@@ -3,16 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   consumeTerminalThreadTitleInput,
   deriveTerminalThreadTitleFromCommand,
-  isGenericTerminalThreadTitle,
 } from "./terminalThreadTitle";
 import { TerminalThreadTitleTracker } from "./terminalThreadTitleTracker";
 
 describe("terminalThreadTitle", () => {
-  it("recognizes the generic terminal placeholder title", () => {
-    expect(isGenericTerminalThreadTitle("New terminal")).toBe(true);
-    expect(isGenericTerminalThreadTitle("git push")).toBe(false);
-  });
-
   it("derives CLI-focused labels from submitted commands", () => {
     expect(deriveTerminalThreadTitleFromCommand("codex --model gpt-5.4")).toBe("Codex CLI");
     expect(deriveTerminalThreadTitleFromCommand("claude code")).toBe("Claude Code");

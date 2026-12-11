@@ -34,6 +34,7 @@ export function fakeProjectionSnapshotQuery(
     getFirstActiveThreadIdByProjectId: unused,
     getThreadCheckpointContext: unused,
     getThreadTurnDiffContext: unused,
+    getLatestTurnByThreadId: unused,
     listGeneratedImageActivitiesByTurn: unused,
     listTaskLifecycleActivitiesByThreads: unused,
     getFullThreadDiffContext: unused,
@@ -45,6 +46,7 @@ export function fakeProjectionSnapshotQuery(
     getThreadDetailWithoutActivitiesById: unused,
     getThreadMentionContextById: unused,
     getThreadDetailForExportById: unused,
+    readThreadForRemoteHandoff: unused,
     getThreadDetailSnapshotById: unused,
     ...overrides,
   };

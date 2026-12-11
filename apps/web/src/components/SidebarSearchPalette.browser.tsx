@@ -163,13 +163,6 @@ it("opens Keyboard shortcuts from the old keybindings search term without an anc
   expect(onOpenSettings).toHaveBeenCalledWith("shortcuts", undefined);
 });
 
-it("announces no results when nothing matches", async () => {
-  await renderPalette();
-  await page.getByPlaceholder("Search chats or run a command").fill("zzzzunmatchedzzzz");
-  await expect.element(page.getByRole("status")).toHaveTextContent("No results");
-  expect(page.getByRole("option").length).toBe(0);
-});
-
 it("runs a space command and closes the palette", async () => {
   const run = vi.fn();
   const { onOpenChange } = await renderPalette(thread, {

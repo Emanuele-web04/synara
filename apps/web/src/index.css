@@ -864,7 +864,11 @@
   /* Depth of the fade where scrolling content meets an edge (transcript, sidebar
      panel, ScrollArea `scrollFade`). */
   --scroll-edge-fade-size: 1.5rem;
-  --radius-user-message: 1rem;
+  /* User bubbles (chatTypography.ts). One line: half the bubble height (chat line height +
+     py-2.5 + 1px border on each side), a capsule. Wrapped: a softer squircle corner. Both
+     scale with the chat font size. */
+  --radius-user-message: calc(var(--app-font-size-chat, 13px) * 1.625 / 2 + 0.625rem + 1px);
+  --radius-user-message-multiline: calc(var(--app-font-size-chat, 13px) * 1.45);
   --font-ui-family: var(
     --theme-font-ui-family,
     -apple-system,
@@ -967,14 +971,6 @@
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --claude: #d97757;
-  /* Beta brand: vivid Xcode-blue tile, black Synara mark, white BETA pill.
-     The update pill uses the gradient with white text; the Beta badge
-     uses the white pill with blue ink, mirroring the pill baked into
-     the desktop icon. Stable uses only the pill tokens, on its Beta card. */
-  --beta-gradient: linear-gradient(135deg, #63b3ff 0%, #2e7ff2 55%, #0f5cd6 100%);
-  --beta-accent: #2e7ff2;
-  --beta-pill: #ffffff;
-  --beta-pill-ink: #2e7ff2;
 
   @variant dark {
     color-scheme: dark;
@@ -1471,8 +1467,8 @@ label:has(> select#reasoning-effort) select {
   font-family: var(--font-chat-code-family);
 }
 
-/* User-bubble markdown (sent messages). The bubble tint IS the code surface
-   color, so code needs its own contrast step against the bubble, and block
+/* User-bubble markdown (sent messages). The bubble is already a grey tint, so
+   code needs its own contrast step against the bubble, and block
    margins tighten to read well inside the compact bubble padding. */
 .chat-markdown--user p,
 .chat-markdown--user ul,

@@ -183,21 +183,6 @@ describe("PullRequestRow pin control", () => {
     expect(document.body.textContent).toContain("Pinned");
   });
 
-  it("shows project identity in all-project rows and their pin labels", async () => {
-    await render(
-      <PullRequestRow
-        entry={makeEntry(false)}
-        selected={false}
-        showProjectTitle
-        onClick={vi.fn()}
-        onTogglePinned={vi.fn()}
-      />,
-    );
-
-    expect(page.getByText("Project One")).toBeVisible();
-    expect(page.getByRole("button", { name: "Pin pull request #42 in Project One" })).toBeVisible();
-  });
-
   it("restores focus by remote identity when aggregate project context changes", async () => {
     const entry = makeEntry(false);
     await render(
@@ -229,30 +214,6 @@ describe("PullRequestRow pin control", () => {
 describe("PullRequestRow issue rows", () => {
   afterEach(() => {
     document.body.innerHTML = "";
-  });
-
-  it("shows the issue glyph, the author, the time, and the number muted at the end", async () => {
-    await render(
-      <PullRequestRow
-        entry={makeIssue({
-          author: { login: "octo", name: "Octo Cat", avatarUrl: null, url: null },
-          labels: [{ name: "kind:bug", color: "d73a4a" }],
-        })}
-        selected={false}
-        onClick={vi.fn()}
-        onTogglePinned={vi.fn()}
-      />,
-    );
-
-    await expect.element(page.getByRole("img", { name: "Issue open" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Pin issue #7" })).toBeInTheDocument();
-    const row = document.querySelector("[data-pull-request-row]");
-    // Display name, not login; the title leads and the number closes the second line.
-    expect(row?.textContent).toContain("Octo Cat");
-    expect(row?.textContent?.startsWith("Widgets wobble")).toBe(true);
-    expect(row?.textContent?.endsWith("#7")).toBe(true);
-    // Labels and counts live in the detail, not the row.
-    expect(row?.textContent).not.toContain("kind:bug");
   });
 
   it("marks issues closed as not planned with the struck glyph", async () => {

@@ -4,7 +4,6 @@ import {
   makeRunningChatsQuitGuard,
   parseQuitConfirmationRequest,
   parseQuitConfirmationResponse,
-  quitConfirmationPresentationForPlatform,
   shouldPromptForRunningChatsBeforeQuit,
 } from "./runningChatsQuitGuard";
 
@@ -19,10 +18,6 @@ describe("running chats quit guard", () => {
     expect(shouldPromptForRunningChatsBeforeQuit("SIGINT")).toBe(false);
     expect(shouldPromptForRunningChatsBeforeQuit("fatal startup (bootstrap)")).toBe(false);
     expect(shouldPromptForRunningChatsBeforeQuit("custom-title-bar-relaunch")).toBe(false);
-  });
-
-  it("uses the in-app dialog on every desktop platform", () => {
-    expect(quitConfirmationPresentationForPlatform()).toBe("in-app");
   });
 
   it("parses quit requests and defaults unknown presentation to in-app", () => {

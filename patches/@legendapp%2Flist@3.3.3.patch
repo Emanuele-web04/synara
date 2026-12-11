@@ -15,7 +15,7 @@ index db7841d8cf328b46f70f5b4b4754bc58d1a33335..c8d798060784298730b00108a51f305b
       * Returns a stable item type used for pooling and size estimation.
       */
 diff --git a/react.js b/react.js
-index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a5156a08b8a 100644
+index 544cca82136ab14cbeec0a01499f554bd4eca75f..1e41201ede472d8a2b14eea16326586405239250 100644
 --- a/react.js
 +++ b/react.js
 @@ -1145,7 +1145,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -109,7 +109,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
    };
  }
  function checkFinishedScrollFrame(ctx) {
-@@ -2957,12 +2993,58 @@ function checkFinishedScrollFrame(ctx) {
+@@ -2957,13 +2993,64 @@ function checkFinishedScrollFrame(ctx) {
    const { state } = ctx;
    state.animFrameCheckFinishedScroll = void 0;
    const completionState = getResolvedScrollCompletionState(ctx, scrollingTo);
@@ -121,14 +121,19 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
      clampedTargetOffset: completionState.clampedTargetOffset,
      scrollingTo
    })) {
-     finishScrollTo(ctx);
++    // No scroll event arrived and the scroller already sits at the target: the instant
++    // scroll moved nothing, so there is no scrolled frame to wait out before revealing.
++    if (!state.hasScrolled && isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, completionState.clampedTargetOffset)) {
++      scrollingTo.waitForInitialScrollCompletionFrame = false;
++    }
++    finishScrollTo(ctx);
 +  } else if (isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, completionState.clampedTargetOffset)) {
 +    // A target past the native end leaves `state.scroll` ahead of the scroller; settle on
 +    // the native offset so later position adjustments start from where the list really is.
 +    syncInitialScrollOffset(state, getNativeScrollOffset(ctx));
-+    finishScrollTo(ctx);
-+  }
-+}
+     finishScrollTo(ctx);
+   }
+ }
 +// When every item size is already known, the list mounts at its initial target and the
 +// instant scroll moves nothing, so no scroll event ever grants ownership and the list
 +// would stay hidden until the 100ms finishScrollTo fallback. The native position being
@@ -136,7 +141,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
 +function isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, clampedTargetOffset) {
 +  if (!scrollingTo.isInitialScroll || scrollingTo.animated) {
 +    return false;
-   }
++  }
 +  return Math.abs(ctx.state.scroll - clampedTargetOffset) <= 1 && isNativeScrollAtOffset(ctx, clampedTargetOffset);
 +}
 +// The native scroller is at `offset`, or pinned at its end when `offset` lies past what it
@@ -166,10 +171,11 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
 +  const nativeContentSize = horizontal ? node.scrollWidth : node.scrollHeight;
 +  const maxNativeOffset = nativeContentSize - (horizontal ? node.clientWidth : node.clientHeight);
 +  return offset > nativeOffset && maxNativeOffset - nativeOffset <= 1 && nativeContentSize >= getContentSize(ctx) - 1;
- }
++}
  function scrollToFallbackOffset(ctx, offset) {
    var _a3;
-@@ -4072,7 +4154,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
+   (_a3 = ctx.state.refScroller.current) == null ? void 0 : _a3.scrollTo({
+@@ -4072,7 +4159,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
  function getIdsInVisibleRange(state, range) {
    var _a3, _b;
    const idsInView = [];
@@ -179,7 +185,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -5610,6 +5693,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -5610,6 +5698,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -198,7 +204,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5649,9 +5744,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5649,9 +5749,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -210,7 +216,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
        }
      }
    }
-@@ -7406,12 +7501,22 @@ function getRenderedItem(ctx, key) {
+@@ -7406,12 +7506,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -235,7 +241,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7582,6 +7687,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7582,6 +7692,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -243,7 +249,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7839,6 +7945,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7839,6 +7950,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -251,7 +257,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8113,6 +8220,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8113,6 +8225,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();
@@ -262,7 +268,7 @@ index 544cca82136ab14cbeec0a01499f554bd4eca75f..0647af3f35d3440651e7b75cf3d08a51
    }, [state]);
    React3.useLayoutEffect(() => {
 diff --git a/react.mjs b/react.mjs
-index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d997313e5d353 100644
+index 6b2d9011f6c5e85664eca195de538617fe7d9dee..b9a57528affaa60eb746e3941e8e6f7c12405e21 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -1124,7 +1124,7 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
@@ -356,7 +362,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
    };
  }
  function checkFinishedScrollFrame(ctx) {
-@@ -2936,12 +2972,58 @@ function checkFinishedScrollFrame(ctx) {
+@@ -2936,13 +2972,64 @@ function checkFinishedScrollFrame(ctx) {
    const { state } = ctx;
    state.animFrameCheckFinishedScroll = void 0;
    const completionState = getResolvedScrollCompletionState(ctx, scrollingTo);
@@ -368,14 +374,19 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
      clampedTargetOffset: completionState.clampedTargetOffset,
      scrollingTo
    })) {
-     finishScrollTo(ctx);
++    // No scroll event arrived and the scroller already sits at the target: the instant
++    // scroll moved nothing, so there is no scrolled frame to wait out before revealing.
++    if (!state.hasScrolled && isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, completionState.clampedTargetOffset)) {
++      scrollingTo.waitForInitialScrollCompletionFrame = false;
++    }
++    finishScrollTo(ctx);
 +  } else if (isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, completionState.clampedTargetOffset)) {
 +    // A target past the native end leaves `state.scroll` ahead of the scroller; settle on
 +    // the native offset so later position adjustments start from where the list really is.
 +    syncInitialScrollOffset(state, getNativeScrollOffset(ctx));
-+    finishScrollTo(ctx);
-+  }
-+}
+     finishScrollTo(ctx);
+   }
+ }
 +// When every item size is already known, the list mounts at its initial target and the
 +// instant scroll moves nothing, so no scroll event ever grants ownership and the list
 +// would stay hidden until the 100ms finishScrollTo fallback. The native position being
@@ -383,7 +394,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
 +function isInstantInitialScrollAlreadyApplied(ctx, scrollingTo, clampedTargetOffset) {
 +  if (!scrollingTo.isInitialScroll || scrollingTo.animated) {
 +    return false;
-   }
++  }
 +  return Math.abs(ctx.state.scroll - clampedTargetOffset) <= 1 && isNativeScrollAtOffset(ctx, clampedTargetOffset);
 +}
 +// The native scroller is at `offset`, or pinned at its end when `offset` lies past what it
@@ -413,10 +424,11 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
 +  const nativeContentSize = horizontal ? node.scrollWidth : node.scrollHeight;
 +  const maxNativeOffset = nativeContentSize - (horizontal ? node.clientWidth : node.clientHeight);
 +  return offset > nativeOffset && maxNativeOffset - nativeOffset <= 1 && nativeContentSize >= getContentSize(ctx) - 1;
- }
++}
  function scrollToFallbackOffset(ctx, offset) {
    var _a3;
-@@ -4051,7 +4133,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
+   (_a3 = ctx.state.refScroller.current) == null ? void 0 : _a3.scrollTo({
+@@ -4051,7 +4138,8 @@ function trackVisibleRange(range, i, top, size, scroll, scrollBottom) {
  function getIdsInVisibleRange(state, range) {
    var _a3, _b;
    const idsInView = [];
@@ -426,7 +438,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
    if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
      for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
        const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
-@@ -5589,6 +5672,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
+@@ -5589,6 +5677,18 @@ var ContainerSlot = typedMemo(function ContainerSlot2(props) {
  });
  
  // src/utils/reordering.ts
@@ -445,7 +457,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
  function sortDOMElements(container, indexByElement) {
    const elements = Array.from(container.children);
    if (elements.length <= 1) return elements;
-@@ -5628,9 +5723,9 @@ function sortDOMElements(container, indexByElement) {
+@@ -5628,9 +5728,9 @@ function sortDOMElements(container, indexByElement) {
          }
        }
        if (nextStableElement) {
@@ -457,7 +469,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
        }
      }
    }
-@@ -7385,12 +7480,22 @@ function getRenderedItem(ctx, key) {
+@@ -7385,12 +7485,22 @@ function getRenderedItem(ctx, key) {
    }
    const {
      indexByKey,
@@ -482,7 +494,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
    let renderedItem = null;
    const extraData = peek$(ctx, "extraData");
    const item = data[index];
-@@ -7561,6 +7666,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7561,6 +7671,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedItemSize = 100,
      estimatedListSize,
      extraData,
@@ -490,7 +502,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
      getFixedItemSize,
      getItemType,
      horizontal,
-@@ -7818,6 +7924,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -7818,6 +7929,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      dataVersion,
      drawDistance,
      estimatedItemSize,
@@ -498,7 +510,7 @@ index 6b2d9011f6c5e85664eca195de538617fe7d9dee..99110bcf405961456705b5c4ef1d9973
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
      getItemType: useWrapIfItem(getItemType),
      horizontal: !!horizontal,
-@@ -8092,6 +8199,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -8092,6 +8204,9 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
          clearTimeout(timeout);
        }
        state.timeouts.clear();

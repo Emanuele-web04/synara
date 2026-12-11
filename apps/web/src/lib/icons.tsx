@@ -11,6 +11,7 @@ import {
   IconAlertTriangle,
   IconArchive,
   IconArrowBackUp,
+  IconMoodSmile,
   IconArrowForwardUp,
   IconArrowDown,
   IconArrowLeft,
@@ -313,6 +314,8 @@ export const TextWrapIcon = adaptIcon(IconTextWrap);
 export const Trash2 = adaptIcon(IconTrash);
 export const TriangleAlertIcon = adaptIcon(IconAlertTriangle);
 export const Undo2Icon = adaptIcon(IconArrowBackUp);
+export const ReplyIcon = adaptIcon(IconArrowBackUp);
+export const SmileIcon = adaptIcon(IconMoodSmile);
 // Single source for every "reset / restore default / revert" affordance (settings
 // row resets, Restore defaults, effort-slider reset, space reset, file revert):
 // the Central reversed counter-clockwise arrow, never a Tabler/Lucide rotate glyph.
@@ -419,7 +422,7 @@ export {
   WorkflowCircle06Icon as GitMergedSimpleIcon,
 } from "./hugeicons";
 
-// The design canvas: its glyph wherever the canvas is named (rail, sidebar, chat header, dock tab,
+// The design canvas: its glyph wherever the canvas is named (rail, sidebar, /design, dock tab,
 // library, chat cards), the toolbar's tools, the layers panel's rows and flags, the inspector's
 // field labels and actions, comments, the library's views, and the page icons. Concepts the app
 // already draws with a Hugeicon (folder, plus, more, expand/collapse, the side-panel toggles) use

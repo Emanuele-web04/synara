@@ -228,8 +228,12 @@ export function resolveAvailableProviderPreference(input: {
             status.enabled !== false && status.available && providerForStatus(status) !== null,
         );
 
+  // Verified-sign-in providers first: an unknown-auth CLI may still hard-fail at
+  // session start, so it is only a fallback when nothing authenticated exists.
   const preferredInstalled =
-    installed.find((status) => status.authStatus !== "unauthenticated") ?? installed[0];
+    installed.find((status) => status.authStatus === "authenticated") ??
+    installed.find((status) => status.authStatus !== "unauthenticated") ??
+    installed[0];
   return (
     (preferredInstalled ? providerForStatus(preferredInstalled) : null) ?? input.preferredProvider
   );

@@ -2,6 +2,8 @@
 // Purpose: Verifies assistant file links replace the browser menu with Synara's file actions.
 // Layer: Web chat browser tests
 
+import "../index.css";
+
 import type { NativeApi } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "vitest-browser-react";
@@ -238,6 +240,48 @@ describe("ChatMarkdown file context menu", () => {
 
     expect(openFile).toHaveBeenCalledOnce();
     expect(openFile).toHaveBeenCalledWith("/Users/tester/external-tool/docs/example.md");
+  });
+
+  it("keeps a code-formatted file link to one anchor and opens its authored position", async () => {
+    const path = "/Users/tester/project/docs/core-concepts.md";
+    const openFile = vi.fn().mockReturnValue(true);
+    const screen = await render(
+      <WorkspaceFileOpenerContext.Provider value={{ openFile }}>
+        <ChatMarkdown
+          text={`See [\`docs/core-concepts.md\`](file://${path}:42).`}
+          cwd="/Users/tester/project"
+          isStreaming={false}
+          knownAbsoluteFilePaths={[path]}
+        />
+      </WorkspaceFileOpenerContext.Provider>,
+    );
+
+    expect(screen.container.querySelector("a a")).toBeNull();
+    const link = screen.getByRole("link", { name: "docs/core-concepts.md", exact: true }).element();
+    expect(link.querySelector("code")?.textContent).toBe("docs/core-concepts.md");
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(`${path}:42`);
+  });
+
+  it("includes the file name when selecting an assistant message with a file link", async () => {
+    const screen = await render(
+      <ChatMarkdown
+        text="Результат: описание обновлено в [GetCountriesUseCaseImplTest.kt](src/GetCountriesUseCaseImplTest.kt) локально"
+        cwd="/Users/tester/project"
+        isStreaming={false}
+      />,
+    );
+
+    const link = screen.getByRole("link", { name: "GetCountriesUseCaseImplTest.kt" }).element();
+    const selection = window.getSelection()!;
+    try {
+      selection.selectAllChildren(link.closest("p")!);
+      expect(selection.toString()).toBe(
+        "Результат: описание обновлено в GetCountriesUseCaseImplTest.kt локально",
+      );
+    } finally {
+      selection.removeAllRanges();
+    }
   });
 
   it("opens an absolute inline-code path", async () => {

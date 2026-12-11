@@ -38,6 +38,7 @@ export class ReliabilityReporter {
   private epoch = 0;
   private queue: ReliabilityRecord[] = [];
   private needsPersistence = false;
+  private started = false;
   private interval: ReturnType<typeof setInterval> | undefined;
   private retry: ReturnType<typeof setTimeout> | undefined;
   private controller: AbortController | undefined;
@@ -105,21 +106,40 @@ export class ReliabilityReporter {
       this.persist();
     }
     this.enabled = true;
-    if (enabled && this.interval) void this.flush();
+    this.syncFlushTimer();
+    if (enabled && this.started) void this.flush();
   }
 
   start(): void {
-    if (this.disposed || this.interval) return;
+    if (this.disposed || this.started) return;
+    this.started = true;
+    this.syncFlushTimer();
+    void this.flush();
+  }
+
+  private syncFlushTimer(): void {
+    const needsTimer =
+      this.started &&
+      this.enabled &&
+      !this.disposed &&
+      (this.queue.length > 0 || this.needsPersistence);
+    if (!needsTimer) {
+      if (this.interval) {
+        clearInterval(this.interval);
+        this.interval = undefined;
+      }
+      return;
+    }
+    if (this.interval) return;
     this.interval = setInterval(() => void this.flush(), 30_000);
     this.interval.unref?.();
-    void this.flush();
   }
 
   track(input: unknown): void {
     if (this.disposed || !this.enabled) return;
     try {
       if (!Schema.is(ReliabilityInput)(input)) return;
-      // Filter before spooling so a non-Beta client never retains these codes.
+      // Filter before spooling so codes reserved for the retired Beta channel are never retained.
       if (!isReliabilityCodeAllowedForChannel(input.code, this.channel)) return;
       const record: ReliabilityRecord = {
         v: 1,
@@ -133,8 +153,13 @@ export class ReliabilityReporter {
       this.pruneExpired();
       this.queue.push(record);
       if (this.queue.length > MAX_RECORDS) this.queue.splice(0, this.queue.length - MAX_RECORDS);
-      this.persist();
-      if (this.interval) void this.flush();
+      try {
+        this.persist();
+      } finally {
+        // A report still needs a retry when the spool write fails.
+        this.syncFlushTimer();
+      }
+      if (this.started) void this.flush();
     } catch {
       // Reporting must not change the action being observed.
     }
@@ -154,7 +179,10 @@ export class ReliabilityReporter {
         break;
       batch.push(record);
     }
-    if (batch.length === 0) return;
+    if (batch.length === 0) {
+      this.syncFlushTimer();
+      return;
+    }
     const epoch = this.epoch;
     const controller = new AbortController();
     this.controller = controller;
@@ -202,11 +230,13 @@ export class ReliabilityReporter {
         this.queue.length
       )
         void this.flush();
+      else this.syncFlushTimer();
     }
   }
 
   dispose(): void {
     this.disposed = true;
+    this.started = false;
     this.epoch += 1;
     this.controller?.abort();
     if (this.interval) clearInterval(this.interval);

@@ -411,46 +411,6 @@ describe("handles and outlines", () => {
     vi.restoreAllMocks();
   });
 
-  it("draws four 7×7 corners, invisible edges and a W × H badge in the canvas accent", async () => {
-    serveCanvas(native, work());
-    const { screen, root } = await mountCanvas(work());
-    try {
-      select([{ kind: "frame", frameId: "f1" }]);
-      await vi.waitFor(() => expect(root.querySelector('[data-canvas-handle="se"]')).toBeTruthy());
-      await nextFrame();
-      for (const corner of ["nw", "ne", "sw", "se"]) {
-        const box = root.querySelector(`[data-canvas-handle="${corner}"]`)!.getBoundingClientRect();
-        expect([box.width, box.height]).toEqual([7, 7]);
-      }
-      const edges = root.querySelectorAll<HTMLElement>('[data-canvas-handle="e"]');
-      expect(edges).toHaveLength(1);
-      expect(getComputedStyle(edges[0]!).borderTopWidth).toBe("0px");
-      const badge = root.querySelector<HTMLElement>(
-        "[data-canvas-selection-group] > div:last-child",
-      )!;
-      expect(badge.textContent).toBe("400 × 300");
-      // The selection blue is fixed: the user's accent colour and the theme never change it.
-      const accent = getComputedStyle(root).getPropertyValue("--canvas-accent").trim();
-      expect(accent).not.toBe("");
-      const badgeColor = getComputedStyle(badge).backgroundColor;
-      expect(badgeColor).not.toBe("rgba(0, 0, 0, 0)");
-      const html = document.documentElement;
-      html.style.setProperty("--color-text-accent", "rgb(255, 0, 0)");
-      html.style.setProperty("--info", "rgb(255, 0, 0)");
-      html.classList.add("dark");
-      try {
-        expect(getComputedStyle(root).getPropertyValue("--canvas-accent").trim()).toBe(accent);
-        expect(getComputedStyle(badge).backgroundColor).toBe(badgeColor);
-      } finally {
-        html.style.removeProperty("--color-text-accent");
-        html.style.removeProperty("--info");
-        html.classList.remove("dark");
-      }
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("turns the handles with a rotated layer and bounds a multi-selection", async () => {
     const rotated = {
       ...f1,

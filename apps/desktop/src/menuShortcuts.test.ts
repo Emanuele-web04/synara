@@ -13,6 +13,7 @@ import {
   resolveDesktopPhysicalZoomAction,
   resolveDesktopZoomShortcutAction,
   resolveKeyboardShortcutsMenuAccelerator,
+  resolveMatesMenuAccelerator,
   shouldUseNativeZoomMenuRoles,
 } from "./menuShortcuts";
 
@@ -252,6 +253,17 @@ describe("resolveKeyboardShortcutsMenuAccelerator", () => {
   it("does not assign a global shortcuts help accelerator outside macOS", () => {
     expect(resolveKeyboardShortcutsMenuAccelerator("win32")).toBeUndefined();
     expect(resolveKeyboardShortcutsMenuAccelerator("linux")).toBeUndefined();
+  });
+});
+
+describe("resolveMatesMenuAccelerator", () => {
+  it("opens SynMate with Cmd+Option+B on macOS", () => {
+    expect(resolveMatesMenuAccelerator("darwin")).toBe("Cmd+Alt+B");
+  });
+
+  it("assigns none where Ctrl+Alt is AltGr (Windows) or menus carry no accelerators (Linux)", () => {
+    expect(resolveMatesMenuAccelerator("win32")).toBeUndefined();
+    expect(resolveMatesMenuAccelerator("linux")).toBeUndefined();
   });
 });
 

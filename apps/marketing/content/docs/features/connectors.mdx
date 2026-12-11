@@ -3,7 +3,7 @@ title: Connectors
 description: Connect remote and local MCP tools from Settings or chat, with approval and provider-specific limits.
 ---
 
-Connectors are available in **Synara Stable and Beta**. Open **Settings → Connectors**, select a catalog entry, enter a public HTTPS MCP URL, or choose **Add local server** for a loopback HTTP URL or a stdio command. Complete any required sign-in in your browser. This lets an agent use another service's tools. [External MCP](/docs/workflows/external-mcp) works in the other direction, allowing outside agents to call Synara.
+Connectors are available in **Synara Stable**. Open **Settings → Connectors**, select a catalog entry, enter a public HTTPS MCP URL, or choose **Add local server** for a loopback HTTP URL or a stdio command. Complete any required sign-in in your browser. This lets an agent use another service's tools. [External MCP](/docs/workflows/external-mcp) works in the other direction, allowing outside agents to call Synara.
 
 You can also ask in a chat: “add the Paper MCP at http://127.0.0.1:29979/mcp” or “add stdio MCP: ~/.paper/bin/paper mcp”. Synara shows a card before connecting or running anything. Choose **Review connection** to see the exact command, arguments, working directory and environment keys, then **Approve connector**; values stay hidden. Removing a connector also requires confirmation.
 
@@ -37,7 +37,7 @@ When a service rejects refreshed credentials, the connector shows **needs sign-i
 
 Connector credentials and local environment values stay in the server's local secret store. They are not returned in chat management-tool results. OAuth credentials stay in the gateway; configured environment values reach only the local MCP subprocess. Tool requests and their arguments are sent to the selected service. Review the service and the requested action before approving it.
 
-Stable and Beta use the same connector functionality, but keep their own credentials and data homes. Sign in separately in each app; Beta credentials are not copied into Stable. See [Synara Beta](/docs/features/synara-beta).
+Each app keeps its own connector credentials and data home; credentials are never copied between apps.
 
 Source evidence: `docs/mcp-connectors.md`, `packages/contracts/src/mcpConnectors.ts`, `apps/server/src/mcpConnectors/runtime.ts`, `apps/server/src/agentGateway/connectorTools.ts`, `apps/server/src/agentGateway/mcpInjection.ts` and `apps/web/src/components/settings/McpConnectorsSettingsPanel.tsx`.
 

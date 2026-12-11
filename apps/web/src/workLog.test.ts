@@ -381,6 +381,34 @@ const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string
   });
 
 describe("deriveWorkLogEntries", () => {
+  it("keeps mixed-case provider activity IDs in the established order when timestamps tie", () => {
+    const upperId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_B000";
+    const lowerId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_a000";
+    const createdAt = "2026-02-23T00:00:00.000Z";
+    const rows = [
+      makeActivity({
+        id: upperId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Read the configuration" },
+        sequence: 42,
+      }),
+      makeActivity({
+        id: lowerId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Checked the build" },
+        sequence: 42,
+      }),
+    ];
+
+    expect(deriveWorkLogEntries(rows, undefined).map(({ id }) => id)).toEqual([lowerId, upperId]);
+  });
+
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
       id: "child-message-not-delivered",
@@ -2255,6 +2283,26 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
+    const activities: OrchestrationThreadActivity[] = [
+      makeActivity({
+        id: "rule-allowed",
+        turnId: "turn-1",
+        kind: "mate-rule.allowed",
+        summary: "Allowed by a rule: bun run test",
+        tone: "info",
+        payload: { mateId: "mate-a", mateName: "QA", command: "bun run test", requestId: "r1" },
+      }),
+      makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
+    ];
+
+    const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-2"));
+
+    const rule = entries.find((entry) => entry.id === "rule-allowed");
+    expect(rule?.ruleAllowedCommand).toBe("bun run test");
+    expect(rule?.label).toBe("Allowed by a rule: bun run test");
+  });
+
   it("carries pending proposal state into automation transcript cards", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -2299,6 +2347,38 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.find((entry) => entry.id === "connector")?.connectorProposalId).toBe(
       "proposal-1",
     );
+  });
+
+  it("renders a secret request as a card and applies its resolution", () => {
+    const requested = makeActivity({
+      id: "secret-open",
+      turnId: "turn-1",
+      kind: "secret.requested",
+      tone: "info",
+      summary: "Asking for a secret: sudo password",
+      payload: { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    });
+    const pending = deriveWorkLogEntries([requested], TurnId.makeUnsafe("turn-1"));
+    expect(pending.map((entry) => entry.secretRequest)).toEqual([
+      { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    ]);
+
+    const resolved = deriveWorkLogEntries(
+      [
+        requested,
+        makeActivity({
+          id: "secret-closed",
+          turnId: "turn-1",
+          kind: "secret.resolved",
+          tone: "info",
+          summary: "Secret request saved",
+          payload: { requestId: "secret:1", status: "saved" },
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.secretRequest?.status).toBe("saved");
   });
 
   it("exposes a provider-independent Synara thread creation recap", () => {
@@ -3485,6 +3565,92 @@ describe("deriveWorkLogEntries", () => {
         id: "codex-mcp-invocation",
         toolName: "screenshot",
         toolTitle: "Computer Use: Screenshot",
+      },
+    ]);
+  });
+
+  it("names the MCP calls a Code Mode execute script ran", () => {
+    const activity = makeActivity({
+      id: "code-mode-execute",
+      createdAt: "2026-12-11T09:00:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        detail: "page body",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode",
+          callID: "call-code-mode",
+          input: { code: "await tools.searxng.web_url_read({ url: 'https://example.com' })" },
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                {
+                  tool: "searxng.web_url_read",
+                  status: "completed",
+                  input: { url: "https://example.com" },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-execute",
+        toolName: "execute",
+        toolTitle: "Searxng: Web Url Read",
+        mcpServer: "searxng",
+        nestedToolCalls: [
+          {
+            tool: "searxng.web_url_read",
+            status: "completed",
+            input: { url: "https://example.com" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("lists the distinct MCP calls when one execute script ran several", () => {
+    const activity = makeActivity({
+      id: "code-mode-mixed",
+      createdAt: "2026-12-11T09:01:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode-mixed",
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                { tool: "searxng.web_url_read", status: "completed" },
+                { tool: "gitea-mcp.issue_create", status: "completed" },
+                { tool: "searxng.web_url_read", status: "completed" },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-mixed",
+        toolTitle: "Searxng: Web Url Read, Gitea MCP: Issue Create",
       },
     ]);
   });
@@ -4793,6 +4959,136 @@ describe("deriveWorkLogEntries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.liveActivity?.state).toBe("cancelled");
     expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBeUndefined();
+  });
+
+  it("marks a command the user declined as declined, not only cancelled", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "declined-command",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: {
+            itemType: "command_execution",
+            title: "Command",
+            status: "declined",
+            data: { toolCallId: "declined-call", command: "git status --short" },
+          },
+        }),
+      ],
+      undefined,
+    );
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBe(true);
+  });
+
+  // ACP agents (Grok, Cursor…) report a declined call as failed; the approval
+  // names the call through `toolCallId`.
+  it("marks a failed ACP call whose approval was declined as declined", () => {
+    const turnId = "turn-acp-decline";
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "acp-tool-start",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.started",
+          summary: "Command",
+          payload: acpCommandToolPayload("inProgress"),
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-requested",
+          createdAt: "2026-02-23T00:00:02.000Z",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          tone: "approval",
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            detail: "rm -rf build",
+            toolCallId: "acp-call",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-resolved",
+          createdAt: "2026-02-23T00:00:03.000Z",
+          kind: "approval.resolved",
+          summary: "Approval resolved",
+          tone: "approval",
+          // Linked through the request: the resolution itself names no call.
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            decision: "decline",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-tool-failed",
+          createdAt: "2026-02-23T00:00:04.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: acpCommandToolPayload("failed"),
+          turnId,
+        }),
+      ],
+      undefined,
+    );
+
+    const toolEntry = entries.find((entry) => entry.toolCallId === "acp-call");
+    expect(toolEntry?.toolStatus).toBe("cancelled");
+    expect(toolEntry?.toolDeclined).toBe(true);
+    expect(toolEntry?.liveActivity?.state).not.toBe("failed");
+  });
+
+  it("keeps a failed ACP call failed when its approval was granted or names another call", () => {
+    const turnId = "turn-acp-accept";
+    const approval = (id: string, requestId: string, decision: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "approval.resolved",
+        summary: "Approval resolved",
+        tone: "approval",
+        payload: { requestId, requestKind: "command", decision, toolCallId },
+        turnId,
+      });
+    const failedTool = (id: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:04.000Z",
+        kind: "tool.completed",
+        summary: "Command",
+        payload: {
+          itemType: "command_execution",
+          title: "Command",
+          status: "failed",
+          data: { toolCallId, command: "false" },
+        },
+        turnId,
+      });
+    const entries = deriveWorkLogEntries(
+      [
+        approval("accepted", "request-accepted", "accept", "call-accepted"),
+        approval("declined-other", "request-other", "decline", "call-other"),
+        failedTool("tool-accepted", "call-accepted"),
+        failedTool("tool-unrelated", "call-unrelated"),
+      ],
+      undefined,
+    );
+
+    for (const toolCallId of ["call-accepted", "call-unrelated"]) {
+      const toolEntry = entries.find((entry) => entry.toolCallId === toolCallId);
+      expect(toolEntry?.toolStatus).toBe("failed");
+      expect(toolEntry?.toolDeclined).toBeUndefined();
+    }
   });
 
   it("does not revive a terminal tool when late progress arrives", () => {
@@ -7060,7 +7356,7 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     {
       id: MessageId.makeUnsafe("checkin-prompt"),
       role: "user",
-      text: "[automation] Hourly heartbeat",
+      text: "Automation: Hourly heartbeat",
       dispatchOrigin: "automation",
       turnId: checkinTurnId,
       createdAt: "2026-09-20T01:00:00Z",
@@ -7134,6 +7430,54 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     ]);
   });
 
+  it("keeps a failed check-in's failure row while hiding its other work", () => {
+    const checkinFailure = {
+      id: `turn-failure:${checkinTurnId}`,
+      turnId: checkinTurnId,
+      createdAt: "2026-09-20T01:00:40Z",
+      tone: "error" as const,
+      label: "Turn failed",
+      turnFailure: { cause: "Provider crashed", message: "The task was interrupted." },
+    };
+    const entries = deriveTimelineEntries(messages, [], [checkinTool, checkinFailure], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual([
+      "human-1",
+      `turn-failure:${checkinTurnId}`,
+      "ordinary-reply",
+    ]);
+  });
+
+  it("treats a usage-limit resume as ordinary work: only its prompt stays hidden", () => {
+    const resumeTurnId = TurnId.makeUnsafe("turn-resume-1");
+    const resumed: ChatMessage[] = [
+      messages[0]!,
+      {
+        id: MessageId.makeUnsafe("usage-limit:recovery-1"),
+        role: "user",
+        text: "I hit my usage limit while you were working, but it has reset now.",
+        dispatchOrigin: "automation",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:00Z",
+        streaming: false,
+      },
+      {
+        id: MessageId.makeUnsafe("resume-reply"),
+        role: "assistant",
+        text: "Picked the migration back up.",
+        turnId: resumeTurnId,
+        createdAt: "2026-09-20T01:00:30Z",
+        streaming: false,
+      },
+    ];
+    const resumeTool = { ...checkinTool, id: "resume-tool", turnId: resumeTurnId };
+    const entries = deriveTimelineEntries(resumed, [], [resumeTool], {
+      suppressCoordinatorCheckins: true,
+    });
+    expect(entries.map((entry) => entry.id)).toEqual(["human-1", "resume-tool", "resume-reply"]);
+  });
+
   it("leaves every row alone without the suppression option", () => {
     const entries = deriveTimelineEntries(messages, [checkinPlan], [checkinTool]);
     expect(new Set(entries.map((entry) => entry.id))).toEqual(
@@ -7146,5 +7490,40 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
         "ordinary-reply",
       ]),
     );
+  });
+});
+
+function acpCommandToolPayload(status: string) {
+  return {
+    itemType: "command_execution",
+    title: "Command",
+    status,
+    data: { toolCallId: "acp-call", command: "rm -rf build" },
+  };
+}
+
+describe("Mates reports in the work log", () => {
+  it("draws nothing for a hand-off's report, while its hand-off line stays", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "mates:delegation:d1:from",
+          kind: "mates.delegation",
+          summary: "Calc is on it",
+          tone: "info",
+          payload: { delegationId: "d1" },
+        }),
+        makeActivity({
+          id: "mates:report:r1",
+          kind: "mates.report",
+          summary: "Calc replied",
+          tone: "info",
+          payload: { delegationIds: ["d1"] },
+          turnId: "turn-1",
+        }),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.matesNotice?.kind)).toEqual(["mates.delegation"]);
   });
 });

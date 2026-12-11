@@ -22,6 +22,8 @@ import {
   ProjectPrewarmSearchIndexResult,
   ProjectResolveWorkspaceFileReferencesInput,
   ProjectResolveWorkspaceFileReferencesResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectSearchContentInput,
   ProjectSearchContentResult,
   ProjectSearchEntriesInput,
@@ -1207,6 +1209,45 @@ export async function resolveWorkspaceFileBySuffix(input: {
     relativePaths: [input.relativePath],
   });
   return result.relativePaths[0] ?? null;
+}
+
+// Stat-only probe used before the dock opens a file tab. Absolute references
+// are probed directly (the preview grant already stats them); relative ones
+// stay contained by the workspace root returning "missing" when they escape.
+export async function resolveWorkspaceEntry(
+  input: ProjectResolveEntryInput,
+): Promise<ProjectResolveEntryResult> {
+  const requestedPath = input.path.trim();
+  if (requestedPath.length === 0) {
+    return { kind: "missing" };
+  }
+
+  let absolutePath: string;
+  if (path.isAbsolute(requestedPath) || isWindowsAbsolutePath(requestedPath)) {
+    absolutePath = requestedPath;
+  } else {
+    if (!input.cwd) {
+      throw new Error("A workspace is required to resolve a relative entry.");
+    }
+    const workspaceRoot = path.resolve(input.cwd);
+    try {
+      const target = resolveDirectoryWithinRoot(workspaceRoot, requestedPath);
+      const realTarget = await resolveRealPathWithinRoot(workspaceRoot, target);
+      if (realTarget === null) return { kind: "missing" };
+      absolutePath = realTarget;
+    } catch {
+      return { kind: "missing" };
+    }
+  }
+
+  const stat = await fs.stat(absolutePath).catch(() => null);
+  if (!stat) {
+    return { kind: "missing" };
+  }
+  if (stat.isDirectory()) {
+    return { kind: "directory" };
+  }
+  return stat.isFile() ? { kind: "file" } : { kind: "missing" };
 }
 
 export async function discoverProjectScripts(

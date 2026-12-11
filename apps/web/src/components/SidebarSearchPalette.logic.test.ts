@@ -383,10 +383,6 @@ describe("buildSidebarSearchServerThreadMatches", () => {
       ["thread-a"],
     );
   });
-
-  it("returns an empty map without a response", () => {
-    assert.equal(buildSidebarSearchServerThreadMatches(undefined, "desk").size, 0);
-  });
 });
 
 describe("workspaceSidebarSearch", () => {

@@ -1,3 +1,5 @@
+import { Session } from "node:inspector/promises";
+import { setImmediate } from "node:timers/promises";
 import { EventId, ThreadId, type OrchestrationEvent } from "@synara/contracts";
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, PubSub, Queue, Stream } from "effect";
 import { describe, expect, it } from "vitest";
@@ -39,6 +41,56 @@ const activityEvent = (
 });
 
 describe("makeCursorSafeSnapshotLiveStream", () => {
+  it.each(["snapshot", "batched replay"] as const)(
+    "releases its %s after a subscriber has advanced to live events",
+    async (mode) => {
+      const session = new Session();
+      session.connect();
+      try {
+        await Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const live = yield* Queue.unbounded<OrchestrationEvent>();
+              const delivered = yield* Deferred.make<void>();
+              const advanced = yield* Deferred.make<void>();
+              let bootstrap: WeakRef<OrchestrationEvent> | undefined;
+              const makeItem = Effect.sync(() => {
+                const item = event(1);
+                bootstrap = new WeakRef(item);
+                return item;
+              });
+              yield* makeCursorSafeSnapshotLiveStream({
+                subscribeLive: Effect.succeed(Stream.fromQueue(live)),
+                snapshot: makeItem,
+                snapshotSequence: (item) => item.sequence,
+                getHighWaterSequence: Effect.succeed(1),
+                replay: () => (mode === "snapshot" ? Stream.empty : Stream.fromEffect(makeItem)),
+                ...(mode === "batched replay" ? { resumeFromSequence: 0, batchReplay: true } : {}),
+              }).pipe(
+                Stream.runForEach((item) =>
+                  Deferred.succeed(item.kind === "event" ? advanced : delivered, undefined),
+                ),
+                Effect.forkScoped,
+              );
+              yield* Deferred.await(delivered);
+              yield* Queue.offer(live, event(2));
+              yield* Deferred.await(advanced);
+              expect(bootstrap).toBeDefined();
+              // WeakRef targets live until the end of the current JS job.
+              yield* Effect.promise(async () => {
+                await setImmediate();
+                await session.post("HeapProfiler.collectGarbage");
+              });
+              expect(bootstrap?.deref()).toBeUndefined();
+            }),
+          ),
+        );
+      } finally {
+        session.disconnect();
+      }
+    },
+  );
+
   it("delivers 1100 finite replay events with one millisecond acknowledgements", async () => {
     const rows = Array.from({ length: 1100 }, (_, index) => event(index + 1));
     const items = await Effect.runPromise(

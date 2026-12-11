@@ -66,7 +66,8 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
   const recentViews = useRecentViewsStore((state) => state.recentViews);
   const recordRecentView = useRecentViewsStore((state) => state.recordRecentView);
   const pruneRecentViewsStore = useRecentViewsStore((state) => state.pruneRecentViews);
-  const { prewarmThreadDetail, prewarmThreadDetails } = useThreadDetailPrewarm();
+  const { prewarmThreadDetail, prewarmThreadDetailForActivation, prewarmThreadDetails } =
+    useThreadDetailPrewarm();
   const persistedPinnedThreadIds = usePinnedThreadsStore((state) => state.pinnedThreadIds);
   const draftThreadsByThreadId = useComposerDraftStore((state) => state.draftThreadsByThreadId);
   const sidebarThreadSummaryById = useStore((state) => state.sidebarThreadSummaryById);
@@ -231,7 +232,7 @@ export function useRecentViewSwitcher(input: UseRecentViewSwitcherInput) {
         if (!buildRecentViewAvailability().availableThreadIds.has(view.threadId)) {
           return;
         }
-        prewarmThreadDetail(view.threadId);
+        prewarmThreadDetailForActivation(view.threadId);
         const splitActivation = resolveRecentThreadSplitActivation({
           view,
           splitViewsById: useSplitViewStore.getState().splitViewsById,

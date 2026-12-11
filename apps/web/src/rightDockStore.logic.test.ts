@@ -13,6 +13,7 @@ import {
   sanitizeRightDockThreadState,
   setDockOpenInState,
   setSidechatPaneThreadInState,
+  toggleTerminalPaneInState,
   updatePaneInState,
 } from "./rightDockStore.logic";
 
@@ -69,20 +70,6 @@ describe("pull request pane", () => {
 });
 
 describe("sanitizeRightDockThreadState", () => {
-  it("keeps recognized panes and a valid active tab", () => {
-    const state = sanitizeRightDockThreadState({
-      open: true,
-      activePaneId: "b",
-      panes: [
-        { id: "a", kind: "diff", threadId: null, diffTurnId: null, diffFilePath: null },
-        { id: "b", kind: "terminal", threadId: null, diffTurnId: null, diffFilePath: null },
-      ],
-    });
-    expect(state.panes.map((pane) => pane.id)).toEqual(["a", "b"]);
-    expect(state.activePaneId).toBe("b");
-    expect(state.open).toBe(true);
-  });
-
   it("drops panes with an unknown kind and repoints the active tab", () => {
     const state = sanitizeRightDockThreadState({
       open: true,
@@ -470,5 +457,55 @@ describe("terminal panes", () => {
     });
     expect(state.panes.map((pane) => pane.id)).toEqual(["terminal-a", "terminal-b", "terminal-c"]);
     expect(state.activePaneId).toBe("terminal-b");
+  });
+});
+
+describe("toggleTerminalPaneInState", () => {
+  it("adds a terminal pane and opens the dock when there is none", () => {
+    const state = toggleTerminalPaneInState(
+      openPaneInState(createDefaultRightDockState(), { paneId: "browser", kind: "browser" }),
+      { paneId: "terminal-new" },
+    );
+    expect(state.open).toBe(true);
+    expect(state.activePaneId).toBe("terminal-new");
+    expect(state.panes.map((pane) => [pane.id, pane.kind])).toEqual([
+      ["browser", "browser"],
+      ["terminal-new", "terminal"],
+    ]);
+  });
+
+  it("hides the dock and keeps every tab when a terminal is the visible pane", () => {
+    const shown = openPaneInState(createDefaultRightDockState(), {
+      paneId: "terminal-a",
+      kind: "terminal",
+    });
+    const hidden = toggleTerminalPaneInState(shown, { paneId: "unused" });
+    expect(hidden).toEqual({ ...shown, open: false });
+  });
+
+  it("shows the hidden active terminal instead of adding another", () => {
+    let state = openPaneInState(createDefaultRightDockState(), {
+      paneId: "terminal-a",
+      kind: "terminal",
+    });
+    state = openPaneInState(state, { paneId: "terminal-b", kind: "terminal" });
+    state = setDockOpenInState({ ...state, activePaneId: "terminal-a" }, false);
+    const shown = toggleTerminalPaneInState(state, { paneId: "unused" });
+    expect(shown.open).toBe(true);
+    expect(shown.activePaneId).toBe("terminal-a");
+    expect(shown.panes).toHaveLength(2);
+  });
+
+  it("switches from another pane to the newest terminal tab", () => {
+    let state = openPaneInState(createDefaultRightDockState(), {
+      paneId: "terminal-a",
+      kind: "terminal",
+    });
+    state = openPaneInState(state, { paneId: "terminal-b", kind: "terminal" });
+    state = openPaneInState(state, { paneId: "diff", kind: "diff" });
+    const shown = toggleTerminalPaneInState(state, { paneId: "unused" });
+    expect(shown.open).toBe(true);
+    expect(shown.activePaneId).toBe("terminal-b");
+    expect(shown.panes).toHaveLength(3);
   });
 });

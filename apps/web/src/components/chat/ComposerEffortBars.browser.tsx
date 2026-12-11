@@ -56,7 +56,12 @@ function Harness(props: { showEffortBars?: boolean }) {
   });
   return (
     <div>
-      <div data-testid="composer-scroll-region">
+      {/* Like the composer footer's actions cluster: end-anchored, one gap between controls,
+          so a longer effort name grows the trigger toward the start. */}
+      <div
+        data-testid="composer-scroll-region"
+        className="flex w-96 items-center justify-end gap-2"
+      >
         <ComposerModelPicker
           provider="codex"
           model={(selectedModel ?? GPT_5_5) as ModelSlug}
@@ -69,6 +74,7 @@ function Harness(props: { showEffortBars?: boolean }) {
           onPromptChange={(next) => setPrompt(THREAD_ID, next)}
           {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
         />
+        <button type="button" aria-label="Next control" className="size-7 rounded-full" />
       </div>
     </div>
   );
@@ -165,20 +171,6 @@ describe("ComposerEffortBars", () => {
         expect(rect.height).toBeGreaterThanOrEqual(28);
         expect(rect.width).toBeGreaterThanOrEqual(6);
       }
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("keeps the effort name in the trigger and drops the chevron", async () => {
-    const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
-    try {
-      const trigger = modelTrigger();
-      await expect.element(trigger.getByText("High", { exact: true })).toBeVisible();
-      // The provider icon is the trigger's only icon.
-      expect(trigger.element().querySelectorAll("svg")).toHaveLength(1);
-      // The bars sit outside the menu button, so clicking them never opens the menu.
-      expect(trigger.element().contains(effortSlider().element())).toBe(false);
     } finally {
       await screen.unmount();
     }

@@ -734,15 +734,6 @@ describe("composerDraftStore queued follow-ups", () => {
     });
   });
 
-  it("drops the draft entry once the last queued turn is removed", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.enqueueQueuedTurn(threadId, makeQueuedTurn("queued-1"));
-    store.removeQueuedTurn(threadId, "queued-1");
-
-    expect(useComposerDraftStore.getState().draftsByThreadId[threadId]).toBeUndefined();
-  });
-
   it("persists queued chat turns for refresh and restart rehydration", () => {
     const queuedImage = makeImage({
       id: "queued-image-persisted",

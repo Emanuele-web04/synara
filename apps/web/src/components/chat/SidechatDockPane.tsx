@@ -23,21 +23,14 @@ import {
   type RightDockPane,
   type RightDockThreadState,
 } from "~/rightDockStore.logic";
-import type { SplitViewPanePanelState } from "~/splitViewStore";
-import { DeferredChatView, noopChatSurfaceAction } from "./ChatThreadSurfacePrimitives";
+import {
+  DeferredChatView,
+  EMBEDDED_CHAT_PANEL_STATE,
+  noopChatSurfaceAction,
+} from "./ChatThreadSurfacePrimitives";
 import { PanelStateMessage } from "./PanelStateMessage";
 import { getRightDockPaneMeta } from "./rightDockPaneMeta";
 import { useTranslation } from "~/i18n";
-
-// Embedded dock chats (side chats) manage their own panels through the dock, so the
-// nested ChatView always renders with a closed, inert panel state.
-const DOCK_EMBEDDED_PANEL_STATE: SplitViewPanePanelState = {
-  panel: null,
-  diffTurnId: null,
-  diffFilePath: null,
-  hasOpenedPanel: false,
-  lastOpenPanel: "browser",
-};
 
 export function SidechatDockPane({
   pane,
@@ -75,7 +68,7 @@ export function SidechatDockPane({
       deferMount={false}
       surfaceMode="split"
       isFocusedPane={isFocusedPane}
-      panelState={DOCK_EMBEDDED_PANEL_STATE}
+      panelState={EMBEDDED_CHAT_PANEL_STATE}
       onToggleDiff={noopChatSurfaceAction}
       onToggleBrowser={noopChatSurfaceAction}
       onOpenBrowserUrl={noopChatSurfaceAction}

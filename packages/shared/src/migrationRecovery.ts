@@ -70,6 +70,7 @@ export const MIGRATION_RUNTIME_SOURCE_RELATIVE_PATH = "apps/server/src/persisten
 export const MIGRATION_DIVERGENCE_CONSENT_REQUIRED_PREFIX =
   "SYNARA_MIGRATION_DIVERGENCE_CONSENT_REQUIRED=";
 export const MIGRATION_SCHEMA_TOO_NEW_BLOCK_PREFIX = "SYNARA_MIGRATION_SCHEMA_TOO_NEW=";
+export const MIGRATION_BACKUP_SPACE_BLOCK_PREFIX = "SYNARA_MIGRATION_BACKUP_SPACE=";
 
 export interface MigrationDivergenceConsentChallenge {
   readonly version: 1;
@@ -137,6 +138,14 @@ export interface MigrationSchemaTooNewStartupBlock {
   readonly recovery: MigrationSchemaTooNewRecovery;
 }
 
+/** Startup stopped because the pre-migration backup would not fit on the disk. */
+export interface MigrationBackupSpaceStartupBlock {
+  readonly version: 1;
+  readonly requiredBytes: number;
+  readonly availableBytes: number;
+  readonly backupDirectory: string;
+}
+
 export function migrationRuntimeSourceDigest(source: string): string {
   return createHash("sha256").update(source, "utf8").digest("hex");
 }
@@ -197,6 +206,34 @@ export function parseMigrationSchemaTooNewStartupBlock(
     output,
     MIGRATION_SCHEMA_TOO_NEW_BLOCK_PREFIX,
     isMigrationSchemaTooNewStartupBlock,
+  );
+}
+
+const isByteCount = (bytes: unknown) =>
+  typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0;
+
+export function serializeMigrationBackupSpaceStartupBlock(
+  block: MigrationBackupSpaceStartupBlock,
+): string {
+  return `${MIGRATION_BACKUP_SPACE_BLOCK_PREFIX}${JSON.stringify(block)}`;
+}
+
+export function parseMigrationBackupSpaceStartupBlock(
+  output: string,
+): MigrationBackupSpaceStartupBlock | null {
+  return parsePrefixedJsonLine(
+    output,
+    MIGRATION_BACKUP_SPACE_BLOCK_PREFIX,
+    (value): value is MigrationBackupSpaceStartupBlock => {
+      if (typeof value !== "object" || value === null) return false;
+      const block = value as Record<string, unknown>;
+      return (
+        block.version === 1 &&
+        isByteCount(block.requiredBytes) &&
+        isByteCount(block.availableBytes) &&
+        isNonEmptyString(block.backupDirectory)
+      );
+    },
   );
 }
 

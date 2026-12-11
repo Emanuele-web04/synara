@@ -65,6 +65,7 @@ import {
   Schema,
   SchemaIssue,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { nonEmptyTrimmed } from "@synara/shared/text";
@@ -171,8 +172,8 @@ export interface ProviderServiceLiveOptions {
   ) => Effect.Effect<boolean, ProviderValidationError>;
 }
 
-const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 10 * 60 * 1000;
-const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 2;
+const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 90 * 1000;
+const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 1;
 // A runtime is idle-ready from startup until its first turn is sent, which for
 // a batch of delegated threads can be a few seconds. Evicting it in that window
 // restarts it, and a restart racing the first turn can kill that turn.
@@ -241,6 +242,7 @@ const ProviderRollbackConversationInput = Schema.Struct({
 const ClearSessionResumeCursorInput = Schema.Struct({
   threadId: ThreadId,
   preserveActiveRuntime: Schema.optional(Schema.Boolean),
+  priorTranscriptBootstrapPending: Schema.optional(Schema.Boolean),
 });
 
 const CompletePriorTranscriptBootstrapInput = Schema.Struct({
@@ -4824,6 +4826,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 );
               }
 
+              const boundActiveTurnId = runtimeActiveTurnId(binding.runtimePayload);
+              if (
+                rawInput.exactTurnId === true &&
+                input.providerThreadId === undefined &&
+                (input.turnId === undefined || input.turnId !== boundActiveTurnId)
+              ) {
+                return yield* new ProviderValidationError({
+                  operation: "ProviderService.interruptTurn",
+                  issue: "The provider turn changed after the exact Stop was requested.",
+                  reason: "stale-interaction",
+                });
+              }
+
               controlReceipt = yield* stopControlForBinding({
                 binding,
                 generation: currentGeneration ?? null,
@@ -4837,7 +4852,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 operation: "ProviderService.interruptTurn",
               });
               inheritedRuntimeGenerations.delete(input.threadId);
-              const boundActiveTurnId = runtimeActiveTurnId(binding.runtimePayload);
               const providerTurnId =
                 input.providerThreadId !== undefined ? input.turnId : boundActiveTurnId;
               if (controlReceipt !== undefined) {
@@ -4933,14 +4947,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
               }
             }),
-          rawInput.expectedLifecycleGeneration !== undefined ||
+          rawInput.exactTurnId === true ||
+            rawInput.expectedLifecycleGeneration !== undefined ||
             rawInput.controlRequestId !== undefined
             ? Effect.fail(
                 new ProviderValidationError({
                   operation: "ProviderService.interruptTurn",
                   issue:
                     "The provider lifecycle is busy; Stop could not acquire its observed runtime.",
-                  reason: "stale-interaction",
+                  reason: rawInput.exactTurnId === true ? "lifecycle-busy" : "stale-interaction",
                 }),
               )
             : undefined,
@@ -5728,6 +5743,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 runtimePayload: {
                   ...runtimePayloadRecord(binding.runtimePayload),
                   ...(preserveActive ? {} : { activeTurnId: null }),
+                  ...(input.priorTranscriptBootstrapPending === true
+                    ? { [PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING]: true }
+                    : {}),
                   continuationResetRequested: true,
                   lifecycleGeneration: effectiveGeneration,
                 },
@@ -5900,9 +5918,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             });
             if (routed.adapter.capabilities.conversationRollback === "restart-session") {
               // Some provider protocols can resume but cannot rewind. Clear their
-              // native cursor so edit-and-resend cannot continue from stale history;
-              // ProviderCommandReactor bootstraps the retained transcript next turn.
-              yield* clearSessionResumeCursor({ threadId: input.threadId });
+              // native cursor so edit-and-resend or checkpoint revert cannot
+              // continue from stale history, and persist the bootstrap flag so
+              // the next session start injects the retained transcript context.
+              yield* clearSessionResumeCursor({
+                threadId: input.threadId,
+                priorTranscriptBootstrapPending: true,
+              });
             } else {
               const active = routed.isActive
                 ? routed
@@ -5960,6 +5982,103 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             }
           }),
           { scheduleIdleStopOnSuccess: true },
+        );
+      });
+
+    // A draft with typed input launches the runtime its first turn would launch.
+    // The adapter holds it un-installed and that turn's ordinary startSession
+    // adopts it only when its input is identical, so nothing here binds the
+    // thread, persists, or changes what a turn does. One holder at a time keeps
+    // the bound at a single process however many accounts are configured.
+    const draftPrewarmGate = yield* Semaphore.make(1);
+    let draftPrewarmHolder:
+      | {
+          readonly threadId: ThreadId;
+          readonly instanceId: ProviderInstanceId;
+          readonly adapter: ProviderAdapterShape<ProviderAdapterError>;
+        }
+      | undefined;
+    const releaseDraftPrewarmHolder = (
+      keep?: Pick<NonNullable<typeof draftPrewarmHolder>, "threadId" | "instanceId">,
+    ) =>
+      Effect.suspend(() => {
+        const holder = draftPrewarmHolder;
+        if (
+          !holder ||
+          (keep !== undefined &&
+            holder.threadId === keep.threadId &&
+            holder.instanceId === keep.instanceId)
+        ) {
+          return Effect.void;
+        }
+        draftPrewarmHolder = undefined;
+        return holder.adapter.releasePrewarmedSession?.(holder.threadId) ?? Effect.void;
+      }).pipe(Effect.uninterruptible);
+    const releaseDraftPrewarm: NonNullable<ProviderServiceShape["releaseDraftPrewarm"]> = (
+      threadId,
+    ) =>
+      draftPrewarmGate.withPermit(
+        Effect.suspend(() =>
+          draftPrewarmHolder?.threadId === threadId ? releaseDraftPrewarmHolder() : Effect.void,
+        ),
+      );
+    const prewarmDraftSession: NonNullable<ProviderServiceShape["prewarmDraftSession"]> = (
+      threadId,
+      rawInput,
+    ) =>
+      Effect.gen(function* () {
+        const operation = "ProviderService.prewarmDraftSession";
+        const parsed = yield* decodeInputOrValidationError({
+          operation,
+          schema: ProviderSessionStartInput,
+          payload: rawInput,
+        });
+        const provider = parsed.provider ?? parsed.modelSelection?.provider;
+        if (
+          provider === undefined ||
+          !Schema.is(ProviderKind)(provider) ||
+          parsed.resumeCursor !== undefined ||
+          Option.isSome(yield* directory.getBinding(threadId)) ||
+          (yield* findLiveSession(threadId)) !== null
+        ) {
+          yield* releaseDraftPrewarm(threadId);
+          return false;
+        }
+        yield* ensureProviderEnabled(provider, operation);
+        const resolved = yield* resolveLaunchProviderInstance({
+          operation,
+          provider: parsed.provider,
+          providerInstanceId:
+            parsed.providerInstanceId ?? parsed.modelSelection?.instanceId ?? provider,
+          ...(parsed.modelSelection ? { modelSelection: parsed.modelSelection } : {}),
+          ...(parsed.providerOptions ? { providerOptions: parsed.providerOptions } : {}),
+        });
+        const adapter = yield* getAdapterForInstance(resolved.instance);
+        const { instanceId, driver } = resolved.instance;
+        return yield* draftPrewarmGate.withPermit(
+          Effect.gen(function* () {
+            yield* releaseDraftPrewarmHolder({ threadId, instanceId });
+            if (!adapter.prewarmSession) return false;
+            yield* ensureProviderEnabled(adapter.provider, operation);
+            yield* validateAutoRuntimeMode(operation, adapter.provider, parsed.runtimeMode);
+            // Publish ownership before the launch yields. The same gate lets a
+            // leave request release the slot once the adapter finishes launching.
+            draftPrewarmHolder = { threadId, instanceId, adapter };
+            return yield* adapter.prewarmSession({
+              ...parsed,
+              threadId,
+              provider: driver,
+              providerInstanceId: instanceId,
+              enableComputerControl: parsed.enableComputerControl ?? false,
+              autoApproveSynaraTools: parsed.autoApproveSynaraTools ?? false,
+              ...(resolved.modelSelection !== undefined
+                ? { modelSelection: resolved.modelSelection }
+                : {}),
+              ...(resolved.providerOptions !== undefined
+                ? { providerOptions: resolved.providerOptions }
+                : {}),
+            });
+          }),
         );
       });
 
@@ -6202,6 +6321,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       rollbackConversation,
       compactThread,
       prewarmSession,
+      prewarmDraftSession,
+      releaseDraftPrewarm,
       closeRuntimeEvents,
       getRuntimeEventPumpHealth: () => Effect.sync(runtimeEventPumpHealth.snapshot),
       // Each access creates a fresh PubSub subscription so that multiple

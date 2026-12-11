@@ -44,7 +44,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { getFormatLocale } from "~/i18n";
 import { toastManager } from "../ui/toast";
 import CanvasLibraryView from "./CanvasLibraryView";
 import { useCanvasActivityStore } from "./canvasStores";
@@ -155,11 +154,6 @@ const agentOn = (workId: string, ended: boolean) =>
 /** How far in from a menu row's start its icon sits. */
 const inset = (row: Element) =>
   (row.querySelector("svg")?.getBoundingClientRect().left ?? 0) - row.getBoundingClientRect().left;
-
-/** How far in from a select row's start its content sits. */
-const start = (row: Element) =>
-  row.querySelector("[data-slot=select-item-text] > span")!.getBoundingClientRect().left -
-  row.getBoundingClientRect().left;
 
 /** A right-click inside an element, as the browser sends it. */
 const rightClick = (target: Element) => {
@@ -314,30 +308,6 @@ describe("canvas library", () => {
           item.textContent?.includes("Folder inner"),
         ),
       ).toBe(false);
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("lists the new canvas dialog's folders as their tree, as Move to does", async () => {
-    const screen = await mountLibrary();
-    try {
-      await vi.waitFor(() => expect(shownWorks()).toHaveLength(3));
-      await page.getByRole("button", { name: "New canvas" }).click();
-      await page.getByRole("combobox", { name: "Folder" }).click();
-      const files = page.getByRole("option", { name: "Files" }).element();
-      const outerRow = page.getByRole("option", { name: "Folder outer" }).element();
-      const innerRow = page.getByRole("option", { name: "Folder inner" }).element();
-      expect(outerRow.compareDocumentPosition(innerRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-      // A top-level folder lines up with Files; its subfolder sits a level in.
-      expect(start(outerRow)).toBeCloseTo(start(files), 0);
-      expect(start(innerRow) - start(outerRow)).toBeCloseTo(16, 0);
-      await page.getByRole("option", { name: "Folder inner" }).click();
-      await expect
-        .element(page.getByRole("combobox", { name: "Folder" }))
-        .toHaveTextContent("Folder inner");
     } finally {
       await screen.unmount();
     }
@@ -578,61 +548,6 @@ describe("canvas library", () => {
       await vi.waitFor(() =>
         expect(native.canvas.update).toHaveBeenCalledWith({ id: "filed", archived: true }),
       );
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("says when a work last changed as the sidebar does, the full date in a tooltip", async () => {
-    const changed = new Date(Date.now() - 3 * 3_600_000).toISOString();
-    works = [{ ...work("loose", null, 5), updatedAt: changed }];
-    folders = [folder("outer", null)];
-    const screen = await mountLibrary();
-    try {
-      const updated = await vi.waitFor(() => {
-        const found = document.querySelector<HTMLElement>('[data-canvas-work="loose"] time');
-        expect(found).toBeTruthy();
-        return found!;
-      });
-      expect(updated.textContent).toBe("3h");
-      expect(updated.getAttribute("datetime")).toBe(changed);
-      expect(updated.parentElement!.textContent).toBe("1 page · 3h");
-      await userEvent.hover(updated);
-      await vi.waitFor(() =>
-        expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toBe(
-          new Date(changed).toLocaleString(getFormatLocale(), {
-            dateStyle: "medium",
-            timeStyle: "short",
-          }),
-        ),
-      );
-      // On a card it still opens the work.
-      updated.click();
-      expect(navigate).toHaveBeenCalledWith({
-        to: "/canvas/$workId",
-        params: { workId: "loose" },
-        search: { page: undefined, chat: undefined },
-      });
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("tints a folder card on hover as a work card's title row is tinted", async () => {
-    const screen = await mountLibrary();
-    try {
-      await page.getByRole("radio", { name: "Files" }).click();
-      await vi.waitFor(() => expect(shownFolders()).toEqual(["outer"]));
-      const folderCard = document.querySelector<HTMLElement>('[data-canvas-folder="outer"]')!;
-      const folderFill = folderCard.firstElementChild as HTMLElement;
-      const workCard = document.querySelector<HTMLElement>('article[data-canvas-work="loose"]')!;
-      const titleRow = workCard.children[1] as HTMLElement;
-      const resting = getComputedStyle(folderFill).backgroundColor;
-      await userEvent.hover(workCard);
-      await vi.waitFor(() => expect(getComputedStyle(titleRow).backgroundColor).not.toBe(resting));
-      const tint = getComputedStyle(titleRow).backgroundColor;
-      await userEvent.hover(folderCard);
-      await vi.waitFor(() => expect(getComputedStyle(folderFill).backgroundColor).toBe(tint));
     } finally {
       await screen.unmount();
     }

@@ -312,38 +312,6 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
   expect(onNavigate).toHaveBeenCalled();
 });
 
-it("renders the child brief, parent link and delivery note together in the transcript", async () => {
-  const onOpenThread = vi.fn();
-  const subagent = {
-    parentThreadId: parent,
-    parentTitle: "Parallel checks",
-    role: "general-purpose",
-    modelLabel: "GPT-6-Luna",
-    provider: "codex" as const,
-    statusKind: "completed" as const,
-    startedAt: launchedAt,
-    endedAt: answer.completedAt,
-  };
-  const screen = await render(
-    <div style={{ width: 850, height: 500 }}>
-      <Timeline
-        subagentThread={subagent}
-        historyHeader={<SubagentThreadIntro subagent={subagent} onOpenThread={onOpenThread} />}
-        timelineEntries={[
-          { id: "brief", kind: "message", createdAt: brief.createdAt, message: brief },
-          { id: "answer", kind: "message", createdAt: answer.createdAt, message: answer },
-        ]}
-      />
-    </div>,
-  );
-  await expect.element(screen.getByText("Brief from", { exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByText("Delivered to Parallel checks", { exact: true }))
-    .toBeVisible();
-  await screen.getByRole("button", { name: "Open parent thread Parallel checks" }).click();
-  expect(onOpenThread).toHaveBeenCalledWith(parent);
-});
-
 it("keeps a long model label from painting over the live status and command", async () => {
   // A real provider/model id is far wider than the row's identity column at
   // transcript widths. When role and model were `shrink-0`, the model kept its

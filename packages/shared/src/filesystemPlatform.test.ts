@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   isMacAppBundlePath,
   sameFileIdentity,
-  supportsPosixPermissions,
   syncDirectoryEntry,
   syncRegularFile,
 } from "./filesystemPlatform";
@@ -23,12 +22,6 @@ afterEach(() => {
 });
 
 describe("filesystemPlatform", () => {
-  it("keeps POSIX permission behavior out of Windows", () => {
-    expect(supportsPosixPermissions("win32")).toBe(false);
-    expect(supportsPosixPermissions("linux")).toBe(true);
-    expect(supportsPosixPermissions("darwin")).toBe(true);
-  });
-
   it("treats directory fsync as unsupported on Windows", async () => {
     await expect(syncDirectoryEntry(path.join(root, "missing"), "win32")).resolves.toBeUndefined();
   });

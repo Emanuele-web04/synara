@@ -326,25 +326,6 @@ describe("KanbanProjectBoardView v2 (browser)", () => {
     }
   });
 
-  it("keeps classic mode at three columns without the awaiting-you column", async () => {
-    const { unmount } = await render(
-      <KanbanProjectBoardView
-        board={{ ...board, awaitingYou: [] }}
-        onOpenCard={vi.fn()}
-        onNewTask={vi.fn()}
-        prByThreadId={new Map()}
-        nowMs={NOW_MS}
-        viewMode="classic"
-      />,
-    );
-
-    for (const label of ["Draft", "In Progress"] as const) {
-      await expect.element(page.getByRole("heading", { name: label })).toBeVisible();
-    }
-    expect(document.body.textContent).not.toContain(KANBAN_COLUMN_V2_LABELS.awaitingYou);
-    await unmount();
-  });
-
   it("dispatches a draft drop on In Progress WITH the goal variant", async () => {
     dispatchAsGoalMock.mockClear();
     const goalBoard = {

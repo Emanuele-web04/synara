@@ -38,6 +38,7 @@ type OptionalSecrets = Partial<
     | "API_SIGNING_KEY_PREVIOUS"
     | "WORKOS_IDENTITY_MAP"
     | "PROFILE_PROXY_SECRET"
+    | "ACCOUNT_ACTIVITY_HMAC_KEY"
     | "CLOUDFLARE_ACCOUNT_ID"
     | "CLOUDFLARE_ZONE_ID"
     | "CLOUDFLARE_API_TOKEN"
@@ -99,6 +100,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
           "API_SIGNING_KEY_PREVIOUS",
           "WORKOS_IDENTITY_MAP",
           "PROFILE_PROXY_SECRET",
+          "ACCOUNT_ACTIVITY_HMAC_KEY",
           "CLOUDFLARE_ACCOUNT_ID",
           "CLOUDFLARE_ZONE_ID",
           "CLOUDFLARE_API_TOKEN",

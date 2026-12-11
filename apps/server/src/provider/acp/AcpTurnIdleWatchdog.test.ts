@@ -6,7 +6,19 @@ import {
   forkAcpTurnIdleWatchdog,
   isAcpTurnProgressEventTag,
   resolveAcpTurnIdleTimeoutMs,
+  turnIdleBudgetMs,
 } from "./AcpTurnIdleWatchdog.ts";
+
+describe("turn inactivity policy", () => {
+  it("inherits host defaults and resolves explicit minutes or off", () => {
+    for (const fallback of [600_000, 900_000, 1_800_000, 12345]) {
+      expect(turnIdleBudgetMs(undefined, fallback)).toBe(fallback);
+      expect(turnIdleBudgetMs({ readTurnIdleTimeout: () => "default" }, fallback)).toBe(fallback);
+      expect(turnIdleBudgetMs({ readTurnIdleTimeout: () => "20" }, fallback)).toBe(1_200_000);
+      expect(turnIdleBudgetMs({ readTurnIdleTimeout: () => "off" }, fallback)).toBe(Infinity);
+    }
+  });
+});
 
 describe("isAcpTurnProgressEventTag", () => {
   it("classifies genuine turn-progress events as progress", () => {

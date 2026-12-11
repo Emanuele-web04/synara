@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   coordinatorCheckinTurnReport,
+  isAutomationDispatchedUserMessage,
   isCoordinatorCheckinUserMessage,
+  isPendingSilentCoordinatorCheckinReply,
   isSilentCoordinatorCheckinReply,
   suppressCoordinatorCheckinMessages,
 } from "./coordinatorCheckin";
@@ -26,22 +28,62 @@ describe("isSilentCoordinatorCheckinReply", () => {
   });
 });
 
+describe("isPendingSilentCoordinatorCheckinReply", () => {
+  it("holds back what may still become the sentinel", () => {
+    for (const text of ["S", "sil", "  SILEN ", "SILENT", "silent."]) {
+      expect(isPendingSilentCoordinatorCheckinReply(text)).toBe(true);
+    }
+  });
+
+  it("lets any other text through, and empty text too", () => {
+    for (const text of ["Sure", "Silently done", "SILENTLY", "", "   "]) {
+      expect(isPendingSilentCoordinatorCheckinReply(text)).toBe(false);
+    }
+  });
+});
+
 describe("isCoordinatorCheckinUserMessage", () => {
-  it("matches only automation-dispatched user turns", () => {
-    expect(isCoordinatorCheckinUserMessage({ role: "user", dispatchOrigin: "automation" })).toBe(
-      true,
-    );
-    expect(isCoordinatorCheckinUserMessage({ role: "user" })).toBe(false);
+  const automation = { role: "user", dispatchOrigin: "automation" };
+
+  it("matches an automation run's user message, by its id or its envelope", () => {
     expect(
-      isCoordinatorCheckinUserMessage({ role: "assistant", dispatchOrigin: "automation" }),
+      isCoordinatorCheckinUserMessage({ ...automation, id: "automation:run-1:message", text: "x" }),
+    ).toBe(true);
+    expect(
+      isCoordinatorCheckinUserMessage({ ...automation, id: "m1", text: "Automation: Heartbeat" }),
+    ).toBe(true);
+    expect(
+      isCoordinatorCheckinUserMessage({
+        id: "automation:run-1:message",
+        role: "user",
+        text: "Automation: Heartbeat",
+      }),
     ).toBe(false);
+    expect(
+      isCoordinatorCheckinUserMessage({
+        ...automation,
+        role: "assistant",
+        id: "automation:run-1:message",
+        text: "Automation: Heartbeat",
+      }),
+    ).toBe(false);
+  });
+
+  it("is no check-in for a usage-limit resume or a goal continuation", () => {
+    const resume = { ...automation, id: "usage-limit:r1", text: "I hit my usage limit…" };
+    const goal = { ...automation, id: "goal-continuation:e1", text: "Continue the goal." };
+    expect(isCoordinatorCheckinUserMessage(resume)).toBe(false);
+    expect(isCoordinatorCheckinUserMessage(goal)).toBe(false);
+    expect(isAutomationDispatchedUserMessage(resume)).toBe(true);
+    expect(isAutomationDispatchedUserMessage(goal)).toBe(true);
+    expect(isAutomationDispatchedUserMessage({ role: "user" })).toBe(false);
   });
 });
 
 const user = (id: string, dispatchOrigin?: string, turnId: string | null = null) => ({
   id,
   role: "user",
-  text: "[automation] heartbeat",
+  text: "Automation: Hourly heartbeat",
   ...(dispatchOrigin === undefined ? {} : { dispatchOrigin }),
   turnId,
 });
@@ -100,6 +142,52 @@ describe("suppressCoordinatorCheckinMessages", () => {
     ];
     const { messages: kept } = suppressCoordinatorCheckinMessages(messages);
     expect(kept.map((message) => message.id)).toEqual(["a1"]);
+  });
+
+  it("drops a trailing SILENT after a reply in the same check-in turn", () => {
+    const messages = [
+      user("u1", "automation"),
+      assistant("a1", "Backend finished", "turn-check-1"),
+      assistant("a2", "SILENT", "turn-check-1"),
+      assistant("a3", "SILENT", "turn-other"),
+    ];
+    const { messages: kept } = suppressCoordinatorCheckinMessages(messages);
+    expect(kept.map((message) => message.id)).toEqual(["a1", "a3"]);
+  });
+
+  it("hides a streaming check-in reply while it may still become SILENT", () => {
+    const streaming = (text: string) => [
+      user("u1", "automation", "turn-check-1"),
+      { ...assistant("a1", text, "turn-check-1"), streaming: true },
+    ];
+    for (const text of ["S", "SILEN", "silent"]) {
+      expect(suppressCoordinatorCheckinMessages(streaming(text)).messages).toEqual([]);
+    }
+    expect(
+      suppressCoordinatorCheckinMessages(streaming("Sure")).messages.map((message) => message.id),
+    ).toEqual(["a1"]);
+    // Settled, only the sentinel itself is silent.
+    const settled = [
+      user("u1", "automation", "turn-check-1"),
+      assistant("a1", "SIL", "turn-check-1"),
+    ];
+    expect(suppressCoordinatorCheckinMessages(settled).messages.map((m) => m.id)).toEqual(["a1"]);
+  });
+
+  it("hides another automation turn's prompt but keeps its turn as ordinary work", () => {
+    const messages = [
+      {
+        id: "usage-limit:r1",
+        role: "user",
+        text: "I hit my usage limit…",
+        dispatchOrigin: "automation",
+        turnId: "turn-resume",
+      },
+      assistant("a1", "Picked it back up", "turn-resume"),
+    ];
+    const { messages: kept, checkinTurnIds } = suppressCoordinatorCheckinMessages(messages);
+    expect(kept.map((message) => message.id)).toEqual(["a1"]);
+    expect(checkinTurnIds.size).toBe(0);
   });
 
   it("back-to-back check-ins each suppress only their own prompt", () => {

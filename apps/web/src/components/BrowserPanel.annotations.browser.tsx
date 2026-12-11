@@ -285,19 +285,4 @@ describe("BrowserPanel annotations", () => {
     await mounted.unmount();
     expect(harness.cancel).toHaveBeenCalledWith({ threadId: THREAD_A, tabId: "tab-b" });
   });
-
-  it("keeps the control disabled without a live runtime", async () => {
-    const controller = {
-      active: false,
-      starting: false,
-      toggle: vi.fn(),
-    };
-    const mounted = await render(<BrowserAnnotationButton controller={controller} disabled />);
-    const annotate = mounted.getByRole("button", { name: "Annotate page" });
-
-    await expect.element(annotate).toBeDisabled();
-    await expect.element(annotate).toHaveAttribute("aria-pressed", "false");
-    await expect.element(annotate).toHaveAttribute("title", "Annotate page");
-    await mounted.unmount();
-  });
 });

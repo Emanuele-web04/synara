@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Schema } from "effect";
-import { LiveActivityHostSnapshot } from "@synara/contracts";
 import { liveActivityContent } from "./presentation";
 
 const startedAt = 1_790_000_000;
@@ -57,22 +55,5 @@ describe("ActivityKit recovery wire", () => {
       ongoing: false,
       content: { runningConversations: [], completedConversations: [], failedConversations: [] },
     });
-  });
-
-  it("accepts additive host recovery metadata while preserving exact source identity", () => {
-    const snapshot = Schema.decodeUnknownSync(LiveActivityHostSnapshot)({
-      sequence: 3,
-      turns: [
-        {
-          threadId: "thread",
-          turnId: "original-turn",
-          effectiveTurnId: "recorded-resumed-turn",
-          state: "usageLimit",
-          usageLimitResetAt: resetAt,
-        },
-      ],
-    });
-    expect(snapshot.turns[0]?.turnId).toBe("original-turn");
-    expect(snapshot.turns[0]).not.toHaveProperty("startedAt");
   });
 });

@@ -71,10 +71,10 @@ function item(id: Parameters<typeof railItemGlyphs>[0]): AppRailItem {
 }
 
 function RailFixture({
-  flavor,
+  rail,
   extraShortcuts = 0,
 }: {
-  flavor: "production" | "beta";
+  rail: "compact" | "full";
   extraShortcuts?: number;
 }) {
   const [showUpdate, setShowUpdate] = useState(false);
@@ -100,15 +100,16 @@ function RailFixture({
     return queryClient;
   });
   const ids = buildRailItemOrder({
-    order: resolveTasksSurfaceSlot([...RAIL_ORDERABLE_ITEM_IDS], flavor === "beta"),
+    order: resolveTasksSurfaceSlot([...RAIL_ORDERABLE_ITEM_IDS], rail === "full"),
     hidden: new Set(),
     activeItem: "home",
-    studioAvailable: flavor === "beta",
-    inboxAvailable: flavor === "beta",
+    studioAvailable: rail === "full",
+    inboxAvailable: rail === "full",
+    matesAvailable: false,
   });
-  // Stable has two fewer fixed destinations. Three Stable shortcuts and one
-  // Beta shortcut exercise the same nearly-full real rail before an update.
-  const shortcutCount = (flavor === "beta" ? 1 : 3) + extraShortcuts;
+  // The compact rail has two fewer fixed destinations. Three compact shortcuts and
+  // one full-rail shortcut exercise the same nearly-full real rail before an update.
+  const shortcutCount = (rail === "full" ? 1 : 3) + extraShortcuts;
   return (
     <QueryClientProvider client={client}>
       <div style={{ position: "fixed", top: 44, bottom: 0, left: 0, display: "flex" }}>
@@ -137,11 +138,7 @@ function RailFixture({
                 className={appRailButtonClassName(false)}
               />
               {showUpdate ? (
-                <DesktopUpdateRailButton
-                  state={{ ...initial, flavor }}
-                  installing={false}
-                  onClick={vi.fn()}
-                />
+                <DesktopUpdateRailButton state={initial} installing={false} onClick={vi.fn()} />
               ) : null}
             </>
           }
@@ -155,15 +152,15 @@ function RailFixture({
 }
 
 describe("desktop update rail control", () => {
-  it.each(["production", "beta"] as const)(
-    "keeps bottom actions reachable when an update arrives at minimum height (%s)",
-    async (flavor) => {
+  it.each(["compact", "full"] as const)(
+    "keeps bottom actions reachable when an update arrives at minimum height (%s rail)",
+    async (railLayout) => {
       await page.viewport(1280, 620);
       document.documentElement.style.setProperty(
         "--app-font-size-ui-2xs",
         `${getAppTypographyScale(18).ui2XsPx}px`,
       );
-      const screen = await render(<RailFixture flavor={flavor} />);
+      const screen = await render(<RailFixture rail={railLayout} />);
       try {
         await expect.element(page.getByRole("button", { name: /^Codex usage:/ })).toBeVisible();
         await expect.element(page.getByRole("button", { name: /^Claude usage:/ })).toBeVisible();
@@ -174,7 +171,7 @@ describe("desktop update rail control", () => {
         expect(before).toBeLessThanOrEqual(620);
         await page.getByRole("button", { name: "Offer update", exact: true }).click();
         const after = settingsButton.getBoundingClientRect().bottom;
-        console.info("minimum rail height", { flavor, before, after });
+        console.info("minimum rail height", { railLayout, before, after });
         expect(after).toBeLessThanOrEqual(620);
         const rail = page.getByRole("navigation", { name: "Primary" }).element();
         const bottomFirst = page

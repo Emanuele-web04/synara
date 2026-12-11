@@ -35,6 +35,13 @@ vi.mock("~/hooks/useProviderStatusesForLocalConfig", () => ({
 vi.mock("~/hooks/useProviderStatusRefresh", () => ({
   useRefreshProviderStatusesNow: () => harness.refresh,
 }));
+const guidedSignIn = vi.hoisted(() => vi.fn());
+vi.mock("../accounts/ProviderGuidedSignIn", () => ({
+  ProviderGuidedSignIn: (props: { account: { instanceId: string } }) => {
+    guidedSignIn(props.account);
+    return null;
+  },
+}));
 
 import { AppSettingsSchema, type AppSettings } from "~/appSettings";
 import { ProvidersSettingsPanel } from "./ProvidersSettingsPanel";
@@ -53,6 +60,7 @@ const props = {
 beforeEach(() => {
   harness.reconciled = true;
   harness.refresh.mockReset();
+  guidedSignIn.mockReset();
   harness.statuses = PROVIDER_DESCRIPTORS.map(({ kind }) => ({
     provider: kind,
     instanceId: kind,
@@ -424,5 +432,54 @@ it("offers no agents reset for account-only changes", async () => {
   await expect.element(page.getByRole("button", { name: "Refresh status" })).toBeVisible();
   expect(
     page.getByRole("button", { name: "Reset agents to default", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+function withAntigravity(patch: Partial<ServerProviderStatus>) {
+  const index = harness.statuses.findIndex((status) => status.provider === "antigravity");
+  harness.statuses[index] = { ...harness.statuses[index]!, ...patch };
+}
+
+it.each([
+  { case: "signed out", status: "error", authStatus: "unauthenticated" },
+  { case: "unverified", status: "warning", authStatus: "unknown" },
+] as const)("offers Antigravity's sign-in on its row when agy is $case", async (patch) => {
+  withAntigravity({ status: patch.status, available: true, authStatus: patch.authStatus });
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  await page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).click();
+  expect(guidedSignIn).toHaveBeenCalledWith({
+    provider: "antigravity",
+    instanceId: "antigravity",
+    label: "Antigravity",
+  });
+  // Other agents keep their sign-in in Accounts.
+  expect(activityRow("Claude").textContent).toContain("Needs sign-in");
+  expect(
+    page.getByRole("button", { name: "Sign in to Claude", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+it("offers agy's installer on Antigravity's row while agy is missing", async () => {
+  withAntigravity({ status: "error", available: false, authStatus: "unknown", installed: false });
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  const install = page.getByRole("link", { name: "Install Antigravity", exact: true });
+  await expect.element(install).toBeVisible();
+  expect(install.element().getAttribute("href")).toBe("https://antigravity.google/docs/cli-using");
+  expect(
+    page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).elements(),
+  ).toHaveLength(0);
+});
+
+it("offers nothing extra on Antigravity's row once agy is signed in", async () => {
+  await render(<ProvidersSettingsPanel {...props} />);
+
+  await expect.element(agentOptions("Antigravity")).toBeVisible();
+  expect(
+    page.getByRole("button", { name: "Sign in to Antigravity", exact: true }).elements(),
+  ).toHaveLength(0);
+  expect(
+    page.getByRole("link", { name: "Install Antigravity", exact: true }).elements(),
   ).toHaveLength(0);
 });

@@ -29,10 +29,8 @@ import React, {
   createContext,
   useContext,
   type CSSProperties,
-  Suspense,
   isValidElement,
   memo,
-  use,
   useDeferredValue,
   useEffect,
   useLayoutEffect,
@@ -208,6 +206,11 @@ interface ChatMarkdownProps {
    */
   shareParse?: boolean | undefined;
   onOpenThread?: ((threadId: ThreadId) => void) | undefined;
+  /**
+   * Draws a thread link in place of the default underlined button (SynMate draws a mate's
+   * thread as its face and name). Returning null keeps the default.
+   */
+  renderThreadLink?: ((threadId: ThreadId, label: ReactNode) => ReactNode) | undefined;
   /** Terminal selections rendered as inline chips inside user-message markdown. */
   terminalContexts?: ReadonlyArray<ParsedTerminalContextEntry> | undefined;
   /**
@@ -287,8 +290,8 @@ interface ParsedMarkdownProps {
 // a fully read 300-message prose thread); 14 is used. One entry may not exceed
 // `PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS`: the LRU admits an entry larger than its
 // whole budget by evicting everything else, so a huge message would flush the cache.
-const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 600;
-const PARSED_MARKDOWN_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const PARSED_MARKDOWN_CACHE_MAX_ENTRIES = 250;
+const PARSED_MARKDOWN_CACHE_MAX_BYTES = 10 * 1024 * 1024;
 const PARSED_MARKDOWN_BYTES_PER_SOURCE_CHAR = 14;
 const PARSED_MARKDOWN_CACHE_MAX_SOURCE_CHARS = 64 * 1024;
 const parsedMarkdownCache = new LRUCache<readonly ReactNode[]>(
@@ -1238,7 +1241,10 @@ function OpenableFileChip(props: {
         event.preventDefault();
         event.stopPropagation();
         const forceExternalEditor = event.metaKey || event.ctrlKey;
-        openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath);
+        void openWorkspaceFileReference(forceExternalEditor ? null : opener, props.targetPath, {
+          x: event.clientX,
+          y: event.clientY,
+        });
       }}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -1431,15 +1437,17 @@ function MarkdownTable({
   );
 }
 
-interface SuspenseShikiCodeBlockProps {
+interface AsyncShikiCodeBlockProps {
   language: string;
   code: string;
   themeName: DiffThemeName;
   isStreaming: boolean;
   sourceOffset: number;
+  fallback: ReactNode;
 }
 
 type SyntaxHighlightingModule = typeof import("../lib/syntaxHighlighting");
+let loadedSyntaxHighlightingModule: SyntaxHighlightingModule | null = null;
 let syntaxHighlightingModulePromise: Promise<SyntaxHighlightingModule> | null = null;
 
 // Defer the one-time Shiki bundle + grammar bootstrap to the first idle frame so
@@ -1465,9 +1473,12 @@ function waitForInitialHighlightIdle(): Promise<void> {
 }
 
 function getSyntaxHighlightingModulePromise(): Promise<SyntaxHighlightingModule> {
-  syntaxHighlightingModulePromise ??= waitForInitialHighlightIdle().then(
-    () => import("../lib/syntaxHighlighting"),
-  );
+  syntaxHighlightingModulePromise ??= waitForInitialHighlightIdle()
+    .then(() => import("../lib/syntaxHighlighting"))
+    .then((mod) => {
+      loadedSyntaxHighlightingModule = mod;
+      return mod;
+    });
   return syntaxHighlightingModulePromise;
 }
 
@@ -1500,90 +1511,87 @@ export function streamingCodeHighlightIntervalMs(codeLength: number): number {
   );
 }
 
-function SuspenseShikiCodeBlock({
+function AsyncShikiCodeBlock({
   language,
   code: liveCode,
   themeName,
   isStreaming,
   sourceOffset,
-}: SuspenseShikiCodeBlockProps) {
+  fallback,
+}: AsyncShikiCodeBlockProps) {
   const code = useThrottledStreamingValue(
     liveCode,
     isStreaming,
     streamingCodeHighlightIntervalMs(liveCode.length),
   );
-  const syntaxHighlighting = use(getSyntaxHighlightingModulePromise());
-  return (
-    <LoadedShikiCodeBlock
-      syntaxHighlighting={syntaxHighlighting}
-      language={language}
-      code={code}
-      themeName={themeName}
-      isStreaming={isStreaming}
-      sourceOffset={sourceOffset}
-    />
-  );
-}
-
-function LoadedShikiCodeBlock({
-  syntaxHighlighting,
-  language,
-  code,
-  themeName,
-  isStreaming,
-  sourceOffset,
-}: SuspenseShikiCodeBlockProps & { syntaxHighlighting: SyntaxHighlightingModule }) {
-  const cacheKey = syntaxHighlighting.createSyntaxHighlightCacheKey(code, language, themeName);
-  const cachedHighlightedHtml = !isStreaming
-    ? syntaxHighlighting.getCachedSyntaxHighlightedHtml(cacheKey)
+  const syncCacheKey = loadedSyntaxHighlightingModule
+    ? loadedSyntaxHighlightingModule.createSyntaxHighlightCacheKey(code, language, themeName)
     : null;
+  const cachedHighlightedHtml =
+    syncCacheKey !== null && !isStreaming
+      ? (loadedSyntaxHighlightingModule?.getCachedSyntaxHighlightedHtml(syncCacheKey) ?? null)
+      : null;
 
-  if (cachedHighlightedHtml != null) {
-    return <FindAwareShikiHtml html={cachedHighlightedHtml} sourceOffset={sourceOffset} />;
-  }
-
-  // The uncached path lives in its own component: an early return above must
-  // not change this component's hook order once the cache fills.
-  return (
-    <UncachedShikiCodeBlock
-      syntaxHighlighting={syntaxHighlighting}
-      cacheKey={cacheKey}
-      language={language}
-      code={code}
-      themeName={themeName}
-      isStreaming={isStreaming}
-      sourceOffset={sourceOffset}
-    />
-  );
-}
-
-function UncachedShikiCodeBlock({
-  syntaxHighlighting,
-  cacheKey,
-  language,
-  code,
-  themeName,
-  isStreaming,
-  sourceOffset,
-}: SuspenseShikiCodeBlockProps & {
-  syntaxHighlighting: SyntaxHighlightingModule;
-  cacheKey: string;
-}) {
-  const highlighter = use(syntaxHighlighting.getSyntaxHighlighterPromise(language));
-  const highlightedHtml = syntaxHighlighting.highlightCodeToHtmlWithFallback(
-    highlighter,
-    code,
-    language,
-    themeName,
-  );
+  const [asyncResult, setAsyncResult] = useState<{
+    readonly key: string;
+    readonly html: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!isStreaming) {
-      syntaxHighlighting.cacheSyntaxHighlightedHtml(cacheKey, highlightedHtml, code);
+    if (cachedHighlightedHtml !== null) {
+      return;
     }
-  }, [cacheKey, code, highlightedHtml, isStreaming, syntaxHighlighting]);
+    let disposed = false;
+    let cancelScheduled: (() => void) | null = null;
+    const targetKey = `${language}:${themeName}:${code.length}:${code}`;
 
-  return <FindAwareShikiHtml html={highlightedHtml} sourceOffset={sourceOffset} />;
+    const scheduleWithModule = (mod: SyntaxHighlightingModule) => {
+      if (disposed) return;
+      const cacheKey = mod.createSyntaxHighlightCacheKey(code, language, themeName);
+      if (!isStreaming) {
+        const hit = mod.getCachedSyntaxHighlightedHtml(cacheKey);
+        if (hit !== null) {
+          setAsyncResult({ key: targetKey, html: hit });
+          return;
+        }
+      }
+      cancelScheduled = mod.scheduleSyntaxHighlight({
+        cacheKey,
+        code,
+        language,
+        themeName,
+        cacheResult: !isStreaming,
+        onHighlighted: (html) => {
+          if (!disposed) {
+            setAsyncResult({ key: targetKey, html });
+          }
+        },
+      });
+    };
+
+    if (loadedSyntaxHighlightingModule) {
+      scheduleWithModule(loadedSyntaxHighlightingModule);
+    } else {
+      void getSyntaxHighlightingModulePromise()
+        .then(scheduleWithModule)
+        .catch(() => undefined);
+    }
+
+    return () => {
+      disposed = true;
+      cancelScheduled?.();
+    };
+  }, [cachedHighlightedHtml, code, isStreaming, language, themeName]);
+
+  const targetKey = `${language}:${themeName}:${code.length}:${code}`;
+  // Show the current source while a different version is waiting on the worker.
+  const highlightedHtml =
+    cachedHighlightedHtml ?? (asyncResult?.key === targetKey ? asyncResult.html : null);
+
+  if (highlightedHtml !== null) {
+    return <FindAwareShikiHtml html={highlightedHtml} sourceOffset={sourceOffset} />;
+  }
+  return <>{fallback}</>;
 }
 
 interface MarkdownRenderContextValue {
@@ -1599,6 +1607,7 @@ interface MarkdownRenderContextValue {
   mentionReferences: ChatMarkdownProps["mentionReferences"];
   onImageExpand: ChatMarkdownProps["onImageExpand"];
   onOpenThread: ChatMarkdownProps["onOpenThread"];
+  renderThreadLink: ChatMarkdownProps["renderThreadLink"];
   onTaskToggle: ChatMarkdownProps["onTaskToggle"];
   resolvedTheme: ReturnType<typeof useTheme>["resolvedTheme"];
   terminalContexts: ChatMarkdownProps["terminalContexts"];
@@ -1662,6 +1671,7 @@ const MARKDOWN_COMPONENTS: Components = {
       knownAbsoluteFilePaths,
       resolvedTheme,
       onOpenThread,
+      renderThreadLink,
     } = context;
     const linkedContext = useMemo(
       () => ({ ...context, onImageExpand: undefined, isInsideLink: true }),
@@ -1680,6 +1690,10 @@ const MARKDOWN_COMPONENTS: Components = {
       : restoredHref?.startsWith("synara://thread/")
         ? decodeSynaraThreadLinkTarget(restoredHref.slice("synara://thread/".length))
         : null;
+    const customThreadLink = threadHref
+      ? (renderThreadLink?.(ThreadId.makeUnsafe(threadHref), linkedChildren) ?? null)
+      : null;
+    if (customThreadLink !== null) return customThreadLink;
     if (threadHref && onOpenThread) {
       return (
         <button
@@ -1834,29 +1848,34 @@ const MARKDOWN_COMPONENTS: Components = {
           highlightedFallback
         ) : (
           <CodeHighlightErrorBoundary fallback={highlightedFallback}>
-            <Suspense fallback={highlightedFallback}>
-              <SuspenseShikiCodeBlock
-                language={fence.language}
-                code={code}
-                themeName={diffThemeName}
-                isStreaming={isStreaming}
-                sourceOffset={sourceOffset}
-              />
-            </Suspense>
+            <AsyncShikiCodeBlock
+              language={fence.language}
+              code={code}
+              themeName={diffThemeName}
+              isStreaming={isStreaming}
+              sourceOffset={sourceOffset}
+              fallback={highlightedFallback}
+            />
           </CodeHighlightErrorBoundary>
         )}
       </MarkdownCodeBlock>
     );
   },
   code: function MarkdownInlineCode({ node, className, children, ...props }) {
-    const { knownAbsoluteFilePaths, cwd, resolvedTheme, usesAutomaticBlockDirection } =
-      useContext(MarkdownRenderContext)!;
+    const {
+      knownAbsoluteFilePaths,
+      cwd,
+      resolvedTheme,
+      usesAutomaticBlockDirection,
+      isInsideLink,
+    } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     // Fenced blocks carry a `language-*` class and are rendered by `pre`;
     // only inline code (no class) that names a file becomes an openable
     // mention chip. Absolute local paths chip immediately. Relative names
     // chip only when that file actually exists in the chat workspace.
-    if (!className) {
+    // An authored link already handles activation for its inline code label.
+    if (!className && !isInsideLink) {
       const filePath = inlineCodeFilePath(nodeToPlainText(children));
       if (filePath) {
         const nodeStart = node?.position?.start?.offset ?? 0;
@@ -2055,6 +2074,7 @@ function ChatMarkdown({
   mentionReferences,
   terminalContexts,
   onOpenThread,
+  renderThreadLink,
   parseHtml: parseHtmlProp,
   shareParse: shareParseProp,
 }: ChatMarkdownProps) {
@@ -2256,6 +2276,7 @@ function ChatMarkdown({
       mentionReferences,
       onImageExpand,
       onOpenThread,
+      renderThreadLink,
       onTaskToggle,
       resolvedTheme,
       terminalContexts,
@@ -2272,6 +2293,7 @@ function ChatMarkdown({
       mentionReferences,
       onImageExpand,
       onOpenThread,
+      renderThreadLink,
       onTaskToggle,
       resolvedTheme,
       terminalContexts,

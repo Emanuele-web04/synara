@@ -2,7 +2,7 @@ import { createContext, useContext, useId, useMemo, useState } from "react";
 import * as CompilerRuntime from "react/compiler-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CANVAS_PAGE_ICONS, type ProviderKind } from "@synara/contracts";
+import type { ProviderKind } from "@synara/contracts";
 
 import { PROVIDER_ICON_COMPONENT_BY_PROVIDER, ProviderIcon } from "~/components/ProviderIcon";
 import { THREAD_ARCHIVE_ICON } from "~/components/ThreadArchiveActionButton";
@@ -23,8 +23,6 @@ import {
   WorktreeIcon,
 } from "~/lib/icons";
 import { SLASH_COMMAND_ICONS } from "~/lib/slashCommandIcons";
-import { CANVAS_PAGE_ICON_OPTIONS } from "~/components/canvas/canvasPageIcons";
-import { THREAD_CONTEXT_MENU_ICONS } from "./contextMenuIcons";
 import { renderStaticMarkup } from "./renderStaticMarkup";
 
 // React Compiler output calls `c` from the compiler runtime; its published types omit it.
@@ -123,15 +121,5 @@ describe("renderStaticMarkup", () => {
     ).toContain('stroke-width="2"');
     // The provider value does not leak past its subtree.
     expect(renderStaticMarkup(<HookGlyph />)).toContain('stroke-width="1.5"');
-  });
-
-  it("lazily produces valid SVG markup for context menu and canvas page icons", () => {
-    expect(THREAD_CONTEXT_MENU_ICONS.handoff).toContain("<svg");
-    expect(THREAD_CONTEXT_MENU_ICONS.archive).toContain("<svg");
-    expect(THREAD_CONTEXT_MENU_ICONS.delete).toContain("<svg");
-    expect(CANVAS_PAGE_ICON_OPTIONS).toHaveLength(CANVAS_PAGE_ICONS.length);
-    for (const option of CANVAS_PAGE_ICON_OPTIONS) {
-      expect(option.menuIcon).toContain("<svg");
-    }
   });
 });

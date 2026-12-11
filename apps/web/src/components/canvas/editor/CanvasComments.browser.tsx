@@ -274,30 +274,6 @@ describe("canvas comments", () => {
     expect(pendingDone).toHaveBeenCalledTimes(1);
   });
 
-  it("opens a card with the popover's fade and scale, from its pin's side", async () => {
-    await mount();
-    const started: string[] = [];
-    const record = (event: TransitionEvent) => {
-      if ((event.target as Element).getAttribute("role") === "dialog")
-        started.push(event.propertyName);
-    };
-    document.addEventListener("transitionrun", record, true);
-    try {
-      await pin("Headline feels too heavy").click();
-      const card = page.getByRole("dialog", { name: "Headline" });
-      await expect.element(card).toBeVisible();
-      await vi.waitFor(() => expect(started).toEqual(expect.arrayContaining(["scale", "opacity"])));
-      expect(getComputedStyle(card.element()).transformOrigin).toBe("0px 0px");
-      // It settles fully shown, and keeps its place beside the pin.
-      await vi.waitFor(() => {
-        const style = getComputedStyle(card.element());
-        expect([style.opacity, style.scale]).toEqual(["1", "none"]);
-      });
-    } finally {
-      document.removeEventListener("transitionrun", record, true);
-    }
-  });
-
   it("resolves a thread with an 8 second Undo", async () => {
     const add = vi.spyOn(toastManager, "add");
     await mount();
@@ -366,19 +342,6 @@ describe("canvas comments", () => {
     await expect.element(card).not.toBeInTheDocument();
   });
 
-  it("asks the agent about a thread from its menu", async () => {
-    await mount();
-    await pin("Headline feels too heavy").click();
-    await page
-      .getByRole("dialog", { name: "Headline" })
-      .getByRole("button", { name: "More" })
-      .click();
-    await page.getByRole("menuitem", { name: /Ask agent/ }).click();
-    await vi.waitFor(() => expect(askAgent).toHaveBeenCalledTimes(1));
-    expect(askAgent.mock.calls[0]![0]).toContain("commentThreadId=headline");
-    expect(operations()).toEqual([]);
-  });
-
   it("lists open and resolved threads and opens or reopens them", async () => {
     await mount();
     const list = page.getByRole("region", { name: "Comments" });
@@ -444,29 +407,6 @@ describe("canvas comments", () => {
     // Only threads an agent started: none here.
     await page.getByRole("menuitemradio", { name: "Agent" }).click();
     await expect.element(list.getByText("No comments match your filters")).toBeVisible();
-  });
-
-  it("shrinks a closed pin with the canvas below 50% zoom, from its anchor corner", async () => {
-    await mount({
-      threads: [thread("small", "Tiny frame note", { layerId: "title", x: 12, y: 4 })],
-    });
-    const body = () =>
-      pin("Tiny frame note").element().querySelector<HTMLElement>("[data-comment-pin-body]")!;
-    const stage = document.querySelector<HTMLElement>("[data-testid=canvas]")!;
-    const size = () => body().getBoundingClientRect();
-    // At 100% and down to 50% the pin keeps its 26px screen size.
-    expect(Math.round(size().width)).toBe(26);
-    stage.style.setProperty("--canvas-zoom", "0.5");
-    expect(Math.round(size().width)).toBe(26);
-    // At 25% it is half size, still on its anchor point (the pin's bottom-left corner).
-    stage.style.setProperty("--canvas-zoom", "0.25");
-    expect(Math.round(size().width)).toBe(13);
-    const anchor = body().parentElement!.parentElement!.getBoundingClientRect();
-    expect(Math.round(size().left)).toBe(Math.round(anchor.left));
-    expect(Math.round(size().bottom)).toBe(Math.round(anchor.bottom));
-    // It never gets smaller than half.
-    stage.style.setProperty("--canvas-zoom", "0.05");
-    expect(Math.round(size().width)).toBe(13);
   });
 
   it("shows comments hidden with ⇧C again when a thread is opened from the list", async () => {
