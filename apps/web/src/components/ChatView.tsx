@@ -649,6 +649,7 @@ interface ChatViewProps {
   panelState?: SplitViewPanePanelState;
   onToggleDiffPanel?: () => void;
   onToggleRightDock?: () => void;
+  onToggleDockTerminal?: () => void;
   onToggleBrowserPanel?: () => void;
   onToggleDevicePanel?: () => void;
   onOpenBrowserUrl?: (url: string) => void;
@@ -726,6 +727,7 @@ export default function ChatView({
   panelState,
   onToggleDiffPanel,
   onToggleRightDock,
+  onToggleDockTerminal,
   onToggleBrowserPanel,
   onToggleDevicePanel,
   onOpenBrowserUrl,
@@ -4408,6 +4410,8 @@ export default function ChatView({
 
   useChatKeyboardShortcuts({
     onToggleDevicePanel,
+    onToggleRightDock,
+    onToggleDockTerminal,
     onSplitSurface,
     surfaceMode,
     isFocusedPane,
