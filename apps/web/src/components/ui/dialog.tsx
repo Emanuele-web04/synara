@@ -5,6 +5,7 @@ import { XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
 import { Button, dialogActionButtonClassName } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { useTranslation } from "~/i18n";
 
 const DialogCreateHandle = DialogPrimitive.createHandle;
 
@@ -65,33 +66,55 @@ const dialogFooterButtonClassName = dialogActionButtonClassName
   .map((className) => `${dialogFooterButtonSlotSelector}:${className.replace(/!/g, "\\!")}`)
   .join(" ");
 
+/** Capsule footer actions (CreateProjectDialog, remote handoff): a quiet dismiss beside a
+ * `prominent` primary. Pass `shape="capsule"` with the secondary so the footer override skips it. */
+const dialogCapsuleSecondaryButtonClassName = "px-4 text-ui-lg sm:text-ui-lg";
+const dialogCapsulePrimaryButtonClassName =
+  "px-4 text-ui-lg transition-opacity hover:scale-100 sm:text-ui-lg";
+
 /** Shared label style for form fields inside dialogs (SpaceEditorDialog, CreateProjectDialog). */
-const dialogFieldLabelClassName = "text-ui-sm font-medium text-foreground/80";
+const dialogFieldLabelClassName = "text-ui-sm font-medium text-muted-foreground";
 
 const dialogPanelFieldClassName =
   "[&_[data-slot=textarea-control]]:min-h-24 [&_[data-slot=textarea-control]_[data-slot=textarea]]:px-2.5 [&_[data-slot=textarea-control]_[data-slot=textarea]]:py-2";
+
+/** Edge-to-edge surface for full-window flows (the first-run onboarding). */
+const dialogFullScreenPopupClassName =
+  "row-start-1 h-full max-h-none w-full max-w-none rounded-none border-0 shadow-none dark:shadow-none";
 
 function DialogPopup({
   className,
   children,
   showCloseButton: showCloseButtonProp,
   bottomStickOnMobile: bottomStickOnMobileProp,
+  fullScreen = false,
+  backdropClassName,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
+  /** Fill the whole window instead of floating a centered card. */
+  fullScreen?: boolean;
+  /** Restyles the scrim, for a surface with its own (SynMate's lighter one). */
+  backdropClassName?: string;
 }) {
+  const { t } = useTranslation();
+
   const showCloseButton = showCloseButtonProp ?? true;
-  const bottomStickOnMobile = bottomStickOnMobileProp ?? true;
+  const bottomStickOnMobile = !fullScreen && (bottomStickOnMobileProp ?? true);
   return (
     <DialogPortal>
-      <DialogBackdrop />
+      <DialogBackdrop className={backdropClassName} />
       <DialogViewport
-        className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
+        className={cn(
+          fullScreen && "grid-rows-1 p-0",
+          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+        )}
       >
         <DialogPrimitive.Popup
           className={cn(
             dialogPopupClassName,
+            fullScreen && dialogFullScreenPopupClassName,
             bottomStickOnMobile &&
               "max-sm:max-w-none max-sm:rounded-none max-sm:border-x-0 max-sm:border-t max-sm:border-b-0 max-sm:opacity-[calc(1-min(var(--nested-dialogs),1))] max-sm:data-ending-style:translate-y-4 max-sm:data-starting-style:translate-y-4",
             className,
@@ -102,7 +125,7 @@ function DialogPopup({
           {children}
           {showCloseButton && (
             <DialogPrimitive.Close
-              aria-label="Close"
+              aria-label={t("common:app_close")}
               className="absolute end-2 top-2"
               render={<Button size="icon-sm" variant="ghost" />}
             >
@@ -195,6 +218,8 @@ function DialogPanel({
 }
 
 export {
+  dialogCapsulePrimaryButtonClassName,
+  dialogCapsuleSecondaryButtonClassName,
   dialogFieldLabelClassName,
   dialogFooterButtonClassName,
   DialogCreateHandle,

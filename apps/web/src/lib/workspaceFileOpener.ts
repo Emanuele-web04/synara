@@ -29,8 +29,21 @@ export interface WorkspaceFileOpener {
    * Opens a file referenced in the chat. Returns true when the reference was
    * handled by an in-app viewer; false tells the caller to fall back to the
    * external editor (path outside the workspace, no viewer on this surface).
+   * beforeOpen runs after the save guard accepts a request, just before the
+   * viewer updates its state; callers can prepare a selection without retaining
+   * it when saving fails or another navigation supersedes this one.
    */
-  openFile: (path: string) => boolean;
+  openFile: (path: string, beforeOpen?: () => void) => boolean;
+  /**
+   * Async activation used by chat references. Surfaces that can stat the
+   * reference first implement this so a directory never opens a file tab just
+   * to be closed after its read fails.
+   */
+  openFileReference?: (
+    path: string,
+    beforeOpen?: () => void,
+    position?: { x: number; y: number },
+  ) => Promise<boolean>;
   /** Optional hover warm-up for the file contents + syntax highlighter. */
   prefetchFile?: (path: string) => void;
 }
@@ -136,8 +149,9 @@ export function resolveWorkspaceFileOpenTarget(
  * Out-of-workspace fallback for surfaces that can preview binary files: a
  * session that starts before its chat workspace exists runs in a scratch
  * directory under the OS temp dir, and the agent references those files by
- * absolute path. Images and PDFs stream through the allowlisted local-image
- * route (which also serves the scratch root), so they can still open in-app.
+ * absolute path. Images, videos and PDFs stream through the allowlisted
+ * local-image route (which also serves the scratch root), so they can still
+ * open in-app.
  * Anything else returns null — the text file-read RPC only accepts
  * workspace-relative paths, so those references fall back to the external
  * editor.
@@ -178,16 +192,29 @@ export function resolveDockFileOpenTarget(
  * reference isn't viewable in-app (path outside the workspace, no opener).
  * Pass a null opener to force the external editor (e.g. meta/ctrl-click).
  */
-export function openWorkspaceFileReference(opener: WorkspaceFileOpener | null, path: string): void {
-  if (opener?.openFile(path)) {
+export async function openWorkspaceFileReference(
+  opener: WorkspaceFileOpener | null,
+  path: string,
+  position?: { x: number; y: number },
+): Promise<void> {
+  if (opener?.openFileReference) {
+    if (await opener.openFileReference(path, undefined, position)) {
+      return;
+    }
+  } else if (opener?.openFile(path)) {
     return;
   }
+  void openWorkspacePathExternally(path).catch(() => undefined);
+}
+
+/** Opens a workspace path with the preferred external editor, if one is available. */
+export function openWorkspacePathExternally(path: string): Promise<void> {
   const api = readNativeApi();
-  if (api) {
-    void openInPreferredEditor(api, path).catch(() => undefined);
-  } else {
+  if (!api) {
     console.warn("Native API not found. Unable to open file in editor.");
+    return Promise.resolve();
   }
+  return openInPreferredEditor(api, path).then(() => undefined);
 }
 
 /**
@@ -201,7 +228,7 @@ export function prefetchWorkspaceFile(
   workspaceRoot: string,
   relativePath: string,
 ): void {
-  // Images and PDFs stream through the local-image HTTP route, so there is no
+  // Images, videos and PDFs stream through the local-image HTTP route, so there is no
   // text read to warm and no syntax highlighter to load.
   if (isSupportedLocalPreviewFilePath(relativePath)) {
     return;

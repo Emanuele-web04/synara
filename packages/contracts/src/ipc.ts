@@ -1,13 +1,86 @@
+import type {
+  CanvasStreamEvent,
+  CanvasBindChatInput,
+  CanvasCreateInput,
+  CanvasDuplicateInput,
+  CanvasFolder,
+  CanvasListInput,
+  CanvasListResult,
+  CanvasPageChangeInput,
+  CanvasPageLayoutInput,
+  CanvasResource,
+  CanvasResourceUpdateInput,
+  CanvasWork,
+  CanvasWorkInput,
+  CanvasAddFontInput,
+  CanvasAssetData,
+  CanvasAssetInput,
+  CanvasCopyAssetsInput,
+  CanvasCopyAssetsResult,
+  CanvasCommentChangeInput,
+  CanvasEditLayersInput,
+  CanvasEditResult,
+  CanvasFontCatalog,
+  CanvasImportImageInput,
+  CanvasRestoreFramesInput,
+  CanvasRestoreTurnInput,
+  CanvasSubmitRenderInput,
+  CanvasSubmitRenderResult,
+  CanvasChatSelectionInput,
+  CanvasTurnActivityInput,
+  CanvasTurnActivityResult,
+} from "./canvasLibrary";
+import type {
+  AccountSaveInboxRecapInput,
+  SavedInboxRecap,
+  ListSavedInboxRecapsInput,
+  ListSavedInboxRecapsResponse,
+  SavedInboxRecapIdInput,
+} from "./inboxRecaps";
+import type { RemoteResourceReference } from "./remoteResources";
+import type { DesktopProductAnalyticsBridge } from "./productAnalytics";
+import type {
+  EditorDebugStartInput,
+  EditorDebugActionInput,
+  EditorDebugActionResult,
+  EditorDebugPollInput,
+  EditorDebugSnapshot,
+} from "./editorDebug";
+import type { EditorIntelligenceInput, EditorIntelligenceResult } from "./editorIntelligence";
 import { Schema } from "effect";
 import type {
+  FindProjectImportSessionsInput,
+  FindProjectImportSessionsResult,
   LoadProjectImportHistoryInput,
   LoadProjectImportHistoryResult,
   ImportProjectInput,
   ImportProjectResult,
   ListProjectImportsInput,
   ListProjectImportsResult,
+  ListProjectImportThreadsInput,
+  ListProjectImportThreadsResult,
 } from "./projectImport";
 
+import type {
+  AccountDeleteInput,
+  AccountAuthenticateOtpInput,
+  AccountBeginSsoInput,
+  AccountBeginSsoResult,
+  AccountCompleteSsoInput,
+  AccountMe,
+  AccountOpenVerificationUrlInput,
+  AccountSendOtpInput,
+  AccountSendOtpResult,
+  AccountStatus,
+  AccountUpdateProfileInput,
+  AccountUploadAvatarInput,
+} from "./account";
+import type { AccountUsageSummaryInput, UsageSummary } from "./accountUsage";
+import type {
+  AccountBillingCheckoutRequest,
+  AccountBillingRedirect,
+  AccountBillingStatus,
+} from "./accountBilling";
 import type {
   AuthBearerBootstrapResult,
   AuthBootstrapInput,
@@ -36,6 +109,9 @@ import type {
   McpConnectorDisconnectInput,
   McpConnectorDisconnectResult,
   McpConnectorSetup,
+  McpConnectorProposal,
+  McpConnectorResolveProposalInput,
+  McpConnectorResolveProposalResult,
 } from "./mcpConnectors";
 import type {
   AutomationCancelRunInput,
@@ -65,6 +141,7 @@ import type {
   TodoStreamEvent,
   TodoUpdateInput,
 } from "./todo";
+import type { SecretRequestAnswerInput } from "./secretRequest";
 import type {
   ProjectAgentConfigureInput,
   ProjectAgentLinkProjectInput,
@@ -118,6 +195,44 @@ import type {
   ProjectTask,
   ProjectThreadIndexEntry,
 } from "./projectAgent";
+import type {
+  Mate,
+  MateDelegation,
+  MateMergeProof,
+  MateSettings,
+  MateStreamEvent,
+  MatesCancelDelegationInput,
+  MatesCardActionInput,
+  MatesCardActionResult,
+  MatesCreateInput,
+  MatesEnsureMainInput,
+  MatesMergeInput,
+  MatesMergeProofInput,
+  MatesMergeResult,
+  MatesRemoveInput,
+  MatesSnapshot,
+  MatesStopAllInput,
+  MatesStopAllResult,
+  MatesReactInput,
+  MatesMarkReadInput,
+  MatesAddRuleInput,
+  MatesRemoveRuleInput,
+  MateMessageReactions,
+  MatesSuggestInput,
+  MatesSuggestResult,
+  MatesApplyLocalInput,
+  MatesApplyLocalResult,
+  MatesUpdateBranchInput,
+  MatesUpdateInput,
+  MatesUpdateSettingsInput,
+} from "./mates";
+import type {
+  ChatRecapStreamEvent,
+  ChatRecapsListInput,
+  ChatRecapsListResult,
+  ChatRecapsMarkReadInput,
+  ChatRecapsMarkReadResult,
+} from "./chatRecaps";
 import type {
   GitCheckoutInput,
   GitActionProgressEvent,
@@ -216,6 +331,8 @@ import type {
   ProjectResolveWorkspaceFileReferencesResult,
   ProjectResolveOutOfRootFileReferenceInput,
   ProjectResolveOutOfRootFileReferenceResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectRunDevServerInput,
   ProjectRunDevServerResult,
   ProjectSearchEntriesInput,
@@ -229,7 +346,11 @@ import type {
   ProjectWriteFileInput,
   ProjectWriteFileResult,
 } from "./project";
-import type { FilesystemBrowseInput, FilesystemBrowseResult } from "./filesystem";
+import type {
+  FilesystemBrowseInput,
+  FilesystemBrowseResult,
+  FilesystemCreateFolderInput,
+} from "./filesystem";
 import type {
   DeviceAttachInput,
   DeviceBootInput,
@@ -271,8 +392,6 @@ import type {
   ComputerInputClickInput,
   ComputerInputKeyInput,
   ComputerInputScrollInput,
-  ComputerListWindowsInput,
-  ComputerListWindowsResult,
   ComputerProvisionInput,
   ComputerProvisionResult,
   ComputerSetControlEnabledInput,
@@ -294,6 +413,8 @@ import type {
   ServerReadThreadDiagnosticsResult,
   ServerGenerateAutomationIntentInput,
   ServerGenerateAutomationIntentResult,
+  ServerGenerateComposerPredictionInput,
+  ServerGenerateComposerPredictionResult,
   ServerGenerateThreadRecapInput,
   ServerGenerateThreadRecapResult,
   ServerGetEnvironmentResult,
@@ -335,6 +456,8 @@ import type {
 } from "./terminal";
 import type {
   ClientOrchestrationCommand,
+  OrchestrationSettleTurnDispatchInput,
+  OrchestrationSettleTurnDispatchResult,
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetFullThreadDiffResult,
   OrchestrationGetThreadDetailSnapshotInput,
@@ -381,7 +504,11 @@ import type {
   ProviderReadPluginInput,
   ProviderReadPluginResult,
 } from "./providerDiscovery";
-import type { ProviderCompactThreadInput } from "./provider";
+import type {
+  ProviderCompactThreadInput,
+  ProviderPrewarmThreadInput,
+  ProviderPrewarmThreadResult,
+} from "./provider";
 import type {
   StatsGetProfileStatsInput,
   StatsGetProfileStatsResult,
@@ -389,9 +516,15 @@ import type {
   StatsGetProfileTokenStatsResult,
   StatsGetRecapInput,
   StatsGetRecapResult,
+  StatsGetUsageAnalyticsInput,
+  StatsGetUsageAnalyticsResult,
 } from "./stats";
 import type { BrowserAnnotationMethods } from "./browserAnnotations";
-import { type KeybindingCommand, MAX_KEYBINDING_VALUE_LENGTH } from "./keybindings";
+import {
+  type KeybindingCommand,
+  type KeybindingShortcut,
+  MAX_KEYBINDING_VALUE_LENGTH,
+} from "./keybindings";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -401,6 +534,12 @@ export interface ContextMenuItem<T extends string = string> {
   destructive?: boolean;
   /** Central icon basename from the reversed set (e.g. `"pencil"`) or inline `<svg>` markup. */
   icon?: string;
+  /**
+   * The key that runs the same action where the menu was opened, shown at the row's end and
+   * spelled for the platform (`modKey` is ⌘ on macOS, Ctrl elsewhere). Display only: the menu
+   * never registers or handles it. Ignored on a row with `children`.
+   */
+  shortcut?: KeybindingShortcut;
   /**
    * Opens a submenu instead of resolving this row. Related actions (handoff targets, copy
    * variants, fork targets) belong in one parent row rather than a flat run of siblings.
@@ -443,6 +582,13 @@ export interface DesktopWindowMaterial {
   blurRadius: number;
 }
 
+/**
+ * How the desktop window backs the translucent shell. `native`: macOS vibrancy with the
+ * adjustable desktop blur (`setWindowMaterial`). `compositor`: a transparent window that the
+ * Linux compositor (Hyprland) blurs with its own settings, so the radius is not ours to set.
+ */
+export type DesktopWindowTranslucency = "native" | "compositor";
+
 export interface DesktopRuntimeInfo {
   hostArch: DesktopRuntimeArch;
   appArch: DesktopRuntimeArch;
@@ -464,9 +610,8 @@ export interface DesktopUpdateState {
   errorContext: "check" | "download" | "install" | null;
   canRetry: boolean;
   installFailureCount: number;
-  // Build flavor of the running desktop app ("production" | "beta" | "canary" | "cua").
-  // The web UI uses it for beta-only branding; production builds never see it.
-  flavor: "production" | "beta" | "canary" | "cua";
+  // Packaged app identity used by update controls and flavor-specific branding.
+  flavor: "production" | "canary" | "cua" | "remote";
   // Public URL where the user can manually download the release when the
   // in-app updater cannot apply it (silent installer failure, unsigned build,
   // read-only install location, unsupported platform). Null when no GitHub
@@ -478,55 +623,6 @@ export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
   state: DesktopUpdateState;
-}
-
-/** In-flight or failed beta download/install reported by the stable side. */
-export interface DesktopBetaInstallProgress {
-  readonly phase: "downloading" | "verifying" | "installing" | "opening" | "error";
-  /** 0-100 while the download reports a content length; null when indeterminate. */
-  readonly percent: number | null;
-  readonly message?: string;
-}
-
-/** Result of a stable-side probe for a parallel Synara Beta install. */
-export interface DesktopBetaChannelState {
-  /** False on web builds and unsupported probing environments. */
-  readonly supported: boolean;
-  /** Flavor of the running desktop app; the card only acts on "production". */
-  readonly flavor: "production" | "beta" | "canary" | "cua";
-  readonly installed: boolean;
-  readonly version: string | null;
-  /** True when this platform can install beta in place (macOS today). */
-  readonly canInstall: boolean;
-  /** Beta's server pid is alive (its launch marker/runtime file says so). */
-  readonly running: boolean;
-  /** Timestamp of the last completed data import reported by the beta app. */
-  readonly lastImportAt: string | null;
-  readonly lastImportError: string | null;
-  /** Public download page handed to the user when beta is not installed. */
-  readonly downloadUrl: string;
-  /** Live download/install progress; an `error` phase stays until the next attempt. */
-  readonly install: DesktopBetaInstallProgress | null;
-  /** Beta only: a stable Synara app was found to switch back to. */
-  readonly stableInstalled: boolean;
-  /** Beta only: leaving can also move the beta app to the Trash (macOS). */
-  readonly canMoveBetaToTrash: boolean;
-  /** Stable download page offered from beta when stable is not installed. */
-  readonly stableDownloadUrl: string;
-}
-
-export type DesktopBetaActionError =
-  | "not-supported"
-  | "not-installed"
-  | "beta-running"
-  | "install-failed"
-  | "launch-failed"
-  | "internal";
-
-export interface DesktopBetaActionResult {
-  readonly ok: boolean;
-  readonly error?: DesktopBetaActionError;
-  readonly message?: string;
 }
 
 export interface BrowserTabState {
@@ -756,6 +852,12 @@ export interface DesktopNotificationInput {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: ThreadId;
+  /**
+   * The sender's picture as a `data:image/png;base64,` URL (a mate's mascot). It replaces the
+   * app's notification icon on Windows and Linux; macOS shows it as the notification's image
+   * attachment, next to the app icon.
+   */
+  icon?: string;
 }
 
 export interface DesktopWindowState {
@@ -798,9 +900,41 @@ export interface DesktopCustomTitleBarState {
   supported: boolean;
   preference: boolean;
   active: boolean;
+  /** Electron `roundedCorners` for the frameless window; also fixed at creation. */
+  roundedCornersPreference: boolean;
+  roundedCornersActive: boolean;
   restartRequired: boolean;
+  /**
+   * Linux only: the desktop's window button layout (GNOME `button-layout`), read by
+   * the main process. Absent or `null` when it cannot be read; the renderer then keeps
+   * minimize, maximize, and close on the right.
+   */
+  windowButtonLayout?: DesktopWindowButtonLayout | null;
 }
 
+export type DesktopWindowButton = "minimize" | "maximize" | "close";
+
+/** Caption buttons per side of the title bar, each list in left-to-right order. */
+export interface DesktopWindowButtonLayout {
+  readonly left: ReadonlyArray<DesktopWindowButton>;
+  readonly right: ReadonlyArray<DesktopWindowButton>;
+}
+
+/**
+ * "Keep this computer awake" for remote access. `enabled` is the persisted
+ * preference; `active` says whether the sleep blocker is held right now, which
+ * also needs remote access allowed and (where the OS reports it) AC power.
+ */
+export interface DesktopKeepAwakeState {
+  enabled: boolean;
+  active: boolean;
+  onBattery: boolean;
+}
+
+/**
+ * "beta" is retired: no build offers it, and readers fall back to the default
+ * icon. It stays decodable so saved settings that still hold it keep loading.
+ */
 export const DesktopAppIcon = Schema.Literals(["default", "icon", "dark", "beta"]);
 export type DesktopAppIcon = typeof DesktopAppIcon.Type;
 
@@ -836,9 +970,21 @@ export interface SynaraStorageSnapshot {
   readonly entries: Readonly<Record<string, string>>;
 }
 
+/**
+ * Full Disk Access as observed by the desktop main process when the info was
+ * requested. "unknown" means there was no Safari data to prove it either way.
+ */
+export type DesktopSafariFullDiskAccess = "granted" | "denied" | "unknown";
+
 export type DesktopSafariAccessInfo =
   | { supported: false }
-  | { supported: true; appName: string; appPath: string | null };
+  | {
+      supported: true;
+      appName: string;
+      appPath: string | null;
+      /** Absent from desktop builds that predate the access probe. */
+      fullDiskAccess?: DesktopSafariFullDiskAccess;
+    };
 
 /**
  * One frame of the desktop app's native computer preview tap: a complete JPEG
@@ -885,7 +1031,7 @@ export interface DesktopAgentCursorStyle {
 export const DESKTOP_RENDERER_ERROR_MESSAGE_MAX_LENGTH = 1024;
 export const DESKTOP_RENDERER_ERROR_STACK_MAX_LENGTH = 8 * 1024;
 
-/** Fixed, bounded exception fields accepted by Beta's diagnostics IPC. */
+/** Fixed, bounded exception fields accepted by Remote's diagnostics IPC. */
 export interface DesktopRendererError {
   readonly message: string;
   readonly stack?: string | undefined;
@@ -917,6 +1063,20 @@ export const DesktopDiagnosticBreadcrumb = Schema.Struct({
   phase: Schema.Literals(["started", "succeeded", "failed"]),
 });
 export type DesktopDiagnosticBreadcrumb = typeof DesktopDiagnosticBreadcrumb.Type;
+
+/** Updater failure categories shared by the local queue and diagnostics ingest. */
+export const DesktopUpdateFailureReason = Schema.Literals([
+  "timeout",
+  "network",
+  "http-client",
+  "http-server",
+  "manifest",
+  "release-feed",
+  "verification",
+  "cancelled",
+  "unknown",
+]);
+export type DesktopUpdateFailureReason = typeof DesktopUpdateFailureReason.Type;
 
 /** Handled failures carry fixed categories, never exception text or operation arguments. */
 export const DesktopDiagnosticIssue = Schema.Struct({
@@ -955,11 +1115,14 @@ export const DesktopDiagnosticIssue = Schema.Struct({
   durationMs: Schema.optional(Schema.Finite),
 });
 export type DesktopDiagnosticIssue = typeof DesktopDiagnosticIssue.Type;
-export const DESKTOP_DIAGNOSTIC_ISSUE_PREFIX = "SYNARA_DIAGNOSTIC_ISSUE ";
 export type DesktopDiagnosticReportStatus = "queued" | "sent" | "unavailable";
 
 export interface DesktopBridge {
-  /** Present only when the desktop main process enables baked-in Beta diagnostics. */
+  productAnalytics?: DesktopProductAnalyticsBridge;
+  /**
+   * Present only when the desktop main process enables Remote's baked-in
+   * diagnostics. The historical name is kept for the existing IPC surface.
+   */
   betaDiagnostics?: {
     rendererReady: () => void;
     reportError: (error: DesktopRendererError) => void;
@@ -967,12 +1130,23 @@ export interface DesktopBridge {
     reportIssue?: (issue: DesktopDiagnosticIssue) => Promise<string | null>;
     getReportStatus?: (id: string) => Promise<DesktopDiagnosticReportStatus>;
   };
+  /**
+   * Coordinates event-driven idle memory reclamation (V8/Oilpan GC + Blink WebCache)
+   * on the desktop renderer without polling while idle or interrupting active work.
+   */
+  memoryReclamation?: {
+    notifyCandidate: () => void;
+    setBusy: (busy: boolean) => void;
+  };
   safariAccess?: {
     getInfo: () => Promise<DesktopSafariAccessInfo>;
     openSettings: () => Promise<boolean>;
     revealApp: () => Promise<boolean>;
   };
   getWsUrl: () => string | null;
+  /** Resolves once the desktop has seen its backend become ready, or stop trying. */
+  whenBackendReady?: () => Promise<void>;
+  remoteResourceUrl?: (hostId: string, reference: RemoteResourceReference) => string | null;
   /**
    * Absolute filesystem path for a File from drag/drop or file inputs.
    * Electron only (`webUtils.getPathForFile`). Returns null when unavailable.
@@ -988,6 +1162,11 @@ export interface DesktopBridge {
   setTheme: (theme: DesktopTheme) => Promise<void>;
   /** macOS only; resolves false when the adjustable blur is unavailable. */
   setWindowMaterial?: (input: DesktopWindowMaterial) => Promise<boolean>;
+  /**
+   * Set when the desktop window was created see-through. Absent on opaque windows
+   * (Windows, Linux without a blurring compositor) and in browsers.
+   */
+  windowTranslucency?: DesktopWindowTranslucency;
   getAppIcon?: () => Promise<DesktopAppIcon>;
   setAppIcon: (icon: DesktopAppIcon) => Promise<void>;
   showContextMenu: <T extends string>(
@@ -1016,7 +1195,18 @@ export interface DesktopBridge {
   customTitleBar?: {
     getState: () => Promise<DesktopCustomTitleBarState>;
     setPreference: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
+    setRoundedCorners: (enabled: boolean) => Promise<DesktopCustomTitleBarState>;
     relaunch: () => Promise<void>;
+  };
+  /**
+   * Keep the computer awake while remote access is allowed and it runs on AC
+   * power. The renderer reports the owner's "Allow connections" switch; the
+   * main process persists both and owns the sleep blocker.
+   */
+  keepAwake?: {
+    getState: () => Promise<DesktopKeepAwakeState>;
+    setEnabled: (enabled: boolean) => Promise<DesktopKeepAwakeState>;
+    setRemoteAccessAllowed: (allowed: boolean) => Promise<DesktopKeepAwakeState>;
   };
   /**
    * Live desktop frames from the native computer frame tap, desktop app only.
@@ -1038,7 +1228,7 @@ export interface DesktopBridge {
   };
   /**
    * Loudness of the Mac's audio output and/or the microphone, in 0..1, for the
-   * message trail. Desktop on macOS only, in Stable and Beta; the main process
+   * message trail. Desktop on macOS only; the main process
    * refuses it elsewhere. Levels stream only while this window has a source set
    * (`null` stops), and silence arrives once as 0. `microphoneId` picks the
    * input device by `DesktopAudioInputDevice.id`; omitted or `null` follows
@@ -1058,6 +1248,12 @@ export interface DesktopBridge {
    * builds that predate it; until a window reports, the menu keeps its defaults.
    */
   setMenuShortcuts?: (shortcuts: DesktopMenuShortcuts) => Promise<void>;
+  /**
+   * Items waiting on the user outside notifications (SynMate's mates that need the user, Beta
+   * only), added to the Dock badge's count of unread background notifications. Absent on
+   * builds that predate it.
+   */
+  setAttentionBadgeCount?: (count: number) => void;
   onQuitConfirmationRequest: (
     listener: (request: DesktopQuitConfirmationRequest) => void,
   ) => () => void;
@@ -1070,23 +1266,6 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   installUpdate: () => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
-  /** Stable→Beta opt-in surface. Absent on builds that do not ship it. */
-  beta?: {
-    getState: () => Promise<DesktopBetaChannelState>;
-    /** Downloads and installs Synara Beta when missing (macOS), then opens it. */
-    install: () => Promise<DesktopBetaActionResult>;
-    /**
-     * Installs Synara Beta when missing (macOS), writes the import marker, and
-     * launches it to consume the import.
-     */
-    importAndLaunch: () => Promise<DesktopBetaActionResult>;
-    launch: () => Promise<DesktopBetaActionResult>;
-    /**
-     * Beta only: opens stable Synara, optionally moves the beta app to the
-     * Trash (macOS), then quits beta. Beta data stays in the beta home.
-     */
-    leave: (input: { readonly moveToTrash: boolean }) => Promise<DesktopBetaActionResult>;
-  };
   notifications: {
     isSupported: () => Promise<boolean>;
     show: (input: DesktopNotificationInput) => Promise<boolean>;
@@ -1167,6 +1346,19 @@ export interface NativeApi {
     close: (input: TerminalCloseInput) => Promise<void>;
     onEvent: (callback: (event: TerminalEvent) => void) => () => void;
   };
+  /** Absent on older servers. Core editing remains available without language services. */
+  editor?: {
+    debugStart?: (
+      input: EditorDebugStartInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<{ sessionId: string }>;
+    debugAction?: (input: EditorDebugActionInput) => Promise<EditorDebugActionResult>;
+    debugPoll?: (input: EditorDebugPollInput) => Promise<EditorDebugSnapshot>;
+    intelligence: (
+      input: EditorIntelligenceInput,
+      options?: { signal?: AbortSignal },
+    ) => Promise<EditorIntelligenceResult>;
+  };
   projects: {
     discoverScripts: (input: ProjectDiscoverScriptsInput) => Promise<ProjectDiscoverScriptsResult>;
     listDirectories: (input: ProjectListDirectoriesInput) => Promise<ProjectListDirectoriesResult>;
@@ -1192,6 +1384,7 @@ export interface NativeApi {
     resolveOutOfRootFileReference: (
       input: ProjectResolveOutOfRootFileReferenceInput,
     ) => Promise<ProjectResolveOutOfRootFileReferenceResult>;
+    resolveEntry: (input: ProjectResolveEntryInput) => Promise<ProjectResolveEntryResult>;
     createLocalFilePreviewGrant: (
       input: ProjectCreateLocalFilePreviewGrantInput,
     ) => Promise<ProjectCreateLocalFilePreviewGrantResult>;
@@ -1210,6 +1403,7 @@ export interface NativeApi {
   };
   filesystem: {
     browse: (input: FilesystemBrowseInput) => Promise<FilesystemBrowseResult>;
+    createFolder: (input: FilesystemCreateFolderInput) => Promise<string>;
   };
   studio: {
     listThreadOutputs: (
@@ -1315,6 +1509,10 @@ export interface NativeApi {
       input: ExternalMcpRefreshPairingInput,
     ) => Promise<ExternalMcpCreateIntegrationResult>;
     listMcpConnectors: () => Promise<ReadonlyArray<McpConnector>>;
+    listMcpConnectorProposals: () => Promise<ReadonlyArray<McpConnectorProposal>>;
+    resolveMcpConnectorProposal: (
+      input: McpConnectorResolveProposalInput,
+    ) => Promise<McpConnectorResolveProposalResult>;
     connectMcpConnector: (input: McpConnectorConnectInput) => Promise<McpConnectorConnectResult>;
     disconnectMcpConnector: (
       input: McpConnectorDisconnectInput,
@@ -1341,6 +1539,10 @@ export interface NativeApi {
     generateThreadRecap: (
       input: ServerGenerateThreadRecapInput,
     ) => Promise<ServerGenerateThreadRecapResult>;
+    generateComposerPrediction: (
+      input: ServerGenerateComposerPredictionInput,
+      options?: { readonly signal?: AbortSignal },
+    ) => Promise<ServerGenerateComposerPredictionResult>;
     generateAutomationIntent: (
       input: ServerGenerateAutomationIntentInput,
     ) => Promise<ServerGenerateAutomationIntentResult>;
@@ -1357,12 +1559,16 @@ export interface NativeApi {
       input: StatsGetProfileTokenStatsInput,
     ) => Promise<StatsGetProfileTokenStatsResult>;
     getRecap: (input: StatsGetRecapInput) => Promise<StatsGetRecapResult>;
+    getUsageAnalytics: (
+      input: StatsGetUsageAnalyticsInput,
+    ) => Promise<StatsGetUsageAnalyticsResult>;
   };
   provider: {
     getComposerCapabilities: (
       input: ProviderGetComposerCapabilitiesInput,
     ) => Promise<ProviderComposerCapabilities>;
     compactThread: (input: ProviderCompactThreadInput) => Promise<void>;
+    prewarmThread?: (input: ProviderPrewarmThreadInput) => Promise<ProviderPrewarmThreadResult>;
     listCommands: (input: ProviderListCommandsInput) => Promise<ProviderListCommandsResult>;
     listSkills: (input: ProviderListSkillsInput) => Promise<ProviderListSkillsResult>;
     listSkillsCatalog: (input: ProviderSkillsCatalogInput) => Promise<ProviderSkillsCatalogResult>;
@@ -1372,6 +1578,7 @@ export interface NativeApi {
     listAgents: (input: ProviderListAgentsInput) => Promise<ProviderListAgentsResult>;
   };
   orchestration: {
+    supportsSidechatSourceTranscript?: () => boolean;
     getSnapshot: () => Promise<OrchestrationReadModel>;
     getShellSnapshot: () => Promise<OrchestrationShellSnapshot>;
     getThreadDetailSnapshot: (
@@ -1381,10 +1588,19 @@ export interface NativeApi {
       input: OrchestrationSearchThreadsInput,
     ) => Promise<OrchestrationSearchThreadsResult>;
     dispatchCommand: (command: ClientOrchestrationCommand) => Promise<{ sequence: number }>;
+    settleTurnDispatch?: (
+      input: typeof OrchestrationSettleTurnDispatchInput.Type,
+    ) => Promise<OrchestrationSettleTurnDispatchResult>;
     importThread: (
       input: OrchestrationImportThreadInput,
     ) => Promise<OrchestrationImportThreadResult>;
     listProjectImports: (input: ListProjectImportsInput) => Promise<ListProjectImportsResult>;
+    listProjectImportThreads: (
+      input: ListProjectImportThreadsInput,
+    ) => Promise<ListProjectImportThreadsResult>;
+    findProjectImportSessions: (
+      input: FindProjectImportSessionsInput,
+    ) => Promise<FindProjectImportSessionsResult>;
     importProject: (input: ImportProjectInput) => Promise<ImportProjectResult>;
     loadProjectImportHistory: (
       input: LoadProjectImportHistoryInput,
@@ -1420,6 +1636,77 @@ export interface NativeApi {
     onDomainEvent: (callback: (event: OrchestrationEvent) => void) => () => void;
     onShellEvent: (callback: (event: OrchestrationShellStreamItem) => void) => () => void;
     onThreadEvent: (callback: (event: OrchestrationThreadStreamItem) => void) => () => void;
+  };
+  /**
+   * The Synara account session for this machine. The server owns the stored
+   * credentials and every WorkOS round trip; the app only ever sees the state.
+   */
+  account: {
+    /**
+     * The current session, refreshing the access token if it has expired. A
+     * refresh token that can no longer be redeemed reports `signed-out` rather
+     * than failing — an expired session is a state, not an error.
+     */
+    status: () => Promise<AccountStatus>;
+    recordOpening: () => Promise<void>;
+    billingStatus: () => Promise<AccountBillingStatus>;
+    billingCheckout: (input: AccountBillingCheckoutRequest) => Promise<AccountBillingRedirect>;
+    billingPortal: () => Promise<AccountBillingRedirect>;
+    /**
+     * Asks WorkOS to email a 6-digit sign-in code to `email`. Answers the
+     * same shape whether or not the address has an account — signing up and
+     * signing in are one path, decided when the code is redeemed.
+     */
+    sendOtp: (input: AccountSendOtpInput) => Promise<AccountSendOtpResult>;
+    /**
+     * Email OTP sign-in, entirely in-app: redeems the emailed 6-digit code.
+     * The code is a credential forwarded to WorkOS through the server and
+     * account service and stored nowhere along the way — do not log the
+     * input, and do not retain it in component state longer than the form
+     * lives.
+     */
+    authenticateOtp: (input: AccountAuthenticateOtpInput) => Promise<AccountStatus>;
+    /**
+     * Starts the desktop SSO path for one provider: authorization code +
+     * PKCE with a loopback redirect, so "Continue with Google/GitHub"
+     * genuinely deep-links to that provider. The server owns the loopback
+     * listener, the PKCE verifier, and the state; the app only receives the
+     * attempt id and the URL to open.
+     */
+    beginSso: (input: AccountBeginSsoInput) => Promise<AccountBeginSsoResult>;
+    /**
+     * Waits for the browser callback, exchanges the code server-side, and
+     * persists the session. Issued without an RPC timeout; a dropped socket
+     * loses nothing.
+     */
+    completeSso: (
+      input: AccountCompleteSsoInput,
+      options?: { readonly signal?: AbortSignal },
+    ) => Promise<AccountStatus>;
+    /** Abandons a pending SSO attempt, closing its loopback listener. */
+    cancelSso: (input: AccountCompleteSsoInput) => Promise<void>;
+    /**
+     * The account-wide usage summary — the "Account" side of the usage
+     * tab's device/account toggle. Server-brokered like every account call.
+     */
+    usageSummary: (input: AccountUsageSummaryInput) => Promise<UsageSummary>;
+    saveInboxRecap: (input: AccountSaveInboxRecapInput) => Promise<SavedInboxRecap>;
+    listInboxRecaps: (input: ListSavedInboxRecapsInput) => Promise<ListSavedInboxRecapsResponse>;
+    deleteInboxRecap: (input: SavedInboxRecapIdInput) => Promise<void>;
+    /** Writes the profile, and renames the workspace when `workspaceName` differs. */
+    updateProfile: (input: AccountUpdateProfileInput) => Promise<AccountMe>;
+    /**
+     * Uploads a compressed avatar image (base64 over the WS JSON protocol)
+     * and switches the avatar source to "uploaded". Answers the refreshed
+     * `/me`, exactly like updateProfile.
+     */
+    uploadAvatar: (input: AccountUploadAvatarInput) => Promise<AccountMe>;
+    /** Removes the uploaded avatar; the source reverts to "sso" server-side. */
+    deleteAvatar: () => Promise<AccountMe>;
+    deleteAccount: (input: AccountDeleteInput) => Promise<void>;
+    signOut: () => Promise<void>;
+    /** Opens an SSO authorize page this server issued in the system browser. */
+    openVerificationUrl: (input: AccountOpenVerificationUrlInput) => Promise<void>;
   };
   projectAgent: {
     getOverview: (input: ProjectAgentGetOverviewInput) => Promise<ProjectAgentOverview>;
@@ -1479,6 +1766,35 @@ export interface NativeApi {
     unsubscribe: (input: { projectId: string }) => Promise<void>;
     onEvent: (callback: (event: ProjectAgentStreamEvent) => void) => () => void;
   };
+  /** Mates (Beta). Every call fails with "unavailable" on hosts without it. */
+  mates: {
+    list: () => Promise<MatesSnapshot>;
+    ensureMain: (input: MatesEnsureMainInput) => Promise<Mate>;
+    create: (input: MatesCreateInput) => Promise<Mate>;
+    update: (input: MatesUpdateInput) => Promise<Mate>;
+    remove: (input: MatesRemoveInput) => Promise<void>;
+    updateSettings: (input: MatesUpdateSettingsInput) => Promise<MateSettings>;
+    cardAction: (input: MatesCardActionInput) => Promise<MatesCardActionResult>;
+    suggest: (input: MatesSuggestInput) => Promise<MatesSuggestResult>;
+    cancelDelegation: (input: MatesCancelDelegationInput) => Promise<MateDelegation>;
+    mergeProof: (input: MatesMergeProofInput) => Promise<MateMergeProof>;
+    merge: (input: MatesMergeInput) => Promise<MatesMergeResult>;
+    updateBranch: (input: MatesUpdateBranchInput) => Promise<MateMergeProof>;
+    applyLocal: (input: MatesApplyLocalInput) => Promise<MatesApplyLocalResult>;
+    stopAll: (input?: MatesStopAllInput) => Promise<MatesStopAllResult>;
+    react: (input: MatesReactInput) => Promise<MateMessageReactions>;
+    markRead: (input: MatesMarkReadInput) => Promise<Mate>;
+    addRule: (input: MatesAddRuleInput) => Promise<Mate>;
+    removeRule: (input: MatesRemoveRuleInput) => Promise<Mate>;
+    onEvent: (callback: (event: MateStreamEvent) => void) => () => void;
+  };
+  /** Inbox chat recaps (Beta). Every call fails with FEATURE_UNAVAILABLE on hosts without them. */
+  inboxRecaps: {
+    list: (input?: ChatRecapsListInput) => Promise<ChatRecapsListResult>;
+    markRead: (input: ChatRecapsMarkReadInput) => Promise<ChatRecapsMarkReadResult>;
+    markAllRead: () => Promise<ChatRecapsMarkReadResult>;
+    onEvent: (callback: (event: ChatRecapStreamEvent) => void) => () => void;
+  };
   automation: {
     list: (input?: AutomationListInput) => Promise<AutomationListResult>;
     getMemory: (input: AutomationGetMemoryInput) => Promise<AutomationMemory | null>;
@@ -1494,12 +1810,40 @@ export interface NativeApi {
     ) => Promise<AutomationResolveProposalResult>;
     onEvent: (callback: (event: AutomationStreamEvent) => void) => () => void;
   };
+  canvas: {
+    onEvent: (listener: (event: CanvasStreamEvent) => void) => () => void;
+    list: (input: CanvasListInput) => Promise<CanvasListResult>;
+    get: (input: CanvasWorkInput) => Promise<CanvasWork>;
+    getAsset: (input: CanvasAssetInput) => Promise<CanvasAssetData>;
+    copyAssets: (input: CanvasCopyAssetsInput) => Promise<CanvasCopyAssetsResult>;
+    create: (input: CanvasCreateInput) => Promise<CanvasWork>;
+    createFolder: (input: CanvasCreateInput) => Promise<CanvasFolder>;
+    update: (input: CanvasResourceUpdateInput) => Promise<CanvasResource>;
+    duplicate: (input: CanvasDuplicateInput) => Promise<CanvasWork>;
+    changePages: (input: CanvasPageChangeInput) => Promise<CanvasWork>;
+    bindChat: (input: CanvasBindChatInput) => Promise<CanvasWork>;
+    layout: (input: CanvasPageLayoutInput) => Promise<CanvasWork>;
+    editLayers: (input: CanvasEditLayersInput) => Promise<CanvasEditResult>;
+    restoreFrames: (input: CanvasRestoreFramesInput) => Promise<CanvasWork>;
+    changeComments: (input: CanvasCommentChangeInput) => Promise<CanvasWork>;
+    importImage: (input: CanvasImportImageInput) => Promise<CanvasWork>;
+    fontCatalog: () => Promise<CanvasFontCatalog>;
+    addFont: (input: CanvasAddFontInput) => Promise<CanvasWork>;
+    turnActivity: (input: CanvasTurnActivityInput) => Promise<CanvasTurnActivityResult>;
+    restoreTurn: (input: CanvasRestoreTurnInput) => Promise<CanvasWork>;
+    submitRender: (input: CanvasSubmitRenderInput) => Promise<CanvasSubmitRenderResult>;
+    setChatSelection: (input: CanvasChatSelectionInput) => Promise<void>;
+  };
   todo: {
     list: () => Promise<TodoListResult>;
     create: (input: TodoCreateInput) => Promise<Todo>;
     update: (input: TodoUpdateInput) => Promise<Todo>;
     delete: (input: TodoDeleteInput) => Promise<void>;
     onEvent: (callback: (event: TodoStreamEvent) => void) => () => void;
+  };
+  secretRequest: {
+    /** Sends a secret (or a decline) for one pending agent request. */
+    answer: (input: SecretRequestAnswerInput) => Promise<void>;
   };
   browser: BrowserControlMethods & {
     annotations: BrowserAnnotationMethods;

@@ -15,13 +15,18 @@ import { selectRightDockState, useRightDockStore } from "../rightDockStore";
 import { useStore } from "../store";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { afterEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import { terminalRuntimeRegistry } from "./terminal/terminalRuntimeRegistry";
 import { useTerminalStateStore } from "../terminalStateStore";
 import { closeTerminalSurface } from "../hooks/useTerminalSurfaceController";
 import { disposeAndCloseTerminalSession } from "./terminal/terminalSession";
+import TerminalViewport from "./terminal/TerminalViewport";
+import { Menu, MenuPopupBase, MenuTrigger } from "./ui/menu";
+import { PickerPanelShell } from "./chat/PickerPanelShell";
+import { Dialog, DialogPopup } from "./ui/dialog";
+import { SidebarProvider } from "./ui/sidebar";
 
 const api = vi.hoisted(() => ({
   terminal: {
@@ -51,6 +56,8 @@ afterEach(() => {
   api.terminal.close.mockReset();
 });
 
+function noop() {}
+
 function panel(threadId: ThreadId, isVisible: boolean) {
   return (
     <div style={{ width: 720, height: 420 }}>
@@ -70,6 +77,97 @@ function panel(threadId: ThreadId, isVisible: boolean) {
     </div>
   );
 }
+
+it("keeps an open picker focused when the terminal becomes ready late", async () => {
+  const threadId = ThreadId.makeUnsafe("late-terminal-picker");
+  const content = (cwd: string, focusRequestId = 0) => (
+    <div style={{ width: 720, height: 420 }}>
+      <Menu>
+        <MenuTrigger>Choose model</MenuTrigger>
+        <MenuPopupBase>
+          <PickerPanelShell
+            query=""
+            onQueryChange={noop}
+            searchPlaceholder="Search models"
+            autoFocusSearch
+          >
+            Model options
+          </PickerPanelShell>
+        </MenuPopupBase>
+      </Menu>
+      <TerminalViewport
+        threadId={threadId}
+        terminalId="default"
+        terminalLabel="Terminal"
+        cwd={cwd}
+        onSessionExited={vi.fn()}
+        onTerminalMetadataChange={vi.fn()}
+        onTerminalActivityChange={vi.fn()}
+        focusRequestId={focusRequestId}
+        autoFocus
+        isVisible
+      />
+    </div>
+  );
+  const view = await render(content(""));
+  try {
+    const trigger = page.getByRole("button", { name: "Choose model", exact: true });
+    await trigger.click();
+    const search = page.getByPlaceholder("Search models");
+    await expect.element(search).toHaveFocus();
+
+    await view.rerender(content("/tmp"));
+    await expect.poll(() => api.terminal.open.mock.calls.length).toBeGreaterThan(0);
+    for (let frame = 0; frame < 4; frame += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(document.activeElement).toBe(search.element());
+      await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    }
+    await userEvent.keyboard("{Escape}");
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+
+    await view.rerender(content("/tmp", 1));
+    await expect.element(page.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();
+  } finally {
+    await view.unmount();
+  }
+});
+
+it("still focuses a late-ready terminal inside its own authentication dialog", async () => {
+  const threadId = ThreadId.makeUnsafe("provider-auth:late-terminal");
+  const content = (cwd: string) => (
+    <Dialog defaultOpen>
+      <DialogPopup>
+        <div style={{ width: 720, height: 420 }}>
+          <TerminalViewport
+            threadId={threadId}
+            terminalId="default"
+            terminalLabel="Terminal"
+            cwd={cwd}
+            providerAuthInstanceId="test-auth"
+            onSessionExited={vi.fn()}
+            onTerminalMetadataChange={vi.fn()}
+            onTerminalActivityChange={vi.fn()}
+            focusRequestId={0}
+            autoFocus
+            isVisible
+          />
+        </div>
+      </DialogPopup>
+    </Dialog>
+  );
+  const view = await render(content(""));
+  try {
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+    await view.rerender(content("/tmp"));
+    await expect.element(page.getByRole("textbox", { name: "Terminal input" })).toHaveFocus();
+  } finally {
+    await view.unmount();
+    // Authentication runtimes intentionally outlive ordinary chat cleanup.
+    terminalRuntimeRegistry.disposeThread(threadId);
+  }
+});
 
 it.each(["chat-panel", "dock-terminal:chat-panel"])(
   "keeps one interactive viewport across hide/show in %s",
@@ -107,8 +205,6 @@ it.each(["chat-panel", "dock-terminal:chat-panel"])(
     await expect.poll(() => api.terminal.write.mock.calls.length).toBeGreaterThan(0);
     const bounds = document.querySelector('aside[aria-label="Terminal"]')!.getBoundingClientRect();
     expect(bounds.height).toBe(420);
-    if (scope === "chat-panel")
-      await page.screenshot({ path: "../../../../output/playwright/single-terminal-panel.png" });
     await expect(closeTerminalSurface(threadId, false)).resolves.toBe(true);
     expect(useTerminalStateStore.getState().terminalStateByThreadId[threadId]?.terminalOpen).toBe(
       false,
@@ -161,7 +257,7 @@ it("keeps a reopened shell alive when cleanup of the exited shell finishes later
   const threadId = ThreadId.makeUnsafe("reopened-shell");
   const view = await render(panel(threadId, true));
   await expect.poll(() => api.terminal.open.mock.calls.length).toBe(1);
-  let finishClose = () => {};
+  let finishClose: () => void = noop;
   const pendingClose = new Promise<void>((resolve) => {
     finishClose = resolve;
   });
@@ -196,9 +292,14 @@ it("keeps a reopened shell alive when cleanup of the exited shell finishes later
 const dockHostId = ThreadId.makeUnsafe("multiple-dock-terminals");
 const dockProjectId = ProjectId.makeUnsafe("terminal-project");
 
+// Read actions at call time: calling `getState()` on the hook during render is
+// not a hook call and would make React Compiler skip this component.
+function dockStore() {
+  return useRightDockStore.getState();
+}
+
 function TerminalDock() {
   const state = useRightDockStore(selectRightDockState(dockHostId));
-  const store = useRightDockStore.getState();
   return (
     <RightDock
       state={state}
@@ -206,24 +307,24 @@ function TerminalDock() {
       defaultWidth="50vw"
       shouldAcceptWidth={() => true}
       addMenuKinds={["terminal"]}
-      onSelectPane={(paneId) => store.setActivePane(dockHostId, paneId)}
+      onSelectPane={(paneId) => dockStore().setActivePane(dockHostId, paneId)}
       onClosePane={(paneId) => {
         void closeTerminalSurface(dockTerminalThreadId(dockHostId), false, paneId).then(
           (closed) => {
-            if (closed) store.closePane(dockHostId, paneId);
+            if (closed) dockStore().closePane(dockHostId, paneId);
           },
         );
       }}
-      onCollapse={() => store.setDockOpen(dockHostId, false)}
-      onOpenChange={(open) => store.setDockOpen(dockHostId, open)}
-      onAddPane={(kind) => store.openPane(dockHostId, { kind })}
+      onCollapse={() => dockStore().setDockOpen(dockHostId, false)}
+      onOpenChange={(open) => dockStore().setDockOpen(dockHostId, open)}
+      onAddPane={(kind) => dockStore().openPane(dockHostId, { kind })}
       renderPane={(pane, context) => (
         <DockTerminalPane
           hostThreadId={dockHostId}
           paneId={pane.id}
           projectId={dockProjectId}
           isActive={context.isVisible}
-          onClosePanel={() => store.closePane(dockHostId, pane.id)}
+          onClosePanel={() => dockStore().closePane(dockHostId, pane.id)}
         />
       )}
     />
@@ -253,10 +354,12 @@ it("opens independent shells through the plus menu and keeps siblings interactiv
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   const view = await render(
     <QueryClientProvider client={client}>
-      <div style={{ display: "flex", width: 1280, height: 800 }}>
-        <div style={{ flex: 1 }}>Chat</div>
-        <TerminalDock />
-      </div>
+      <SidebarProvider>
+        <div style={{ display: "flex", width: 1280, height: 800 }}>
+          <div style={{ flex: 1 }}>Chat</div>
+          <TerminalDock />
+        </div>
+      </SidebarProvider>
     </QueryClientProvider>,
   );
   const scopeId = dockTerminalThreadId(dockHostId);
@@ -298,7 +401,6 @@ it("opens independent shells through the plus menu and keeps siblings interactiv
         terminalId: sessions[2],
       });
     expect(api.terminal.open.mock.calls).toHaveLength(3);
-    await page.screenshot({ path: "../../../../output/playwright/multiple-dock-terminals.png" });
     await tabs.nth(0).click();
     api.terminal.onEvent.mock.lastCall![0]({
       type: "exited",

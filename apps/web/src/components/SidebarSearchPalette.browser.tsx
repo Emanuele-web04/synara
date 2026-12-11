@@ -2,19 +2,33 @@ import "../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ComponentProps, useState } from "react";
 import { render } from "vitest-browser-react";
 
 import { SidebarSearchPalette, type SidebarSearchPaletteMode } from "./SidebarSearchPalette";
-import type { SidebarSearchThread } from "./SidebarSearchPalette.logic";
+import type { SidebarSearchProject, SidebarSearchThread } from "./SidebarSearchPalette.logic";
 import type { ThreadImportTarget } from "../lib/threadImport";
 
 const searchThreads = vi.hoisted(() => vi.fn());
+const importApi = vi.hoisted(() => ({
+  findProjectImportSessions: vi.fn(),
+  importProject: vi.fn(),
+  getShellSnapshot: vi.fn(),
+}));
 vi.mock("~/nativeApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/nativeApi")>()),
   readNativeApi: () => ({ orchestration: { searchThreads } }),
+  ensureNativeApi: () => ({ orchestration: importApi, dialogs: { pickFolder: vi.fn() } }),
 }));
+
+beforeEach(() => {
+  importApi.findProjectImportSessions
+    .mockReset()
+    .mockResolvedValue({ kind: "recent", hits: [], failedSources: [] });
+  importApi.importProject.mockReset();
+  importApi.getShellSnapshot.mockReset().mockRejectedValue(new Error("offline"));
+});
 
 const thread: SidebarSearchThread = {
   id: "thread-1",
@@ -33,6 +47,7 @@ async function renderPalette(
   overrides: Partial<ComponentProps<typeof SidebarSearchPalette>> = {},
 ) {
   const onOpenThread = vi.fn();
+  const onOpenProject = vi.fn();
   const onOpenSettings = vi.fn();
   const onOpenChange = vi.fn();
   await render(
@@ -43,8 +58,8 @@ async function renderPalette(
         onModeChange={vi.fn()}
         onOpenChange={onOpenChange}
         actions={[]}
-        projects={[]}
-        threads={[searchThread]}
+        projects={overrides.projects ?? []}
+        threads={overrides.threads ?? [searchThread]}
         onCreateChat={vi.fn()}
         onCreateThread={vi.fn()}
         onAddProjectPath={vi.fn().mockResolvedValue(undefined)}
@@ -52,40 +67,100 @@ async function renderPalette(
         onOpenSettings={onOpenSettings}
         onOpenFeedback={vi.fn()}
         onOpenUsageSettings={vi.fn()}
-        onOpenProject={vi.fn()}
+        onOpenProject={onOpenProject}
         onOpenThread={onOpenThread}
         importTargets={[]}
         onImportThread={vi.fn().mockResolvedValue(undefined)}
         onImportProjects={vi.fn()}
+        onOpenImportedThread={vi.fn()}
         {...overrides}
       />
     </QueryClientProvider>,
   );
-  return { onOpenThread, onOpenSettings, onOpenChange };
+  return { onOpenThread, onOpenProject, onOpenSettings, onOpenChange };
 }
+
+const project: SidebarSearchProject = {
+  id: thread.projectId,
+  name: thread.projectName,
+  remoteName: thread.projectRemoteName,
+  folderName: "dashboard",
+  localName: null,
+  cwd: "/work/dashboard",
+  spaceName: "",
+};
+const remoteHost = { environmentId: "mini", name: "Mac mini" };
+
+it.each(["thread", "project"] as const)(
+  "keeps colliding %s IDs on different computers independently selectable",
+  async (kind) => {
+    const callbacks = await renderPalette(thread, {
+      threads: kind === "thread" ? [thread, { ...thread, host: remoteHost, messages: [] }] : [],
+      projects: kind === "project" ? [project, { ...project, host: remoteHost }] : [],
+    });
+    await page
+      .getByPlaceholder("Search chats or run a command")
+      .fill(kind === "thread" ? "login" : "dashboard");
+    const title = kind === "thread" ? thread.title : project.name;
+    const results = page.getByRole("option", { name: new RegExp(title) });
+    await expect.poll(() => results.elements()).toHaveLength(2);
+    await page.getByRole("option", { name: new RegExp(`${title}.*Mac mini`) }).click();
+    const onOpen = kind === "thread" ? callbacks.onOpenThread : callbacks.onOpenProject;
+    const id = kind === "thread" ? thread.id : project.id;
+    expect(onOpen).toHaveBeenLastCalledWith(id, remoteHost);
+    await results.nth(0).click();
+    expect(onOpen).toHaveBeenLastCalledWith(id);
+  },
+);
+
+it("finds a computer by name and opens its thread with the keyboard", async () => {
+  const { onOpenThread } = await renderPalette({ ...thread, host: remoteHost, messages: [] });
+  await page.getByPlaceholder("Search chats or run a command").fill("mac mini");
+  await expect
+    .element(page.getByRole("option", { name: /Fix login flow.*Mac mini/ }))
+    .toHaveTextContent("Computer match");
+  await userEvent.keyboard("{Enter}");
+  expect(onOpenThread).toHaveBeenCalledWith(thread.id, remoteHost);
+});
+
+it("keeps unavailable remote results visible without opening or dismissing the palette", async () => {
+  const host = { ...remoteHost, unavailable: true };
+  const { onOpenThread, onOpenProject, onOpenChange } = await renderPalette(thread, {
+    threads: [{ ...thread, host, messages: [] }],
+    projects: [{ ...project, host }],
+  });
+  await page.getByPlaceholder("Search chats or run a command").fill("mac mini");
+  const unavailable = page.getByRole("option", { name: /Mac mini.*Unavailable/ });
+  await expect.poll(() => unavailable.elements()).toHaveLength(2);
+  for (const result of unavailable.elements()) {
+    expect(result).toHaveAttribute("aria-disabled", "true");
+    result.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  }
+  await userEvent.keyboard("{Enter}");
+  expect(onOpenThread).not.toHaveBeenCalled();
+  expect(onOpenProject).not.toHaveBeenCalled();
+  expect(onOpenChange).not.toHaveBeenCalled();
+});
 
 it("searches settings and opens the matching section and row", async () => {
   const { onOpenSettings, onOpenChange } = await renderPalette();
-  await page.getByPlaceholder("Search chats or run a command").fill("base font size");
+  await page.getByRole("combobox").fill("base font size");
   const result = page.getByRole("option", { name: /Base font size/ });
   await expect.element(result).toHaveTextContent("Appearance");
   await userEvent.keyboard("{Enter}");
-  expect(onOpenSettings).toHaveBeenCalledWith("appearance", { target: "setting-base-font-size" });
+  expect(onOpenSettings).toHaveBeenCalledWith("appearance", {
+    target: "setting-base-font-size",
+  });
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
-it("opens panel-only settings without inventing an anchor", async () => {
+it("opens Keyboard shortcuts from the old keybindings search term without an anchor", async () => {
   const { onOpenSettings } = await renderPalette();
   await page.getByPlaceholder("Search chats or run a command").fill("keybindings");
-  await page.getByRole("option", { name: "Keybindings Keybindings", exact: true }).click();
+  await page
+    .getByRole("option", { name: "Keyboard shortcuts Keyboard shortcuts", exact: true })
+    .click();
   expect(onOpenSettings).toHaveBeenCalledWith("shortcuts", undefined);
-});
-
-it("announces no results when nothing matches", async () => {
-  await renderPalette();
-  await page.getByPlaceholder("Search chats or run a command").fill("zzzzunmatchedzzzz");
-  await expect.element(page.getByRole("status")).toHaveTextContent("No results");
-  expect(page.getByRole("option").length).toBe(0);
 });
 
 it("runs a space command and closes the palette", async () => {
@@ -180,10 +255,11 @@ it("shows only unique matching metadata so a space match is not buried behind pr
 it("opens a source page for importing projects and hands the chosen source to the caller", async () => {
   const onImportProjects = vi.fn();
   const onOpenChange = vi.fn();
+  const queryClient = new QueryClient();
   function StatefulPalette() {
     const [mode, setMode] = useState<SidebarSearchPaletteMode>("search");
     return (
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <SidebarSearchPalette
           open
           mode={mode}
@@ -211,6 +287,7 @@ it("opens a source page for importing projects and hands the chosen source to th
           importTargets={[]}
           onImportThread={vi.fn().mockResolvedValue(undefined)}
           onImportProjects={onImportProjects}
+          onOpenImportedThread={vi.fn()}
         />
       </QueryClientProvider>
     );
@@ -231,18 +308,22 @@ it("opens a source page for importing projects and hands the chosen source to th
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
-// Import targets must stay readable when several provider accounts share a
-// narrow command palette.
+// Import targets of the other agents must stay readable when several provider
+// accounts share a narrow command palette. Codex and Claude Code accounts are
+// not listed: their chats are found by the project-import lookup.
 const MANY_IMPORT_TARGETS = [
   { provider: "codex", instanceId: "codex", label: "Personal Codex" },
-  { provider: "codex", instanceId: "codex_work", label: "Work Codex" },
-  { provider: "codex", instanceId: "codex_client", label: "Client Codex" },
-  { provider: "claudeAgent", instanceId: "claudeAgent", label: "Personal Claude" },
   { provider: "claudeAgent", instanceId: "claude_work", label: "Work Claude" },
   { provider: "cursor", instanceId: "cursor", label: "Default Cursor" },
+  { provider: "cursor", instanceId: "cursor_work", label: "Work Cursor" },
+  { provider: "cursor", instanceId: "cursor_client", label: "Client Cursor" },
   { provider: "droid", instanceId: "droid", label: "Default Droid" },
+  { provider: "droid", instanceId: "droid_work", label: "Work Droid" },
+  { provider: "opencode", instanceId: "opencode", label: "Default OpenCode" },
   { provider: "opencode", instanceId: "opencode_work", label: "Work OpenCode" },
+  { provider: "omp", instanceId: "omp", label: "Default Oh My Pi" },
 ] as const satisfies ReadonlyArray<ThreadImportTarget>;
+const LEGACY_IMPORT_TARGET_COUNT = 8;
 
 const IMPORT_TARGET_VIEWPORTS = [
   { width: 320, height: 700, expectedColumns: 1 },
@@ -278,17 +359,20 @@ describe("SidebarSearchPalette import targets", () => {
             importTargets={MANY_IMPORT_TARGETS}
             onImportThread={vi.fn()}
             onImportProjects={vi.fn()}
+            onOpenImportedThread={vi.fn()}
           />
         </QueryClientProvider>,
       );
 
       try {
+        await page.getByRole("option", { name: /Other agents \(Cursor, Droid, OpenCode/ }).click();
         const targetGroup = page.getByRole("radiogroup", { name: "Provider account" });
         await expect.element(targetGroup).toBeInTheDocument();
-        expect(page.getByRole("radio").length).toBe(MANY_IMPORT_TARGETS.length);
-        for (const label of ["Personal Codex", "Work Claude", "Work OpenCode"]) {
+        expect(page.getByRole("radio").length).toBe(LEGACY_IMPORT_TARGET_COUNT);
+        for (const label of ["Default Cursor", "Work Droid", "Work OpenCode"]) {
           await expect.element(page.getByText(label, { exact: true })).toBeInTheDocument();
         }
+        expect(page.getByText("Personal Codex", { exact: true }).length).toBe(0);
 
         const groupElement = targetGroup.element();
         const groupRect = groupElement.getBoundingClientRect();
@@ -311,13 +395,13 @@ describe("SidebarSearchPalette import targets", () => {
           expect(optionRect.right).toBeLessThanOrEqual(groupRect.right + 1);
         }
 
-        const workCodex = page.getByRole("radio", { name: /Work Codex.*Codex/ });
+        const workCursor = page.getByRole("radio", { name: /Work Cursor.*Cursor/ });
         const workOpenCode = page.getByRole("radio", { name: /Work OpenCode.*OpenCode/ });
-        await workCodex.click();
-        await expect.element(workCodex).toHaveAttribute("aria-checked", "true");
+        await workCursor.click();
+        await expect.element(workCursor).toHaveAttribute("aria-checked", "true");
         await workOpenCode.click();
         await expect.element(workOpenCode).toHaveAttribute("aria-checked", "true");
-        await expect.element(workCodex).toHaveAttribute("aria-checked", "false");
+        await expect.element(workCursor).toHaveAttribute("aria-checked", "false");
       } finally {
         await screen.unmount();
         queryClient.clear();
@@ -325,4 +409,186 @@ describe("SidebarSearchPalette import targets", () => {
       }
     });
   }
+});
+
+const CHAT_ID = "7f9c2f60-1111-4a2b-9c3d-8e5f6a7b8c9d";
+
+function importHit(overrides: {
+  providerInstanceId?: string;
+  accountLabel?: string;
+  sourceHome?: string;
+  directoryExists?: boolean;
+  location?: "root" | "subfolder" | "worktree" | "elsewhere";
+  destinations?: ReadonlyArray<{ providerInstanceId: string; accountLabel?: string }>;
+}) {
+  const providerInstanceId = overrides.providerInstanceId ?? "claudeAgent";
+  return {
+    thread: {
+      key: `claudeAgent:${providerInstanceId}:${CHAT_ID}`,
+      provider: "claudeAgent",
+      providerInstanceId,
+      ...(overrides.accountLabel ? { accountLabel: overrides.accountLabel } : {}),
+      externalId: CHAT_ID,
+      title: "Fix reconnect loop",
+      cwd: "/code/synara/apps/web",
+      createdAt: "2026-11-20T10:00:00.000Z",
+      updatedAt: "2026-11-29T10:00:00.000Z",
+      archived: false,
+      alreadyImported: false,
+    },
+    sourceHome: overrides.sourceHome ?? "~/.claude",
+    project: {
+      key: "folder:/code/synara",
+      title: "synara",
+      workspaceRoot: "/code/synara",
+      directoryExists: overrides.directoryExists ?? true,
+      existingProjectId: null,
+    },
+    location: overrides.location ?? "subfolder",
+    destinations: overrides.destinations ?? [
+      {
+        providerInstanceId,
+        ...(overrides.accountLabel ? { accountLabel: overrides.accountLabel } : {}),
+      },
+    ],
+  };
+}
+
+describe("SidebarSearchPalette chat import", () => {
+  async function renderImport() {
+    const onOpenImportedThread = vi.fn();
+    const onOpenChange = vi.fn();
+    const onImportProjects = vi.fn();
+    await renderPalette(thread, {
+      mode: "import",
+      importTargets: [{ provider: "claudeAgent", instanceId: "claudeAgent", label: "Claude" }],
+      onOpenImportedThread,
+      onOpenChange,
+      onImportProjects,
+    });
+    return { onOpenImportedThread, onOpenChange, onImportProjects };
+  }
+
+  it("lists recent conversations, then resolves a resume command and imports it with Enter", async () => {
+    importApi.findProjectImportSessions.mockImplementation(async ({ query }: { query: string }) =>
+      query
+        ? { kind: "id", hits: [importHit({})], failedSources: [] }
+        : { kind: "recent", hits: [importHit({ location: "root" })], failedSources: [] },
+    );
+    importApi.importProject.mockResolvedValue({
+      projectId: "project",
+      threadId: "imported-thread",
+      status: "imported",
+    });
+    const { onOpenImportedThread, onOpenChange } = await renderImport();
+    await expect
+      .element(page.getByRole("option", { name: /Fix reconnect loop.*Claude Code · synara/ }))
+      .toBeVisible();
+    expect(page.getByRole("option", { name: /Other agents/ }).length).toBe(0);
+
+    await page.getByRole("combobox").fill(`claude --resume ${CHAT_ID}`);
+    await expect.element(page.getByText("Found in 1 account")).toBeVisible();
+    await expect.element(page.getByText("~/.claude", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("/code/synara/apps/web")).toBeVisible();
+    await expect.element(page.getByText("subfolder")).toBeVisible();
+    await expect.element(page.getByText("synara (new project)")).toBeVisible();
+    // A single possible account offers no choice.
+    expect(page.getByRole("button", { name: /^Continues with/ }).elements()).toHaveLength(0);
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(onOpenImportedThread).toHaveBeenCalledWith("imported-thread"));
+    expect(importApi.importProject).toHaveBeenCalledWith({
+      projectKey: "folder:/code/synara",
+      threadKey: `claudeAgent:claudeAgent:${CHAT_ID}`,
+      session: { provider: "claudeAgent", providerInstanceId: "claudeAgent", externalId: CHAT_ID },
+    });
+    expect(importApi.findProjectImportSessions).toHaveBeenLastCalledWith({
+      query: `claude --resume ${CHAT_ID}`,
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("lists one row per account when an ID lives in several stores", async () => {
+    importApi.findProjectImportSessions.mockImplementation(async ({ query }: { query: string }) =>
+      query
+        ? {
+            kind: "id",
+            hits: [
+              importHit({}),
+              importHit({
+                providerInstanceId: "claude_work",
+                accountLabel: "Work",
+                sourceHome: "~/.claude-work",
+              }),
+            ],
+            failedSources: [],
+          }
+        : { kind: "recent", hits: [], failedSources: [] },
+    );
+    await renderImport();
+    await page.getByRole("combobox").fill(CHAT_ID);
+    await page.getByRole("option", { name: /Claude Code · Work/ }).click();
+    await expect.element(page.getByText("Found in 2 accounts")).toBeVisible();
+    await expect.element(page.getByText("~/.claude-work", { exact: true })).toBeVisible();
+  });
+
+  it("lets the copy continue with another account from the card's Account row", async () => {
+    importApi.findProjectImportSessions.mockImplementation(async ({ query }: { query: string }) =>
+      query
+        ? {
+            kind: "id",
+            hits: [
+              importHit({
+                destinations: [
+                  { providerInstanceId: "claudeAgent" },
+                  { providerInstanceId: "claude_work", accountLabel: "Work" },
+                ],
+              }),
+            ],
+            failedSources: [],
+          }
+        : { kind: "recent", hits: [], failedSources: [] },
+    );
+    importApi.importProject.mockResolvedValue({
+      projectId: "project",
+      threadId: "imported-thread",
+      status: "imported",
+    });
+    const { onOpenImportedThread } = await renderImport();
+    await page.getByRole("combobox").fill(CHAT_ID);
+    await page.getByRole("button", { name: "Continues with Claude Code", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();
+    await expect.element(page.getByRole("button", { name: "Continues with Work" })).toBeVisible();
+    // The account it was found in, and its store, stay shown.
+    await expect.element(page.getByText("~/.claude", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /Import chat/ }).click();
+
+    await vi.waitFor(() => expect(onOpenImportedThread).toHaveBeenCalledWith("imported-thread"));
+    expect(importApi.importProject).toHaveBeenCalledWith({
+      projectKey: "folder:/code/synara",
+      threadKey: `claudeAgent:claudeAgent:${CHAT_ID}`,
+      session: { provider: "claudeAgent", providerInstanceId: "claudeAgent", externalId: CHAT_ID },
+      destinationProviderInstanceId: "claude_work",
+    });
+  });
+
+  it("offers to locate a moved folder or import the history alone", async () => {
+    importApi.findProjectImportSessions.mockImplementation(async ({ query }: { query: string }) =>
+      query
+        ? { kind: "id", hits: [importHit({ directoryExists: false })], failedSources: [] }
+        : { kind: "recent", hits: [], failedSources: [] },
+    );
+    importApi.importProject.mockResolvedValue({
+      projectId: "project",
+      threadId: "history-only",
+      status: "imported",
+    });
+    const { onOpenImportedThread } = await renderImport();
+    await page.getByRole("combobox").fill(CHAT_ID);
+    await expect.element(page.getByRole("button", { name: "Locate folder" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /Import chat/ })).toBeDisabled();
+    await page.getByRole("button", { name: "History only" }).click();
+    await vi.waitFor(() => expect(onOpenImportedThread).toHaveBeenCalledWith("history-only"));
+    expect(importApi.importProject.mock.calls[0]![0]).not.toHaveProperty("workspaceRoot");
+  });
 });

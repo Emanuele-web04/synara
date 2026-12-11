@@ -59,7 +59,11 @@ export function applyGroupWorkerRoutingDefaults(input: {
   const draftStore = useComposerDraftStore.getState();
   const modelSelection = input.defaults.modelSelection;
   if (modelSelection) {
-    const status = findProviderStatus(input.providerStatuses, modelSelection.provider);
+    const status = findProviderStatus(
+      input.providerStatuses,
+      modelSelection.provider,
+      modelSelection.instanceId ?? modelSelection.provider,
+    );
     if (input.providerStatuses.length === 0 || isProviderUsable(status)) {
       draftStore.setModelSelection(input.threadId, modelSelection);
     } else {
@@ -69,6 +73,28 @@ export function applyGroupWorkerRoutingDefaults(input: {
   if (input.defaults.providerOptions) {
     draftStore.setProviderOptionsForDispatch(input.threadId, input.defaults.providerOptions);
   }
+}
+
+export function isGroupContainerThreadCandidate(input: {
+  readonly projectId: ProjectId;
+  readonly entryPoint: ThreadPrimarySurface;
+}): boolean {
+  if (input.entryPoint !== "chat") {
+    return false;
+  }
+  const project = useStore
+    .getState()
+    .projects.find((candidate) => candidate.id === input.projectId);
+  if (!project) {
+    return false;
+  }
+  const paths = useWorkspacePathsStore.getState();
+  return isGroupContainerProject(project, {
+    homeDir: paths.homeDir,
+    chatWorkspaceRoot: paths.chatWorkspaceRoot,
+    studioWorkspaceRoot: paths.studioWorkspaceRoot,
+    groupsWorkspaceRoot: paths.groupsWorkspaceRoot,
+  });
 }
 
 // A fresh chat draft minted inside a group container inherits the group's
@@ -82,24 +108,7 @@ export async function resolveGroupContainerThreadDefaults(input: {
   readonly projectId: ProjectId;
   readonly entryPoint: ThreadPrimarySurface;
 }): Promise<ContainerThreadDefaults | null> {
-  if (input.entryPoint !== "chat") {
-    return null;
-  }
-  const project = useStore
-    .getState()
-    .projects.find((candidate) => candidate.id === input.projectId);
-  if (!project) {
-    return null;
-  }
-  const paths = useWorkspacePathsStore.getState();
-  if (
-    !isGroupContainerProject(project, {
-      homeDir: paths.homeDir,
-      chatWorkspaceRoot: paths.chatWorkspaceRoot,
-      studioWorkspaceRoot: paths.studioWorkspaceRoot,
-      groupsWorkspaceRoot: paths.groupsWorkspaceRoot,
-    })
-  ) {
+  if (!isGroupContainerThreadCandidate(input)) {
     return null;
   }
   return resolveGroupWorkerRoutingDefaults({ groupProjectId: input.projectId });

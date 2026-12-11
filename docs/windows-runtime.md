@@ -28,7 +28,7 @@ Use `prepareProcess` from `@synara/shared/platformProcess` when a launch plan mu
 - `.cmd` and `.bat` routing through a shell-free `cmd.exe` plan;
 - Windows argument serialization and `windowsVerbatimArguments`;
 - WSL UNC detection and `wsl.exe` dispatch;
-- fail-fast `ExecutableNotFoundError` when `requireExecutable` is enabled (Node runtime only);
+- fail-fast `ExecutableNotFoundError` when `requireExecutable` is enabled (Node runtime only), preceded by `WorkingDirectoryNotFoundError` when the launch `cwd` is missing or not a directory, because a spawn into a missing `cwd` fails with the same ENOENT as a missing executable;
 - qualified relative commands such as `./bin/tool` resolved against the launch `cwd`, exactly as the child would see them.
 
 Node callers should normally use `spawnProcess`, `spawnProcessSync`, or `execProcessFile` from `@synara/shared/processRuntime`. Effect callers use `makeEffectProcessCommand` from `apps/server/src/platform/effectProcessRuntime.ts`; it has no `requireExecutable` because the Effect spawner is injectable and a missing executable surfaces as the spawner's own ENOENT error.
@@ -42,6 +42,8 @@ Application and provider code must not set `shell`, `windowsHide`, or `windowsVe
 The desktop hydrates the GUI process environment before starting the backend. Windows uses the persisted machine and user environment; macOS and Linux use their existing login-shell or launchctl paths.
 
 Provider launch code receives an already resolved environment. Provider-specific environment builders may filter credentials or set supported provider variables, but they must not rediscover the host PATH.
+
+When the installed Pi SDK selects environment transport for Bash, Synara's process supervisor sets `PI_BASH_COMMAND` from the tool invocation after applying the provider account environment. The shell receives the SDK's runner arguments and the command in its launch environment.
 
 ## Provider startup lifecycle
 

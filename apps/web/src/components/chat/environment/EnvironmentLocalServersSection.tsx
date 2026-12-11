@@ -25,6 +25,7 @@ import {
   EnvironmentRowBody,
   EnvironmentRowChevron,
 } from "./EnvironmentRow";
+import { useTranslation } from "~/i18n";
 
 function describeServerCount(count: number): string {
   if (count === 0) return "No servers running";
@@ -39,14 +40,16 @@ function LocalServersRefreshButton({
   refreshing: boolean;
   onRefresh: () => void;
 }) {
+  const { t } = useTranslation();
+
   return (
     <MenuItem
       closeOnClick={false}
       disabled={refreshing}
       onClick={onRefresh}
-      aria-label="Refresh local servers"
-      title="Refresh"
-      className="inline-flex size-5 items-center justify-center rounded-md p-0 text-muted-foreground/60 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)] data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]"
+      aria-label={t("computer:panel_refreshLocalServers")}
+      title={t("chat:list_refreshAriaLabel")}
+      className="inline-flex size-5 items-center justify-center rounded-md p-0 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)] data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]"
     >
       <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
     </MenuItem>
@@ -91,7 +94,7 @@ function LocalServerRow({
         onClick={() => onStop(server)}
         aria-label={stopHint}
         title={stopHint}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground/70 transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_12%,transparent)] hover:text-destructive data-highlighted:bg-[color-mix(in_srgb,var(--destructive)_12%,transparent)] data-highlighted:text-destructive data-disabled:text-muted-foreground/30 data-disabled:hover:bg-transparent data-disabled:hover:text-muted-foreground/30"
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md p-0 text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_12%,transparent)] hover:text-destructive data-highlighted:bg-[color-mix(in_srgb,var(--destructive)_12%,transparent)] data-highlighted:text-destructive data-disabled:text-[var(--color-text-foreground-tertiary)] data-disabled:hover:bg-transparent data-disabled:hover:text-[var(--color-text-foreground-tertiary)]"
       >
         {stopping ? (
           <RefreshCwIcon className="size-3.5 animate-spin" />
@@ -115,14 +118,18 @@ function LocalServersPlaceholder({
 }) {
   return (
     <div className="flex flex-col items-center gap-1 px-3 py-3 text-center">
-      <span className="text-muted-foreground/40">{icon}</span>
+      <span className="text-[var(--color-text-foreground-tertiary)]">{icon}</span>
       <span className="text-ui text-muted-foreground">{title}</span>
-      {subtitle ? <span className="text-ui-xs text-muted-foreground/60">{subtitle}</span> : null}
+      {subtitle ? (
+        <span className="text-ui-xs text-[var(--color-text-foreground-tertiary)]">{subtitle}</span>
+      ) : null}
     </div>
   );
 }
 
 export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }) {
+  const { t } = useTranslation();
+
   const queryClient = useQueryClient();
   const localServersQuery = useQuery(serverLocalServersQueryOptions(enabled));
   const stopLocalServerMutation = useMutation(
@@ -137,13 +144,11 @@ export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }
   const trailing = (
     <>
       {isBusy ? (
-        <RefreshCwIcon className="size-3 animate-spin text-[var(--color-text-foreground-secondary)]" />
+        <RefreshCwIcon className="size-3 animate-spin text-muted-foreground" />
       ) : (
         <span className="flex items-center gap-1.5">
           {serverCount > 0 ? <StatusDot className="bg-success" aria-hidden /> : null}
-          <span className="text-ui-sm tabular-nums text-[var(--color-text-foreground-secondary)]">
-            {serverCount}
-          </span>
+          <span className="text-ui-sm tabular-nums text-muted-foreground">{serverCount}</span>
         </span>
       )}
       <EnvironmentRowChevron />
@@ -155,14 +160,16 @@ export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }
       <MenuTrigger render={<button type="button" className={ENVIRONMENT_ROW_CLASS_NAME} />}>
         <EnvironmentRowBody
           icon={<GlobeIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
-          label="Local Servers"
+          label={t("chat:localServers_label")}
           trailing={trailing}
         />
       </MenuTrigger>
       <ComposerPickerMenuPopup align="start" side="bottom" className="w-72 min-w-72">
         <div className="flex items-center justify-between gap-2 pb-0.5 pl-2 pr-3 pt-px">
-          <span className="truncate text-ui-xs font-normal text-muted-foreground/50">
-            {localServersQuery.isLoading ? "Scanning ports…" : describeServerCount(serverCount)}
+          <span className="truncate text-ui-xs font-normal text-[var(--color-text-foreground-tertiary)]">
+            {localServersQuery.isLoading
+              ? t("chat:scanningPorts")
+              : describeServerCount(serverCount)}
           </span>
           <LocalServersRefreshButton
             refreshing={localServersQuery.isFetching}
@@ -173,12 +180,12 @@ export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }
         {localServersQuery.isLoading ? (
           <LocalServersPlaceholder
             icon={<RefreshCwIcon className="size-4 animate-spin" />}
-            title="Scanning local ports"
+            title={t("chat:localServers_scanningLocalPorts")}
           />
         ) : localServersQuery.isError ? (
           <LocalServersPlaceholder
             icon={<GlobeIcon className="size-4" />}
-            title="Couldn't scan local ports"
+            title={t("chat:couldnTScanLocalPorts")}
             subtitle={
               localServersQuery.error instanceof Error
                 ? localServersQuery.error.message
@@ -188,7 +195,7 @@ export function EnvironmentLocalServersSection({ enabled }: { enabled: boolean }
         ) : serverCount === 0 ? (
           <LocalServersPlaceholder
             icon={<GlobeIcon className="size-4" />}
-            title="No servers running"
+            title={t("chat:noServersRunning")}
             subtitle="Local dev servers will appear here."
           />
         ) : (

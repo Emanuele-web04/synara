@@ -22,11 +22,13 @@ import {
 import { Input } from "./ui/input";
 import {
   SPACE_ICON_OPTIONS,
+  SPACE_ICON_LABEL_KEYS,
   SpaceIcon,
   VOID_SPACE_ICON_OPTIONS,
   type SpaceIconValue,
 } from "./SpaceIcon";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 const FIELD_LABEL_CLASS_NAME = dialogFieldLabelClassName;
 
@@ -45,18 +47,18 @@ export interface SpaceEditorValue {
  */
 export type SpaceEditorMode = "create" | "edit" | "void";
 
-export function SpaceEditorDialog(props: {
-  open: boolean;
-  mode: SpaceEditorMode;
-  initialValue?: SpaceEditorValue | undefined;
-  /** Names already taken by another Space (or by Void), which this one may not collide with. */
-  existingNames: ReadonlyArray<string>;
-  onOpenChange: (open: boolean) => void;
-  onSubmit: (value: SpaceEditorValue) => Promise<void> | void;
-}) {
-  const isVoid = props.mode === "void";
-  const iconOptions = isVoid ? VOID_SPACE_ICON_OPTIONS : SPACE_ICON_OPTIONS;
-  const defaultIcon: SpaceIconValue = isVoid ? DEFAULT_VOID_SPACE_ICON : DEFAULT_SPACE_ICON;
+/**
+ * The form fields, seeded on the closed -> open transition only. Seeding happens during
+ * render so the first open frame already shows the seeded values. `initialValue` is
+ * recomputed from the live snapshot every render, so seeding whenever it changes would let
+ * a rename from another window overwrite the name the user is part-way through typing.
+ */
+function useSpaceEditorFields(
+  open: boolean,
+  mode: SpaceEditorMode,
+  initialValue: SpaceEditorValue | undefined,
+  defaultIcon: SpaceIconValue,
+) {
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<SpaceIconValue>(defaultIcon);
   /**
@@ -67,30 +69,70 @@ export function SpaceEditorDialog(props: {
   const [iconPinned, setIconPinned] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [seededOpen, setSeededOpen] = useState(false);
+  if (open !== seededOpen) {
+    setSeededOpen(open);
+    if (open) {
+      setName(initialValue?.name ?? "");
+      setIcon(initialValue?.icon ?? defaultIcon);
+      setIconPinned(mode !== "create");
+      setSubmitting(false);
+      setSubmitError(null);
+    }
+  }
+  return {
+    name,
+    setName,
+    icon,
+    setIcon,
+    iconPinned,
+    setIconPinned,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+  };
+}
+
+export function SpaceEditorDialog(props: {
+  open: boolean;
+  mode: SpaceEditorMode;
+  initialValue?: SpaceEditorValue | undefined;
+  /** Names already taken by another Space (or by Void), which this one may not collide with. */
+  existingNames: ReadonlyArray<string>;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (value: SpaceEditorValue) => Promise<void> | void;
+}) {
+  const { t } = useTranslation();
+
+  const isVoid = props.mode === "void";
+  const iconOptions = isVoid ? VOID_SPACE_ICON_OPTIONS : SPACE_ICON_OPTIONS;
+  const defaultIcon: SpaceIconValue = isVoid ? DEFAULT_VOID_SPACE_ICON : DEFAULT_SPACE_ICON;
+  const {
+    name,
+    setName,
+    icon,
+    setIcon,
+    iconPinned,
+    setIconPinned,
+    submitting,
+    setSubmitting,
+    submitError,
+    setSubmitError,
+  } = useSpaceEditorFields(props.open, props.mode, props.initialValue, defaultIcon);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const openedRef = useRef(false);
   const fieldId = useId();
   const nameInputId = `${fieldId}-name`;
   const nameErrorId = `${fieldId}-name-error`;
   const iconLegendId = `${fieldId}-icon-legend`;
 
   useEffect(() => {
-    // Seed on the closed -> open transition only. `initialValue` is recomputed from the
-    // live snapshot every render, so seeding whenever it changes would let a rename from
-    // another window overwrite the name the user is part-way through typing here.
-    if (props.open === openedRef.current) return;
-    openedRef.current = props.open;
     if (!props.open) return;
-    setName(props.initialValue?.name ?? "");
-    setIcon(props.initialValue?.icon ?? defaultIcon);
-    setIconPinned(props.mode !== "create");
-    setSubmitting(false);
-    setSubmitError(null);
     // Deferred a frame: the dialog moves focus itself on open, so selecting the name
     // has to happen after that lands or it is immediately undone. Matches PickerPanelShell.
     const frame = requestAnimationFrame(() => nameInputRef.current?.select());
     return () => cancelAnimationFrame(frame);
-  }, [defaultIcon, props.initialValue?.icon, props.initialValue?.name, props.mode, props.open]);
+  }, [props.open]);
 
   const trimmedName = name.trim();
   const duplicateName = props.existingNames.some(
@@ -98,11 +140,11 @@ export function SpaceEditorDialog(props: {
   );
   const nameError =
     trimmedName.length === 0
-      ? "Enter a name."
+      ? t("workspace:spaceNameRequired")
       : duplicateName
         ? // Deliberately not "a space with this name": the taken name may be Void's, which
           // is not a space, and either way the user's next move is the same.
-          "That name is already taken."
+          t("workspace:spaceNameTaken")
         : null;
   // An empty field is a starting point, not a mistake — only speak up once there is input.
   const visibleNameError = name.length > 0 ? nameError : null;
@@ -115,7 +157,7 @@ export function SpaceEditorDialog(props: {
       await props.onSubmit({ name: trimmedName, icon });
       props.onOpenChange(false);
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : "Unable to save the space.");
+      setSubmitError(error instanceof Error ? error.message : t("common:unableToSaveTheSpace"));
       setSubmitting(false);
     }
   };
@@ -125,14 +167,18 @@ export function SpaceEditorDialog(props: {
       <DialogPopup className="max-w-sm">
         <DialogHeader>
           <DialogTitle>
-            {props.mode === "create" ? "New space" : isVoid ? "Edit unfiled group" : "Edit space"}
+            {props.mode === "create"
+              ? t("workspace:newSpace")
+              : isVoid
+                ? t("common:editUnfiledGroup")
+                : t("common:editSpace")}
           </DialogTitle>
           <DialogDescription>
             {props.mode === "create"
-              ? "Group projects into a focused work context. Projects you add while a space is open land in it."
+              ? t("common:groupProjectsIntoAFocusedWorkContextProjectsYou")
               : isVoid
-                ? "Name the group that holds projects you haven't filed into a space. This is a local preference — the projects in it stay where they are."
-                : "Rename this space or give it a different icon. Its projects stay where they are."}
+                ? t("common:nameTheGroupThatHoldsProjectsYouHavenT")
+                : t("common:renameThisSpaceOrGiveItADifferentIcon")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
@@ -142,7 +188,7 @@ export function SpaceEditorDialog(props: {
               and then repeat the message as its description. */}
           <div className="space-y-1.5">
             <label htmlFor={nameInputId} className={cn("block", FIELD_LABEL_CLASS_NAME)}>
-              Name
+              {t("common:scripts_name")}
             </label>
             <Input
               id={nameInputId}
@@ -157,12 +203,15 @@ export function SpaceEditorDialog(props: {
                 if (!iconPinned) setIcon(suggestSpaceIcon(event.target.value));
               }}
               onKeyDown={(event) => {
+                // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
+                if (event.nativeEvent.isComposing) return;
+                if (event.keyCode === 229) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   void submit();
                 }
               }}
-              placeholder={isVoid ? "Unfiled" : "Work"}
+              placeholder={isVoid ? t("common:unfiled") : t("common:work")}
             />
             {visibleNameError ? (
               <p id={nameErrorId} role="alert" className="text-ui-xs text-destructive">
@@ -173,7 +222,7 @@ export function SpaceEditorDialog(props: {
 
           <fieldset>
             <legend id={iconLegendId} className={cn("mb-2", FIELD_LABEL_CLASS_NAME)}>
-              Icon
+              {t("workspace:icon")}
             </legend>
             <div
               role="radiogroup"
@@ -192,7 +241,7 @@ export function SpaceEditorDialog(props: {
                     role="radio"
                     data-space-icon
                     aria-checked={selected}
-                    aria-label={option.label}
+                    aria-label={t(SPACE_ICON_LABEL_KEYS[option.name])}
                     // Roving tabindex: the whole grid is one tab stop.
                     tabIndex={selected ? 0 : -1}
                     onClick={() => {
@@ -202,7 +251,7 @@ export function SpaceEditorDialog(props: {
                     className={cn(
                       ICON_CELL_CLASS_NAME,
                       selected
-                        ? "border-foreground/25 bg-foreground/9 text-foreground"
+                        ? "border-[color:var(--color-border-heavy)] bg-foreground/9 text-foreground"
                         : "border-transparent bg-foreground/3",
                     )}
                   >
@@ -220,10 +269,14 @@ export function SpaceEditorDialog(props: {
         </DialogPanel>
         <DialogFooter>
           <Button variant="ghost" onClick={() => props.onOpenChange(false)} disabled={submitting}>
-            Cancel
+            {t("common:form_cancel")}
           </Button>
           <Button onClick={() => void submit()} disabled={Boolean(nameError) || submitting}>
-            {submitting ? "Saving…" : props.mode === "create" ? "Create space" : "Save"}
+            {submitting
+              ? t("common:saving")
+              : props.mode === "create"
+                ? t("common:createSpace")
+                : t("computer:form_save")}
           </Button>
         </DialogFooter>
       </DialogPopup>

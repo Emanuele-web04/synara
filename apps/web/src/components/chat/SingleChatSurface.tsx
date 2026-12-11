@@ -17,8 +17,7 @@ import {
 } from "react";
 import type { EditorLeaveGuard } from "../EditorWorkspaceView";
 
-import { closeTerminalSurface } from "../../hooks/useTerminalSurfaceController";
-import { dockTerminalThreadId } from "../../lib/dockTerminalScope";
+import { closeDockTerminalPane } from "../../hooks/useTerminalSurfaceController";
 import { useAppSettings } from "../../appSettings";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import type { DiffRouteSearch } from "../../diffRouteSearch";
@@ -30,6 +29,7 @@ import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useDevicePaneOpenRequests } from "../../hooks/useDeviceEventBridge";
 import { useDeviceSupport } from "../../hooks/useDeviceSupport";
 import { useRepoDiffTotals } from "../../hooks/useRepoDiffTotals";
+import { readNativeApi } from "../../nativeApi";
 import {
   addChatFileComment,
   appendChatFileReference,
@@ -57,6 +57,7 @@ import {
   WorkspaceFileOpenerContext,
   type WorkspaceFileOpener,
 } from "../../lib/workspaceFileOpener";
+import { showExternalFolderMenu } from "../../lib/externalFolderMenu";
 import { requestExplorerReveal } from "../../explorerRevealRequestStore";
 import { selectRightDockState, useRightDockStore } from "../../rightDockStore";
 import {
@@ -93,6 +94,7 @@ import { PanelStateMessage } from "./PanelStateMessage";
 import { RightDock } from "./RightDock";
 import { SidechatDockPane, useSidechatDockPanePruning } from "./SidechatDockPane";
 import { SubagentsDockPane } from "./SubagentsDockPane";
+import { BackgroundTasksDockPane } from "./BackgroundTasksDockPane";
 import {
   buildRightDockPaneLabelOverrides,
   getRightDockPaneMeta,
@@ -106,13 +108,17 @@ import {
 } from "./composerPickerStyles";
 import { routeSingleDockPaneOpenRequest } from "./dockPaneOpenRequest";
 import {
+  canvasDockPaneIcons,
+  openCanvasPaneForAgent,
+  useCanvasPaneOpenRequests,
+} from "../canvas/canvasPane";
+import { CanvasDockPaneLocked } from "../canvas/CanvasProLocked";
+import { useDesignCanvasAccess } from "../canvas/designCanvasAccess";
+import {
   selectFloatingBrowserRequested,
   useFloatingBrowserRequestStore,
 } from "./floatingBrowserRequestStore";
-import {
-  pullRequestDetailInputFromPane,
-  pullRequestPaneTabLabel,
-} from "../pullRequest/pullRequestDetail.logic";
+import { pullRequestDetailInputFromPane } from "../pullRequest/pullRequestDetail.logic";
 import { usePullRequestPaneStateIcon } from "../pullRequest/usePullRequestPaneStateIcon";
 import { ChatPaneBody, KeptChatPane } from "./ChatPaneKeepAlive";
 import { SidebarInset } from "../ui/sidebar";
@@ -127,6 +133,7 @@ import {
 import { isShortcutDispatchSuspended, resolveShortcutCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 const PullRequestDockPane = lazy(() => import("../pullRequest/PullRequestDockPane"));
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -136,6 +143,7 @@ const EditorWorkspaceView = lazy(() =>
   })),
 );
 const DockTerminalPane = lazy(() => import("./DockTerminalPane"));
+const CanvasDockPane = lazy(() => import("../canvas/CanvasDockPane"));
 const GitPanel = lazy(() => import("./GitPanel"));
 const DockExplorerPane = lazy(() =>
   import("./DockExplorerPane").then((module) => ({
@@ -181,8 +189,14 @@ function shouldAcceptDockWidth({
 }
 
 function RightDockPanePlaceholder(props: { kind: RightDockPaneKind }) {
-  const { label } = getRightDockPaneMeta(props.kind);
-  return <PanelStateMessage>{label} panel is coming soon.</PanelStateMessage>;
+  const { t } = useTranslation();
+
+  const { label } = getRightDockPaneMeta(props.kind, t);
+  return (
+    <PanelStateMessage>
+      {label} {t("chat:panelIsComingSoon")}
+    </PanelStateMessage>
+  );
 }
 
 export function SingleChatSurface(props: {
@@ -190,6 +204,8 @@ export function SingleChatSurface(props: {
   search: DiffRouteSearch;
   projectId: ProjectId | null;
 }) {
+  const { t } = useTranslation();
+
   const navigate = useNavigate();
   const createSplitView = useSplitViewStore((store) => store.createFromThread);
   const createSplitViewFromDrop = useSplitViewStore((store) => store.createFromDrop);
@@ -232,12 +248,15 @@ export function SingleChatSurface(props: {
     isGitRepo: hasGitRepository,
   });
   const hasDeviceSupport = useDeviceSupport();
-  const dockLauncherItems = resolveRightDockLauncherItems({
-    hasWorkspace: workspaceRoot !== null,
-    hasGitRepository,
-    hasReview: dockDiffTotals.fileCount > 0,
-    hasDeviceSupport,
-  });
+  const dockLauncherItems = resolveRightDockLauncherItems(
+    {
+      hasWorkspace: workspaceRoot !== null,
+      hasGitRepository,
+      hasReview: dockDiffTotals.fileCount > 0,
+      hasDeviceSupport,
+    },
+    t,
+  );
   const availableDockPaneKinds = dockLauncherItems.map(({ kind }) => kind);
   const projects = useStore((store) => store.projects);
   const threadsHydrated = useStore((store) => store.threadsHydrated);
@@ -452,8 +471,9 @@ export function SingleChatSurface(props: {
     });
   };
 
-  const handleSelectEditorFile = (filePath: string) =>
+  const handleSelectEditorFile = (filePath: string, beforeOpen?: () => void) =>
     guardEditorLeave(() => {
+      beforeOpen?.();
       setEditorCenterMode("file");
       setEditorEditTarget(null);
       void navigate({
@@ -480,8 +500,9 @@ export function SingleChatSurface(props: {
     });
   };
 
-  const handleEditFileInEditorView = (filePath: string) =>
+  const handleEditFileInEditorView = (filePath: string, beforeOpen?: () => void) =>
     guardEditorLeave(() => {
+      beforeOpen?.();
       setEditorEditTarget({
         filePath,
         basePath: null,
@@ -595,10 +616,25 @@ export function SingleChatSurface(props: {
   // workspace root and explicit directory references open in Explorer.
   // Other references retain the existing dock file preview and external-editor
   // fallback behavior.
+  const handoffFolderExternally = (path: string, position?: { x: number; y: number }): void => {
+    void showExternalFolderMenu({ path, position });
+  };
+  const openDockDirectory = (path: string, position?: { x: number; y: number }): boolean => {
+    const workspacePath = resolveWorkspaceFileOpenTarget(path, workspaceRoot);
+    if (workspacePath) {
+      requestImmediateDockHydration("explorer");
+      openPane(props.threadId, { kind: "explorer" });
+      requestExplorerReveal(props.threadId, workspacePath);
+      return true;
+    }
+    handoffFolderExternally(path, position);
+    return true;
+  };
   const dockFileOpener: WorkspaceFileOpener = {
-    openFile: (path) => {
+    openFile: (path, beforeOpen) => {
       const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
       if (directoryPath !== null) {
+        beforeOpen?.();
         requestImmediateDockHydration("explorer");
         openPane(props.threadId, { kind: "explorer" });
         requestExplorerReveal(props.threadId, directoryPath);
@@ -611,16 +647,68 @@ export function SingleChatSurface(props: {
       if (!targetPath) {
         return false;
       }
+      beforeOpen?.();
       requestImmediateDockHydration("file");
       openPane(props.threadId, { kind: "file", filePath: targetPath });
       return true;
     },
+    // Stat the reference before opening a file tab so folders route to Explorer
+    // or the external editor without ever flashing a file pane.
+    openFileReference: async (path, beforeOpen, position) => {
+      const directoryPath = resolveWorkspaceDirectoryOpenTarget(path, workspaceRoot);
+      if (directoryPath !== null) {
+        beforeOpen?.();
+        requestImmediateDockHydration("explorer");
+        openPane(props.threadId, { kind: "explorer" });
+        requestExplorerReveal(props.threadId, directoryPath);
+        return true;
+      }
+      const targetPath = resolveDockFileOpenTarget(path, workspaceRoot);
+      if (!targetPath) {
+        return false;
+      }
+      const openFilePane = () => {
+        beforeOpen?.();
+        requestImmediateDockHydration("file");
+        openPane(props.threadId, { kind: "file", filePath: targetPath });
+      };
+      const api = readNativeApi();
+      if (!api) {
+        openFilePane();
+        return true;
+      }
+      try {
+        const entry = await api.projects.resolveEntry({
+          path: targetPath,
+          ...(workspaceRoot ? { cwd: workspaceRoot } : {}),
+        });
+        if (entry.kind === "directory") {
+          return openDockDirectory(path, position);
+        }
+      } catch {
+        // Older hosts or a transient stat failure: let the file pane surface
+        // the real read/grant error instead of blocking the reference.
+      }
+      openFilePane();
+      return true;
+    },
     prefetchFile: prefetchOpenerFile,
+  };
+  // Folder references without a trailing separator reach the file preview as a
+  // normal read. The preview reports the directory error here so the dock can
+  // replace that tab with Explorer, or hand an out-of-workspace folder to the
+  // external editor instead of leaving a read error on screen.
+  const handleDockOpenDirectory = (paneId: string, path: string): boolean => {
+    // The destination is Explorer or the external editor, never this file tab.
+    // Close it before the handoff so a slow or failed editor launch cannot
+    // leave a stale loading/error pane that later clicks only re-focus.
+    closePane(props.threadId, paneId);
+    return openDockDirectory(path);
   };
   // Editor surface: the center file pane is already the file viewer, so file
   // references select into it instead of opening a dock pane.
   const editorFileOpener: WorkspaceFileOpener = {
-    openFile: (path) => {
+    openFile: (path, beforeOpen) => {
       if (!workspaceRoot) {
         return false;
       }
@@ -628,7 +716,33 @@ export function SingleChatSurface(props: {
       if (!relativePath) {
         return false;
       }
-      handleSelectEditorFile(relativePath);
+      handleSelectEditorFile(relativePath, beforeOpen);
+      return true;
+    },
+    openFileReference: async (path, beforeOpen, position) => {
+      if (!workspaceRoot) {
+        return false;
+      }
+      const relativePath = resolveWorkspaceFileOpenTarget(path, workspaceRoot);
+      if (!relativePath) {
+        return false;
+      }
+      const api = readNativeApi();
+      if (api) {
+        try {
+          const entry = await api.projects.resolveEntry({
+            cwd: workspaceRoot,
+            path: relativePath,
+          });
+          if (entry.kind === "directory") {
+            handoffFolderExternally(path, position);
+            return true;
+          }
+        } catch {
+          // Fall through to the normal file selection.
+        }
+      }
+      handleSelectEditorFile(relativePath, beforeOpen);
       return true;
     },
     prefetchFile: prefetchOpenerFile,
@@ -742,6 +856,20 @@ export function SingleChatSurface(props: {
           }
         : null,
   });
+  // An agent's canvas work opens the canvas beside its chat, like its browser and device work;
+  // never without Synara Pro (the host sends no canvas activity then either).
+  const canvasAccess = useDesignCanvasAccess();
+  useCanvasPaneOpenRequests({
+    onOpenPaneRequested:
+      canvasAccess === "granted"
+        ? (request) =>
+            openCanvasPaneForAgent({
+              currentThreadId: props.threadId,
+              request,
+              requestImmediateHydration: () => requestImmediateDockHydration("canvas"),
+            })
+        : null,
+  });
   const excludedThreadIds = new Set<ThreadId>([props.threadId]);
 
   // Sidechat tab labels only need thread titles, so subscribe to the coarse
@@ -793,8 +921,8 @@ export function SingleChatSurface(props: {
     void openEditorProject(projectId).catch((error: unknown) => {
       toastManager.add({
         type: "error",
-        title: "Unable to open project",
-        description: error instanceof Error ? error.message : "The project could not be opened.",
+        title: t("chat:unableToOpenProject"),
+        description: error instanceof Error ? error.message : t("chat:theProjectCouldNotBeOpened"),
       });
     });
   };
@@ -810,10 +938,15 @@ export function SingleChatSurface(props: {
   const pullRequestPaneStateIcon = usePullRequestPaneStateIcon(
     pullRequestPane ? pullRequestDetailInputFromPane(pullRequestPane) : null,
   );
+  // The canvas tab shows when an agent is working on its work, even from behind another tab.
+  const canvasPaneIcons = useMemo(
+    () => (canvasAccess === "granted" ? canvasDockPaneIcons(dockState.panes) : undefined),
+    [canvasAccess, dockState.panes],
+  );
   const paneIconOverrides =
     pullRequestPane && pullRequestPaneStateIcon
-      ? { [pullRequestPane.id]: pullRequestPaneStateIcon }
-      : undefined;
+      ? { ...canvasPaneIcons, [pullRequestPane.id]: pullRequestPaneStateIcon }
+      : canvasPaneIcons;
 
   const createDockSidechat = async () => {
     // Reuse /side so the current model, permissions and workspace stay inherited.
@@ -823,8 +956,8 @@ export function SingleChatSurface(props: {
       if (!createSidechat) {
         toastManager.add({
           type: "warning",
-          title: "Side chat is unavailable",
-          description: "Open a server-backed main thread before starting a Side chat.",
+          title: t("chat:sideChatIsUnavailable"),
+          description: t("chat:openAServerBackedMainThreadBeforeStartingA"),
         });
         return;
       }
@@ -832,9 +965,9 @@ export function SingleChatSurface(props: {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: "Could not start Side chat",
+        title: t("chat:couldNotStartSideChat"),
         description:
-          error instanceof Error ? error.message : "An error occurred while creating Side chat.",
+          error instanceof Error ? error.message : t("chat:anErrorOccurredWhileCreatingSideChat"),
       });
     }
   };
@@ -867,7 +1000,9 @@ export function SingleChatSurface(props: {
     switch (pane.kind) {
       case "browser":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading browser...</PanelStateMessage>}>
+          <Suspense
+            fallback={<PanelStateMessage>{t("computer:loadingBrowser")}</PanelStateMessage>}
+          >
             <LazyBrowserPanel
               mode="sidebar"
               threadId={props.threadId}
@@ -879,7 +1014,7 @@ export function SingleChatSurface(props: {
         );
       case "device":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading simulator...</PanelStateMessage>}>
+          <Suspense fallback={<PanelStateMessage>{t("chat:loadingSimulator")}</PanelStateMessage>}>
             <LazyDevicePanel
               mode="sidebar"
               threadId={props.threadId}
@@ -892,7 +1027,9 @@ export function SingleChatSurface(props: {
         );
       case "pullRequest":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading pull request...</PanelStateMessage>}>
+          <Suspense
+            fallback={<PanelStateMessage>{t("chat:loadingPullRequest")}</PanelStateMessage>}
+          >
             <PullRequestDockPane
               pane={pane}
               hostThreadId={props.threadId}
@@ -931,7 +1068,9 @@ export function SingleChatSurface(props: {
         );
       case "terminal":
         if (context.runtimeMode === "preview") {
-          return <PanelStateMessage>Terminal is sleeping. Restoring shortly.</PanelStateMessage>;
+          return (
+            <PanelStateMessage>{t("chat:terminalIsSleepingRestoringShortly")}</PanelStateMessage>
+          );
         }
         // Kept mounted across tab switches; visibility toggles the xterm runtime
         // instead of detaching/reattaching it (avoids the open-lag + fit flicker).
@@ -939,7 +1078,7 @@ export function SingleChatSurface(props: {
         // mounted (offcanvas is CSS-only), so without this the off-screen terminal
         // would keep WebGL + resize observers alive for nothing.
         return (
-          <Suspense fallback={<PanelStateMessage>Loading terminal...</PanelStateMessage>}>
+          <Suspense fallback={<PanelStateMessage>{t("chat:loadingTerminal")}</PanelStateMessage>}>
             <DockTerminalPane
               paneId={pane.id}
               hostThreadId={props.threadId}
@@ -951,7 +1090,7 @@ export function SingleChatSurface(props: {
         );
       case "git":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading Git...</PanelStateMessage>}>
+          <Suspense fallback={<PanelStateMessage>{t("chat:loadingGit")}</PanelStateMessage>}>
             <GitPanel
               hostThreadId={props.threadId}
               projectId={props.projectId}
@@ -961,7 +1100,7 @@ export function SingleChatSurface(props: {
         );
       case "explorer":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading explorer...</PanelStateMessage>}>
+          <Suspense fallback={<PanelStateMessage>{t("chat:loadingExplorer")}</PanelStateMessage>}>
             <DockExplorerPane
               threadId={props.threadId}
               workspaceRoot={workspaceRoot}
@@ -974,7 +1113,11 @@ export function SingleChatSurface(props: {
         );
       case "file":
         return (
-          <Suspense fallback={<PanelStateMessage>Loading file...</PanelStateMessage>}>
+          <Suspense
+            fallback={
+              <PanelStateMessage>{t("workspace:filePreview_loadingFile")}</PanelStateMessage>
+            }
+          >
             <DockFilePane
               workspaceRoot={workspaceRoot}
               filePath={pane.filePath}
@@ -982,11 +1125,37 @@ export function SingleChatSurface(props: {
               onReferenceInChat={handleReferenceInChat}
               onAskWhyInChat={handleAskWhyInChat}
               onCommentInChat={handleCommentInChat}
+              onOpenDirectory={(filePath) => handleDockOpenDirectory(pane.id, filePath)}
             />
           </Suspense>
         );
       case "subagents":
         return <SubagentsDockPane hostThreadId={props.threadId} />;
+      case "canvas":
+        // Without Synara Pro the pane shows the locked view; the canvas itself never mounts.
+        if (canvasAccess !== "granted")
+          return (
+            <CanvasDockPaneLocked
+              hostThreadId={props.threadId}
+              paneId={pane.id}
+              pending={canvasAccess === "pending"}
+            />
+          );
+        return pane.canvasWorkId ? (
+          <Suspense
+            fallback={<PanelStateMessage>{t("workspace:designLoading")}</PanelStateMessage>}
+          >
+            <CanvasDockPane
+              hostThreadId={props.threadId}
+              workId={pane.canvasWorkId}
+              pageId={pane.canvasPageId ?? null}
+            />
+          </Suspense>
+        ) : (
+          <RightDockPanePlaceholder kind={pane.kind} />
+        );
+      case "backgroundTasks":
+        return <BackgroundTasksDockPane hostThreadId={props.threadId} />;
       case "sidechat":
         return (
           <SidechatDockPane
@@ -1180,7 +1349,7 @@ export function SingleChatSurface(props: {
               {...(hasDeviceSupport ? { onToggleDevice: handleToggleDevice } : {})}
               onSplitSurface={handleSplitSurface}
               viewModeAction={{
-                label: "Editor view",
+                label: t("chat:environment_editorView"),
                 active: false,
                 onClick: handleOpenEditorView,
               }}
@@ -1203,6 +1372,7 @@ export function SingleChatSurface(props: {
           state={dockState}
           minWidth={SINGLE_PANEL_MIN_WIDTH}
           defaultWidth={DIFF_INLINE_DEFAULT_WIDTH}
+          widthStorageKey={`chat_right_dock_width:${props.threadId}`}
           shouldAcceptWidth={shouldAcceptDockWidth}
           addMenuKinds={availableDockPaneKinds}
           launcherItems={dockLauncherItems}
@@ -1218,21 +1388,11 @@ export function SingleChatSurface(props: {
           onSelectPane={handleSelectDockPane}
           onClosePane={(paneId) => {
             if (dockState.panes.find((pane) => pane.id === paneId)?.kind === "terminal") {
-              void closeTerminalSurface(
-                dockTerminalThreadId(props.threadId),
-                appSettings.confirmTerminalTabClose,
+              void closeDockTerminalPane({
+                hostThreadId: props.threadId,
                 paneId,
-              )
-                .then((closed) => {
-                  if (closed) closePane(props.threadId, paneId);
-                })
-                .catch((error: unknown) => {
-                  toastManager.add({
-                    type: "error",
-                    title: "Unable to close terminal",
-                    description: error instanceof Error ? error.message : "Please try again.",
-                  });
-                });
+                confirmationEnabled: appSettings.confirmTerminalTabClose,
+              });
               return;
             }
             if (dockState.panes.find((pane) => pane.id === paneId)?.kind !== "explorer") {

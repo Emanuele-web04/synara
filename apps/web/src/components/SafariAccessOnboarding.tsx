@@ -1,24 +1,18 @@
 import type { DesktopSafariAccessInfo } from "@synara/contracts";
-import { Schema } from "effect";
 import { SettingsIcon } from "~/lib/icons";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Key01Icon } from "~/lib/icons";
+import { cn } from "~/lib/utils";
+import { AnnouncementSheetPopup } from "./AnnouncementSheet";
+import { DIALOG_HERO_ITEM_SHADOW_CLASS_NAME, DialogHeroLink } from "./DialogHeroBand";
 import { Button } from "./ui/button";
-import { useAnnouncementSheetSlot, useAnnouncementSheetSlotStore } from "./announcementSheetSlot";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPopup,
-  DialogTitle,
-} from "./ui/dialog";
+import { Dialog } from "./ui/dialog";
+import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
-export const SAFARI_ACCESS_STORAGE_KEY = "synara:safari-access-onboarding:v1";
 const OPEN_EVENT = "synara:safari-access-setup";
-/** "continued" is a legacy value from the earlier two-button intro; treat it like "later". */
-const Decision = Schema.Literals(["unseen", "later", "continued"]);
 const SAFARI_ICON_SRC = "/app-icons/safari.png";
+const SYNARA_ICON_SRC = "/app-icons/dark.png";
 
 const STATUS = {
   settingsOpened: "System Settings is open. Once Synara is switched on, quit and reopen it.",
@@ -47,43 +41,36 @@ function useSafariAccessInfo() {
 }
 
 export function SafariAccessSetupButton() {
+  const { t } = useTranslation();
+
   const info = useSafariAccessInfo();
   if (!info?.supported) return null;
   return (
     <Button size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}>
       <SettingsIcon className="size-4" />
-      Safari import setup
+      {t("onboarding:safariImportSetup")}
     </Button>
   );
 }
 
-/** Intro decisions are persisted, never permission claims. No protected files are probed here. */
-export function SafariAccessOnboarding({
-  children,
-  startup = false,
-}: {
-  children?: ReactNode;
-  /** The root opts automatic first-launch guidance into startup arbitration. */
-  startup?: boolean;
-}) {
+/**
+ * Opens only when the user asks for it from Settings › Privacy; it never shows at
+ * startup. Full Disk Access is reported per launch by the desktop process that reads
+ * Safari's cookies.
+ */
+export function SafariAccessOnboarding() {
+  const { t } = useTranslation();
+
   const info = useSafariAccessInfo();
-  const [decision, setDecision] = useLocalStorage(SAFARI_ACCESS_STORAGE_KEY, "unseen", Decision);
-  const [revisit, setRevisit] = useState(false);
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const sheetRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
-  const wantsOpen = info?.supported === true && (decision === "unseen" || revisit);
-  const { open: startupOpen } = useAnnouncementSheetSlot(startup && wantsOpen && !revisit);
-  // Local setup and deliberate Settings revisits must not depend on the root's
-  // first-run gate or wait behind an automatic announcement.
-  const open = wantsOpen && (!startup || revisit || startupOpen);
-  const handedOff = useAnnouncementSheetSlotStore((state) => state.handedOff);
 
   useEffect(() => {
     const show = () => {
       setStatus(null);
-      setRevisit(true);
+      setOpen(true);
     };
     window.addEventListener(OPEN_EVENT, show);
     return () => {
@@ -96,113 +83,110 @@ export function SafariAccessOnboarding({
     generation.current++;
     setBusy(false);
     setStatus(null);
-    setRevisit(false);
-    setDecision("later");
+    setOpen(false);
   };
   const run = async (action: "openSettings" | "revealApp") => {
     if (busy) return;
     const request = ++generation.current;
     setBusy(true);
-    try {
-      const opened = await window.desktopBridge?.safariAccess?.[action]();
-      if (request !== generation.current) return;
-      setStatus(
-        opened
-          ? action === "openSettings"
-            ? STATUS.settingsOpened
-            : STATUS.appRevealed
-          : STATUS.openFailed,
-      );
-    } catch {
-      if (request === generation.current) setStatus(STATUS.openFailed);
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+    await settleAttempt(
+      async () => {
+        const opened = await window.desktopBridge?.safariAccess?.[action]();
+        if (request !== generation.current) return;
+        setStatus(
+          opened
+            ? action === "openSettings"
+              ? STATUS.settingsOpened
+              : STATUS.appRevealed
+            : STATUS.openFailed,
+        );
+      },
+      () => {
+        if (request === generation.current) setStatus(STATUS.openFailed);
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   return (
     <>
-      {info && (!wantsOpen || revisit || handedOff) ? children : null}
       <Dialog
-        open={open}
+        open={open && info?.supported === true}
         onOpenChange={(value) => {
           if (!value) close();
         }}
       >
-        <DialogPopup showCloseButton={false} initialFocus={sheetRef} className="max-w-[400px]">
-          <div ref={sheetRef} tabIndex={-1} className="min-h-0 overflow-y-auto outline-none">
-            <DialogHeader className="items-center gap-3 px-6 pt-7 pb-0 text-center">
-              <img
-                src={SAFARI_ICON_SRC}
-                alt=""
-                aria-hidden
-                draggable={false}
-                className="size-16 select-none drop-shadow-[0_6px_14px_rgba(0,0,0,0.18)]"
-              />
-              <DialogTitle className="mt-1">Bring your Safari logins along?</DialogTitle>
-              <DialogDescription className="text-balance leading-relaxed">
-                Synara's browser can pick up sites you're already signed into in Safari, so you
-                don't have to log in twice. It's optional, and nothing is copied until you ask.
-              </DialogDescription>
-            </DialogHeader>
+        <AnnouncementSheetPopup
+          hero={<SafariAccessScene />}
+          title={t("onboarding:bringYourSafariLoginsAlong")}
+          description={t("onboarding:synaraSBrowserCanPickUpSitesYouRe")}
+          details={
+            <div className="flex flex-col gap-3 pt-4">
+              {info?.supported && info.fullDiskAccess === "granted" ? (
+                <p className="text-ui leading-relaxed text-muted-foreground">
+                  {t("onboarding:safariAccessGrantedPrefix")}{" "}
+                  <span className="font-medium text-foreground">{info.appName}</span>
+                  {t("onboarding:safariAccessGrantedSuffix")}
+                </p>
+              ) : info?.supported ? (
+                <ol className="space-y-2.5 rounded-[14px] border border-border px-4 py-3.5 text-ui leading-relaxed">
+                  <Step n={1}>
+                    {t("onboarding:notification_open")}{" "}
+                    <span className="font-medium text-foreground">
+                      {t("onboarding:systemSettings")}
+                    </span>{" "}
+                    {t("onboarding:privacySecurityFullDiskAccess")}
+                  </Step>
+                  <Step n={2}>
+                    {t("onboarding:switchOn")}{" "}
+                    <span className="font-medium text-foreground">{info.appName}</span>.
+                    {info.appPath ? (
+                      <>
+                        {" "}
+                        {t("onboarding:notListed")}{" "}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          title={info.appPath}
+                          onClick={() => {
+                            void run("revealApp");
+                          }}
+                          className="rounded-sm underline decoration-muted-foreground/40 underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+                        >
+                          {t("onboarding:showAppInFinder")}
+                        </button>{" "}
+                        {t("onboarding:andDragItIn")}
+                      </>
+                    ) : null}
+                  </Step>
+                  <Step n={3}>{t("onboarding:quitAndReopenSynara")}</Step>
+                </ol>
+              ) : null}
 
-            {info?.supported ? (
-              <ol className="mx-6 mt-5 space-y-3 text-ui leading-relaxed">
-                <Step n={1}>
-                  Open <span className="font-medium text-foreground">System Settings</span> ›
-                  Privacy &amp; Security › Full Disk Access.
-                </Step>
-                <Step n={2}>
-                  Switch on <span className="font-medium text-foreground">{info.appName}</span>.
-                  {info.appPath ? (
-                    <>
-                      {" "}
-                      Not listed?{" "}
-                      <button
-                        type="button"
-                        disabled={busy}
-                        title={info.appPath}
-                        onClick={() => {
-                          void run("revealApp");
-                        }}
-                        className="rounded-sm underline decoration-muted-foreground/40 underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
-                      >
-                        Show app in Finder
-                      </button>{" "}
-                      and drag it in.
-                    </>
-                  ) : null}
-                </Step>
-                <Step n={3}>Quit and reopen Synara.</Step>
-              </ol>
-            ) : null}
-
-            <p className="mx-6 mt-5 text-ui leading-relaxed text-muted-foreground/80">
-              Full Disk Access is a broad macOS permission that reaches beyond Safari. If you'd
-              rather not, that's fine. You can find this again under Settings › General.
-            </p>
-
-            {status ? (
-              <p role="status" className="mx-6 mt-3 text-ui leading-relaxed text-muted-foreground">
-                {status}
+              <p className="text-center text-ui-sm leading-relaxed text-[var(--color-text-foreground-tertiary)]">
+                {t("onboarding:fullDiskAccessIsABroadMacOSPermissionThat")}
               </p>
-            ) : null}
 
-            <DialogFooter className="mt-5 px-6 pb-6 pt-0">
-              <Button variant="ghost" onClick={close}>
-                Not now
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  void run("openSettings");
-                }}
-              >
-                Open System Settings
-              </Button>
-            </DialogFooter>
-          </div>
-        </DialogPopup>
+              {status ? (
+                <p
+                  role="status"
+                  className="text-center text-ui leading-relaxed text-muted-foreground"
+                >
+                  {status}
+                </p>
+              ) : null}
+            </div>
+          }
+          dismissLabel={t("common:notNow")}
+          confirmLabel={t("onboarding:openSystemSettings")}
+          confirmDisabled={busy}
+          onDismiss={close}
+          onConfirm={() => {
+            void run("openSettings");
+          }}
+        />
       </Dialog>
     </>
   );
@@ -213,11 +197,53 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
     <li className="flex gap-3 text-muted-foreground">
       <span
         aria-hidden
-        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-foreground/70"
+        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-ui-sm font-medium tabular-nums text-muted-foreground"
       >
         {n}
       </span>
       <span className="min-w-0">{children}</span>
     </li>
+  );
+}
+
+/** Safari's icon handing a key to Synara's, with the macOS switch that allows it. */
+function SafariAccessScene() {
+  const { t } = useTranslation();
+  const appIconClassName = "size-14 select-none drop-shadow-[0_8px_16px_rgba(0,0,0,0.18)]";
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <div className="flex items-center gap-3">
+        <img
+          src={SAFARI_ICON_SRC}
+          alt=""
+          draggable={false}
+          className={cn(appIconClassName, "scene-float")}
+        />
+        <DialogHeroLink badge={<Key01Icon className="size-3.5" />} />
+        <img
+          src={SYNARA_ICON_SRC}
+          alt=""
+          draggable={false}
+          className={cn(appIconClassName, "scene-float [animation-delay:-3s]")}
+        />
+      </div>
+      <span
+        className={cn(
+          "flex items-center gap-2 rounded-full border border-border bg-popover py-1 ps-2.5 pe-1.5 text-ui-timestamp font-medium text-foreground",
+          DIALOG_HERO_ITEM_SHADOW_CLASS_NAME,
+        )}
+      >
+        {t("onboarding:safariHeroFullDiskAccess")}
+        <span
+          className="scene-switch-track flex h-3.5 w-6 items-center justify-end rounded-full bg-[#34c759] p-0.5"
+          style={{ "--scene-switch-travel": "10px" } as CSSProperties}
+        >
+          <span
+            className="scene-switch-knob size-2.5 rounded-full bg-white shadow-xs"
+            style={{ "--scene-switch-travel": "10px" } as CSSProperties}
+          />
+        </span>
+      </span>
+    </div>
   );
 }

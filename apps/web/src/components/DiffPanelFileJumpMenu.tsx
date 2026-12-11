@@ -22,9 +22,10 @@ import {
   splitRepoRelativePath,
   summarizeFileDiffStats,
 } from "../lib/diffRendering";
+import { useTranslation } from "~/i18n";
 
 const DIFF_FILE_JUMP_ICON_SLOT_CLASS_NAME =
-  "flex size-4 shrink-0 items-center justify-center text-muted-foreground/60";
+  "flex size-4 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]";
 
 const DIFF_FILE_JUMP_FILE_ICON_CLASS_NAME =
   "size-3.5 text-[var(--color-text-foreground)] opacity-70 dark:opacity-80";
@@ -59,8 +60,12 @@ function DiffFileJumpRow(props: {
       </span>
       <div className="min-w-0 flex flex-1 items-center gap-2 overflow-hidden">
         <div className="min-w-0 flex flex-1 items-baseline gap-1.5 overflow-hidden">
-          <span className="shrink-0 text-ui-sm font-medium text-foreground/85">{name}</span>
-          {dir ? <span className="truncate text-ui-sm text-muted-foreground/55">{dir}</span> : null}
+          <span className="shrink-0 text-ui-sm font-medium text-foreground">{name}</span>
+          {dir ? (
+            <span className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+              {dir}
+            </span>
+          ) : null}
         </div>
         <DiffStat
           additions={stat.additions}
@@ -78,6 +83,8 @@ export function DiffPanelFileJumpMenu(props: {
   resolvedTheme: "light" | "dark";
   onSelectFile: (filePath: string) => void;
 }) {
+  const { t } = useTranslation();
+
   const [fileSearchQuery, setFileSearchQuery] = useState("");
 
   const filteredFiles = filterRenderableFilesForSearch(props.renderableFiles, fileSearchQuery);
@@ -96,8 +103,8 @@ export function DiffPanelFileJumpMenu(props: {
             variant="ghost"
             size="icon-xs"
             className={TOOLBAR_ICON_BUTTON_TONE_CLASS_NAME}
-            label="Jump to file"
-            title="Jump to file"
+            label={t("common:diff_jumpToFile")}
+            title={t("common:diff_jumpToFile")}
           >
             <SearchIcon className="size-3.5" />
           </IconButton>
@@ -110,7 +117,7 @@ export function DiffPanelFileJumpMenu(props: {
         className="w-[min(24rem,calc(100vw-2rem))] min-w-[18rem]"
       >
         <PickerPanelShell
-          searchPlaceholder="Jump to file"
+          searchPlaceholder={t("common:diff_jumpToFile")}
           query={fileSearchQuery}
           onQueryChange={setFileSearchQuery}
           stopSearchKeyPropagation
@@ -120,9 +127,13 @@ export function DiffPanelFileJumpMenu(props: {
           listMaxHeightClassName="max-h-64"
         >
           {props.renderableFiles.length === 0 ? (
-            <p className="px-2.5 py-3 text-ui-sm text-muted-foreground">No files in this diff.</p>
+            <p className="px-2.5 py-3 text-ui-sm text-muted-foreground">
+              {t("common:editor_noFilesInDiff")}
+            </p>
           ) : filteredFiles.length === 0 ? (
-            <p className="px-2.5 py-3 text-ui-sm text-muted-foreground">No matching files.</p>
+            <p className="px-2.5 py-3 text-ui-sm text-muted-foreground">
+              {t("common:workspaceExplorer_noMatchingFiles")}
+            </p>
           ) : (
             filteredFiles.map((fileDiff) => {
               const filePath = resolveFileDiffPath(fileDiff);

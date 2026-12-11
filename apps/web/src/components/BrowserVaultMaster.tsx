@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { BrowserVaultMethods } from "@synara/contracts";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 type MasterAction = { kind: "setup" | "unlock" } | { kind: "reveal"; id: string };
 
@@ -15,6 +17,8 @@ export function BrowserVaultMaster({
   action: MasterAction;
   onDone: () => void;
 }) {
+  const { t } = useTranslation();
+
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -22,8 +26,7 @@ export function BrowserVaultMaster({
   const [error, setError] = useState<string | null>(null);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const done = useRef(onDone);
-  done.current = onDone;
+  const notifyDone = useEffectEvent(() => onDone());
 
   useEffect(() => {
     const hide = () => {
@@ -31,7 +34,7 @@ export function BrowserVaultMaster({
       setPassword("");
       setConfirmation("");
       setRevealed(null);
-      done.current();
+      notifyDone();
     };
     const visibility = () => {
       if (document.hidden) hide();
@@ -49,7 +52,7 @@ export function BrowserVaultMaster({
   const submit = async () => {
     if (busy) return;
     if (action.kind === "setup" && (password.length < 12 || password !== confirmation)) {
-      setError("Use at least 12 characters and enter the same password twice.");
+      setError(t("computer:useAtLeast12CharactersAndEnterTheSame"));
       return;
     }
     const request = ++generation.current;
@@ -58,30 +61,34 @@ export function BrowserVaultMaster({
     const secret = password;
     setPassword("");
     setConfirmation("");
-    try {
-      if (action.kind === "reveal") {
-        const result = await api.reveal({ id: action.id, password: secret });
-        if (request !== generation.current) return;
-        const remaining = Math.min(20_000, result.expiresAt - Date.now());
-        if (remaining <= 0) {
-          onDone();
-          return;
+    await settleAttempt(
+      async () => {
+        if (action.kind === "reveal") {
+          const result = await api.reveal({ id: action.id, password: secret });
+          if (request !== generation.current) return;
+          const remaining = Math.min(20_000, result.expiresAt - Date.now());
+          if (remaining <= 0) {
+            onDone();
+            return;
+          }
+          setRevealed(result.password);
+          timer.current = setTimeout(() => {
+            setRevealed(null);
+            onDone();
+          }, remaining);
+        } else {
+          await (action.kind === "setup" ? api.setupMaster(secret) : api.unlock(secret));
+          if (request === generation.current) onDone();
         }
-        setRevealed(result.password);
-        timer.current = setTimeout(() => {
-          setRevealed(null);
-          onDone();
-        }, remaining);
-      } else {
-        await (action.kind === "setup" ? api.setupMaster(secret) : api.unlock(secret));
-        if (request === generation.current) onDone();
-      }
-    } catch {
-      if (request === generation.current)
-        setError("Could not verify the master password. Try again shortly.");
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
+      },
+      () => {
+        if (request === generation.current)
+          setError(t("computer:couldNotVerifyTheMasterPasswordTryAgainShortly"));
+      },
+      () => {
+        if (request === generation.current) setBusy(false);
+      },
+    );
   };
 
   return (
@@ -89,9 +96,9 @@ export function BrowserVaultMaster({
       {revealed !== null ? (
         <>
           <label className="block space-y-1 text-ui leading-snug">
-            <span>Password</span>
+            <span>{t("computer:password")}</span>
             <Input
-              aria-label="Revealed password"
+              aria-label={t("computer:revealedPassword")}
               value={revealed}
               readOnly
               autoComplete="off"
@@ -100,7 +107,7 @@ export function BrowserVaultMaster({
           </label>
           <div className="flex justify-end">
             <Button size="sm" variant="ghost" onClick={onDone}>
-              Hide password
+              {t("computer:hidePassword")}
             </Button>
           </div>
         </>
@@ -113,7 +120,11 @@ export function BrowserVaultMaster({
           }}
         >
           <label className="block space-y-1 text-ui leading-snug">
-            <span>{action.kind === "setup" ? "New master password" : "Master password"}</span>
+            <span>
+              {action.kind === "setup"
+                ? t("computer:newMasterPassword")
+                : t("computer:masterPassword")}
+            </span>
             <Input
               type="password"
               autoFocus
@@ -127,7 +138,7 @@ export function BrowserVaultMaster({
           {action.kind === "setup" ? (
             <>
               <label className="block space-y-1 text-ui leading-snug">
-                <span>Confirm master password</span>
+                <span>{t("computer:confirmMasterPassword")}</span>
                 <Input
                   type="password"
                   value={confirmation}
@@ -138,7 +149,7 @@ export function BrowserVaultMaster({
                 />
               </label>
               <p className="text-ui leading-snug text-muted-foreground">
-                Keep this password somewhere safe. A forgotten master password cannot be reset here.
+                {t("computer:keepThisPasswordSomewhereSafeAForgottenMasterPassword")}
               </p>
             </>
           ) : null}
@@ -149,16 +160,16 @@ export function BrowserVaultMaster({
           ) : null}
           <div className="flex justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-              Cancel
+              {t("common:form_cancel")}
             </Button>
             <Button type="submit" size="sm" disabled={busy || !password}>
               {busy
-                ? "Verifying..."
+                ? t("computer:verifying")
                 : action.kind === "setup"
-                  ? "Set master password"
+                  ? t("computer:setMasterPassword")
                   : action.kind === "unlock"
-                    ? "Unlock"
-                    : "Reveal password"}
+                    ? t("computer:unlock")
+                    : t("computer:revealPassword")}
             </Button>
           </div>
         </form>

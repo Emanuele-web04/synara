@@ -30,6 +30,8 @@ In Settings, turn off **Automatically open simulator** to use Simulator.app (Dev
 
 Background device requests stay with their owning task and do not navigate away from the task you are using. Closing the pane manually is respected. An unconsumed open request can remain pending while automatic opening is disabled and be handled when it is enabled again for the owning task.
 
+The agent can keep tapping, typing, reading accessibility information, and taking screenshots while you view another task or hide the pane. Commands stay bound to their requested simulator even when another task previews a different device. Background agent attachments start live video only when a pane watches them; hiding the last viewer stops capture and encoding without removing device control.
+
 ## Control the simulator
 
 The device screen accepts direct input:
@@ -84,6 +86,8 @@ Simulator screenshot results render as image previews in the chat, with expand a
 
 Synara distinguishes simulators it booted from devices that were already running. It can reclaim Synara-owned devices after task cleanup or a crash; it does not automatically shut down a user-owned simulator simply because the pane detaches.
 
+An agent-made attachment starts the ten-minute idle countdown when the last turn using that device ends. A running device tool, a live pane viewer, a recording, or an explicit user attachment keeps it alive. A new tool or viewer cancels the countdown; its next release starts a fresh grace period. Devices booted outside Synara remain outside this automatic cleanup.
+
 Shutting down ends the simulator session. Detaching only removes the task's live attachment. Choose detach when another tool or task should keep using the booted device.
 
 ## Setup and recovery
@@ -120,3 +124,7 @@ the disk, while disposing a pipe reader can interrupt the app. Use `Logger`,
 `NSLog`, or `os_log` for output that should appear in these tools.
 Input errors after partial delivery are never replayed automatically. A launch or
 wait with `settled: false` is not evidence that the resulting screen is ready.
+
+## Idle simulator ownership in 1.0.8
+
+Synara releases agent-booted simulators after their owned work settles. Overlapping turns and renewed use retain their leases, so another active turn is not shut down by delayed cleanup. This does not authorize stopping a simulator started outside Synara's ownership.

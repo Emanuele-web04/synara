@@ -14,8 +14,10 @@ flow.
 - **Direct-to-provider:** Synara connects to the provider the user chooses
   instead of proxying normal model traffic through a Synara cloud.
 - **No lock-in:** users bring the subscriptions and accounts they already use.
-- **Security by design:** optional anonymous analytics are off by default and
-  never include code, prompts, or chat history.
+- **Analytics boundaries:** product analytics use random installation IDs unrelated
+  to login or billing and exclude code, prompts and chat history. Stable after
+  1.6.5, Remote from .18 and iPhone/iPad from build 139 default on with a local off
+  switch. Only Remote sends crash diagnostics; Synara Beta is retired.
 
 ## Run the website locally
 

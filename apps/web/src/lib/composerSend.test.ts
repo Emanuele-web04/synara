@@ -9,6 +9,7 @@ import type {
   PersistedComposerImageAttachment,
 } from "../composerDraftStore";
 import * as composerImageBlobStore from "./composerImageBlobStore";
+import * as composerImagePreparation from "./composerImagePreparation";
 import {
   buildComposerFileAttachmentsFromFiles,
   stageUploadComposerAttachments,
@@ -164,46 +165,182 @@ describe("composerSend attachment builders", () => {
     );
   });
 
-  it("uploads binary files outside RPC and returns persisted attachment ids", async () => {
-    const imageFile = new File(["png"], "screen.png", { type: "image/png" });
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          type: "image",
-          id: "thread-1-11111111-1111-4111-8111-111111111111",
-          name: "screen.png",
-          mimeType: "image/png",
-          sizeBytes: imageFile.size,
-        }),
-        { status: 201, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
+  it.each([200, 201])(
+    "uploads binary files outside RPC with a valid receipt (HTTP %s)",
+    async (status) => {
+      const imageFile = new File(["png"], "screen.png", { type: "image/png" });
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            type: "image",
+            id: "thread-1-11111111-1111-4111-8111-111111111111",
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: imageFile.size,
+          }),
+          { status, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      vi.stubGlobal("fetch", fetchMock);
 
-    const { attachments } = await stageUploadComposerAttachments({
-      threadId: "thread-1",
-      images: [
-        {
-          type: "image",
-          id: "draft-image",
-          name: imageFile.name,
-          mimeType: imageFile.type,
-          sizeBytes: imageFile.size,
-          previewUrl: "blob:screen.png",
-          file: imageFile,
-        },
-      ],
-      files: [],
-      assistantSelections: [],
+      const { attachments } = await stageUploadComposerAttachments({
+        threadId: "thread-1",
+        images: [
+          {
+            type: "image",
+            id: "draft-image",
+            name: imageFile.name,
+            mimeType: imageFile.type,
+            sizeBytes: imageFile.size,
+            previewUrl: "blob:screen.png",
+            file: imageFile,
+          },
+        ],
+        files: [],
+        assistantSelections: [],
+      });
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/attachments/upload?"),
+        expect.objectContaining({ method: "POST", body: imageFile }),
+      );
+      expect(attachments).toEqual([
+        expect.objectContaining({ id: "thread-1-11111111-1111-4111-8111-111111111111" }),
+      ]);
+    },
+  );
+
+  it.each([
+    { kind: "HTML", body: "<!doctype html><html>app</html>", contentType: "text/html" },
+    { kind: "empty body", body: "", contentType: "application/json" },
+    { kind: "malformed JSON", body: "{", contentType: "application/json" },
+    { kind: "missing id", body: '{"type":"image"}', contentType: "application/json" },
+    { kind: "invalid id", body: '{"id":"../other-file"}', contentType: "application/json" },
+    { kind: "JSON primitive", body: '"ok"', contentType: "application/json" },
+  ])(
+    "rejects an HTTP 200 $kind response without a valid upload receipt",
+    async ({ body, contentType }) => {
+      const file = new File(["png"], "screen.png", { type: "image/png" });
+      const image = {
+        type: "image" as const,
+        id: "draft-image",
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: "blob:screen.png",
+        file,
+      };
+      const images = [image];
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(body, { status: 200, headers: { "Content-Type": contentType } }),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expect(
+        stageUploadComposerAttachments({ threadId: "thread-1", images, assistantSelections: [] }),
+      ).rejects.toThrow(
+        "Your computer returned an invalid attachment upload response. Reconnect and try again.",
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not send the photo to the packaged app origin when its backend is unavailable", async () => {
+    const file = new File(["png"], "screen.png", { type: "image/png" });
+    const image = {
+      type: "image" as const,
+      id: "draft-image",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: "blob:screen.png",
+      file,
+    };
+    vi.stubGlobal("window", {
+      desktopBridge: { getWsUrl: () => null },
+      location: { origin: "synara-remote://app" },
     });
+    vi.stubEnv("VITE_WS_URL", "");
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(
+        stageUploadComposerAttachments({
+          threadId: "thread-1",
+          images: [image],
+          assistantSelections: [],
+        }),
+      ).rejects.toThrow("The desktop connection is unavailable. Reconnect and try again.");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/attachments/upload?"),
-      expect.objectContaining({ method: "POST", body: imageFile }),
+  it("stages every required attachment before optional thumbnails can consume quota", async () => {
+    const images = ["one", "two"].map((name) => {
+      const file = new File([name], `${name}.png`, { type: "image/png" });
+      return {
+        type: "image" as const,
+        id: `draft-${name}`,
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        previewUrl: `blob:${file.name}`,
+        file,
+      };
+    });
+    const createThumbnail = vi
+      .spyOn(composerImagePreparation, "createComposerImageThumbnail")
+      .mockResolvedValue(new Blob(["thumbnail"], { type: "image/webp" }));
+    const events: string[] = [];
+    let startedOriginals = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async (url) => {
+        const pathname = new URL(String(url), "http://localhost").pathname;
+        if (pathname === "/api/attachments/thumbnail") {
+          events.push("thumbnail");
+          return new Response(null, { status: 204 });
+        }
+        if (pathname === "/api/attachments/cancel") {
+          return Response.json({ cancelled: true });
+        }
+        const index = startedOriginals++;
+        if (index === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (events.includes("thumbnail")) {
+            return Response.json({ error: "Attachment storage is full." }, { status: 507 });
+          }
+        }
+        events.push("original");
+        const image = images[index]!;
+        return Response.json(
+          {
+            type: image.type,
+            id: `att_v2_${String(index + 1).repeat(32)}`,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+          },
+          { status: 201 },
+        );
+      }),
     );
-    expect(attachments).toEqual([
-      expect.objectContaining({ id: "thread-1-11111111-1111-4111-8111-111111111111" }),
-    ]);
+
+    try {
+      const staged = await stageUploadComposerAttachments({
+        threadId: "thread-1",
+        images,
+        assistantSelections: [],
+      });
+      expect(staged.attachments).toHaveLength(2);
+      expect(events).toEqual(["original", "original", "thumbnail", "thumbnail"]);
+    } finally {
+      createThumbnail.mockRestore();
+    }
   });
 
   it("cancels an earlier staged attachment when a later sequential upload fails", async () => {
@@ -370,7 +507,7 @@ describe("composerSend attachment builders", () => {
     const cancelledIds = fetchMock.mock.calls
       .slice(2)
       .map(([, options]) => JSON.parse(String(options?.body)).attachmentId)
-      .sort();
+      .toSorted();
     expect(cancelledIds).toEqual(ids.toSorted());
   });
 

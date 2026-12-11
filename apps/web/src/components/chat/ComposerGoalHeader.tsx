@@ -21,6 +21,7 @@ import {
   COMPOSER_STACKED_PANEL_ICON_CLASS_NAME,
   COMPOSER_STACKED_PANEL_SCROLL_REGION_CLASS_NAME,
 } from "./composerStackedPanelStyles";
+import { useTranslation } from "~/i18n";
 
 /**
  * Elapsed pursuit time for a goal, or null when the thread predates goal timing
@@ -64,6 +65,8 @@ export function ComposerGoalHeader({
   onClear,
   canPause = true,
 }: ComposerGoalHeaderProps) {
+  const { t } = useTranslation();
+
   const paused = (goalPausedAt ?? null) !== null;
   const nowMs = useNowMs(!paused && goalStartedAt != null);
   const elapsedMs = goalElapsedMs({ goalStartedAt, goalPausedAt }, nowMs);
@@ -93,7 +96,7 @@ export function ComposerGoalHeader({
                 {stateLabel}
               </ComposerStackedPanelRowLabel>
               {elapsedLabel ? (
-                <span className="shrink-0 tabular-nums text-muted-foreground/80">
+                <span className="shrink-0 tabular-nums text-[var(--color-text-foreground-tertiary)]">
                   {elapsedLabel}
                 </span>
               ) : null}
@@ -102,7 +105,7 @@ export function ComposerGoalHeader({
               <IconButton
                 variant="ghost"
                 size="icon-chip"
-                label="Edit goal"
+                label={t("chat:editGoal")}
                 onClick={() => {
                   close();
                   onEdit();
@@ -114,7 +117,7 @@ export function ComposerGoalHeader({
                 <IconButton
                   variant="ghost"
                   size="icon-chip"
-                  label={paused ? "Resume goal" : "Pause goal"}
+                  label={paused ? t("chat:resumeGoal") : t("chat:pauseGoal")}
                   onClick={() => void onSetPaused(!paused)}
                 >
                   {paused ? <PlayOutlineIcon /> : <PauseOutlineIcon />}
@@ -123,7 +126,7 @@ export function ComposerGoalHeader({
               <IconButton
                 variant="ghost"
                 size="icon-chip"
-                label="Delete goal"
+                label={t("chat:deleteGoal")}
                 onClick={() => void onClear()}
               >
                 <TrashCanIcon />
@@ -138,7 +141,7 @@ export function ComposerGoalHeader({
           >
             <p
               data-testid="composer-goal-text"
-              className="whitespace-pre-wrap break-words text-ui text-muted-foreground/80"
+              className="whitespace-pre-wrap break-words text-ui text-[var(--color-text-foreground-tertiary)]"
             >
               {goal}
             </p>

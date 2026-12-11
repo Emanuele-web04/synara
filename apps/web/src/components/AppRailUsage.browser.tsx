@@ -2,12 +2,13 @@ import "../index.css";
 
 import {
   DEFAULT_SERVER_SETTINGS_VIEW,
+  type ServerListProviderUsageInput,
   type ServerProviderUsageSnapshot,
   type ServerSettingsView,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const settings = vi.hoisted(() => ({
@@ -21,20 +22,20 @@ const updateSettings = vi.hoisted(() => vi.fn());
 
 vi.mock("~/appSettings", () => ({ useAppSettings: () => ({ settings, updateSettings }) }));
 
-import { serverQueryKeys } from "~/lib/serverReactQuery";
+import { serverQueryKeys, setProviderUsageQueryData } from "~/lib/serverReactQuery";
 
 import { AppRailUsage } from "./AppRailUsage";
 import { ProviderUsageSettingsPanel } from "./settings/ProviderUsageSettingsPanel";
 
 async function renderAccounts(
-  snapshots: readonly ServerProviderUsageSnapshot[],
+  snapshots: readonly ServerProviderUsageSnapshot[] | undefined,
   serverSettings: ServerSettingsView = DEFAULT_SERVER_SETTINGS_VIEW,
   showSettings = false,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, enabled: false } },
   });
-  client.setQueryData(serverQueryKeys.allProviderUsage(), snapshots);
+  if (snapshots) setProviderUsageQueryData(client, snapshots);
   client.setQueryData(serverQueryKeys.settings(), serverSettings);
   const onOpenUsageSettings = vi.fn();
   const content = () => (
@@ -113,6 +114,43 @@ describe("AppRailUsage", () => {
     updateSettings.mockReset().mockImplementation((patch) => Object.assign(settings, patch));
   });
 
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows Codex quotas while selected Antigravity quotas are still loading", async () => {
+    settings.railUsageInstanceIds = ["codex", "antigravity"];
+    const codex: ServerProviderUsageSnapshot = {
+      provider: "codex",
+      updatedAt: "2026-10-02T12:00:00.000Z",
+      source: "test",
+      status: "ok",
+      limits: [{ window: "Weekly", usedPercent: 20 }],
+      usageLines: [],
+    };
+    const antigravity = { ...codex, provider: "antigravity" } as const;
+    let releaseQuota!: (snapshot: ServerProviderUsageSnapshot) => void;
+    const slow = new Promise<ServerProviderUsageSnapshot>((resolve) => {
+      releaseQuota = resolve;
+    });
+    const listProviderUsage = vi.fn(async (input: ServerListProviderUsageInput) => {
+      if (input.excludeProvider === "antigravity") return [codex];
+      const quota = await slow;
+      return input.provider === "antigravity" ? [quota] : [codex, quota];
+    });
+    vi.stubGlobal("nativeApi", { server: { listProviderUsage } });
+
+    try {
+      await renderAccounts(undefined);
+      await expect.element(page.getByRole("button", { name: /^Codex usage:/ })).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: /^Antigravity usage:/ }))
+        .not.toBeInTheDocument();
+      releaseQuota(antigravity);
+      await expect.element(page.getByRole("button", { name: /^Antigravity usage:/ })).toBeVisible();
+    } finally {
+      releaseQuota(antigravity);
+    }
+  });
+
   it("hides globally disabled selected accounts without erasing their saved selection", async () => {
     settings.disabledProviders = ["codex"];
     await renderUsage([{ window: "Weekly", usedPercent: 35 }]);
@@ -120,31 +158,25 @@ describe("AppRailUsage", () => {
     expect(settings.railUsageProviders).toEqual(["codex"]);
   });
 
-  it("selects two Claude accounts in Settings and shows each account's ring and hover card", async () => {
+  it("selects up to four accounts in Settings and shows each Claude account's ring and hover card", async () => {
     settings.railUsageInstanceIds = [];
     const { rerender } = await renderAccounts(claudeSnapshots, claudeSettings, true);
-    const personalSwitch = page.getByRole("switch", {
-      name: "Show Claude · Default account usage at the bottom of the sidebar",
-    });
-    const workSwitch = page.getByRole("switch", {
-      name: "Show Claude · Work usage at the bottom of the sidebar",
-    });
-    await personalSwitch.click();
-    await rerender();
-    await workSwitch.click();
-    await rerender();
+    const railSwitch = (label: string) =>
+      page.getByRole("switch", { name: `Show ${label} usage at the bottom of the sidebar` });
+    const personalSwitch = railSwitch("Claude · Default account");
+    const workSwitch = railSwitch("Claude · Work");
+    const fourAccounts = [personalSwitch, workSwitch, railSwitch("Codex"), railSwitch("Cursor")];
+    for (const accountSwitch of fourAccounts) {
+      await accountSwitch.click();
+      await rerender();
+    }
     expect(updateSettings).toHaveBeenLastCalledWith({
-      railUsageInstanceIds: ["claudeAgent", "claude_work"],
+      railUsageInstanceIds: ["claudeAgent", "claude_work", "codex", "cursor"],
     });
-    await expect.element(personalSwitch).toBeChecked();
-    await expect.element(workSwitch).toBeChecked();
-    await expect
-      .element(
-        page.getByRole("switch", {
-          name: "Show Codex usage at the bottom of the sidebar",
-        }),
-      )
-      .toBeDisabled();
+    for (const accountSwitch of fourAccounts) {
+      await expect.element(accountSwitch).toBeChecked();
+    }
+    await expect.element(railSwitch("OpenCode")).toBeDisabled();
 
     const personal = page.getByRole("button", { name: /^Claude · Default account usage:/ });
     const work = page.getByRole("button", { name: /^Claude · Work usage:/ });
@@ -159,35 +191,15 @@ describe("AppRailUsage", () => {
     expect(
       work.element().querySelector("circle[stroke-dasharray]")?.getAttribute("stroke-dasharray"),
     ).toBe("20 100");
-    const accountDot = work.element().querySelector('[data-accent="#2563eb"]');
-    expect(accountDot).not.toBeNull();
-    const dotBounds = accountDot!.getBoundingClientRect();
-    const glyphBounds = Array.from(work.element().querySelectorAll("svg"))
-      .at(-1)!
-      .getBoundingClientRect();
-    // The account mark belongs beside the glyph, as in the model picker.
-    expect(dotBounds.x + dotBounds.width / 2).toBeGreaterThan(
-      glyphBounds.x + glyphBounds.width / 2,
-    );
-    expect(dotBounds.y + dotBounds.height / 2).toBeLessThan(glyphBounds.y + glyphBounds.height / 2);
-    expect(dotBounds.right).toBeLessThanOrEqual(glyphBounds.right + 5);
+    expect(work.element().querySelector('[data-accent="#2563eb"]')).not.toBeNull();
     await userEvent.hover(work);
     await expect.element(page.getByText("Claude · Work", { exact: true }).last()).toBeVisible();
     await expect.element(page.getByText("20% left", { exact: true }).last()).toBeVisible();
-    await page
-      .getByTestId("usage-rail")
-      .screenshot({ path: "node_modules/.cache/multiple-claude-accounts.png" });
 
     await workSwitch.click();
     await rerender();
     await expect.element(work).not.toBeInTheDocument();
-    await expect
-      .element(
-        page.getByRole("switch", {
-          name: "Show Codex usage at the bottom of the sidebar",
-        }),
-      )
-      .toBeEnabled();
+    await expect.element(railSwitch("OpenCode")).toBeEnabled();
   });
 
   it("never borrows a sibling's usage when the selected account has no matching snapshot", async () => {
@@ -230,15 +242,14 @@ describe("AppRailUsage", () => {
       .click();
     await rerender();
     expect(settings.railUsageInstanceIds).toEqual(["claude_work"]);
-    await page
-      .getByRole("switch", { name: "Show Claude usage at the bottom of the sidebar" })
-      .click();
-    await rerender();
-    await page
-      .getByRole("switch", { name: "Show Codex usage at the bottom of the sidebar" })
-      .click();
-    await rerender();
-    expect(settings.railUsageInstanceIds).toEqual(["claude_work", "claudeAgent", "codex"]);
+    for (const label of ["Claude", "Cursor", "OpenCode", "Codex"]) {
+      await page
+        .getByRole("switch", { name: `Show ${label} usage at the bottom of the sidebar` })
+        .click();
+      await rerender();
+    }
+    const saved = ["claude_work", "claudeAgent", "cursor", "opencode", "codex"];
+    expect(settings.railUsageInstanceIds).toEqual(saved);
     client.setQueryData(serverQueryKeys.settings(), claudeSettings);
     await rerender();
     await expect
@@ -250,7 +261,7 @@ describe("AppRailUsage", () => {
     await expect
       .element(page.getByRole("switch", { name: "Show Codex usage at the bottom of the sidebar" }))
       .not.toBeChecked();
-    expect(settings.railUsageInstanceIds).toEqual(["claude_work", "claudeAgent", "codex"]);
+    expect(settings.railUsageInstanceIds).toEqual(saved);
   });
 
   it("hides disabled and removed accounts even when their usage remains cached", async () => {

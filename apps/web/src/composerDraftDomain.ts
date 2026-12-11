@@ -100,6 +100,9 @@ export interface ComposerImageAttachment extends Omit<ChatImageAttachment, "prev
   previewUrl: string;
   file: File;
   source?: ComposerImageSource | undefined;
+  // IndexedDB key holding this image's bytes. Owners that persist images by
+  // reference (queued turns) store this key instead of inlining the bytes.
+  blobKey?: string | undefined;
 }
 
 export interface ComposerFileAttachment extends ChatFileAttachment {
@@ -126,6 +129,13 @@ export type ComposerAssistantSelectionAttachment = ChatAssistantSelectionAttachm
 
 export type ModelSelectionByProviderInstance = Partial<Record<ProviderInstanceId, ModelSelection>>;
 
+/** The sticky new-chat choices, as the server shares them between clients. */
+export interface SharedNewThreadDefaults {
+  modelSelectionByProvider: ModelSelectionByProviderInstance;
+  activeProvider: ProviderInstanceId | null;
+  runtimeMode: RuntimeMode | null;
+}
+
 export interface QueuedComposerChatTurn {
   id: string;
   kind: "chat";
@@ -133,6 +143,10 @@ export interface QueuedComposerChatTurn {
   previewText: string;
   prompt: string;
   images: ComposerImageAttachment[];
+  // Blob-backed images still unavailable in memory. The queue must wait for them.
+  pendingBlobImages?: PersistedComposerImageAttachment[] | undefined;
+  // Runtime-only confirms which images can no longer be recovered for Edit.
+  missingBlobImageKeys?: string[] | undefined;
   files: ComposerFileAttachment[];
   assistantSelections: ComposerAssistantSelectionAttachment[];
   browserAnnotations: BrowserAnnotationDraft[];
@@ -181,6 +195,11 @@ export interface QueuedComposerPlanFollowUp {
 }
 
 export type QueuedComposerTurn = QueuedComposerChatTurn | QueuedComposerPlanFollowUp;
+
+/** A restored queued turn must not dispatch until every intended image is available. */
+export function queuedComposerTurnHasPendingImages(turn: QueuedComposerTurn): boolean {
+  return turn.kind === "chat" && (turn.pendingBlobImages?.length ?? 0) > 0;
+}
 
 export interface ComposerThreadDraftState {
   pendingUserInputDrafts?: Record<string, PendingUserInputRecoveryDraft>;
@@ -272,6 +291,8 @@ export interface ComposerDraftStoreState {
   projectDraftThreadIdByProjectId: Record<string, ThreadId>;
   stickyModelSelectionByProvider: ModelSelectionByProviderInstance;
   stickyActiveProvider: ProviderInstanceId | null;
+  // The access mode new chats start in; null until the user picks one.
+  stickyRuntimeMode: RuntimeMode | null;
   getDraftThreadByProjectId: (
     projectId: ProjectId,
     entryPoint?: ThreadPrimarySurface,
@@ -324,6 +345,17 @@ export interface ComposerDraftStoreState {
   finalizePromotedDraftThread: (threadId: ThreadId) => void;
   clearDraftThread: (threadId: ThreadId) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
+  setStickyRuntimeMode: (runtimeMode: RuntimeMode) => void;
+  /**
+   * Adopts the new-chat defaults another client changed. Open new-chat drafts
+   * follow the fields that changed, so their composers update live.
+   */
+  applySharedNewThreadDefaults: (defaults: SharedNewThreadDefaults) => void;
+  /**
+   * Shows a started chat's stored selection in its composer when it changed
+   * elsewhere. A pending pick of another provider (a handoff) is left alone.
+   */
+  syncDraftWithThreadModelSelection: (threadId: ThreadId, modelSelection: ModelSelection) => void;
   setPrompt: (threadId: ThreadId, prompt: string) => void;
   setPromptHistorySavedDraft: (
     threadId: ThreadId,
@@ -385,6 +417,12 @@ export interface ComposerDraftStoreState {
   enqueueQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn) => void;
   insertQueuedTurn: (threadId: ThreadId, queuedTurn: QueuedComposerTurn, index: number) => void;
   removeQueuedTurn: (threadId: ThreadId, queuedTurnId: string) => void;
+  // Adopts recovered image bytes while retaining any missing image references.
+  resolveQueuedTurnPendingImages: (
+    threadId: ThreadId,
+    queuedTurnId: string,
+    resolution: { images: ComposerImageAttachment[]; missingBlobKeys?: string[] },
+  ) => void;
   pauseQueuedTurnsAfterStop: (threadId: ThreadId, stoppedTurnId: string | null) => void;
   resumeQueuedTurns: (threadId: ThreadId, pausedTurnId: string | null) => void;
   addImage: (threadId: ThreadId, image: ComposerImageAttachment) => boolean;

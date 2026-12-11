@@ -14,9 +14,14 @@ function fixture() {
     ...["main", "preload", "guestPreload", "cuaDriverHostStandalone"].map(
       (name) => `apps/desktop/dist-electron/${name}.js`,
     ),
-    ...["index", "restoreMigrationBackup", "runtimeDependencySmoke"].map(
-      (name) => `apps/server/dist/${name}.mjs`,
-    ),
+    ...[
+      "index",
+      "restoreMigrationBackup",
+      "compactDatabase",
+      "runtimeDependencySmoke",
+      "languageWorker",
+      "editorDiscoveryWorker",
+    ].map((name) => `apps/server/dist/${name}.mjs`),
     "apps/server/dist/client/index.html",
     "apps/server/dist/device-helper/build.sh",
   ]) {
@@ -36,6 +41,16 @@ describe("portable release outputs", () => {
       verifyPortableBuild(root, commit, JSON.parse(JSON.stringify(manifest)), {}),
     ).not.toThrow();
   });
+  it.each(["languageWorker", "editorDiscoveryWorker"])(
+    "rejects a portable server without %s",
+    (worker) => {
+      const root = fixture();
+      rmSync(join(root, `apps/server/dist/${worker}.mjs`));
+      expect(() => portableBuildManifest(root, commit, {})).toThrow(
+        `Missing portable build output: apps/server/dist/${worker}.mjs`,
+      );
+    },
+  );
   it("rejects stale source, lockfile, publisher and Vite settings", () => {
     const root = fixture();
     const manifest = portableBuildManifest(root, commit, {});
@@ -43,6 +58,9 @@ describe("portable release outputs", () => {
     for (const env of [
       { AZURE_TRUSTED_SIGNING_SUBJECT_DN: "publisher" },
       { VITE_FEEDBACK_ENDPOINT: "https://example.test" },
+      { SYNARA_STABLE_ACCOUNT_URL: "https://account.example.test" },
+      { SYNARA_STABLE_ACCOUNT_ISSUER: "https://legacy.example.test/api/v1" },
+      { VITE_SYNARA_BILLING_ENABLED: "1" },
       { SYNARA_WEB_SOURCEMAP: "1" },
     ])
       expect(() => verifyPortableBuild(root, commit, manifest, env)).toThrow("mismatch");

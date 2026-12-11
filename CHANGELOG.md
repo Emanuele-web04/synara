@@ -1,5 +1,1286 @@
 # Changelog
 
+## 2.0.0 — 2026-12-10
+
+**Meet Mates: a team of AI collaborators, led by SynMate, that hand work to each other, run it in their own worktrees and report back with one recap.**
+
+2.0.0 brings together 18 pull requests and 893 changed files since 1.8.1. Mates alone adds about 48,600 lines across 541 files, from the server and protocol to the desktop app.
+
+### Mates (Beta)
+
+- **Talk to SynMate.** SynMate is the main mate. It answers you, starts tasks itself, or hands your request to the mate that fits it best (`→ Frontend is on it`). [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Build your own team.** Each mate has a name, role, instructions, scope (all projects or selected ones, plus optional folders such as `apps/web/**`), provider and model (optionally a different one for its tasks), and pinned skills. Start from 5 templates (Frontend, Backend, QA, Docs, iOS), the three-mate coding team, or a blank mate. Each mate has its own chat, memory and Library. SynMate suggests mates when you add a project; a mate exists only after you press **Create**. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Mates delegate to each other.** A chain can be up to 3 mates deep, with no cycles and at most 4 hand-offs per turn. When the work settles, the mate that asked receives one report and gives you one recap. Hand-off cards show whether the work is running, finished, failed or stopped. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Tasks run in their own worktrees.** Mate chats are read-only; changes happen in tasks. Each mate runs one task at a time, and 3 tasks run in parallel across all mates by default (1–8 in Settings → Mates). A step that builds on an earlier task starts from that task's branch. Task cards show the live step, the result, **Open** and **Stop**. Approvals and questions appear as cards in the mate's chat. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Stay in control.** Each mate either **Starts on its own** or **Asks before starting**. Stop one task, one mate or all active work. Optional merge proof (off by default) checks a pull request before you merge it yourself and warns about changes outside the mate's folders. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **3D mascots.** Choose from 11 shapes, including the new heart, in 8 colors. Mascots react while a mate works, waits for you or finishes. A one-time **Say hi to your mates** sheet introduces the crew and offers to create your first mate. [#2265](https://github.com/Emanuele-web04/synara/pull/2265), [#2532](https://github.com/Emanuele-web04/synara/pull/2532), [#2535](https://github.com/Emanuele-web04/synara/pull/2535)
+- **Desktop integration.** Mates send notifications under their own names, mates waiting for you count toward the Dock badge, and the **Mates** menu offers **Open Mates** (⌥⌘B on macOS), **New Mate…** and **Stop All Mates…**. A window closed on the Mates page reopens there. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- **Availability.** Mates require Synara Alto in Stable, Synara Remote and the command-line server; Canary and development builds include them without a subscription. Without Alto you can still stop running mates, and work already running still settles.
+
+### Added
+
+- **Inbox chat recaps (Beta).** When a chat finishes, the Inbox chat sends you a short recap with links, and you can reply there to continue. Requires Synara Alto in Stable. [#2265](https://github.com/Emanuele-web04/synara/pull/2265)
+- Set the active-turn inactivity timeout for supported providers to 5–120 minutes, keep the provider default, or turn the watchdog off in Settings → Providers → Performance. The setting applies to new turns; manual cancellation remains available. [#2518](https://github.com/Emanuele-web04/synara/pull/2518)
+- The account menu offers an upgrade to Synara Alto. [#2521](https://github.com/Emanuele-web04/synara/pull/2521)
+
+### Changed
+
+- The separate Synara Beta app and release channel are retired. Installed Beta apps keep working and keep their own local data, but they no longer receive updates, and their data is not moved to Stable. Mates and Inbox chat recaps are labeled Beta in Stable. [#2353](https://github.com/Emanuele-web04/synara/pull/2353)
+- First launch shows onboarding only. Seven sheets, tours and hint bubbles no longer open on their own; the app tour and Safari import setup start from Settings. [#2523](https://github.com/Emanuele-web04/synara/pull/2523)
+- Stable on macOS uses the dark app icon by default. [#2530](https://github.com/Emanuele-web04/synara/pull/2530)
+- Voice recordings longer than 120 seconds are transcribed in clips of at most 120 seconds and combined in order. [#2524](https://github.com/Emanuele-web04/synara/pull/2524)
+- Privacy: when you are signed in and share product analytics, opening Synara counts your account once toward weekly active accounts, across all your devices. The Privacy setting explains this and how to stop sharing from a device. [#2533](https://github.com/Emanuele-web04/synara/pull/2533)
+
+### Fixed
+
+- Pi SDK sessions load the CLI's MCP built-ins, so configured MCP tools are available. [#2526](https://github.com/Emanuele-web04/synara/pull/2526)
+- Claude model aliases follow the discovered models and no longer switch new gateway-created chats to an older model after the first turn. Threads stored with an alias show the model that actually runs. [#2515](https://github.com/Emanuele-web04/synara/pull/2515), [#2522](https://github.com/Emanuele-web04/synara/pull/2522)
+- Pairing works again on imported databases with legacy scope-based authentication tables. Existing legacy rows are archived without receiving new roles; new pairings use the current schema. [#2536](https://github.com/Emanuele-web04/synara/pull/2536)
+- Copied chat text keeps inline file names. [#2528](https://github.com/Emanuele-web04/synara/pull/2528)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions require separate verification.
+
+## 1.8.1 — 2026-12-07
+
+**Restores desktop update checks and adds chat handoff between paired computers.**
+
+### Important: updating from 1.7.5 or 1.8.0
+
+The built-in updater may fail to start on these versions. If **Check for Updates** does not work, download 1.8.1 from the [official download page](https://trysynara.com/install) and install it over the existing application. Keep Synara's data and settings; do not delete its data directory. On macOS, quit Synara and replace the existing app in Applications with the app from the downloaded disk image. On Windows, run the installer over the existing installation. On Linux, replace the existing AppImage with the matching architecture. [#2510](https://github.com/Emanuele-web04/synara/pull/2510)
+
+### Added
+
+- Continue a settled conversation and its Git workspace on another paired computer. Choose **Continue on another computer** from the chat menu, select an existing destination project and provider, and open the resulting chat. Source and destination checkouts remain in place; the destination runs in a new worktree and starts a fresh approval-required provider session. Supported conversation text and unpushed, staged, unstaged, and nonignored untracked changes are copied. The same flow is available through `synara remote handoff`. Both hosts need compatible runtimes and a common Git ancestor. Attachments, host-bound references, oversized histories, and certain unsupported Git states are refused. [#2486](https://github.com/Emanuele-web04/synara/pull/2486)
+
+### Fixed
+
+- Restore desktop updater initialization when `electron-updater` exposes its CommonJS updater as a default export. Previously, a missing named export could make **Check for Updates** fail before checking the release feed. [#2510](https://github.com/Emanuele-web04/synara/pull/2510)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance and packaged startup. macOS packages require signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades and live provider sessions require separate verification.
+
+## 1.8.0 — 2026-12-07
+
+**Lower idle CPU, faster conversations, lighter image transfers, and clearer agent workflows.**
+
+### Added
+
+- Attach up to 20 files per message. Draft and queued images use browser storage so they can be restored after reload. Transcript tiles request generated thumbnails, with fallback to originals; opening an image loads the original. In one fixture, 20 screenshots totaled **64 MiB**, versus **219 KiB** for their thumbnails. [#2460](https://github.com/Emanuele-web04/synara/pull/2460), [#2461](https://github.com/Emanuele-web04/synara/pull/2461), [#2462](https://github.com/Emanuele-web04/synara/pull/2462)
+- Agents can request a password or token through a private card. The user can save or decline; Synara gives the agent a temporary file path without storing the value in transcript events. Temporary files are swept after 24 hours. [#2332](https://github.com/Emanuele-web04/synara/pull/2332)
+- Running forked Claude Skills show the subagent's step count and latest command. Antigravity file edits show line-numbered diffs where the file proves their location, and its checklists and failed commands are clearer. [#2507](https://github.com/Emanuele-web04/synara/pull/2507), [#2464](https://github.com/Emanuele-web04/synara/pull/2464), [#2463](https://github.com/Emanuele-web04/synara/pull/2463)
+- Open folder references in the system file manager, hide a pending question while reading the transcript, and open Synara Design with `/design`. Tab reveals the full composer prediction. [#2443](https://github.com/Emanuele-web04/synara/pull/2443), [#2440](https://github.com/Emanuele-web04/synara/pull/2440), [#2437](https://github.com/Emanuele-web04/synara/pull/2437), [#2465](https://github.com/Emanuele-web04/synara/pull/2465)
+
+### Changed
+
+- Idle polling and timer work are reduced. In an isolated local Electron benchmark, desktop total idle CPU fell from **2.288% to 0.273–0.407%** during the measured steady-state window. In a separate 20-chat switching fixture with three runs per build, median renderer footprint after 25 seconds idle fell **14%**; footprint varied between runs. [#2498](https://github.com/Emanuele-web04/synara/pull/2498), [#2499](https://github.com/Emanuele-web04/synara/pull/2499)
+- Thread state and timelines are reused more effectively, likely destinations are prewarmed, and syntax highlighting runs in a worker. In a Chromium fixture with 1,000 completed activities, returning to the same conversation took **46.8 → 39.0 ms** median across five trials; fresh visits did not show a repeatable gain. [#2430](https://github.com/Emanuele-web04/synara/pull/2430), [#2453](https://github.com/Emanuele-web04/synara/pull/2453), [#2452](https://github.com/Emanuele-web04/synara/pull/2452)
+- Claude can prewarm while a new draft is being typed and skips some redundant probes. With a local replay server and the real Claude CLI, median time from Enter to the first rendered token was **500 → 337 ms** in the measured fixture; some draft modes remain cold. [#2505](https://github.com/Emanuele-web04/synara/pull/2505), [#2449](https://github.com/Emanuele-web04/synara/pull/2449)
+- Hub worker waves start independent work concurrently. In a four-worker fixture with simulated 90 ms starts, median dispatch time was **376.1 → 96.3 ms**. Compatible Remote WebSocket connections now compress snapshots: one approximately 968 KB snapshot used **40,863 bytes** on the wire in a local test. [#2455](https://github.com/Emanuele-web04/synara/pull/2455), [#2439](https://github.com/Emanuele-web04/synara/pull/2439)
+- Per-chat drafts survive switching, the composer claims focus when a thread activates, and transcripts without an initial scroll reveal one frame sooner. Claude auxiliary calls and Synara's appended instructions use less prompt text; billed token savings have not been measured. [#2454](https://github.com/Emanuele-web04/synara/pull/2454), [#2503](https://github.com/Emanuele-web04/synara/pull/2503), [#2506](https://github.com/Emanuele-web04/synara/pull/2506), [#2451](https://github.com/Emanuele-web04/synara/pull/2451)
+- Claude supports its 400k auto-compact window. Antigravity shares its model catalog per account. [#2421](https://github.com/Emanuele-web04/synara/pull/2421), [#2459](https://github.com/Emanuele-web04/synara/pull/2459)
+
+### Fixed
+
+- Claude can refresh an expired login and retry once. OpenCode surfaces background tasks and handles startup timeouts and teardown more safely. Pi passes Bash commands through the environment on Windows. [#2466](https://github.com/Emanuele-web04/synara/pull/2466), [#2484](https://github.com/Emanuele-web04/synara/pull/2484), [#2469](https://github.com/Emanuele-web04/synara/pull/2469), [#2457](https://github.com/Emanuele-web04/synara/pull/2457)
+- Restart-based provider rollback preserves the transcript bootstrap. Git detects the default branch when the remote has a name other than `origin`; Codex usage reads through the CLI. [#2426](https://github.com/Emanuele-web04/synara/pull/2426), [#2442](https://github.com/Emanuele-web04/synara/pull/2442), [#2500](https://github.com/Emanuele-web04/synara/pull/2500)
+- macOS Computer Use preview capture shuts down more reliably, process teardown retries failed process-table scans, and hidden browser first-open errors are clearer. [#2474](https://github.com/Emanuele-web04/synara/pull/2474), [#2467](https://github.com/Emanuele-web04/synara/pull/2467), [#2501](https://github.com/Emanuele-web04/synara/pull/2501)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization; Windows x64 uses a version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions require separate verification.
+
+## 1.7.5 — 2026-12-03
+
+**A smaller desktop app, faster warm starts, and easier imports from Claude Code and Codex.**
+
+### Added
+
+- The desktop file viewer opens HTML in **Source** mode and offers a sandboxed **Preview**. Inbox can list and open GitLab issues through authenticated `glab` with read-only access. [#2393](https://github.com/Emanuele-web04/synara/pull/2393), [#2375](https://github.com/Emanuele-web04/synara/pull/2375)
+- Delegated chats show live status in the transcript, Environment panel, and composer. Open a child thread directly when it needs review. Task lists show each step inline, including its running or completed state. [#2412](https://github.com/Emanuele-web04/synara/pull/2412), [#2427](https://github.com/Emanuele-web04/synara/pull/2427)
+- Search **Settings → Archive** by title or project. Reasoning effort bars support the mouse wheel and keyboard, the empty-chat backdrop has an intensity setting, and the sidebar can show up to four usage accounts. [#2396](https://github.com/Emanuele-web04/synara/pull/2396), [#2374](https://github.com/Emanuele-web04/synara/pull/2374), [#2343](https://github.com/Emanuele-web04/synara/pull/2343), [#2415](https://github.com/Emanuele-web04/synara/pull/2415)
+- Supported paired clients can approve connectors and complete compatible sign-ins. Eligible macOS worktrees created from chat show **Copying dependencies** when their lockfiles match the source. [#2379](https://github.com/Emanuele-web04/synara/pull/2379), [#2403](https://github.com/Emanuele-web04/synara/pull/2403)
+
+### Changed
+
+- In comparable **unsigned Apple Silicon** builds, the installed app fell from **625.1 to 361.5 MiB (−42.2%)**, the DMG from **284.4 to 167.7 MiB (−41.0%)**, and the updater ZIP from **257.5 to 152.4 MiB (−40.8%)**. Synara bundles fewer dependencies and uses the system Claude Code CLI. [#2385](https://github.com/Emanuele-web04/synara/pull/2385)
+- In an alternating **warm-start A/B benchmark on Apple Silicon** with native helpers and a seeded workspace of 300 chats and 14,406 messages, typing was accepted after **1,858 → 1,067 ms (−42.6%)** and the transcript appeared after **1,858 → 964 ms (−48.1%)**. A separate run under lighter load reached a 962 ms median to typing. The first launch with empty caches took 2,455 ms versus 2,271 ms in a separate cold comparison. [#2383](https://github.com/Emanuele-web04/synara/pull/2383)
+- **Import projects** scans on open and groups Claude Code and Codex history by account. Filter recent, all, or archived projects, or locate a moved folder. **Import thread** can find a conversation by ID, resume command, transcript path, or title, and puts it in its own project. Onboarding offers import when chats are found. Imported Codex copies stay in Synara’s history, and repeating an import reopens the existing copy. [#2378](https://github.com/Emanuele-web04/synara/pull/2378), [#2418](https://github.com/Emanuele-web04/synara/pull/2418)
+- A parent agent can continue automatically after its delegated group finishes. Busy Hubs reserve stream capacity for transcripts so the coordinator and child chats remain available. [#2410](https://github.com/Emanuele-web04/synara/pull/2410), [#2397](https://github.com/Emanuele-web04/synara/pull/2397)
+- iOS Simulator input runs separately from slower device observations. macOS Computer Use reduces field-typing overhead and verifies more native action outcomes. Installer downloads can use the Cloudflare mirror when it has the current Stable release. [#2359](https://github.com/Emanuele-web04/synara/pull/2359), [#2362](https://github.com/Emanuele-web04/synara/pull/2362), [#2405](https://github.com/Emanuele-web04/synara/pull/2405), [#2370](https://github.com/Emanuele-web04/synara/pull/2370)
+- Linux follows GNOME window-button placement and resolves editor and directly launched AppImage icons more reliably. Chat chrome uses the theme accent for selection, and muted labels, tool calls, attachments, and activity previews use more consistent styling. [#2376](https://github.com/Emanuele-web04/synara/pull/2376), [#2372](https://github.com/Emanuele-web04/synara/pull/2372), [#2373](https://github.com/Emanuele-web04/synara/pull/2373), [#2398](https://github.com/Emanuele-web04/synara/pull/2398), [#2417](https://github.com/Emanuele-web04/synara/pull/2417), [#2420](https://github.com/Emanuele-web04/synara/pull/2420), [#2425](https://github.com/Emanuele-web04/synara/pull/2425), [#2401](https://github.com/Emanuele-web04/synara/pull/2401), [#2428](https://github.com/Emanuele-web04/synara/pull/2428)
+
+### Fixed
+
+- Antigravity isolates credentials per account and can discover and call the full available Synara tool catalog, including Design tools. OpenCode waits for its model catalog to settle. Windows ACP sessions have more time to start on slower machines. [#2384](https://github.com/Emanuele-web04/synara/pull/2384), [#2386](https://github.com/Emanuele-web04/synara/pull/2386), [#2399](https://github.com/Emanuele-web04/synara/pull/2399), [#2361](https://github.com/Emanuele-web04/synara/pull/2361), [#2429](https://github.com/Emanuele-web04/synara/pull/2429)
+- Provider sessions waiting for a first turn stay active. Recovered starts avoid spurious interruption notices. Codex Workspace can generate chat titles locally when isolated generation is blocked. [#2414](https://github.com/Emanuele-web04/synara/pull/2414), [#2413](https://github.com/Emanuele-web04/synara/pull/2413), [#2423](https://github.com/Emanuele-web04/synara/pull/2423)
+- Side chats can open from transcripts larger than the WebSocket payload limit. Creating a project still works when folder suggestions fail, and worktree sends can read the checkout branch without GitHub. [#2371](https://github.com/Emanuele-web04/synara/pull/2371), [#2387](https://github.com/Emanuele-web04/synara/pull/2387), [#2400](https://github.com/Emanuele-web04/synara/pull/2400)
+- Remote hosts back off when unreachable, account requests can recover from transient proxy failures, and host enrollment avoids redundant account lookups. The maximized macOS right dock clears the window buttons, and long subagent model IDs leave room for status. [#2408](https://github.com/Emanuele-web04/synara/pull/2408), [#2411](https://github.com/Emanuele-web04/synara/pull/2411), [#2422](https://github.com/Emanuele-web04/synara/pull/2422), [#2424](https://github.com/Emanuele-web04/synara/pull/2424), [#2409](https://github.com/Emanuele-web04/synara/pull/2409), [#2391](https://github.com/Emanuele-web04/synara/pull/2391), [#2416](https://github.com/Emanuele-web04/synara/pull/2416), [#2407](https://github.com/Emanuele-web04/synara/pull/2407)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. macOS packages require signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning.
+
+## 1.7.0 — 2026-11-29
+
+**Lower memory use during multi-chat streaming, Synara Design for Alto (Pro), and a more responsive iOS Simulator.**
+
+### Added
+
+- **Synara Design** gives Alto (Pro) subscribers a shared design canvas for agent-created layouts. Edit pages, frames and layers beside a chat or in the full editor, leave comments, restore an agent edit, and export to PNG or PDF. Subscription access is checked on the execution host. [#2345](https://github.com/Emanuele-web04/synara/pull/2345)
+- OpenCode's native task subagents open as child threads in **Subagents**. [#2349](https://github.com/Emanuele-web04/synara/pull/2349)
+- Create a child folder from the project picker and clone a GitHub repository into a connected computer's workspace when the host supports it. Tab completes paths in the project setup flow. [#2336](https://github.com/Emanuele-web04/synara/pull/2336)
+- Assign shortcuts to jump directly to open chat tabs 1–9. **Settings → Chats → Conversation** can cap generated titles at 3–8 words (default 6). **Settings → Appearance → App** adds square corners with the custom title bar on Linux and Windows 11. Restart to apply the change. [#2218](https://github.com/Emanuele-web04/synara/pull/2218), [#2316](https://github.com/Emanuele-web04/synara/pull/2316), [#2331](https://github.com/Emanuele-web04/synara/pull/2331)
+
+### Changed
+
+- Synara parks hidden terminal renderers and older idle provider sessions, batches updates for offscreen chats, and shares diff workers. On Apple Silicon with a scripted provider fixture, total resident memory fell from **2.25 GiB to 1.74 GiB (−23%)** with 10 chats and 4 streaming, and from **1.89 GiB to 1.62 GiB (−14%)** with 5 chats and 3 streaming. In the 10-chat streaming run, renderer layout time fell from **15.6 to 3.6 ms/s**. These results measure those streaming workloads. [#2348](https://github.com/Emanuele-web04/synara/pull/2348), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+- Image thumbnails load near the viewport and decode asynchronously. The terminal opens without a tab bar, and the split-view chat picker filters by chat title or project. [#2224](https://github.com/Emanuele-web04/synara/pull/2224), [#2346](https://github.com/Emanuele-web04/synara/pull/2346)
+- The iOS Simulator pane sends live pointer gestures, keeps recent frames under load, and can request a keyframe in place. Observed actions avoid an extra settle wait when the screen remains unchanged. [#2340](https://github.com/Emanuele-web04/synara/pull/2340), [#2358](https://github.com/Emanuele-web04/synara/pull/2358)
+- Self-hosted servers can tune the idle provider session reaper with `SYNARA_PROVIDER_SESSION_REAPER_MS` and the warm idle runtime cap with `SYNARA_MAX_IDLE_PROVIDER_RUNTIMES`. [#2341](https://github.com/Emanuele-web04/synara/pull/2341), [#2355](https://github.com/Emanuele-web04/synara/pull/2355)
+
+### Fixed
+
+- Hub coordinators receive one summary per worker batch, stay reachable after oversized legacy roll-ups, and wake for late Git worker Library reports. Provisional checkpoints no longer mark running workers as interrupted. Delegation waits track queued child turns and return progress before the caller's deadline. Linking an already-linked PR succeeds. [#2350](https://github.com/Emanuele-web04/synara/pull/2350), [#2351](https://github.com/Emanuele-web04/synara/pull/2351), [#2356](https://github.com/Emanuele-web04/synara/pull/2356), [#2337](https://github.com/Emanuele-web04/synara/pull/2337), [#2319](https://github.com/Emanuele-web04/synara/pull/2319), [#2310](https://github.com/Emanuele-web04/synara/pull/2310)
+- Compatible direct browser sign-ins survive a clean desktop quit. HTML previews render in connected-computer chats inside the desktop app. Computer Use recovers on later calls after its host restarts. [#2335](https://github.com/Emanuele-web04/synara/pull/2335), [#2344](https://github.com/Emanuele-web04/synara/pull/2344), [#2223](https://github.com/Emanuele-web04/synara/pull/2223)
+- Claude clears finished background tasks and accepts ordinary chat messages while background work defers Computer setup. Antigravity consolidates repeated answered questions and can finish shutdown after storage errors. Packaged desktop builds detect Devin installed in the official CLI locations. [#2338](https://github.com/Emanuele-web04/synara/pull/2338), [#2352](https://github.com/Emanuele-web04/synara/pull/2352), [#2342](https://github.com/Emanuele-web04/synara/pull/2342), [#2347](https://github.com/Emanuele-web04/synara/pull/2347), [#2334](https://github.com/Emanuele-web04/synara/pull/2334)
+- New chat tabs start from the project's defaults. Restored drafts near the composer width threshold keep a stable layout. [#2322](https://github.com/Emanuele-web04/synara/pull/2322), [#2325](https://github.com/Emanuele-web04/synara/pull/2325)
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires a live Microsoft Defender scan. Manual installation, in-place updates and live provider sessions require separate verification.
+
+## 1.6.8 — 2026-11-25
+
+**Faster backend startup, Remote reconnects and workspace search, with smaller desktop downloads carried forward from 1.6.6.**
+
+### Added
+
+- New chats offer two accent-colored backdrops, **Temple** and animated **Gradient**, under **Settings → Appearance → Empty chat background**. **Off** stays selected for users who disabled the old backdrop. Reduced motion keeps the image still. A soft tray groups the composer with its controls. ([#2307](https://github.com/Emanuele-web04/synara/pull/2307), [#2306](https://github.com/Emanuele-web04/synara/pull/2306))
+
+### Changed
+
+- On Apple Silicon with Node 26.8.1, median backend cold startup against an existing database went from **505 ms to 379 ms (−25%)**. Content search across 10,321 files went from **489 ms to 367 ms (−25%)**. A mixed workload with 10 concurrent clients handled **587 vs. 474 requests/s (+24%)**. CI now enforces server bundle and startup budgets. ([#2298](https://github.com/Emanuele-web04/synara/pull/2298))
+- In a simulated 80 ms network, median Remote reconnect with a cached credential went from **583 ms to 341 ms (−42%)**. In a separate simulated cellular fallback from an unresponsive LAN route to the relay, it went from **2.00 s to 0.74 s (−63%)**. The client's first WebSocket retry waits **100 ms** instead of 500 ms and can retry immediately when connectivity returns or the view becomes visible. ([#2298](https://github.com/Emanuele-web04/synara/pull/2298))
+- The desktop packaging savings introduced in **1.6.6** carry forward. From 1.6.5 to 1.6.7, published installers went from **338 MB to 271 MB** for Apple Silicon DMG, **266 MB to 219 MB** for Windows x64 and **351 MB to 295 MB** for Linux x64. In a separate unsigned local Apple Silicon comparison, the updater ZIP was **21% smaller** and the installed app used **27% fewer bytes**. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288), [v1.6.5 assets](https://github.com/Emanuele-web04/synara/releases/tag/v1.6.5), [v1.6.7 assets](https://github.com/Emanuele-web04/synara/releases/tag/v1.6.7))
+- Empty-chat backdrop rendering does less work. In headless Chromium at 2560 × 1440, median Gradient setup fell from **65.1 ms to 51.8 ms** and the Temple ripple callback from **14.0 ms to 11.9 ms**. ([#2312](https://github.com/Emanuele-web04/synara/pull/2312))
+
+### Fixed
+
+- Steering a live Claude turn can move blocking foreground commands and subagents into the background while they continue running. In one live Sonnet 5 test, a steer during a long command received an answer in **9.4 s**, down from about **60 s**. A model request already in progress can still delay delivery. Claude imports also preserve the original dates of messages materialized from queued commands. ([#2308](https://github.com/Emanuele-web04/synara/pull/2308), [#2302](https://github.com/Emanuele-web04/synara/pull/2302))
+- The current tool run stays expandable in the transcript while the working indicator shows the active call. Long chats retain recent **Thread created** cards and delegated-task notices within their activity window. ([#2297](https://github.com/Emanuele-web04/synara/pull/2297), [#2309](https://github.com/Emanuele-web04/synara/pull/2309))
+- Submitting the new-branch dialog in chat keeps the action inside that dialog. ([#2306](https://github.com/Emanuele-web04/synara/pull/2306))
+- Fresh Remote pairing proofs tolerate up to one minute of forward clock skew on the connecting device. Proof expiry, the host challenge and owner approval still apply. The local host log records rate-limited failure categories. Only Desktop Beta can report those codes when sharing is enabled. ([#2305](https://github.com/Emanuele-web04/synara/pull/2305))
+- Service changes cover account refresh after device sign-out and aggregate Remote pairing failures by stage and HTTP status in the analytics dashboard. These changes take effect through their respective service deployments. ([#2304](https://github.com/Emanuele-web04/synara/pull/2304), [#2303](https://github.com/Emanuele-web04/synara/pull/2303))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades and live provider sessions require separate verification.
+
+## 1.6.7 — 2026-11-25
+
+**Windows browser-import hardening, more reliable Antigravity answers, and cleaner macOS shutdown.**
+
+### Changed
+
+- Windows builds remove the native cookie reader and disable importing cookies from external browser profiles. Sign in directly in the Synara browser. Saved logins and existing browser sessions remain available.
+- Linux and Windows release builds can start independently of macOS icon preparation. The release workflow overlaps native packaging with quality checks and preserves warm build caches. ([#2291](https://github.com/Emanuele-web04/synara/pull/2291), [#2292](https://github.com/Emanuele-web04/synara/pull/2292))
+- Project-agent lookups load rows in bulk, reducing database round trips. ([#2294](https://github.com/Emanuele-web04/synara/pull/2294))
+
+### Fixed
+
+- Antigravity question cards display native choice text and send the expected identifiers for selected and custom answers. ([#2295](https://github.com/Emanuele-web04/synara/pull/2295))
+- The macOS backend exits after shutdown even if the updater IPC channel is still open. ([#2296](https://github.com/Emanuele-web04/synara/pull/2296))
+- Codex and Grok usage refreshes serialize concurrent refresh requests per account within the server process. ([#2294](https://github.com/Emanuele-web04/synara/pull/2294))
+
+### Performance and size since 1.6.5
+
+1.6.7 carries forward these improvements from 1.6.6.
+
+- In headless Chromium on an Apple M5 Pro with 83 seeded chats, startup used **61 HTTP requests instead of 315** and transferred **22.5% less HTTP data**. On an emulated slow link, median splash dismissal fell from **1.58 s to 0.71 s**. ([#2266](https://github.com/Emanuele-web04/synara/pull/2266))
+- In a local unsigned Apple Silicon packaging comparison, the DMG was **22% smaller**, the updater ZIP **21% smaller**, and the installed app used **27% fewer bytes**. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288))
+
+### Verification
+
+Publication requires workspace checks, server tests, native packaging, artifact provenance, and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires a live Microsoft Defender scan. Manual installs, upgrades, and live provider sessions require separate verification.
+
+## 1.6.6 — 2026-11-24
+
+**Smaller desktop downloads, faster startup, and more control in Antigravity.**
+
+### Added
+
+- Antigravity supports projects with additional folders and shows account quota pools and reset times in **Settings → Usage** using the official CLI. The primary project or worktree remains the working directory. WSL projects require roots that the selected distribution can access. ([#2261](https://github.com/Emanuele-web04/synara/pull/2261), [#2270](https://github.com/Emanuele-web04/synara/pull/2270))
+- Antigravity surfaces native questions and recognized subagents in chat and supports steering when the active session advertises it. Interactive **Approval required** mode routes native tool requests through Synara’s approval cards. **Full access** can grant permission for an individual request, and persistent grants require an explicit response. ([#2263](https://github.com/Emanuele-web04/synara/pull/2263), [#2271](https://github.com/Emanuele-web04/synara/pull/2271))
+
+### Changed
+
+- Desktop packaging removes duplicate dependencies and unused assets and adds release size budgets. In a local unsigned macOS Apple Silicon packaging comparison, the DMG was **22% smaller**, the updater ZIP **21% smaller**, and the installed app used **27% fewer bytes**. These measurements compare two local builds and vary by platform. ([#2288](https://github.com/Emanuele-web04/synara/pull/2288))
+- The web client loads fewer assets at startup, and the server does less work during streaming. In a headless Chromium benchmark on an Apple M5 Pro with 83 seeded chats, startup used **61 HTTP requests instead of 315** and transferred **22.5% less HTTP data**. On an emulated slow link, median splash dismissal fell from **1.58 s to 0.71 s**. In a separate SQLite benchmark with two streaming chats, median persistence time fell from **1.80 s to 1.66 s**. ([#2266](https://github.com/Emanuele-web04/synara/pull/2266))
+- The agent gateway checks delegated targets against the chosen provider profile, available models, and compatible execution modes. It supports multiple batches within the turn’s existing budget and can resume the parent after the children settle when explicitly requested and the original turn context still matches. ([#2269](https://github.com/Emanuele-web04/synara/pull/2269))
+- Stable desktop now shares product analytics by default and shows a one-time notice about the data it sends. Change the preference in **Settings → Privacy**. Events exclude prompts, chats, files, project names, and identity. Stable still excludes Beta and Remote technical diagnostics. ([#2290](https://github.com/Emanuele-web04/synara/pull/2290))
+
+### Fixed
+
+- Devin preserves its native CLI sign-in, passes granted connectors to new and reopened chats, and tracks the process tree on Windows so Stop can retire the session before a restart. Its ACP integration validates permission modes and retains per-command approval when later updates omit the tool kind. ([#2268](https://github.com/Emanuele-web04/synara/pull/2268), [#2287](https://github.com/Emanuele-web04/synara/pull/2287), [#2289](https://github.com/Emanuele-web04/synara/pull/2289))
+- Claude Code honors the selected profile’s native Auto-compact setting and still receives an explicit context window when one is selected. ([#2272](https://github.com/Emanuele-web04/synara/pull/2272))
+- Usage Analytics labels the local device **This Device** on Windows and Linux. ([#2260](https://github.com/Emanuele-web04/synara/pull/2260))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, artifact provenance, and packaged startup. The Windows x64 installer uses a version-scoped unsigned exception and requires Microsoft Defender scanning. macOS requires signing and notarization. Manual installation, installed-app upgrades, and live provider sessions fall outside these automated checks.
+
+## 1.6.5 — 2026-11-22
+
+**Better multilingual transcripts, retained OpenCode reasoning, and more predictable Antigravity resume.**
+
+### Added
+
+- The analytics receiver can group Remote connection failures by stage, network kind, and connection path when updated iPhone and iPad clients send those categories. Desktop Beta adds six consent-gated reliability codes for admission, authorization, tunnel provisioning, and connector exits. Payloads use fixed categories without hostnames, IP addresses, network names, or free-form errors. The receiver migration and deployment are separate from this Stable desktop release. ([#2257](https://github.com/Emanuele-web04/synara/pull/2257))
+
+### Changed
+
+- Desktop refreshes the recorded app version for existing Remote links when reporting endpoints. The account service also gains maintenance logic to retire stale pre-Stable Remote 1.0.6 preview identities after a grace period. That cleanup runs through account service maintenance. ([#2256](https://github.com/Emanuele-web04/synara/pull/2256))
+- Browser CI runs across nine jobs, up from six, and the 666 provider-orchestration tests from a single file now run across seven files with the same test inventory. CI starts its heavy jobs immediately, reports timing by phase, enforces per-job time budgets on warm installs, reuses React Compiler results for unchanged inputs, and removes timer waits from selected browser fixtures. ([#2241](https://github.com/Emanuele-web04/synara/pull/2241), [#2244](https://github.com/Emanuele-web04/synara/pull/2244), [#2247](https://github.com/Emanuele-web04/synara/pull/2247), [#2249](https://github.com/Emanuele-web04/synara/pull/2249), [#2251](https://github.com/Emanuele-web04/synara/pull/2251), [#2252](https://github.com/Emanuele-web04/synara/pull/2252), [#2253](https://github.com/Emanuele-web04/synara/pull/2253))
+- Web Unit CI pre-bundles Effect and Synara contracts while keeping test isolation. Across three shuffle seeds on a Mac mini with four workers, the measured suite took 27.4–28.6 s, down from 36.4–39.5 s. This measures test runtime. ([#2255](https://github.com/Emanuele-web04/synara/pull/2255))
+
+### Fixed
+
+- Transcript paragraphs, headings, lists, quotes, and table cells follow the dominant script of each block. Mixed Persian or Hebrew and English text gets the appropriate reading direction even when a paragraph starts with a Latin product name. Code stays left to right, and tables retain column order. ([#2239](https://github.com/Emanuele-web04/synara/pull/2239))
+- OpenCode reasoning streamed as text deltas is retained in the activity log as a **Reasoning trace** when a turn settles. ([#2250](https://github.com/Emanuele-web04/synara/pull/2250))
+- Antigravity requires a matching planner for explicit Orchestrator selections such as Carbon or Neon. A legacy bare Orchestrator selection can resolve automatically when the session exposes exactly one planner. ([#2240](https://github.com/Emanuele-web04/synara/pull/2240))
+
+### Verification
+
+Publication requires workspace and server checks, native packaging, provenance, and packaged startup. The Windows x64 installer uses the version-scoped unsigned exception and requires Microsoft Defender scanning. macOS requires signing and notarization. Manual installation, installed-app upgrades, and live provider sessions fall outside these automated checks.
+
+## 1.6.4 — 2026-11-20
+
+**Antigravity connectors, lighter Remote reconnects, and more usable narrow chats.**
+
+### Added
+
+- Antigravity sessions can use Synara tools and connected services such as Notion and Linear. The new ACP integration streams reasoning, tool activity, context usage, and questions, and resumes existing conversations. Requires Antigravity CLI 1.5.0 or newer. Start a new session to pick up newly connected services. ([#2233](https://github.com/Emanuele-web04/synara/pull/2233))
+- New pull requests created through Synara include a “Created with Synara” link by default. Turn it off in **Settings → Models & writing → Add Synara attribution**. ([#2229](https://github.com/Emanuele-web04/synara/pull/2229))
+
+### Changed
+
+- Remote can catch up a cached chat using just that chat's changes, even after heavy unrelated desktop activity. In an authenticated loopback benchmark with 400 chats and 1,500 messages in the active chat, a sparse catch-up response fell from about 676 KB to 2 KB. In the same fixture, the iOS Simulator applied the update in a median of 55 ms, down from 73 ms. Full snapshots still cover dense gaps and recreated chats. ([#2234](https://github.com/Emanuele-web04/synara/pull/2234))
+- Opening or closing the sidebar avoids per-frame chat renders when the computer preview size stays the same. In an isolated Chromium profile with four empty chat tabs, a sidebar toggle went from 14–16 React commits to 3. ([#2231](https://github.com/Emanuele-web04/synara/pull/2231))
+- Removed the automatic APFS clone of `node_modules` introduced in 1.6.3 after it slowed down worktree creation in practice. Worktree setup scripts and manual dependency installs are available as before. ([#2230](https://github.com/Emanuele-web04/synara/pull/2230))
+
+### Fixed
+
+- In narrow chats, Environment switches to a floating panel, Environment, Project, and Library overlays fit the chat column, and the composer keeps more of the model name visible. ([#2237](https://github.com/Emanuele-web04/synara/pull/2237))
+- Codex reasoning stays inside the surrounding tool summary without adding to the tool count. App-server stderr and MCP startup failures stay in diagnostics across live and saved chats. Failed tool calls and turns still appear in the transcript. ([#2228](https://github.com/Emanuele-web04/synara/pull/2228))
+- Antigravity tool updates from long-running processes stay on the originating turn when they arrive during a follow-up. ([#2238](https://github.com/Emanuele-web04/synara/pull/2238))
+
+### Verification
+
+The release workflow gates publication on workspace checks, server tests, native packaging, provenance, and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and requires Microsoft Defender scanning. Manual installation, installed-app upgrades, and live provider sessions are outside these automated checks.
+
+## 1.6.3 — 2026-11-19
+
+**Faster long chats, live tool activity, and dependency seeding for macOS worktrees.**
+
+### Added
+
+- The chat working indicator shows the current tool call, recent failure, or a request for approval or an answer. Tool runs fold into summaries that distinguish actions such as code search and web search. ([#2220](https://github.com/Emanuele-web04/synara/pull/2220))
+- On macOS, newly created worktrees can inherit eligible `node_modules` directories through APFS cloning when the tracked lockfiles match. Cloning is best effort and project setup scripts still run. In one Synara checkout benchmark, cloning 13 directories took 1.9–3.2 s, compared with 6.5 s for a warm Bun install in a fresh worktree. ([#2219](https://github.com/Emanuele-web04/synara/pull/2219))
+
+### Changed
+
+- Chats start loading on a sidebar press and reuse settled Markdown when transcript rows come back into view. In a headless Chromium A/B benchmark with seeded conversations, median first opens took 16–20% less time, and repeat scroll flings used 19–29% less scripting time across the four measured examples. Desktop connections to their own local backend also skip compression on the feature socket. ([#2215](https://github.com/Emanuele-web04/synara/pull/2215))
+- The model picker marks the active Codex Ultrafast setting with a badge. ([5975b52](https://github.com/Emanuele-web04/synara/commit/5975b5238114bea4f8e607ccd003569b92c361d9))
+- Updated Bun to 1.4.5 and Electron to 43.8.12. For contributors, two warm-cache PR CI runs averaged 3.4 minutes to the required gate, versus a 6.3-minute baseline median. ([#2222](https://github.com/Emanuele-web04/synara/pull/2222), [#2212](https://github.com/Emanuele-web04/synara/pull/2212))
+
+### Fixed
+
+- OAuth reauthentication notices for user-configured Codex MCP servers stay in diagnostics. Failed MCP calls, Synara-managed connector warnings and other startup failures remain visible. ([#2213](https://github.com/Emanuele-web04/synara/pull/2213))
+- Integrated Zsh follows changes to `ZDOTDIR` across startup files, including the fallback to `HOME`, and keeps Synara's managed CLI wrapper on `PATH` after user shell setup. ([#2221](https://github.com/Emanuele-web04/synara/pull/2221))
+
+### Verification
+
+The release workflow gates publication on workspace checks, server tests, native packaging, provenance and packaged startup. macOS requires signing and notarization. Windows x64 uses the version-scoped unsigned exception and still requires Microsoft Defender scanning. Manual installs, installed-app upgrades and live provider sessions are outside these automated checks.
+
+## 1.6.2 — 2026-11-17
+
+**Local video playback, Codex Ultrafast and more reliable worktrees.**
+
+### Added
+
+- Play and seek local MP4, M4V, WebM, MOV and OGV videos in file previews and inline in chat. Unsupported codecs offer download and retry; desktop-proxied remote hosts offer download instead of streaming.
+- Choose Codex Ultrafast when the account's model catalog advertises it. Speed choices follow the selected model and account.
+- Discover the Synara for iPhone beta from an eligible desktop launch announcement. Remove empty Remote projects from the sidebar without deleting their files; archived chats and unsent drafts prevent removal.
+
+### Changed
+
+- Worktree creation completes without waiting for unrelated Git and GitHub refreshes and uses parallel checkout unless configured otherwise. In one isolated 10,000-file repository run, creation completed in 1.21 seconds; no equivalent before measurement was made.
+- Codex startup warnings are consolidated and failed MCP startup messages identify the server where available.
+- A test-suite cleanup reduced total runner time by 18% in one same-machine comparison; this measures test infrastructure, not application speed.
+
+### Fixed
+
+- Worktree copying preserves relative symlinks, skips untracked nested repositories and waits for in-flight copies before rollback.
+- macOS capture helpers wait for capture teardown, and fallback still requests stop when their owning task ends.
+- Projectless Pi chats start in their dedicated workspace. OpenCode model discovery invalidates its cache when configuration changes.
+- Composer predictions no longer display echoed response objects as suggestions.
+
+### Verification
+
+Local release checks and their inputs are recorded in the release checkpoint. The exact-tag workflow must pass quality, server tests, native packages, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Packaged startup does not establish manual installation, upgrades or live provider behavior.
+
+## 1.6.1 — 2026-11-17
+
+**Resume interrupted work, connect agents more easily, and keep conversations moving.**
+
+### Added
+
+- Resume eligible interrupted tasks from the empty composer without adding a new chat message. An unsent message can be dispatched again; an interrupted turn continues using the existing conversation and workspace context.
+- Guided provider sign-in presents login links, codes when needed, connection status and recovery actions in onboarding and other provider entry points.
+- Continue a started chat on another account of the same provider. The target starts from the conversation context without reusing the source account's native continuation.
+
+### Changed
+
+- The usage-limit card shows reset information, usage windows and available recovery controls. Activity rows show the latest settled reply and group multiple linked pull requests.
+- Composer suggestions retry eligible temporary failures, return after clearing a draft and can be inserted with Right Arrow or Tab. Where supported, prediction routing can use a smaller model on the chat's account.
+- Accessibility and visual consistency improve across focus indicators, contrast, labels and touch targets. Tool read and search icons recognize more provider-native names.
+- Release builds parallelize the React Compiler pass. In one local macOS production-build comparison, the web build fell from 67 s to 33 s with eight workers and produced byte-identical output; hosted runner times vary. This measures build time, not app speed.
+
+### Fixed
+
+- Automatic recovery from eligible usage limits can arm in cases previously blocked by an empty Claude profile or unchanged thread metadata.
+- A dropped browser network-guard setup call no longer leaves desktop startup waiting indefinitely; the guard remains required before browser access.
+- Leaving a chat while a send is pending no longer immediately dispatches the next queued message. Skipped automation runs remain terminal during reconciliation.
+- Simulator install, launch and open-URL actions boot a shut-down simulator when needed, subject to existing device approvals and boot limits.
+- Antigravity retains a stored effort selection while model discovery is unresolved. Toasts stay clear of desktop window controls.
+
+### Verification
+
+Local release checks and their inputs are recorded in the release checkpoint. The exact-tag workflow must pass quality, server tests, native packages, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Packaged startup does not establish manual installation, upgrades or live provider behavior.
+
+## 1.6.0 — 2026-11-15
+
+**Composer suggestions, clearer tables and a lighter desktop.**
+
+### Added
+
+- After a settled main-chat reply, a supported provider can suggest a follow-up in the empty composer. Tab inserts an editable draft; it never sends automatically. Disable it in Settings → Chat behavior → Show suggestions. Generation uses the chat's provider and recent conversation context; unsupported providers offer no suggestion.
+- Chat tables keep short values, numbers and units together, scroll horizontally when necessary, and offer Copy table to copy their Markdown.
+
+### Changed
+
+- Desktop startup defers unused provider and service work, uses a version-scoped backend compile cache and stops background usage work during shutdown. In source-build tests on one Mac, three streaming Claude threads used 3,136 MB versus 2,281 MB of process-tree memory (27% less). In a separate later comparison, median relaunch-to-typing fell from 1.715 s to 1.495 s (12.8%). Measurements depend on machine and workload; packaged apps, Windows and Linux were not measured.
+- Pi is no longer bundled: install the Pi CLI separately to use the provider. Synara loads its SDK from the installed CLI.
+- Long-running Claude commands show as one activity row, with timing available in tool details.
+
+### Fixed
+
+- Worktree creation and copying local changes no longer fail solely because checkout-sized Git operations exceed 30 seconds; cancellation remains available.
+- Right-to-left provider questions, options and composer placeholders follow their content direction. Project logos and the live Thinking row also render more consistently.
+
+### Verification
+
+Local release checks and their inputs are recorded in the release checkpoint. The exact-tag workflow must pass quality, server tests, native packages, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Packaged startup does not establish manual installation, upgrades or live provider behavior.
+
+## 1.5.4 — 2026-11-14
+
+**More flexible projects and pull requests, smoother Remote recovery, and less background work.**
+
+### Added
+
+- Link and manage multiple pull requests in a thread, including stacked work. Existing single-PR links are preserved.
+- Edit a project's additional source folders and use worktree chats in multi-folder projects. Only the primary folder is isolated; additional folders remain live.
+- Claude turn plans are displayed again through Synara's plan tool.
+
+### Changed
+
+- Background tasks appear in the Environment panel. Responses resumed by completed tasks form a clearer reply, with a single copy action for the complete reply.
+- The computer picker offers reconnect, and eligible disconnected Remote computers reconnect automatically. Folder browsing retains the last readable location after an error.
+- Turn diffs and file Undo exclude qualifying incoming Git history while retaining authored changes and conflict resolutions; older checkpoints keep their original behavior.
+- Provider discovery warms only the provider a new thread would use until more are needed. On a Linux source-build test with 20 threads across 12 projects, median process-tree memory fell from 3,009 MB to 766 MB (75%); this depends on installed providers and workload, and packaged apps, macOS and Windows were not measured.
+- Desktop startup avoids unnecessary connection backoff and, for a data home with no thread history, a recovery wait. Large-thread reads use existing indexes. The new-chat background pauses after five seconds without input.
+- With tabs off, a project chat shows its project alongside the title. Images sharing a paragraph with text appear on their own row, and project logos have a clearer border.
+
+### Fixed
+
+- Typed and shared skills reach Claude and Codex more reliably, including skills from another provider's folder.
+- Temporary Cloudflare 403 blocks are distinguished from authentication failures. Claude retries blocked turns after 5, 15 and 45 seconds; stopping or steering cancels a waiting retry.
+- Background task status no longer relies on stale client activity for threads without a live detail stream, and resumed replies no longer briefly appear interrupted because of a missing checkpoint.
+- Remote folder browsing remains usable after navigation errors, including paths with leading or trailing whitespace.
+
+### Verification
+
+The release checkpoint records local checks and their inputs. The exact-tag workflow must pass quality, server tests, native packages, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Packaged startup does not establish manual installation, upgrades or live provider behavior. The separate analytics service migration and deployment are not part of the desktop release.
+
+## 1.5.3 — 2026-11-12
+
+**Clearer settings and chats, more reliable accounts, and less background work.**
+
+### Added
+
+- Settings groups navigation by purpose and gives provider accounts their own searchable page. Choose a provider account as the default for new chats; account and sign-in data survive an agents-list reset.
+- Open a subagent alongside its launching chat. Related agent-created threads can be nested in the sidebar and Activity, and the running-agents indicator opens the Subagents list.
+- Browser automation reports bounded, sanitized causes for supported script failures and suggests supported alternatives when an API is unavailable.
+
+### Changed
+
+- Transcript tool activity and routine provider warnings are quieter. Provider questions use a compact composer, and the model picker stays open when selecting a favorite.
+- New installations ask before resuming a large, long-idle Claude session and offer a summary; existing preferences remain intact. Claude is guided to avoid unnecessary unrequested subagents.
+- Idle account polling, usage synchronization and account API requests perform less work. API improvements include fewer database and service round trips and shorter database lock exposure; service availability depends on deployment.
+- Release packaging overlaps independent macOS work while preserving signing and notarization; results vary by runner and no general speedup is claimed.
+
+### Fixed
+
+- Transient account token refresh failures retain the session and retry rather than forcing a sign-out. Sign-in no longer waits on a stalled enrollment, which retries in the background.
+- Usage synchronization avoids stalls on large histories. Stale interrupted-command blockers are settled without suppressing safeguards for other ambiguous commands.
+- Remote projects remain in their selected Space, and Space moves and rail navigation are more consistent.
+- Provider warnings and Claude subagent activity retain actionable information while suppressing routine bookkeeping.
+
+### Verification
+
+The release checkpoint records local checks and their inputs. The exact-tag workflow must pass quality, server tests, all native packages, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Packaged startup does not establish manual installation, upgrades or live provider behavior.
+
+## 1.5.2 — 2026-11-11
+
+**Linux ARM64 desktop packages beside the existing x86_64 build.**
+
+### Added
+
+- Usage & limits includes Analytics for token and activity trends by provider, model and project, with reported or estimated API-rate costs. On macOS, This Mac can include local Claude Code and Codex sessions; API-rate estimates are not subscription charges.
+- Settings can target a connected computer. Supported Codex and Claude accounts show available signed-in identity to help distinguish accounts.
+- Linux ARM64 AppImage (`Synara-<version>-arm64.AppImage`) built on an ARM64 runner with the same provenance record, packaged-startup smoke test and unsigned Linux publication policy as the x86_64 build.
+- Dedicated Linux feed per architecture (`synara-linux.yml` for x86_64, `synara-linux-arm64.yml` for ARM64). electron-updater derives that suffix from the running architecture and, inside a manifest, prefers an AppImage whose name contains `process.arch` before falling back to the first `.AppImage` match. `x64` never matches the `x86_64` file alias, so a shared manifest could still hand x64 the arm64 payload.
+- The download page exposes both Linux builds through an architecture toggle, and the installation and troubleshooting docs describe the `aarch64` choice and the FUSE 2 requirement.
+
+### Changed
+
+- `dist:desktop:linux` follows the host architecture instead of forcing x64; `--arch arm64` also works there.
+- The pinned compatibility release stays x64-only: it predates ARM64 support, so publishing an ARM64 build there would point an old app at the x86_64 feed.
+- Usage & limits separates overview, analytics and billing; provider and checkpoint warnings appear in the environment panel when available. Rate-limit reset durations and onboarding are clearer, and users can hide rate-limit warnings.
+- Simulator control persists across chats with less helper overhead. The app tour and announcement presentation have been refreshed.
+
+### Fixed
+
+- Account refresh and revoked-device recovery, uncertain chat sends, queued work, provider lifecycle and Remote connection recovery handle interruptions more reliably.
+- macOS update preparation and window shutdown handle application lifecycle more reliably. Onboarding provider counts follow their switches and window controls no longer obscure its header.
+- Migration backups and recovery protect database and WAL state through interrupted restores; deleted-chat usage retains supported aggregates.
+
+### Verification
+
+Local release checks and the independent migration review are recorded in the release checkpoint. The exact-tag workflow must pass quality, server tests, all native packages including Linux ARM64, macOS signing and notarization, Windows Defender, provenance and packaged startup before publication. Windows uses the version-scoped unsigned exception. Manual installation, installed-app upgrades and live-provider behavior are not established by packaged startup checks.
+
+## 1.5.1 — 2026-11-11
+
+**Safer upgrades from older Stable databases and optional anonymous Remote reliability totals.**
+
+### Added
+
+- With product sharing enabled, desktop Synara reports separate daily totals for approved pairings, live Remote RPC connections, reconnects, environment-read timeouts and unexpected app/backend crashes. These records contain only a UTC day, channel, fixed event and random delivery receipt; no account, device or installation identity, private content or error text. Stable remains opt-in; crash reports are best-effort.
+- The website can start monthly or yearly Alto checkout after verifying the Synara account by email. It receives the Polar redirect without account credentials. This account API improvement is also available to existing desktop installations.
+
+### Changed
+
+- The exact database history shipped by the affected older Stable releases now creates its migration backup and upgrades automatically. Unknown or modified histories retain the existing confirmation and recovery safeguards.
+- Migration changes require an independent review of data preservation, replay safety and backup/recovery.
+
+### Fixed
+
+- An ordinary upgrade from the released migration gap no longer stops at the migration-136 import confirmation. Original recorded identities must match before any legacy-name normalization; near-matching histories still require review.
+- Anonymous event retry expiry now matches the receiver's UTC-day window. Lost acknowledgements and duplicate receipt delivery count each event once.
+
+### Verification
+
+Focused migration, backup/replay, analytics privacy/delivery and Remote transport checks passed, including regressions that failed before their fixes. A real local workerd/D1 test covered consent, lost acknowledgements, concurrent retries and restart recovery. The exact-tag workflow must still pass full quality/server suites, all four native packages, macOS signing/notarization, provenance, Defender and packaged startup before publication. The subscriber's reported Remote timeout has no confirmed root cause; recording it does not establish a fix.
+
+## 1.5.0 — 2026-11-10
+
+**Remote connections, Synara Alto, public profiles, and private Inbox history in Stable.**
+
+### Added
+
+- Pair computers running Synara on macOS, Windows x64, or Linux x64. Open remote workspaces, steer chats, and handle approvals while the source is online. The managed connector on a Mac requires macOS 15 or newer. iPhone and iPad support is coming soon.
+- Alto subscribers can publish a profile at `trysynara.com/@handle` and control its visibility. Private Inbox recaps are independent of the public profile.
+- Signed-in computers automatically save daily activity recaps, including project names and activity totals. Inbox → Saved recaps opens this history when the source is offline. Recaps exclude prompt and chat text. Deleted recaps are not automatically re-created.
+- A one-time Remote Connections announcement opens after other startup hints and points to the account button. Manage Alto in Settings → Usage & limits.
+
+### Changed
+
+- Redesigned account sign-in and moved Alto plans into Usage & limits. The desktop interface uses English.
+- Product analytics distinguish Stable and Beta and report aggregate usage separately from technical diagnostics. Stable product analytics require opt-in. The Beta diagnostics policy remains separate.
+- MCP Connectors are available in Stable. The separate Remote early-access app retains its own data and update channel.
+
+### Fixed
+
+- Browser automation preserves in-flight requests. Unstaging a Git rename handles both paths.
+- Fixed Windows drive letters in terminal paths and local file URLs for Markdown images. Improved duration labels and the Restore defaults count for themes and fonts.
+- Subscription management remains available when Polar catalog reads fail. Codex avoids duplicate warnings from user configuration.
+
+### Verification
+
+The release checkpoint records local checks and their candidate. The tag workflow runs the full quality and server suites, installer builds, signing, provenance, Windows Defender and packaged startup before publication.
+
+## 1.1.0 — 2026-11-02
+
+**More reliable recovery, opt-in continuation after usage limits, Spanish interface and safer attachments.**
+
+This Stable release covers the complete range after `v1.0.9` through `d80787e3e4d8829a35a64b111e6fcbe5f51cf037`. Simplified Chinese remains Beta-only. Stable and Beta retain separate identities, data homes and update feeds.
+
+### Added
+
+- English, Spanish and System interface preferences, including native menus and app-authored permission explanations. Existing editor engine labels may require the offered guarded reload; user content and provider output are not translated.
+- Default-off **Resume after usage limits** for supported Codex and Claude terminal refusals with verified account identity and future reset evidence. The execution host must be running. Stop, manual sends and account/model changes cancel pending waits; ambiguous limits stay manual.
+- Explicit offline `synara-compact-database` maintenance for legacy SQLite files. A private copy must pass integrity, row-count and identity checks before replacement. All clients must be stopped and sufficient scratch space available; retained data and migration backups are preserved.
+
+### Changed
+
+- Ordinary chats interrupted by an unexpected server shutdown receive guarded continuations from saved context. Approvals, unanswered questions, starting chats, native subagents and managed work retain their separate recovery rules.
+- Agent narration appears as prose with compact tool rows; subagent rows report model and effort. Right-dock width is remembered per thread, and editor folders can be dropped into the composer.
+- Runtime ingestion and command delivery retain less redundant state; computer frame handling reduces repeated copies. No whole-app memory, CPU or battery improvement is claimed from these scoped changes.
+- Pi updates its OpenAI login support while preserving legacy Azure profiles, Kimi endpoint compatibility and account isolation. Windows release qualification now requires active Defender cloud checks; an antivirus detection still blocks publication.
+
+### Fixed
+
+- Claude Stop and ambiguous sends retain runtime ownership fences, SDK error results fail correctly, and steers are admitted against the original turn. Recovery does not claim unverified process retirement.
+- Crash recovery, queued-message resumption and subagent lifecycle/messaging preserve accepted work and avoid duplicate continuation. Completed background work and resumed clocks display correctly.
+- Photo preparation errors preserve drafts; unsupported native-review attachments do not discard accepted work. Private inline image recovery respects ownership and replay safety, and desktop uploads use the server route.
+- New-chat creation remains reachable without tabs. Composer highlighting avoids redundant updates. Cursor usage supports safe-storage access tokens, and credential-lock publication handles owner-release collisions.
+
+### Verification
+
+The complete candidate requires brand, formatting, lint, typecheck, release smoke, relevant migration/platform checks, focused tests and marketing checks. The single exact-tag publication workflow must pass the full quality/server suites, portable build, all four native packages, macOS signing/notarization, provenance, Defender and packaged startup. Pending gates are not passed gates; actual results remain in the release checkpoint and publication notes.
+
+See [source audit](docs/releases/1.1.0-source-audit.md). Preparation changes versions and release text in existing surfaces only. Manual installation/upgrades, live provider authentication, macOS 13 runtime and Windows browser-download reputation remain separately unverified.
+
+## 1.0.6-remote.40 — 2026-10-31
+
+**Remote connection recovery and update diagnostics.**
+
+### Fixed
+
+- A transient failure preparing an additional renderer attachment preserves already connected renderer streams, while subsequent dials keep the retry cooldown.
+- Local remote negotiation returns a typed terminal refusal instead of flattening sign-in, revocation, incompatibility and stopped states into generic unavailability. Verified recovery resumes the retained workspace; protocol incompatibility requires an explicit reconnect.
+- Failed application commands are not replayed automatically. Fatal workspace bootstrap releases its owned callbacks and transports; late cleanup cannot dispose a replacement bootstrap.
+- Desktop update diagnostics preserve a validated failure category. Remote still omits raw error messages and stack traces from these events.
+
+### Compatibility and verification
+
+- Accounts, local data, pairings, protocol revisions and payment behavior are unchanged. These desktop-controller fixes do not require an iOS/iPadOS build.
+- Deploy the diagnostics Worker receiving allowlist separately. No new D1 migration or account API deployment is required.
+- Combined source checks passed 19,372 tests (298 skipped), formatting, lint and 12 package typechecks. Exact-tag quality/server tests, packaged startup, signing/notarization, Windows Defender and provenance remain publication gates.
+- Windows retains the exact-version unsigned exception and may show SmartScreen. Mac artifacts target Apple Silicon. The app declares macOS 13, but the bundled tunnel helper requires macOS 15; connector operation on macOS 13–14 remains unqualified.
+
+## 1.0.6-remote.39 — 2026-10-28
+
+**Send photos reliably between connected computers.**
+
+### Fixed
+
+- Photos and files sent from a remote desktop workspace now upload to the computer that owns the conversation. Uploads and cancellation keep their original destination when you switch computers.
+- Remote image thumbnails, generated image previews, full-screen viewing and downloads use the same authenticated parent-window transfer path. Existing device approval and main-frame restrictions remain enforced.
+- Offscreen image previews release temporary memory while preserving message geometry; opening the full-screen viewer keeps its own image lifetime.
+- Previously loaded previews renew a rejected file grant once without layout flashes. Stale image errors cannot block a newly loading preview; persistent fullscreen failures retain Download and Retry.
+
+##### Updating
+
+Update Synara Remote on your controlling computer to **1.0.6-remote.39**. Existing accounts, local data and pairings are preserved. No hosted API migration or payment change.
+
+Windows uses the existing version-scoped unsigned release exception and may show SmartScreen. The app declares macOS 13; the bundled vendor tunnel helper requires macOS 15, so connector use on macOS 13–14 remains unqualified.
+
+### Verification
+
+- All 24 final PR checks passed with no open review findings. Local checks passed 5,931 web tests (3 skipped), 34 focused image browser cases, 49 compiler checks and 624 affected server tests.
+- Actual Electron preload/broker/helpers were exercised with a synthetic target; authenticated HTTP/SQLite/provider delivery was verified separately. Shipping Swift transport passed TLS, mint/DPoP and exact JPEG readback. Physical paired-device UI and vendor vision are not claimed by these isolated tests.
+- Exact-tag quality/server suites, packaged startup, macOS signing/notarization, Windows Defender and provenance remain publication gates. No API deployment, migration, companion release or payment change is required.
+
+## 1.0.6-remote.38 — 2026-10-28
+
+**Manage remote chats directly from their rows.**
+
+### Fixed
+
+- Connected-computer chats show Pin, Archive and Done on hover or keyboard focus, matching local chats in Activity, Priority and the sidebar. The remote marker yields to the controls, and trailing icons use the same size.
+- Done shows a visible Undo action in the controlling window, including when the row moves into Done. Undo restores the original computer's chat and reopens it only when that exact chat was active.
+- Pin, Done, Return now and Archive retain the owning computer's original chat ID, optimistic updates and existing confirmation flow. Disconnected or replaced sessions cannot redirect an action to another computer.
+- Remote row browser checks restore their viewport so later tests retain their original window dimensions.
+
+### Verification
+
+- Source checks cover owner isolation, colliding chat IDs, Done/Undo, disconnected sessions, hover/focus and icon geometry. Format, lint, typecheck and focused unit/browser suites passed; the original CI failures and retry outcomes remain recorded separately.
+- Publication requires exact-tag quality/server suites, packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows uses the version-scoped unsigned exception and may show SmartScreen.
+- No companion update, account migration, hosted API deployment or payment change is required. Remote identity, local data, approved pairings and update feeds are preserved.
+- The app declares macOS 13. The bundled cloudflared executable declares macOS 15; Remote connector operation on macOS 13–14 remains unqualified.
+
+## 1.0.6-remote.37 — 2026-10-27
+
+**Keep photo uploads on the selected computer's backend.**
+
+### Fixed
+
+- Attachment uploads refuse a missing desktop backend instead of falling through to the static app page and reporting an upload failure with status 200. The static app protocol no longer serves backend routes or accepts mutation requests.
+- Invalid successful upload responses show a reconnect error. Valid 200 and 201 attachment receipts remain supported; failed sends retain their text, attachments and queued retry.
+- Fast upload failures are observed immediately while workspace preparation finishes, avoiding an unhandled rejection without losing the original recoverable error.
+- Remote uploads and cancellation keep using the selected computer's typed resource route, with no fallback to the local backend.
+
+### Verification
+
+- The main fix passed 24 pull-request checks and independent review. The Remote candidate passed its complete web and desktop suites, static checks and focused server resource tests. Isolated Electron checks covered uploads, invalid responses and recovery; the selected-host bridge and HTTP upstream in that harness were fixtures, not a physical MacBook or production tunnel.
+- Native iPhone and iPad do not use the affected static fallback. No companion update, account migration or hosted API deployment is required for this fix. Remote identity, local data, approved pairings and update feeds are preserved.
+- Publication requires exact-tag quality/server suites, packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows uses the version-scoped unsigned exception and may show SmartScreen.
+- The app declares macOS 13. The bundled cloudflared executable declares macOS 15; Remote connector operation on macOS 13–14 remains unqualified.
+
+## 1.0.6-remote.36 — 2026-10-26
+
+**See subagent models and effort directly in the dock.**
+
+### Changed
+
+- Active and completed subagent dock rows show their existing provider model and explicitly selected effort, previously available only in the tooltip.
+- Missing model or effort values stay hidden. Existing task controls are unchanged.
+
+### Verification
+
+- Remote identity, local data, approved pairings and update feeds are preserved. This desktop update introduces no API, connector or provider runtime changes and does not update the iPhone or iPad app.
+- Publication requires exact-tag quality/server suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows uses the exact-version unsigned exception and may show SmartScreen.
+- The app continues to declare macOS 13. The bundled cloudflared executable declares macOS 15; Remote connector operation on macOS 13–14 remains unqualified.
+
+## 1.0.6-remote.35 — 2026-10-26
+
+**Recover conversation images and update the Cloudflare connector.**
+
+### Fixed
+
+- Eligible local Markdown images are retained privately with completed replies, preserving their position in the message when the original file is later moved or removed. Images that were already missing when the reply completed cannot be reconstructed.
+- Failed images have Retry, which requests fresh access without resending the conversation. Relative paths and registered worktrees resolve against the host's workspace, including paths containing literal percent characters.
+- Retried and uncertain message deliveries reuse the committed attachment set; fork and handoff mappings retain the image's canonical source path.
+- Browser pairing uses the correct fetch receiver instead of failing before the request reaches the host.
+
+### Security
+
+- Bundled cloudflared is updated to 2026.10.3 to remove trust in the affected eMudhra intermediates. All five vendor asset hashes are verified. Existing origin certificate verification and device authorization remain enforced.
+
+### Companion iPhone and iPad
+
+- TestFlight 0.1 (159) includes image recovery, refreshes an inline SVG preview after a successful retry, and removes an unsupported prewarm request that could repeatedly disconnect compatible hosts. Desktop and TestFlight update separately.
+
+### Verification
+
+- Source image recovery passed 17,881 tests, 19 focused browser cases and isolated desktop, iPhone and iPad image checks before Remote integration. The final Remote tag must also pass the full release gates and packaged platform checks; source tests alone do not qualify a signed installer.
+- Remote identity, local data, pairings and update feeds are preserved. No account migration or hosted API deployment is required. Windows uses the exact-version unsigned exception and may show SmartScreen.
+- The app continues to declare macOS 13. The bundled vendor cloudflared executable, including the previous pin, declares macOS 15; Remote connector operation on macOS 13–14 is not qualified by this release.
+
+## 1.0.6-remote.34 — 2026-10-26
+
+**Readable work narration and quieter, concise tool details.**
+
+### Changed
+
+- Item-scoped reasoning and tool summaries render as Markdown in the transcript. Inside settled Worked for disclosures, prose and earlier assistant narration use the existing muted tone; final answers remain outside at normal contrast.
+- Failed tool calls keep a single status row with their full output behind the existing details control. Running background commands use the quieter tray icon, and interleaved assistant text keeps the normal reply tone.
+
+### Fixed
+
+- Compacted legacy reasoning retains its existing detail opener and all original updates instead of presenting its shortened preview as the full text.
+
+### Verification
+
+- The source UI change passed 230 focused unit tests, 15 browser component tests, formatting, lint and typecheck, plus all 24 pull-request checks and independent review.
+- Remote identity, data home, approved pairings and update feeds are preserved. No account or transcript migration and no hosted API deployment is required.
+- Publication remains gated by exact-tag quality/server suites, packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows retains the exact-version unsigned exception and may show SmartScreen.
+
+## 1.0.6-remote.33 — 2026-10-26
+
+**Completed background work stays inside Worked for, with a consistent response clock.**
+
+### Fixed
+
+- A finished background command returns to its original Worked for disclosure after the resumed response succeeds. Its completion details remain available in the resumed response's disclosure, and both genuine final answers stay visible.
+- Running, failed, stopped and uncertain work stays visible. Completion matching retains the original task lifecycle instead of relying on a reused task ID or command text.
+- When several background tasks finish before one reply, the live and settled headers share the first wake's start time. A stale turn end cannot shorten the response or make the timer jump when streaming finishes.
+
+### Verification
+
+- The source change passed 340 focused transcript/work-log tests, formatting, lint and typecheck, plus all 24 pull-request checks and an independent automated review.
+- Remote identity, local data, approved pairings and update feeds are preserved. This change introduces no account or transcript migration and requires no hosted API deployment.
+- Publication remains gated by the exact-tag suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows uses the existing exact-version unsigned exception and may show SmartScreen.
+
+## 1.0.6-remote.32 — 2026-10-25
+
+**Recover blocked Claude conversations without replaying uncertain messages.**
+
+### Fixed
+
+- Claude follow-ups that finish preparing after their original turn has ended are rejected before delivery. A delayed preparation error cannot mark a replacement turn as failed.
+- Claude results that report a provider error remain failed instead of appearing successfully completed.
+- A quarantined conversation keeps a Stop control available even when its visible turn is idle. Explicit Stop and Unblock remain separate actions; sending a stop request is not reported as confirmed provider cleanup.
+- A missing Claude interrupt acknowledgement no longer leaves an "interrupt failed" activity when the same Stop subsequently proves that its runtime was retired. Failed or unconfirmed cleanup still reports its error.
+- Recovery refuses to abandon an uncertain Claude send while its locally owned runtime or background work remains active. A verified stop can release the original blocked delivery; retries retain their original target and cannot stop a later turn.
+- Restart recovery distinguishes inherited blocked deliveries from runtimes adopted by the current server. Unknown ownership remains blocked instead of silently resending a potentially delivered message.
+
+### Companion iPhone and iPad
+
+- The matching Stop and Unblock guidance requires TestFlight build 156 or newer. Desktop and mobile apps update separately; this desktop update does not install a TestFlight build.
+
+### Verification
+
+- Keeps Remote identity, local data, approved pairings and update feeds. No account or transcript migration is introduced.
+- Publication requires exact-tag quality and server suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source-bound artifact provenance. Windows uses the existing exact-version unsigned exception and may show SmartScreen.
+- Recovery has been exercised with an isolated server and controlled provider process. The original reported Claude CLI stream stall and physical iPhone battery consumption are not claimed fixed by this desktop release.
+
+## 1.0.9 — 2026-10-25
+
+**Native editing and MCP Connectors in Stable, safer Stop retries and compressed recovery backups.**
+
+This Stable release covers all 15 commits after `v1.0.8` through `8e21e29c2a3d47205a0a9e834c8c44745efd0cf1`. Native editor and connector promotion was merged before release preparation. Diagnostics remain Beta-only; app identities, credentials, data homes and update feeds stay separate.
+
+### Added
+
+- Stable gains the Code OSS engine for file editors, editable diffs and previews, TypeScript/JavaScript language intelligence, editor commands and JavaScript debugging. Existing buffer ownership, save/conflict rules and large-preview fallbacks remain.
+- Stable gains Settings → Connectors and supported remote MCP connections. Provider coverage and normal tool approvals still apply; running sessions keep their starting connector set.
+- A new `/goal` in an idle persisted chat outside Plan mode commits a visible message with its first turn. Native clients can discover this optional host capability without re-pairing.
+
+### Changed
+
+- New pre-migration SQLite backups use `.sqlite.gz`; inspection and recovery accept compressed and existing plain snapshots. Scratch-space checks account for both the snapshot and compressed output. Retention and recovery safety remain enforced.
+- Local project favicons supply project glyphs across sidebar, search, pickers and previews; explicit custom glyphs take precedence and unsafe paths are rejected.
+- The build toolchain requires Bun 1.4.4 security fixes. Mac bundles declare macOS 13.0, and updater manifests use Darwin 22.0.0 to enforce that minimum.
+
+### Fixed
+
+- Conditional Stop persists its original runtime/turn target before physical control. Retries cannot adopt a replacement runtime or later turn; failed observations remain retryable or uncertain. Interrupt-only controls preserve queued messages and transcript context.
+- Command-progress activity uses durable identity across ingestion and replay. User-facing provider errors retain readable messages without inline stack details.
+- OpenCode sign-in and model-list fallback use isolated servers when `--standalone` is supported; cold V2 discovery loads models before provider metadata. Authentication terminals retain usable capabilities despite inherited `TERM=dumb` or `NO_COLOR`.
+- Hub workers omit Snooze and Hub actions. The landing ASCII field remains continuous beneath the composer's own surface.
+
+### Verification
+
+Local formatting, lint, typecheck, release smoke, brand, Windows runtime and migration checks, affected tests and marketing build are required for the finished candidate. The exact-tag publication workflow supplies full quality/server suites, portable inputs, all four native packages, macOS signing/notarization and Intel startup, provenance, Windows Defender and packaged startup. Pending gates are not passed gates; actual outcomes are recorded in the release checkpoint and public notes.
+
+See [source audit](docs/releases/1.0.9-source-audit.md). Release preparation changes versions and visible release text on existing surfaces only. Manual installation/upgrades, runtime behavior on macOS 13, live providers and connector sign-in, and browser-download reputation remain separately unverified.
+
+## 1.0.6-remote.31 — 2026-10-25
+
+**Isolated OpenCode sign-in, clearer project identity and safer backup storage.**
+
+### Fixed
+
+- OpenCode native sign-in uses its isolated provider runtime, and model discovery works before a provider session has warmed up.
+- Project logos appear as project glyphs when available. Manual emoji, icon and color choices keep priority, and the disclosure arrow stays beside the project name.
+- Hub workers no longer offer Snooze or Hub actions, including workers in linked repositories. These actions wait for Hub membership to load, so an unresolved worker cannot be snoozed out of the sidebar.
+- Mac packages declare macOS 13.0 as required by the bundled tools. Fresh and retained update ZIPs carry the matching Darwin 22.0.0 feed minimum.
+
+### Maintenance
+
+- Pre-migration SQLite snapshots are streamed into gzip files. Existing plain snapshots remain restorable and share the same five-backup retention limit.
+- Backup creation uses a private, exclusive scratch directory and conservatively estimates room for the SQLite snapshot and compressed output together. Compression does not guarantee a lower peak disk requirement.
+
+### Companion iPhone and iPad
+
+- TestFlight build 155 remains the current companion build. This desktop release does not install or replace the mobile app.
+
+### Verification
+
+- Preserves Remote app identity, data home, pairing state and update feeds, including published Remote .30 history.
+- Publication requires the exact-tag quality and server suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source/lockfile-bound artifact provenance. A declared macOS 13 minimum is not a claim of runtime testing on macOS 13.
+- Remote ships macOS Apple Silicon, Windows x64 and Linux x64 installers. Windows uses the existing exact-version unsigned exception and may show SmartScreen.
+
+## 1.0.6-remote.30 — 2026-10-25
+
+**More dependable Stop, quieter command progress and visible goal requests.**
+
+### Fixed
+
+- Repeating Stop after a turn has settled leaves the provider session alone. A delayed interrupt result cannot stop or settle a replacement turn; uncertain provider cleanup remains visible instead of being reported as success.
+- Long-running Codex commands and Claude Bash tools update one progress row across journal pages. Raw provider events remain intact, and replacement runtimes or later turns retain separate identities.
+- User-facing provider failures keep the readable error reason without appending stack traces. Full causes remain available in diagnostic logs.
+- A new `/goal` is visible in the transcript, preserves its full request during retries and starts atomically for compatible phone clients. Stop and pause continue to halt goal continuation.
+
+### Maintenance
+
+- Uses Bun 1.4.4, including the security fixes merged on main.
+
+### Companion iPhone and iPad
+
+- Universal build 155 is available separately through TestFlight for iPhone and iPad with the latest native fixes. Updating the desktop does not install the mobile build.
+
+### Verification
+
+- Preserves published Remote .29 history, app identities, data homes, pairing state and updater feeds. The hosted Live Activity service correction is a separate deployment and is not activated by installing this app.
+- Publication requires exact-tag quality and server suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source/lockfile-bound artifact provenance. Pending gates are not passed gates.
+- Remote ships macOS Apple Silicon, Windows x64 and Linux x64 installers. Windows uses an exact-version unsigned exception and may show SmartScreen.
+
+## 1.0.6-remote.29 — 2026-10-23
+
+**Clearer parallel work, captured live changes and more dependable workspace controls.**
+
+### Added
+
+- The + after the chat tabs creates a chat in the current workspace. Environment includes shared controls to create and edit project actions, with grouped header actions and separate visibility preferences.
+- Running subagents appear above the composer. Devin background work preserves task identity, turn ownership and permission handling through replay and recovery; Claude child chats show the model reported by their runtime.
+
+### Fixed
+
+- Remote Software Update refuses Restart & Install while cleanup of a retained provider process is unconfirmed or the retained-state check fails.
+- Hubs preserve original human requests and attachment references when delegating work. Coordinator and worker context keep distinct roles, stable task keys prevent duplicate workers, ordinary follow-ups queue, and settings remain saveable after pause or resume.
+- Turn diffs show captured live snapshots and complete cumulative Codex patches against their exact baseline and revision. Ignore whitespace and reconnects retain that evidence; incomplete changes remain unavailable until captured rather than being reconstructed from later edits.
+- Activity grouping survives remounts, reloads and connected workspace panes. Done and Archive choose the next chat within the active Space, and new-thread creation validates current sidebar hydration before choosing a project.
+- Window activation, composer updates and terminal activation preserve the selected control. Idle terminals remain reusable with large process tables, and typed input survives commands starting.
+- Cmd/Ctrl+W closes the focused chat tab, dock terminal or workspace surface before falling back to window close. Closing a chat tab leaves its running agent active; busy terminal closure still requires confirmation.
+- Orphaned agent work settles instead of remaining active indefinitely. Stopped Pi and Antigravity sessions recover through the normal next-turn path, and unanswered foreground Computer Use prompts report cancellation.
+- Hyprland uses compositor-backed blur when blur is confirmed enabled. Linux app artwork remains isolated by flavor, and connected workspace panes retain the controlling window's display capability without gaining native controls.
+
+- The empty-chat ASCII pattern stays continuous beneath the composer, which keeps its own surface. Reduced-motion and pause-when-hidden behavior remain in place.
+
+### Companion iPhone and iPad
+
+- Universal build 153 is prepared separately with background-task replay corrections, stable terminal task states, preserved command/start-time metadata and matching Stop availability. Upload and tester availability are verified independently; this desktop update does not install the mobile build.
+
+### Verification
+
+- Integrates main through `29b11e105200c7bc6e2c71a06a375513d4c8a72d` while retaining all published Remote .28 source, release history, identities, data homes and update feeds.
+- Local checks qualify the reviewed candidate. Publication still requires exact-tag quality and server suites, all three packaged platform checks, macOS signing/notarization, Windows Defender and source/lockfile-bound artifact provenance. Pending gates are not passed gates.
+- Remote ships macOS Apple Silicon, Windows x64 and Linux x64 installers. Windows retains its exact-version unsigned exception and may show SmartScreen. Physical-device behavior, compositor integration and manual installed-app upgrades need separate verification.
+
+## 1.0.8 — 2026-10-23
+
+**Reliable handoffs and recovery, clearer parallel work, captured live diffs and workspace refinements.**
+
+This Stable release covers all 32 commits after `v1.0.7` through `f9ba953a6a26769bf73c78c2bae673e5a09ba62f`. The native editor, connectors and diagnostics remain Beta-only. Stable and Beta keep separate identities, data homes and update feeds.
+
+### Added
+
+- A new-thread + follows the chat tabs and creates a chat in the current workspace. Environment offers shared project-action creation and editing; header actions are grouped with independent visibility preferences.
+- Running subagents appear above the composer. Devin ACP background work and child agents retain task, permission and turn ownership across replay and recovery; Claude child chats report their resolved model.
+- Turn diffs expose captured live snapshots and complete Codex cumulative patches against their exact baseline, including Ignore whitespace. Incomplete evidence remains unavailable until a complete update or final checkpoint.
+- Hyprland supports compositor-backed translucency when blur is confirmed enabled; Linux artwork is isolated by app flavor.
+
+### Changed
+
+- Hub context distinguishes coordinator and worker roles and labels provenance. Original human requests and attachment references accompany delegated work; stable task keys make replay idempotent. Ordinary follow-ups queue; steering can interrupt.
+- SQLite free pages are reclaimed incrementally. Existing databases convert only after clean shutdown with sufficient reclaimable pages and scratch space, under a bounded subprocess deadline. This is not guaranteed emergency disk recovery.
+- Idle agent-booted simulators are released after owned work settles, preserving overlapping and renewed leases.
+
+### Fixed
+
+- Send, Continue task and Implement use Hand off consistently. Auto-mode saves preserve pending provider switches; queued work follows the current provider/model. Stored-selection recovery preserves protected history and refuses switches that would silently end background tasks.
+- Codex fresh-resume fallback restores prior transcript context, handles threads without rollouts and discloses omitted or shortened messages. Runtime warnings surface in chat. Plugin discovery is isolated from live sessions, and retired gateway write authority is renewed without reviving old credentials.
+- Hubs settle non-Git workers and preserve settings saves after pause/resume. Orphaned agent tasks settle. Stopped Pi and Antigravity sessions report inactivity for normal next-turn recovery.
+- Done and Archive stay within the active Space; Activity grouping persists. New-thread creation validates current hydration, and window activation, composer updates and terminal activation preserve chosen keyboard focus.
+- Cmd/Ctrl+W closes the focused chat tab or dock terminal. Idle terminal reuse works with large process tables and retains input while commands start.
+- Safari setup detects an existing Full Disk Access grant. Unanswered foreground Computer Use prompts report cancellation. Nested untracked repositories no longer break ordinary working-tree diffs.
+
+### Verification
+
+The complete candidate receives brand, formatting, lint, typecheck, release smoke, focused tests and the relevant Windows runtime boundary check. One publication workflow on the exact tag SHA supplies the complete quality/server suites, portable build, native packages, signing/notarization, provenance, Windows Defender and packaged startup gates. Results are recorded in the publication notes after verification; pending gates are not passed gates.
+
+See [source audit](docs/releases/1.0.8-source-audit.md) for every commit and the durable documentation audit. Release preparation changes visible release text only through the existing surfaces. Manual installed-app upgrades, live provider/microphone behavior and browser-download reputation remain separately unqualified.
+
+## 1.0.6-remote.28 — 2026-10-23
+
+**Code editing inside Synara, dependable provider switches and settled background work.**
+
+### Added
+
+- The embedded Code OSS editor adds language intelligence, problems, quick fixes, peek, inlay hints and configurable shortcuts to file and diff editing. JavaScript debugging runs through the execution computer's owner-authorized session; paired clients do not gain debugger access.
+
+### Fixed
+
+- Windows code intelligence resolves the bundled TypeScript libraries when a temporary folder uses a short-path alias. Workspace file-access boundaries remain in place.
+- Provider changes consistently use Hand off when sending, continuing a task or implementing a plan. Queued messages follow the thread's current provider, while switches that would silently stop background work are refused.
+- Codex recovers threads without a native rollout and carries conversation context when native resume falls back to a fresh session. Recovery limitations and actionable runtime warnings remain visible instead of silently losing context.
+- Codex plugin discovery uses a separate bounded metadata process, keeping large catalogs away from live conversation streams.
+- Finished Claude background tasks stay finished when late progress, status or background-list updates arrive. A genuine task restart can still reopen its task ID.
+- Working-tree diffs load beside untracked nested repositories. Safari login setup recognizes an existing Full Disk Access grant instead of repeatedly asking for it.
+
+### Companion iPhone and iPad
+
+- Build 152 is prepared separately with follow-ups while background work continues, host-owned compaction state, the execution computer's custom models and thread-level Codex warnings outside the Worked disclosure. Its upload and tester availability are verified separately; this desktop update does not install the mobile build.
+
+### Verification
+
+- Integrates main through `442c649c173758f4a7a27f0e94252f9ca2c85de8` and preserves all published Remote .26 history, including packaged Claude history import, device trust and updater isolation.
+- Final candidate checks and exact-tag quality/server suites, platform startup, macOS signing/notarization, Windows Defender and artifact provenance must pass before publication. Results are recorded against the actual candidate SHA in the private release checkpoint; earlier builds do not qualify this release.
+- Remote retains separate identities, data homes and update feeds on macOS Apple Silicon, Windows x64 and Linux x64. Windows uses an exact-version unsigned exception and may show SmartScreen. Physical-device behavior and manual installed-app upgrades require their own verification.
+
+## 1.0.6-remote.27 — 2026-10-23 (not distributed)
+
+### Verification
+
+- The tag passed quality and server suites, Linux packaged checks, macOS signing/notarization and Windows Defender, but Windows packaged editor qualification failed because short-path aliases did not match the TypeScript library access fence. The declarations were present in the artifact; no .27 release or update feed was published. The tag remains unchanged.
+- Remote .28 carries the intended feature range and the corrected library paths. It must pass its own exact-tag qualification before publication.
+
+## 1.0.6-remote.26 — 2026-10-18
+
+### Fixed
+
+- Importing a Claude conversation in the packaged desktop app runs the metadata reader in Node mode instead of opening an extra Electron instance and failing with an empty JSON response. The selected account environment stays isolated from unrelated credentials.
+- Codex sessions recover retired per-turn MCP write credentials before the next turn, including when the terminal rotation marker was lost. Retired credentials remain fenced from writes.
+- Hub workers outside Git workspaces settle completed work without waiting for a Git checkpoint that cannot exist. Replay and workspace ownership checks remain in place.
+- SQLite reclaims freed pages in bounded maintenance passes. Older databases are considered for a guarded rebuild only after closing, with free-space and time limits; deferred maintenance does not block startup.
+- Simulators booted by an agent are released after their owning turns settle. User-booted devices and simulators still owned by active work stay running.
+
+### Verification
+
+- Integrates the requested main updates through `299fd573b1d6520c323a87c78d30be74e87e53e1` (#1974, #1971, #1975 and #1966) while preserving Remote identities, data homes and update feeds.
+- All 18,587 local repository tests pass, along with formatting, lint, typecheck, Windows runtime boundaries and migration lineage checks. The installed Electron runtime and its bundled Claude SDK read all 174 synthetic history rows through the corrected metadata helper without starting a provider query. This is not a completed live import, provider-resume or long-conversation viewport test.
+- Publication still requires the exact-tag quality/server suites, three packaged platform checks, macOS signing/notarization, Windows Defender and public artifact provenance. Windows keeps the exact-version unsigned policy and may show SmartScreen. The separate iPhone/iPad update and physical-device behavior are verified independently.
+
+## 1.0.6-remote.25 — 2026-10-18
+
+### Fixed
+
+- Inbox recaps automatically retry temporary read failures with bounded backoff instead of staying failed until the next five-minute refresh. Unsupported-host and non-retryable errors remain visible; transport capacity retries are not multiplied.
+
+### Verification
+
+- A real React Query observer reproduces the failed-read recovery gap and now recovers after a temporary error without a manual retry. Focused checks also preserve unsupported-host, permanent-error and capacity-retry behavior.
+- Local formatting, lint, typecheck and focused tests qualify the candidate. Publication still requires the exact-tag quality/server suites, three packaged platform checks, macOS signing/notarization, Windows Defender and public artifact provenance. Installer upgrades and live-provider behavior are not established by those local checks.
+
+## 1.0.6-remote.24 — 2026-10-18
+
+### Fixed
+
+- Temporary account-service unavailability, service restarts and expired session credentials request a fresh authenticated connection without falsely revoking an approved device. Actual revocations, invalid proofs and unapproved devices remain refused.
+- Large remote conversation histories pass through both authenticated response bridges as ordered WebSocket continuation frames, with backpressure and bounded message, queue and write time limits. Valid 9.5 MiB Unicode transcripts no longer hit the former whole-message 8 MiB relay guard. Commands and encrypted outer messages keep their existing limits; assembled responses remain capped at 32 MiB.
+- Claude's `code_change_published` system message triggers the existing repository-scoped Git and pull-request refresh instead of producing an unhandled runtime warning. Repository and forge data remain authoritative; publication URLs and branch hints in provider output are not trusted.
+
+### Companion iPhone and iPad
+
+- The separate companion build 144 contains native connection recovery, long-conversation performance, provider switching and image improvements. Its distribution is verified separately; this desktop release does not install mobile changes.
+
+### Verification
+
+- Includes the connection and transcript fixes prepared for .22 and .23, neither of which was distributed because Windows Defender updates failed before scanning. The disposable runner now waits for the service and engine after an interrupted RPC or a verified platform replacement; updates must subsequently succeed. Healthy update failures still stop immediately, attempts and waits are bounded, full error records survive independent final evidence capture, and incomplete evidence blocks publication. Current intelligence, enabled protection, exclusion checks and a clean scan of unchanged installer bytes remain mandatory.
+- Local quality and focused transport checks cover both response bridges, large Unicode histories, later replies, ordering, cancellation, slow consumers and oversized requests. Exact-tag CI must qualify the final source, packaging, startup, macOS signing/notarization, Windows Defender and public artifact provenance before delivery is complete.
+- Remote keeps separate identities, data homes and macOS Apple Silicon, Windows x64 and Linux x64 feeds. No backend deployment, migration, account reset, pairing reset or billing change is required. Existing invalid or revoked pairings still require explicit recovery.
+- Windows retains the version-scoped unsigned policy and may show SmartScreen. Automated qualification does not establish Windows browser-download acceptance, physical-device push delivery or unrestricted transcript size.
+
+## 1.0.6-remote.23 — 2026-10-18 (not distributed)
+
+### Fixed
+
+- Temporary account-service unavailability, service restarts and expired session credentials request a fresh authenticated connection without falsely revoking an approved device. Actual revocations, invalid proofs and unapproved devices remain refused.
+- Large remote conversation histories pass through both authenticated response bridges as ordered WebSocket continuation frames, with backpressure and bounded message, queue and write time limits. Valid 9.5 MiB Unicode transcripts no longer hit the former whole-message 8 MiB relay guard. Commands and encrypted outer messages keep their existing limits; assembled responses remain capped at 32 MiB.
+- Claude's `code_change_published` system message triggers the existing repository-scoped Git and pull-request refresh instead of producing an unhandled runtime warning. Repository and forge data remain authoritative; publication URLs and branch hints in provider output are not trusted.
+
+### Companion iPhone and iPad
+
+- The separate companion build 144 contains native connection recovery, long-conversation performance, provider switching and image improvements. Its distribution is verified separately; this desktop release does not install mobile changes.
+
+### Verification
+
+- Includes the stability fixes prepared for .22, which was not distributed because its Windows signature-update qualification failed before scanning. The runner now retries only the observed Defender RPC interruption after a bounded service-readiness wait; successful signature update, current intelligence, enabled protection, exclusion checks and a clean scan of unchanged installer bytes remain required.
+- Local quality and focused transport checks cover both response bridges, large Unicode histories, later replies, ordering, cancellation, slow consumers and oversized requests. Exact-tag CI must qualify the final source, packaging, startup, macOS signing/notarization, Windows Defender and public artifact provenance before delivery is complete.
+- Remote keeps separate identities, data homes and macOS Apple Silicon, Windows x64 and Linux x64 feeds. No backend deployment, migration, account reset, pairing reset or billing change is required. Existing invalid or revoked pairings still require explicit recovery.
+- Windows retains the version-scoped unsigned policy and may show SmartScreen. Automated qualification does not establish Windows browser-download acceptance, physical-device push delivery or unrestricted transcript size.
+
+## 1.0.6-remote.22 — 2026-10-18 (not distributed)
+
+### Fixed
+
+- Temporary account-service unavailability, service restarts and expired session credentials now request a fresh authenticated connection instead of telling an approved device that its pairing was revoked. Actual revocations, invalid proofs and unapproved devices remain refused.
+- Remote desktop clients can load larger conversation snapshots without disconnecting at the command-size limit. Incoming responses remain bounded at 32 MiB; commands and outer transport chunks keep their existing limits.
+- Claude's `code_change_published` system message triggers the existing repository-scoped Git and pull-request refresh instead of producing an unhandled runtime warning. Repository and forge data remain authoritative; publication URLs and branch hints in provider output are not trusted.
+
+### Companion iPhone and iPad
+
+- The separate companion build 144 is being prepared with native connection recovery, long-conversation performance, provider switching and image improvements. Its availability and verification are recorded separately; this desktop release does not install mobile changes.
+
+### Verification
+
+- Local desktop quality checks and the full server suite passed, with a final real-TLS regression proving a valid 120-message snapshot above 2 MiB arrives intact while oversized commands and responses remain rejected. Synthetic authorization checks preserve the revocation and local-approval boundaries.
+- Remote keeps its separate identities, data homes and macOS Apple Silicon, Windows x64 and Linux x64 feeds. No backend deployment, migration, account reset, pairing reset or billing change is required. Existing invalid or revoked pairings still require explicit recovery.
+- One exact-tag publication run must qualify packaging, startup, macOS signing/notarization, Windows Defender and public artifact provenance before delivery is complete. Windows uses the version-scoped unsigned policy and may show SmartScreen. These checks do not establish physical-device push delivery or unrestricted transcript size.
+
+## 1.0.6-remote.21 — 2026-10-18
+
+### Added
+
+- iPhone and iPad can inspect, check and download an official update for their connected Remote Mac, then explicitly confirm Restart & Install from Computers. This requires companion build 143 and a packaged macOS Synara Remote host. Restart is refused while chats, background tasks, approvals, questions or automation runs still need the host.
+- Companion build 143 registers ordinary completion alerts for an exact account-owned host turn, alongside Live Activities. The separate account API keeps device notification tokens distinct from ActivityKit tokens and reuses the existing host reporter. Alerts contain a generic completion message and thread routing identifiers, without uploading conversation text.
+
+### Fixed
+
+- A downloaded update no longer stops automatic update checks. The existing four-hour cadence continues, and a newer release replaces the pending download. Older or unchanged feeds and failed checks preserve an eligible downloaded update; stale download callbacks cannot make an older release ready to install.
+- macOS installs wait for the current verified update archive. A failed native handoff reports that Synara must be relaunched before retrying, and a delayed completion cannot install after recovery.
+
+### Companion iPhone and iPad
+
+- The separate universal iOS/iPadOS 0.1 (143) build fixes answers to multiple agent questions, gives background commands compact status, output details and an owner-routed Stop action, and keeps the Git toolbar stable during refreshes.
+- Recent and previously revealed conversation history stays visible during streaming, including complete large live turns. Accepted keyboard suggestions and rapid edits remain authoritative when sending.
+- Sent-photo thumbnails load without opening the viewer, and an unzoomed image supports swiping down to close. Install the mobile build to receive these native changes; they are not part of the desktop binary.
+
+### Verification
+
+- Remote continues to target macOS Apple Silicon, Windows x64 and Linux x64 with separate identities, homes and updater feeds. Phone-triggered Restart & Install is available only for the packaged Remote Mac.
+- Ordinary completion alerts use the separately deployed account API and additive migration 0023. The desktop updater itself needs no database migration or pairing reset. Physical-device ordinary APNs delivery, final swipe interaction and the mobile build's distribution are not established by the desktop checks.
+- A real Mac mini update passed from the signed feature build 1.0.6-remote.19 to published .20 through the iPhone control: checking with .20 already downloaded retained its ready state, explicit idle Restart & Install replaced both app and server, and the existing account and conversation history recovered. Live companion checks also covered multiple-question answers, background output and Stop, Git refreshes, and sent-photo thumbnails on iPhone and iPad.
+- Local checks and one publication workflow on the final tag SHA must qualify the candidate. Public notes record actual signing, notarization, startup, Windows Defender and provenance results after they complete. Windows retains the exact-version unsigned policy and may show SmartScreen; synthetic checks do not establish an installed-app upgrade or live-provider success.
+
+## 1.0.6-remote.20 — 2026-10-17
+
+### Fixed
+
+- Remote accepts the actual thread identifiers used by iPhone/iPad, subagents and automations when uploading attachments, exporting a thread or sending voice audio. Colon-separated identifiers no longer fail resource validation; attachment identifiers, body limits and authorization remain restricted.
+
+### Verification
+
+- Companion universal iOS/iPadOS 0.1 (141) fixes attachment and voice requests from phone-created chats, keeps wide tables horizontally scrollable, opens the existing worktree when selecting a branch held there, and updates the native text renderer to 0.4.6. Both the phone and the execution computer must be updated for Remote transfers.
+- No account-service deployment, migration, pairing reset or privacy change is needed. Existing homes and credentials remain separate from Stable and Beta.
+- Local quality and resource regressions, followed by one exact-tag publication workflow, qualify the candidate. Public notes record packaging, startup, macOS signing/notarization, Windows Defender and provenance only after they pass. Windows retains the exact-version unsigned policy and may show SmartScreen. Synthetic voice checks do not establish live microphone or transcription-provider success.
+
+## 1.0.6-remote.19 — 2026-10-17
+
+### Changed
+
+- Long agent turns avoid retaining duplicate Claude transcripts, repeated full-thread reads, redundant repository refreshes and unnecessary Markdown work. Browser diagnostics, cookie synchronization and screen-frame delivery keep bounded work while preserving streaming and recovery.
+
+### Fixed
+
+- Devin and Grok model changes survive session reloads. OpenCode recovers stopped sessions and reports installation status instead of appearing ready too early.
+- Editing and replaying an earlier message retains a durable workspace recovery snapshot before restoring the checkpoint.
+- Connector retries use a token already renewed by a concurrent request. Windows prepares process-teardown observers before the runtime exits; missing workspace folders are reported before provider launch.
+
+### Verification
+
+- Includes the seven merged main changes through `4cd66c35d897a98aa61ffd075607e08a6c46e4cf` (#1962, #1963, #1770, #1797, #1848, #1964 and #1965). Open PR #1966 is excluded.
+- Universal iOS/iPadOS 0.1 (140) separately fixes returning from Terminal, accepted keyboard suggestions and reading position after rotation. The remote protocol and existing account, pairing, privacy and analytics configuration remain compatible; no new backend migration is required.
+- Local quality and focused regression checks, followed by one exact-tag publication workflow, qualify this candidate. Public notes record actual packaging, startup, macOS signing/notarization, Windows Defender and provenance results after they complete. These checks are not a new live-provider, physical-push or installed-upgrade test. Windows retains its exact-version unsigned policy and may show SmartScreen.
+
+## 1.0.6-remote.18 — 2026-10-17
+
+### Added
+
+- Remote usage reporting and private dashboard filters for macOS, Windows, Linux, iPhone and iPad, with daily/weekly/monthly active installations and pseudonymous account counts across devices.
+- Host turn aggregates by provider, catalogued model, effort, interaction/permission mode, origin, outcome, duration and available tokens. Built-in shortcut/slash-command categories and fixed connection/pairing/request failure categories are included; custom names become fixed categories.
+
+### Changed
+
+- Remote shares limited usage and technical diagnostics by default. Settings → Privacy → Share usage and diagnostics turns both off on that installation. An existing explicit off preference is preserved; Stable/Beta product analytics remain opt-in and Stable never runs diagnostics.
+- Account identifiers are hashed before analytics delivery. These hashes are pseudonymous and linked to the user, not anonymous. Privacy disclosures cover account/installation identifiers, product interactions and startup timing; no advertising tracking is introduced.
+
+### Fixed
+
+- Remote diagnostic errors keep built-in error types, contract-validated issue categories and numeric source locations only. Injected stack lines, custom error names, spoofed issue labels and Remote log tails are stripped by both the desktop and receiving Worker. Raw crash memory is not uploaded.
+- Opt-out clears unsent events and stops new collection; resumed daily snapshots exclude activity from the opted-out window. Custom model and command names stay on the device.
+
+### Verification
+
+- Receiver migration 0006 and the updated analytics Worker must be live before these apps are distributed. A temporary SQLite upgrade preserves 100 preexisting product rows and 100 diagnostic rows with an integrity check; actual D1 backup, migration and ingestion are qualified separately.
+- Companion universal iOS/iPadOS 0.1 (139) sends the Remote lane and account hash, preserves opt-out and declares linked Product Interaction, identifiers and startup Performance Data for Analytics, without tracking.
+- Exact-source quality/server tests, three-platform packaged startup, macOS signing/notarization, Windows Defender and public artifact/feed checks are required before publication completion. Windows retains the exact-version unsigned policy and may show SmartScreen. New live provider turns, physical-device APNs delivery and manual installed upgrades are not established by these automated checks.
+
+## 1.0.6-remote.17 — 2026-10-17
+
+### Fixed
+
+- Claude's effort picker keeps High selected when it is the model's default. CLI-reported effort levels now retain the catalog default instead of displaying the first level after the composer omits a redundant setting.
+- The desktop composer recovers the default from older host catalogs without overriding an explicit host default or an explicit user choice.
+
+### Verification
+
+- Adapter and composer regressions cover the discovered model catalog, selecting High and preserving an explicit Medium choice. These checks use protocol fixtures, not a live Claude turn.
+- Companion iOS/iPadOS 0.1 (138) uses the host's effort default, with a built-in fallback for older hosts. Its TestFlight delivery is qualified separately.
+- Remote retains its separate identity, data home and three-platform update feeds. No account, pairing, migration or billing behavior changes. Exact-tag quality, native startup, macOS signing/notarization, Windows Defender and public artifact checks remain required before release completion. Windows uses the exact-version unsigned policy and may show SmartScreen.
+
+## 1.0.6-remote.16 — 2026-10-17
+
+### Fixed
+
+- Temporary account-service failures and rejected host proofs no longer revoke every paired device. Remote retries with a fresh proof and pauses access when the authorization lease expires. Confirmed ownership denials pause access immediately; sustained denials retire trust only after repeated checks spanning five minutes.
+- Host proof validity starts after key import, preventing a busy worker queue from consuming the proof's lifetime before it is sent. The desktop backend has additional worker capacity so stalled file access is less likely to delay remote authorization.
+- Source-launched Remote and Beta use separate development bundle identities, protecting the installed apps' macOS privacy grants.
+
+### Verification
+
+- Remote remains a separate app, data home and update feed for macOS Apple Silicon, Windows x64 and Linux x64.
+- Already-revoked pairings still require a fresh QR pairing; this update does not restore revoked trust automatically.
+- The companion iOS/iPadOS 0.1 (137) adds connection failure reasons, a pairing recovery action and persistent refresh of discovered tunnel routes. Its TestFlight delivery is qualified separately.
+- The real production GitHub consent/callback remains unverified. Windows uses the exact-version unsigned policy and may show SmartScreen. Exact-tag native signing, startup, Defender and public artifact checks remain required before release completion.
+
+## 1.0.6-remote.15 — 2026-10-17
+
+### Added
+
+- GitHub sign-in through the configured WorkOS Production provider, using public profile and read-only email access without repository permissions.
+
+### Changed
+
+- Hosted Remote beta enrollment is available to every signed-in account. Same-account ownership, registered device proof, pairing consent and revocation checks remain required. No payment or manual account allowlist is required for this beta.
+
+### Fixed
+
+- A temporary enrollment refusal no longer permanently disables the execution host or revokes its approved devices. Access pauses immediately and resumes only after a fresh successful authorization snapshot. Genuine ownership, credential and host revocations remain blocking. Pairings already revoked by an older build still need normal pairing again.
+- Opening the home of a connected computer with existing chats no longer crashes on an empty chat identifier.
+- Codex runtime reconciliation preserves live turn ownership and pages stale work fairly. Provider handoff outcomes settle without replaying native work, and moderation metadata stays out of chat activity.
+- Temporary degraded model discovery results no longer become durable cache entries. Git diff prefixes remain consistent with user configuration.
+
+### Verification
+
+- The source fixes passed all 18 built end-to-end scenarios with separate host/controller homes and disposable PostgreSQL, including QR retry, exact-device enrollment, remote chat and automation recovery. Authorization/connectivity regressions and the web suite also pass. WorkOS/provider processes and the Cloudflare boundary in that E2E suite are local fixtures; the real GitHub consent/callback remains unverified and is not a publication prerequisite for this release under the operator’s explicit instruction.
+- Publication requires exact-tag quality/server gates, signed and notarized macOS ARM64 packaging, Windows/Linux packaged startup and Windows Defender checks. Windows uses the exact-version unsigned policy and may show SmartScreen.
+- Remote retains its separate identity, data and update feeds. The updater downloads in the background and requires the normal install/restart action. Stable/Beta and installed local data are not replaced; no new iPhone/iPad binary is required for these host-side fixes.
+
+## 1.0.6-remote.14 — 2026-10-16
+
+### Added
+
+- Dedicated Windows x64 installer and Linux x64 AppImage alongside the macOS Apple Silicon app. Remote has its own Windows installer registration and Linux executable, data home and update feeds, separate from Stable and Beta.
+
+### Fixed
+
+- Fresh Remote installations use the working hosted account service automatically. The previous default returned 404 for email and social sign-in; operator launch overrides on our Macs masked the problem. Self-hosted overrides and the issuer of existing saved sessions are preserved.
+
+- Remote offers the configured Google, Apple and email sign-in methods, and profile/usage sync no longer requires operator shell setup. Generic provider support, Stable/Beta gates and explicit profile-sync opt-out are preserved.
+
+### Verification
+
+- Packaging/configuration tests cover isolated app identities, complete three-platform publication, feed isolation and exact-source artifact checkpoints. Startup qualification removes any inherited account URL override.
+- Publication requires exact-tag quality/server gates, signed/notarized macOS packaging, native Windows/Linux startup and Windows Defender qualification. Windows uses the existing exact-version unsigned policy; an unsigned installer may show SmartScreen. These checks do not establish Windows publisher reputation or qualify every Linux distribution.
+- Product analytics remain opt-in and collect no chat content. Desktop provider buckets are Codex, Claude and Other; native provider/token and completion coverage is still incomplete. TestFlight 0.1 (136) is unchanged and remains compatible. Remote account enrollment is still required separately from login.
+
+## 1.0.6-remote.13 — 2026-10-16
+
+### Fixed
+
+- Vercel sign-in requests renewable access (`offline_access`) alongside the scopes requested by its MCP endpoint. Previous `openid`-only grants could expire without a refresh token, hiding Vercel from iPhone/iPad suggestions. Existing grants need one Reconnect after upgrading.
+- Project access remains the user's choice on Vercel's consent page. Tokens stay on the execution computer; other connector scopes are unchanged.
+
+### Verification
+
+- Includes source fix `22c3591`. A regression using the real MCP OAuth SDK fails before the fix, then passes authorization, persisted reload, simulated expiry and refresh. Fixture HTTP responses do not prove a live Vercel consent or refresh.
+- Publication requires exact-source quality/server gates, signed/notarized macOS ARM64 packaging and packaged startup qualification. TestFlight 0.1 (136) remains compatible; Remote identity, data and feed are unchanged.
+
+## 1.0.6-remote.12 — 2026-10-16
+
+### Fixed
+
+- Paired iPhone, iPad and desktop clients can discover connected services in the composer’s @ menu on the computer running the chat. Previously only the local desktop owner could read the connector list.
+- Paired clients receive connector names, status and URL origins only. OAuth setup, connecting and disconnecting remain restricted to the local owner; connector tokens stay on the execution computer.
+
+### Verification
+
+- Includes connector discovery fix `d322f6e`. Native TestFlight 0.1 (136) already supports these suggestions; no new mobile binary is required for this change.
+- Publication requires exact-source quality/server gates, signed/notarized macOS ARM64 packaging and packaged startup qualification. Remote retains its separate identity, data and update feed.
+
+## 1.0.6-remote.11 — 2026-10-16
+
+### Fixed
+
+- Hover cards open for remote chat identifiers containing quotes and brackets. Remote rows in Projects, Pinned and Chats reuse the same preview as local conversations and Activity.
+
+### Verification
+
+- Includes feature-branch fix `43d11d5`. Native contracts, account/pairing behavior and provider choices are unchanged; TestFlight 135 remains compatible.
+- Publication requires exact-source quality/server gates, signed/notarized macOS ARM64 packaging and packaged startup qualification. Remote retains its separate identity, data and update feed.
+
+## 1.0.6-remote.10 — 2026-10-16
+
+### Fixed
+
+- Local and remote Activity rows share hover cards, aligned status indicators and a steady remote globe while row actions appear.
+- The empty-chat ASCII pattern continues beneath the composer's own surface. Existing reduced-motion, resize and hidden-owner behavior remain intact.
+
+### Verification
+
+- Includes both subsequent feature-branch commits, `8db6bbf` and `95aa0f5`. Native contracts, account/pairing behavior and provider choices are unchanged; TestFlight 135 remains compatible.
+- The complete candidate requires exact-source release CI, signed/notarized macOS ARM64 packaging and packaged startup qualification before publication. Remote keeps its separate identity, data and update feed.
+
+## 1.0.6-remote.9 — 2026-10-16
+
+### Added
+
+- Clear read chats from Priority with the eraser action in the sidebar and Activity view.
+
+### Fixed
+
+- Chat creation on another computer appends its recap to the original conversation. The card opens the chat in the owning connected workspace and never treats its identifier as local.
+- Remote Activity rows keep project and branch metadata without repeating the computer name.
+
+### Verification
+
+- This follow-up includes all three additional commits from the Remote feature branch. Remote retains its separate identity, data directory and updater lane; release CI qualifies the exact signed macOS ARM64 candidate.
+
+## 1.0.6-remote.8 — 2026-10-16
+
+### Changed
+
+- Claude effort, thinking and fast-mode controls follow the installed CLI's capabilities. Synthetic Default effort choices are removed from cached catalogs.
+
+### Fixed
+
+- Packaged remote workspaces can open their own application frame and reload it for recovery. The fix retains containment of inline visualizations and unrelated navigation.
+
+### Verification
+
+- Remote uses its separate app identity, data directory and updater lane. Publication requires exact-source quality checks, signed and notarized macOS ARM64 packaging, and packaged startup qualification.
+
+## 1.0.7 — 2026-10-17
+
+**Lighter long-running turns, model switches that take effect and safer workspace recovery.**
+
+This Stable patch covers all eight commits from `v1.0.6` through feature head `4cd66c35d897a98aa61ffd075607e08a6c46e4cf`, including the previous release's download snapshot refresh. Connectors and diagnostics remain Beta-only; channel identities, data homes and update feeds stay separate.
+
+### Added
+
+- Message edits that restore an earlier Git workspace retain a hidden recovery checkpoint before provider rollback. The snapshot survives successful replay and later failures; capture failure refuses the edit before rollback. Ignored and external files are not promised recovery coverage.
+
+### Changed
+
+- Long turns bound repeated Git, event-history and checkpoint work. Claude retains turn identifiers rather than every SDK message body; usage reads cache unchanged files and parse appended records. Streaming Markdown reuses settled blocks and updates avoid repainting every transcript row.
+- Live file-change captures share a three-second per-thread throttle with a trailing capture. Read-only tools avoid unnecessary Git refreshes; PR status refreshes at turn end, branch changes, focus and regular polls.
+- Desktop frame capture runs only with a renderer subscriber. Cookie restoration uses a temporary view. Browser console/log domains quiesce after 60 seconds without automation and reactivate on acquisition; captured history, network tracking and request metadata remain available.
+- Scoped measurements reported in #1963: 200 untracked-file numstats, 1.44 s → 9 ms; a repeated usage scan, 214 ms → 4 ms; parsing updates to a 29 KB answer, 18.6 ms → 0.7 ms. These are workload-specific operation timings, not independent whole-app CPU, RAM or battery benchmarks.
+
+### Fixed
+
+- Devin model/Fast switches and Grok model/effort switches reject incompatible resume cursors and start a fresh native session with conversation context. Droid avoids duplicate transcript bootstrapping after a successful native reload.
+- Stopped-but-retained OpenCode sessions no longer trap later turns in a closed runtime. Normal recovery preserves native identity where available and retains unavailable-session failure handling.
+- Windows prepares a bounded process observer before owned OpenCode startup and retains it through pool reuse, then requests fresh teardown evidence. Creation identity, deadlines, cancellation, observer disposal and process exit proof remain required.
+- Missing or moved working directories are reported before executable resolution instead of being misreported as a missing Claude installation. WSL UNC behavior remains unchanged.
+- Beta connector retries reuse an already rotated, unexpired access token; failed OpenCode MCP installation statuses are logged. One connector sign-in covers supported accounts/providers on that computer. Stable keeps Connectors disabled.
+
+### Verification
+
+The finished candidate requires local formatting, lint, typecheck, release smoke, Windows runtime boundary, marketing build and affected unit/browser tests. The single exact-tag workflow supplies the full quality/server test suite, portable build, four native packages, Intel startup, provenance, macOS signing/notarization and Windows Defender/startup. Results are pending until recorded in the local checkpoint and public release notes; no earlier SHA is treated as qualification for this candidate.
+
+The documentation audit covers the complete range and updates recovery, provider troubleshooting, live-change cadence, desktop browser diagnostics and Beta connector scope. See [source audit](docs/releases/1.0.7-source-audit.md). This release changes curated release text on existing surfaces only. Manual installation, installed-app upgrades, real Windows 11 downloads and live-provider behavior remain unverified.
+
+## 1.0.6 — 2026-10-16
+
+**Faster long conversations, smoother parallel work and safer provider recovery.**
+
+This Stable patch covers all 16 commits after `v1.0.5` through `612aff6d8fdcdb9e849d8c8750a8683e7e2dca81`, including the intervening Beta notes. Connectors and diagnostics remain Beta-only; application identities, data homes and update feeds remain separate.
+
+### Added
+
+- Claude model controls can use effort, adaptive-thinking and fast-mode metadata from the installed CLI, including models newer than the fallback catalog. Unset effort leaves Claude Code's default in charge; older CLIs retain fallbacks for omitted fields.
+
+### Changed
+
+- Long conversations avoid repeated activity-history scans and full-detail reads on streaming and checkpoint paths. Full history, outstanding requests and the latest task snapshots remain available.
+- Parallel streams avoid redundant replay polls while live events arrive. Repository and workspace-file refreshes are throttled with a final trailing read. RPCs wait in bounded FIFO queues by request class before consuming server capacity; cancellation, deadlines and uncertain-delivery safeguards remain enforced.
+- The misleading server-busy popup and client heartbeat are removed. Reconnect notices, local event-loop monitoring, health probes and operator status remain.
+
+### Fixed
+
+- Runtime reconciliation keeps the actual live turn owner, serializes reconciliation passes and pages through stale candidates rather than repeatedly inspecting only the first batch.
+- Provider handoffs settle known durable outcomes beyond the native-call deadline without replaying stop/start side effects. Post-native persistence failures remain uncertain.
+- Partial or fallback model catalogs no longer overwrite or persist over complete discovery. They retry on demand after a thirty-second cooldown. The cache format upgrade discards the old catalog snapshot once; accounts, selected models and sessions remain intact.
+- Antigravity quota lookup uses the matching OAuth client and quota-summary endpoint, with legacy fallback.
+- The ASCII pattern fades around the composer and stays out of the input during ripples; command menus remain opaque.
+- Git diff and worktree-transfer commands pin `a/` and `b/` path prefixes despite user Git configuration.
+- Codex internal moderation metadata no longer creates chat activity rows. Native logs retain it when enabled; real provider errors and historical rows remain.
+- Release migration-lineage checks isolate unrelated Remote prerelease history.
+
+### Verification
+
+The complete candidate is qualified by the local release preparation checks and one publication workflow on the exact tag SHA. Public release notes record their actual results after publication; pending native signing, notarization, startup, Defender and provenance gates are not presented as passed.
+
+The documentation audit updates provider controls, model-cache recovery, parallel request behavior and public troubleshooting. See [source audit](docs/releases/1.0.6-source-audit.md). Source tests and packaged startup do not establish manual installed-app upgrades, live-provider behavior, microphone behavior or browser-download reputation.
+
 ## 1.0.6-beta.1 — 2026-10-15
 
 **Connectors, a compact composer, clearer Activity and the full reliability work since the previous Beta.**

@@ -13,6 +13,7 @@ export const BrowserErrorCode = Schema.Literals([
   "BrowserProviderProcessMismatch",
   "BrowserTransportIsolationUnavailable",
   "BrowserHostUnavailable",
+  "BrowserHiddenOpenWithoutTab",
   "BrowserRuntimeDisconnected",
   "BrowserRuntimeRestarted",
   "BrowserDesktopMismatch",
@@ -81,6 +82,7 @@ const BrowserAutomationErrorPhase = Schema.Literals([
 export type BrowserAutomationErrorPhase = typeof BrowserAutomationErrorPhase.Type;
 
 type BrowserFixedAutomationErrorCode =
+  | "BrowserHiddenOpenWithoutTab"
   | "BrowserReconciliationRequired"
   | "BrowserWebMcpDiscoveryStale"
   | "BrowserTargetAmbiguous"
@@ -120,6 +122,8 @@ export const BrowserAutomationErrorMessages = Object.freeze({
     "The provider process does not match the authorized browser session.",
   BrowserTransportIsolationUnavailable: "The required isolated browser transport is unavailable.",
   BrowserHostUnavailable: "No browser host is available for this workspace.",
+  BrowserHiddenOpenWithoutTab:
+    "browser_open with show:false only reuses a tab already open in this thread, and none is open. No browser action ran; the integrated browser is still available. Call browser_open without show:false to open the first tab.",
   BrowserRuntimeDisconnected: "The browser runtime disconnected before a result was delivered.",
   BrowserRuntimeRestarted: "The browser runtime restarted before a result was delivered.",
   BrowserDesktopMismatch: "The browser desktop does not match this operation.",
@@ -167,7 +171,7 @@ export const BrowserAutomationErrorMessages = Object.freeze({
   BrowserEvaluationFailed:
     "Browser evaluation failed before a confirmed result was available. Inspect the current page and isolate the failing operation in a focused call; do not repeat unchanged calls. This error does not establish that input or sign-in buttons are blocked.",
   BrowserScriptApiUnavailable:
-    "The script used an unavailable browser API/global. Use page.getByRole(...), page.getByLabel(...), page.url(), and page.evaluate(() => ...) for document/window access. Use global snapshot(), not page.snapshot(). Wait with locator.waitFor or page.waitForURL, not bare waitForTimeout. Earlier actions may have completed; inspect their result before correcting the script. This is not a password-access error.",
+    "The script used an unavailable browser API/global. Use page.getByRole(...), page.getByLabel(...), page.url(), and page.evaluate(() => ...) for document/window access. Use global snapshot(), not page.snapshot(). Wait with locator.waitFor, page.waitForURL, page.waitForFunction or page.waitForTimeout(ms); setTimeout and bare waitForTimeout are unavailable. Earlier actions may have completed; inspect their result before correcting the script. This is not a password-access error.",
   BrowserEvaluationResultTooLarge: "The browser evaluation result exceeds the safe response limit.",
   BrowserSnapshotTooLarge: "The browser snapshot exceeds the safe response limit.",
   BrowserScreenshotTooLarge: "The browser screenshot exceeds the safe response limit.",
@@ -188,6 +192,7 @@ export const BrowserAutomationErrorMessages = Object.freeze({
 } as const satisfies Record<BrowserErrorCode, string>);
 
 export const BrowserFixedAutomationErrorInvariants = Object.freeze({
+  BrowserHiddenOpenWithoutTab: fixedBrowserErrorInvariant(false, "input", false),
   BrowserReconciliationRequired: fixedBrowserErrorInvariant(true, "routing", false),
   BrowserWebMcpDiscoveryStale: fixedBrowserErrorInvariant(true, "input", false),
   BrowserTargetAmbiguous: fixedBrowserErrorInvariant(false, "target", false),
@@ -208,6 +213,39 @@ const getFixedBrowserErrorInvariant = (
 ): BrowserFixedAutomationErrorInvariant | undefined =>
   BrowserFixedAutomationErrorInvariants[code as BrowserFixedAutomationErrorCode];
 
+/** Codes whose host may attach a sanitized `cause` describing the script failure. */
+export const BrowserAutomationErrorCauseCodes: ReadonlySet<BrowserErrorCode> = new Set([
+  "BrowserEvaluationFailed",
+  "BrowserScriptApiUnavailable",
+]);
+
+export const BROWSER_AUTOMATION_ERROR_CAUSE_MESSAGE_MAX_BYTES = 320;
+
+/**
+ * Host-classified detail for a failed browser script. Built only from fixed
+ * templates and allowlisted error shapes, never from page-controlled text.
+ */
+export const BrowserAutomationErrorCause = Schema.Struct({
+  name: Schema.optional(
+    Schema.Literals([
+      "Error",
+      "TypeError",
+      "RangeError",
+      "ReferenceError",
+      "SyntaxError",
+      "EvalError",
+      "URIError",
+      "TimeoutError",
+    ]),
+  ),
+  api: Schema.optional(
+    BoundedUtf8String(64, 1).check(Schema.isPattern(/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/)),
+  ),
+  message: BoundedUtf8String(BROWSER_AUTOMATION_ERROR_CAUSE_MESSAGE_MAX_BYTES, 1),
+});
+
+export type BrowserAutomationErrorCause = typeof BrowserAutomationErrorCause.Type;
+
 const BrowserAutomationErrorFields = Schema.Struct({
   code: BrowserErrorCode,
   message: BoundedUtf8String(512, 1),
@@ -216,6 +254,7 @@ const BrowserAutomationErrorFields = Schema.Struct({
   operationId: Schema.optional(BrowserOperationId),
   tabId: Schema.optional(BrowserTabId),
   effectMayHaveCommitted: Schema.Boolean,
+  cause: Schema.optional(BrowserAutomationErrorCause),
 });
 
 export const BrowserAutomationError = BrowserAutomationErrorFields.check(
@@ -223,6 +262,7 @@ export const BrowserAutomationError = BrowserAutomationErrorFields.check(
     const fixedInvariant = getFixedBrowserErrorInvariant(error.code);
     return (
       error.message === BrowserAutomationErrorMessages[error.code] &&
+      (error.cause === undefined || BrowserAutomationErrorCauseCodes.has(error.code)) &&
       (fixedInvariant === undefined ||
         (error.retryable === fixedInvariant.retryable &&
           error.phase === fixedInvariant.phase &&
@@ -259,6 +299,8 @@ type BrowserContextualAutomationErrorInput = BrowserAutomationErrorCorrelation &
   readonly retryable: boolean;
   readonly phase: BrowserAutomationErrorPhase;
   readonly effectMayHaveCommitted: boolean;
+  /** Accepted only for BrowserAutomationErrorCauseCodes. */
+  readonly cause?: BrowserAutomationErrorCause;
 };
 
 export type BrowserAutomationErrorInput =

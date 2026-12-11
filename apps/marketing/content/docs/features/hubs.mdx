@@ -4,10 +4,10 @@ description: Coordinate related work across agents and repositories with shared 
 ---
 
 <Callout type="info" title="Synara 1.0.2">
-  Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**.
+  Hubs are available in **Synara 1.0.2 Stable** and later.
 </Callout>
 
-Hubs are available in **Synara 1.0.2 Stable** and **Synara Beta**. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
+Hubs are available in **Synara 1.0.2 Stable** and later. A Hub combines one coordinator conversation, worker chats, shared context, and a Library of delivered files. It can cover several repositories or work without a repository for research, writing, and planning.
 
 ## Create a Hub
 
@@ -39,10 +39,16 @@ For a remote backup, configure **Environment → Library hosting → Git remote*
 
 Deleting a Hub removes its coordinator, context, and automations after name confirmation. Linked repositories and their chats remain. A custom Library folder is kept, while the default Library is moved to Trash when possible. Read the deletion notice for retained folders.
 
-Hubs use the running app's data home; Stable and Beta keep separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Beta data is not copied back to Stable; see [Synara Beta](/docs/features/synara-beta) for isolation and data-copy behavior.
+Hubs use the running app's data home; each app keeps separate Hubs and chats. The on-disk workspace parent retains its historical name, `~/Documents/Synara/Groups/`. Data from the retired Synara Beta app is never copied into Stable.
 
 ## Worker approvals in the coordinator chat
 
 In 1.0.2-beta.1, pending worker approvals appear above the coordinator composer. Open the named worker or choose **Approve once**, **Always allow this session** when supported, **Decline**, or **Cancel turn**. Answering in either conversation clears the request in both. These are human controls; agents have no tool for approving a worker.
 
-A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn. Hubs are available in Stable and Beta.
+A task accepted into the Hub queue inherits the coordinator's access mode unless explicitly overridden, and retains that mode while queued. Changing an active chat's mode applies on its next turn.
+
+## Routing and follow-ups in 1.0.8
+
+Delegated work retains the original human request and attachment references alongside the coordinator's brief. Keep source messages and their files until queued tasks start. A stable task key identifies each decision: retries and wakes reuse it instead of creating duplicate workers; a different plan under that key is refused.
+
+Workers receive shared instructions and memory, while coordinator-only playbooks, monitoring rules and reports stay with the coordinator. Context labels identify human instructions, server state, Hub records and other agents' reports. Only the user grants authority for external actions. Ordinary follow-ups **queue** after the current turn; **steer** is for an immediate correction and can interrupt where native steering is unavailable. Non-Git workers can complete normally, and pausing/resuming a Hub no longer strands a settings save.

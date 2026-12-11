@@ -27,6 +27,9 @@ import {
   type ProviderKind,
   type ProviderWithDefaultModel,
 } from "@synara/contracts";
+import { humanizeModelSlug } from "./modelName";
+
+export { humanizeModelSlug, normalizeModelDisplayName } from "./modelName";
 
 const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> = {
   claudeAgent: new Set(MODEL_OPTIONS_BY_PROVIDER.claudeAgent.map((option) => option.slug)),
@@ -45,6 +48,12 @@ const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> =
 export interface SelectableModelOption {
   slug: string;
   name: string;
+  /**
+   * Provider names that resolve to this option, as the provider's model discovery
+   * reported them (Claude Code lists `fable` with `resolvedModel: claude-fable-5-2`).
+   * They win over the static alias table, which lags behind new releases.
+   */
+  aliases?: ReadonlyArray<string> | undefined;
 }
 
 const CLAUDE_CODE_EFFORT_SET: ReadonlySet<string> = new Set(CLAUDE_CODE_EFFORT_OPTIONS);
@@ -91,120 +100,6 @@ const MODEL_NAME_BY_SLUG = new Map(
     .map((option) => [option.slug.toLowerCase(), option.name] as const),
 );
 
-const MODEL_TOKEN_DISPLAY_NAMES: Readonly<Record<string, string>> = {
-  deepseek: "DeepSeek",
-  glm: "GLM",
-  gpt: "GPT",
-  minimax: "MiniMax",
-  openai: "OpenAI",
-  opencode: "OpenCode",
-  swe: "SWE",
-  xai: "xAI",
-  xhigh: "XHigh",
-};
-
-// First tokens that mark a provider-supplied label as a model-family name
-// worth normalizing: the brand tokens plus families whose casing is already
-// title-case. Anything else (custom names like "MyModel", "K2P6") keeps its
-// original casing untouched.
-const MODEL_FAMILY_TOKENS: ReadonlySet<string> = new Set([
-  ...Object.keys(MODEL_TOKEN_DISPLAY_NAMES),
-  "adaptive",
-  "auto",
-  "claude",
-  "codex",
-  "composer",
-  "cursor",
-  "devin",
-  "gemini",
-  "grok",
-  "inkling",
-  "kimi",
-  "nemotron",
-]);
-
-function humanizeModelToken(token: string): string {
-  const key = token.toLowerCase();
-  const displayName = Object.prototype.hasOwnProperty.call(MODEL_TOKEN_DISPLAY_NAMES, key)
-    ? MODEL_TOKEN_DISPLAY_NAMES[key]
-    : undefined;
-  return displayName ?? token.charAt(0).toUpperCase() + token.slice(1);
-}
-
-const MODEL_DATE_OR_BUILD_TOKEN_PATTERN = /^\d{8}$/u;
-
-// Rejoins version fragments split on "-"/"_": a pure-digit token merges onto a
-// preceding token that already ends in a digit, so "swe-1-6" reads as 1.6,
-// "claude-opus-4-8" as 4.8, and "kimi-k2-6" as K2.6. Zero-prefixed tokens and
-// eight-digit provider date/build stamps stay separate, never version minors.
-function joinModelVersionTokens(tokens: string[]): string[] {
-  const merged: string[] = [];
-  for (const token of tokens) {
-    const previous = merged[merged.length - 1];
-    if (
-      /^\d+$/u.test(token) &&
-      (token === "0" || !token.startsWith("0")) &&
-      !MODEL_DATE_OR_BUILD_TOKEN_PATTERN.test(token) &&
-      previous !== undefined &&
-      /\d$/u.test(previous)
-    ) {
-      merged[merged.length - 1] = `${previous}.${token}`;
-    } else {
-      merged.push(token);
-    }
-  }
-  return merged;
-}
-
-// Canonical brand shapes that differ from plain space-joined words.
-function restoreModelNameSeparators(name: string): string {
-  return name.replace(/\bGPT (\d)/gu, "GPT-$1");
-}
-
-// Turns a raw model slug into a readable label when no built-in name exists.
-// Provider-scoped custom ids ("vendor/model") stay verbatim; everything else is
-// tokenized on -/_, version fragments rejoined with ".", known model-family
-// brands restored to their canonical casing, and GPT versions rehyphenated.
-export function humanizeModelSlug(slug: string): string {
-  if (slug.includes("/")) {
-    return slug;
-  }
-  const tokens = joinModelVersionTokens(slug.split(/[-_]+/g)).map(humanizeModelToken);
-  return restoreModelNameSeparators(tokens.join(" "));
-}
-
-/**
- * Normalizes a provider-supplied display name to Synara's canonical casing:
- * known brand tokens are re-cased ("Swe" → "SWE", "Deepseek" → "DeepSeek"),
- * slug separators become spaces ("GLM-5.3-Flash" → "GLM 5.3 Flash"), digit
- * fragments rejoin as versions, and GPT versions keep their hyphen. Gated on a
- * known family first token so freeform names keep their casing; non-brand
- * tokens and a parenthesized tail pass through unchanged.
- */
-export function normalizeModelDisplayName(name: string): string {
-  const trimmed = name.trim();
-  const parenIndex = trimmed.indexOf("(");
-  const head = parenIndex >= 0 ? trimmed.slice(0, parenIndex).trimEnd() : trimmed;
-  const tail = parenIndex >= 0 ? trimmed.slice(parenIndex) : "";
-  const tokens = head.split(/[-_\s]+/u).filter(Boolean);
-  const [firstToken] = tokens;
-  if (firstToken === undefined || !MODEL_FAMILY_TOKENS.has(firstToken.toLowerCase())) {
-    return trimmed;
-  }
-  const normalized = joinModelVersionTokens(tokens)
-    .map((token) => {
-      const displayName = Object.prototype.hasOwnProperty.call(
-        MODEL_TOKEN_DISPLAY_NAMES,
-        token.toLowerCase(),
-      )
-        ? MODEL_TOKEN_DISPLAY_NAMES[token.toLowerCase()]
-        : undefined;
-      return displayName ?? token;
-    })
-    .join(" ");
-  return `${restoreModelNameSeparators(normalized)}${tail ? ` ${tail}` : ""}`;
-}
-
 export function formatModelDisplayName(model: string | null | undefined): string | undefined {
   const normalized = trimOrNull(model);
   if (!normalized) {
@@ -212,6 +107,46 @@ export function formatModelDisplayName(model: string | null | undefined): string
   }
 
   return MODEL_NAME_BY_SLUG.get(normalized.toLowerCase()) ?? humanizeModelSlug(normalized);
+}
+
+// Bare Claude family names. Claude Code resolves each to its current release
+// (`resolvedModel` in model discovery), which can be newer than the alias table.
+const CLAUDE_FLOATING_MODEL_ALIASES: ReadonlySet<string> = new Set([
+  "fable",
+  "opus",
+  "sonnet",
+  "haiku",
+]);
+
+export function isClaudeFloatingModelAlias(model: string | null | undefined): boolean {
+  return typeof model === "string" && CLAUDE_FLOATING_MODEL_ALIASES.has(model.trim().toLowerCase());
+}
+
+/**
+ * Normalizes the model of a stored selection (thread, project, draft). A bare
+ * Claude alias stays an alias: clients resolve it against Claude model discovery
+ * (see resolveSelectableModel), so it keeps naming the model Claude Code runs
+ * after a release the static alias table does not know yet.
+ */
+export function normalizeStoredModelSlug(
+  model: string | null | undefined,
+  provider: ProviderKind,
+): ModelSlug | null {
+  if (provider === "claudeAgent" && isClaudeFloatingModelAlias(model)) {
+    return model!.trim().toLowerCase() as ModelSlug;
+  }
+  return normalizeModelSlug(model, provider);
+}
+
+/**
+ * The slug to name a stored selection by outside the composer, which resolves a
+ * bare Claude alias against discovery. Elsewhere the alias reads as the release
+ * the alias table names, as it did when the store normalized it.
+ */
+export function storedModelDisplaySlug(model: string, provider: ProviderKind): string {
+  return provider === "claudeAgent" && isClaudeFloatingModelAlias(model)
+    ? (normalizeModelSlug(model, provider) ?? model)
+    : model;
 }
 
 // ── Effort helpers ────────────────────────────────────────────────────
@@ -564,12 +499,26 @@ export function getProviderOptionDescriptors(input: {
   const descriptors =
     input.caps.optionDescriptors?.map(cloneProviderOptionDescriptor) ??
     legacyCapabilityDescriptors(input.provider, input.caps);
-  return descriptors.map((descriptor) =>
-    withProviderOptionCurrentValue(
-      descriptor,
+  return descriptors.map((descriptor) => {
+    let resolvedDescriptor = descriptor;
+    // Remove the synthetic default also from catalogs cached by the old Claude adapter.
+    if (
+      input.provider === "claudeAgent" &&
+      descriptor.type === "select" &&
+      descriptor.id === "effort"
+    ) {
+      const { currentValue, ...rest } = descriptor;
+      resolvedDescriptor = {
+        ...rest,
+        options: descriptor.options.filter((option) => option.id !== "default"),
+        ...(currentValue && currentValue !== "default" ? { currentValue } : {}),
+      };
+    }
+    return withProviderOptionCurrentValue(
+      resolvedDescriptor,
       providerOptionSelectionValue(input.selections, descriptor.id),
-    ),
-  );
+    );
+  });
 }
 
 export function getProviderOptionCurrentValue(
@@ -779,6 +728,14 @@ export function resolveSelectableModel(
     return direct.slug;
   }
 
+  const aliasKey = trimmed.toLowerCase();
+  const byDiscoveredAlias = options.find((option) =>
+    option.aliases?.some((alias) => alias.trim().toLowerCase() === aliasKey),
+  );
+  if (byDiscoveredAlias) {
+    return byDiscoveredAlias.slug;
+  }
+
   const byName = options.find((option) => option.name.toLowerCase() === trimmed.toLowerCase());
   if (byName) {
     return byName.slug;
@@ -853,8 +810,8 @@ export function trimOrNull<T extends string>(value: T | null | undefined): T | n
 export function normalizeClaudeModelOptions(
   model: string | null | undefined,
   modelOptions: ClaudeModelOptions | null | undefined,
+  caps: ModelCapabilities = getModelCapabilities("claudeAgent", model),
 ): ClaudeModelOptions | undefined {
-  const caps = getModelCapabilities("claudeAgent", model);
   const defaultReasoningEffort = getDefaultEffort(caps);
   const defaultAutoCompactWindow = getDefaultAutoCompactWindow(caps);
   const resolvedEffort = trimOrNull(modelOptions?.effort);
@@ -886,11 +843,18 @@ export function normalizeClaudeModelOptions(
   return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
 }
 
+// Windows above 200k need the extended-context id on models whose base window
+// is 200k (Opus/Sonnet 4.6); on native 1M models the `[1m]` tag is a no-op.
+const CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(["400k", "1m"]);
+
 export function resolveApiModelId(modelSelection: ModelSelection): string {
+  const autoCompactWindow =
+    modelSelection.provider === "claudeAgent"
+      ? normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow
+      : undefined;
   if (
-    modelSelection.provider === "claudeAgent" &&
-    normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow ===
-      "1m" &&
+    autoCompactWindow !== undefined &&
+    CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS.has(autoCompactWindow) &&
     getClaudeContextWindowSuffix(modelSelection.model) === null
   ) {
     return `${modelSelection.model}[1m]`;
@@ -920,12 +884,10 @@ interface ClaudeSpawnProfile {
 // Claude's live flag settings do not refresh the runtime auto-compaction window.
 // Keep this profile aligned with the adapter's normalized spawn settings.
 function claudeSpawnProfile(selection: Extract<ModelSelection, { provider: "claudeAgent" }>) {
-  const caps = getModelCapabilities("claudeAgent", selection.model);
+  // Max is spawn-fixed even for models first discovered by a newer CLI.
+  // The adapter/CLI validates support; the static catalog must not hide a restart.
   const requestedEffort = trimOrNull(selection.options?.effort ?? null);
-  const effort =
-    requestedEffort && isClaudeCodeEffort(requestedEffort) && hasEffortLevel(caps, requestedEffort)
-      ? requestedEffort
-      : null;
+  const effort = requestedEffort && isClaudeCodeEffort(requestedEffort) ? requestedEffort : null;
   return {
     maxEffort: getEffectiveClaudeCodeEffort(effort) === "max",
     autoCompactWindow: normalizeClaudeModelOptions(selection.model, selection.options)

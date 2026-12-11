@@ -22,7 +22,9 @@ import {
   type ShortcutSheetContext,
   type ShortcutSheetSection,
 } from "../shortcutsSheet";
+import { useDesignCanvasAccess } from "./canvas/designCanvasAccess";
 import type { ProjectScript } from "../types";
+import { useTranslation } from "~/i18n";
 
 export default function ShortcutsDialog(props: {
   open: boolean;
@@ -55,6 +57,8 @@ function ShortcutsDialogContent(props: {
   platform: string;
   context: ShortcutSheetContext;
 }) {
+  const { t } = useTranslation();
+
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -69,11 +73,14 @@ function ShortcutsDialogContent(props: {
     };
   }, []);
 
+  // The canvas's own keys are listed only where this host serves the canvas (Synara Pro).
+  const canvas = useDesignCanvasAccess() === "granted";
   const sections = buildShortcutSheetSections({
     keybindings: props.keybindings,
     projectScripts: props.projectScripts,
     platform: props.platform,
     context: props.context,
+    canvas,
   });
   const filteredSections = filterShortcutSheetSections(sections, query);
   const hasResults = filteredSections.some((section) => section.entries.length > 0);
@@ -81,16 +88,16 @@ function ShortcutsDialogContent(props: {
   return (
     <>
       <DialogHeader className="pb-2">
-        <DialogTitle className="text-base">Keybindings</DialogTitle>
+        <DialogTitle className="text-base">{t("common:advanced_keybindings")}</DialogTitle>
         <DialogDescription className="text-ui leading-snug">
-          Reflects the bindings active in your current context.
+          {t("common:reflectsTheBindingsActiveInYourCurrentContext")}
         </DialogDescription>
         <div className="pt-2">
           <Input
             ref={inputRef}
             type="search"
             size="sm"
-            placeholder="Search shortcuts..."
+            placeholder={t("common:shortcuts_searchPlaceholder")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -102,7 +109,7 @@ function ShortcutsDialogContent(props: {
             }}
             className="rounded-md"
             nativeInput
-            aria-label="Search shortcuts"
+            aria-label={t("common:searchShortcuts")}
           />
         </div>
       </DialogHeader>
@@ -116,7 +123,8 @@ function ShortcutsDialogContent(props: {
           </div>
         ) : (
           <div className="px-6 py-10 text-center text-ui leading-snug text-muted-foreground">
-            No shortcuts match &ldquo;{query}&rdquo;.
+            {t("common:noShortcutsMatch")}
+            {query}&rdquo;.
           </div>
         )}
       </DialogPanel>
@@ -134,17 +142,19 @@ function ShortcutSection({
   if (section.entries.length === 0) return null;
   const muted = section.tone === "muted";
   return (
-    <section className={cn(!isFirst && "border-t border-border/50")}>
+    <section className={cn(!isFirst && "border-t border-[color:var(--color-border-light)]")}>
       <header className="flex items-baseline justify-between gap-3 px-6 pt-4 pb-2">
         <h3
           className={cn(
             "text-ui-sm font-semibold",
-            muted ? "text-muted-foreground/70" : "text-muted-foreground",
+            muted ? "text-[var(--color-text-foreground-tertiary)]" : "text-muted-foreground",
           )}
         >
           {section.title}
         </h3>
-        <p className="truncate text-ui-sm text-muted-foreground/70">{section.description}</p>
+        <p className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {section.description}
+        </p>
       </header>
       <ul className={cn("px-3 pb-3", muted && "opacity-75")}>
         {section.entries.map((entry) => (

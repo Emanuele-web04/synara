@@ -1,3 +1,4 @@
+import { executionStorage } from "../lib/hosts/executionStorage";
 // FILE: Sidebar.uiState.ts
 // Purpose: Persists sidebar-only UI preferences plus the last chat route for restore flows.
 // Layer: Browser storage helper
@@ -5,7 +6,7 @@
 
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
 import type { LastThreadRoute } from "../chatRouteRestore";
-import type { ActivityScopeSelection } from "./SidebarActivityView.logic";
+import type { ActivityGroupMode, ActivityScopeSelection } from "./SidebarActivityView.logic";
 
 const SIDEBAR_UI_STATE_STORAGE_KEY = "synara:sidebar-ui:v1";
 
@@ -25,6 +26,8 @@ export type SidebarUiState = {
   activityViewEnabled: boolean;
   /** Project (or merged chats) the Activity feed is scoped to; null shows every project. */
   activityScope: ActivityScopeSelection;
+  /** Keeps Activity grouping across view remounts and reloads. */
+  activityGroupMode: ActivityGroupMode;
 };
 
 const DEFAULT_SIDEBAR_UI_STATE: SidebarUiState = {
@@ -36,6 +39,7 @@ const DEFAULT_SIDEBAR_UI_STATE: SidebarUiState = {
   lastThreadRoute: null,
   activityViewEnabled: false,
   activityScope: null,
+  activityGroupMode: "time",
 };
 
 // Persisted paging is a request, not a promise: render-time clamping trims it to the real
@@ -82,7 +86,7 @@ export function readSidebarUiState(): SidebarUiState {
   }
 
   try {
-    const raw = window.localStorage.getItem(SIDEBAR_UI_STATE_STORAGE_KEY);
+    const raw = executionStorage.getItem(SIDEBAR_UI_STATE_STORAGE_KEY);
     if (!raw) {
       return DEFAULT_SIDEBAR_UI_STATE;
     }
@@ -102,6 +106,7 @@ export function readSidebarUiState(): SidebarUiState {
       } | null;
       activityViewEnabled?: boolean;
       activityScope?: unknown;
+      activityGroupMode?: unknown;
     };
 
     const lastThreadRoute =
@@ -152,6 +157,7 @@ export function readSidebarUiState(): SidebarUiState {
       lastThreadRoute,
       activityViewEnabled: parsed.activityViewEnabled === true,
       activityScope: sanitizeActivityScope(parsed.activityScope),
+      activityGroupMode: parsed.activityGroupMode === "project" ? "project" : "time",
     };
   } catch {
     return DEFAULT_SIDEBAR_UI_STATE;
@@ -222,7 +228,7 @@ export function persistSidebarUiState(input: SidebarUiState): void {
   }
 
   try {
-    window.localStorage.setItem(
+    executionStorage.setItem(
       SIDEBAR_UI_STATE_STORAGE_KEY,
       JSON.stringify({
         chatSectionExpanded: input.chatSectionExpanded,
@@ -246,6 +252,7 @@ export function persistSidebarUiState(input: SidebarUiState): void {
           : null,
         activityViewEnabled: input.activityViewEnabled,
         activityScope: sanitizeActivityScope(input.activityScope),
+        activityGroupMode: input.activityGroupMode === "project" ? "project" : "time",
       }),
     );
   } catch {

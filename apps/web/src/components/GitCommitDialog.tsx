@@ -5,7 +5,7 @@
 // Layer: Header action control
 // Depends on: GitActionsControl.logic resolvers and the shared git dialog chrome.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DiffStat } from "~/components/ui/diff-stat";
@@ -26,6 +26,7 @@ import {
   GitDialogShell,
 } from "./GitDialogChrome";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 export interface GitCommitDialogSubmission {
   action: GitCommitDialogAction["action"];
@@ -56,16 +57,22 @@ export function GitCommitDialog({
   onSubmit,
   onOpenFile,
 }: GitCommitDialogProps) {
+  const { t } = useTranslation();
+
   const [message, setMessage] = useState("");
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [isEditingFiles, setIsEditingFiles] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setMessage("");
-    setExcludedFiles(new Set());
-    setIsEditingFiles(false);
-  }, [open]);
+  // Each open starts from a blank form; reset while rendering so the old draft never paints.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setMessage("");
+      setExcludedFiles(new Set());
+      setIsEditingFiles(false);
+    }
+  }
 
   const gitStatus = context.gitStatus;
   const allFiles = useMemo(() => gitStatus?.workingTree.files ?? [], [gitStatus]);
@@ -115,17 +122,19 @@ export function GitCommitDialog({
       <GitDialogHeading
         eyebrow="Commit"
         eyebrowTrailing={
-          context.isDefaultBranch ? <span className="text-warning">Default branch</span> : null
+          context.isDefaultBranch ? (
+            <span className="text-warning">{t("git:defaultBranch")}</span>
+          ) : null
         }
         subject={gitStatus?.branch ?? "(detached HEAD)"}
       />
       <GitDialogBody>
         <textarea
           autoFocus
-          aria-label="Commit message"
+          aria-label={t("git:commitMessage")}
           className={cn(GIT_DIALOG_FIELD_CLASS, "resize-none")}
           maxLength={20_000}
-          placeholder="Message (leave empty to generate)"
+          placeholder={t("git:messageLeaveEmptyToGenerate")}
           rows={2}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
@@ -158,7 +167,7 @@ export function GitCommitDialog({
                 className="shrink-0"
                 onClick={() => setIsEditingFiles((prev) => !prev)}
               >
-                {isEditingFiles ? "Done" : "Edit"}
+                {isEditingFiles ? t("git:detail_done") : t("git:profile_edit")}
               </Button>
             ) : null}
           </div>
@@ -222,6 +231,8 @@ function ChangedFileRow({
   onToggle: () => void;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation();
+
   return (
     <div className="flex w-full items-center gap-2 rounded-md px-2 py-1 font-mono text-ui leading-snug transition-colors hover:bg-[var(--color-background-button-secondary-hover)]">
       {selectable ? <Checkbox checked={!excluded} onCheckedChange={onToggle} /> : null}
@@ -241,7 +252,7 @@ function ChangedFileRow({
         </span>
         <span className="shrink-0">
           {excluded ? (
-            <span className="text-muted-foreground">Excluded</span>
+            <span className="text-muted-foreground">{t("git:excluded")}</span>
           ) : (
             <DiffStat
               insertions={file.insertions}

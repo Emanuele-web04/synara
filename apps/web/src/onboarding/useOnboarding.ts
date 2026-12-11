@@ -10,11 +10,6 @@ import { Schema } from "effect";
 import { useEffect, useRef, useState } from "react";
 
 import { useAppSettings } from "../appSettings";
-import {
-  EMPTY_FEATURE_TOUR_SEEN,
-  FEATURE_TOUR_STORAGE_KEY,
-  FeatureTourSeenSchema,
-} from "../featureTour/store";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { serverConfigQueryOptions, serverSettingsQueryOptions } from "../lib/serverReactQuery";
 import { isOrdinarySpaceProject } from "../lib/spaces";
@@ -51,11 +46,6 @@ export function useOnboarding(): UseOnboardingResult {
     INITIAL_STORAGE,
     OnboardingStorageSchema,
   );
-  const [, setFeatureTourSeen] = useLocalStorage(
-    FEATURE_TOUR_STORAGE_KEY,
-    EMPTY_FEATURE_TOUR_SEEN,
-    FeatureTourSeenSchema,
-  );
   const [sessionCompletion, setSessionCompletion] =
     useState<LocalOnboardingCompletion>(INITIAL_STORAGE);
   const { updateSettingsAndWait } = useAppSettings();
@@ -69,15 +59,14 @@ export function useOnboarding(): UseOnboardingResult {
   const installationKey = installationKeyQuery.data ?? null;
   // A Settings replay can finish before config arrives. Keep that dismissal in memory,
   // then bind it to the first known identity so another installation can still open its tour.
-  useEffect(() => {
-    if (
-      installationKey !== null &&
-      sessionCompletion.completedAt !== null &&
-      sessionCompletion.installationKey === null
-    ) {
-      setSessionCompletion({ ...sessionCompletion, installationKey });
-    }
-  }, [installationKey, sessionCompletion]);
+  // Bound during render (not in an effect); converges once the key is set.
+  if (
+    installationKey !== null &&
+    sessionCompletion.completedAt !== null &&
+    sessionCompletion.installationKey === null
+  ) {
+    setSessionCompletion((current) => ({ ...current, installationKey }));
+  }
   const sessionCompletedAt =
     sessionCompletion.installationKey === null
       ? sessionCompletion.completedAt
@@ -106,8 +95,6 @@ export function useOnboarding(): UseOnboardingResult {
   const openStore = useOnboardingDialogStore((store) => store.open);
   const closeStore = useOnboardingDialogStore((store) => store.close);
   const markStartupGateSettled = useOnboardingDialogStore((store) => store.markStartupGateSettled);
-  // The beta welcome sheet owns first-run on beta builds; the tour waits for it.
-  const betaWelcomePending = useOnboardingDialogStore((store) => store.betaWelcomePending);
 
   const settingsSettled = settingsQuery.isSuccess || settingsQuery.isError;
   const settingsAvailable = settingsQuery.isSuccess;
@@ -128,7 +115,7 @@ export function useOnboarding(): UseOnboardingResult {
   // startup snapshot, and an errored settings query can recover with a server marker), but
   // only while the user is still reading the intro/tour and has made no setup choices.
   useEffect(() => {
-    if (gate === "pending" || betaWelcomePending) return;
+    if (gate === "pending") return;
     markStartupGateSettled();
     if (gate === "show" && !isOpen) {
       openStore("first-run");
@@ -137,16 +124,7 @@ export function useOnboarding(): UseOnboardingResult {
     if (gate === "hidden" && isOpen && openReason === "first-run" && !engaged) {
       closeStore();
     }
-  }, [
-    betaWelcomePending,
-    closeStore,
-    engaged,
-    gate,
-    isOpen,
-    markStartupGateSettled,
-    openReason,
-    openStore,
-  ]);
+  }, [closeStore, engaged, gate, isOpen, markStartupGateSettled, openReason, openStore]);
 
   // Reconcile the server marker once per session: a completion whose write failed, or an
   // installation that predates the tour. Failures leave the local marker in place so the
@@ -174,14 +152,9 @@ export function useOnboarding(): UseOnboardingResult {
     // Keep the fallback scoped even when Settings manually opens the tour before config
     // arrives. Only a known installation can safely retain a failed server write.
     if (installationKey !== null) {
+      // The app tour is left unseen on purpose: it follows the welcome flow and shows
+      // where Activity, Tasks, Inbox and Code review live in the workspace just opened.
       setStorage({ completedAt, installationKey });
-      // A new installation has just seen its welcome flow. Record this here, before
-      // delayed startup probes mount announcements, so it is not greeted twice.
-      if (openReason === "first-run") {
-        setFeatureTourSeen((seen) =>
-          seen.includes(installationKey) ? seen : [...seen, installationKey],
-        );
-      }
     }
     closeStore();
     if (serverCompletedAt === null) {

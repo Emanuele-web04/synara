@@ -3,7 +3,7 @@
 // Layer: Group settings dialog
 
 import type { ProjectId } from "@synara/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { Project } from "~/types";
 import { isOrdinarySpaceProject } from "~/lib/spaces";
@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { SearchInput } from "~/components/ui/search-input";
+import { useTranslation } from "~/i18n";
 
 export function GroupLinkProjectDialog(props: {
   readonly open: boolean;
@@ -28,16 +29,20 @@ export function GroupLinkProjectDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly onPick: (projectId: ProjectId) => void;
 }) {
+  const { t } = useTranslation();
+
   const [query, setQuery] = useState("");
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const chatWorkspaceRoot = useWorkspacePathsStore((state) => state.chatWorkspaceRoot);
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
-  useEffect(() => {
-    if (!props.open) return;
-    setQuery("");
-  }, [props.open]);
+  // Each opening starts with an empty search, reset during render so the old one never paints.
+  const [seenOpen, setSeenOpen] = useState(props.open);
+  if (props.open !== seenOpen) {
+    setSeenOpen(props.open);
+    if (props.open) setQuery("");
+  }
 
   const candidates = useMemo(() => {
     const linked = new Set<ProjectId>(props.linkedProjectIds);
@@ -71,24 +76,24 @@ export function GroupLinkProjectDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add repository</DialogTitle>
+          <DialogTitle>{t("workspace:addRepository")}</DialogTitle>
           <DialogDescription>
-            Link an existing project so the hub can work in its folder.
+            {t("workspace:linkAnExistingProjectSoTheHubCanWork")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-3">
           <SearchInput
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search projects"
-            aria-label="Search projects to link"
+            placeholder={t("workspace:projectPicker_searchProjects")}
+            aria-label={t("workspace:searchProjectsToLink")}
           />
           <div className="max-h-72 overflow-y-auto">
             {candidates.length === 0 ? (
               <p className="px-2 py-6 text-center text-ui text-muted-foreground">
                 {query.trim().length > 0
-                  ? "No matching projects."
-                  : "No projects available to link."}
+                  ? t("workspace:noMatchingProjects2")
+                  : t("workspace:noProjectsAvailableToLink")}
               </p>
             ) : (
               <ul className="flex flex-col gap-0.5">
@@ -104,7 +109,11 @@ export function GroupLinkProjectDialog(props: {
                       onClick={() => props.onPick(project.id)}
                     >
                       <span className="relative flex size-4 shrink-0 items-center justify-center">
-                        <ProjectSidebarIcon cwd={project.cwd} expanded={project.expanded} />
+                        <ProjectSidebarIcon
+                          cwd={project.cwd}
+                          expanded={project.expanded}
+                          appearance={project.appearance}
+                        />
                       </span>
                       <span className="min-w-0 flex-1 truncate">{project.name}</span>
                       <span className="max-w-40 truncate text-ui-sm text-muted-foreground">

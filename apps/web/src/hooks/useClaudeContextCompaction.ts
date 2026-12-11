@@ -12,6 +12,7 @@ import {
   derivePendingApprovals,
   derivePendingUserInputs,
 } from "../session-logic";
+import { useTranslation } from "~/i18n";
 
 /** Request Claude's native command through the normal durable user-turn path. */
 export function useClaudeContextCompaction({
@@ -27,6 +28,8 @@ export function useClaudeContextCompaction({
   onAccepted: (threadId: ThreadId) => void;
   onFailure: () => void;
 }) {
+  const { t } = useTranslation();
+
   const inFlightThreadIdsRef = useRef(new Set<ThreadId>());
   const activeThreadIdRef = useRef(threadId);
   const [submittingThreadIds, setSubmittingThreadIds] = useState<ReadonlySet<ThreadId>>(
@@ -119,48 +122,53 @@ export function useClaudeContextCompaction({
     setSubmittingThreadIds((current) => new Set([...current, threadId]));
     onBegin({ expectedUserMessageId: messageId });
     const startedAt = performance.now();
-    try {
-      await api.orchestration.dispatchCommand(command);
-      useClaudeCompactionRequests.getState().forget(threadId, command.commandId);
-      if (activeThreadIdRef.current === threadId) onAccepted(threadId);
-      return true;
-    } catch (error) {
-      // A lost RPC response must not turn an accepted native command into a retry.
-      const current = getThreadFromState(useStore.getState(), threadId);
-      if (
-        current?.claudeCacheReview?.messageId === messageId ||
-        current?.messages.some((message) => message.id === messageId)
-      ) {
+    // `.finally` instead of try/finally: React Compiler skips hooks and components that use it.
+    return (async () => {
+      try {
+        await api.orchestration.dispatchCommand(command);
         useClaudeCompactionRequests.getState().forget(threadId, command.commandId);
         if (activeThreadIdRef.current === threadId) onAccepted(threadId);
         return true;
+      } catch (error) {
+        // A lost RPC response must not turn an accepted native command into a retry.
+        const current = getThreadFromState(useStore.getState(), threadId);
+        if (
+          current?.claudeCacheReview?.messageId === messageId ||
+          current?.messages.some((message) => message.id === messageId)
+        ) {
+          useClaudeCompactionRequests.getState().forget(threadId, command.commandId);
+          if (activeThreadIdRef.current === threadId) onAccepted(threadId);
+          return true;
+        }
+        const rejected =
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "ORCHESTRATION_COMMAND_REJECTED";
+        if (rejected) useClaudeCompactionRequests.getState().forget(threadId, command.commandId);
+        if (activeThreadIdRef.current === threadId) onFailure();
+        const toastId = toastManager.add({
+          type: "error",
+          title: rejected
+            ? t("common:couldNotRequestCompaction")
+            : t("common:couldNotConfirmCompaction"),
+          description:
+            rejected && error instanceof Error
+              ? error.message
+              : t("common:retryToConfirmTheSameRequestASecondCompaction"),
+        });
+        reportToastIssue(toastId, {
+          code: rejected ? "claude.compaction.request-failed" : "claude.compaction.uncertain",
+          reason: diagnosticIssueReason(error),
+          durationMs: performance.now() - startedAt,
+        });
+        return false;
       }
-      const rejected =
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "ORCHESTRATION_COMMAND_REJECTED";
-      if (rejected) useClaudeCompactionRequests.getState().forget(threadId, command.commandId);
-      if (activeThreadIdRef.current === threadId) onFailure();
-      const toastId = toastManager.add({
-        type: "error",
-        title: rejected ? "Could not request compaction" : "Could not confirm compaction",
-        description:
-          rejected && error instanceof Error
-            ? error.message
-            : "Retry to confirm the same request. A second compaction will not be created.",
-      });
-      reportToastIssue(toastId, {
-        code: rejected ? "claude.compaction.request-failed" : "claude.compaction.uncertain",
-        reason: diagnosticIssueReason(error),
-        durationMs: performance.now() - startedAt,
-      });
-      return false;
-    } finally {
+    })().finally(() => {
       inFlightThreadIdsRef.current.delete(threadId);
       setSubmittingThreadIds((current) => new Set([...current].filter((id) => id !== threadId)));
-    }
-  }, [disabledReason, onAccepted, onBegin, onFailure, threadId]);
+    });
+  }, [disabledReason, onAccepted, onBegin, onFailure, threadId, t]);
 
   return { compact, isSubmitting: submittingThreadIds.has(threadId) };
 }

@@ -2,6 +2,17 @@ import { SchemaIssue, Schema } from "effect";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
 
+// Admission and replay share the same refusal for target-only native reviews.
+export const NATIVE_REVIEW_ATTACHMENTS_UNSUPPORTED =
+  "Native code reviews do not support attachments. Send the files as a normal message.";
+
+// The decider found nothing to change, e.g. a repeated idempotent command. Callers that
+// treat such a repeat as success match this detail.
+export const COMMAND_PRODUCED_NO_EVENTS = "Command produced no events.";
+
+export const threadModelSelectionChangedDetail = (threadId: string): string =>
+  `Thread '${threadId}' model selection changed before the conditional update.`;
+
 export class OrchestrationCommandInvariantError extends Schema.TaggedErrorClass<OrchestrationCommandInvariantError>()(
   "OrchestrationCommandInvariantError",
   {
@@ -95,6 +106,18 @@ export class OrchestrationProjectorDecodeError extends Schema.TaggedErrorClass<O
 ) {
   override get message(): string {
     return `Projector decode failed for ${this.eventType}: ${this.issue}`;
+  }
+}
+
+// Recovery keeps delivery blocked while current-server ownership is unsettled.
+export class ProviderDeliveryRecoveryError extends Schema.TaggedErrorClass<ProviderDeliveryRecoveryError>()(
+  "ProviderDeliveryRecoveryError",
+  { reason: Schema.Literals(["stop-required", "stop-unconfirmed"]) },
+) {
+  override get message(): string {
+    return this.reason === "stop-required"
+      ? "Stop this run, wait for it to finish stopping, then try Unblock thread again."
+      : "The host has not confirmed that this run stopped. Retry Stop, then try Unblock thread again.";
   }
 }
 

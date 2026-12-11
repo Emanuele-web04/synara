@@ -228,6 +228,9 @@ export const GitRunStackedActionInput = Schema.Struct({
   resume: Schema.optional(Schema.Boolean),
   cwd: TrimmedNonEmptyStringSchema,
   action: GitStackedAction,
+  // Thread the action runs for: the server links the PR it creates, or the open PR it pushes
+  // to, to this thread. Omitted by callers outside a thread (and by older clients).
+  threadId: Schema.optional(ThreadId),
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
   // PR content overrides for create_pr/commit_push_pr; missing fields are generated.
@@ -286,6 +289,9 @@ export const GitCreateDetachedWorktreeInput = Schema.Struct({
   // Caller-chosen correlation id echoed on every setup progress event, so
   // concurrent creations can be told apart by progress subscribers.
   progressId: Schema.optional(TrimmedNonEmptyStringSchema),
+  // Opt in to cloning the source checkout's dependency trees after creation.
+  // Only clients that understand the "dependencies" setup phase send it.
+  seedDependencies: Schema.optional(Schema.Boolean),
 });
 export type GitCreateDetachedWorktreeInput = typeof GitCreateDetachedWorktreeInput.Type;
 
@@ -546,8 +552,14 @@ export const GitCreateDetachedWorktreeResult = Schema.Struct({
 export type GitCreateDetachedWorktreeResult = typeof GitCreateDetachedWorktreeResult.Type;
 
 // Real phases of detached-worktree creation, in execution order: create the
-// branch, materialize the checkout, then copy local changes (when requested).
-export const GitWorktreeSetupPhase = Schema.Literals(["branch", "worktree", "copy-changes"]);
+// branch, materialize the checkout, copy local changes (when requested), then
+// clone the checkout's dependency trees (macOS, only when a clone actually starts).
+export const GitWorktreeSetupPhase = Schema.Literals([
+  "branch",
+  "worktree",
+  "copy-changes",
+  "dependencies",
+]);
 export type GitWorktreeSetupPhase = typeof GitWorktreeSetupPhase.Type;
 
 const GitWorktreeSetupProgressBase = Schema.Struct({

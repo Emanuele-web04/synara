@@ -1,37 +1,71 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "@tanstack/react-router";
 
-/** Warms code-split route chunks once the browser is idle.
- *
- *  Settings and thread routes are reached through programmatic `navigate()`
- *  calls (sidebar gear, keyboard shortcut, the "New thread" button), so the
- *  router's intent-based preloading never fires for them — without this, the
- *  first open pays the chunk download/parse cost. For a brand-new thread that
- *  cost lands right on the draft-landing paint, so warming the thread chunk is
- *  the largest single lever for new-chat startup time.
- */
+import { useStore } from "~/store";
+
+const SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS = 2_500;
+
+/** Warms the programmatic routes that do not get Link intent preloading.
+ *  New chat needs its chunk immediately. Settings (~547 KB) waits until after
+ *  the initial workspace snapshot has hydrated and settled. */
 export function usePreloadRouteChunks() {
   const router = useRouter();
 
   useEffect(() => {
-    // New-task navigation is a primary startup action. Warm that route as soon
-    // as the root commits so an immediate click never waits for the browser's
-    // idle callback (which can be delayed for several seconds during hydration).
-    router.preloadRoute({ to: "/$threadId", params: { threadId: "chunk-preload" } }).catch(() => {
-      // Preloading is best-effort; navigation falls back to loading on demand.
-    });
-
-    const preloadSettings = () => {
-      router.preloadRoute({ to: "/settings" }).catch(() => {
-        // Preloading is best-effort; navigation falls back to loading on demand.
-      });
+    const warmThreadChunk = async () => {
+      try {
+        // Preload the code without a speculative route match. Navigation can
+        // evict a component-only match while its chunk is still loading.
+        await router.loadRouteChunk(router.routesById["/_chat/$threadId"]);
+      } catch {
+        // Warming is best-effort; navigation loads the route on demand.
+      }
     };
 
-    if (typeof requestIdleCallback === "function") {
-      const idleCallbackId = requestIdleCallback(preloadSettings, { timeout: 5000 });
-      return () => cancelIdleCallback(idleCallbackId);
-    }
-    const timeoutId = setTimeout(preloadSettings, 1500);
-    return () => clearTimeout(timeoutId);
+    // Start before idle callbacks so the first New chat can reuse this load.
+    void warmThreadChunk();
   }, [router]);
+
+  useWarmAfterHydration(() => {
+    void Promise.resolve(router.loadRouteChunk(router.routesById["/_chat/settings"])).catch(
+      () => undefined,
+    );
+  });
+}
+
+/** Runs best-effort chunk warming once the initial workspace snapshot has hydrated and
+ *  settled (a fixed delay, then an idle callback), keeping it off the startup path. */
+export function useWarmAfterHydration(warm: () => void) {
+  const threadsHydrated = useStore((store) => store.threadsHydrated);
+  const warmRef = useRef(warm);
+  useEffect(() => {
+    warmRef.current = warm;
+  }, [warm]);
+
+  useEffect(() => {
+    if (!threadsHydrated) {
+      return;
+    }
+    let idleCallbackId: number | null = null;
+    const runWarm = () => {
+      try {
+        warmRef.current();
+      } catch {
+        // Warming is best-effort; the chunk still loads on demand.
+      }
+    };
+    const timeoutId = setTimeout(() => {
+      if (typeof requestIdleCallback === "function") {
+        idleCallbackId = requestIdleCallback(runWarm, { timeout: 5000 });
+        return;
+      }
+      runWarm();
+    }, SETTINGS_PRELOAD_AFTER_HYDRATION_DELAY_MS);
+    return () => {
+      clearTimeout(timeoutId);
+      if (idleCallbackId !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleCallbackId);
+      }
+    };
+  }, [threadsHydrated]);
 }

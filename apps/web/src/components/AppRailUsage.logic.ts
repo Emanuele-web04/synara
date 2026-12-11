@@ -1,6 +1,7 @@
 // FILE: AppRailUsage.logic.ts
 // Purpose: Pure selection rules for the provider usage rings at the bottom of the app rail.
 
+import { t } from "~/i18n";
 import type { ProviderInstanceId, ProviderKind } from "@synara/contracts";
 import type { ResolvedProviderInstance } from "@synara/shared/providerInstances";
 import { PROVIDER_USAGE_PROVIDERS, providerUsageDisplayName } from "@synara/shared/providerUsage";
@@ -9,8 +10,8 @@ import type { RailUsageWindow } from "~/appSettings";
 import { providerAccountQualifiedLabel } from "~/lib/providerInstancePresentation";
 import type { ProviderUsageDisplayRow } from "~/lib/providerUsageDisplay";
 
-/** The rail is one icon wide, so only a couple of rings fit above the Help button. */
-export const MAX_RAIL_USAGE_ACCOUNTS = 2;
+/** The rail is one icon wide, so the stacked rings stay capped to keep room for navigation. */
+export const MAX_RAIL_USAGE_ACCOUNTS = 4;
 
 export interface RailUsageAccount {
   readonly instance: ResolvedProviderInstance;
@@ -22,13 +23,15 @@ export interface RailUsageAccount {
 export function getRailUsageAccounts(
   instances: ReadonlyArray<ResolvedProviderInstance>,
   disabledProviders: ReadonlyArray<ProviderKind> = [],
+  translate: typeof t = t,
 ): ReadonlyArray<RailUsageAccount> {
+  const disabledProviderSet = new Set(disabledProviders);
   return PROVIDER_USAGE_PROVIDERS.flatMap((provider) => {
     const accounts = instances.filter(
       (instance) =>
         instance.enabled &&
         instance.driver === provider &&
-        !disabledProviders.includes(instance.driver),
+        !disabledProviderSet.has(instance.driver),
     );
     const providerName = providerUsageDisplayName(provider);
     return accounts.map((instance) => {
@@ -36,7 +39,7 @@ export function getRailUsageAccounts(
         !instance.isDefault || accounts.length > 1 || Boolean(instance.raw.displayName?.trim());
       const accountName =
         instance.isDefault && !instance.raw.displayName?.trim()
-          ? "Default account"
+          ? translate("settings:defaultProviderAccount")
           : instance.displayName;
       return {
         instance,

@@ -3,8 +3,7 @@
 // Exports: Zustand state creator consumed by the public facade.
 
 import {
-  type ModelSelection,
-  type ProviderKind,
+  type ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInteractionMode,
   RuntimeMode,
@@ -28,6 +27,7 @@ import {
   composerFileDedupKey,
   deleteDraftComposerImageBlobs,
   deletePersistedComposerImageBlobs,
+  deleteQueuedTurnComposerImageBlobs,
   mergeComposerImages,
   revokeDraftComposerImagePreviewUrls,
   revokeDraftPreviewUrls,
@@ -72,8 +72,10 @@ import {
   normalizeProviderModelOptions,
   providerInstanceModelSelectionKey,
   reconcileProviderScopedModelSelection,
+  sanitizeStickyModelSelectionMap,
   stripNonStickyModelOptions,
 } from "./composerDraftModels";
+import { notifyComposerModelSelectionCommitted } from "./composerModelSelectionCommits";
 import { isComposerAppSnapCaptureSource } from "./lib/composerImageSource";
 import {
   BROWSER_ANNOTATION_MAX_COUNT,
@@ -140,6 +142,7 @@ export const createComposerDraftStoreState =
     projectDraftThreadIdByProjectId: {},
     stickyModelSelectionByProvider: {},
     stickyActiveProvider: null,
+    stickyRuntimeMode: null,
     getDraftThreadByProjectId: (projectId, entryPoint = "chat") => {
       if (projectId.length === 0) {
         return null;
@@ -574,6 +577,114 @@ export const createComposerDraftStoreState =
         return { draftsByThreadId: nextDraftsByThreadId };
       });
     },
+    setStickyRuntimeMode: (runtimeMode) => {
+      set((state) =>
+        state.stickyRuntimeMode === runtimeMode ? state : { stickyRuntimeMode: runtimeMode },
+      );
+    },
+    applySharedNewThreadDefaults: (defaults) => {
+      const nextStickyMap = sanitizeStickyModelSelectionMap(defaults.modelSelectionByProvider);
+      set((state) => {
+        const changedKeys = [
+          ...new Set([
+            ...Object.keys(state.stickyModelSelectionByProvider),
+            ...Object.keys(nextStickyMap),
+          ]),
+        ].filter(
+          (key) =>
+            !Equal.equals(
+              state.stickyModelSelectionByProvider[key as ProviderInstanceId],
+              nextStickyMap[key as ProviderInstanceId],
+            ),
+        ) as ProviderInstanceId[];
+        const activeProviderChanged = state.stickyActiveProvider !== defaults.activeProvider;
+        const runtimeModeChanged = state.stickyRuntimeMode !== defaults.runtimeMode;
+        if (changedKeys.length === 0 && !activeProviderChanged && !runtimeModeChanged) {
+          return state;
+        }
+
+        // Only each project's new-chat draft follows: kanban and other standalone
+        // drafts were seeded on purpose and keep their own choices.
+        const draftsByThreadId = { ...state.draftsByThreadId };
+        const draftThreadsByThreadId = { ...state.draftThreadsByThreadId };
+        let draftsChanged = false;
+        let draftThreadsChanged = false;
+        for (const threadId of new Set(Object.values(state.projectDraftThreadIdByProjectId))) {
+          const draftThread = draftThreadsByThreadId[threadId];
+          if (
+            !draftThread ||
+            draftThread.entryPoint !== "chat" ||
+            draftThread.promotedTo !== undefined ||
+            hasActiveComposerSend(threadId)
+          ) {
+            continue;
+          }
+          const draft = draftsByThreadId[threadId] ?? createEmptyThreadDraft();
+          const modelSelectionByProvider = { ...draft.modelSelectionByProvider };
+          for (const key of changedKeys) {
+            const selection = nextStickyMap[key];
+            if (selection) {
+              modelSelectionByProvider[key] = selection;
+            }
+          }
+          const nextDraft: ComposerThreadDraftState = {
+            ...draft,
+            modelSelectionByProvider,
+            ...(activeProviderChanged && defaults.activeProvider !== null
+              ? { activeProvider: defaults.activeProvider }
+              : {}),
+            ...(runtimeModeChanged && defaults.runtimeMode !== null && draft.runtimeMode !== null
+              ? { runtimeMode: defaults.runtimeMode }
+              : {}),
+          };
+          if (!Equal.equals(draft, nextDraft)) {
+            draftsByThreadId[threadId] = nextDraft;
+            draftsChanged = true;
+          }
+          if (
+            runtimeModeChanged &&
+            defaults.runtimeMode !== null &&
+            draftThread.runtimeMode !== defaults.runtimeMode
+          ) {
+            draftThreadsByThreadId[threadId] = {
+              ...draftThread,
+              runtimeMode: defaults.runtimeMode,
+            };
+            draftThreadsChanged = true;
+          }
+        }
+        return {
+          stickyModelSelectionByProvider: nextStickyMap,
+          stickyActiveProvider: defaults.activeProvider,
+          stickyRuntimeMode: defaults.runtimeMode,
+          ...(draftsChanged ? { draftsByThreadId } : {}),
+          ...(draftThreadsChanged ? { draftThreadsByThreadId } : {}),
+        };
+      });
+    },
+    syncDraftWithThreadModelSelection: (threadId, modelSelection) => {
+      const key = modelSelectionStorageKey(modelSelection);
+      set((state) => {
+        const draft = state.draftsByThreadId[threadId];
+        const current = draft?.modelSelectionByProvider[key];
+        // Without a draft entry the composer already reads the thread's own selection.
+        if (!draft || current === undefined || Equal.equals(current, modelSelection)) {
+          return state;
+        }
+        return {
+          draftsByThreadId: {
+            ...state.draftsByThreadId,
+            [threadId]: {
+              ...draft,
+              modelSelectionByProvider: {
+                ...draft.modelSelectionByProvider,
+                [key]: modelSelection,
+              },
+            },
+          },
+        };
+      });
+    },
     setPendingUserInputDrafts: (threadId, drafts) => {
       set((state) => {
         const nextDraft = {
@@ -889,6 +1000,7 @@ export const createComposerDraftStoreState =
           modelSelectionStorageKey(modelSelection)
         ];
       get().setStickyModelSelection(correctedSelection ?? modelSelection);
+      notifyComposerModelSelectionCommitted(threadId);
     },
     setProviderOptionsForDispatch: (threadId, providerOptions) => {
       if (threadId.length === 0) {
@@ -1097,6 +1209,10 @@ export const createComposerDraftStoreState =
             : {}),
         };
       });
+      // Sticky writes are the user's own picks (traits, speed, slash commands).
+      if (options?.persistSticky === true) {
+        notifyComposerModelSelectionCommitted(threadId);
+      }
     },
     setRuntimeMode: (threadId, runtimeMode) => {
       if (threadId.length === 0) {
@@ -1263,6 +1379,7 @@ export const createComposerDraftStoreState =
       );
       if (removedQueuedTurn) {
         revokeQueuedTurnPreviewUrls(removedQueuedTurn);
+        deleteQueuedTurnComposerImageBlobs(removedQueuedTurn, () => get().draftsByThreadId);
       }
       set((state) => {
         const current = state.draftsByThreadId[threadId];
@@ -1287,6 +1404,65 @@ export const createComposerDraftStoreState =
         }
         return { draftsByThreadId: nextDraftsByThreadId };
       });
+    },
+    resolveQueuedTurnPendingImages: (threadId, queuedTurnId, resolution) => {
+      if (threadId.length === 0 || queuedTurnId.length === 0) {
+        return;
+      }
+      if (resolution.images.length === 0 && !resolution.missingBlobKeys?.length) {
+        return;
+      }
+      let discardedImages: ComposerImageAttachment[] = [];
+      set((state) => {
+        const current = state.draftsByThreadId[threadId];
+        const index = current?.queuedTurns.findIndex((entry) => entry.id === queuedTurnId) ?? -1;
+        const queuedTurn = index >= 0 ? current?.queuedTurns[index] : undefined;
+        if (!current || queuedTurn?.kind !== "chat" || !queuedTurn.pendingBlobImages?.length) {
+          discardedImages = resolution.images;
+          return state;
+        }
+        const pendingBlobKeys = new Set(
+          queuedTurn.pendingBlobImages.flatMap((image) => (image.blobKey ? [image.blobKey] : [])),
+        );
+        const knownImageIds = new Set(queuedTurn.images.map((image) => image.id));
+        const acceptedImages = resolution.images.filter(
+          (image) =>
+            image.blobKey !== undefined &&
+            pendingBlobKeys.has(image.blobKey) &&
+            !knownImageIds.has(image.id),
+        );
+        const acceptedKeys = new Set(acceptedImages.map((image) => image.blobKey));
+        discardedImages = resolution.images.filter((image) => !acceptedKeys.has(image.blobKey));
+        const missingKeys = new Set(queuedTurn.missingBlobImageKeys);
+        for (const key of resolution.missingBlobKeys ?? []) {
+          if (pendingBlobKeys.has(key)) missingKeys.add(key);
+        }
+        if (
+          acceptedImages.length === 0 &&
+          missingKeys.size === (queuedTurn.missingBlobImageKeys?.length ?? 0)
+        ) {
+          return state;
+        }
+        const pendingBlobImages = queuedTurn.pendingBlobImages.filter(
+          (image) => !acceptedKeys.has(image.blobKey),
+        );
+        const queuedTurns = [...current.queuedTurns];
+        queuedTurns[index] = {
+          ...queuedTurn,
+          images: [...queuedTurn.images, ...acceptedImages],
+          pendingBlobImages,
+          missingBlobImageKeys: [...missingKeys].filter((key) => !acceptedKeys.has(key)),
+        };
+        return {
+          draftsByThreadId: {
+            ...state.draftsByThreadId,
+            [threadId]: { ...current, queuedTurns },
+          },
+        };
+      });
+      for (const image of discardedImages) {
+        revokeObjectPreviewUrl(image.previewUrl);
+      }
     },
     // Only a waiting queue records the stop: a message queued after Stop was
     // typed with the stop in mind and keeps sending as before.

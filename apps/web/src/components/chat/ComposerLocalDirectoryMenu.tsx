@@ -29,6 +29,7 @@ import {
   COMPOSER_COMMAND_MENU_SURFACE_CLASS_NAME,
   COMPOSER_PICKER_MENU_POPUP_BODY_CLASS_NAME,
 } from "./composerPickerStyles";
+import { useTranslation, t } from "~/i18n";
 
 type EntriesByPath = Record<string, readonly ProjectFileSystemEntry[] | undefined>;
 
@@ -50,7 +51,7 @@ function directoryMenuRowClassName(isHighlighted: boolean): string {
 
 /** Compact icon/text affordance in the menu header (go up, use this folder). */
 const DIRECTORY_MENU_HEADER_ACTION_CLASS_NAME = cn(
-  "shrink-0 rounded-md text-muted-foreground/70",
+  "shrink-0 rounded-md text-[var(--color-text-foreground-tertiary)]",
   ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
 );
 
@@ -149,6 +150,8 @@ export function ComposerLocalDirectoryMenu(props: {
   onNavigateFolder: (absolutePath: string) => void;
   handleRef?: Ref<ComposerLocalDirectoryMenuHandle>;
 }) {
+  const { t } = useTranslation();
+
   const { mentionQuery, rootLabel, homeDir, onSelectEntry, onNavigateFolder, handleRef } = props;
   const [entriesByPath, setEntriesByPath] = useState<EntriesByPath>({});
   const [loadingPaths, setLoadingPaths] = useState<ReadonlySet<string>>(() => new Set());
@@ -173,8 +176,6 @@ export function ComposerLocalDirectoryMenu(props: {
 
   const errorMessage =
     errorState !== null && errorState.dir === expandedDirectory ? errorState.message : null;
-  const setErrorMessage = (message: string | null) =>
-    setErrorState(message === null ? null : { dir: expandedDirectory, message });
 
   // Cache by the expanded absolute path so `~/Documents` and `/Users/me/Documents`
   // share one entry instead of double-listing.
@@ -190,7 +191,7 @@ export function ComposerLocalDirectoryMenu(props: {
       if (cancelled) return;
       const api = readNativeApi();
       if (!api) {
-        setErrorMessage("App is still connecting. Try again in a moment.");
+        setErrorState({ dir: expandedDirectory, message: t("chat:projectPicker_connecting") });
         return;
       }
 
@@ -205,7 +206,7 @@ export function ComposerLocalDirectoryMenu(props: {
         })
         .catch((error) => {
           setEntriesByPath((current) => ({ ...current, [expandedDirectory]: [] }));
-          setErrorMessage(summarizeDirectoryLoadError(error));
+          setErrorState({ dir: expandedDirectory, message: summarizeDirectoryLoadError(error) });
         })
         .finally(() => {
           setLoadingPaths((current) => {
@@ -219,7 +220,7 @@ export function ComposerLocalDirectoryMenu(props: {
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [entriesByPath, expandedDirectory, isAwaitingHomeDir, loadingPaths]);
+  }, [entriesByPath, expandedDirectory, isAwaitingHomeDir, loadingPaths, t]);
 
   const rawEntries = entriesByPath[expandedDirectory];
   const isLoading = loadingPaths.has(expandedDirectory);
@@ -398,7 +399,7 @@ export function ComposerLocalDirectoryMenu(props: {
           {parent ? (
             <button
               type="button"
-              aria-label="Go up one directory"
+              aria-label={t("chat:localDirectory_goUpDirectory")}
               onMouseDown={(event) => event.preventDefault()}
               onClick={handleGoUp}
               className={cn(
@@ -409,9 +410,9 @@ export function ComposerLocalDirectoryMenu(props: {
               <ArrowUpIcon className="size-3.5" />
             </button>
           ) : (
-            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+            <FolderIcon className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
           )}
-          <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-foreground/80">
+          <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-muted-foreground">
             {headerLabel}
           </span>
           {!isRootDirectory(directory) ? (
@@ -421,7 +422,7 @@ export function ComposerLocalDirectoryMenu(props: {
               onClick={handleSelectCurrentDirectory}
               className={cn(DIRECTORY_MENU_HEADER_ACTION_CLASS_NAME, "px-1.5 py-0.5 text-ui-xs")}
             >
-              Use this folder
+              {t("chat:localDirectory_useThisFolder")}
             </button>
           ) : null}
         </div>
@@ -488,8 +489,8 @@ export function ComposerLocalDirectoryMenu(props: {
                   <CommandSeparator className="my-0.5" />
                 ) : null}
                 <CommandGroup>
-                  <CommandGroupLabel className="px-2 pt-1.5 pb-1 text-ui-xs font-semibold text-muted-foreground/55">
-                    Matches deeper
+                  <CommandGroupLabel className="px-2 pt-1.5 pb-1 text-ui-xs font-semibold text-[var(--color-text-foreground-tertiary)]">
+                    {t("chat:localDirectory_matchesDeeper")}
                   </CommandGroupLabel>
                   {searchRows.map((entry, searchIndex) => {
                     const absoluteIndex = searchRowStartIndex + searchIndex;
@@ -511,22 +512,28 @@ export function ComposerLocalDirectoryMenu(props: {
           </CommandList>
         </div>
         {isAwaitingHomeDir ? (
-          <p className="px-2 py-1.5 text-muted-foreground/50 text-ui-sm">
-            Waiting for home directory from server…
+          <p className="px-2 py-1.5 text-[var(--color-text-foreground-tertiary)] text-ui-sm">
+            {t("chat:waitingForHomeDirectoryFromServer")}
           </p>
         ) : isLoading && visibleCount === 0 ? (
-          <p className="px-2 py-1.5 text-muted-foreground/50 text-ui-sm">Loading local files…</p>
+          <p className="px-2 py-1.5 text-[var(--color-text-foreground-tertiary)] text-ui-sm">
+            {t("chat:loadingLocalFiles")}
+          </p>
         ) : errorMessage ? (
           <p className="px-2 py-1.5 text-destructive/80 text-ui-sm">{errorMessage}</p>
         ) : isSearchPending ? (
-          <p className="px-2 py-1.5 text-muted-foreground/50 text-ui-sm">Searching nested files…</p>
+          <p className="px-2 py-1.5 text-[var(--color-text-foreground-tertiary)] text-ui-sm">
+            {t("chat:searchingNestedFiles")}
+          </p>
         ) : visibleCount === 0 ? (
-          <p className="px-2 py-1.5 text-muted-foreground/50 text-ui-sm">
-            {filter.trim().length > 0 ? "No matches." : "No files or folders here."}
+          <p className="px-2 py-1.5 text-[var(--color-text-foreground-tertiary)] text-ui-sm">
+            {filter.trim().length > 0
+              ? t("chat:localDirectory_noMatches")
+              : t("chat:localDirectory_noFilesOrFolders")}
           </p>
         ) : searchQuery.data?.truncated ? (
-          <p className="px-2 py-1 text-muted-foreground/40 text-ui-xs">
-            Showing top matches. Keep typing to narrow.
+          <p className="px-2 py-1 text-[var(--color-text-foreground-tertiary)] text-ui-xs">
+            {t("chat:localDirectory_showingTopMatches")}
           </p>
         ) : null}
       </div>
@@ -541,6 +548,8 @@ function UseCurrentFolderRow(props: {
   onHighlight: (index: number) => void;
   onActivate: () => void;
 }) {
+  const { t } = useTranslation();
+
   const { directoryLabel, index, isHighlighted, onHighlight, onActivate } = props;
   return (
     <CommandItem
@@ -555,10 +564,14 @@ function UseCurrentFolderRow(props: {
       }}
       onClick={onActivate}
     >
-      <FolderIcon className="size-3.5 text-muted-foreground/60" />
+      <FolderIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)]" />
       <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
-        <span className="shrink-0 text-ui-sm font-medium text-foreground/80">Use this folder</span>
-        <span className="truncate text-ui-sm text-muted-foreground/55">{directoryLabel}</span>
+        <span className="shrink-0 text-ui-sm font-medium text-muted-foreground">
+          {t("chat:localDirectory_useThisFolder")}
+        </span>
+        <span className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {directoryLabel}
+        </span>
       </div>
     </CommandItem>
   );
@@ -573,7 +586,7 @@ function buildSearchRowSubtitle(entry: ProjectLocalSearchEntry, rootPath: string
     const relative = parent.slice(rootPath.length);
     if (relative.length === 0) return "";
     if (relative.startsWith("/") || relative.startsWith("\\")) return relative;
-    return `/${relative}`;
+    return t("chat:symbol", { value0: relative });
   }
   return parent;
 }
@@ -604,16 +617,16 @@ function LocalSearchRow(props: {
       onClick={() => onActivate(entry)}
     >
       {isDirectory ? (
-        <FolderIcon className="size-3.5 text-muted-foreground/60" />
+        <FolderIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)]" />
       ) : (
-        <FileIcon className="size-3.5 text-muted-foreground/60" />
+        <FileIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)]" />
       )}
       <div className="min-w-0 flex flex-1 items-center gap-3">
-        <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-foreground/80">
+        <span className="min-w-0 flex-1 truncate text-ui-sm font-medium text-muted-foreground">
           {entry.name}
         </span>
         {subtitle ? (
-          <span className="shrink-0 max-w-[60%] truncate pl-2 text-right text-ui-xs text-muted-foreground/42">
+          <span className="shrink-0 max-w-[60%] truncate pl-2 text-right text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {subtitle}
           </span>
         ) : null}
@@ -646,12 +659,12 @@ function LocalEntryRow(props: {
       onClick={() => onActivate(entry)}
     >
       {isDirectory ? (
-        <FolderIcon className="size-3.5 text-muted-foreground/60" />
+        <FolderIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)]" />
       ) : (
-        <FileIcon className="size-3.5 text-muted-foreground/60" />
+        <FileIcon className="size-3.5 text-[var(--color-text-foreground-tertiary)]" />
       )}
       <div className="min-w-0 flex flex-1 items-center gap-1.5 overflow-hidden">
-        <span className="truncate text-ui-sm font-medium text-foreground/80">{entry.name}</span>
+        <span className="truncate text-ui-sm font-medium text-muted-foreground">{entry.name}</span>
       </div>
     </CommandItem>
   );

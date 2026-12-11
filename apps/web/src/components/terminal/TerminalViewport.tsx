@@ -26,8 +26,10 @@ import type {
   TerminalRuntimeViewState,
 } from "./terminalRuntimeTypes";
 import { matchesFixedShortcut } from "~/fixedShortcuts";
+import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
 import { TerminalSearch } from "../TerminalSearch";
 import { TerminalScrollToBottom } from "../TerminalScrollToBottom";
+import { useTranslation } from "~/i18n";
 
 function serializeRuntimeEnv(runtimeEnv: Record<string, string> | undefined): string {
   if (!runtimeEnv) return "";
@@ -71,6 +73,8 @@ function getTerminalSelectionRect(mountElement: HTMLElement): DOMRect | null {
 }
 
 function TerminalRuntimeStatusOverlay({ status }: { status: TerminalRuntimeStatus }) {
+  const { t } = useTranslation();
+
   if (status !== "error") return null;
 
   return (
@@ -83,7 +87,7 @@ function TerminalRuntimeStatusOverlay({ status }: { status: TerminalRuntimeStatu
       )}
     >
       <TriangleAlertIcon className="size-3" />
-      <span className="truncate">Error</span>
+      <span className="truncate">{t("chat:providerUsage_error")}</span>
     </div>
   );
 }
@@ -269,9 +273,17 @@ export default function TerminalViewport({
   }, [runtimeCwdReady, runtimeKey, runtimeViewState]);
 
   useEffect(() => {
-    if (!autoFocus || !runtimeCwdReady) return;
+    if (
+      !autoFocus ||
+      !isVisible ||
+      !runtimeCwdReady ||
+      !document.hasFocus() ||
+      hasOpenDismissibleOverlay(containerRef.current)
+    ) {
+      return;
+    }
     terminalRuntimeRegistry.focus(runtimeKey);
-  }, [autoFocus, focusRequestId, runtimeCwdReady, runtimeKey]);
+  }, [autoFocus, focusRequestId, isVisible, runtimeCwdReady, runtimeKey]);
 
   useEffect(() => {
     const mount = containerRef.current;
@@ -389,6 +401,7 @@ export default function TerminalViewport({
     const mount = containerRef.current;
     if (!terminal || !mount) return;
 
+    let selectionActionFrameId: number | null = null;
     const selectionDisposable = terminal.onSelectionChange(() => {
       if (terminal.hasSelection()) {
         return;
@@ -407,9 +420,14 @@ export default function TerminalViewport({
       }
       selectionPointerRef.current = { x: event.clientX, y: event.clientY };
       const delay = terminalSelectionActionDelayForClickCount(event.detail);
+      if (selectionActionTimerRef.current !== null) {
+        window.clearTimeout(selectionActionTimerRef.current);
+      }
       selectionActionTimerRef.current = window.setTimeout(() => {
         selectionActionTimerRef.current = null;
-        window.requestAnimationFrame(() => {
+        if (selectionActionFrameId !== null) window.cancelAnimationFrame(selectionActionFrameId);
+        selectionActionFrameId = window.requestAnimationFrame(() => {
+          selectionActionFrameId = null;
           void showSelectionAction();
         });
       }, delay);
@@ -426,6 +444,11 @@ export default function TerminalViewport({
       selectionDisposable.dispose();
       window.removeEventListener("mouseup", handleMouseUp);
       mount.removeEventListener("pointerdown", handlePointerDown);
+      if (selectionActionTimerRef.current !== null) {
+        window.clearTimeout(selectionActionTimerRef.current);
+        selectionActionTimerRef.current = null;
+      }
+      if (selectionActionFrameId !== null) window.cancelAnimationFrame(selectionActionFrameId);
       clearSelectionAction();
       selectionGestureActiveRef.current = false;
     };

@@ -1,4 +1,7 @@
+import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
 import { ProjectionPendingInteractionRepositoryLive } from "./persistence/Layers/ProjectionPendingInteractions";
+import { ProjectionTurnRepositoryLive } from "./persistence/Layers/ProjectionTurns";
+import { ProviderSessionRuntimeRepositoryLive } from "./persistence/Layers/ProviderSessionRuntime";
 import http from "node:http";
 
 import type { ServerSettingsError } from "@synara/contracts";
@@ -35,9 +38,11 @@ import {
   type OrchestrationReactorShape,
 } from "./orchestration/Services/OrchestrationReactor";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
+import { ProviderCommandReactor } from "./orchestration/Services/ProviderCommandReactor";
 import { ProjectionPendingInteractionRepository } from "./persistence/Services/ProjectionPendingInteractions";
 import { ThreadDeletionReactor } from "./orchestration/Services/ThreadDeletionReactor";
 import { ThreadSnoozeReactor } from "./orchestration/Services/ThreadSnoozeReactor";
+import { UsageLimitRecoveryReactor } from "./orchestration/Services/UsageLimitRecoveryReactor";
 import {
   claimQuitResumeRecordAtStartup,
   captureCrashResumeRecord,
@@ -60,6 +65,8 @@ import { makeBoundedNodeHttpServer } from "./nodeHttpServer";
 import { websocketRpcRouteLayer } from "./wsRpc";
 import { recoverGitHandoffOperations } from "./gitHandoffOperations";
 import { externalMcpRouteLayer } from "./externalMcp/httpRoute";
+import { hostRemoteWebSocketRouteLayer } from "./remoteSessions";
+import { hostConnectionRouteLayer } from "./hostConnections/httpRoute";
 import { ExternalMcpGateway } from "./externalMcp/Services/ExternalMcpGateway";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
 import { mcpConnectorsRouteLayer } from "./mcpConnectors/httpRoute";
@@ -89,6 +96,7 @@ export interface ServerShape {
     | OrchestrationReactor
     | ProjectionPendingInteractionRepository
     | ProjectionSnapshotQuery
+    | ProviderCommandReactor
     | ProviderSessionReaper
     | ProviderRuntimeReconciler
     | ProviderService
@@ -96,6 +104,7 @@ export interface ServerShape {
     | ServerSettingsService
     | ThreadDeletionReactor
     | ThreadSnoozeReactor
+    | UsageLimitRecoveryReactor
     | SqlClient.SqlClient
   >;
   readonly stopSignal: Effect.Effect<void, never>;
@@ -163,9 +172,11 @@ export function startServerRuntimePipeline<R>(input: {
     // process start cannot replay state-dependent commands against the terminal
     // projection.
     yield* input.orchestrationReactor.reconcileSettledOpenTurns;
-    for (const reactor of input.reactors) {
-      yield* Scope.provide(reactor.start(), input.subscriptionsScope);
-    }
+    yield* Effect.forEach(
+      input.reactors,
+      (reactor) => Scope.provide(reactor.start(), input.subscriptionsScope),
+      { concurrency: "unbounded", discard: true },
+    );
   });
 }
 
@@ -196,21 +207,26 @@ export const createEffectServer = Effect.fn(function* (
   const keepAwake = yield* KeepAwakeService;
   const threadDeletionReactor = yield* ThreadDeletionReactor;
   const threadSnoozeReactor = yield* ThreadSnoozeReactor;
+  const usageLimitRecoveryReactor = yield* UsageLimitRecoveryReactor;
   const readiness = yield* makeServerReadiness;
 
-  // Start the runtime before serving config snapshots. This both performs the
-  // startup sync and attaches the file watcher; calling only the sync helper
-  // leaves live edits invisible until the next server restart.
-  yield* keybindings.start.pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("failed to start keybindings runtime on startup", {
-        path: error.configPath,
-        detail: error.detail,
-        cause: error.cause,
-      }),
-    ),
+  // Start keybindings and settings concurrently before serving config snapshots;
+  // they own independent config files and watchers.
+  yield* Effect.all(
+    [
+      keybindings.start.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("failed to start keybindings runtime on startup", {
+            path: error.configPath,
+            detail: error.detail,
+            cause: error.cause,
+          }),
+        ),
+      ),
+      serverSettings.start,
+    ],
+    { concurrency: "unbounded", discard: true },
   );
-  yield* serverSettings.start;
   yield* readiness.markPushBusReady;
   yield* readiness.markKeybindingsReady;
 
@@ -231,6 +247,9 @@ export const createEffectServer = Effect.fn(function* (
     websocketRpcRouteLayer,
     agentGatewayRouteLayer,
     externalMcpRouteLayer,
+    ...(remoteConnectionsUnavailableReason(config.stateDir)
+      ? []
+      : [hostRemoteWebSocketRouteLayer, hostConnectionRouteLayer]),
     mcpConnectorsRouteLayer,
   );
   const httpApp = yield* HttpRouter.toHttpEffect(routesLayer);
@@ -289,12 +308,17 @@ export const createEffectServer = Effect.fn(function* (
         }
       }
       yield* reconcileRestartStuckTurns;
-    }).pipe(Effect.provide(ProjectionPendingInteractionRepositoryLive)),
+    }).pipe(
+      Effect.provide(ProjectionPendingInteractionRepositoryLive),
+      Effect.provide(ProjectionTurnRepositoryLive),
+      Effect.provide(ProviderSessionRuntimeRepositoryLive),
+    ),
     reactors: [
       automationScheduler,
       automationRunReactor,
       threadDeletionReactor,
       threadSnoozeReactor,
+      usageLimitRecoveryReactor,
       providerSessionReaper,
       providerRuntimeReconciler,
       { start: () => keepAwake.start },
@@ -315,6 +339,15 @@ export const createEffectServer = Effect.fn(function* (
   const quitResumeRecord =
     claimedResumeRecord.kind === "absent" ? inMemoryCrashResume : claimedResumeRecord;
   yield* runtimeStartup.markCommandReady;
+  // Notify the Electron desktop supervisor over Node IPC immediately so it does
+  // not wait for the next /health poll interval before releasing the renderer.
+  if (typeof process.send === "function") {
+    try {
+      process.send({ type: "synara:server:startup-ready", port: listeningPort });
+    } catch {
+      // Ignore closed IPC channels when running outside or after desktop teardown.
+    }
+  }
   // The recorded chats get their continuation turn now that the orphaned turns
   // above are settled. Forked so the (rare) dispatch work never delays readiness.
   yield* resumeQuitInterruptedChats(quitResumeRecord).pipe(Effect.forkIn(subscriptionsScope));

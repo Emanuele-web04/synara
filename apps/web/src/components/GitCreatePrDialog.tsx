@@ -4,7 +4,7 @@
 // Layer: Header action control
 // Depends on: GitActionsControl.logic resolvers and the shared git dialog chrome.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DiffStat } from "~/components/ui/diff-stat";
 import { getSubmitShortcutKeyShortcuts, SubmitShortcutKbd } from "~/components/ui/kbd";
@@ -25,6 +25,7 @@ import {
 } from "./GitDialogChrome";
 import { CreatePullRequestIcon, ExternalLinkIcon, GitPullRequestDraftIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 export interface GitCreatePrDialogSubmission {
   action: "create_pr" | "commit_push_pr";
@@ -54,16 +55,22 @@ export function GitCreatePrDialog({
   onSubmit,
   onOpenInBrowser,
 }: GitCreatePrDialogProps) {
+  const { t } = useTranslation();
+
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [includeLocalChanges, setIncludeLocalChanges] = useState(true);
 
-  useEffect(() => {
-    if (!open) return;
-    setTitle("");
-    setBody("");
-    setIncludeLocalChanges(true);
-  }, [open]);
+  // Each open starts from a blank form; reset while rendering so the old draft never paints.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setTitle("");
+      setBody("");
+      setIncludeLocalChanges(true);
+    }
+  }
 
   const view = useMemo(() => resolveCreatePrDialogView(context), [context]);
   const execution = useMemo(
@@ -103,18 +110,18 @@ export function GitCreatePrDialog({
       <GitDialogBody>
         <input
           autoFocus
-          aria-label="Pull request title"
+          aria-label={t("git:pullRequestTitle")}
           className={GIT_DIALOG_FIELD_CLASS}
           maxLength={300}
-          placeholder="Title (leave empty to generate)"
+          placeholder={t("git:titleLeaveEmptyToGenerate")}
           value={title}
           onChange={(event) => setTitle(event.target.value)}
         />
         <textarea
-          aria-label="Pull request description"
+          aria-label={t("git:pullRequestDescription")}
           className={cn(GIT_DIALOG_FIELD_CLASS, "resize-none")}
           maxLength={60_000}
-          placeholder="Description (leave empty to generate)"
+          placeholder={t("git:descriptionLeaveEmptyToGenerate")}
           rows={2}
           value={body}
           onChange={(event) => setBody(event.target.value)}
@@ -125,7 +132,7 @@ export function GitCreatePrDialog({
               checked={includeLocalChanges}
               onCheckedChange={(checked) => setIncludeLocalChanges(checked === true)}
             />
-            <span className="flex-1">Commit and push local changes</span>
+            <span className="flex-1">{t("git:commitAndPushLocalChanges")}</span>
             <DiffStat
               className="shrink-0 font-mono text-ui leading-snug"
               insertions={view.insertions}
@@ -141,14 +148,14 @@ export function GitCreatePrDialog({
         <GitDialogActionRow
           disabled={!canCreate}
           icon={<GitPullRequestDraftIcon />}
-          label="Create draft PR"
+          label={t("git:createDraftPR")}
           onClick={() => submit(true)}
         />
         <GitDialogActionRow
           highlighted
           disabled={!canCreate}
           icon={<CreatePullRequestIcon />}
-          label="Create PR"
+          label={t("git:createPR")}
           trailing={<SubmitShortcutKbd />}
           aria-keyshortcuts={getSubmitShortcutKeyShortcuts()}
           onClick={() => submit(false)}
@@ -156,7 +163,7 @@ export function GitCreatePrDialog({
         <GitDialogActionRow
           disabled={!canOpenInBrowser}
           icon={<ExternalLinkIcon />}
-          label="Open PR in browser"
+          label={t("git:openPRInBrowser")}
           onClick={() => onOpenInBrowser({ preparation: browserPreparation, includeLocalChanges })}
         />
       </GitDialogActionList>

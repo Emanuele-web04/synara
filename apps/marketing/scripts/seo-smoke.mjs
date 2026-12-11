@@ -161,15 +161,17 @@ try {
   }
   assert.equal(docsMarkdown.includes("<html"), false);
 
-  for (const pathname of [
-    "/docs/providers",
-    "/docs/workflows",
-    "/docs/troubleshooting",
-    "/docs/troubleshooting/report-a-problem",
-  ]) {
-    const html = await readRoute(pathname, /text\/html/i);
-    assert.ok(html.includes('"@type":"TechArticle"'), `${pathname} lacks article JSON-LD`);
-  }
+  await Promise.all(
+    [
+      "/docs/providers",
+      "/docs/workflows",
+      "/docs/troubleshooting",
+      "/docs/troubleshooting/report-a-problem",
+    ].map(async (pathname) => {
+      const html = await readRoute(pathname, /text\/html/i);
+      assert.ok(html.includes('"@type":"TechArticle"'), `${pathname} lacks article JSON-LD`);
+    }),
+  );
 
   const robots = await readRoute("/robots.txt", /text\/plain/i);
   for (const marker of [

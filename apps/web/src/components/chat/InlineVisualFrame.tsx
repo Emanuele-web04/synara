@@ -15,7 +15,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { isElectron } from "~/env";
+import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { useInlineVisualTheme } from "~/hooks/useInlineVisualTheme";
 import { DISCLOSURE_FADE_MOTION_CLASS } from "~/lib/disclosureMotion";
 import { RotateCcwIcon } from "~/lib/icons";
@@ -25,6 +25,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
 import { IconButton } from "../ui/icon-button";
+import { useTranslation } from "~/i18n";
 
 /**
  * An inline visual. The box holds the agent's expected height while the
@@ -38,15 +39,15 @@ export function InlineVisualFrame(props: {
   readonly visual: InlineVisualActivityPayload;
   readonly onScrollIntent?: ((upward: boolean) => void) | undefined;
 }) {
+  const { t } = useTranslation();
+
   // Browsers cannot intercept a document navigating its own iframe before the
-  // network request. Execute agent HTML only where the native guard can do so.
-  return isElectron ? (
+  // network request. Desktop workspace frames share the controller's native
+  // navigation guard, even though they intentionally have no preload bridge.
+  return isDesktopPresentation ? (
     <DesktopInlineVisualFrame {...props} />
   ) : (
-    <InlineVisualNotice
-      title={props.visual.title}
-      message="HTML visuals are available in Synara desktop. Use native components in the browser."
-    />
+    <InlineVisualNotice title={props.visual.title} message={t("chat:htmlDesktopOnly")} />
   );
 }
 
@@ -59,6 +60,8 @@ function DesktopInlineVisualFrame({
   readonly visual: InlineVisualActivityPayload;
   readonly onScrollIntent?: ((upward: boolean) => void) | undefined;
 }) {
+  const { t } = useTranslation();
+
   const theme = useInlineVisualTheme();
   const visualDocument = useQuery(
     inlineVisualQueryOptions({ threadId, visualId: visual.visualId }),
@@ -90,11 +93,15 @@ function DesktopInlineVisualFrame({
           <div
             className={cn(
               DISCLOSURE_FADE_MOTION_CLASS,
-              "absolute end-1 top-1 flex items-center gap-0.5 rounded-md border border-border/60 bg-popover/90 p-0.5 opacity-0 shadow-xs backdrop-blur-sm focus-within:opacity-100 group-hover/inline-visual:opacity-100 pointer-coarse:opacity-100",
+              "absolute end-1 top-1 flex items-center gap-0.5 rounded-md border border-border bg-popover/90 p-0.5 opacity-0 shadow-xs backdrop-blur-sm focus-within:opacity-100 group-hover/inline-visual:opacity-100 pointer-coarse:opacity-100",
             )}
           >
-            <CopyTextButton text={html} label="source" className="text-ui-xs" />
-            <IconButton label="Reload visual" tooltip="Reload" onClick={reload}>
+            <CopyTextButton text={html} label={t("chat:source")} className="text-ui-xs" />
+            <IconButton
+              label={t("chat:reloadVisual")}
+              tooltip={t("computer:panel_reload")}
+              onClick={reload}
+            >
               <RotateCcwIcon className="size-3.5" />
             </IconButton>
           </div>
@@ -102,14 +109,14 @@ function DesktopInlineVisualFrame({
       ) : stopped ? (
         <InlineVisualNotice
           title={visual.title}
-          message="This visual stopped because it could not stay isolated."
+          message={t("chat:thisVisualStoppedBecauseItCouldNotStayIsolated")}
           action="Reload"
           onAction={reload}
         />
       ) : visualDocument.isError ? (
         <InlineVisualNotice
           title={visual.title}
-          message="Visual unavailable."
+          message={t("chat:visualUnavailable")}
           {...(isRetryable(visualDocument.error)
             ? { action: "Retry", onAction: () => void visualDocument.refetch() }
             : {})}
@@ -120,7 +127,7 @@ function DesktopInlineVisualFrame({
           style={{ height: clampInlineVisualHeight(visual.height) }}
           role="status"
         >
-          Loading visual…
+          {t("chat:loadingVisual")}
         </div>
       )}
     </figure>
@@ -139,7 +146,7 @@ function InlineVisualNotice(props: {
 }) {
   return (
     <div
-      className="flex items-center gap-2 rounded-lg border border-border/60 px-3 py-2 text-muted-foreground text-ui-sm"
+      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-muted-foreground text-ui-sm"
       role="status"
     >
       <span className="max-w-[40%] truncate text-foreground">{props.title}</span>

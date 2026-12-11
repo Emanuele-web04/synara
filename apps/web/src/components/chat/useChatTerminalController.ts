@@ -12,6 +12,7 @@ import { readNativeApi } from "../../nativeApi";
 import { shouldAutoDeleteTerminalThreadOnLastClose } from "../ChatView.logic";
 import { toastManager } from "../ui/toast";
 import { disposeAndCloseTerminalSession } from "../terminal/terminalSession";
+import { registerWorkspaceTerminalCreation } from "../../lib/hosts/workspaceCommands";
 
 type AutoDeleteCandidateThread = Pick<
   Thread,
@@ -103,10 +104,13 @@ export function useChatTerminalController({
     [activeThreadId, setWorkspaceTabInStore],
   );
   const toggleTerminalVisibility = useCallback(() => {
-    if (!activeThreadId) return;
-    if (!terminalState.terminalOpen) setTerminalPresentationMode("workspace");
-    setTerminalOpen(!terminalState.terminalOpen);
-  }, [activeThreadId, setTerminalOpen, setTerminalPresentationMode, terminalState.terminalOpen]);
+    // Returning to chat keeps the terminal workspace open with the chat tab selected.
+    if (terminalWorkspaceTerminalTabActive) {
+      setTerminalOpen(false);
+    } else {
+      setTerminalPresentationMode("workspace");
+    }
+  }, [setTerminalOpen, setTerminalPresentationMode, terminalWorkspaceTerminalTabActive]);
   const createTerminalFromShortcut = useCallback(() => {
     if (!activeThreadId) return;
     setTerminalPresentationMode("workspace");
@@ -125,6 +129,11 @@ export function useChatTerminalController({
     openFullWidthTerminalInStore(activeThreadId);
     requestTerminalFocus();
   }, [activeProjectPresent, activeThreadId, openFullWidthTerminalInStore, requestTerminalFocus]);
+
+  useEffect(() => {
+    if (!isFocusedPane) return;
+    return registerWorkspaceTerminalCreation(createTerminalFromShortcut);
+  }, [createTerminalFromShortcut, isFocusedPane]);
 
   useEffect(() => {
     const onMenuAction = window.desktopBridge?.onMenuAction;

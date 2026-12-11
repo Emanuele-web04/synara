@@ -1,3 +1,4 @@
+import { ChatComputerLabel } from "../hosts/ComputerPicker";
 // FILE: ChatHeader.tsx
 // Purpose: Renders the chat top bar with project actions and panel toggles.
 // Layer: Chat shell header
@@ -69,6 +70,9 @@ import { ProviderUsageMenuControl } from "../ProviderUsageMenuControl";
 import { EnvironmentToggle, type EnvironmentToggleState } from "./environment/EnvironmentToggle";
 import { SurfacePanelToggle, type SurfacePanelToggleState } from "./chatHeaderControls";
 import type { ThreadHandoffTarget } from "~/lib/threadHandoff";
+import type { ProjectAppearance } from "~/lib/projectAppearance";
+import { useTranslation } from "~/i18n";
+import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
 
 /**
  * Width (px) below which collapsible header controls drop their text labels and
@@ -83,6 +87,13 @@ interface ChatHeaderProps {
   activeThreadEntryPoint: ThreadPrimarySurface;
   activeProvider: ProviderKind;
   activeProjectName: string | undefined;
+  // The project the chat belongs to, shown ahead of the title ("project / chat") when the
+  // row has no tabs. Null for chats outside a project (home chats, groups).
+  projectCrumb?: {
+    name: string;
+    cwd: string;
+    appearance: ProjectAppearance | null;
+  } | null;
   threadBreadcrumbs: ReadonlyArray<{
     threadId: ThreadId;
     title: string;
@@ -107,11 +118,12 @@ interface ChatHeaderProps {
   handoffActionLabel: string;
   handoffDisabled: boolean;
   handoffActionTargets: ReadonlyArray<ThreadHandoffTarget>;
-  /** Subset of `handoffActionTargets` that can continue in this same thread. */
-  continueHandoffActionTargets: ReadonlyArray<ThreadHandoffTarget>;
   // Coordinator threads pass false — a hand-off copy would read as a second
   // coordinator, so the action itself is hidden rather than disabled.
   showHandoffAction?: boolean;
+  // Whether the selected project's actions render in the top bar. Off keeps them reachable
+  // from keybindings and the Environment panel's Actions section.
+  showHeaderActions?: boolean;
   gitCwd: string | null;
   diffTotals: RepoDiffTotals;
   showGitActions?: boolean;
@@ -164,6 +176,8 @@ function EditorChatHistoryMenu(props: {
   activeThreadId: ThreadId;
   onNavigateToThread: (threadId: ThreadId) => void;
 }) {
+  const { t, formatLocale } = useTranslation();
+
   const { settings } = useAppSettings();
   const selectDisplayThreads = createSidebarDisplayThreadsSelector({
     hideAutomationRunThreads: !settings.showAutomationRunThreads,
@@ -182,8 +196,8 @@ function EditorChatHistoryMenu(props: {
           <IconButton
             variant="ghost"
             size="icon-xs"
-            label="Chat history"
-            title="Chat history"
+            label={t("chat:header_chatHistory")}
+            title={t("chat:header_chatHistory")}
             className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
           >
             <HistoryIcon className="size-3.5" />
@@ -192,7 +206,7 @@ function EditorChatHistoryMenu(props: {
       />
       <ComposerPickerMenuPopup align="start" side="bottom" sideOffset={6} className="w-72 min-w-72">
         {historyThreads.length === 0 ? (
-          <MenuItem disabled>No chats in this project yet</MenuItem>
+          <MenuItem disabled>{t("chat:header_noChatsInProject")}</MenuItem>
         ) : (
           historyThreads.map((thread) => (
             <MenuItem
@@ -213,7 +227,11 @@ function EditorChatHistoryMenu(props: {
                 <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
                 <span className="shrink-0 text-ui-xs text-muted-foreground tabular-nums">
-                  {formatRelativeTime(thread.updatedAt ?? thread.createdAt)}
+                  {formatRelativeTime(
+                    thread.updatedAt ?? thread.createdAt,
+                    undefined,
+                    formatLocale,
+                  )}
                 </span>
               )}
             </MenuItem>
@@ -236,6 +254,8 @@ function EditorRailTabs(props: {
   onOpenTerminal: () => void;
   onCloseTerminal: () => void;
 }) {
+  const { t } = useTranslation();
+
   // The rail's chat tabs are this project's slice of the app-wide open threads, so a chat
   // opened or closed here is opened or closed in the chat header strip too.
   useRecordOpenThreadTab(props.activeSurface === "chat" ? props.activeThreadId : null);
@@ -297,9 +317,9 @@ function EditorRailTabs(props: {
     // Same close flow as the chat header strip: the active chat's tab goes only once the
     // route has left it, so a guarded navigation keeps it in both places.
     void enqueueClose(() => {
-      const openThreadIds = useOpenThreadTabsStore.getState().threadIds;
+      const openThreadIds = new Set(useOpenThreadTabsStore.getState().threadIds);
       return closeOpenThreadTab({
-        tabs: chatTabs.filter((tab) => openThreadIds.includes(tab.threadId)),
+        tabs: chatTabs.filter((tab) => openThreadIds.has(tab.threadId)),
         closedThreadId: threadId,
         activeThreadId: props.activeSurface === "chat" ? readRouteThreadId() : null,
         closeTab: closeThreadTab,
@@ -325,8 +345,8 @@ function EditorRailTabs(props: {
               <IconButton
                 variant="ghost"
                 size="icon-xs"
-                label="New editor rail item"
-                title="New"
+                label={t("chat:header_newEditorRailItem")}
+                title={t("chat:header_new")}
                 className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <PlusIcon className="size-3.5" />
@@ -341,11 +361,11 @@ function EditorRailTabs(props: {
           >
             <MenuItem onClick={props.onNewChat}>
               <MessageCircleIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>New chat</span>
+              <span>{t("workspace:sections_newChat")}</span>
             </MenuItem>
             <MenuItem onClick={newTerminalTab}>
               <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>New terminal</span>
+              <span>{t("chat:workspace_newTerminalButton")}</span>
             </MenuItem>
           </ComposerPickerMenuPopup>
         </Menu>
@@ -365,7 +385,7 @@ function EditorRailTabs(props: {
               key={thread.threadId}
               active={thread.threadId === shownTabKey}
               title={thread.title}
-              label={`Chat ${index + 1}`}
+              label={t("chat:chat", { value0: index + 1 })}
               labelClassName="max-w-24"
               icon={
                 <ProviderIcon
@@ -374,7 +394,7 @@ function EditorRailTabs(props: {
                   className="size-3 shrink-0"
                 />
               }
-              closeLabel={`Close ${thread.title}`}
+              closeLabel={t("common:closeNamedItem", { title: thread.title })}
               onSelect={() => selectChatTab(thread.threadId)}
               onClose={() => closeChatTab(thread.threadId)}
             />
@@ -382,8 +402,8 @@ function EditorRailTabs(props: {
           {terminalTabVisible ? (
             <SurfaceTabChip
               active={shownTabKey === "terminal"}
-              title="Terminal"
-              label="Terminal"
+              title={t("workspace:viewportPane_terminal")}
+              label={t("workspace:viewportPane_terminal")}
               labelClassName="max-w-24"
               icon={<TerminalIcon className="size-3 shrink-0 text-[var(--color-text-accent)]" />}
               trailing={
@@ -392,7 +412,7 @@ function EditorRailTabs(props: {
                 ) : null
               }
               onSelect={openTerminalTab}
-              closeLabel="Close Terminal"
+              closeLabel={t("workspace:closeTerminal")}
               onClose={closeTerminalTab}
             />
           ) : null}
@@ -414,12 +434,24 @@ function resolveChatHeaderThreadIconKind(
   return entryPoint === "terminal" ? "terminal" : "provider";
 }
 
+const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
+  return (
+    <ProviderIcon
+      provider={provider}
+      tone="header"
+      className={className}
+      fallback={<GitBranchIcon className={className} />}
+    />
+  );
+};
+
 export function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadEntryPoint,
   activeProvider,
   activeProjectName,
+  projectCrumb: projectCrumbProp,
   threadBreadcrumbs,
   className,
   threadTabs,
@@ -436,8 +468,8 @@ export function ChatHeader({
   handoffActionLabel,
   handoffDisabled,
   handoffActionTargets,
-  continueHandoffActionTargets,
   showHandoffAction: showHandoffActionProp,
+  showHeaderActions: showHeaderActionsProp,
   gitCwd,
   diffTotals,
   showGitActions: showGitActionsProp,
@@ -464,9 +496,12 @@ export function ChatHeader({
   onRenameThread,
   onCloseThreadPane,
 }: ChatHeaderProps) {
+  const { t } = useTranslation();
+
   const hideSidebarControls = hideSidebarControlsProp ?? false;
   const hideHandoffControls = hideHandoffControlsProp ?? false;
   const showHandoffAction = showHandoffActionProp ?? true;
+  const showHeaderActions = showHeaderActionsProp ?? true;
   const minimalChrome = minimalChromeProp ?? false;
   const showGitActions = showGitActionsProp ?? true;
   const showDiffToggle = showDiffToggleProp ?? true;
@@ -476,6 +511,7 @@ export function ChatHeader({
   const isSidechat = isSidechatProp ?? false;
   const environment = environmentProp ?? null;
   const editorChatControls = editorChatControlsProp ?? null;
+  const projectCrumb = projectCrumbProp ?? null;
   const headerRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const { additions: diffAdditions, deletions: diffDeletions, hasChanges } = diffTotals;
@@ -505,17 +541,6 @@ export function ChatHeader({
     return () => observer.disconnect();
   }, [isSplitPane]);
 
-  const renderProviderIcon = (provider: ProviderKind | null, className: string) => {
-    return (
-      <ProviderIcon
-        provider={provider}
-        tone="header"
-        className={className}
-        fallback={<GitBranchIcon className={className} />}
-      />
-    );
-  };
-
   // Single-chat surfaces use this as a true right-dock visibility toggle. Hosts
   // without a multi-pane dock (split/editor surfaces) keep the legacy diff-only
   // behavior until they gain their own launcher surface.
@@ -535,7 +560,9 @@ export function ChatHeader({
             )}
             pressed={togglesRightDock ? rightDockOpen : diffOpen}
             onPressedChange={togglesRightDock ? onToggleRightDock : onToggleDiff}
-            aria-label={togglesRightDock ? "Toggle right sidebar" : "Toggle diff panel"}
+            aria-label={
+              togglesRightDock ? t("chat:toggleRightSidebar") : t("chat:header_toggleDiffPanel")
+            }
             variant="default"
             size="xs"
             disabled={
@@ -563,15 +590,15 @@ export function ChatHeader({
       <TooltipPopup side="bottom">
         {togglesRightDock
           ? rightDockOpen
-            ? "Close right sidebar"
-            : "Open right sidebar"
+            ? t("chat:closeRightSidebar")
+            : t("chat:openRightSidebar")
           : !isGitRepo
-            ? "Diff panel is unavailable because this project is not a git repository."
+            ? t("chat:header_diffPanelUnavailable")
             : diffDisabledReason && !diffOpen
               ? diffDisabledReason
               : diffToggleShortcutLabel
-                ? `Toggle diff panel (${diffToggleShortcutLabel})`
-                : "Toggle diff panel"}
+                ? t("chat:toggleDiffPanel", { value0: diffToggleShortcutLabel })
+                : t("chat:header_toggleDiffPanel")}
       </TooltipPopup>
     </Tooltip>
   ) : null;
@@ -579,16 +606,19 @@ export function ChatHeader({
   // Beside the tabs, an ancestor that already has its own tab would show twice (once as
   // "Parent /" and once as the tab), so the inline lineage keeps only the closed ones.
   const openTabThreadIds = useOpenThreadTabsStore((state) => state.threadIds);
+  const openTabThreadIdSet = new Set(openTabThreadIds);
   const inlineThreadBreadcrumbs = threadBreadcrumbs.filter(
-    (breadcrumb) => !openTabThreadIds.includes(breadcrumb.threadId),
+    (breadcrumb) => !openTabThreadIdSet.has(breadcrumb.threadId),
   );
   const renderBreadcrumbLinks = (breadcrumbs: typeof threadBreadcrumbs) =>
     breadcrumbs.map((breadcrumb, index) => (
       <React.Fragment key={breadcrumb.threadId}>
-        {index > 0 ? <span className="shrink-0 text-muted-foreground/35">/</span> : null}
+        {index > 0 ? (
+          <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
+        ) : null}
         <button
           type="button"
-          className="min-w-0 truncate transition-colors hover:text-foreground/80"
+          className="min-w-0 truncate transition-colors hover:text-muted-foreground"
           title={breadcrumb.title}
           onClick={() => onNavigateToThread(breadcrumb.threadId)}
         >
@@ -622,12 +652,13 @@ export function ChatHeader({
             {!minimalChrome && inlineThreadBreadcrumbs.length > 0 ? (
               // Inline lineage for a subagent thread: the tabs own the row, so its
               // parents sit ahead of them instead of stacked above the title.
-              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+              <div className="flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                 {renderBreadcrumbLinks(inlineThreadBreadcrumbs)}
-                <span className="shrink-0 text-muted-foreground/35">/</span>
+                <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">/</span>
               </div>
             ) : null}
             {threadTabs}
+            <ChatComputerLabel />
           </div>
         ) : (
           <div
@@ -644,13 +675,37 @@ export function ChatHeader({
               )}
             >
               {threadBreadcrumbs.length > 0 ? (
-                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-muted-foreground/55">
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden text-ui-sm text-[var(--color-text-foreground-tertiary)]">
                   {renderBreadcrumbLinks(threadBreadcrumbs)}
                 </div>
               ) : null}
               <div
                 className={cn("flex min-w-0 items-center gap-2", editorChatControls && "h-full")}
               >
+                {projectCrumb ? (
+                  <>
+                    <span
+                      // ps-px leaves room for the logo's 1px outer ring, which the header's
+                      // overflow-hidden row would otherwise clip on the left edge.
+                      className="flex min-w-0 max-w-[40%] items-center gap-1.5 ps-px text-muted-foreground"
+                      title={projectCrumb.name}
+                    >
+                      <ProjectSidebarIcon
+                        cwd={projectCrumb.cwd}
+                        expanded={false}
+                        appearance={projectCrumb.appearance}
+                        glyphClassName="size-3.5 shrink-0"
+                      />
+                      <span className="truncate font-system-ui text-ui">{projectCrumb.name}</span>
+                    </span>
+                    <span
+                      aria-hidden
+                      className="shrink-0 text-ui text-[var(--color-text-foreground-tertiary)]"
+                    >
+                      /
+                    </span>
+                  </>
+                ) : null}
                 <div
                   className={cn(
                     "flex min-w-0 items-center gap-2",
@@ -663,7 +718,7 @@ export function ChatHeader({
                       className="inline-flex size-3.5 shrink-0 items-center justify-center"
                       title={
                         threadIconKind === "terminal"
-                          ? "Terminal"
+                          ? t("workspace:viewportPane_terminal")
                           : PROVIDER_DISPLAY_NAMES[activeProvider]
                       }
                     >
@@ -681,12 +736,13 @@ export function ChatHeader({
                   >
                     {activeThreadTitle}
                   </h2>
+                  <ChatComputerLabel />
                   {showSidechatTitleChip && !isSplitPane && onCloseThreadPane ? (
                     <IconButton
                       variant="chrome"
                       size="icon-xs"
-                      label="Close selected Side"
-                      tooltip="Close selected Side"
+                      label={t("chat:header_closeSelectedSide")}
+                      tooltip={t("chat:header_closeSelectedSide")}
                       tooltipSide="bottom"
                       className="size-5 rounded-lg [-webkit-app-region:no-drag] [&_svg]:size-3"
                       onClick={(event) => {
@@ -743,27 +799,23 @@ export function ChatHeader({
               <TooltipPopup side="bottom">{handoffActionLabel}</TooltipPopup>
             </Tooltip>
             <ComposerPickerMenuPopup align="end" side="bottom" className="w-56 min-w-56">
-              {continueHandoffActionTargets.length > 0 ? (
-                <>
-                  <MenuGroup>
-                    <MenuGroupLabel>Continue in this thread</MenuGroupLabel>
-                    {continueHandoffActionTargets.map((target) => (
-                      <MenuItem
-                        key={target.instanceId}
-                        data-handoff-destination="this-thread"
-                        onClick={() => onContinueHandoff(target)}
-                      >
-                        {/* opacity-100 opts brand icons out of the option row's 80% icon dim. */}
-                        {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
-                        <span>{target.label}</span>
-                      </MenuItem>
-                    ))}
-                  </MenuGroup>
-                  <MenuSeparator />
-                </>
-              ) : null}
               <MenuGroup>
-                <MenuGroupLabel>Continue in a new thread</MenuGroupLabel>
+                <MenuGroupLabel>{t("chat:continueInThisThread")}</MenuGroupLabel>
+                {handoffActionTargets.map((target) => (
+                  <MenuItem
+                    key={target.instanceId}
+                    data-handoff-destination="this-thread"
+                    onClick={() => onContinueHandoff(target)}
+                  >
+                    {/* opacity-100 opts brand icons out of the option row's 80% icon dim. */}
+                    {renderProviderIcon(target.provider, "size-3.5 shrink-0 opacity-100")}
+                    <span>{target.label}</span>
+                  </MenuItem>
+                ))}
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>{t("chat:continueInANewThread")}</MenuGroupLabel>
                 {handoffActionTargets.map((target) => (
                   <MenuItem
                     key={target.instanceId}
@@ -778,7 +830,10 @@ export function ChatHeader({
             </ComposerPickerMenuPopup>
           </Menu>
         ) : null}
-        {!minimalChrome && activeProjectScripts ? (
+        {!minimalChrome &&
+        showHeaderActions &&
+        activeProjectScripts &&
+        activeProjectScripts.length > 0 ? (
           <ProjectScriptsControl
             scripts={activeProjectScripts}
             keybindings={keybindings}
@@ -813,16 +868,16 @@ export function ChatHeader({
               <SurfacePanelToggle
                 state={projectPanel}
                 icon={WorkflowIcon}
-                ariaLabel="Toggle hub panel"
-                tooltip="Hub"
+                ariaLabel={t("chat:toggleHubPanel")}
+                tooltip={t("workspace:hub")}
               />
             ) : null}
             {libraryPanel ? (
               <SurfacePanelToggle
                 state={libraryPanel}
                 icon={FoldersIcon}
-                ariaLabel="Toggle library panel"
-                tooltip="Library"
+                ariaLabel={t("chat:toggleLibraryPanel")}
+                tooltip={t("chat:library")}
               />
             ) : null}
             {rightPanelToggleControl}
@@ -857,7 +912,7 @@ export function ChatHeader({
                 <ChatHeaderIconButton
                   type="button"
                   tone="surface"
-                  label="Close chat"
+                  label={t("chat:closeChat")}
                   onMouseDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
@@ -868,7 +923,7 @@ export function ChatHeader({
                 </ChatHeaderIconButton>
               }
             />
-            <TooltipPopup side="bottom">Close chat</TooltipPopup>
+            <TooltipPopup side="bottom">{t("chat:closeChat")}</TooltipPopup>
           </Tooltip>
         ) : null}
       </div>

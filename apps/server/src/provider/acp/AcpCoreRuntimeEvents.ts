@@ -94,6 +94,7 @@ export function makeAcpRequestOpenedEvent(input: {
   readonly provider: ProviderKind;
   readonly threadId: ThreadId;
   readonly turnId: TurnId | undefined;
+  readonly providerRefs?: ProviderRuntimeEvent["providerRefs"];
   readonly requestId: RuntimeRequestId;
   readonly permissionRequest: AcpPermissionRequest;
   readonly detail: string;
@@ -108,11 +109,13 @@ export function makeAcpRequestOpenedEvent(input: {
     provider: input.provider,
     threadId: input.threadId,
     turnId: input.turnId,
+    ...(input.providerRefs ? { providerRefs: input.providerRefs } : {}),
     requestId: input.requestId,
     payload: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       detail: input.detail,
       args: input.args,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
     raw: {
       source: input.source,
@@ -127,6 +130,7 @@ export function makeAcpRequestResolvedEvent(input: {
   readonly provider: ProviderKind;
   readonly threadId: ThreadId;
   readonly turnId: TurnId | undefined;
+  readonly providerRefs?: ProviderRuntimeEvent["providerRefs"];
   readonly requestId: RuntimeRequestId;
   readonly permissionRequest: AcpPermissionRequest;
   readonly decision: ProviderApprovalDecision;
@@ -137,12 +141,23 @@ export function makeAcpRequestResolvedEvent(input: {
     provider: input.provider,
     threadId: input.threadId,
     turnId: input.turnId,
+    ...(input.providerRefs ? { providerRefs: input.providerRefs } : {}),
     requestId: input.requestId,
     payload: {
       requestType: canonicalRequestTypeFromAcpKind(input.permissionRequest.kind),
       decision: input.decision,
+      ...acpPermissionToolCallId(input.permissionRequest),
     },
   };
+}
+
+// The tool call a permission request gates, so a declined approval can be tied
+// to the tool row the agent reports for the same `toolCallId`.
+function acpPermissionToolCallId(permissionRequest: AcpPermissionRequest): {
+  readonly toolCallId?: string;
+} {
+  const toolCallId = permissionRequest.toolCall?.toolCallId.trim();
+  return toolCallId ? { toolCallId } : {};
 }
 
 export function makeAcpPlanUpdatedEvent(input: {
@@ -184,6 +199,7 @@ export function makeAcpToolCallEvent(input: {
   readonly threadId: ThreadId;
   readonly turnId: TurnId | undefined;
   readonly toolCall: AcpToolCallState;
+  readonly providerRefs?: ProviderRuntimeEvent["providerRefs"];
   readonly rawPayload: unknown;
 }): ProviderRuntimeEvent {
   const runtimeStatus = runtimeItemStatusFromAcpToolStatus(input.toolCall.status);
@@ -194,6 +210,7 @@ export function makeAcpToolCallEvent(input: {
     threadId: input.threadId,
     turnId: input.turnId,
     itemId: RuntimeItemId.makeUnsafe(input.toolCall.toolCallId),
+    ...(input.providerRefs ? { providerRefs: input.providerRefs } : {}),
     payload: {
       itemType: canonicalItemTypeFromAcpToolKind(input.toolCall.kind),
       ...(runtimeStatus ? { status: runtimeStatus } : {}),
@@ -216,6 +233,7 @@ export function makeAcpAssistantItemEvent(input: {
   readonly turnId: TurnId | undefined;
   readonly itemId: string;
   readonly lifecycle: "item.started" | "item.completed";
+  readonly providerRefs?: ProviderRuntimeEvent["providerRefs"];
 }): ProviderRuntimeEvent {
   return {
     type: input.lifecycle,
@@ -224,6 +242,7 @@ export function makeAcpAssistantItemEvent(input: {
     threadId: input.threadId,
     turnId: input.turnId,
     itemId: RuntimeItemId.makeUnsafe(input.itemId),
+    ...(input.providerRefs ? { providerRefs: input.providerRefs } : {}),
     payload: {
       itemType: "assistant_message",
       status: input.lifecycle === "item.completed" ? "completed" : "inProgress",
@@ -239,6 +258,7 @@ export function makeAcpContentDeltaEvent(input: {
   readonly itemId?: string;
   readonly text: string;
   readonly streamKind?: AcpTextStreamKind;
+  readonly providerRefs?: ProviderRuntimeEvent["providerRefs"];
   readonly rawPayload: unknown;
 }): ProviderRuntimeEvent {
   return {
@@ -248,6 +268,7 @@ export function makeAcpContentDeltaEvent(input: {
     threadId: input.threadId,
     turnId: input.turnId,
     ...(input.itemId ? { itemId: RuntimeItemId.makeUnsafe(input.itemId) } : {}),
+    ...(input.providerRefs ? { providerRefs: input.providerRefs } : {}),
     payload: {
       streamKind: input.streamKind ?? "assistant_text",
       delta: input.text,

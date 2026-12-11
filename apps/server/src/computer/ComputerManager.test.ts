@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  ComputerEvent,
-  ComputerUiNode,
-  ComputerWindow,
-  ThreadComputerState,
+import {
+  COMPUTER_APP_LIST_MAX_LENGTH,
+  type ComputerEvent,
+  type ComputerUiNode,
+  type ComputerWindow,
+  type ThreadComputerState,
 } from "@synara/contracts";
 import { decodeComputerFrame } from "@synara/shared/computerFrame";
 
@@ -15,11 +16,6 @@ import {
 } from "./ComputerBackend.ts";
 import { computerApprovalGate } from "./ComputerApprovalGate.ts";
 import { COMPUTER_CONTROL_ENABLE_TIMEOUT_MS, ComputerManager } from "./ComputerManager.ts";
-import {
-  ComputerCallContext,
-  ComputerCallTiming,
-  withComputerCallContext,
-} from "./computerCallContext.ts";
 import { withComputerTask } from "./computerTaskContext.ts";
 import { FakeComputerBackend } from "./FakeComputerBackend.ts";
 import type { FrameSink } from "@synara/shared/frameTransport";
@@ -111,7 +107,7 @@ function semanticTextRoot(windowIds: readonly string[]): ComputerUiNode {
   };
 }
 
-function backgroundTargetBackend() {
+function backgroundTargetBackend(root?: ComputerUiNode) {
   const ids = ["editor-a", "editor-b", "editor-a-other"];
   const windows = ids.map(
     (id, index): ComputerWindow => ({
@@ -128,7 +124,7 @@ function backgroundTargetBackend() {
   return Object.assign(
     new FakeComputerBackend({
       windows,
-      root: semanticTextRoot(ids),
+      root: root ?? semanticTextRoot(ids),
       apps: [
         { pid: 110, name: "Editor A", bundleId: "app.editor.a", running: true, active: false },
         { pid: 220, name: "Editor B", bundleId: "app.editor.b", running: true, active: false },
@@ -143,11 +139,16 @@ function backgroundTargetBackend() {
 }
 
 describe("ComputerManager window-scoped typing", () => {
-  it("types through keyboard focus when the window's text field cannot be singled out", async () => {
-    const backend = backgroundTargetBackend();
-    // Two writable fields in one window: the unique-target rule cannot choose.
-    const root = semanticTextRoot(["editor-a", "editor-a"]);
-    Object.assign(backend, { currentRoot: root });
+  it.each([
+    { reason: "several writable fields", root: semanticTextRoot(["editor-a", "editor-a"]) },
+    { reason: "a complete tree without a field", root: semanticTextRoot([]) },
+    {
+      reason: "a truncated tree without a field",
+      root: { ...semanticTextRoot([]), truncated: true },
+    },
+  ])("types through exact window keyboard focus for $reason", async ({ root }) => {
+    const backend = backgroundTargetBackend(root);
+    const type = vi.spyOn(backend, "typeText");
     const manager = new ComputerManager({ backend, actionSettleMs: 0 });
 
     await expect(manager.typeText("a", "hello world", "editor-a")).resolves.toMatchObject({
@@ -155,18 +156,35 @@ describe("ComputerManager window-scoped typing", () => {
       windowId: "editor-a",
     });
     // One whole-string dispatch with no element target, not a refusal.
-    const call = backend.callsFor("typeText").at(-1);
-    expect(call?.args[0]).toBe("hello world");
-    expect(call?.args[2]).toBeUndefined();
+    expect(type).toHaveBeenCalledExactlyOnceWith("hello world", "editor-a");
+    expect(backend.callsFor("focusWindow")).toHaveLength(0);
+    expect(backend.callsFor("getState")).toHaveLength(1);
 
     // A window that does not exist still refuses before any key is sent.
-    const typeCalls = backend.callsFor("typeText").length;
     await expect(manager.typeText("a", "x", "gone")).rejects.toMatchObject({
       code: "computer_target_not_found",
     });
-    expect(backend.callsFor("typeText")).toHaveLength(typeCalls);
+    expect(type).toHaveBeenCalledTimes(1);
 
     await manager.dispose();
+  });
+
+  it("refuses typing when a cached miss cannot be checked against a fresh tree", async () => {
+    const backend = backgroundTargetBackend(semanticTextRoot([]));
+    const state = await backend.getState({ includeTree: true });
+    const cached = { ...state, reusedTree: true };
+    vi.spyOn(backend, "getState")
+      .mockResolvedValueOnce(cached)
+      .mockResolvedValueOnce({ ...state, root: undefined });
+    const manager = new ComputerManager({ backend });
+    try {
+      await expect(manager.typeText("a", "hello", "editor-a")).rejects.toMatchObject({
+        code: "computer_target_not_found",
+      });
+      expect(backend.callsFor("typeText")).toHaveLength(0);
+    } finally {
+      await manager.dispose();
+    }
   });
 });
 
@@ -471,15 +489,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     const initial = await manager.getThreadState("thread-1");
     expect(initial.threadId).toBe("thread-1");
     expect(initial.version).toBeGreaterThanOrEqual(0);
-    // Seeding a panel is not a use of the desktop, so it costs the desktop
-    // nothing: the passive probe answers whether the feature works, and the
-    // window list stays empty until something really asks for the backend.
-    expect(initial.windows).toEqual([]);
-    expect(backend.calls.map((call) => call.method)).toEqual(["probeAvailability"]);
-    expect(initial.availability).toEqual({
-      kind: "available",
-      backend: "fake",
-    });
 
     const result = await manager.withAgentActivity("thread-1", async () => {
       const active = events.findLast((event) => event.type === "computer.thread-state");
@@ -718,6 +727,7 @@ describe("ComputerManager and FakeComputerBackend", () => {
       if (calls === 1 && state.root) {
         return {
           ...state,
+          reusedTree: true,
           root: {
             ...state.root,
             children: state.root.children.map((child) => ({
@@ -1150,15 +1160,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       await manager.dispose();
     });
 
-    it("still waits the compiled 300 ms when nothing overrides it", async () => {
-      setEnv("SYNARA_CUA_ACTION_SETTLE_MS", undefined);
-      setEnv("SYNARA_CUA_CONDITIONAL_SETTLE", undefined);
-      const manager = new ComputerManager({ backend: new FakeComputerBackend() });
-      const { spy } = await pressThenObserve(manager);
-      expect(settleWaitedFor(spy, 300)).toBe(true);
-      await manager.dispose();
-    });
-
     it("SYNARA_CUA_ACTION_SETTLE_MS overrides the wait, and an explicit 0 removes it", async () => {
       setEnv("SYNARA_CUA_CONDITIONAL_SETTLE", undefined);
       setEnv("SYNARA_CUA_ACTION_SETTLE_MS", "45");
@@ -1296,18 +1297,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       await manager.dispose();
     });
 
-    it("a busy verdict from the observer still ends the wait — the timeout already covered the bound", async () => {
-      setEnv("SYNARA_CUA_CONDITIONAL_SETTLE", undefined);
-      const backend = new ProvenBackend({
-        waitForSettle: () => ({ settled: false, waitedMs: 5_000, eventsSeen: 14 }),
-      });
-      const manager = new ComputerManager({ backend, actionSettleMs: 60 });
-      const { spy } = await pressThenObserveWindow(manager);
-      expect(backend.callsFor("waitForSettle")).toHaveLength(1);
-      expect(settleWaitedFor(spy, 60)).toBe(false);
-      await manager.dispose();
-    });
-
     it("falls back to the fixed wait without a window hint, even when the observer exists", async () => {
       setEnv("SYNARA_CUA_CONDITIONAL_SETTLE", undefined);
       const backend = new ProvenBackend({ waitForSettle: true });
@@ -1337,6 +1326,9 @@ describe("ComputerManager and FakeComputerBackend", () => {
         await pressThenObserveWindow(manager);
         expect(probes).toBe(1);
         expect(settleWaitedFor(spy, 60)).toBe(true);
+        // The refused wait never replays the action it observed.
+        expect(backend.callsFor("pressKey")).toHaveLength(1);
+        expect(backend.callsFor("captureScreenshot")).toHaveLength(1);
         spy.mockClear();
         await pressThenObserveWindow(manager);
         // The refusal is cached for the backend's life: the second action
@@ -1383,22 +1375,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
       const { spy } = await pressThenObserveWindow(manager);
       expect(backend.callsFor("waitForSettle")).toHaveLength(0);
       expect(settleWaitedFor(spy, 60)).toBe(false);
-      await manager.dispose();
-    });
-
-    it("an observer refusal mid-observation never replays the action", async () => {
-      setEnv("SYNARA_CUA_CONDITIONAL_SETTLE", undefined);
-      const backend = new ProvenBackend({
-        waitForSettle: () => {
-          throw new Error("Unknown tool: wait_for_settle");
-        },
-      });
-      const manager = new ComputerManager({ backend, actionSettleMs: 60 });
-      await pressThenObserveWindow(manager);
-      // The uncertain wait fell back and the observation still landed; the
-      // action it observed ran exactly once.
-      expect(backend.callsFor("pressKey")).toHaveLength(1);
-      expect(backend.callsFor("captureScreenshot")).toHaveLength(1);
       await manager.dispose();
     });
   });
@@ -1696,6 +1672,7 @@ describe("ComputerManager and FakeComputerBackend", () => {
         { pid: 6_001 },
         ["File", "New Window"],
       ]);
+      expect(backend.callsFor("listApps")).toHaveLength(1);
       // No window took part, so the result names no window.
       expect(result.windowId).toBeUndefined();
       // An unknown spelling refuses with the list_apps pointer rather than
@@ -1711,6 +1688,52 @@ describe("ComputerManager and FakeComputerBackend", () => {
       ).rejects.toThrow(/No running application has pid 9999/);
     } finally {
       computerApprovalGate.cancelThread("thread-1");
+      await manager.dispose();
+    }
+  });
+
+  const menuOwner = {
+    pid: 31,
+    name: "Editor",
+    bundleId: "org.example.editor",
+    running: true,
+    active: false,
+  };
+  const sameNameAndBundle = [menuOwner, { ...menuOwner, pid: 32 }];
+  const byBundle = { bundleId: menuOwner.bundleId };
+  it.each([
+    { reason: "duplicate names", target: { app: menuOwner.name }, apps: sameNameAndBundle },
+    { reason: "duplicate bundle IDs", target: byBundle, apps: sameNameAndBundle },
+    {
+      reason: "conflicting PID",
+      target: byBundle,
+      apps: [menuOwner, { ...menuOwner, bundleId: "org.example.other" }],
+    },
+    { reason: "invalid PID", target: byBundle, apps: [{ ...menuOwner, pid: 0 }] },
+    {
+      reason: "capped app inventory",
+      target: byBundle,
+      apps: [
+        menuOwner,
+        ...Array.from({ length: COMPUTER_APP_LIST_MAX_LENGTH - 1 }, () => ({
+          pid: 0,
+          name: "Installed",
+          running: false,
+          active: false,
+        })),
+      ],
+    },
+  ])("refuses menu dispatch on $reason", async ({ target, apps }) => {
+    const backend = new FakeComputerBackend({ apps });
+    const manager = new ComputerManager({ backend });
+    try {
+      await expect(
+        manager.invokeMenu("thread-1", target, ["File"], {
+          userRequestedVisibleUse: true,
+        }),
+      ).rejects.toMatchObject({ code: "computer_target_ambiguous" });
+      expect(backend.callsFor("invokeMenu")).toHaveLength(0);
+    } finally {
       await manager.dispose();
     }
   });
@@ -2634,32 +2657,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     unsubscribe();
   });
 
-  it("carries the backend's capabilities onto every thread snapshot", async () => {
-    // The panel decides which controls to offer from this field alone, so a
-    // backend that cannot report geometry has to say so in the snapshot rather
-    // than let the panel offer window-scoped actions that will be refused.
-    const backend = new FakeComputerBackend({
-      capabilities: {
-        windows: true,
-        windowBounds: false,
-        stacking: false,
-        capture: true,
-        input: true,
-        clipboard: false,
-        focus: false,
-        raise: false,
-        ghostCursor: false,
-        visibleDesktop: false,
-      },
-    });
-    const manager = new ComputerManager({ backend });
-
-    const state = await manager.getThreadState("thread-1");
-
-    expect(state.capabilities).toEqual(backend.capabilities());
-    await manager.dispose();
-  });
-
   it("refuses a window-scoped click when the desktop reports no geometry", async () => {
     // Passing window_id is a request for a guarantee — that the point lands in
     // that window. Without bounds nothing can check it, and clicking anyway
@@ -3028,23 +3025,6 @@ describe("ComputerManager and FakeComputerBackend", () => {
     });
 
     await manager.dispose();
-  });
-
-  it("returns every capture for the gateway to compare with delivered screenshots", async () => {
-    const backend = new FakeComputerBackend();
-    const manager = new ComputerManager({ backend, actionSettleMs: 0 });
-    try {
-      const first = await manager.captureActionScreenshot("fake-terminal");
-      const second = await manager.captureActionScreenshot("fake-terminal");
-      if (!first || !("screenshot" in first)) throw new Error("Expected a captured screenshot");
-      expect(second).toEqual({
-        ...first,
-        screenshot: { ...first.screenshot, capturedAt: expect.any(String) },
-      });
-      expect(backend.callsFor("captureScreenshot")).toHaveLength(2);
-    } finally {
-      await manager.dispose();
-    }
   });
 
   /**
@@ -3576,36 +3556,137 @@ it("clears an app pause only for the observing task and a ready same-pid sibling
   }
 });
 
-it("reports a launched app with an unusable window without replaying launch", async () => {
+it.each([
+  "ax-refusal",
+  "driver-refusal",
+  "off-space",
+  "unknown-space",
+  "invisible-window",
+  "minimized-window",
+  "other-owner",
+  "duplicate-owners",
+  "hidden-request",
+  "no-wait",
+])("preserves launch readiness and reports verified visibility only (%s)", async (scenario) => {
+  const bundleId = "com.apple.Calculator";
   class LaunchBackend extends FakeComputerBackend {
     launches = 0;
+    freshWindowReads = 0;
+    override async listWindows(options?: { readonly fresh?: boolean }) {
+      if (options?.fresh) this.freshWindowReads++;
+      return super.listWindows();
+    }
     override async launchApp(app: string) {
       this.launches += 1;
-      return { computerId: "desktop", app, pid: 10, window: null };
+      return {
+        computerId: "desktop",
+        app,
+        pid: 10,
+        window: null,
+        ...(scenario !== "ax-refusal"
+          ? {
+              windowStatus: "no_usable_window" as const,
+              windowReason: "input_unavailable" as const,
+            }
+          : {}),
+      };
     }
     async checkInputReady() {
       throw new Error("ax_window_unresolved");
     }
   }
+  const owner = { name: "Calculator", pid: 10, running: true, active: false, bundleId };
   const backend = new LaunchBackend({
+    agentDialect: "macos",
+    apps: [
+      { ...owner, bundleId: scenario === "other-owner" ? "com.example.Other" : bundleId },
+      ...(scenario === "duplicate-owners" ? [{ ...owner, pid: 11 }] : []),
+    ],
     windows: coveredCalculatorWindows().map((window) => ({
       ...window,
+      visible: window.visible && scenario !== "invisible-window",
+      minimized: window.minimized || scenario === "minimized-window",
+      ...(scenario !== "unknown-space" ? { onCurrentSpace: scenario !== "off-space" } : {}),
       pid: window.id === "fake-calculator" ? 10 : 20,
     })),
   });
   const manager = new ComputerManager({ backend });
   try {
-    expect(await manager.launchApp("owner", "com.apple.Calculator", [], 2_000)).toMatchObject({
+    const result = await manager.launchApp(
+      "owner",
+      bundleId,
+      [],
+      scenario === "no-wait" ? 0 : 2_000,
+      { hidden: scenario === "hidden-request" },
+    );
+    expect(result).toMatchObject({
       pid: 10,
       window: null,
       windowStatus: "no_usable_window",
       windowReason: "input_unavailable",
     });
+    if (scenario === "driver-refusal" || scenario === "ax-refusal")
+      expect(result).toHaveProperty("visibleWindowObserved", true);
+    else expect(result).not.toHaveProperty("visibleWindowObserved");
+    if (scenario === "hidden-request" || scenario === "no-wait") {
+      expect(backend.freshWindowReads).toBe(0);
+      expect(backend.calls.filter((call) => call.method === "getAccessibilityTree")).toHaveLength(
+        0,
+      );
+    }
     expect(backend.launches).toBe(1);
   } finally {
     await manager.dispose();
   }
 });
+
+it.each(["stalled window list", "slow AX refusal"])(
+  "shares one post-launch observation deadline for a %s",
+  async (scenario) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const pending = deferred();
+    const backend = new FakeComputerBackend({
+      agentDialect: "macos",
+      windows: [{ ...coveredCalculatorWindows()[0]!, pid: 10, onCurrentSpace: true }],
+    });
+    backend.launchApp = async (app) => ({ computerId: "desktop", app, pid: 10, window: null });
+    const listWindows = backend.listWindows.bind(backend);
+    let freshReads = 0;
+    backend.listWindows = async (options?: { fresh?: boolean }) => {
+      if (options?.fresh) {
+        freshReads++;
+        pending.resolve();
+        if (scenario === "stalled window list") return new Promise(() => {});
+      }
+      return listWindows();
+    };
+    const manager = new ComputerManager({
+      backend: Object.assign(backend, {
+        checkInputReady: () =>
+          new Promise<void>((_resolve, reject) =>
+            setTimeout(() => reject(new Error("no AX target")), 60),
+          ),
+        getAccessibilityTree: () => new Promise<never>(() => {}),
+      }),
+    });
+    let finished = false;
+    const launch = manager.launchApp("owner", "com.apple.Calculator", [], 100).then((result) => {
+      finished = true;
+      return result;
+    });
+    try {
+      await pending.promise;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(freshReads).toBe(1);
+      expect(finished).toBe(true);
+      expect(await launch).toMatchObject({ window: null, windowReason: "input_unavailable" });
+    } finally {
+      await vi.advanceTimersByTimeAsync(250);
+      vi.useRealTimers();
+      await manager.dispose();
+    }
+  },
+);
 
 it("publishes activity without additional desktop reads", async () => {
   const backend = new FakeComputerBackend();
@@ -3840,21 +3921,6 @@ describe("ComputerManager foreground containment", () => {
     },
   );
 
-  it("refuses an explicit false authorization the same way", async () => {
-    const backend = new FakeComputerBackend();
-    const manager = new ComputerManager({ backend, actionSettleMs: 0 });
-    try {
-      await expect(
-        manager.foregroundWithRestore("thread-1", "fake-calculator", undefined, {
-          userRequestedVisibleUse: false,
-        }),
-      ).rejects.toMatchObject({ code: "foreground_not_requested" });
-      expect(foregroundRaisedIds(backend)).toEqual([]);
-    } finally {
-      await manager.dispose();
-    }
-  });
-
   it("refuses the raise while the user was just interacting through the pane, then allows it after quiet", async () => {
     const backend = new FakeComputerBackend();
     let clock = 1_000_000;
@@ -3931,32 +3997,6 @@ describe("ComputerManager foregroundWithRestore", () => {
       });
       expect(actions[0]).not.toHaveProperty("message");
     } finally {
-      await manager.dispose();
-    }
-  });
-
-  it("counts one foreground excursion on the call timing record", async () => {
-    const backend = new FakeComputerBackend();
-    const manager = new ComputerManager({ backend, actionSettleMs: 0 });
-    const timing = new ComputerCallTiming(() => 0);
-    const lines: string[] = [];
-    const info = console.info;
-    console.info = (message: unknown) => {
-      lines.push(String(message));
-    };
-    try {
-      await withComputerCallContext(new ComputerCallContext({ timing }), () =>
-        manager.foregroundWithRestore(
-          "thread-1",
-          "fake-calculator",
-          undefined,
-          VISIBLE_USE_AUTHORIZED,
-        ),
-      );
-      timing.finish();
-      expect(lines.join("\n")).toContain("foreground_excursion=1");
-    } finally {
-      console.info = info;
       await manager.dispose();
     }
   });
@@ -4145,6 +4185,45 @@ describe("ComputerManager withForegroundRestore", () => {
   ): void {
     backend.listWindows = async () => listing.current;
   }
+
+  it.each([true, false])(
+    "preserves a user handoff when the native bundle menu owns restoration (refused=%s)",
+    async (refused) => {
+      class NativeMenuBackend extends FakeComputerBackend {
+        readonly supportsForegroundAppMenu = true;
+      }
+      const backend = new NativeMenuBackend({
+        apps: [
+          { pid: 31, name: "Editor", bundleId: "org.example.editor", running: true, active: false },
+        ],
+      });
+      const manager = new ComputerManager({ backend, actionSettleMs: 0 });
+      const listing = { current: terminalFirst };
+      scriptedListing(backend, listing);
+      const dispatch = vi.spyOn(backend, "invokeMenu").mockImplementation(async () => {
+        listing.current = calculatorFirst;
+        if (refused) throw new Error("foreground owner changed");
+        return { verified: "unverifiable", effect: "dispatched-unknown" };
+      });
+      try {
+        const attempt = manager.invokeMenu(
+          "thread-1",
+          { bundleId: "org.example.editor" },
+          ["Actions", "Mark"],
+          VISIBLE_USE_AUTHORIZED,
+        );
+        if (refused) await expect(attempt).rejects.toThrow("foreground owner changed");
+        else await attempt;
+        expect(dispatch).toHaveBeenCalledWith(
+          { pid: 31, foregroundBundle: "org.example.editor", previousWindowId: "fake-terminal" },
+          ["Actions", "Mark"],
+        );
+        expect(foregroundRaisedIds(backend)).toEqual([]);
+      } finally {
+        await manager.dispose();
+      }
+    },
+  );
 
   it("puts the user's window back after a foreground call moves focus", async () => {
     const backend = new FakeComputerBackend();

@@ -11,8 +11,8 @@ import type {
   ProviderListModelsResult,
   ProviderModelDescriptor,
 } from "@synara/contracts";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { hashKey, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useEffectEvent, useMemo } from "react";
 
 import {
   getAppModelOptions,
@@ -84,8 +84,8 @@ function selectQueryData<Data>(
   return results.map((result) => result.data);
 }
 
+// Antigravity is left out: its catalog belongs to the account and is the same in every project.
 const CWD_SCOPED_MODEL_DISCOVERY_PROVIDERS: ReadonlySet<ProviderKind> = new Set([
-  "antigravity",
   "droid",
   "opencode",
   "pi",
@@ -178,7 +178,8 @@ export function useProviderModelCatalog(input: {
         refresh,
       });
       const releasePriority = prioritizeProviderModelDiscovery(options.queryKey);
-      try {
+      // `.finally` instead of try/finally: React Compiler skips hooks that use it.
+      await (async () => {
         // A prefetch already running may return a stale snapshot or fail. Wait
         // for it without losing the interactive read's priority or refresh intent.
         const wasFetching = queryClient.getQueryState(options.queryKey)?.fetchStatus === "fetching";
@@ -193,9 +194,9 @@ export function useProviderModelCatalog(input: {
           retry: false,
         });
         if (result.error) throw new Error(result.error);
-      } finally {
+      })().finally(() => {
         releasePriority?.();
-      }
+      });
     },
     [queryClient, settings, discoveryCwd],
   );
@@ -344,30 +345,22 @@ export function useProviderModelCatalog(input: {
     modelShadowHomePath,
     modelAccountId,
   ] = modelQueryOptionsByProvider[selectedProvider].queryKey;
-  const selectedProviderModelsQueryKey = useMemo(
-    () =>
-      providerDiscoveryQueryKeys.models(
-        modelProvider,
-        modelBinaryPath,
-        modelApiEndpoint,
-        modelAgentDir,
-        modelCwd,
-        modelHomePath,
-        modelShadowHomePath,
-        modelAccountId,
-        modelInstanceId,
-      ),
-    [
-      modelProvider,
-      modelInstanceId,
-      modelBinaryPath,
-      modelHomePath,
-      modelShadowHomePath,
-      modelAccountId,
-      modelApiEndpoint,
-      modelAgentDir,
-      modelCwd,
-    ],
+  const selectedProviderModelsQueryKey = providerDiscoveryQueryKeys.models(
+    modelProvider,
+    modelBinaryPath,
+    modelApiEndpoint,
+    modelAgentDir,
+    modelCwd,
+    modelHomePath,
+    modelShadowHomePath,
+    modelAccountId,
+    modelInstanceId,
+  );
+  // The effect keys on the query hash, not the array: an equal-but-new key must
+  // not release and reacquire foreground ownership on unrelated renders.
+  const selectedProviderModelsQueryHash = hashKey(selectedProviderModelsQueryKey);
+  const prioritizeSelectedProviderModels = useEffectEvent(() =>
+    prioritizeProviderModelDiscovery(selectedProviderModelsQueryKey),
   );
   const ompDynamicModelsQuery = useQuery(modelQueryOptionsByProvider.omp);
 
@@ -377,8 +370,8 @@ export function useProviderModelCatalog(input: {
   // the selection that started them. The effect owns the current priority.
   useEffect(() => {
     if (!selectedProviderModelsEnabled) return;
-    return prioritizeProviderModelDiscovery(selectedProviderModelsQueryKey);
-  }, [selectedProviderModelsQueryKey, selectedProviderModelsEnabled]);
+    return prioritizeSelectedProviderModels();
+  }, [selectedProviderModelsQueryHash, selectedProviderModelsEnabled]);
 
   // Agent/mode discovery (opencode "Agent" picker, claude/codex subagents).
   const claudeDynamicAgentsQuery = useQuery(

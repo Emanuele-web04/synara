@@ -4,7 +4,8 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface, type Interface } from "node:readline";
+import { createInterface } from "node:readline";
+import { ByteAccumulator } from "@synara/shared/byteAccumulator";
 import {
   cuaComputerTaskKey,
   type CuaComputerTask,
@@ -36,11 +37,11 @@ interface ActiveTap {
   child: ChildProcess;
   server: Server;
   socketPath: string;
-  lines: Interface;
   connection: Socket | undefined;
   task: CuaComputerTask;
   key: string;
   windowId: number;
+  failed: boolean;
   exited: boolean;
   retiring: boolean;
 }
@@ -54,9 +55,14 @@ function tapTargetKey(target: CuaPreviewTarget): string {
  * socket -> renderer; they never enter the driver request path or its
  * operation queue. A dead tap stays dead for its target: update() for the
  * same key never respawns it.
+ *
+ * The renderer preview is the only frame consumer, so the helper runs only
+ * while a preview is subscribed. Without a subscriber the desired target is
+ * still tracked and the helper starts as soon as a preview subscribes.
  */
 export class ComputerFrameTap implements ComputerFrameTapHost {
   private desired: CuaPreviewTarget | undefined;
+  private subscribed = false;
   private active: ActiveTap | undefined;
   private reconciling: Promise<void> | undefined;
   private failure: unknown;
@@ -79,6 +85,14 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   update(target: CuaPreviewTarget): void {
     if (this.deadTargets.has(tapTargetKey(target))) return;
     this.desired = target;
+    this.revision += 1;
+    void this.reconcile().catch(this.options.onError);
+  }
+
+  /** Starts or retires the helper for the tracked target as previews come and go. */
+  setSubscribed(subscribed: boolean): void {
+    if (this.subscribed === subscribed) return;
+    this.subscribed = subscribed;
     this.revision += 1;
     void this.reconcile().catch(this.options.onError);
   }
@@ -129,8 +143,11 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   private async run(): Promise<void> {
     for (;;) {
       const current = this.active;
-      const target = this.desired;
-      if (current && (!target || current.exited || current.key !== tapTargetKey(target))) {
+      const target = this.streamTarget();
+      if (
+        current &&
+        (!target || current.failed || current.exited || current.key !== tapTargetKey(target))
+      ) {
         try {
           await this.retire(current);
           if (this.active === current) this.active = undefined;
@@ -155,11 +172,15 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
           throw error;
         }
       }
-      if (target === this.desired) {
+      if (target === this.streamTarget()) {
         this.appliedRevision = this.revision;
         return;
       }
     }
+  }
+
+  private streamTarget(): CuaPreviewTarget | undefined {
+    return this.subscribed ? this.desired : undefined;
   }
 
   private async socketDirectory(): Promise<string> {
@@ -188,7 +209,7 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
       else socket.destroy();
     });
     server.on("error", (error) => {
-      if (state) this.kill(state, error);
+      if (state) this.fail(state, error);
       else this.options.onError(error);
     });
     try {
@@ -225,20 +246,31 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
       child,
       server,
       socketPath,
-      lines,
       connection: undefined,
       task: target.task,
       key: tapTargetKey(target),
       windowId: target.windowId,
+      failed: false,
       exited: false,
       retiring: false,
     };
     const tap = state;
-    child.on("error", (error) => this.kill(tap, error));
-    // Helper exit ends the tap no matter the cause: the protocol has no
-    // graceful-stop event, so every exit is terminal for this target.
-    child.once("exit", () => this.kill(tap, undefined));
-    child.once("close", () => lines.close());
+    child.on("error", (error) => this.fail(tap, error));
+    child.once("exit", (_code, signal) => {
+      tap.exited = true;
+      this.fail(
+        tap,
+        signal === "SIGKILL"
+          ? new Error("Computer frame tap was killed before capture shutdown could be confirmed.")
+          : undefined,
+      );
+    });
+    child.once("close", () => {
+      // Stdout may deliver a final diagnostic after exit. Close the reader
+      // with the child's stdio, which also covers spawn failure without exit.
+      tap.exited = true;
+      lines.close();
+    });
     child.stderr?.resume();
     lines.on("line", (line) => this.helperLine(tap, line));
     // Claim the slot before returning: a helper connect racing the caller's
@@ -248,35 +280,54 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   }
 
   private attach(state: ActiveTap, socket: Socket): void {
-    if (state.connection || state.retiring || this.active !== state) {
+    if (state.connection || state.failed || state.retiring || this.active !== state) {
       socket.destroy();
       return;
     }
     state.connection = socket;
     socket.on("error", () => undefined);
-    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    const pending = new ByteAccumulator();
     socket.on("data", (chunk: Buffer) => {
-      pending = pending.length > 0 ? Buffer.concat([pending, chunk]) : chunk;
+      if (state.failed || state.retiring) return;
+      if (pending.byteLength === 0) {
+        // Preserve the complete-frame zero-copy path; buffer only an unfinished tail.
+        let offset = 0;
+        while (chunk.length - offset >= 4) {
+          const length = chunk.readUInt32LE(offset);
+          if (length === 0 || length > FRAME_TAP_MAX_FRAME_BYTES) {
+            this.fail(state, new Error("Computer frame tap sent a malformed frame."));
+            return;
+          }
+          if (chunk.length - offset < 4 + length) break;
+          this.deliver(state, chunk.subarray(offset + 4, offset + 4 + length));
+          offset += 4 + length;
+        }
+        if (offset < chunk.length) pending.appendOwned(chunk.subarray(offset));
+        return;
+      }
+      // Node socket buffers remain stable. Join a fragmented frame only when complete.
+      pending.appendOwned(chunk);
       for (;;) {
-        if (pending.length < 4) return;
+        if (pending.byteLength < 4) return;
         const length = pending.readUInt32LE(0);
         if (length === 0 || length > FRAME_TAP_MAX_FRAME_BYTES) {
-          this.kill(state, new Error("Computer frame tap sent a malformed frame."));
+          pending.clear();
+          this.fail(state, new Error("Computer frame tap sent a malformed frame."));
           return;
         }
-        if (pending.length < 4 + length) return;
-        const jpeg = pending.subarray(4, 4 + length);
-        pending = pending.subarray(4 + length);
-        this.deliver(state, jpeg);
+        if (pending.byteLength < 4 + length) return;
+        pending.skip(4);
+        this.deliver(state, pending.take(length));
       }
     });
     socket.once("close", () => {
+      pending.clear();
       if (state.connection === socket) state.connection = undefined;
     });
   }
 
   private deliver(state: ActiveTap, jpeg: Uint8Array): void {
-    if (this.active !== state || state.retiring || state.exited) return;
+    if (this.active !== state || state.retiring || state.failed) return;
     this.sequence += 1;
     try {
       this.options.send(COMPUTER_PREVIEW_FRAME_CHANNEL, {
@@ -290,23 +341,23 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
   }
 
   private helperLine(state: ActiveTap, line: string): void {
-    if (line.length > 4096 || this.active !== state) return;
+    // The retired child's final diagnostic is still useful. fail fences state changes.
+    if (line.length > 4096 || (this.active !== state && !state.exited)) return;
     try {
       const message = JSON.parse(line) as { type?: string; code?: string };
       if (message.type === "error") {
-        this.kill(state, new Error(`Computer frame tap: ${message.code ?? "capture failed"}`));
+        this.fail(state, new Error(`Computer frame tap: ${message.code ?? "capture failed"}`));
       }
     } catch {
       /* Only protocol lines emitted by the owned helper are consumed. */
     }
   }
 
-  /** Unexpected helper death poisons only this target; retire() kills are exempt. */
-  private kill(state: ActiveTap, error: unknown): void {
-    const wasExited = state.exited;
-    state.exited = true;
+  /** Fence the failed target immediately. Only process exit makes retirement complete. */
+  private fail(state: ActiveTap, error: unknown): void {
     if (error !== undefined) this.options.onError(error);
-    if (this.active !== state || state.retiring || wasExited) return;
+    if (this.active !== state || state.retiring || state.failed) return;
+    state.failed = true;
     this.rememberDead(state.key);
     if (this.desired && tapTargetKey(this.desired) === state.key) {
       this.desired = undefined;
@@ -323,12 +374,13 @@ export class ComputerFrameTap implements ComputerFrameTapHost {
 
   private async retire(state: ActiveTap): Promise<void> {
     state.retiring = true;
-    state.connection?.destroy();
-    state.connection = undefined;
     try {
-      await stopNativeHelper(state.child, () => state.exited);
+      // The helper allows six seconds for ScreenCaptureKit's stop callback.
+      // Its own timeout can report an unconfirmed stop before the host escalates.
+      await stopNativeHelper(state.child, () => state.exited, 8_000);
     } finally {
-      state.lines.close();
+      state.connection?.destroy();
+      state.connection = undefined;
       if (state.server.listening) {
         await new Promise<void>((resolve) => state.server.close(() => resolve()));
       }

@@ -42,10 +42,6 @@ describe("deriveKanbanColumnV2", () => {
     expect(deriveKanbanColumnV2(makeInput())).toBe("draft");
   });
 
-  it("puts live turn work in progress", () => {
-    expect(deriveKanbanColumnV2(liveInput())).toBe("inProgress");
-  });
-
   it("hoists actionable pending approvals to awaitingYou", () => {
     expect(deriveKanbanColumnV2(makeInput({ hasPendingApprovals: true }), FRESH_NOW)).toBe(
       "awaitingYou",

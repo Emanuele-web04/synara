@@ -1,5 +1,6 @@
 import { ApprovalRequestId, ThreadId, TurnId } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { createOpencodeClient } from "@opencode-ai/sdk/v2";
 import type {
   Agent,
   OpencodeClient,
@@ -8,7 +9,7 @@ import type {
   Provider,
   QuestionRequest,
 } from "@opencode-ai/sdk/v2";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Logger, Option, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, it, expect, vi } from "vitest";
 
@@ -19,6 +20,7 @@ import {
 } from "../../agentGateway/harnessPolicy.ts";
 import {
   AgentGatewayCredentials,
+  type AgentGatewayConnectorServer,
   type AgentGatewayCredentialsShape,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import {
@@ -27,6 +29,8 @@ import {
   type OpenCodeInventory,
   type OpenCodeRuntimeShape,
 } from "../opencodeRuntime.ts";
+import { withOpenCodeV2Client } from "../openCodeV2Client.ts";
+import { createOpenCodeV2EventMapper } from "../openCodeV2Messages.ts";
 import { OpenCodeAdapter, type OpenCodeAdapterShape } from "../Services/OpenCodeAdapter.ts";
 import {
   appendOpenCodeAssistantTextDelta,
@@ -123,6 +127,22 @@ describe("OpenCode permission policy", () => {
 });
 
 const asThreadId = (value: string): ThreadId => ThreadId.makeUnsafe(value);
+
+// The shared guard throws synchronously, so the tagged adapter error can arrive
+// as either a typed failure or a defect. Read the tag from the squashed cause.
+function failureTag(exit: Exit.Exit<unknown, unknown>): string | undefined {
+  if (Exit.isSuccess(exit)) {
+    return undefined;
+  }
+  const squashed: unknown = Cause.squash(exit.cause);
+  return squashed !== null &&
+    typeof squashed === "object" &&
+    "_tag" in squashed &&
+    typeof (squashed as { readonly _tag?: unknown })._tag === "string"
+    ? (squashed as { readonly _tag: string })._tag
+    : undefined;
+}
+
 const OPEN_CODE_PLAN_PERMISSION_RULES = [
   { permission: "*", pattern: "*", action: "deny" },
   { permission: "read", pattern: "*", action: "allow" },
@@ -144,6 +164,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly connectError?: OpenCodeRuntimeError;
   readonly cliModelsError?: OpenCodeRuntimeError;
   readonly cliModels?: ReadonlyArray<OpenCodeCliModelDescriptor>;
+  readonly credentialProviderIDs?: ReadonlyArray<string>;
   readonly events?: AsyncIterable<unknown>;
   readonly eventSubscriptions?: ReadonlyArray<AsyncIterable<unknown>>;
   readonly prompt?: (input: Record<string, unknown>) => Promise<unknown>;
@@ -152,8 +173,11 @@ function createMockOpenCodeRuntime(options?: {
     data?: ReadonlyArray<{ name: string; description?: string }>;
   }>;
   readonly commandLists?: ReadonlyArray<ReadonlyArray<{ name: string; description?: string }>>;
-  readonly messages?: () => Promise<{
+  readonly messages?: (input: { sessionID: string }) => Promise<{
     data: Array<{ info: Record<string, unknown>; parts: Part[] }>;
+  }>;
+  readonly status?: (input: { directory?: string }) => Promise<{
+    data?: Record<string, { type: string }>;
   }>;
   readonly session?: Record<string, unknown>;
   readonly childrenBySessionId?: Readonly<Record<string, ReadonlyArray<{ id: string }>>>;
@@ -173,6 +197,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly sessionUpdate?: (input: Record<string, unknown>) => Promise<unknown>;
   readonly scopeCloseDefect?: boolean;
   readonly connectBarrier?: Effect.Effect<void>;
+  readonly abortBarrier?: () => Promise<void>;
   readonly onScopeClose?: () => void;
 }) {
   const abortCalls: Array<{ sessionID: string }> = [];
@@ -236,9 +261,13 @@ function createMockOpenCodeRuntime(options?: {
       },
       abort: async (input: { sessionID: string }) => {
         abortCalls.push(input);
+        if (options?.abortBarrier) {
+          await options.abortBarrier();
+        }
         return { data: null };
       },
       messages: options?.messages ?? (async () => ({ data: [] })),
+      status: options?.status ?? (async () => ({ data: {} })),
       children: async (input: { sessionID: string }) =>
         options?.children
           ? options.children(input)
@@ -354,7 +383,7 @@ function createMockOpenCodeRuntime(options?: {
         }
         return options?.cliModels ?? [];
       }),
-    loadOpenCodeCredentialProviderIDs: () => Effect.succeed([]),
+    loadOpenCodeCredentialProviderIDs: () => Effect.succeed(options?.credentialProviderIDs ?? []),
   };
 
   return {
@@ -378,11 +407,43 @@ function createMockOpenCodeRuntime(options?: {
   };
 }
 
-function makeOpenCodeAdapterTestLayer(runtime: OpenCodeRuntimeShape) {
-  return makeOpenCodeAdapterLive({ runtime }).pipe(
+function makeAdapterTestLayer(
+  options: Parameters<typeof makeOpenCodeAdapterLive>[0],
+  credentials?: AgentGatewayCredentialsShape,
+) {
+  const adapter = makeOpenCodeAdapterLive(options);
+  return (
+    credentials
+      ? adapter.pipe(Layer.provide(Layer.succeed(AgentGatewayCredentials, credentials)))
+      : adapter
+  ).pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" })),
     Layer.provideMerge(NodeServices.layer),
   );
+}
+
+function makeOpenCodeAdapterTestLayer(runtime: OpenCodeRuntimeShape) {
+  return makeAdapterTestLayer({ runtime });
+}
+
+type TestAdapter = Pick<OpenCodeAdapterShape, "sendTurn" | "startSession">;
+
+function sendTestTurn(
+  adapter: TestAdapter,
+  threadId: ThreadId,
+  input: string,
+  model = "openai/gpt-5.4",
+) {
+  return adapter.sendTurn({
+    threadId,
+    input,
+    attachments: [],
+    modelSelection: { provider: "opencode", model },
+  });
+}
+
+function startFullAccess(adapter: TestAdapter, threadId: ThreadId) {
+  return adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
 }
 
 function promptContainsHarnessPolicy(prompt: Record<string, unknown> | undefined): boolean {
@@ -391,6 +452,7 @@ function promptContainsHarnessPolicy(prompt: Record<string, unknown> | undefined
 
 function makeGatewayCredentials(options?: {
   readonly cancelSessionTurnRequests?: (token: string, turnId: string) => Promise<void>;
+  readonly connectors?: ReadonlyArray<AgentGatewayConnectorServer>;
 }) {
   let nextToken = 0;
   const revoked: string[] = [];
@@ -428,7 +490,11 @@ function makeGatewayCredentials(options?: {
     connectionForThread: (threadId, _provider, leaseOptions) => {
       leasedCapabilities.push(leaseOptions?.additionalCapabilities ?? []);
       const token = credentials.issueSessionToken(threadId, "opencode");
-      return { url: credentials.mcpEndpointUrl, bearerToken: token };
+      return {
+        url: credentials.mcpEndpointUrl,
+        bearerToken: token,
+        ...(options?.connectors ? { connectors: options.connectors } : {}),
+      };
     },
     stdioProxy: { command: process.execPath, args: [] },
   };
@@ -483,6 +549,30 @@ function createSubscribedEventQueue() {
     },
   };
 }
+
+type MockOpenCodeRuntime = ReturnType<typeof createMockOpenCodeRuntime>;
+type SubscribedEventQueue = ReturnType<typeof createSubscribedEventQueue>;
+
+/** Feeds the queue to every event subscription the mock SDK client opens. */
+function routeEventsTo(runtime: MockOpenCodeRuntime, queue: SubscribedEventQueue) {
+  const client = runtime.runtime.createOpenCodeSdkClient({
+    baseUrl: "http://127.0.0.1:4099",
+    directory: process.cwd(),
+  }) as unknown as {
+    event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
+  };
+  client.event.subscribe = async () => ({ stream: queue.stream });
+}
+
+const assistantRoleKnown = (id: string) => ({
+  type: "message.updated",
+  properties: { sessionID: "opencode-session-1", info: { id, role: "assistant" } },
+});
+
+const sessionIdle = () => ({
+  type: "session.status",
+  properties: { sessionID: "opencode-session-1", status: { type: "idle" } },
+});
 
 function makeInventoryWithContextLimit(input: {
   readonly providerId?: string;
@@ -633,11 +723,7 @@ describe("OpenCode host policy delivery", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-managed-server-auth"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-managed-server-auth"));
       }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
@@ -651,11 +737,7 @@ describe("OpenCode host policy delivery", () => {
     const cursors = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         const first = yield* adapter.sendTurn({
           threadId,
           input: "first turn",
@@ -711,15 +793,7 @@ describe("OpenCode host policy delivery", () => {
         }
         yield* adapter.stopSession(threadId);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-computer-context-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
     expect(runtime.promptCalls.map(promptContainsHarnessPolicy)).toEqual([true, true, false, true]);
@@ -737,11 +811,7 @@ describe("OpenCode host policy delivery", () => {
     const resumedSession = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         const first = yield* adapter.sendTurn({
           threadId,
           input: "first turn",
@@ -775,6 +845,49 @@ describe("OpenCode host policy delivery", () => {
     });
   });
 
+  it("rehydrates host policy state after adapter teardown and recreation", async () => {
+    const runtime = createMockOpenCodeRuntime();
+    const threadId = asThreadId("thread-host-policy-adapter-recreation");
+
+    const resumeCursor = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        const first = yield* adapter.sendTurn({
+          threadId,
+          input: "before teardown",
+          attachments: [],
+          modelSelection,
+        });
+        return first.resumeCursor;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+          resumeCursor,
+        });
+        yield* adapter.sendTurn({
+          threadId,
+          input: "after recreation",
+          attachments: [],
+          modelSelection,
+        });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(runtime.promptCalls.map(promptContainsHarnessPolicy)).toEqual([true, false]);
+  });
+
   it("retries host policy delivery after the first prompt is rejected", async () => {
     let promptAttempt = 0;
     const runtime = createMockOpenCodeRuntime({
@@ -791,11 +904,7 @@ describe("OpenCode host policy delivery", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         const firstExit = yield* Effect.exit(
           adapter.sendTurn({
             threadId,
@@ -843,11 +952,7 @@ describe("OpenCode host policy delivery", () => {
     const secondCursor = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         const first = yield* adapter.sendTurn({
           threadId,
           input: "first turn",
@@ -900,11 +1005,7 @@ describe("OpenCode host policy delivery", () => {
     const secondCursor = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         const first = yield* adapter.sendTurn({
           threadId,
           input: "first turn",
@@ -941,49 +1042,6 @@ describe("OpenCode host policy delivery", () => {
       },
     });
   });
-
-  it("rehydrates host policy state after adapter teardown and recreation", async () => {
-    const runtime = createMockOpenCodeRuntime();
-    const threadId = asThreadId("thread-host-policy-adapter-recreation");
-
-    const resumeCursor = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
-        const first = yield* adapter.sendTurn({
-          threadId,
-          input: "before teardown",
-          attachments: [],
-          modelSelection,
-        });
-        return first.resumeCursor;
-      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
-    );
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-          resumeCursor,
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "after recreation",
-          attachments: [],
-          modelSelection,
-        });
-      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
-    );
-
-    expect(runtime.promptCalls.map(promptContainsHarnessPolicy)).toEqual([true, false]);
-  });
 });
 
 describe("OpenCodeAdapter runtime lifecycle", () => {
@@ -1012,17 +1070,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             Effect.forkChild,
           );
           const threadId = asThreadId("v2-reconnect-output");
-          yield* adapter.startSession({
-            provider: "opencode",
-            threadId,
-            runtimeMode: "full-access",
-          });
-          yield* adapter.sendTurn({
-            threadId,
-            input: "inspect",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "local/model" },
-          });
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "inspect", "local/model");
           snapshots = [
             {
               info: { id: "msg-missed", role: "assistant", time: { completed: 3 }, finish: "stop" },
@@ -1075,16 +1124,104 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     },
   );
 
+  it("marks provider retries with a constant message so repeats can merge", async () => {
+    const queue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime({ eventSubscriptions: [queue.stream] });
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("v2-retry-warnings");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "hello", "local/model");
+        for (const attempt of [1, 2]) {
+          queue.push({
+            id: `retry-status-${attempt}`,
+            type: "session.status",
+            properties: {
+              sessionID: "opencode-session-1",
+              status: {
+                type: "retry",
+                attempt,
+                message: `Overloaded (attempt ${attempt})`,
+                next: 1,
+              },
+            },
+          });
+        }
+        queue.push({
+          id: "retried-next",
+          type: "session.next.retried",
+          properties: {
+            sessionID: "opencode-session-1",
+            timestamp: 1,
+            attempt: 3,
+            error: { message: "Overloaded (attempt 3)" },
+          },
+        });
+        queue.push({
+          id: "end",
+          type: "synara.opencode.execution",
+          properties: { sessionID: "opencode-session-1", outcome: "succeeded" },
+        });
+        const result = yield* Fiber.join(collected);
+        queue.close();
+        yield* adapter.stopSession(threadId);
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+    const warnings = Array.from(events).filter((event) => event.type === "runtime.warning");
+    expect(warnings).toHaveLength(3);
+    expect(new Set(warnings.map((event) => event.payload.message))).toEqual(
+      new Set(["OpenCode is retrying the request."]),
+    );
+    expect(warnings.every((event) => event.payload.willRetry === true)).toBe(true);
+  });
+
+  it("emits the reconnect warning only from the second consecutive failed attempt", async () => {
+    const first = createSubscribedEventQueue();
+    const second = createSubscribedEventQueue();
+    const third = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime({
+      eventSubscriptions: [first.stream, second.stream, third.stream],
+    });
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("v2-reconnect-warning");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "hello", "local/model");
+        first.close();
+        second.close();
+        third.push({
+          id: "end",
+          type: "synara.opencode.execution",
+          properties: { sessionID: "opencode-session-1", outcome: "succeeded" },
+        });
+        const result = yield* Fiber.join(collected);
+        third.close();
+        yield* adapter.stopSession(threadId);
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+    const warnings = Array.from(events).filter((event) => event.type === "runtime.warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.payload.message).toBe("OpenCode event stream disconnected; reconnecting.");
+  });
+
   it("projects a native background continuation as a new turn without submitting another prompt", async () => {
     const queue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    });
-    client.event.subscribe = (async () => ({
-      stream: queue.stream,
-    })) as typeof client.event.subscribe;
+    routeEventsTo(runtime, queue);
     const events = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
@@ -1095,13 +1232,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
         const threadId = asThreadId("v2-continuation");
-        yield* adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "hello",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "local/model" },
-        });
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "hello", "local/model");
         queue.push({
           id: "first-end",
           type: "synara.opencode.execution",
@@ -1137,13 +1269,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     async (outcome, expected) => {
       const queue = createSubscribedEventQueue();
       const runtime = createMockOpenCodeRuntime();
-      const client = runtime.runtime.createOpenCodeSdkClient({
-        baseUrl: "http://127.0.0.1:4099",
-        directory: process.cwd(),
-      });
-      client.event.subscribe = (async () => ({
-        stream: queue.stream,
-      })) as typeof client.event.subscribe;
+      routeEventsTo(runtime, queue);
       const events = await Effect.runPromise(
         Effect.gen(function* () {
           const adapter = yield* OpenCodeAdapter;
@@ -1153,17 +1279,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             Effect.forkChild,
           );
           const threadId = asThreadId("v2-outcome");
-          yield* adapter.startSession({
-            provider: "opencode",
-            threadId,
-            runtimeMode: "full-access",
-          });
-          yield* adapter.sendTurn({
-            threadId,
-            input: "hello",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "local/model" },
-          });
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "hello", "local/model");
           queue.push({
             id: "evt_end",
             type: "synara.opencode.execution",
@@ -1244,88 +1361,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  it("lists OpenCode models from the CLI before falling back to server inventory", async () => {
-    const runtime = createMockOpenCodeRuntime({
-      cliModels: [
-        {
-          slug: "opencode/minimax-m2.5-free",
-          providerID: "opencode",
-          modelID: "minimax-m2.5-free",
-          name: "MiniMax M2.5 Free",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-        {
-          slug: "opencode-go/kimi-k2.6",
-          providerID: "opencode-go",
-          modelID: "kimi-k2.6",
-          name: "Kimi K2.6",
-          variants: [],
-          supportedReasoningEfforts: [],
-        },
-      ],
-      inventory: {
-        providerList: {
-          connected: ["openai"],
-          default: {},
-          all: [
-            {
-              id: "openai",
-              name: "OpenAI",
-              source: "api",
-              models: {
-                "gpt-5": {
-                  id: "gpt-5",
-                  name: "GPT-5",
-                },
-              },
-            } as unknown as Provider,
-          ],
-        },
-        agents: [],
-        consoleState: null,
-      },
-    });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const listModels = adapter.listModels;
-        if (!listModels) {
-          throw new Error("Expected OpenCode adapter to support runtime model listing.");
-        }
-        return yield* listModels({
-          provider: "opencode",
-          binaryPath: "opencode",
-          cwd: "/repo/model-discovery-config",
-        });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(result).toMatchObject({
-      source: "opencode-cli",
-      cached: false,
-    });
-    expect(result?.models.map((model) => model.slug)).toEqual([
-      "openai/gpt-5",
-      "opencode/minimax-m2.5-free",
-      "opencode-go/kimi-k2.6",
-    ]);
-    expect(runtime.connectCalls).toHaveLength(1);
-    expect(runtime.connectCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-    expect(runtime.cliModelCalls).toHaveLength(1);
-    expect(runtime.cliModelCalls[0]).toMatchObject({ cwd: "/repo/model-discovery-config" });
-  });
-
   it.each([
     {
       name: "ambient session then explicit empty discovery",
@@ -1370,16 +1405,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             serverUrl,
             ...(discoveryEnvironment !== undefined ? { environment: discoveryEnvironment } : {}),
           });
-        }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
       );
 
       expect(runtime.connectCalls).toHaveLength(2);
@@ -1405,16 +1431,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           cwd: "/repo/external-import",
           providerInstanceId,
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.connectCalls).toHaveLength(1);
@@ -1457,6 +1474,213 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const rebound = events.filter((event) => event.type === "session.started").at(-1);
     expect(exited?.providerInstanceId).toBe("opencode_account_a");
     expect(rebound?.providerInstanceId).toBe("opencode_account_b");
+  });
+
+  it("marks a CLI-only catalog degraded when the server inventory is empty", async () => {
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      inventory: {
+        providerList: { connected: [], all: [], default: {} },
+        agents: [],
+        consoleState: null,
+      },
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/cold-start" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
+    expect(result.models.map((model) => model.slug)).toEqual(["acme/chat-large"]);
+  });
+
+  it("keeps a settled catalog healthy when every configured provider is present", async () => {
+    // Control case: credentials for a provider that IS in the inventory must not
+    // mark a complete catalog degraded.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["ambient"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/settled" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: false });
+  });
+
+  it("marks a middle-wave catalog degraded when a configured provider is missing from inventory", async () => {
+    // The account's provider has credentials but the server has only published its
+    // ambient providers so far. The inventory is non-empty, so the "no inventory at
+    // all" guard alone would accept this as a complete catalog and cache it.
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: [
+        {
+          slug: "acme/chat-large",
+          providerID: "acme",
+          modelID: "chat-large",
+          name: "chat-large",
+          variants: [],
+          supportedReasoningEfforts: [],
+        },
+      ],
+      credentialProviderIDs: ["acme"],
+      inventory: makeInventoryWithContextLimit({ providerId: "ambient", modelId: "warm-up" }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({ provider: "opencode", cwd: "/repo/middle-wave" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(result).toMatchObject({ source: "opencode-cli", cached: false, degraded: true });
+  });
+
+  it.each([
+    {
+      name: "managed CLI-only model degrades",
+      external: false,
+      state: "ready",
+      cli: true,
+      degraded: true,
+      ids: ["acme/allowed", "acme/local-only"],
+    },
+    {
+      name: "remote V2 subset is authoritative",
+      external: true,
+      state: "ready",
+      cli: true,
+      degraded: false,
+      ids: ["acme/allowed"],
+    },
+    {
+      name: "remote V2 read failure uses CLI",
+      external: true,
+      state: "failed",
+      cli: true,
+      degraded: true,
+      ids: ["acme/local-only"],
+    },
+    {
+      name: "unsettled variants degrade without CLI",
+      external: false,
+      state: "changing",
+      cli: false,
+      degraded: true,
+      ids: ["acme/allowed"],
+    },
+  ])("$name", async ({ external, state, cli, degraded, ids }) => {
+    const base = { baseUrl: "http://opencode.test", directory: "/repo" };
+    let modelReads = 0;
+    const client = withOpenCodeV2Client(createOpencodeClient(base), {
+      ...base,
+      external,
+      fetch: Object.assign(
+        async (request: Parameters<typeof fetch>[0]) => {
+          const url = new URL(request instanceof Request ? request.url : request);
+          const location = { directory: base.directory };
+          switch (url.pathname) {
+            case "/api/info":
+              return Response.json({ version: "2.4.2", pid: 1, urls: [] });
+            case "/api/provider":
+              return Response.json({
+                location,
+                data: [{ id: "acme", name: "Acme", activation: "enabled", package: "test" }],
+              });
+            case "/api/model":
+              if (state === "failed") return new Response(null, { status: 503 });
+              return Response.json({
+                location,
+                data: [
+                  {
+                    id: "allowed",
+                    providerID: "acme",
+                    enabled: true,
+                    name: "Allowed",
+                    variants: [
+                      { id: state === "changing" && ++modelReads % 2 === 0 ? "low" : "high" },
+                    ],
+                    limit: { context: 1000, output: 100 },
+                  },
+                ],
+              });
+            default:
+              throw new Error(`Unexpected OpenCode request: ${url.pathname}`);
+          }
+        },
+        { preconnect: () => undefined },
+      ),
+    });
+    const runtime = createMockOpenCodeRuntime({
+      cliModels: cli
+        ? [
+            {
+              slug: "acme/local-only",
+              providerID: "acme",
+              modelID: "local-only",
+              name: "Local only",
+              variants: [],
+              supportedReasoningEfforts: [],
+            },
+          ]
+        : [],
+    });
+    const adapterRuntime: OpenCodeRuntimeShape = {
+      ...runtime.runtime,
+      createOpenCodeSdkClient: () => client,
+      loadOpenCodeInventory: (client) =>
+        Effect.tryPromise({
+          try: async (signal) => {
+            const { data: providerList } = await client.provider.list(undefined, { signal });
+            if (!providerList) throw new Error("Missing provider list");
+            return { providerList, agents: [], consoleState: null };
+          },
+          catch: (cause) =>
+            new OpenCodeRuntimeError({ operation: "provider.list", detail: String(cause) }),
+        }),
+    };
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        return yield* adapter.listModels!({
+          provider: "opencode",
+          cwd: base.directory,
+          ...(external ? { serverUrl: base.baseUrl } : {}),
+        });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(adapterRuntime))),
+    );
+
+    expect(result.degraded).toBe(degraded);
+    expect(result.models.map((model) => model.slug)).toEqual(ids);
+    if (external && state === "ready") expect(runtime.cliModelCalls).toHaveLength(0);
   });
 
   it("retains custom CLI models like OmniRoute when connected providers are in server inventory", async () => {
@@ -1514,16 +1738,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           binaryPath: "opencode",
           cwd: "/repo/model-discovery-config",
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result?.models.map((model) => model.slug)).toEqual([
@@ -1562,21 +1777,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           binaryPath: "opencode",
           cwd: "/repo/server-startup-fails",
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result).toMatchObject({
       source: "opencode-cli",
       cached: false,
+      degraded: true,
     });
     expect(result?.models.map((model) => model.slug)).toEqual(["opencode/nemotron-3-ultra-free"]);
     expect(runtime.connectCalls).toHaveLength(1);
@@ -1584,6 +1791,31 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(runtime.cliModelCalls).toHaveLength(1);
     expect(runtime.cliModelCalls[0]).toMatchObject({ cwd: "/repo/server-startup-fails" });
   });
+
+  it.each([false, true])(
+    "distinguishes an empty CLI catalog from failed discovery (failed: %s)",
+    async (failed) => {
+      const runtime = createMockOpenCodeRuntime({
+        ...(failed
+          ? {
+              cliModelsError: new OpenCodeRuntimeError({
+                operation: "listOpenCodeCliModels",
+                detail: "CLI unavailable",
+              }),
+            }
+          : {}),
+      });
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          return yield* adapter.listModels!({ provider: "opencode", cwd: process.cwd() });
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+      );
+
+      expect(result.models).toEqual([]);
+      expect(result.degraded).toBe(failed);
+    },
+  );
 
   it("lists OpenCode agents from the active discovery cwd", async () => {
     const runtime = createMockOpenCodeRuntime({
@@ -1618,16 +1850,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           binaryPath: "opencode",
           cwd: "/repo/agent-discovery-config",
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result).toMatchObject({
@@ -1658,26 +1881,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           throw new Error("Expected OpenCode adapter to support command listing.");
         }
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-active"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-active"));
 
         return yield* listCommands({
           provider: "opencode",
           cwd: process.cwd(),
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result).toEqual({
@@ -1704,29 +1914,11 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             cwd: "/computer/repo",
             enableComputerControl,
           });
-          yield* adapter.sendTurn({
-            threadId,
-            input: "inspect",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-4o" },
-          });
-          yield* adapter.sendTurn({
-            threadId,
-            input: "continue",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-4o" },
-          });
+          yield* sendTestTurn(adapter, threadId, "inspect", "openai/gpt-4o");
+          yield* sendTestTurn(adapter, threadId, "continue", "openai/gpt-4o");
           yield* adapter.stopSession(threadId);
         }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
+          Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
         ),
       );
 
@@ -1756,27 +1948,14 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             runtimeMode: "full-access",
             cwd: "/same/repo",
           });
-          yield* adapter.sendTurn({
-            threadId,
-            input: "coordinate work",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-          });
+          yield* sendTestTurn(adapter, threadId, "coordinate work", "openai/gpt-5");
         }
         yield* adapter.stopSession(firstThread);
         expect(gateway.ownerByToken.has("gateway-token-1")).toBe(false);
         expect(gateway.ownerByToken.get("gateway-token-2")).toBe(secondThread);
         yield* adapter.stopSession(secondThread);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -1804,6 +1983,64 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(gateway.revoked).toEqual(["gateway-token-1", "gateway-token-2"]);
   });
 
+  it.each(["connected", "failed", "missing"] as const)(
+    "keeps optional connector status %s non-blocking and logs failures without credentials",
+    async (status) => {
+      const messages: string[] = [];
+      const logger = Logger.make(({ message }) => messages.push(JSON.stringify(message)));
+      const runtime = createMockOpenCodeRuntime({
+        mcpAdd: async (input) =>
+          input.name === "synara"
+            ? { data: { synara: { status: "connected" } } }
+            : {
+                data:
+                  status === "missing"
+                    ? {}
+                    : {
+                        docs_connector: {
+                          status,
+                          error: "upstream failure echoed Bearer gateway-token-1",
+                        },
+                      },
+              },
+      });
+      const gateway = makeGatewayCredentials({
+        connectors: [{ name: "docs_connector", url: "http://127.0.0.1:3773/connectors/docs" }],
+      });
+      const threadId = asThreadId("thread-optional-connector-status");
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: "/repo",
+          });
+          expect(yield* adapter.hasSession(threadId)).toBe(true);
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.provide(
+            makeOpenCodeAdapterTestLayer(runtime.runtime).pipe(
+              Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
+            ),
+          ),
+          Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        ),
+      );
+
+      expect(runtime.mcpAddCalls.map((call) => call.name)).toEqual(["synara", "docs_connector"]);
+      const warnings = messages.filter((message) =>
+        message.includes("OpenCode connector MCP install failed"),
+      );
+      expect(warnings).toHaveLength(status === "connected" ? 0 : 1);
+      if (status !== "connected") expect(warnings[0]).toContain(`status: ${status}`);
+      expect(messages.join("\n")).not.toContain("gateway-token-1");
+      expect(messages.join("\n")).not.toContain("upstream failure");
+    },
+  );
+
   it("keeps shared external OpenCode servers identity-only and never installs a token", async () => {
     const runtime = createMockOpenCodeRuntime();
     const gateway = makeGatewayCredentials();
@@ -1824,20 +2061,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           });
         }
-        yield* adapter.sendTurn({
-          threadId: firstThread,
-          input: "coordinate first",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-        });
-        const secondTurn = yield* adapter
-          .sendTurn({
-            threadId: secondThread,
-            input: "coordinate second",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-          })
-          .pipe(Effect.forkChild);
+        yield* sendTestTurn(adapter, firstThread, "coordinate first", "openai/gpt-5");
+        const secondTurn = yield* sendTestTurn(
+          adapter,
+          secondThread,
+          "coordinate second",
+          "openai/gpt-5",
+        ).pipe(Effect.forkChild);
         yield* Effect.sleep(20);
         expect(runtime.promptCalls).toHaveLength(2);
         expect(
@@ -1855,15 +2085,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         expect(gateway.ownerByToken.has("gateway-token-2")).toBe(false);
         yield* adapter.stopSession(secondThread);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -1899,6 +2121,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
+        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 3)).pipe(
+          Effect.forkChild,
+        );
         yield* adapter.stopSession(threadId);
         yield* adapter.startSession({
           provider: "opencode",
@@ -1908,88 +2133,151 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         });
         yield* adapter.stopSession(threadId);
         yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+
+        // Deletion, inactivity and the single graceful exit are asserted
+        // independently: the false probe alone no longer proves removal.
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        expect((yield* adapter.listSessions()).some((s) => s.threadId === threadId)).toBe(false);
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+        const exitEvents = events.filter((event) => event.type === "session.exited");
+        expect(exitEvents).toHaveLength(1);
+        expect(exitEvents[0]?.payload).toMatchObject({ exitKind: "graceful" });
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.abortCalls).toHaveLength(1);
   });
 
-  it("does not touch an external OpenCode MCP registry when its setup hook would fail", async () => {
-    let activeSetupAttempts = 0;
+  it("reports an interrupted stop as inactive and resumes the thread on the next start", async () => {
+    const abortBarrier = Deferred.makeUnsafe<void>();
+    const closeScope = vi.fn();
     const runtime = createMockOpenCodeRuntime({
-      mcpAdd: async (input) => {
-        const config = input.config as { enabled?: boolean } | undefined;
-        if (config?.enabled === false) {
-          return { data: { synara: { status: "disabled" } } };
-        }
-        activeSetupAttempts += 1;
-        return activeSetupAttempts === 1
-          ? { data: { synara: { status: "failed", error: "gateway unavailable" } } }
-          : { data: { synara: { status: "connected" } } };
-      },
+      onScopeClose: closeScope,
+      abortBarrier: () => Deferred.await(abortBarrier).pipe(Effect.runPromise),
     });
-    const gateway = makeGatewayCredentials();
-    const threadId = asThreadId("thread-external-gateway-retry");
+    const threadId = asThreadId("thread-interrupted-stop-recovery");
 
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
+        const started = yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: "/repo",
+        });
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+
+        const stopFiber = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+        yield* Effect.promise(() => vi.waitFor(() => expect(runtime.abortCalls).toHaveLength(1)));
+        yield* Fiber.interrupt(stopFiber);
+
+        // The interrupted stop leaves a stopped context registered: the probe must
+        // report it inactive while the map still owns it.
+        yield* Effect.gen(function* () {
+          // Recovery must not abandon the old managed server and gateway scope.
+          expect(closeScope).toHaveBeenCalledTimes(1);
+          expect(yield* adapter.hasSession(threadId)).toBe(false);
+          expect((yield* adapter.listSessions()).some((s) => s.threadId === threadId)).toBe(true);
+        }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(abortBarrier, Effect.void))));
+
         yield* adapter.startSession({
           provider: "opencode",
           threadId,
           runtimeMode: "full-access",
-          cwd: "/external/retry-repo",
-          providerOptions: {
-            opencode: { serverUrl: "http://127.0.0.1:9998" },
-          },
+          resumeCursor: started.resumeCursor,
         });
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        expect(closeScope).toHaveBeenCalledTimes(1);
 
-        const failed = yield* adapter
-          .sendTurn({
-            threadId,
-            input: "first attempt",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-          })
-          .pipe(Effect.exit);
-        expect(Exit.isFailure(failed)).toBe(false);
+        const turn = yield* sendTestTurn(adapter, threadId, "recovered turn", "openai/gpt-5");
+        expect(turn.threadId).toBe(threadId);
+        expect(runtime.createCalls).toHaveLength(1);
+        expect(runtime.updateCalls.some((call) => call.sessionID === "opencode-session-1")).toBe(
+          true,
+        );
         expect(runtime.promptCalls).toHaveLength(1);
-
-        yield* adapter.sendTurn({
-          threadId,
-          input: "second attempt",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-        });
-        expect(runtime.promptCalls).toHaveLength(2);
-        yield* adapter.interruptTurn(threadId);
-        yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+        expect(runtime.promptCalls[0]?.sessionID).toBe("opencode-session-1");
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
+  });
 
-    expect(activeSetupAttempts).toBe(0);
-    expect(runtime.mcpAddCalls).toEqual([]);
-    expect(JSON.stringify(runtime.promptCalls[0])).toContain("Synara MCP control is unavailable");
-    expect(gateway.revoked).toEqual([]);
+  it("PR1160 TASK-04 keeps the probe and the shared guard in agreement across session states", async () => {
+    const abortBarrier = Deferred.makeUnsafe<void>();
+    const runtime = createMockOpenCodeRuntime({
+      abortBarrier: () => Deferred.await(abortBarrier).pipe(Effect.runPromise),
+    });
+    const absentThreadId = asThreadId("thread-probe-guard-absent");
+    const stoppedThreadId = asThreadId("thread-probe-guard-stopped");
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const guardedOps = (threadId: ThreadId) => [
+          {
+            name: "sendTurn",
+            run: () => sendTestTurn(adapter, threadId, "probe", "openai/gpt-5"),
+          },
+          { name: "interruptTurn", run: () => adapter.interruptTurn(threadId) },
+          {
+            name: "respondToRequest",
+            run: () =>
+              adapter.respondToRequest(
+                threadId,
+                ApprovalRequestId.makeUnsafe("probe-request"),
+                "accept",
+              ),
+          },
+          {
+            name: "respondToUserInput",
+            run: () =>
+              adapter.respondToUserInput(threadId, ApprovalRequestId.makeUnsafe("probe-request"), {
+                answer: "yes",
+              }),
+          },
+          { name: "readThread", run: () => adapter.readThread(threadId) },
+          { name: "rollbackThread", run: () => adapter.rollbackThread(threadId, 1) },
+          { name: "compactThread", run: () => adapter.compactThread!(threadId) },
+        ];
+
+        // Absent: the probe is false and every guarded operation reports missing.
+        expect(yield* adapter.hasSession(absentThreadId)).toBe(false);
+        for (const op of guardedOps(absentThreadId)) {
+          expect({ op: op.name, tag: failureTag(yield* op.run().pipe(Effect.exit)) }).toEqual({
+            op: op.name,
+            tag: "ProviderAdapterSessionNotFoundError",
+          });
+        }
+
+        // Live: the probe is true.
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId: stoppedThreadId,
+          runtimeMode: "full-access",
+          cwd: "/repo",
+        });
+        expect(yield* adapter.hasSession(stoppedThreadId)).toBe(true);
+
+        // Stopped-retained: the probe is false while the map still owns the
+        // context, and every guarded operation reports the closed session.
+        const stopFiber = yield* adapter.stopSession(stoppedThreadId).pipe(Effect.forkChild);
+        yield* Effect.promise(() => vi.waitFor(() => expect(runtime.abortCalls).toHaveLength(1)));
+        yield* Fiber.interrupt(stopFiber);
+
+        yield* Effect.gen(function* () {
+          expect(yield* adapter.hasSession(stoppedThreadId)).toBe(false);
+          expect((yield* adapter.listSessions()).some((s) => s.threadId === stoppedThreadId)).toBe(
+            true,
+          );
+          for (const op of guardedOps(stoppedThreadId)) {
+            expect({ op: op.name, tag: failureTag(yield* op.run().pipe(Effect.exit)) }).toEqual({
+              op: op.name,
+              tag: "ProviderAdapterSessionClosedError",
+            });
+          }
+        }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(abortBarrier, Effect.void))));
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
   });
 
   it("keeps managed sessions identity-only and revokes credentials when MCP setup is not connected", async () => {
@@ -2002,27 +2290,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         const threadId = asThreadId("thread-gateway-setup-failed");
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "coordinate work",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-        });
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "coordinate work", "openai/gpt-5");
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -2061,15 +2332,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           });
           expect(yield* adapter.hasSession(threadId)).toBe(false);
         }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-computer-setup-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
+          Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
         ),
       );
       expect(runtime.createCalls).toEqual([]);
@@ -2086,12 +2349,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     async (unavailable) => {
       const runtime = createMockOpenCodeRuntime();
       const gateway = makeGatewayCredentials();
-      const layer = makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-        Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "opencode-computer-unavailable-test-" }),
-        ),
-        Layer.provideMerge(NodeServices.layer),
-      );
+      const layer = makeAdapterTestLayer({ runtime: runtime.runtime });
       await Effect.runPromise(
         Effect.gen(function* () {
           const adapter = yield* OpenCodeAdapter;
@@ -2168,27 +2426,14 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             expect(gateway.revoked).toEqual(["gateway-token-1"]);
           } else {
             expect(started).toMatchObject({ _tag: "Success", value: { status: "ready" } });
-            yield* adapter.sendTurn({
-              threadId,
-              input: "hello",
-              attachments: [],
-              modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-            });
+            yield* sendTestTurn(adapter, threadId, "hello", "openai/gpt-5");
             yield* adapter.stopSession(threadId);
             expect(JSON.stringify(runtime.promptCalls[0])).toContain(
               "Synara MCP control is unavailable",
             );
           }
         }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-gateway-timeout-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
+          Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
           Effect.provide(TestClock.layer()),
           Effect.scoped,
         ),
@@ -2214,23 +2459,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           runtimeMode: "full-access",
           cwd: "/repo",
         });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "perform a long-running task",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-        });
+        yield* sendTestTurn(adapter, threadId, "perform a long-running task", "openai/gpt-5");
         yield* adapter.stopSession(threadId);
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.promptCallKinds).toEqual(["async"]);
@@ -2248,11 +2479,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
         expect(gateway.ownerByToken.get("gateway-token-1")).toBe(threadId);
 
         Deferred.doneUnsafe(serverExit, Effect.succeed(17));
@@ -2260,16 +2487,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           vi.waitFor(() => expect(gateway.ownerByToken.has("gateway-token-1")).toBe(false)),
         );
         expect(yield* adapter.hasSession(threadId)).toBe(false);
+        expect((yield* adapter.listSessions()).some((s) => s.threadId === threadId)).toBe(false);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -2287,22 +2507,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         return yield* Effect.exit(
-          adapter.startSession({
-            provider: "opencode",
-            threadId: asThreadId("thread-gateway-failed-start"),
-            runtimeMode: "full-access",
-          }),
+          startFullAccess(adapter, asThreadId("thread-gateway-failed-start")),
         );
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -2336,15 +2544,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
         yield* Fiber.interrupt(startFiber);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
 
@@ -2384,17 +2584,14 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         expect(yield* adapter.hasSession(threadId)).toBe(false);
       }).pipe(
         Effect.provide(
-          makeOpenCodeAdapterLive({
-            runtime: runtime.runtime,
-            beforeSessionInstall: Effect.sync(() =>
-              Deferred.doneUnsafe(beforeInstallEntered, Effect.void),
-            ).pipe(Effect.andThen(Deferred.await(installBarrier))),
-          }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
+          makeAdapterTestLayer(
+            {
+              runtime: runtime.runtime,
+              beforeSessionInstall: Effect.sync(() =>
+                Deferred.doneUnsafe(beforeInstallEntered, Effect.void),
+              ).pipe(Effect.andThen(Deferred.await(installBarrier))),
+            },
+            gateway.credentials,
           ),
         ),
       ),
@@ -2417,16 +2614,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           runtimeMode: "full-access",
           resumeCursor: { openCodeSessionId: "existing-session-1", cwd: "/repo/resume" },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.createCalls).toEqual([]);
@@ -2453,16 +2641,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         };
         const session = yield* adapter.startSession(input);
         return adapter.didResumeSession?.(input, session) ?? false;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(confirmed).toBe(false);
@@ -2490,16 +2669,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           interactionMode: "default",
           modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.createCalls).toEqual([]);
@@ -2532,16 +2702,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             runtimeMode: "full-access",
             resumeCursor: { openCodeSessionId: "existing-session-1", cwd: "/repo/resume" },
           });
-        }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
       ),
     ).rejects.toMatchObject({
       _tag: "ProviderAdapterRequestError",
@@ -2576,16 +2737,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             cwd: "/repo/target",
             runtimeMode: "full-access",
           });
-        }).pipe(
-          Effect.provide(
-            makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-              Layer.provideMerge(
-                ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-              ),
-              Layer.provideMerge(NodeServices.layer),
-            ),
-          ),
-        ),
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
       ),
     ).rejects.toThrow("native fork cannot cross cwd boundaries");
 
@@ -2610,16 +2762,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           sourceCwd: "/repo/source",
           runtimeMode: "full-access",
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.forkCalls).toEqual([{ sessionID: "source-session-1" }]);
@@ -2647,27 +2790,14 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           throw new Error("Expected OpenCode adapter to support command listing.");
         }
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, threadId);
 
         return yield* listCommands({
           provider: "opencode",
           threadId,
           cwd: process.cwd(),
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.commands.map((command) => command.name)).toEqual(["active-thread-command"]);
@@ -2692,16 +2822,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           provider: "opencode",
           cwd: process.cwd(),
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result).toEqual({
@@ -2730,16 +2851,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.createCalls[0]).toMatchObject({
@@ -2791,16 +2903,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
 
         return { events, readySession, runningSession };
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.promptCalls).toHaveLength(1);
@@ -2857,17 +2960,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
-        const turn = yield* adapter.sendTurn({
-          threadId,
-          input: "wait in the visible browser",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* startFullAccess(adapter, threadId);
+        const turn = yield* sendTestTurn(adapter, threadId, "wait in the visible browser");
 
         const interruptFiber = yield* adapter
           .interruptTurn(threadId, turn.turnId)
@@ -2890,15 +2984,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         expect(gateway.cancelledTurns).toHaveLength(1);
         yield* adapter.stopSession(threadId);
       }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provide(Layer.succeed(AgentGatewayCredentials, gateway.credentials)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
+        Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }, gateway.credentials)),
       ),
     );
   });
@@ -2906,15 +2992,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("replays assistant text when OpenCode sends delta before part snapshot and assistant role", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -2923,21 +3001,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-ordered-events"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-ordered-events"));
 
-        const turn = yield* adapter.sendTurn({
-          threadId: asThreadId("thread-ordered-events"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        const turn = yield* sendTestTurn(adapter, asThreadId("thread-ordered-events"), "hello");
 
         eventQueue.push({
           type: "message.part.delta",
@@ -2963,16 +3029,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        eventQueue.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            info: {
-              id: "assistant-message-1",
-              role: "assistant",
-            },
-          },
-        });
+        eventQueue.push(assistantRoleKnown("assistant-message-1"));
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -2989,30 +3046,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        eventQueue.push({
-          type: "session.status",
-          properties: {
-            sessionID: "opencode-session-1",
-            status: {
-              type: "idle",
-            },
-          },
-        });
+        eventQueue.push(sessionIdle());
 
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
 
         return { events, turn };
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.turn.turnId).toBeDefined();
@@ -3043,15 +3083,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("keeps a delta buffered after a role-unknown snapshot even when its suffix matches", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -3060,21 +3092,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-role-late-delta"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-role-late-delta"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-role-late-delta"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-role-late-delta"), "hello");
 
         eventQueue.push({
           type: "message.part.updated",
@@ -3097,16 +3117,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             delta: "lo",
           },
         });
-        eventQueue.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            info: {
-              id: "assistant-message-role-late",
-              role: "assistant",
-            },
-          },
-        });
+        eventQueue.push(assistantRoleKnown("assistant-message-role-late"));
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -3120,27 +3131,12 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        eventQueue.push({
-          type: "session.status",
-          properties: {
-            sessionID: "opencode-session-1",
-            status: { type: "idle" },
-          },
-        });
+        eventQueue.push(sessionIdle());
 
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -3164,15 +3160,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("filters synthetic and ignored text parts from assistant transcript", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -3181,32 +3169,11 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-synthetic-parts"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-synthetic-parts"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-synthetic-parts"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-synthetic-parts"), "hello");
 
-        eventQueue.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            info: {
-              id: "assistant-message-filtered",
-              role: "assistant",
-            },
-          },
-        });
+        eventQueue.push(assistantRoleKnown("assistant-message-filtered"));
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -3255,29 +3222,12 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             },
           },
         });
-        eventQueue.push({
-          type: "session.status",
-          properties: {
-            sessionID: "opencode-session-1",
-            status: {
-              type: "idle",
-            },
-          },
-        });
+        eventQueue.push(sessionIdle());
 
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -3302,15 +3252,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("sends plan-mode prompt instructions and captures tagged markdown as a proposed plan", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -3319,11 +3261,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-plan-events"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-plan-events"));
 
         yield* adapter.sendTurn({
           threadId: asThreadId("thread-plan-events"),
@@ -3336,16 +3274,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           },
         });
 
-        eventQueue.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            info: {
-              id: "assistant-message-plan",
-              role: "assistant",
-            },
-          },
-        });
+        eventQueue.push(assistantRoleKnown("assistant-message-plan"));
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -3366,16 +3295,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.promptCalls[0]).toMatchObject({ agent: "plan" });
@@ -3407,11 +3327,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-docx-attachment"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-docx-attachment"));
 
         yield* adapter.sendTurn({
           threadId: asThreadId("thread-docx-attachment"),
@@ -3431,16 +3347,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
             model: "openai/gpt-5.4",
           },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     const parts = runtime.promptCalls[0]?.parts as Array<Record<string, unknown>> | undefined;
@@ -3456,104 +3363,38 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(parts?.[0]?.text).toEqual(expect.stringContaining(".docx"));
   });
 
-  it("ignores a stale plan agent option when Synara interaction mode is default", async () => {
+  it.each([
+    ["ignores a stale plan agent option in default interaction mode", "plan", "build"],
+    ["preserves an explicitly selected agent", "reviewer", "reviewer"],
+  ])("%s", async (_name, selectedAgent, expectedAgent) => {
     const runtime = createMockOpenCodeRuntime();
 
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-stale-plan-agent"),
-          runtimeMode: "full-access",
-        });
-
+        const threadId = asThreadId("thread-agent-selection");
+        yield* startFullAccess(adapter, threadId);
         yield* adapter.sendTurn({
-          threadId: asThreadId("thread-stale-plan-agent"),
+          threadId,
           input: "implement this",
           interactionMode: "default",
           attachments: [],
           modelSelection: {
             provider: "opencode",
             model: "openai/gpt-5.4",
-            options: {
-              agent: "plan",
-            },
+            options: { agent: selectedAgent },
           },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
-    expect(runtime.promptCalls[0]).toMatchObject({
-      agent: "build",
-    });
-  });
-
-  it("preserves explicitly selected OpenCode agents", async () => {
-    const runtime = createMockOpenCodeRuntime();
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-explicit-agent"),
-          runtimeMode: "full-access",
-        });
-
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-explicit-agent"),
-          input: "use custom agent",
-          interactionMode: "default",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-            options: {
-              agent: "reviewer",
-            },
-          },
-        });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(runtime.promptCalls[0]).toMatchObject({
-      agent: "reviewer",
-    });
+    expect(runtime.promptCalls[0]).toMatchObject({ agent: expectedAgent });
   });
 
   it("does not capture tagged markdown as a proposed plan outside plan mode", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -3562,33 +3403,15 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-default-tagged-plan"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-default-tagged-plan"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-default-tagged-plan"),
-          input: "show an example tagged block",
-          interactionMode: "default",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(
+          adapter,
+          asThreadId("thread-default-tagged-plan"),
+          "show an example tagged block",
+        );
 
-        eventQueue.push({
-          type: "message.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            info: {
-              id: "assistant-message-default-plan",
-              role: "assistant",
-            },
-          },
-        });
+        eventQueue.push(assistantRoleKnown("assistant-message-default-plan"));
         eventQueue.push({
           type: "message.part.updated",
           properties: {
@@ -3609,16 +3432,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -3637,63 +3451,62 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
   });
 
-  it("emits context usage from OpenCode assistant message updates", async () => {
+  it("projects context usage once for identical assistant message updates", async () => {
+    const sentinelText = "usage-dedup-observation-complete";
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime({
       inventory: makeInventoryWithContextLimit({ contextLimit: 200_000 }),
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil(
+            (event) => event.type === "content.delta" && event.payload.delta === sentinelText,
+          ),
+          Stream.runCollect,
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-usage-events"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-usage-dedup"));
 
-        const turn = yield* adapter.sendTurn({
-          threadId: asThreadId("thread-usage-events"),
-          input: "count tokens",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
+        const turn = yield* sendTestTurn(adapter, asThreadId("thread-usage-dedup"), "count tokens");
+
+        const message = assistantMessageUpdated();
+        eventQueue.push(message);
+        eventQueue.push(message);
+        // This later text proves both usage updates passed through the serial event pump.
+        eventQueue.push({
+          type: "message.part.updated",
+          properties: {
+            sessionID: "opencode-session-1",
+            part: {
+              id: "usage-dedup-sentinel-part",
+              messageID: message.properties.info.id,
+              type: "text",
+              text: sentinelText,
+              time: { start: 1 },
+            },
           },
         });
 
-        eventQueue.push(assistantMessageUpdated());
-
-        const events = Array.from(yield* Fiber.join(eventsFiber));
+        const runtimeEvents = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
-        return { events, turn };
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+        return { events: runtimeEvents, turn };
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
-    const usageEvent = result.events.find((event) => event.type === "thread.token-usage.updated");
-    expect(usageEvent).toMatchObject({
+    expect(result.events.at(-1)).toMatchObject({
+      type: "content.delta",
+      payload: { streamKind: "assistant_text", delta: sentinelText },
+    });
+    const usageEvents = result.events.filter(
+      (event) => event.type === "thread.token-usage.updated",
+    );
+    expect(usageEvents).toHaveLength(1);
+    expect(usageEvents[0]).toMatchObject({
       type: "thread.token-usage.updated",
       turnId: result.turn.turnId,
       payload: {
@@ -3718,101 +3531,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
   });
 
-  it("does not emit duplicate usage for identical assistant message updates", async () => {
-    const sentinelText = "usage-dedup-observation-complete";
-    const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime({
-      inventory: makeInventoryWithContextLimit({ contextLimit: 200_000 }),
-    });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
-
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* adapter.streamEvents.pipe(
-          Stream.takeUntil(
-            (event) => event.type === "content.delta" && event.payload.delta === sentinelText,
-          ),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-usage-dedup"),
-          runtimeMode: "full-access",
-        });
-
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-usage-dedup"),
-          input: "count tokens",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
-
-        const message = assistantMessageUpdated();
-        eventQueue.push(message);
-        eventQueue.push(message);
-        // This later text proves both usage updates passed through the serial event pump.
-        eventQueue.push({
-          type: "message.part.updated",
-          properties: {
-            sessionID: "opencode-session-1",
-            part: {
-              id: "usage-dedup-sentinel-part",
-              messageID: message.properties.info.id,
-              type: "text",
-              text: sentinelText,
-              time: { start: 1 },
-            },
-          },
-        });
-
-        const runtimeEvents = Array.from(yield* Fiber.join(eventsFiber));
-        eventQueue.close();
-        return runtimeEvents;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(events.at(-1)).toMatchObject({
-      type: "content.delta",
-      payload: { streamKind: "assistant_text", delta: sentinelText },
-    });
-    expect(events.filter((event) => event.type === "thread.token-usage.updated")).toHaveLength(1);
-  });
-
   it("maps OpenCode todo updates into shared turn tasks", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const events = await Effect.runPromise(
       Effect.gen(function* () {
@@ -3821,21 +3543,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-todo-updated"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-todo-updated"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-todo-updated"),
-          input: "work through todos",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-todo-updated"), "work through todos");
 
         eventQueue.push({
           type: "todo.updated",
@@ -3852,16 +3562,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const runtimeEvents = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return runtimeEvents;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     const taskEvent = events.find((event) => event.type === "turn.tasks.updated");
@@ -3875,119 +3576,6 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     }
   });
 
-  it("streams and completes turns from newer OpenCode session.next events", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 6)).pipe(
-          Effect.forkChild,
-        );
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-next-events"),
-          runtimeMode: "full-access",
-        });
-
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-next-events"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
-
-        eventQueue.push({
-          id: "evt-next-text-delta",
-          type: "session.next.text.delta",
-          properties: {
-            timestamp: 1,
-            sessionID: "opencode-session-1",
-            delta: "Hello",
-          },
-        });
-        eventQueue.push({
-          id: "evt-next-text-ended",
-          type: "session.next.text.ended",
-          properties: {
-            timestamp: 2,
-            sessionID: "opencode-session-1",
-            text: "Hello",
-          },
-        });
-        eventQueue.push({
-          id: "evt-next-step-ended",
-          type: "session.next.step.ended",
-          properties: {
-            timestamp: 3,
-            sessionID: "opencode-session-1",
-            finish: "stop",
-            cost: 0.025,
-            tokens: {
-              input: 0,
-              output: 0,
-              reasoning: 0,
-              cache: {
-                read: 0,
-                write: 0,
-              },
-            },
-          },
-        });
-
-        const events = Array.from(yield* Fiber.join(eventsFiber));
-        eventQueue.close();
-        return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(result.map((event) => event.type)).toEqual([
-      "session.started",
-      "thread.started",
-      "turn.started",
-      "content.delta",
-      "item.completed",
-      "turn.completed",
-    ]);
-    expect(result[3]).toMatchObject({
-      type: "content.delta",
-      payload: {
-        streamKind: "assistant_text",
-        delta: "Hello",
-      },
-    });
-    expect(result[4]).toMatchObject({
-      type: "item.completed",
-      payload: {
-        itemType: "assistant_message",
-        detail: "Hello",
-      },
-    });
-  });
-
   it("enforces Plan permissions under full access and restores them for Debug", async () => {
     const runtime = createMockOpenCodeRuntime();
 
@@ -3995,7 +3583,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         const threadId = asThreadId("thread-plan-permissions");
-        yield* adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
+        yield* startFullAccess(adapter, threadId);
         yield* adapter.sendTurn({
           threadId,
           input: "Plan the change",
@@ -4011,16 +3599,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           interactionMode: "debug",
           modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
         });
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.updateCalls).toEqual([
@@ -4042,25 +3621,14 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         "opencode-session-1": [{ id: "opencode-child-1" }],
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         const threadId = asThreadId("thread-child-permission");
-        yield* adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Delegate a read-only check",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "Delegate a read-only check");
         eventQueue.push({
           type: "permission.asked",
           properties: {
@@ -4074,16 +3642,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         });
         yield* Effect.sleep(20);
         eventQueue.close();
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.permissionReplyCalls).toContainEqual({
@@ -4119,16 +3678,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           resumeCursor: { openCodeSessionId: "existing-session-1", cwd: process.cwd() },
         });
         yield* Effect.sleep(20);
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.permissionReplyCalls).toContainEqual({
@@ -4170,58 +3720,13 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         });
         yield* Effect.sleep(20);
         eventQueue.close();
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(runtime.permissionReplyCalls).toContainEqual({
       requestID: "resumed-root-permission",
       reply: "reject",
     });
-  });
-
-  it("re-subscribes when the OpenCode event stream ends cleanly", async () => {
-    const connectedQueue = createSubscribedEventQueue();
-    const endedStream = {
-      async *[Symbol.asyncIterator]() {
-        return;
-      },
-    };
-    const runtime = createMockOpenCodeRuntime({
-      eventSubscriptions: [endedStream, connectedQueue.stream],
-    });
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-event-reconnect"),
-          runtimeMode: "full-access",
-        });
-        yield* Effect.sleep(300);
-        connectedQueue.close();
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(runtime.eventSubscribeCallCount).toBeGreaterThanOrEqual(2);
   });
 
   it("fails a full-access turn instead of falling back to a visible approval", async () => {
@@ -4231,13 +3736,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         throw new Error("permission endpoint unavailable");
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const eventTypes = await Effect.runPromise(
       Effect.gen(function* () {
@@ -4246,13 +3745,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
         const threadId = asThreadId("thread-full-access-reply-failure");
-        yield* adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Run a command",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "Run a command");
         eventQueue.push({
           type: "permission.asked",
           properties: {
@@ -4267,16 +3761,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events.map((event) => event.type);
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(eventTypes).toEqual([
@@ -4291,15 +3776,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("auto-approves OpenCode permission asks in full access without surfacing approvals", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -4308,21 +3785,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-full-access-permission"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-full-access-permission"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-full-access-permission"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-full-access-permission"), "hello");
 
         eventQueue.push({
           id: "evt-permission-asked",
@@ -4386,16 +3851,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -4406,21 +3862,21 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       "item.completed",
       "turn.completed",
     ]);
+    expect(result[3]).toMatchObject({
+      type: "content.delta",
+      payload: { streamKind: "assistant_text", delta: "Hello" },
+    });
+    expect(result[4]).toMatchObject({
+      type: "item.completed",
+      payload: { itemType: "assistant_message", detail: "Hello" },
+    });
     expect(runtime.permissionReplyCalls).toEqual([{ requestID: "permission-1", reply: "once" }]);
   });
 
   it("suppresses a permission.replied echo that arrives after turn teardown", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -4429,21 +3885,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-late-permission-echo"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-late-permission-echo"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-late-permission-echo"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-late-permission-echo"), "hello");
 
         // Auto-approved ask at the tail of the turn; the reply echo has not arrived yet
         // when the turn completes and active-turn state is torn down.
@@ -4531,16 +3975,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -4557,157 +3992,62 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     ]);
   });
 
-  it("surfaces OpenCode permission asks as approvals in approval-required mode", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
-          Effect.forkChild,
-        );
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-approval-required-permission"),
-          runtimeMode: "approval-required",
-        });
-
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-approval-required-permission"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
-
-        eventQueue.push({
-          id: "evt-permission-asked",
-          type: "permission.asked",
-          properties: {
-            id: "permission-1",
-            sessionID: "opencode-session-1",
-            permission: "bash",
-            patterns: ["rm -rf *"],
-            metadata: {},
-            always: [],
-          },
-        });
-
-        const events = Array.from(yield* Fiber.join(eventsFiber));
-        eventQueue.close();
-        return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(result.map((event) => event.type)).toEqual([
-      "session.started",
-      "thread.started",
-      "turn.started",
-      "request.opened",
-    ]);
-    expect(result[3]).toMatchObject({
-      type: "request.opened",
-      payload: {
-        requestType: "command_execution_approval",
-        detail: "rm -rf *",
-      },
-    });
-    expect(runtime.permissionReplyCalls).toEqual([]);
-  });
-
   // Permissions outside bash/read/edit used to be classified as "unknown", which
   // maps to no approval kind: the card never rendered and the turn hung forever.
-  it("classifies non-file, non-command OpenCode permissions as tool approvals", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+  it.each([
+    ["bash", "rm -rf *", "command_execution_approval"],
+    ["webfetch", "https://example.com", "tool_approval"],
+  ])(
+    "surfaces OpenCode %s permission asks as %s approvals in approval-required mode",
+    async (permission, pattern, requestType) => {
+      const eventQueue = createSubscribedEventQueue();
+      const runtime = createMockOpenCodeRuntime();
+      routeEventsTo(runtime, eventQueue);
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
-          Effect.forkChild,
-        );
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-tool-permission"),
-          runtimeMode: "approval-required",
-        });
-
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-tool-permission"),
-          input: "hello",
-          attachments: [],
-          modelSelection: {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
+            Effect.forkChild,
+          );
+          const threadId = asThreadId("thread-approval-required-permission");
+          yield* adapter.startSession({
             provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "hello");
+          eventQueue.push({
+            id: "evt-permission-asked",
+            type: "permission.asked",
+            properties: {
+              id: "permission-1",
+              sessionID: "opencode-session-1",
+              permission,
+              patterns: [pattern],
+              metadata: {},
+              always: [],
+            },
+          });
+          const events = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return events;
+        }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+      );
 
-        eventQueue.push({
-          id: "evt-permission-asked-tool",
-          type: "permission.asked",
-          properties: {
-            id: "permission-tool-1",
-            sessionID: "opencode-session-1",
-            permission: "webfetch",
-            patterns: ["https://example.com"],
-            metadata: {},
-            always: [],
-          },
-        });
-
-        const events = Array.from(yield* Fiber.join(eventsFiber));
-        eventQueue.close();
-        return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(result[3]).toMatchObject({
-      type: "request.opened",
-      payload: { requestType: "tool_approval" },
-    });
-  });
+      expect(result.map((event) => event.type)).toEqual([
+        "session.started",
+        "thread.started",
+        "turn.started",
+        "request.opened",
+      ]);
+      expect(result[3]).toMatchObject({
+        type: "request.opened",
+        payload: { requestType, detail: pattern },
+      });
+      expect(runtime.permissionReplyCalls).toEqual([]);
+    },
+  );
 
   it("confirms a human permission reply from permission.list and continues the same turn", async () => {
     const eventQueue = createSubscribedEventQueue();
@@ -4719,13 +4059,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       },
       permissionList: async () => ({ data: [] }),
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -4736,12 +4070,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           threadId,
           runtimeMode: "approval-required",
         });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Search the web",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* sendTestTurn(adapter, threadId, "Search the web");
 
         const openedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
           Effect.forkChild,
@@ -4826,15 +4155,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         return [...opened, ...continued];
       }).pipe(
         Effect.provide(
-          makeOpenCodeAdapterLive({
+          makeAdapterTestLayer({
             runtime: runtime.runtime,
             permissionReplyAckDelaysMs: [],
-          }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
+          }),
         ),
       ),
     );
@@ -4893,13 +4217,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         return { data: [permission] };
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -4910,12 +4228,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           threadId,
           runtimeMode: "approval-required",
         });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Inspect status",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* sendTestTurn(adapter, threadId, "Inspect status");
         const openedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
           Effect.forkChild,
         );
@@ -4951,15 +4264,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         return { conflictingResponse, resolved };
       }).pipe(
         Effect.provide(
-          makeOpenCodeAdapterLive({
+          makeAdapterTestLayer({
             runtime: runtime.runtime,
             permissionReplyAckDelaysMs: [],
-          }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
+          }),
         ),
       ),
     );
@@ -4990,13 +4298,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       always: [],
     } satisfies PermissionRequest;
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const exit = await Effect.runPromiseExit(
       Effect.gen(function* () {
@@ -5010,12 +4312,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           threadId,
           runtimeMode: "approval-required",
         });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Inspect status",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
+        yield* sendTestTurn(adapter, threadId, "Inspect status");
         eventQueue.push({ type: "permission.asked", properties: permission });
         yield* Fiber.join(openedFiber);
 
@@ -5040,15 +4337,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         yield* Effect.sleep(25);
       }).pipe(
         Effect.provide(
-          makeOpenCodeAdapterLive({
+          makeAdapterTestLayer({
             runtime: runtime.runtime,
             runtimeEventBufferCapacity: 1,
-          }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
+          }),
         ),
         Effect.timeout("1 second"),
       ),
@@ -5057,205 +4349,95 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     expect(exit).toMatchObject({ _tag: "Success" });
   });
 
-  it("fails acknowledgement without consuming a permission that the runtime still lists", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    let replySubmitted = false;
-    let keepPending = true;
-    const permission = {
-      id: "permission-still-pending-1",
-      sessionID: "opencode-session-1",
-      permission: "bash",
-      patterns: ["git status"],
-      metadata: {},
-      always: [],
-    } satisfies PermissionRequest;
-    const runtime = createMockOpenCodeRuntime({
-      permissionReply: async () => {
-        replySubmitted = true;
-        return { data: null };
-      },
-      permissionList: async () => ({
-        data: replySubmitted && keepPending ? [permission] : [],
-      }),
-    });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+  it.each(["still lists the permission", "fails to list permissions"] as const)(
+    "keeps a permission actionable when acknowledgement %s",
+    async (ackProblem) => {
+      const eventQueue = createSubscribedEventQueue();
+      let replySubmitted = false;
+      let ackBroken = true;
+      const permission = {
+        id: "permission-ack-failure-1",
+        sessionID: "opencode-session-1",
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: {},
+        always: [],
+      } satisfies PermissionRequest;
+      const runtime = createMockOpenCodeRuntime({
+        permissionReply: async () => {
+          replySubmitted = true;
+          return { data: null };
+        },
+        permissionList: async () => {
+          if (replySubmitted && ackBroken) {
+            if (ackProblem === "fails to list permissions") {
+              throw new Error("permission.list unavailable");
+            }
+            return { data: [permission] };
+          }
+          return { data: [] };
+        },
+      });
+      routeEventsTo(runtime, eventQueue);
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const threadId = asThreadId("thread-human-permission-still-pending");
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "approval-required",
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Inspect status",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
-        const openedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
-          Effect.forkChild,
-        );
-        eventQueue.push({ type: "permission.asked", properties: permission });
-        yield* Fiber.join(openedFiber);
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const threadId = asThreadId("thread-human-permission-ack-failure");
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "Inspect status");
+          const openedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
+            Effect.forkChild,
+          );
+          eventQueue.push({ type: "permission.asked", properties: permission });
+          yield* Fiber.join(openedFiber);
 
-        const firstResponse = yield* adapter
-          .respondToRequest(threadId, ApprovalRequestId.makeUnsafe(permission.id), "accept")
-          .pipe(Effect.result);
-        keepPending = false;
-        const resolvedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 1)).pipe(
-          Effect.forkChild,
-        );
-        yield* adapter.respondToRequest(
-          threadId,
-          ApprovalRequestId.makeUnsafe(permission.id),
-          "accept",
-        );
-        const resolved = Array.from(yield* Fiber.join(resolvedFiber));
-        eventQueue.close();
-        return { firstResponse, resolved };
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({
-            runtime: runtime.runtime,
-            permissionReplyAckDelaysMs: [],
-          }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
+          const firstResponse = yield* adapter
+            .respondToRequest(threadId, ApprovalRequestId.makeUnsafe(permission.id), "accept")
+            .pipe(Effect.result);
+          ackBroken = false;
+          const resolvedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 1)).pipe(
+            Effect.forkChild,
+          );
+          yield* adapter.respondToRequest(
+            threadId,
+            ApprovalRequestId.makeUnsafe(permission.id),
+            "accept",
+          );
+          const resolved = Array.from(yield* Fiber.join(resolvedFiber));
+          eventQueue.close();
+          return { firstResponse, resolved };
+        }).pipe(
+          Effect.provide(
+            makeAdapterTestLayer({ runtime: runtime.runtime, permissionReplyAckDelaysMs: [] }),
           ),
         ),
-      ),
-    );
+      );
 
-    expect(result.firstResponse._tag).toBe("Failure");
-    if (result.firstResponse._tag === "Failure") {
-      expect(result.firstResponse.failure).toMatchObject({
-        _tag: "ProviderAdapterRequestError",
-        method: "permission.reply.acknowledge",
-      });
-    }
-    expect(result.resolved).toHaveLength(1);
-    expect(result.resolved[0]?.type).toBe("request.resolved");
-    expect(runtime.permissionReplyCalls).toEqual([
-      { requestID: permission.id, reply: "once" },
-      { requestID: permission.id, reply: "once" },
-    ]);
-  });
-
-  it("keeps a permission actionable when acknowledgement listing fails", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    let replySubmitted = false;
-    let listFails = true;
-    const permission = {
-      id: "permission-list-failure-1",
-      sessionID: "opencode-session-1",
-      permission: "websearch",
-      patterns: ["Synara"],
-      metadata: {},
-      always: [],
-    } satisfies PermissionRequest;
-    const runtime = createMockOpenCodeRuntime({
-      permissionReply: async () => {
-        replySubmitted = true;
-        return { data: null };
-      },
-      permissionList: async () => {
-        if (replySubmitted && listFails) {
-          throw new Error("permission.list unavailable");
-        }
-        return { data: [] };
-      },
-    });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const threadId = asThreadId("thread-human-permission-list-failure");
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "approval-required",
+      expect(result.firstResponse._tag).toBe("Failure");
+      if (result.firstResponse._tag === "Failure") {
+        expect(result.firstResponse.failure).toMatchObject({
+          _tag: "ProviderAdapterRequestError",
+          method: "permission.reply.acknowledge",
         });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "Search docs",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
-        const openedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 4)).pipe(
-          Effect.forkChild,
-        );
-        eventQueue.push({ type: "permission.asked", properties: permission });
-        yield* Fiber.join(openedFiber);
-
-        const firstResponse = yield* adapter
-          .respondToRequest(threadId, ApprovalRequestId.makeUnsafe(permission.id), "accept")
-          .pipe(Effect.result);
-        listFails = false;
-        const resolvedFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 1)).pipe(
-          Effect.forkChild,
-        );
-        yield* adapter.respondToRequest(
-          threadId,
-          ApprovalRequestId.makeUnsafe(permission.id),
-          "accept",
-        );
-        yield* Fiber.join(resolvedFiber);
-        eventQueue.close();
-        return firstResponse;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({
-            runtime: runtime.runtime,
-            permissionReplyAckDelaysMs: [],
-          }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
-    );
-
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") {
-      expect(result.failure).toMatchObject({
-        _tag: "ProviderAdapterRequestError",
-        method: "permission.reply.acknowledge",
-      });
-    }
-  });
+      }
+      expect(result.resolved).toHaveLength(1);
+      expect(result.resolved[0]?.type).toBe("request.resolved");
+      expect(runtime.permissionReplyCalls).toEqual([
+        { requestID: permission.id, reply: "once" },
+        { requestID: permission.id, reply: "once" },
+      ]);
+    },
+  );
 
   it("keeps newer OpenCode tool-call steps attached to the active turn", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -5264,21 +4446,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-next-tool-call"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-next-tool-call"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-next-tool-call"),
-          input: "inspect files",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-next-tool-call"), "inspect files");
 
         eventQueue.push({
           id: "evt-next-step-tool-calls",
@@ -5319,16 +4489,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -5350,38 +4511,18 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("forwards OpenCode child-session tool activity created by task parts", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
-        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 5)).pipe(
+        const eventsFiber = yield* Stream.runCollect(Stream.take(adapter.streamEvents, 7)).pipe(
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-child-session-tools"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-child-session-tools"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-child-session-tools"),
-          input: "inspect files",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-child-session-tools"), "inspect files");
 
         eventQueue.push({
           type: "message.part.updated",
@@ -5439,27 +4580,22 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
+    // Ingestion sees the launch turn before the child starts its own turn.
     expect(result.map((event) => event.type)).toEqual([
       "session.started",
       "thread.started",
       "turn.started",
       "item.updated",
+      "turn.started",
+      "item.completed",
       "item.completed",
     ]);
     expect(result[3]).toMatchObject({
       type: "item.updated",
+      turnId: result[2]?.turnId,
       payload: {
         itemType: "collab_agent_tool_call",
         status: "inProgress",
@@ -5467,8 +4603,22 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       },
     });
     expect(result[4]).toMatchObject({
+      type: "turn.started",
+      providerRefs: {
+        providerThreadId: "child-session-1",
+        providerParentThreadId: "thread-child-session-tools",
+      },
+    });
+    expect(result[5]).toMatchObject({
       type: "item.completed",
-      turnId: result[2]?.turnId,
+      payload: {
+        itemType: "user_message",
+        status: "completed",
+        detail: "Explore changelog files.",
+      },
+    });
+    expect(result[6]).toMatchObject({
+      type: "item.completed",
       payload: {
         itemType: "dynamic_tool_call",
         status: "completed",
@@ -5480,15 +4630,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
   it("projects newer OpenCode shell step events as command executions", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -5497,21 +4639,9 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
           Effect.forkChild,
         );
 
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId: asThreadId("thread-next-shell"),
-          runtimeMode: "full-access",
-        });
+        yield* startFullAccess(adapter, asThreadId("thread-next-shell"));
 
-        yield* adapter.sendTurn({
-          threadId: asThreadId("thread-next-shell"),
-          input: "inspect files",
-          attachments: [],
-          modelSelection: {
-            provider: "opencode",
-            model: "openai/gpt-5.4",
-          },
-        });
+        yield* sendTestTurn(adapter, asThreadId("thread-next-shell"), "inspect files");
 
         eventQueue.push({
           id: "evt-next-shell-started",
@@ -5537,16 +4667,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         const events = Array.from(yield* Fiber.join(eventsFiber));
         eventQueue.close();
         return events;
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: runtime.runtime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-adapter-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
     );
 
     expect(result.map((event) => event.type)).toEqual([
@@ -5599,30 +4720,12 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
         return yield* Effect.gen(function* () {
-          const session = yield* adapter.startSession({
-            provider: "opencode",
-            threadId: asThreadId("thread-stalled-inventory"),
-            runtimeMode: "full-access",
-          });
-          const turn = yield* adapter.sendTurn({
-            threadId: session.threadId,
-            input: "hello",
-            attachments: [],
-            modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-          });
+          const session = yield* startFullAccess(adapter, asThreadId("thread-stalled-inventory"));
+          const turn = yield* sendTestTurn(adapter, session.threadId, "hello");
           yield* adapter.stopSession(session.threadId);
           return { session, turn };
         }).pipe(Effect.timeoutOption("1 second"));
-      }).pipe(
-        Effect.provide(
-          makeOpenCodeAdapterLive({ runtime: stalledRuntime }).pipe(
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), { prefix: "opencode-inventory-test-" }),
-            ),
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-      ),
+      }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: stalledRuntime }))),
     );
 
     expect(Option.isSome(result)).toBe(true);
@@ -5757,15 +4860,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();
     const gateway = makeGatewayCredentials();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -5863,13 +4958,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         return { data: messageSnapshot };
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const eventTypes = await Effect.runPromise(
       Effect.gen(function* () {
@@ -5994,13 +5083,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         };
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const eventTypes = await Effect.runPromise(
       Effect.gen(function* () {
@@ -6088,13 +5171,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       // while several final text parts are arriving over SSE.
       messages: async () => ({ data: [] }),
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const events = await Effect.runPromise(
       Effect.gen(function* () {
@@ -6212,13 +5289,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const runtime = createMockOpenCodeRuntime({
       messages: async () => ({ data: messageSnapshot }),
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -6354,13 +5425,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
         });
       },
     });
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -6521,16 +5586,10 @@ describe("OpenCode background subagent tasks", () => {
 
   async function runWithAdapter<A, E>(
     runtime: ReturnType<typeof createMockOpenCodeRuntime>,
-    eventQueue: ReturnType<typeof createSubscribedEventQueue>,
+    eventQueue: ReturnType<typeof createSubscribedEventQueue> | undefined,
     program: (adapter: OpenCodeAdapterShape, threadId: ThreadId) => Effect.Effect<A, E>,
   ): Promise<A> {
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: { subscribe: () => Promise<{ stream: AsyncIterable<unknown> }> };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
+    if (eventQueue !== undefined) routeEventsTo(runtime, eventQueue);
     return await Effect.runPromise(
       Effect.gen(function* () {
         const adapter = yield* OpenCodeAdapter;
@@ -6609,7 +5668,7 @@ describe("OpenCode background subagent tasks", () => {
       payload: {
         taskId: "child-session-1",
         description: "Explore the codebase",
-        taskType: "subagent",
+        taskType: "local_agent",
         subagentType: "explore",
         toolUseId: "call-child-session-1",
       },
@@ -6703,8 +5762,64 @@ describe("OpenCode background subagent tasks", () => {
     expect(events[0]).toMatchObject({
       payload: { taskId: "child-session-1", status: "completed" },
     });
+    expect(events[0]?.providerRefs).toBeUndefined();
     expect(events[1]).toMatchObject({ payload: { state: "completed" } });
   });
+
+  it.each([
+    ["succeeded", "completed", "completed"],
+    ["failed", "failed", "failed"],
+    ["interrupted", "stopped", "interrupted"],
+  ] as const)(
+    "settles the launcher task and child turn after a V2 execution %s",
+    async (outcome, taskStatus, turnState) => {
+      const eventQueue = createSubscribedEventQueue();
+      const runtime = createMockOpenCodeRuntime();
+      const childSessionId = "child-session-1";
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil(
+              (event) =>
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === childSessionId,
+            ),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          eventQueue.push({
+            type: "synara.opencode.execution",
+            properties: { sessionID: childSessionId, outcome },
+          });
+          eventQueue.push({
+            type: "session.compacted",
+            properties: { sessionID: "opencode-session-1" },
+          });
+
+          const result = Array.from(yield* Fiber.join(collected));
+          eventQueue.close();
+          return result;
+        }),
+      );
+
+      expect(events.filter((event) => event.type === "turn.completed")).toEqual([
+        expect.objectContaining({
+          providerRefs: expect.objectContaining({ providerThreadId: childSessionId }),
+          payload: expect.objectContaining({ state: turnState }),
+        }),
+      ]);
+      const taskStarted = events.find((event) => event.type === "task.started");
+      const taskCompleted = events.find((event) => event.type === "task.completed");
+      expect(taskCompleted).toMatchObject({
+        turnId: taskStarted?.turnId,
+        payload: { taskId: childSessionId, status: taskStatus },
+      });
+      expect(taskCompleted?.providerRefs).toBeUndefined();
+    },
+  );
 
   it("tracks a resumed background child after its previous task settled", async () => {
     const eventQueue = createSubscribedEventQueue();
@@ -6761,59 +5876,6 @@ describe("OpenCode background subagent tasks", () => {
     });
     expect(events[4]).toMatchObject({ payload: { status: "running", isBackgrounded: true } });
     expect(events[5]).toMatchObject({ payload: { status: "stopped" } });
-  });
-
-  it("settles the background task as failed from a synthetic parent text part", async () => {
-    const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
-
-    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
-      Effect.gen(function* () {
-        const eventsFiber = yield* Stream.runCollect(
-          Stream.take(Stream.filter(adapter.streamEvents, onlyTaskEvents), 3),
-        ).pipe(Effect.forkChild);
-
-        yield* adapter.startSession({
-          provider: "opencode",
-          threadId,
-          runtimeMode: "full-access",
-        });
-        yield* adapter.sendTurn({
-          threadId,
-          input: "spawn a background agent",
-          attachments: [],
-          modelSelection: { provider: "opencode", model: "openai/gpt-5.4" },
-        });
-
-        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
-        pushOpenCodePart(eventQueue, {
-          id: "part-synthetic-1",
-          messageID: "user-message-synthetic",
-          sessionID: "opencode-session-1",
-          type: "text",
-          synthetic: true,
-          text: '<task id="child-session-1" state="error"><summary>Background task failed: exploded</summary><task_error>boom</task_error></task>',
-          time: { start: 1 },
-        } as unknown as Part);
-
-        const collected = Array.from(yield* Fiber.join(eventsFiber));
-        eventQueue.close();
-        return collected;
-      }),
-    );
-
-    expect(events.map((event) => event.type)).toEqual([
-      "task.started",
-      "task.updated",
-      "task.completed",
-    ]);
-    expect(events[2]).toMatchObject({
-      payload: {
-        taskId: "child-session-1",
-        status: "failed",
-        summary: "Background task failed: exploded",
-      },
-    });
   });
 
   it("preserves a background failure reported after the child went idle", async () => {
@@ -6951,5 +6013,1849 @@ describe("OpenCode background subagent tasks", () => {
     expect(events[0]).toMatchObject({
       payload: { taskId: "child-session-1", status: "stopped" },
     });
+  });
+
+  it("routes a task child session to its own child thread turn and brief", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(
+            adapter.streamEvents,
+            (event) =>
+              event.type === "turn.completed" &&
+              event.providerRefs?.providerThreadId === "child-session-1",
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+
+        pushOpenCodePart(eventQueue, {
+          id: "parent-task-part",
+          messageID: "assistant-message-1",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "task-call-1",
+          state: {
+            status: "running",
+            title: "Audit storage",
+            input: {
+              description: "Audit storage",
+              prompt: "Find where sessions are stored",
+              subagent_type: "explore",
+            },
+            metadata: { sessionId: "child-session-1", parentSessionId: "opencode-session-1" },
+            time: { start: 1 },
+          },
+        } as unknown as Part);
+
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "child-session-1",
+            info: { id: "child-message-1", role: "assistant" },
+          },
+        });
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "child-text-part",
+            messageID: "child-message-1",
+            sessionID: "child-session-1",
+            type: "text",
+            text: "Found it.",
+            time: { start: 2, end: 3 },
+          } as unknown as Part,
+          "child-session-1",
+        );
+
+        eventQueue.push({
+          type: "session.idle",
+          properties: { sessionID: "child-session-1" },
+        });
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childRefs = {
+      providerThreadId: "child-session-1",
+      providerParentThreadId: "thread-background-tasks",
+    };
+    const childTurnStarted = events.find(
+      (event) =>
+        event.type === "turn.started" && event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childTurnStarted?.providerRefs).toMatchObject(childRefs);
+
+    const brief = events.find(
+      (event) =>
+        event.type === "item.completed" &&
+        (event.payload as { itemType?: string }).itemType === "user_message",
+    );
+    expect(brief?.providerRefs).toMatchObject(childRefs);
+    expect((brief?.payload as { detail?: string }).detail).toBe("Find where sessions are stored");
+
+    const childText = events.find(
+      (event) =>
+        event.type === "content.delta" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect((childText?.payload as { delta?: string }).delta).toBe("Found it.");
+
+    const childTurnCompleted = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childTurnCompleted?.payload).toMatchObject({ state: "completed" });
+
+    // The launching thread's collab entry names the child session so the web
+    // creates and lists the child thread.
+    const collabItem = events.find(
+      (event) =>
+        event.type === "item.updated" &&
+        (event.payload as { itemType?: string }).itemType === "collab_agent_tool_call",
+    );
+    const data = (collabItem?.payload as { data?: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ receiverThreadId: "child-session-1" });
+
+    // The child's idle never completes the launching turn.
+    const parentTurnCompleted = events.find(
+      (event) =>
+        event.type === "turn.completed" && event.providerRefs?.providerThreadId === undefined,
+    );
+    expect(parentTurnCompleted).toBeUndefined();
+  });
+
+  it("keeps a child settled through late compaction and opens a turn when work resumes", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.takeUntil((event) => event.type === "content.delta"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({ type: "session.idle", properties: { sessionID: childSessionId } });
+        eventQueue.push({ type: "session.compacted", properties: { sessionID: childSessionId } });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "busy" } },
+        });
+        eventQueue.push({
+          type: "session.next.text.delta",
+          properties: { timestamp: 1, sessionID: childSessionId, delta: "Resuming work" },
+        });
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const started = events.filter((event) => event.type === "turn.started");
+    expect(started).toHaveLength(2);
+    expect(events.find((event) => event.type === "turn.completed")?.turnId).toBe(
+      started[0]?.turnId,
+    );
+    const compacted = events.find((event) => event.type === "thread.state.changed");
+    expect(compacted?.payload).toMatchObject({ state: "compacted" });
+    expect(compacted?.turnId).toBeUndefined();
+    expect(events.at(-1)).toMatchObject({
+      turnId: started[1]?.turnId,
+      payload: { delta: "Resuming work" },
+    });
+  });
+
+  it("confirms a child permission on its own turn when permission.list acknowledges the reply", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime({ permissionList: async () => ({ data: [] }) });
+    const childSessionId = "child-session-1";
+    const requestId = ApprovalRequestId.makeUnsafe("child-permission-1");
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const eventsFiber = yield* adapter.streamEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "request.opened" || event.type === "request.resolved",
+          ),
+          Stream.tap((event) =>
+            event.type === "request.opened" ? Deferred.succeed(opened, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "request.resolved"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "approval-required",
+        });
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: requestId,
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Deferred.await(opened);
+        yield* adapter.respondToRequest(threadId, requestId, "accept");
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    expect(events[0]).toMatchObject({
+      type: "request.opened",
+      providerRefs: { providerThreadId: childSessionId },
+      requestId,
+    });
+    expect(events[1]).toMatchObject({
+      type: "request.resolved",
+      providerRefs: { providerThreadId: childSessionId },
+      turnId: events[0]?.turnId,
+      requestId,
+    });
+  });
+
+  it("fails the child thread's turn when its session errors", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const eventsFiber = yield* Stream.runCollect(
+          Stream.takeUntil(
+            adapter.streamEvents,
+            (event) =>
+              event.type === "turn.completed" &&
+              event.providerRefs?.providerThreadId === "child-session-1",
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+
+        eventQueue.push({
+          type: "session.error",
+          properties: {
+            sessionID: "child-session-1",
+            error: { name: "UnknownError", data: { message: "child tool crashed" } },
+          },
+        } as never);
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childFailedTurn = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childFailedTurn?.payload).toMatchObject({
+      state: "failed",
+      errorMessage: "child tool crashed",
+    });
+    // The error settles the background task too.
+    expect(
+      events.some(
+        (event) =>
+          event.type === "task.completed" &&
+          (event.payload as { status?: string }).status === "failed",
+      ),
+    ).toBe(true);
+    // The launching turn stays untouched.
+    expect(
+      events.some(
+        (event) =>
+          event.type === "turn.completed" && event.providerRefs?.providerThreadId === undefined,
+      ),
+    ).toBe(false);
+  });
+
+  it("completes a running child's turn when the root session stops", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childTurnStarted = yield* Deferred.make<void>();
+        const eventsFiber = yield* Stream.runCollect(
+          adapter.streamEvents.pipe(
+            Stream.tap((event) =>
+              event.type === "turn.started" &&
+              event.providerRefs?.providerThreadId === "child-session-1"
+                ? Deferred.succeed(childTurnStarted, undefined)
+                : Effect.void,
+            ),
+            Stream.takeUntil(
+              (event) =>
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === "child-session-1",
+            ),
+          ),
+        ).pipe(Effect.forkChild);
+
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+        // The child must be at work before the user stops the launching thread.
+        yield* Deferred.await(childTurnStarted);
+
+        yield* adapter.stopSession(threadId);
+
+        const collected = Array.from(yield* Fiber.join(eventsFiber));
+        eventQueue.close();
+        return collected;
+      }),
+    );
+
+    const childStoppedTurn = events.find(
+      (event) =>
+        event.type === "turn.completed" &&
+        event.providerRefs?.providerThreadId === "child-session-1",
+    );
+    expect(childStoppedTurn?.payload).toMatchObject({ state: "interrupted" });
+  });
+
+  it("releases the root session when a background child abort is interrupted", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const abortStarted = Deferred.makeUnsafe<void>();
+    const finishAbort = Deferred.makeUnsafe<void>();
+    const closeScope = vi.fn();
+    const runtime = createMockOpenCodeRuntime({
+      onScopeClose: closeScope,
+      abortBarrier: async () => {
+        Deferred.doneUnsafe(abortStarted, Effect.void);
+        await Effect.runPromise(Deferred.await(finishAbort));
+      },
+    });
+
+    await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Stream.runHead(
+          Stream.filter(
+            adapter.streamEvents,
+            (event) => event.type === "turn.started" && event.providerRefs !== undefined,
+          ),
+        ).pipe(Effect.forkChild);
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("child-session-1"));
+        yield* Fiber.join(childStarted);
+
+        const stop = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+        yield* Deferred.await(abortStarted);
+        yield* Fiber.interrupt(stop);
+        expect(runtime.abortCalls).toEqual([{ sessionID: "child-session-1" }]);
+        expect(closeScope).toHaveBeenCalledTimes(1);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            eventQueue.close();
+            Deferred.doneUnsafe(finishAbort, Effect.void);
+          }),
+        ),
+      ),
+    );
+  });
+
+  it("interrupts only the requested child's active turn", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.aborted"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+
+        const stale = yield* adapter
+          .interruptTurn(threadId, TurnId.makeUnsafe("old-child-turn"), childSessionId)
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(stale)).toBe(true);
+        expect(runtime.abortCalls).toEqual([]);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+
+        const result = Array.from(yield* Fiber.join(collected));
+        expect(runtime.abortCalls).toEqual([{ sessionID: childSessionId }]);
+        expect(yield* adapter.hasSession(threadId)).toBe(true);
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const aborted = events.at(-1);
+    expect(aborted).toMatchObject({
+      type: "turn.aborted",
+      turnId: events.find((event) => event.providerRefs?.providerThreadId === childSessionId)
+        ?.turnId,
+      providerRefs: { providerThreadId: childSessionId },
+    });
+    expect(events.find((event) => event.type === "task.completed")?.payload).toMatchObject({
+      taskId: childSessionId,
+      status: "stopped",
+    });
+  });
+
+  it("recovers missing child transcript before completing its V2 turn after reconnect", async () => {
+    const disconnected = createSubscribedEventQueue();
+    const reconnected = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    let childSnapshotAttempts = 0;
+    const runtime = createMockOpenCodeRuntime({
+      eventSubscriptions: [disconnected.stream, reconnected.stream],
+      messages: async ({ sessionID }) => {
+        if (sessionID !== childSessionId) return { data: [] };
+        childSnapshotAttempts += 1;
+        if (childSnapshotAttempts === 1) throw new Error("snapshot temporarily unavailable");
+        return {
+          data: [
+            {
+              info: { id: "missed-message", role: "assistant" },
+              parts: [
+                {
+                  id: "missed-part",
+                  messageID: "missed-message",
+                  sessionID: childSessionId,
+                  type: "text",
+                  text: "Recovered child output.",
+                  time: { start: 1, end: 2 },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    });
+    const events = await runWithAdapter(runtime, undefined, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" ? Deferred.succeed(childStarted, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(disconnected, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        disconnected.close();
+        reconnected.push({
+          type: "synara.opencode.execution",
+          properties: { sessionID: childSessionId, outcome: "succeeded" },
+        });
+        const result = Array.from(yield* Fiber.join(collected));
+        reconnected.close();
+        return result;
+      }),
+    );
+    expect(
+      events.filter((event) => event.type === "content.delta" || event.type === "turn.completed"),
+    ).toMatchObject([
+      { type: "content.delta", payload: { delta: "Recovered child output." } },
+      { type: "turn.completed", payload: { state: "completed" } },
+    ]);
+    expect(childSnapshotAttempts).toBe(2);
+  });
+
+  it("fails a running child turn when the managed server exits", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" && event.providerRefs?.providerThreadId === childSessionId
+              ? Deferred.succeed(childStarted, undefined)
+              : Effect.void,
+          ),
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart("finished-child"));
+        eventQueue.push({ type: "session.idle", properties: { sessionID: "finished-child" } });
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        yield* Deferred.succeed(serverExit, 17);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(events.filter((event) => event.type === "turn.completed")).toMatchObject([
+      { providerRefs: { providerThreadId: "finished-child" }, payload: { state: "completed" } },
+      {
+        providerRefs: { providerThreadId: childSessionId },
+        payload: { state: "failed", errorMessage: "OpenCode server exited unexpectedly (17)." },
+      },
+    ]);
+    expect(events.filter((event) => event.type === "session.exited")).toMatchObject([
+      { providerRefs: { providerThreadId: childSessionId }, payload: { exitKind: "error" } },
+      { payload: { exitKind: "error" } },
+    ]);
+  });
+
+  it("does not reopen a stopped child when a late execution start arrives", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const childStopped = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : event.type === "turn.aborted"
+                ? Deferred.succeed(childStopped, undefined)
+                : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.aborted"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+        yield* Deferred.await(childStopped);
+        const abortsAfterStop = runtime.abortCalls.length;
+
+        // A continuation the provider had already queued: it must be aborted,
+        // never converted into a fresh child turn.
+        eventQueue.push({
+          type: "synara.opencode.execution.started",
+          properties: { sessionID: childSessionId },
+        });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(runtime.abortCalls.length).toBe(abortsAfterStop + 1)),
+        );
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "busy" } },
+        });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(runtime.abortCalls.length).toBe(abortsAfterStop + 2)),
+        );
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childTurnStarts = events.filter(
+      (event) =>
+        event.type === "turn.started" && event.providerRefs?.providerThreadId === childSessionId,
+    );
+    expect(childTurnStarts).toHaveLength(1);
+    expect(events.filter((event) => event.type === "turn.aborted")).toHaveLength(1);
+    expect(
+      runtime.abortCalls.filter((call) => call.sessionID === childSessionId).length,
+    ).toBeGreaterThanOrEqual(3);
+  });
+
+  it("recovers a child resumed by an explicit OpenCode V2 follow-up after Stop", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    let resumed = false;
+    const runtime = createMockOpenCodeRuntime({
+      messages: async ({ sessionID }) => ({
+        data:
+          sessionID === childSessionId && resumed
+            ? [
+                {
+                  info: { id: "resumed-result", role: "assistant", time: { completed: 2 } },
+                  parts: [],
+                },
+              ]
+            : [],
+      }),
+    });
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<TurnId>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" &&
+            event.providerRefs?.providerThreadId === childSessionId &&
+            event.turnId
+              ? Deferred.succeed(childStarted, TurnId.makeUnsafe(event.turnId))
+              : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        const childTurnId = yield* Deferred.await(childStarted);
+        yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+
+        resumed = true;
+        // Native V2 admits a follow-up before starting execution in the existing session.
+        const mapEvent = createOpenCodeV2EventMapper(process.cwd());
+        const durable = { aggregateID: childSessionId, seq: 1, version: 1 } as const;
+        for (const event of [
+          ...mapEvent({
+            id: "resume-enqueued",
+            created: 1,
+            type: "session.inbox.enqueued",
+            durable,
+            data: {
+              sessionID: childSessionId,
+              inboxID: "resume-prompt",
+              item: { type: "user", delivery: "steer", payload: { text: "Continue" } },
+            },
+          }),
+          ...mapEvent({
+            id: "resume-started",
+            created: 2,
+            type: "session.execution.started",
+            durable: { ...durable, seq: 2 },
+            data: { sessionID: childSessionId },
+          }),
+        ]) {
+          eventQueue.push(event);
+        }
+        const result = Array.from(yield* Fiber.join(collected).pipe(Effect.timeout("3 seconds")));
+        expect(runtime.abortCalls).toEqual([{ sessionID: childSessionId }]);
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childTurnStarts = events.filter((event) => event.type === "turn.started");
+    expect(childTurnStarts).toHaveLength(2);
+    expect(childTurnStarts[0]?.turnId).not.toBe(childTurnStarts[1]?.turnId);
+    expect(events.at(-1)).toMatchObject({
+      type: "turn.completed",
+      turnId: childTurnStarts[1]?.turnId,
+      payload: { state: "completed" },
+    });
+  });
+
+  it.each(["permission.list", "permission.replied"] as const)(
+    "settles a child permission on the thread that displayed it via %s",
+    async (confirmation) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = ApprovalRequestId.makeUnsafe("child-permission-early");
+      const permission = {
+        id: requestId,
+        sessionID: childSessionId,
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: {},
+        always: [],
+      } satisfies PermissionRequest;
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+        permissionList: async () => ({
+          data: confirmation === "permission.list" ? [] : [permission],
+        }),
+        permissionReply: async (input) => {
+          if (confirmation === "permission.replied") {
+            eventQueue.push({
+              type: "permission.replied",
+              properties: { sessionID: childSessionId, requestID: requestId, reply: "once" },
+            });
+          }
+          return { data: input };
+        },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const opened = yield* Deferred.make<void>();
+          const childStarted = yield* Deferred.make<void>();
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => {
+              if (event.type === "request.opened") return Deferred.succeed(opened, undefined);
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                return Deferred.succeed(childStarted, undefined);
+              }
+              return Effect.void;
+            }),
+            Stream.takeUntil((event) => event.type === "request.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          // The child asks before the parent reports the task metadata, so the
+          // request is discovered through session.children and projected on root.
+          eventQueue.push({ type: "permission.asked", properties: permission });
+          yield* Deferred.await(opened);
+          // The child is registered as a native subagent after the fact.
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          yield* Deferred.await(childStarted);
+
+          yield* adapter
+            .respondToRequest(threadId, requestId, "accept")
+            .pipe(Effect.timeout("5 seconds"));
+          const collected = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return collected;
+        }),
+      );
+      const opened = events.find((event) => event.type === "request.opened");
+      const resolved = events.find((event) => event.type === "request.resolved");
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { decision: "accept" },
+      });
+    },
+  );
+
+  it.each(["question.replied", "question.rejected"] as const)(
+    "settles a child question on the thread that displayed it via %s",
+    async (type) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const requestId = "early-child-question";
+      const runtime = createMockOpenCodeRuntime({
+        childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((event) => event.type === "user-input.resolved"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startFullAccess(adapter, threadId);
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          eventQueue.push({
+            type: "question.asked",
+            properties: {
+              id: requestId,
+              sessionID: childSessionId,
+              questions: [
+                {
+                  question: "Proceed?",
+                  header: "Confirm",
+                  options: [{ label: "Yes", description: "" }],
+                },
+              ],
+            },
+          });
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          eventQueue.push({
+            type,
+            properties: {
+              sessionID: childSessionId,
+              requestID: requestId,
+              ...(type === "question.replied" ? { answers: [["Yes"]] } : {}),
+            },
+          });
+          const result = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return result;
+        }),
+      );
+      const opened = events.find((event) => event.type === "user-input.requested");
+      const resolved = events.at(-1);
+      expect(opened).toMatchObject({ requestId });
+      expect(opened?.providerRefs).toBeUndefined();
+      expect(resolved?.providerRefs).toBeUndefined();
+      expect(resolved).toMatchObject({
+        requestId,
+        threadId: opened?.threadId,
+        turnId: opened?.turnId,
+        payload: { answers: type === "question.replied" ? { "question-0-confirm": "Yes" } : {} },
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "stops the child's approvals and preserves the root's approval (terminal before abort returns: %s)",
+    async (terminalBeforeAbortReturns) => {
+      const eventQueue = createSubscribedEventQueue();
+      const childSessionId = "child-session-1";
+      const childRequestId = "child-approval";
+      const rootRequestId = "root-approval";
+      const childCompleted = Deferred.makeUnsafe<void>();
+      const runtime = createMockOpenCodeRuntime({
+        permissionList: async () => ({ data: [] }),
+        abortBarrier: async () => {
+          if (!terminalBeforeAbortReturns) return;
+          eventQueue.push({
+            type: "synara.opencode.execution",
+            properties: { sessionID: childSessionId, outcome: "interrupted" },
+          });
+          await Effect.runPromise(Deferred.await(childCompleted).pipe(Effect.timeout("3 seconds")));
+        },
+      });
+      const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+        Effect.gen(function* () {
+          const childTurn = yield* Deferred.make<TurnId>();
+          const childApprovalOpened = yield* Deferred.make<void>();
+          const eventsFiber = yield* adapter.streamEvents.pipe(
+            Stream.tap((event) => {
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId &&
+                event.turnId
+              ) {
+                return Deferred.succeed(childTurn, TurnId.makeUnsafe(event.turnId));
+              }
+              if (
+                event.type === "turn.completed" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                return Deferred.succeed(childCompleted, undefined);
+              }
+              if (event.type === "request.opened" && event.requestId === childRequestId) {
+                return Deferred.succeed(childApprovalOpened, undefined);
+              }
+              return Effect.void;
+            }),
+            Stream.takeUntil(
+              (event) => event.type === "request.resolved" && event.requestId === rootRequestId,
+            ),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            provider: "opencode",
+            threadId,
+            runtimeMode: "approval-required",
+          });
+          yield* sendTestTurn(adapter, threadId, "delegate this");
+          pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+          for (const [sessionID, id] of [
+            ["opencode-session-1", rootRequestId],
+            [childSessionId, childRequestId],
+          ]) {
+            eventQueue.push({
+              type: "permission.asked",
+              properties: {
+                id,
+                sessionID,
+                permission: "bash",
+                patterns: ["git status"],
+                metadata: {},
+                always: [],
+              },
+            });
+          }
+          const childTurnId = yield* Deferred.await(childTurn);
+          yield* Deferred.await(childApprovalOpened);
+          yield* adapter.interruptTurn(threadId, childTurnId, childSessionId);
+          yield* adapter.respondToRequest(
+            threadId,
+            ApprovalRequestId.makeUnsafe(rootRequestId),
+            "accept",
+          );
+          const result = Array.from(yield* Fiber.join(eventsFiber));
+          eventQueue.close();
+          return result;
+        }),
+      );
+      expect(
+        events.find(
+          (event) => event.type === "request.resolved" && event.requestId === childRequestId,
+        ),
+      ).toMatchObject({
+        providerRefs: { providerThreadId: childSessionId },
+        payload: { decision: "cancel" },
+      });
+      expect(events.at(-1)).toMatchObject({
+        requestId: rootRequestId,
+        payload: { decision: "accept" },
+      });
+      expect(events.at(-1)?.providerRefs).toBeUndefined();
+    },
+  );
+
+  it("loads child history produced before its task metadata registered it", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    const runtime = createMockOpenCodeRuntime({
+      childrenBySessionId: { "opencode-session-1": [{ id: childSessionId }] },
+      messages: async ({ sessionID }) =>
+        sessionID === childSessionId
+          ? {
+              data: [
+                {
+                  info: { id: "early-message", role: "assistant" },
+                  parts: [
+                    {
+                      id: "early-part",
+                      messageID: "early-message",
+                      sessionID: childSessionId,
+                      type: "text",
+                      text: "Recovered early child output.",
+                      time: { start: 1, end: 2 },
+                    },
+                  ],
+                },
+              ],
+            }
+          : { data: [] },
+    });
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const childStarted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "turn.started" ? Deferred.succeed(childStarted, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        // The child reports a permission before task metadata exists, so its
+        // earlier transcript events are dropped as an unknown session.
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: "early-child-permission",
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Effect.sleep(50);
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        eventQueue.push({
+          type: "synara.opencode.execution",
+          properties: { sessionID: childSessionId, outcome: "succeeded" },
+        });
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(
+      events.filter((event) => event.type === "content.delta" || event.type === "turn.completed"),
+    ).toMatchObject([
+      { type: "content.delta", payload: { delta: "Recovered early child output." } },
+      { type: "turn.completed", payload: { state: "completed" } },
+    ]);
+  });
+
+  it("keeps a settled parent from ending a child that is still working", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    const runtime = createMockOpenCodeRuntime();
+    const childStarted = Deferred.makeUnsafe<void>();
+    const parentCompleted = Deferred.makeUnsafe<void>();
+    const streamed: Array<{ type: string; providerThreadId?: string; state?: string }> = [];
+    await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              streamed.push({
+                type: event.type,
+                ...(event.providerRefs?.providerThreadId !== undefined
+                  ? { providerThreadId: event.providerRefs.providerThreadId }
+                  : {}),
+                ...(event.type === "turn.completed"
+                  ? { state: String((event.payload as { state?: string }).state) }
+                  : {}),
+              });
+              if (event.type === "turn.completed" && event.providerRefs === undefined) {
+                Deferred.doneUnsafe(parentCompleted, Exit.void);
+              }
+              if (
+                event.type === "turn.started" &&
+                event.providerRefs?.providerThreadId === childSessionId
+              ) {
+                Deferred.doneUnsafe(childStarted, Exit.void);
+              }
+            }),
+          ),
+          Stream.takeUntil((event) => event.type === "thread.state.changed"),
+          Stream.runDrain,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Deferred.await(childStarted);
+        // The parent finishes while the child is still working. A parent idle
+        // must never settle the child's own turn.
+        pushOpenCodePart(eventQueue, {
+          id: "part-parent-reply",
+          messageID: "assistant-parent-reply",
+          sessionID: "opencode-session-1",
+          type: "text",
+          text: "Delegated it.",
+          time: { start: 1 },
+        } as Part);
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "opencode-session-1",
+            info: { id: "assistant-parent-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: "opencode-session-1", status: { type: "idle" } },
+        });
+        yield* Deferred.await(parentCompleted);
+        yield* Effect.sleep(200);
+        yield* adapter.stopSession(threadId);
+        yield* Effect.sleep(100);
+        eventQueue.close();
+        return undefined;
+      }),
+    );
+    const childEvents = streamed.filter(
+      (event) =>
+        event.providerThreadId === childSessionId &&
+        (event.type === "turn.started" ||
+          event.type === "turn.completed" ||
+          event.type === "session.exited"),
+    );
+    expect(childEvents.map((event) => event.type)).toEqual(["turn.started", "turn.completed"]);
+    expect(childEvents[1]).toMatchObject({ state: "interrupted" });
+  });
+
+  it("corrects a late background failure on its launching child turn without ending a newer turn", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const grandchildSessionId = "grandchild-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const parentReady = yield* Deferred.make<void>();
+        const childCompleted = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) =>
+            event.type === "turn.completed" && event.providerRefs === undefined
+              ? Deferred.succeed(parentReady, undefined)
+              : event.type === "turn.completed" &&
+                  event.providerRefs?.providerThreadId === childSessionId
+                ? Deferred.succeed(childCompleted, undefined)
+                : Effect.void,
+          ),
+          Stream.takeUntil(
+            (event) => event.type === "item.completed" && event.itemId === "call-late-child-marker",
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const parentPart = backgroundTaskToolPart(childSessionId);
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, parentPart);
+        pushOpenCodePart(eventQueue, {
+          id: "part-parent-reply",
+          messageID: "assistant-parent-reply",
+          sessionID: "opencode-session-1",
+          type: "text",
+          text: "Delegated it.",
+          time: { start: 1 },
+        } as Part);
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: "opencode-session-1",
+            info: { id: "assistant-parent-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: "opencode-session-1", status: { type: "idle" } },
+        });
+        yield* Deferred.await(parentReady);
+
+        // The subagent launches its own background task and finishes while that
+        // task is still running, so its turn records success first.
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(grandchildSessionId), childSessionId);
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-child-reply",
+            messageID: "assistant-child-reply",
+            sessionID: childSessionId,
+            type: "text",
+            text: "Started the search.",
+            time: { start: 1 },
+          } as Part,
+          childSessionId,
+        );
+        eventQueue.push({
+          type: "message.updated",
+          properties: {
+            sessionID: childSessionId,
+            info: { id: "assistant-child-reply", role: "assistant" },
+          },
+        });
+        eventQueue.push({
+          type: "session.status",
+          properties: { sessionID: childSessionId, status: { type: "idle" } },
+        });
+        yield* Deferred.await(childCompleted);
+        eventQueue.push({
+          type: "session.next.prompted",
+          properties: { sessionID: childSessionId },
+        });
+        // The previous turn's background task fails during the newer turn.
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-late-child-error",
+            messageID: "user-late-child-error",
+            sessionID: childSessionId,
+            type: "text",
+            synthetic: true,
+            text: `<task id="${grandchildSessionId}" state="error"><summary>Background task failed: tool error</summary></task>`,
+            time: { start: 1 },
+          } as Part,
+          childSessionId,
+        );
+        pushOpenCodePart(
+          eventQueue,
+          {
+            id: "part-late-child-marker",
+            messageID: "user-late-child-marker",
+            sessionID: childSessionId,
+            type: "tool",
+            tool: "read",
+            callID: "call-late-child-marker",
+            state: {
+              status: "completed",
+              input: { filePath: "README.md" },
+              output: "ok",
+              title: "read",
+              metadata: {},
+              time: { start: 1, end: 2 },
+            },
+          } as Part,
+          childSessionId,
+        );
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    const childEvents = events.filter(
+      (event) => event.providerRefs?.providerThreadId === childSessionId,
+    );
+    const turnStarts = childEvents.filter((event) => event.type === "turn.started");
+    expect(turnStarts).toHaveLength(2);
+    const [launchTurn, nextTurn] = turnStarts;
+    expect(launchTurn?.turnId).not.toBe(nextTurn?.turnId);
+    expect(
+      childEvents.filter(
+        (event) => event.type === "turn.completed" || event.type === "runtime.error",
+      ),
+    ).toMatchObject([
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "completed" } },
+      {
+        type: "runtime.error",
+        turnId: launchTurn?.turnId,
+        payload: { message: "Background task failed: tool error", class: "provider_error" },
+      },
+      { type: "turn.completed", turnId: launchTurn?.turnId, payload: { state: "failed" } },
+    ]);
+    expect(childEvents.at(-1)).toMatchObject({
+      type: "item.completed",
+      itemId: "call-late-child-marker",
+      turnId: nextTurn?.turnId,
+    });
+    expect(
+      events.find((event) => event.type === "task.completed" && event.providerRefs === undefined),
+    ).toMatchObject({ payload: { taskId: childSessionId, status: "completed" } });
+    expect(
+      events.find(
+        (event) =>
+          event.type === "task.completed" &&
+          event.providerRefs?.providerThreadId === childSessionId,
+      ),
+    ).toMatchObject({ payload: { taskId: grandchildSessionId, status: "failed" } });
+  });
+
+  it("aborts a child that still owns an interaction when the session stops", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    const childSessionId = "child-session-1";
+    const events = await runWithAdapter(runtime, eventQueue, (adapter, threadId) =>
+      Effect.gen(function* () {
+        const opened = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.providerRefs?.providerThreadId === childSessionId),
+          Stream.tap((event) =>
+            event.type === "request.opened" ? Deferred.succeed(opened, undefined) : Effect.void,
+          ),
+          Stream.takeUntil((event) => event.type === "session.exited"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "approval-required",
+        });
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        eventQueue.push({
+          type: "permission.asked",
+          properties: {
+            id: "child-approval",
+            sessionID: childSessionId,
+            permission: "bash",
+            patterns: ["git status"],
+            metadata: {},
+            always: [],
+          },
+        });
+        yield* Deferred.await(opened);
+        yield* adapter.stopSession(threadId);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: "session.exited",
+      providerRefs: { providerThreadId: childSessionId },
+      payload: { exitKind: "error" },
+    });
+    expect(runtime.abortCalls).toContainEqual({ sessionID: childSessionId });
+  });
+});
+
+describe("OpenCode legacy tool-event background tasks", () => {
+  const legacyTaskEvent = (
+    type: "session.next.tool.called" | "session.next.tool.success",
+    properties: Record<string, unknown>,
+  ) => ({
+    id: `${type}-${String(properties.callID)}`,
+    type,
+    properties: {
+      timestamp: type.endsWith("called") ? 4 : 5,
+      sessionID: "opencode-session-1",
+      assistantMessageID: "assistant-message-task",
+      ...properties,
+    },
+  });
+
+  it("announces a background subagent the legacy stream reports only as a tool result", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(3),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-background-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-1",
+            tool: "task",
+            input: {
+              description: "Explore the codebase",
+              prompt: "Find where sessions are stored",
+              subagent_type: "explore",
+            },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-1",
+            structured: {
+              sessionID: "child-session-legacy",
+              status: "running",
+              background: true,
+            },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-legacy" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        // The child finishing is the only terminal evidence this stream sends.
+        eventQueue.push({
+          type: "session.idle",
+          properties: { sessionID: "child-session-legacy" },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "task.started",
+      "task.updated",
+      "task.completed",
+    ]);
+    expect(events[0]).toMatchObject({
+      payload: {
+        taskId: "child-session-legacy",
+        description: "Explore the codebase",
+        taskType: "local_agent",
+        subagentType: "explore",
+        toolUseId: "call-task-1",
+      },
+    });
+    expect(events[1]).toMatchObject({
+      payload: { taskId: "child-session-legacy", status: "running", isBackgrounded: true },
+    });
+  });
+
+  it("does not announce a foreground subagent whose result already finished", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "item.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-legacy-foreground-task");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this once");
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.called", {
+            callID: "call-task-foreground",
+            tool: "task",
+            input: { description: "Read one file", subagent_type: "explore" },
+            provider: { executed: true },
+          }),
+        );
+        eventQueue.push(
+          legacyTaskEvent("session.next.tool.success", {
+            callID: "call-task-foreground",
+            structured: { sessionID: "child-session-foreground", status: "completed" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-foreground" state="completed"><summary>Done</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          }),
+        );
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.filter((event) => event.type.startsWith("task."))).toEqual([]);
+  });
+});
+
+describe("OpenCode live background task status", () => {
+  function runningBackgroundTaskPart(taskId: string): Part {
+    return {
+      id: `part-task-${taskId}`,
+      messageID: "assistant-message-task",
+      sessionID: "opencode-session-1",
+      type: "tool",
+      tool: "task",
+      callID: `call-${taskId}`,
+      state: {
+        status: "running",
+        title: "Explore the codebase",
+        input: {
+          description: "Explore the codebase",
+          subagent_type: "explore",
+        },
+        metadata: {
+          sessionId: taskId,
+          background: true,
+        },
+        time: { start: 1 },
+      },
+    } as unknown as Part;
+  }
+
+  it("announces a background task from a still-running task part", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-running-background-part");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-running"));
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-running", toolUseId: "call-child-session-running" },
+      { taskId: "child-session-running", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it("retires a live background task when the managed server exits", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* startFullAccess(adapter, asThreadId("thread-exit-settles-task"));
+        yield* sendTestTurn(
+          adapter,
+          asThreadId("thread-exit-settles-task"),
+          "spawn a background agent",
+        );
+        pushOpenCodePart(eventQueue, runningBackgroundTaskPart("child-session-exit"));
+        yield* Effect.sleep(50);
+        yield* Deferred.succeed(serverExit, 17);
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(
+      events.filter((event) => event.type === "task.started" || event.type === "task.completed"),
+    ).toMatchObject([
+      { type: "task.started", payload: { taskId: "child-session-exit" } },
+      { type: "task.completed", payload: { taskId: "child-session-exit", status: "failed" } },
+    ]);
+  });
+});
+
+describe("OpenCode background task identity", () => {
+  it("announces a launch whose result arrived without its launching call", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type.startsWith("task.")),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-orphan-tool-result");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        eventQueue.push({
+          id: "orphan-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 5,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-orphan",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-orphan" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-session-orphan", toolUseId: "call-task-orphan" },
+      { taskId: "child-session-orphan", status: "running", isBackgrounded: true },
+    ]);
+  });
+
+  it.each([
+    { exitScenario: "with no correction", lateFailure: false },
+    { exitScenario: "after an explicit failure", lateFailure: true },
+  ])("closes the resumed task on server exit $exitScenario", async ({ lateFailure }) => {
+    const eventQueue = createSubscribedEventQueue();
+    const serverExit = Deferred.makeUnsafe<number>();
+    const runtime = createMockOpenCodeRuntime({ serverExit: Deferred.await(serverExit) });
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const oldLaunchSettled = yield* Deferred.make<void>();
+        const resumedLaunchStarted = yield* Deferred.make<void>();
+        const failureReported = yield* Deferred.make<void>();
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.tap((event) => {
+            if (event.type === "task.completed") {
+              if (event.payload.status === "failed") {
+                return Deferred.succeed(failureReported, undefined);
+              }
+              if (event.payload.taskId === "job-1") {
+                return Deferred.succeed(oldLaunchSettled, undefined);
+              }
+            }
+            if (event.type === "task.started" && event.payload.taskId === "child-session-job") {
+              return Deferred.succeed(resumedLaunchStarted, undefined);
+            }
+            return Effect.void;
+          }),
+          Stream.takeUntil(
+            (event) => event.type === "session.exited" && event.providerRefs === undefined,
+          ),
+          Stream.filter(
+            (event) => event.type === "task.started" || event.type === "task.completed",
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-two-task-ids");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn a background agent");
+        // The launcher's job id names the row.
+        const originalLaunch = {
+          id: "part-task-job",
+          messageID: "assistant-message-task",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "call-task-job",
+          state: {
+            status: "completed",
+            title: "Explore the codebase",
+            input: { description: "Explore the codebase", subagent_type: "explore" },
+            output:
+              '<task id="child-session-job" state="running"><summary>Background task started</summary></task>',
+            metadata: {
+              sessionId: "child-session-job",
+              jobId: "job-1",
+              background: true,
+            },
+            time: { start: 1, end: 2 },
+          },
+        };
+        pushOpenCodePart(eventQueue, originalLaunch as unknown as Part);
+        // The same child is later named by its session id: one row, not two.
+        eventQueue.push({
+          id: "dup-tool-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 6,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-task-dup",
+            structured: { sessionID: "child-session-job", status: "running" },
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-session-job" state="running"><summary>Background task updated</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+        // Settling by the aliased child-session id closes the job-id row.
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-settled",
+          messageID: "user-task-settled",
+          sessionID: "opencode-session-1",
+          type: "text",
+          synthetic: true,
+          text: '<task id="child-session-job" state="completed"><summary>Done</summary></task>',
+          time: { start: 1 },
+        } as Part);
+
+        yield* Deferred.await(oldLaunchSettled);
+        // Resuming task_id reuses the child session, but this launch has a new call ID
+        // and reports the child session ID as its only task ID.
+        pushOpenCodePart(eventQueue, {
+          ...originalLaunch,
+          id: "part-resumed-task",
+          callID: "call-task-resumed",
+          state: {
+            ...originalLaunch.state,
+            metadata: { ...originalLaunch.state.metadata, jobId: "child-session-job" },
+          },
+        } as unknown as Part);
+        yield* Deferred.await(resumedLaunchStarted);
+        if (lateFailure) {
+          // A delayed report still names the first job and must not relink it to
+          // the resumed launch before the original job's final failure arrives.
+          pushOpenCodePart(eventQueue, {
+            ...originalLaunch,
+            id: "part-late-original-launch",
+            callID: "call-task-late",
+          } as unknown as Part);
+          pushOpenCodePart(eventQueue, {
+            id: "part-original-task-failed",
+            messageID: "user-original-task-failed",
+            sessionID: "opencode-session-1",
+            type: "text",
+            synthetic: true,
+            text: '<task id="job-1" state="failed"><summary>Original job failed</summary></task>',
+            time: { start: 2 },
+          } as Part);
+          yield* Deferred.await(failureReported);
+        }
+        yield* Deferred.succeed(serverExit, 17);
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events).toMatchObject([
+      { type: "task.started", payload: { taskId: "job-1", toolUseId: "call-task-job" } },
+      { type: "task.completed", payload: { taskId: "job-1", status: "completed" } },
+      {
+        type: "task.started",
+        payload: { taskId: "child-session-job", toolUseId: "call-task-resumed" },
+      },
+      ...(lateFailure
+        ? [{ type: "task.completed", payload: { taskId: "job-1", status: "failed" } }]
+        : []),
+      { type: "task.completed", payload: { taskId: "child-session-job", status: "failed" } },
+    ]);
+  });
+});
+
+describe("OpenCode background task false positives", () => {
+  it("does not announce work from a tool result that merely quotes a launch marker", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const taskEventTypes = new Set(["task.started", "task.updated", "task.completed"]);
+        const seen: string[] = [];
+        const consumer = yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (taskEventTypes.has(event.type)) seen.push(event.type);
+            }),
+          ),
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-quoted-marker");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "grep the docs");
+        eventQueue.push({
+          id: "grep-called",
+          type: "session.next.tool.called",
+          properties: {
+            timestamp: 4,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-grep",
+            callID: "call-grep",
+            tool: "grep",
+            input: { pattern: "Delegation started" },
+            provider: { executed: true },
+          },
+        });
+        eventQueue.push({
+          id: "grep-success",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 5,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-grep",
+            callID: "call-grep",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: "grep hit in docs/plugins.md:\nDelegation started: job_abc123\n-- 3 files scanned",
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+        yield* Effect.sleep(150);
+        yield* Fiber.interrupt(consumer);
+        eventQueue.close();
+        return seen.length;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events).toBe(0);
+  });
+
+  it("keeps two distinct children apart when an unverified id arrives", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const runtime = createMockOpenCodeRuntime();
+    routeEventsTo(runtime, eventQueue);
+
+    const events = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type === "task.started"),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const threadId = asThreadId("thread-distinct-children");
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "spawn two background agents");
+        pushOpenCodePart(eventQueue, {
+          id: "part-task-child-a",
+          messageID: "assistant-message-task",
+          sessionID: "opencode-session-1",
+          type: "tool",
+          tool: "task",
+          callID: "call-child-a",
+          state: {
+            status: "completed",
+            input: { description: "First child", subagent_type: "explore" },
+            metadata: { sessionId: "child-a", background: true },
+            time: { start: 1, end: 2 },
+          },
+        } as unknown as Part);
+        // No cached call and no metadata session: this marker names its own row
+        // and must not be swallowed as an alias of the child that is already live.
+        eventQueue.push({
+          id: "second-child-result",
+          type: "session.next.tool.success",
+          properties: {
+            timestamp: 7,
+            sessionID: "opencode-session-1",
+            assistantMessageID: "assistant-message-task",
+            callID: "call-child-b",
+            structured: {},
+            content: [
+              {
+                type: "text",
+                text: '<task id="child-b" state="running"><summary>Background task started</summary></task>',
+              },
+            ],
+            provider: { executed: true },
+          },
+        });
+
+        const result = Array.from(yield* Fiber.join(collected));
+        eventQueue.close();
+        return result;
+      }).pipe(Effect.provide(makeOpenCodeAdapterTestLayer(runtime.runtime))),
+    );
+
+    expect(events.map((event) => event.payload)).toMatchObject([
+      { taskId: "child-a" },
+      { taskId: "child-b" },
+    ]);
   });
 });

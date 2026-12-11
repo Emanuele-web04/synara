@@ -1,6 +1,7 @@
-import { CheckIcon } from "~/lib/icons";
+import { CircleCheckIcon, CircleDashedIcon } from "~/lib/icons";
 import { LiveStatusSpinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 type TaskProgressStep = {
   id: string;
@@ -17,31 +18,33 @@ export function TaskProgressSteps({
   className?: string;
   textClassName?: string;
 }) {
+  const { t } = useTranslation();
+
   return (
     <ol className={cn("space-y-0", className)}>
       {steps.map((step, index) => (
         <li
           key={step.id}
           className="flex items-start gap-2 py-1"
-          aria-label={`${step.text}: ${step.status}`}
+          aria-label={t("common:symbol8", { value0: step.text, value1: step.status })}
         >
           <div
             className={cn(
-              "mt-[3px] flex shrink-0 items-center gap-1.5 text-ui",
+              "flex h-5 shrink-0 items-center gap-1.5 text-ui leading-5",
               step.status === "completed"
-                ? "text-muted-foreground/45"
+                ? "text-[var(--color-text-foreground-tertiary)]"
                 : step.status === "inProgress"
-                  ? "text-foreground/80"
-                  : "text-muted-foreground/60",
+                  ? "text-muted-foreground"
+                  : "text-[var(--color-text-foreground-tertiary)]",
             )}
           >
             <span className="flex size-3.5 items-center justify-center" aria-hidden>
               {step.status === "completed" ? (
-                <CheckIcon className="size-3" />
+                <CircleCheckIcon className="size-3.5" />
               ) : step.status === "inProgress" ? (
-                <LiveStatusSpinner className="size-3" />
+                <LiveStatusSpinner className="size-3.5" />
               ) : (
-                <span className="block size-[7px] rounded-full border border-current" />
+                <CircleDashedIcon className="size-3.5" />
               )}
             </span>
             <span className="tabular-nums" aria-hidden>
@@ -50,9 +53,10 @@ export function TaskProgressSteps({
           </div>
           <p
             className={cn(
-              "min-w-0 flex-1 text-ui leading-5 text-foreground/85",
+              "min-w-0 flex-1 text-ui leading-5 text-foreground",
               textClassName,
-              step.status === "completed" && "text-muted-foreground/50 line-through",
+              step.status === "completed" &&
+                "text-[var(--color-text-foreground-tertiary)] line-through",
             )}
           >
             {step.text}

@@ -18,6 +18,7 @@ import {
   type KanbanCard,
   type KanbanProjectBoard,
 } from "./kanban.logic";
+import { useTranslation } from "~/i18n";
 
 const OverviewProjectColumn = function OverviewProjectColumn({
   projectBoard,
@@ -38,6 +39,8 @@ const OverviewProjectColumn = function OverviewProjectColumn({
   nowMs?: number;
   viewMode: KanbanViewMode;
 }) {
+  const { t } = useTranslation();
+
   const { visibleCards, hiddenCount } = overviewVisibleKanbanCards(projectBoard, viewMode === "v2");
 
   return (
@@ -48,23 +51,23 @@ const OverviewProjectColumn = function OverviewProjectColumn({
           onClick={() => onOpenProject(projectBoard.projectId)}
           className={cn(
             "group/kanban-project flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-            "hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+            "hover:bg-[var(--color-background-elevated-secondary)] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
           )}
         >
-          <h2 className="min-w-0 truncate text-ui-lg font-semibold text-foreground/90">
+          <h2 className="min-w-0 truncate text-ui-lg font-semibold text-foreground">
             {projectBoard.projectName}
           </h2>
-          <span className="text-ui leading-snug text-muted-foreground/70">
+          <span className="text-ui leading-snug text-muted-foreground">
             {projectBoard.totalCount}
           </span>
-          <ChevronRightIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground/50 opacity-0 transition-opacity group-hover/kanban-project:opacity-100 group-focus-visible/kanban-project:opacity-100" />
+          <ChevronRightIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/kanban-project:opacity-100 group-focus-visible/kanban-project:opacity-100" />
         </button>
         <Button
           size="icon-xs"
           variant="ghost"
-          className="shrink-0 text-muted-foreground/70 hover:text-foreground"
-          aria-label={`New task in ${projectBoard.projectName}`}
-          title={`New task in ${projectBoard.projectName}`}
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label={t("common:newTaskIn", { value0: projectBoard.projectName })}
+          title={t("common:newTaskIn", { value0: projectBoard.projectName })}
           onClick={() => onNewTask(projectBoard.projectId)}
         >
           <PlusIcon className="size-3.5" />
@@ -87,9 +90,9 @@ const OverviewProjectColumn = function OverviewProjectColumn({
             <button
               type="button"
               onClick={() => onOpenProject(projectBoard.projectId)}
-              className="w-full rounded-lg px-3 py-1.5 text-center text-ui leading-snug text-muted-foreground/80 transition-colors hover:bg-muted/40 hover:text-foreground"
+              className="w-full rounded-lg px-3 py-1.5 text-center text-ui leading-snug text-muted-foreground transition-colors hover:bg-[var(--color-background-elevated-secondary)] hover:text-foreground"
             >
-              Show {hiddenCount} more
+              {t("chat:show")} {hiddenCount} {t("common:more2")}
             </button>
           </li>
         ) : null}
@@ -117,6 +120,8 @@ export function KanbanOverview({
   nowMs?: number;
   viewMode: KanbanViewMode;
 }) {
+  const { t } = useTranslation();
+
   // Projects without any cards are pure noise on the overview; their boards stay
   // reachable through /kanban/$projectId if linked directly.
   const visibleProjects = board.projects.filter((projectBoard) => projectBoard.totalCount > 0);
@@ -125,9 +130,11 @@ export function KanbanOverview({
     return (
       <div className="flex h-full items-center justify-center px-6">
         <div className="max-w-sm text-center">
-          <div className="text-ui-lg font-medium text-foreground/85">Nothing on the board yet</div>
+          <div className="text-ui-lg font-medium text-foreground">
+            {t("common:nothingOnTheBoardYet")}
+          </div>
           <div className="mt-1 text-ui leading-snug text-muted-foreground">
-            Drafted prompts, running turns, and completed chats will show up here automatically.
+            {t("common:draftedPromptsRunningTurnsAndCompletedChatsWillShow")}
           </div>
         </div>
       </div>

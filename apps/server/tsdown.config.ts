@@ -21,14 +21,41 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
+// package.json is the single source of truth for what ships unbundled. tsdown keeps
+// `dependencies` external, and the desktop stage installs exactly those into
+// app.asar; every devDependency (Effect, the MCP and ACP SDKs, zod, x509, parse5,
+// jose, ...) is bundled and tree-shaken, with dynamic imports kept as lazy chunks.
+// Keep a package in `dependencies` only when it must stay a real file: native
+// addons (node-pty), shipped helper binaries (open's xdg-open), files read at
+// runtime (typescript's lib.*.d.ts, the Claude SDK resolved for a child process),
+// singletons shared with desktop (undici, ws), or lazy loads kept off cold boot
+// (yaml). None of them imports Effect; a second Effect copy would break service
+// identity, so a new external dependency must not either.
+
 export default defineConfig({
-  entry: ["src/index.ts", "src/restoreMigrationBackup.ts", "src/runtimeDependencySmoke.ts"],
+  entry: {
+    index: "src/index.ts",
+    restoreMigrationBackup: "src/restoreMigrationBackup.ts",
+    compactDatabase: "src/compactDatabase.ts",
+    runtimeDependencySmoke: "src/runtimeDependencySmoke.ts",
+    editorDiscoveryWorker: "src/editorDiscoveryWorker.ts",
+    languageWorker: "src/editor/languageWorker.ts",
+  },
   format: ["esm"],
   outDir: "dist",
   // Bun builtins only resolve at runtime under Bun; MigrationBackup.ts guards
   // the import behind a `process.versions.bun` check.
-  external: [/^bun:/u],
+  // The Pi SDK stays out of the bundle: the provider resolves it from the
+  // user's `pi` CLI install at runtime (piSdkImports.ts).
+  external: [/^bun:/u, /^@earendil-works\//u],
+  minify: true,
   sourcemap: buildSourcemap,
+  // `effect` imports `yaml` in ConfigProvider; its bindings are tree-shaken out,
+  // but because `yaml` stays external, Rolldown would otherwise preserve a dead
+  // `import "yaml"` side-effect on the cold boot path (~13ms). `yaml` is pure.
+  treeshake: {
+    moduleSideEffects: [{ test: /^yaml$/u, external: true, sideEffects: false }],
+  },
   define: {
     __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
   },

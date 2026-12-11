@@ -5,6 +5,18 @@
 
 import { parseFutureDateTimeLocalValue, toDateTimeLocalValue } from "../lib/threadSnooze";
 import { RenameDialog } from "./RenameDialog";
+import { useTranslation } from "~/i18n";
+
+// Reads the clock outside render-pure code. `open` is part of the arguments so
+// a memoized result is recomputed on every open: the form below seeds its
+// field once per open, and "an hour from now" must be measured at that moment.
+function initialSnoozeValue(currentSnoozedUntil: string | null, _open: boolean): string {
+  return toDateTimeLocalValue(
+    currentSnoozedUntil !== null
+      ? new Date(currentSnoozedUntil)
+      : new Date(Date.now() + 60 * 60_000),
+  );
+}
 
 export function SnoozeUntilDialog({
   open,
@@ -17,19 +29,17 @@ export function SnoozeUntilDialog({
   onOpenChange: (open: boolean) => void;
   onSnooze: (deadline: Date) => void;
 }) {
-  const initialValue = toDateTimeLocalValue(
-    currentSnoozedUntil !== null
-      ? new Date(currentSnoozedUntil)
-      : new Date(Date.now() + 60 * 60_000),
-  );
+  const { t } = useTranslation();
+
+  const initialValue = initialSnoozeValue(currentSnoozedUntil, open);
   return (
     <RenameDialog
       open={open}
-      title="Snooze until"
-      description="The chat returns with a reminder at this time."
+      title={t("common:snoozeUntil")}
+      description={t("common:theChatReturnsWithAReminderAtThisTime")}
       initialValue={initialValue}
       inputType="datetime-local"
-      saveLabel="Snooze"
+      saveLabel={t("workspace:snooze")}
       isValueValid={(value) => parseFutureDateTimeLocalValue(value, Date.now()) !== null}
       onOpenChange={onOpenChange}
       onSave={(value) => {

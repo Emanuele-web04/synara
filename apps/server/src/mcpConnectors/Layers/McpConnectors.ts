@@ -2,7 +2,7 @@
  * McpConnectorsLive - Connectors backed by the server secret store.
  *
  * The whole connector document (names, URLs, OAuth tokens) is one secret-store
- * entry: a 0600 file that Stable never reads. Connected connectors are handed
+ * entry: a 0600 file in this app's data home. Connected connectors are handed
  * to AgentGatewayCredentials so new provider sessions receive their proxies.
  *
  * @module mcpConnectors/Layers/McpConnectors
@@ -46,6 +46,7 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
     const credentials = yield* AgentGatewayCredentials;
 
     const runtime = new McpConnectorRuntime({
+      ownerActive: (token) => credentials.verifySession(token) !== null,
       load: () =>
         Effect.runPromise(
           secretStore
@@ -61,8 +62,26 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
       clientVersion: version,
       logWarning: (message, fields) => log.warn(message, fields),
     });
-    // Stable never reads the document, so saved connectors stay inert there.
-    if (enabled) yield* Effect.promise(() => runtime.init());
+    // Restore only this app's connector document; each flavor has its own home.
+    if (enabled) {
+      yield* Effect.promise(() => runtime.init());
+      yield* Effect.addFinalizer(() => Effect.promise(() => runtime.dispose()));
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.tryPromise(async () => {
+            await runtime.refreshLocalStatus();
+            await runtime.sweepStdio((token) => credentials.verifySession(token) !== null);
+          }).pipe(
+            Effect.catch(() =>
+              Effect.sync(() =>
+                log.warn("Could not refresh local connectors or complete process cleanup."),
+              ),
+            ),
+            Effect.andThen(Effect.sleep("10 seconds")),
+          ),
+        ),
+      );
+    }
 
     const unavailable = Effect.fail(
       new McpConnectorError({ message: "Connectors are unavailable on this server." }),
@@ -70,11 +89,44 @@ export const makeMcpConnectors = (options: { readonly enabled?: boolean } = {}) 
 
     return {
       enabled,
-      list: () => (enabled ? Effect.sync(() => runtime.list()) : unavailable),
-      connect: (input) =>
+      listProposals: () => (enabled ? Effect.sync(() => runtime.listProposals()) : unavailable),
+      proposeAdd: (input, threadId, cwd, source) =>
         enabled
           ? Effect.tryPromise({
-              try: () => runtime.connect(input),
+              try: () => runtime.proposeAdd(input, threadId, cwd, source),
+              catch: toConnectorError(
+                "Invalid connector proposal. Check the URL or process settings.",
+              ),
+            })
+          : unavailable,
+      proposeRemove: (connectorId, threadId) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.proposeRemove(connectorId, threadId),
+              catch: toConnectorError("Could not propose connector removal."),
+            })
+          : unavailable,
+      resolveProposal: (input, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.resolveProposal(input, options),
+              catch: toConnectorError(
+                "Could not apply the connector proposal. Check Settings → Connectors.",
+              ),
+            })
+          : unavailable,
+      list: () => (enabled ? Effect.sync(() => runtime.list()) : unavailable),
+      connect: (input, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.connect(input, options),
+              catch: toConnectorError("Synara could not connect this server."),
+            })
+          : unavailable,
+      reconnect: (connectorId, options) =>
+        enabled
+          ? Effect.tryPromise({
+              try: () => runtime.reconnect(connectorId, options),
               catch: toConnectorError("Synara could not connect this server."),
             })
           : unavailable,

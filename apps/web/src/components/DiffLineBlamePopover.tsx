@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 
 import type { TimestampFormat } from "~/appSettings";
 import { gitBlameLineQueryOptions } from "~/lib/gitReactQuery";
@@ -10,6 +10,7 @@ import { formatShortDateTimestamp } from "~/timestampFormat";
 import { resolveTranscriptSelectionActionLayout } from "./chat/chatSelectionActions";
 import type { DiffLineClickProps } from "./chat/FileDiffView";
 import type { DiffEditBaseRev } from "~/lib/diffEditBaseRev";
+import { useTranslation } from "~/i18n";
 
 const BLAME_POPOVER_WIDTH_PX = 288;
 const BLAME_POPOVER_HEIGHT_PX = 116;
@@ -86,6 +87,8 @@ export function DiffLineBlamePopover(props: {
   onReferenceInChat: ((target: DiffLineBlameTarget) => void) | undefined;
   onClose: () => void;
 }) {
+  const { t, formatLocale } = useTranslation();
+
   const { onClose } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const blameQuery = useQuery(
@@ -97,30 +100,33 @@ export function DiffLineBlamePopover(props: {
     }),
   );
 
+  // Subscribed once; the effect event always calls the latest `onClose`.
+  const closePopover = useEffectEvent(() => onClose());
   useEffect(() => {
+    const close = () => closePopover();
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Node && containerRef.current?.contains(target)) {
         return;
       }
-      onClose();
+      close();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        close();
       }
     };
     window.addEventListener("pointerdown", handlePointerDown);
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", onClose);
-    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", onClose);
-      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
     };
-  }, [onClose]);
+  }, []);
 
   const blame = props.cwd === null ? undefined : blameQuery.data;
   const isLoadingBlame = props.cwd !== null && blameQuery.isPending;
@@ -137,16 +143,16 @@ export function DiffLineBlamePopover(props: {
       ref={containerRef}
       data-diff-line-blame="true"
       role="dialog"
-      aria-label={`Blame for line ${props.target.line}`}
+      aria-label={t("common:blameForLine", { value0: props.target.line })}
       className="fixed z-50 flex flex-col gap-1.5 rounded-md border border-border bg-[var(--color-background-elevated-primary-opaque)] p-2 shadow-xl backdrop-blur-xl"
       style={{ left: props.target.left, top: props.target.top, width: BLAME_POPOVER_WIDTH_PX }}
     >
       {isLoadingBlame ? (
-        <p className="text-ui-sm text-muted-foreground">Loading blame...</p>
+        <p className="text-ui-sm text-muted-foreground">{t("common:loadingBlame")}</p>
       ) : !blame ? (
-        <p className="text-ui-sm text-muted-foreground">Blame unavailable</p>
+        <p className="text-ui-sm text-muted-foreground">{t("common:blameUnavailable")}</p>
       ) : blame.uncommitted ? (
-        <p className="text-ui text-foreground">Not committed yet</p>
+        <p className="text-ui text-foreground">{t("common:notCommittedYet")}</p>
       ) : (
         <>
           <p className="line-clamp-2 text-ui leading-snug text-foreground">{blame.summary}</p>
@@ -156,17 +162,17 @@ export function DiffLineBlamePopover(props: {
             <span className="font-mono">{blame.shortSha}</span>
           </p>
           {blame.authorTime.length > 0 ? (
-            <p className="text-ui-sm text-muted-foreground/75">
-              {formatShortDateTimestamp(blame.authorTime, props.timestampFormat)}
+            <p className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+              {formatShortDateTimestamp(blame.authorTime, props.timestampFormat, formatLocale)}
             </p>
           ) : null}
         </>
       )}
       {handleReferenceInChat || (blame && !blame.uncommitted) ? (
-        <div className="flex items-center gap-1 border-t border-border/60 pt-1.5">
+        <div className="flex items-center gap-1 border-t border-border pt-1.5">
           {blame && !blame.uncommitted ? (
             <BlameActionButton
-              label="Copy sha"
+              label={t("common:copySha")}
               icon={<CopyIcon className="size-3.5 shrink-0" />}
               onClick={() => {
                 void navigator.clipboard?.writeText(blame.sha);
@@ -176,7 +182,7 @@ export function DiffLineBlamePopover(props: {
           ) : null}
           {handleReferenceInChat ? (
             <BlameActionButton
-              label="Reference line in chat"
+              label={t("common:referenceLineInChat")}
               icon={<MessageCircleIcon className="size-3.5 shrink-0" />}
               onClick={handleReferenceInChat}
             />

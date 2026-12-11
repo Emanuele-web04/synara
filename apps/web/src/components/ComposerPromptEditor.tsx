@@ -5,6 +5,7 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
+import { useLexicalEditable } from "@lexical/react/useLexicalEditable";
 import {
   $createRangeSelection,
   $getSelection,
@@ -24,6 +25,7 @@ import {
   KEY_ENTER_COMMAND,
   KEY_TAB_COMMAND,
   COMMAND_PRIORITY_HIGH,
+  SKIP_DOM_SELECTION_TAG,
   KEY_BACKSPACE_COMMAND,
   PASTE_COMMAND,
   TextNode,
@@ -52,6 +54,7 @@ import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
   isCollapsedCursorAdjacentToInlineToken,
+  type ComposerCommandKey,
 } from "~/composer-logic";
 import {
   matchComposerLinkToken,
@@ -66,6 +69,7 @@ import { useStore } from "~/store";
 import { createComposerThreadMentionSourcesSelector } from "~/storeSelectors";
 import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
 import { cn } from "~/lib/utils";
+import { ComposerPredictionGhost } from "./ComposerPredictionGhost";
 import {
   COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
   COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
@@ -92,6 +96,8 @@ import {
 
 const COMPOSER_EDITOR_HMR_KEY = `composer-editor-${Math.random().toString(36).slice(2)}`;
 
+const COMPOSER_TEXT_SCROLL_CLASS_NAME = "max-h-[200px] overflow-y-auto";
+
 const ComposerRemoveTerminalContextContext = createContext<(contextId: string) => void>(() => {});
 
 // Node classes imported from ./composer-nodes
@@ -112,6 +118,9 @@ function terminalContextSignature(contexts: ReadonlyArray<TerminalContextDraft>)
     )
     .join("\u001e");
 }
+
+// Shared fallback so an absent prop keeps one identity across renders (effect deps).
+const EMPTY_MENTION_REFERENCES: ReadonlyArray<ProviderMentionReference> = [];
 
 function mentionReferencesSignature(mentions: ReadonlyArray<ProviderMentionReference>): string {
   return mentions.map((mention) => `${mention.name}\u0000${mention.path}`).join("\u0001");
@@ -502,6 +511,11 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /**
+   * Takes DOM focus with the caret at the end, without reporting a change.
+   * For callers inside a commit, where the draft may still be settling.
+   */
+  claimFocusAtEnd: () => void;
   isFocused: () => boolean;
   readSnapshot: () => {
     value: string;
@@ -519,6 +533,13 @@ interface ComposerPromptEditorProps {
   mentionReferences?: ReadonlyArray<ProviderMentionReference>;
   disabled: boolean;
   placeholder: string;
+  /**
+   * A predicted next message to show instead of the placeholder while the editor is empty:
+   * dimmed ghost text followed by a Tab key chip, wrapping up to three rows (the field grows
+   * to fit them) and ending with an ellipsis past them. It never enters the Lexical document
+   * or the draft; the owner decides what Tab does with it.
+   */
+  prediction?: string | null | undefined;
   ariaLabel?: string | undefined;
   className?: string;
   /** One-line field for the single-row composer: one line tall, placeholder truncated. */
@@ -536,10 +557,7 @@ interface ComposerPromptEditorProps {
     cursorAdjacentToMention: boolean,
     terminalContextIds: string[],
   ) => void;
-  onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab" | "Slash",
-    event: KeyboardEvent,
-  ) => boolean;
+  onCommandKeyDown?: (key: ComposerCommandKey, event: KeyboardEvent) => boolean;
   onPaste: ClipboardEventHandler<HTMLElement>;
 }
 
@@ -548,18 +566,12 @@ interface ComposerPromptEditorInnerProps extends ComposerPromptEditorProps {
 }
 
 function ComposerCommandKeyPlugin(props: {
-  onCommandKeyDown?: (
-    key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab" | "Slash",
-    event: KeyboardEvent,
-  ) => boolean;
+  onCommandKeyDown?: (key: ComposerCommandKey, event: KeyboardEvent) => boolean;
 }) {
   const [editor] = useLexicalComposerContext();
 
   useEffect(() => {
-    const handleCommand = (
-      key: "ArrowDown" | "ArrowUp" | "Enter" | "Tab" | "Slash",
-      event: KeyboardEvent | null,
-    ): boolean => {
+    const handleCommand = (key: ComposerCommandKey, event: KeyboardEvent | null): boolean => {
       if (!props.onCommandKeyDown || !event) {
         return false;
       }
@@ -579,6 +591,13 @@ function ComposerCommandKeyPlugin(props: {
     const unregisterArrowUp = editor.registerCommand(
       KEY_ARROW_UP_COMMAND,
       (event) => handleCommand("ArrowUp", event),
+      COMMAND_PRIORITY_HIGH,
+    );
+    // Only for the owner's accept of a composer prediction, which needs an empty editor; the
+    // owner returns false otherwise, so the inline-token arrow handling still applies.
+    const unregisterArrowRight = editor.registerCommand(
+      KEY_ARROW_RIGHT_COMMAND,
+      (event) => handleCommand("ArrowRight", event),
       COMMAND_PRIORITY_HIGH,
     );
     const unregisterEnter = editor.registerCommand(
@@ -601,6 +620,7 @@ function ComposerCommandKeyPlugin(props: {
     return () => {
       unregisterArrowDown();
       unregisterArrowUp();
+      unregisterArrowRight();
       unregisterEnter();
       unregisterTab();
       unregisterSlash();
@@ -942,6 +962,7 @@ function ComposerPromptEditorInner({
   mentionReferences: mentionReferencesProp,
   disabled,
   placeholder,
+  prediction,
   ariaLabel,
   className,
   singleLine,
@@ -952,8 +973,9 @@ function ComposerPromptEditorInner({
   onPaste,
   editorRef,
 }: ComposerPromptEditorInnerProps) {
-  const mentionReferences = mentionReferencesProp ?? [];
+  const mentionReferences = mentionReferencesProp ?? EMPTY_MENTION_REFERENCES;
   const [editor] = useLexicalComposerContext();
+  const isEditable = useLexicalEditable();
   const onChangeRef = useRef(onChange);
   const initialCursor = clampCollapsedComposerCursor(value, cursor);
   const terminalContextsSignature = terminalContextSignature(terminalContexts);
@@ -982,17 +1004,27 @@ function ComposerPromptEditorInner({
     if (disabled) {
       const rootElement = editor.getRootElement();
       restoreFocusOnEnableRef.current = Boolean(
-        rootElement && document.activeElement === rootElement,
+        rootElement && document.hasFocus() && document.activeElement === rootElement,
       );
       editor.setEditable(false);
       return;
     }
     editor.setEditable(true);
-    if (restoreFocusOnEnableRef.current) {
-      restoreFocusOnEnableRef.current = false;
-      editor.getRootElement()?.focus();
-    }
   }, [disabled, editor]);
+
+  useEffect(() => {
+    // ContentEditable commits its editable state separately from setEditable().
+    // Wait for that commit, and preserve any control/window chosen in the meantime.
+    if (disabled || !isEditable || !restoreFocusOnEnableRef.current) return;
+    restoreFocusOnEnableRef.current = false;
+    const rootElement = editor.getRootElement();
+    if (
+      document.hasFocus() &&
+      (document.activeElement === document.body || document.activeElement === rootElement)
+    ) {
+      rootElement?.focus();
+    }
+  }, [disabled, editor, isEditable]);
 
   useLayoutEffect(() => {
     const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
@@ -1019,22 +1051,28 @@ function ComposerPromptEditorInner({
     mentionsSignatureRef.current = mentionsSignature;
 
     const rootElement = editor.getRootElement();
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = Boolean(
+      rootElement && document.hasFocus() && document.activeElement === rootElement,
+    );
     if (previousSnapshot.value === value && !contextsChanged && !mentionsChanged && !isFocused) {
       return;
     }
 
     isApplyingControlledUpdateRef.current = true;
-    editor.update(() => {
-      const shouldRewriteEditorState =
-        previousSnapshot.value !== value || contextsChanged || mentionsChanged;
-      if (shouldRewriteEditorState) {
-        $setComposerEditorPrompt(value, terminalContexts, mentionReferences);
-      }
-      if (shouldRewriteEditorState || isFocused) {
-        $setSelectionAtComposerOffset(normalizedCursor);
-      }
-    });
+    editor.update(
+      () => {
+        const shouldRewriteEditorState =
+          previousSnapshot.value !== value || contextsChanged || mentionsChanged;
+        if (shouldRewriteEditorState) {
+          $setComposerEditorPrompt(value, terminalContexts, mentionReferences);
+        }
+        if (shouldRewriteEditorState || isFocused) {
+          $setSelectionAtComposerOffset(normalizedCursor);
+        }
+      },
+      // Keep Lexical's draft cursor current without moving the user's DOM selection.
+      isFocused ? undefined : { tag: SKIP_DOM_SELECTION_TAG },
+    );
     queueMicrotask(() => {
       isApplyingControlledUpdateRef.current = false;
     });
@@ -1075,6 +1113,24 @@ function ComposerPromptEditorInner({
     [editor],
   );
 
+  const claimFocusAtEnd = useCallback(() => {
+    const rootElement = editor.getRootElement();
+    if (!rootElement) return;
+    const endCursor = collapseExpandedComposerCursor(
+      snapshotRef.current.value,
+      snapshotRef.current.value.length,
+    );
+    rootElement.focus();
+    // Same guard as a controlled update: the caret move must not surface as a user edit.
+    isApplyingControlledUpdateRef.current = true;
+    editor.update(() => {
+      $setSelectionAtComposerOffset(endCursor);
+    });
+    queueMicrotask(() => {
+      isApplyingControlledUpdateRef.current = false;
+    });
+  }, [editor]);
+
   const blurEditor = useCallback(() => {
     editor.getRootElement()?.blur();
   }, [editor]);
@@ -1083,7 +1139,10 @@ function ComposerPromptEditorInner({
   const isEditorFocused = useCallback(() => {
     const rootElement = editor.getRootElement();
     return Boolean(
-      rootElement && typeof document !== "undefined" && document.activeElement === rootElement,
+      rootElement &&
+      typeof document !== "undefined" &&
+      document.hasFocus() &&
+      document.activeElement === rootElement,
     );
   }, [editor]);
 
@@ -1141,10 +1200,11 @@ function ComposerPromptEditorInner({
           ),
         );
       },
+      claimFocusAtEnd,
       isFocused: isEditorFocused,
       readSnapshot,
     }),
-    [blurEditor, focusAt, isEditorFocused, readSnapshot],
+    [blurEditor, claimFocusAtEnd, focusAt, isEditorFocused, readSnapshot],
   );
 
   const handleEditorChange = useCallback((editorState: EditorState) => {
@@ -1201,27 +1261,37 @@ function ComposerPromptEditorInner({
 
   return (
     <ComposerRemoveTerminalContextContext.Provider value={onRemoveTerminalContext}>
-      <div className="relative">
+      {/* The prediction shares the editor's viewport without letting a narrow composer
+          grow past the draft's scroll limit. */}
+      <div className={cn("relative", prediction && ["grid", COMPOSER_TEXT_SCROLL_CLASS_NAME])}>
         <PlainTextPlugin
           contentEditable={
             <ContentEditable
               className={cn(
-                "block max-h-[200px] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                "block w-full whitespace-pre-wrap break-words bg-transparent text-foreground focus:outline-none",
+                // The shared grid scrolls the ghost and its editable hit area together.
+                !prediction && COMPOSER_TEXT_SCROLL_CLASS_NAME,
                 COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                 COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME,
                 COMPOSER_EDITOR_CONTENT_RESET_CLASS_NAME,
                 singleLine && "min-h-[1lh]",
+                prediction && "col-start-1 row-start-1",
                 className,
               )}
               data-testid="composer-editor"
-              aria-placeholder={placeholder}
+              aria-placeholder={prediction || placeholder}
               aria-label={ariaLabel}
               placeholder={<span />}
               onPaste={onPaste}
             />
           }
           placeholder={
-            terminalContexts.length > 0 ? null : (
+            terminalContexts.length > 0 ? null : prediction ? (
+              <ComposerPredictionGhost
+                suggestion={prediction}
+                className="col-start-1 row-start-1 self-start"
+              />
+            ) : (
               <div
                 className={cn(
                   "pointer-events-none absolute inset-0",
@@ -1229,6 +1299,8 @@ function ComposerPromptEditorInner({
                   COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME,
                   singleLine && "truncate",
                 )}
+                dir="auto"
+                data-testid="composer-placeholder"
               >
                 {placeholder}
               </div>
@@ -1265,6 +1337,7 @@ export const ComposerPromptEditor = forwardRef<
     mentionReferences,
     disabled,
     placeholder,
+    prediction,
     ariaLabel,
     className,
     singleLine,
@@ -1306,6 +1379,7 @@ export const ComposerPromptEditor = forwardRef<
         mentionReferences={normalizedMentionReferences}
         disabled={disabled}
         placeholder={placeholder}
+        prediction={prediction}
         ariaLabel={ariaLabel}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}

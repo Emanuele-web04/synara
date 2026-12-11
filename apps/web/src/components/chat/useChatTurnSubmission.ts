@@ -1,6 +1,8 @@
+import { withQuote } from "~/lib/replyQuote";
 import type { ThreadId } from "@synara/contracts";
 import { flushWorkspaceEditors } from "~/lib/workspaceEditorSession";
 import { resolveComputerInvocationMode } from "@synara/shared/computerInvocation";
+import { resolveComputerControlDefault } from "~/computerControlMode";
 import { projectFoldersSessionIssue } from "@synara/shared/projectFolders";
 import {
   prepareComputerPermissionGuide,
@@ -8,6 +10,8 @@ import {
 } from "~/lib/computerProvisioning";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { hasActiveComposerSend } from "~/lib/composerSendOwnership";
+import { hasActiveDraftThreadDispatch } from "~/lib/draftThreadDispatch";
+import { COMPOSER_TURN_UNCERTAIN, settlePendingComposerTurn } from "~/lib/composerTurnSettlement";
 import {
   filterPromptProviderMentionReferences,
   filterPromptSkillReferences,
@@ -16,15 +20,19 @@ import { resolveProviderSendAvailabilityWithRefresh } from "~/lib/providerAvaila
 import { newMessageId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { resolveFollowUpDispatchMode } from "../../appSettings";
-import { useComposerDraftStore, type QueuedComposerChatTurn } from "../../composerDraftStore";
+import {
+  stageQueuedComposerImageBlobs,
+  useComposerDraftStore,
+  type QueuedComposerChatTurn,
+} from "../../composerDraftStore";
 import { appendAssistantSelectionsToPrompt } from "../../lib/assistantSelections";
 import { appendBrowserAnnotationsToPrompt } from "../../lib/browserAnnotations";
 import { appendPastedTextsToPrompt } from "../../lib/composerPastedText";
 import {
+  SAVED_COMPOSER_IMAGE_RESTORE_ERROR,
   findPendingBlobComposerAttachments,
   formatOutgoingComposerPrompt,
   hydratePendingBlobComposerAttachments,
-  readFileAsDataUrl,
   stageUploadComposerAttachments,
 } from "../../lib/composerSend";
 import { appendFileCommentsToPrompt } from "../../lib/fileComments";
@@ -47,6 +55,7 @@ import {
   resolveBlockedComposerSendReason,
   resolveEnvironmentPanelPreferenceAfterFirstSend,
   resolveQueuedTurnDispatchSettings,
+  turnNeedsProviderHandoff,
   type BlockedComposerSendReason,
 } from "../ChatView.logic";
 import { toastManager } from "../ui/toast";
@@ -62,6 +71,22 @@ import { useChatTurnExecution } from "./useChatTurnExecution";
 import { useStore } from "../../store";
 import { getThreadFromState } from "../../threadDerivation";
 
+const QUEUED_DRAFT_CONTENT_FIELDS = [
+  "prompt",
+  "promptHistorySavedDraft",
+  "images",
+  "files",
+  "assistantSelections",
+  "browserAnnotations",
+  "fileComments",
+  "terminalContexts",
+  "pastedTexts",
+  "pullRequestContexts",
+  "skills",
+  "mentions",
+  "restoredSourceProposedPlan",
+] as const;
+
 // One toast per chat: pressing Send again refreshes it instead of stacking copies.
 function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSendReason): void {
   const copy = buildBlockedComposerSendToastCopy(reason);
@@ -76,6 +101,7 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
 export function useChatTurnSubmission({
   threadId,
   hasLiveTurn,
+  steerFollowUps: steerFollowUpsOption,
   canSendWithProviderHandoff,
   prepareProviderHandoffForSend,
   lateComposerSendHandlersRef,
@@ -83,9 +109,10 @@ export function useChatTurnSubmission({
   isConnecting,
   sendPreflightInFlightRef,
   sendInFlightRef,
+  composerReplyQuoteRef,
   showPlanFollowUpPrompt,
   activeProposedPlan,
-  hasQueueableLiveTurn,
+  canQueueFollowUp,
   clearComposerInput,
   scheduleComposerFocus,
   activeProject,
@@ -101,7 +128,6 @@ export function useChatTurnSubmission({
   currentActiveGitBranch,
   isContainerLandingProject,
   syncServerShellSnapshot,
-  activeRootBranch,
   gitBranchSourceCwd,
   setStoreThreadError,
   queryClient,
@@ -158,14 +184,6 @@ export function useChatTurnSubmission({
   setComposerDraftInteractionMode,
   setComposerCursor,
   setRestoredQueuedSourceProposedPlan,
-  composerImagesRef,
-  composerFilesRef,
-  composerAssistantSelectionsRef,
-  composerBrowserAnnotationsRef,
-  composerFileCommentsRef,
-  composerTerminalContextsRef,
-  composerPastedTextsRef,
-  composerPullRequestContextsRef,
   setPrompt,
   addComposerImagesToDraft,
   addComposerFilesToDraft,
@@ -206,6 +224,8 @@ export function useChatTurnSubmission({
   runProjectScript,
   persistThreadSettingsForNextTurn,
 }: ChatTurnSubmissionInput) {
+  // Defaulted here, not in the parameter list: the React Compiler bails out on that pattern.
+  const steerFollowUps = steerFollowUpsOption ?? false;
   const anchorSentMessagesToTopRef = useRef(settings.anchorSentMessagesToTop);
   useLayoutEffect(() => {
     anchorSentMessagesToTopRef.current = settings.anchorSentMessagesToTop;
@@ -263,11 +283,13 @@ export function useChatTurnSubmission({
       queuedTurn?: QueuedComposerChatTurn,
     ): Promise<boolean> => {
       const dispatchMode =
-        requestedDispatchMode ??
-        resolveFollowUpDispatchMode({
-          behavior: settings.followUpBehavior,
-          hasLiveTurn,
-        });
+        steerFollowUps && hasLiveTurn && !queuedTurn
+          ? "steer"
+          : (requestedDispatchMode ??
+            resolveFollowUpDispatchMode({
+              behavior: settings.followUpBehavior,
+              hasLiveTurn,
+            }));
       e?.preventDefault();
       const api = readNativeApi();
       const lateSendHandlers = lateComposerSendHandlersRef.current;
@@ -275,7 +297,6 @@ export function useChatTurnSubmission({
         !api ||
         !lateSendHandlers ||
         !activeThread ||
-        activeThread.claudeCacheReview != null ||
         activeThread.sidechatExpiredAt ||
         isVoiceTranscribing
       ) {
@@ -283,6 +304,7 @@ export function useChatTurnSubmission({
       }
       const sendInFlight =
         hasActiveComposerSend(activeThread.id) ||
+        hasActiveDraftThreadDispatch(activeThread.id) ||
         isSendBusy ||
         sendPreflightInFlightRef.current ||
         sendInFlightRef.current;
@@ -301,6 +323,22 @@ export function useChatTurnSubmission({
           notifyBlockedComposerSend(activeThread.id, blockedReason);
         }
         return false;
+      }
+      sendPreflightInFlightRef.current = true;
+      const previous = await settlePendingComposerTurn(
+        api,
+        activeThread.id,
+        queuedTurn?.id,
+      ).finally(() => {
+        sendPreflightInFlightRef.current = false;
+      });
+      if (previous.status === "unknown") {
+        setThreadError(activeThread.id, COMPOSER_TURN_UNCERTAIN);
+        return false;
+      }
+      if (previous.status === "accepted") {
+        setThreadError(activeThread.id, null);
+        return queuedTurn !== undefined && previous.queuedTurnId === queuedTurn.id;
       }
       const hasPendingCacheReview = () =>
         getThreadFromState(useStore.getState(), activeThread.id)?.claudeCacheReview != null;
@@ -324,10 +362,19 @@ export function useChatTurnSubmission({
       }
       if (!queuedTurn) {
         sendPreflightInFlightRef.current = true;
-        await waitForPendingComposerImages();
+        const imagesReady = await waitForPendingComposerImages();
         sendPreflightInFlightRef.current = false;
+        if (!imagesReady) return false;
       }
-      if (!queuedTurn && !activePendingProgress && canSendWithProviderHandoff?.() === false) {
+      if (
+        !activePendingProgress &&
+        (!queuedTurn ||
+          turnNeedsProviderHandoff({
+            thread: activeThread,
+            modelSelection: queuedTurn.modelSelection,
+          })) &&
+        canSendWithProviderHandoff?.(queuedTurn?.modelSelection) === false
+      ) {
         return false;
       }
       if (hasPendingCacheReview()) return false;
@@ -374,14 +421,18 @@ export function useChatTurnSubmission({
       const computerControlSequenceForSend = computerControlChangeSequence.current;
       const liveComposerSnapshot =
         queuedChatTurn === null ? (composerEditorRef.current?.readSnapshot() ?? null) : null;
+      const liveDraftForSend = useComposerDraftStore.getState().draftsByThreadId[activeThread.id];
       let promptForSend =
         queuedChatTurn?.prompt ?? liveComposerSnapshot?.value ?? promptRef.current;
+      // A reply quotes its message before the words (queued with them when a turn runs).
+      const replyQuote = queuedChatTurn === null ? (composerReplyQuoteRef?.current ?? null) : null;
+      if (replyQuote && promptForSend.trim()) promptForSend = withQuote(promptForSend, replyQuote);
       if (queuedChatTurn === null) {
         // Read the live editor snapshot, not an earlier React render. A queued
         // command already froze its mode and generation and must not be inferred again.
         const mode = resolveComputerInvocationMode({
           messageText: promptForSend,
-          enableComputerControl: settings.computerControlEnabled,
+          enableComputerControl: resolveComputerControlDefault(settings.computerControlEnabled),
         });
         dispatchSettings = {
           ...dispatchSettings,
@@ -390,28 +441,23 @@ export function useChatTurnSubmission({
         };
       }
       let composerImagesForSend =
-        queuedChatTurn?.images ??
-        useComposerDraftStore.getState().draftsByThreadId[activeThread.id]?.images ??
-        composerImages;
-      // AppSnap captures persist as IndexedDB blobs and hydrate into `images`
-      // asynchronously (see AppSnapCoordinator). Right after a reload the user can
-      // hit send before that hydration finishes; without this, the not-yet-hydrated
-      // capture would be silently dropped from the message and then have its blob
-      // deleted when the composer clears after send. Live sends only: a queued turn
-      // already captured a fully-resolved image snapshot when it was queued.
+        queuedChatTurn?.images ?? liveDraftForSend?.images ?? composerImages;
+      // An existing chat can send before its saved images have hydrated on reload.
+      // Keep the entire draft if any of the intended attachments is still unavailable.
       if (queuedChatTurn === null) {
         const pendingBlobAttachments = findPendingBlobComposerAttachments({
-          persistedAttachments:
-            useComposerDraftStore.getState().draftsByThreadId[activeThread.id]
-              ?.persistedAttachments ?? [],
+          persistedAttachments: liveDraftForSend?.persistedAttachments ?? [],
           images: composerImagesForSend,
         });
         if (pendingBlobAttachments.length > 0) {
           const hydratedPendingImages =
             await hydratePendingBlobComposerAttachments(pendingBlobAttachments);
-          if (hydratedPendingImages.length > 0) {
-            composerImagesForSend = [...composerImagesForSend, ...hydratedPendingImages];
+          if (hydratedPendingImages.length !== pendingBlobAttachments.length) {
+            for (const image of hydratedPendingImages) URL.revokeObjectURL(image.previewUrl);
+            setThreadError(activeThread.id, SAVED_COMPOSER_IMAGE_RESTORE_ERROR);
+            return false;
           }
+          composerImagesForSend = [...composerImagesForSend, ...hydratedPendingImages];
         }
       }
       const composerFilesForSend = queuedChatTurn?.files ?? composerFiles;
@@ -492,7 +538,7 @@ export function useChatTurnSubmission({
           interactionModeForSend = followUp.interactionMode;
           trimmedPromptForSend = followUp.text.trim();
         } else {
-          if (hasQueueableLiveTurn && dispatchMode === "queue") {
+          if (canQueueFollowUp && dispatchMode === "queue") {
             clearComposerInput(activeThread.id);
             scheduleComposerFocus();
             enqueueQueuedComposerTurn(activeThread.id, {
@@ -530,16 +576,19 @@ export function useChatTurnSubmission({
         // Provider mentions are structured turn metadata, and automation definitions persist text only.
         selectedComposerMentionsForSend.length === 0;
       const hasPromptOnlySendableContent = hasNoStructuredComposerContext;
-      if (hasPromptOnlySendableContent) {
-        const handledSlashCommand =
-          await lateSendHandlers.handleStandaloneSlashCommand(trimmedPromptForSend);
-        if (handledSlashCommand) {
-          // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
-          // automation setup rather than leaving a stale banner/request behind.
-          pendingAutomationConversationRef.current = null;
-          setPendingAutomationConversation(null);
-          return true;
-        }
+      const handledSlashCommand = await lateSendHandlers.handleStandaloneSlashCommand(
+        trimmedPromptForSend,
+        { promptOnly: hasPromptOnlySendableContent },
+      );
+      if (typeof handledSlashCommand === "object") {
+        promptForSend = handledSlashCommand.prompt;
+        trimmedPromptForSend = handledSlashCommand.prompt.trim();
+      } else if (handledSlashCommand) {
+        // A slash command (e.g. /clear) consumes the composer, so abandon any in-progress
+        // automation setup rather than leaving a stale banner/request behind.
+        pendingAutomationConversationRef.current = null;
+        setPendingAutomationConversation(null);
+        return true;
       }
       const sourceProposedPlanForSend =
         queuedChatTurn?.sourceProposedPlan ??
@@ -652,10 +701,7 @@ export function useChatTurnSubmission({
       // creating a worktree the turn would never use.
       const projectFolderIssue =
         (activeProject.additionalFolders?.length ?? 0) > 0
-          ? projectFoldersSessionIssue({
-              provider: selectedModelSelectionForSend.provider,
-              worktree: envModeForSend === "worktree",
-            })
+          ? projectFoldersSessionIssue({ provider: selectedModelSelectionForSend.provider })
           : null;
       if (projectFolderIssue !== null) {
         toastManager.add({ type: "error", title: projectFolderIssue });
@@ -674,23 +720,33 @@ export function useChatTurnSubmission({
       composerImagesForSend = captures.composerImagesForSend;
       if (hasPendingCacheReview()) return false;
 
-      if (hasQueueableLiveTurn && dispatchMode === "queue" && queuedChatTurn === null) {
-        clearComposerInput(activeThread.id);
-        scheduleComposerFocus();
-        const queuedImagesForPersistence = await Promise.all(
-          composerImagesForSend.map(async (image) => {
-            try {
-              return {
-                ...image,
-                previewUrl: await readFileAsDataUrl(image.file),
-              };
-            } catch {
-              return image;
-            }
-          }),
+      if (canQueueFollowUp && dispatchMode === "queue" && queuedChatTurn === null) {
+        if (sendPreflightInFlightRef.current) return false;
+        const queuedTurnId = randomUUID();
+        sendPreflightInFlightRef.current = true;
+        const queuedImagesForPersistence = await stageQueuedComposerImageBlobs({
+          threadId: activeThread.id,
+          queuedTurnId,
+          images: composerImagesForSend,
+        })
+          .catch(() => {
+            setThreadError(
+              activeThread.id,
+              "Could not save queued images. Your draft is still available.",
+            );
+            return null;
+          })
+          .finally(() => {
+            sendPreflightInFlightRef.current = false;
+          });
+        if (queuedImagesForPersistence === null) return false;
+
+        const currentDraft = useComposerDraftStore.getState().draftsByThreadId[activeThread.id];
+        const draftIsUnchanged = QUEUED_DRAFT_CONTENT_FIELDS.every(
+          (field) => liveDraftForSend?.[field] === currentDraft?.[field],
         );
         enqueueQueuedComposerTurn(activeThread.id, {
-          id: randomUUID(),
+          id: queuedTurnId,
           kind: "chat",
           createdAt: new Date().toISOString(),
           previewText: buildQueuedComposerPreviewText({
@@ -721,8 +777,20 @@ export function useChatTurnSubmission({
           ...queuedChatTurnDispatchFields(dispatchSettings, sourceProposedPlanForSend),
           envMode: envModeForSend,
         });
+        setThreadError(activeThread.id, null);
+        // Keep edits made while IndexedDB was staging the original draft.
+        if (draftIsUnchanged) {
+          if (activeThreadIdRef.current === activeThread.id) {
+            clearComposerInput(activeThread.id);
+            scheduleComposerFocus();
+          } else {
+            clearComposerDraftContent(activeThread.id);
+          }
+        }
         return true;
       }
+      // The branch read can still be pending before the worktree setup claims the send.
+      sendPreflightInFlightRef.current = true;
       const workspace = await prepareChatSendWorkspace({
         activeThread,
         isServerThread,
@@ -751,12 +819,14 @@ export function useChatTurnSubmission({
         syncServerShellSnapshot,
         clearProjectDraftThreadId,
         setDraftThreadContext,
-        activeRootBranch,
         gitBranchSourceCwd,
         setStoreThreadError,
         queryClient,
+      }).finally(() => {
+        sendPreflightInFlightRef.current = false;
       });
       if (workspace === false) return false;
+      if (sendInFlightRef.current || hasActiveComposerSend(activeThread.id)) return false;
       if (hasPendingCacheReview()) return false;
       const {
         threadIdForSend,
@@ -862,6 +932,8 @@ export function useChatTurnSubmission({
         files: composerFilesSnapshot,
         assistantSelections: composerAssistantSelectionsSnapshot,
       });
+      // Preparation may outlast a failed upload; the original promise still drives rollback.
+      void turnAttachmentsPromise.catch(() => undefined);
       const optimisticAttachments = [
         ...composerAssistantSelectionsSnapshot,
         ...composerImagesSnapshot.map((image) => ({
@@ -1012,16 +1084,18 @@ export function useChatTurnSubmission({
     [
       threadId,
       hasLiveTurn,
+      steerFollowUps,
       lateComposerSendHandlersRef,
       activeThread,
       isConnecting,
       sendPreflightInFlightRef,
       sendInFlightRef,
+      composerReplyQuoteRef,
       turnDispatchSettings,
       computerControlChangeSequence,
       showPlanFollowUpPrompt,
       activeProposedPlan,
-      hasQueueableLiveTurn,
+      canQueueFollowUp,
       clearComposerInput,
       scheduleComposerFocus,
       activeProject,
@@ -1037,7 +1111,6 @@ export function useChatTurnSubmission({
       currentActiveGitBranch,
       isContainerLandingProject,
       syncServerShellSnapshot,
-      activeRootBranch,
       gitBranchSourceCwd,
       setStoreThreadError,
       queryClient,

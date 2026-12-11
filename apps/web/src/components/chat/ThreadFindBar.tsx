@@ -4,7 +4,15 @@
 // Layer: Chat transcript presentation
 // Depends on: projected-message matching in threadFind.logic (not the DOM list).
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 
 import { IconButton } from "~/components/ui/icon-button";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
@@ -22,6 +30,7 @@ import {
   type ThreadFindHighlight,
   type ThreadFindMatch,
 } from "./threadFind.logic";
+import { useTranslation } from "~/i18n";
 
 interface ThreadFindBarProps {
   open: boolean;
@@ -47,15 +56,20 @@ export function ThreadFindBar({
   onHighlightChange,
   onActiveMatchChange,
 }: ThreadFindBarProps) {
+  const { t } = useTranslation();
+
   const inputRef = useRef<HTMLInputElement>(null);
   const matchesRef = useRef<ThreadFindMatch[]>([]);
   const activeIndexRef = useRef(0);
   const onJumpRef = useRef(onJump);
   const onHighlightChangeRef = useRef(onHighlightChange);
   const onActiveMatchChangeRef = useRef(onActiveMatchChange);
-  onJumpRef.current = onJump;
-  onHighlightChangeRef.current = onHighlightChange;
-  onActiveMatchChangeRef.current = onActiveMatchChange;
+  // Latest callbacks, published before any effect or handler reads them.
+  useLayoutEffect(() => {
+    onJumpRef.current = onJump;
+    onHighlightChangeRef.current = onHighlightChange;
+    onActiveMatchChangeRef.current = onActiveMatchChange;
+  });
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -68,7 +82,9 @@ export function ThreadFindBar({
     () => findThreadMatches(documents, deferredQuery),
     [deferredQuery, documents],
   );
-  matchesRef.current = matches;
+  useLayoutEffect(() => {
+    matchesRef.current = matches;
+  });
   const matchCount = matches.length;
   const safeIndex = matchCount === 0 ? -1 : Math.min(Math.max(activeIndex, 0), matchCount - 1);
   const hasQuery = normalizeFindQuery(deferredQuery).length > 0;
@@ -156,7 +172,8 @@ export function ThreadFindBar({
       onClose();
       return;
     }
-    if (event.key === "Enter") {
+    // An IME composing text owns Enter.
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       handleStep(event.shiftKey ? "previous" : "next");
@@ -173,7 +190,7 @@ export function ThreadFindBar({
       role="search"
       data-testid="thread-find-bar"
       data-thread-find-layout="panel"
-      className="flex w-80 max-w-[calc(100vw-2rem)] flex-col rounded-3xl border border-border/60 bg-[var(--color-background-elevated-primary-opaque)] shadow-lg"
+      className="flex w-80 max-w-[calc(100vw-2rem)] flex-col rounded-3xl border border-[color:var(--color-border)] bg-[var(--color-background-elevated-primary-opaque)] shadow-lg"
     >
       <div className="flex items-center gap-2.5 px-4">
         <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -183,8 +200,8 @@ export function ThreadFindBar({
           value={query}
           onChange={(event) => handleQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Search chat..."
-          aria-label="Find in thread"
+          placeholder={t("chat:searchChat")}
+          aria-label={t("chat:findInThread")}
           autoComplete="off"
           spellCheck={false}
           // The unlayered utility overrides the global `input { font-family: mono }`
@@ -195,19 +212,19 @@ export function ThreadFindBar({
         <IconButton
           onClick={onClose}
           className={FIND_STEP_BUTTON_CLASS_NAME}
-          label="Close find (Esc)"
+          label={t("chat:closeFindEsc")}
         >
           <XIcon className="size-4" />
         </IconButton>
       </div>
       <DisclosureRegion open={resultsRowVisible}>
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2">
+        <div className="flex items-center justify-between gap-2 border-t border-[color:var(--color-border)] px-3 py-2">
           <div className="flex shrink-0 items-center gap-1">
             <IconButton
               onClick={() => handleStep("previous")}
               disabled={matchCount === 0}
               className={FIND_STEP_BUTTON_CLASS_NAME}
-              label="Previous match (Shift+Enter)"
+              label={t("common:previousMatchShiftEnter")}
             >
               <ArrowUpIcon className="size-4" />
             </IconButton>
@@ -215,7 +232,7 @@ export function ThreadFindBar({
               onClick={() => handleStep("next")}
               disabled={matchCount === 0}
               className={FIND_STEP_BUTTON_CLASS_NAME}
-              label="Next match (Enter)"
+              label={t("common:nextMatchEnter")}
             >
               <ArrowDownIcon className="size-4" />
             </IconButton>
@@ -229,8 +246,11 @@ export function ThreadFindBar({
           >
             {hasQuery
               ? matchCount === 0
-                ? "No results"
-                : `${safeIndex + 1} / ${matchCount} results`
+                ? t("common:noResults")
+                : t("chat:results", {
+                    value0: safeIndex + 1,
+                    value1: matchCount,
+                  })
               : ""}
           </span>
         </div>

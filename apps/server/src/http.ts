@@ -4,6 +4,7 @@ import nodePath from "node:path";
 
 import Mime from "@effect/platform-node/Mime";
 import {
+  ATTACHMENT_THUMBNAIL_MAX_BYTES,
   AuthBootstrapInput,
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
@@ -18,6 +19,7 @@ import {
 } from "@synara/contracts";
 import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
+  ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
@@ -47,6 +49,7 @@ import {
   type CodexGeneratedImageHomeCandidate,
   enabledCodexProviderInstanceIdsFromSettings,
 } from "./codexGeneratedImages.ts";
+import { resolveCodexImportHome } from "./codexHomePaths.ts";
 import { ServerConfig, type ServerConfigShape } from "./config";
 import { writeFileStringAtomically } from "./atomicWrite";
 import { GitCore } from "./git/Services/GitCore";
@@ -69,7 +72,6 @@ import {
 import { ProjectAgentRepository } from "./persistence/Services/ProjectAgentRepository";
 import { resolveCachedEditorIcon } from "./editorAppIcons";
 import { LOCAL_IMAGE_ROUTE_PATH, resolveAllowedLocalPreviewFile } from "./localImageFiles.ts";
-import type { ProjectFaviconResolverShape } from "./project/Services/ProjectFaviconResolver";
 import { resolveScratchWorkspacesRoot } from "./scratchWorkspaces.ts";
 import { ProjectFaviconResolver } from "./project/Services/ProjectFaviconResolver";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine";
@@ -80,6 +82,8 @@ import { threadArchiveChunks, threadArchiveFileName } from "./orchestration/expo
 import type { ServerReadiness } from "./server/readiness";
 import { ServerSettingsService } from "./serverSettings";
 import { isLoopbackHost } from "./startupAccess";
+import { decideWithBillingPolicy, isTrustedLocalServerToken } from "./auth/remoteAccess";
+import { RemoteSessionRegistryService } from "./remoteSessions/sessionRegistry";
 import {
   attachmentPrincipalForSession,
   LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
@@ -88,6 +92,10 @@ import {
   persistReservedManagedAttachment,
   reserveManagedAttachmentUpload,
 } from "./managedAttachmentStore";
+import {
+  persistManagedAttachmentThumbnail,
+  readManagedAttachmentThumbnail,
+} from "./managedAttachmentThumbnails";
 import { ManagedAttachmentRepository } from "./persistence/Services/ManagedAttachments";
 import { ComputerService } from "./computer/Services/ComputerService";
 import {
@@ -415,13 +423,25 @@ function trustedMutationCorsHeaders(input: {
 export function isLegacyTokenAuthorized(input: {
   readonly config: ServerConfigShape;
   readonly url: URL;
+  readonly remoteBillingEnforced?: boolean;
 }): boolean {
+  if (input.remoteBillingEnforced)
+    return isTrustedLocalServerToken(input.config, input.url.searchParams.get("token"));
   if (!isLoopbackHost(input.config.host) || input.config.publicUrl) {
     return false;
   }
   const legacyToken = input.url.searchParams.get("token");
   return !input.config.authToken || legacyToken === input.config.authToken;
 }
+
+/** The live registry is mandatory: default-off compatibility is a policy, not missing DI. */
+const isLocalHttpRequest = (config: ServerConfigShape, url: URL) =>
+  Effect.gen(function* () {
+    const remoteSessions = yield* RemoteSessionRegistryService;
+    return yield* decideWithBillingPolicy(remoteSessions, (remoteBillingEnforced) =>
+      isLegacyTokenAuthorized({ config, url, remoteBillingEnforced }),
+    );
+  });
 
 function encodeCookie(input: {
   readonly name: string;
@@ -692,19 +712,26 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
   "GET",
   "/api/project-favicon",
   Effect.gen(function* () {
-    yield* requireAuthenticatedRequest.pipe(
-      Effect.catchTag("AuthError", (error) => Effect.fail(error)),
-    );
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = HttpServerRequest.toURL(request);
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
+    // Desktop image requests carry the local startup token in the URL, just
+    // like site favicons and attachment previews; remote servers require a session.
+    const config = yield* ServerConfig;
+    if (!(yield* isLocalHttpRequest(config, url))) {
+      yield* requireAuthenticatedRequest;
+    }
     const projectCwd = url.searchParams.get("cwd");
     if (!projectCwd) return HttpServerResponse.text("Missing cwd parameter", { status: 400 });
     const resolver = yield* ProjectFaviconResolver;
     const faviconPath = yield* resolver.resolvePath(projectCwd);
     if (!faviconPath) {
+      // Cached like a found logo, so each new glyph does not rescan the folder.
       if (url.searchParams.get("fallback") === "none")
-        return HttpServerResponse.empty({ status: 204 });
+        return HttpServerResponse.empty({
+          status: 204,
+          headers: { "Cache-Control": PROJECT_FAVICON_CACHE_CONTROL },
+        });
       return HttpServerResponse.text(FALLBACK_FAVICON_SVG, {
         status: 200,
         contentType: "image/svg+xml",
@@ -714,19 +741,26 @@ export const projectFaviconEffectRouteLayer = HttpRouter.add(
         },
       });
     }
-    return yield* HttpServerResponse.file(faviconPath, {
-      status: 200,
+    const fileSystem = yield* FileSystem.FileSystem;
+    const fileInfo = yield* fileSystem
+      .stat(faviconPath)
+      .pipe(Effect.catch(() => Effect.succeed(null)));
+    if (!fileInfo || fileInfo.type !== "File") {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    // Reuse local-image/attachment streaming: the desktop route stack does not
+    // supply the extra HttpPlatform service used by HttpServerResponse.file.
+    return streamedFileResponse({
+      fileSystem,
+      path: faviconPath,
+      sizeBytes: Number(fileInfo.size),
       headers: {
         "Cache-Control": PROJECT_FAVICON_CACHE_CONTROL,
-        ...(nodePath.extname(faviconPath).toLowerCase() === ".svg"
-          ? SVG_DOCUMENT_SECURITY_HEADERS
-          : {}),
+        // Repository-controlled bytes must stay inert even on direct navigation
+        // or when the file contents do not match their image extension.
+        ...SVG_DOCUMENT_SECURITY_HEADERS,
       },
-    }).pipe(
-      Effect.catch(() =>
-        Effect.succeed(HttpServerResponse.text("Internal Server Error", { status: 500 })),
-      ),
-    );
+    });
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
 
@@ -745,7 +779,7 @@ const siteFaviconEffectRouteLayer = HttpRouter.add(
     // same startup-token rule the local-image/attachments routes use so favicons
     // load in local dev without a session cookie.
     const config = yield* ServerConfig;
-    if (!isLegacyTokenAuthorized({ config, url })) {
+    if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
 
@@ -791,7 +825,7 @@ const threadExportEffectRouteLayer = HttpRouter.add(
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
 
     const config = yield* ServerConfig;
-    if (!isLegacyTokenAuthorized({ config, url })) {
+    if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
 
@@ -846,7 +880,7 @@ export const editorIconEffectRouteLayer = HttpRouter.add(
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
 
     const config = yield* ServerConfig;
-    if (!isLegacyTokenAuthorized({ config, url })) {
+    if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
 
@@ -890,13 +924,44 @@ function streamedFileResponse(input: {
   readonly path: string;
   readonly sizeBytes: number;
   readonly headers: Record<string, string>;
+  readonly range?: string | undefined;
 }): HttpServerResponse.HttpServerResponse {
-  return HttpServerResponse.stream(input.fileSystem.stream(input.path), {
-    status: 200,
-    contentType: Mime.getType(input.path) ?? "application/octet-stream",
-    contentLength: input.sizeBytes,
-    headers: input.headers,
-  });
+  const headers = { ...input.headers, "Accept-Ranges": "bytes" };
+  let start = 0;
+  let end = input.sizeBytes - 1;
+  if (input.range !== undefined) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(input.range);
+    if (match && (match[1] || match[2])) {
+      start = match[1] ? Number(match[1]) : Math.max(0, input.sizeBytes - Number(match[2]));
+      end = match[1] && match[2] ? Math.min(Number(match[2]), end) : end;
+    } else start = Number.NaN;
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start > end ||
+      start >= input.sizeBytes
+    ) {
+      return HttpServerResponse.empty({
+        status: 416,
+        headers: { ...headers, "Content-Range": `bytes */${input.sizeBytes}` },
+      });
+    }
+  }
+  const length = Math.max(0, end - start + 1);
+  return HttpServerResponse.stream(
+    input.fileSystem.stream(input.path, { offset: start, bytesToRead: length }),
+    {
+      status: input.range === undefined ? 200 : 206,
+      contentType: Mime.getType(input.path) ?? "application/octet-stream",
+      contentLength: length,
+      headers: {
+        ...headers,
+        ...(input.range === undefined
+          ? {}
+          : { "Content-Range": `bytes ${start}-${end}/${input.sizeBytes}` }),
+      },
+    },
+  );
 }
 
 export const localImageEffectRouteLayer = HttpRouter.add(
@@ -908,7 +973,7 @@ export const localImageEffectRouteLayer = HttpRouter.add(
     if (!url) return HttpServerResponse.text("Bad Request", { status: 400 });
 
     const config = yield* ServerConfig;
-    if (!isLegacyTokenAuthorized({ config, url })) {
+    if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
 
@@ -920,7 +985,10 @@ export const localImageEffectRouteLayer = HttpRouter.add(
     const codexSettingsScope = Option.isSome(settingsService)
       ? yield* settingsService.value.getSettings.pipe(
           Effect.map((settings) => ({
-            configuredHomePaths: codexConfiguredHomePathsFromSettings(settings),
+            configuredHomePaths: codexConfiguredHomePathsFromSettings(
+              settings,
+              resolveCodexImportHome(config.stateDir),
+            ),
             enabledProviderInstanceIds: enabledCodexProviderInstanceIdsFromSettings(settings),
           })),
           Effect.catch(() => Effect.succeed(null)),
@@ -974,6 +1042,7 @@ export const localImageEffectRouteLayer = HttpRouter.add(
       fileSystem,
       path: previewFile.path,
       sizeBytes: previewFile.sizeBytes,
+      range: request.headers.range,
       headers: {
         "Cache-Control": "private, max-age=60",
         // The PDF viewer fetches bytes from either the desktop app origin or
@@ -1011,9 +1080,14 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
   if (request.method !== "POST") {
     return HttpServerResponse.text("Method Not Allowed", { status: 405, headers: corsHeaders });
   }
-  const mutationSession = isLegacyTokenAuthorized({ config, url })
-    ? null
-    : yield* requireAuthenticatedMutationRequest;
+  const localMutation = yield* decideWithBillingPolicy(
+    yield* RemoteSessionRegistryService,
+    (remoteBillingEnforced) =>
+      (remoteBillingEnforced && isTrustedLocalServerToken(config, url.searchParams.get("token"))) ||
+      (!request.headers.authorization &&
+        isLegacyTokenAuthorized({ config, url, remoteBillingEnforced })),
+  );
+  const mutationSession = localMutation ? null : yield* requireAuthenticatedMutationRequest;
   const attachmentPrincipal =
     mutationSession === null
       ? LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL
@@ -1077,6 +1151,34 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
       repository,
     });
     return HttpServerResponse.jsonUnsafe(attachment, { status: 201, headers: corsHeaders });
+  }
+
+  if (url.pathname === ATTACHMENT_THUMBNAIL_ROUTE_PATH) {
+    const threadId = url.searchParams.get("threadId")?.trim() ?? "";
+    const attachmentId = url.searchParams.get("attachmentId")?.trim() ?? "";
+    if (!threadId || !/^att_v2_[0-9a-f]{32}$/u.test(attachmentId)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Attachment thumbnail metadata is invalid." },
+        { status: 400, headers: corsHeaders },
+      );
+    }
+    const declaredLength = Number(request.headers["content-length"] ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > ATTACHMENT_THUMBNAIL_MAX_BYTES) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Request body too large." },
+        { status: 413, headers: corsHeaders },
+      );
+    }
+    const bytes = yield* readEffectBinary(request, ATTACHMENT_THUMBNAIL_MAX_BYTES);
+    yield* persistManagedAttachmentThumbnail({
+      attachmentId,
+      threadId,
+      bytes,
+      attachmentsDir: config.attachmentsDir,
+      principal: attachmentPrincipal,
+      repository: yield* ManagedAttachmentRepository,
+    });
+    return HttpServerResponse.empty({ status: 204, headers: corsHeaders });
   }
 
   if (url.pathname === ATTACHMENT_CANCEL_ROUTE_PATH) {
@@ -1367,6 +1469,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
 export const binaryUploadEffectRouteLayer = Layer.mergeAll(
   HttpRouter.add("*", ATTACHMENT_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", ATTACHMENT_CANCEL_ROUTE_PATH, binaryUploadEffectHandler),
+  HttpRouter.add("*", ATTACHMENT_THUMBNAIL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", LIBRARY_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
 );
@@ -1382,7 +1485,7 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
     const config = yield* ServerConfig;
     // Desktop image tags cannot attach Authorization headers; preserve the same
     // startup token rule that the WebSocket route already accepts.
-    if (!isLegacyTokenAuthorized({ config, url })) {
+    if (!(yield* isLocalHttpRequest(config, url))) {
       yield* requireAuthenticatedRequest;
     }
 
@@ -1447,22 +1550,102 @@ export const attachmentsEffectRouteLayer = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
+    // Attachment access is session/token gated and attachments are mutable
+    // lifecycle resources: deletion or session revocation must take effect on
+    // the next request, including when a shared proxy is present.
+    const lifecycleHeaders = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
+
+    // Transcript thumbnails ask for the small sidecar; an image without one
+    // (older messages, clients that never upload one) falls back to the original.
+    if (
+      Option.isSome(managedBlob) &&
+      managedBlob.value.kind === "image" &&
+      url.searchParams.get("variant") === "thumbnail"
+    ) {
+      const thumbnail = yield* Effect.promise(() => readManagedAttachmentThumbnail(filePath));
+      if (thumbnail) {
+        return HttpServerResponse.uint8Array(thumbnail.bytes, {
+          status: 200,
+          contentType: thumbnail.mimeType,
+          headers: { ...lifecycleHeaders, "X-Content-Type-Options": "nosniff" },
+        });
+      }
+    }
+
     // Mirror local-image serving instead of using HttpServerResponse.file; the Effect
     // route stack used by the desktop server can miss that helper's file services.
     return streamedFileResponse({
       fileSystem,
       path: filePath,
       sizeBytes: Number(fileInfo.size),
-      // Attachment access is session/token gated and attachments are mutable
-      // lifecycle resources: deletion or session revocation must take effect on
-      // the next request, including when a shared proxy is present.
+      range: request.headers.range,
       headers: {
-        "Cache-Control": "private, no-store",
-        Pragma: "no-cache",
+        ...lifecycleHeaders,
+        ...(nodePath.extname(filePath).toLowerCase() === ".svg"
+          ? SVG_DOCUMENT_SECURITY_HEADERS
+          : {}),
       },
     });
   }).pipe(Effect.catchTag("AuthError", (error) => Effect.succeed(authErrorResponse(error)))),
 );
+
+interface CachedImmutableStaticAsset {
+  readonly data: Uint8Array;
+  readonly etag: string;
+  readonly contentType: string;
+  readonly encoding: string | undefined;
+  readonly byteLength: number;
+}
+
+const IMMUTABLE_STATIC_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const immutableStaticAssetCache = new Map<string, CachedImmutableStaticAsset>();
+let immutableStaticAssetCacheBytes = 0;
+
+function getCachedImmutableStaticAsset(key: string): CachedImmutableStaticAsset | undefined {
+  const hit = immutableStaticAssetCache.get(key);
+  if (!hit) return undefined;
+  immutableStaticAssetCache.delete(key);
+  immutableStaticAssetCache.set(key, hit);
+  return hit;
+}
+
+function setCachedImmutableStaticAsset(key: string, entry: CachedImmutableStaticAsset): void {
+  if (entry.byteLength > IMMUTABLE_STATIC_CACHE_MAX_BYTES / 4) return;
+  const previous = immutableStaticAssetCache.get(key);
+  if (previous) {
+    immutableStaticAssetCacheBytes -= previous.byteLength;
+    immutableStaticAssetCache.delete(key);
+  }
+  while (
+    immutableStaticAssetCacheBytes + entry.byteLength > IMMUTABLE_STATIC_CACHE_MAX_BYTES &&
+    immutableStaticAssetCache.size > 0
+  ) {
+    const oldestKey = immutableStaticAssetCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = immutableStaticAssetCache.get(oldestKey);
+    immutableStaticAssetCache.delete(oldestKey);
+    if (oldest) immutableStaticAssetCacheBytes -= oldest.byteLength;
+  }
+  immutableStaticAssetCache.set(key, entry);
+  immutableStaticAssetCacheBytes += entry.byteLength;
+}
+
+function cachedImmutableStaticResponse(
+  cached: CachedImmutableStaticAsset,
+  cacheHeaders: { readonly "Cache-Control": string; readonly Vary: string },
+  ifNoneMatch: string | undefined,
+) {
+  const encodingHeaders = cached.encoding ? { "Content-Encoding": cached.encoding } : {};
+  const headers = { ...cacheHeaders, ...encodingHeaders, ETag: cached.etag };
+  if (ifNoneMatchSatisfies(ifNoneMatch, cached.etag)) {
+    return HttpServerResponse.empty({ status: 304, headers });
+  }
+  return HttpServerResponse.uint8Array(cached.data, {
+    status: 200,
+    contentType: cached.contentType,
+    headers,
+  });
+}
 
 export const staticAndDevEffectRouteLayer = HttpRouter.add(
   "GET",
@@ -1505,27 +1688,17 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       candidate === staticRoot ||
       candidate.startsWith(staticRoot.endsWith(path.sep) ? staticRoot : `${staticRoot}${path.sep}`);
 
-    // Lexical containment is not containment: stat and readFile follow
-    // symlinks, so a link inside the root pointing outside it would be served.
-    // Canonicalize before opening anything. The root itself is canonicalized
-    // too, otherwise a symlinked staticDir would fail its own check.
+    // Resolve the root and the file for each request. A symlinked build can be
+    // replaced while the server is still running, including when assets are cached.
     const canonicalStaticRoot = yield* fileSystem
       .realPath(staticRoot)
-      .pipe(Effect.catch(() => Effect.succeed(staticRoot)));
-    const isWithinCanonicalRoot = (candidate: string) =>
-      candidate === canonicalStaticRoot ||
-      candidate.startsWith(
-        canonicalStaticRoot.endsWith(path.sep)
-          ? canonicalStaticRoot
-          : `${canonicalStaticRoot}${path.sep}`,
-      );
-    const resolvesInsideRoot = Effect.fn(function* (candidate: string) {
-      const real = yield* fileSystem
-        .realPath(candidate)
-        .pipe(Effect.catch(() => Effect.succeed(null)));
-      // A path that cannot be canonicalized does not exist; the caller's own
-      // stat/readFile will fail it, and refusing here keeps 404 semantics.
-      return real === null ? false : isWithinCanonicalRoot(real);
+      .pipe(Effect.orElseSucceed(() => staticRoot));
+    const canonicalPrefix = canonicalStaticRoot.endsWith(path.sep)
+      ? canonicalStaticRoot
+      : `${canonicalStaticRoot}${path.sep}`;
+    const resolveStaticFile = Effect.fn(function* (candidate: string) {
+      const real = yield* fileSystem.realPath(candidate).pipe(Effect.orElseSucceed(() => null));
+      return real !== null && real.startsWith(canonicalPrefix) ? real : null;
     });
 
     let filePath = path.resolve(staticRoot, relativePath);
@@ -1547,8 +1720,11 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
     // when a sidecar is served, so validators differ per encoding), making
     // no-cache revalidation a 304 instead of a full re-transfer.
     const serveStaticFile = Effect.fn(function* (resolvedPath: string) {
+      const relativeResolved = path.relative(staticRoot, resolvedPath).replaceAll("\\", "/");
+      const cacheControl = staticCacheControl(relativeResolved);
+      const isImmutableAsset = relativeResolved.startsWith("assets/");
       const cacheHeaders = {
-        "Cache-Control": staticCacheControl(path.relative(staticRoot, resolvedPath)),
+        "Cache-Control": cacheControl,
         Vary: "Accept-Encoding",
       };
       const ifNoneMatch = request.headers["if-none-match"];
@@ -1556,12 +1732,16 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
       const contentType =
         baseContentType === "text/html" ? "text/html; charset=utf-8" : baseContentType;
       const respond = Effect.fn(function* (servedPath: string, encoding?: string) {
-        // Canonicalize before opening: a symlink inside the root pointing
-        // outside it passes the lexical guard but must not be served.
-        if (!(yield* resolvesInsideRoot(servedPath))) return null;
-        const info = yield* fileSystem
-          .stat(servedPath)
-          .pipe(Effect.catch(() => Effect.succeed(null)));
+        const real = yield* resolveStaticFile(servedPath);
+        if (real === null) return null;
+        // Include the representation URL so aliases with different MIME types
+        // never share cached headers even when they resolve to the same file.
+        const cacheKey = isImmutableAsset ? `${canonicalStaticRoot}\0${servedPath}\0${real}` : null;
+        if (cacheKey !== null) {
+          const cached = getCachedImmutableStaticAsset(cacheKey);
+          if (cached) return cachedImmutableStaticResponse(cached, cacheHeaders, ifNoneMatch);
+        }
+        const info = yield* fileSystem.stat(real).pipe(Effect.orElseSucceed(() => null));
         if (!info || info.type !== "File") return null;
         const etag = staticEtag(Number(info.size), info.mtime?.getTime() ?? 0, encoding);
         const encodingHeaders = encoding ? { "Content-Encoding": encoding } : {};
@@ -1570,9 +1750,18 @@ export const staticAndDevEffectRouteLayer = HttpRouter.add(
           return HttpServerResponse.empty({ status: 304, headers });
         }
         const data = yield* fileSystem
-          .readFile(servedPath)
+          .readFile(real)
           .pipe(Effect.catch(() => Effect.succeed(null)));
         if (!data) return null;
+        if (cacheKey !== null) {
+          setCachedImmutableStaticAsset(cacheKey, {
+            data,
+            etag,
+            contentType,
+            encoding,
+            byteLength: data.byteLength,
+          });
+        }
         return HttpServerResponse.uint8Array(data, { status: 200, contentType, headers });
       });
       const preference = negotiateStaticEncodingPreference(request.headers["accept-encoding"]);

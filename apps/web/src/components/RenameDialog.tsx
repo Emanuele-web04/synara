@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { useTranslation } from "~/i18n";
 
 export interface RenameDialogProps {
   open: boolean;
@@ -24,6 +25,7 @@ export interface RenameDialogProps {
   /** Projects pass empty names to clear the local alias and fall back to folder name. */
   allowEmpty?: boolean | undefined;
   placeholder?: string | undefined;
+  maxLength?: number | undefined;
   saveLabel?: string | undefined;
   /** Snooze reuses this dialog with a native date-time field. */
   inputType?: "text" | "datetime-local" | undefined;
@@ -45,14 +47,17 @@ export function RenameDialog({
   initialValue,
   allowEmpty: allowEmptyProp,
   placeholder,
+  maxLength,
   saveLabel: saveLabelProp,
   inputType,
   isValueValid,
   onOpenChange,
   onSave,
 }: RenameDialogProps) {
+  const { t } = useTranslation();
+
   const allowEmpty = allowEmptyProp ?? false;
-  const saveLabel = saveLabelProp ?? "Save";
+  const saveLabel = saveLabelProp ?? t("computer:form_save");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-md">
@@ -68,6 +73,7 @@ export function RenameDialog({
           initialValue={initialValue}
           allowEmpty={allowEmpty}
           placeholder={placeholder}
+          maxLength={maxLength}
           saveLabel={saveLabel}
           inputType={inputType ?? "text"}
           isValueValid={isValueValid}
@@ -84,6 +90,7 @@ function RenameDialogForm({
   initialValue,
   allowEmpty,
   placeholder,
+  maxLength,
   saveLabel,
   inputType,
   isValueValid,
@@ -94,12 +101,15 @@ function RenameDialogForm({
   initialValue: string;
   allowEmpty: boolean;
   placeholder: string | undefined;
+  maxLength: number | undefined;
   saveLabel: string;
   inputType: "text" | "datetime-local";
   isValueValid: ((value: string) => boolean) | undefined;
   onOpenChange: (open: boolean) => void;
   onSave: (value: string) => Promise<void> | void;
 }) {
+  const { t } = useTranslation();
+
   const [value, setValue] = useState(initialValue);
   const [isSaving, setIsSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -145,6 +155,7 @@ function RenameDialogForm({
             size="lg"
             value={value}
             placeholder={placeholder}
+            maxLength={maxLength}
             disabled={isSaving}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
@@ -158,10 +169,10 @@ function RenameDialogForm({
       </DialogPanel>
       <DialogFooter>
         <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isSaving}>
-          Cancel
+          {t("common:form_cancel")}
         </Button>
         <Button size="sm" onClick={() => void handleSubmit()} disabled={!canSave}>
-          {isSaving ? "Saving..." : saveLabel}
+          {isSaving ? t("common:saving2") : saveLabel}
         </Button>
       </DialogFooter>
     </>

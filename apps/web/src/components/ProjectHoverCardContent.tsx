@@ -17,6 +17,7 @@ import {
   SIDEBAR_HOVER_CARD_CONTAINER_PADDING_CLASS_NAME,
   SIDEBAR_HOVER_CARD_ROW_CLASS_NAME,
 } from "./sidebarHoverCardStyles";
+import { useTranslation } from "~/i18n";
 
 export type ProjectHoverCardContentProps = {
   name: string;
@@ -56,6 +57,8 @@ export function ProjectHoverCardContent({
   onEditProject,
   onEditProjectAgent,
 }: ProjectHoverCardContentProps) {
+  const { t } = useTranslation();
+
   return (
     <div
       className={cn("flex w-full flex-col gap-0", SIDEBAR_HOVER_CARD_CONTAINER_PADDING_CLASS_NAME)}
@@ -77,18 +80,20 @@ export function ProjectHoverCardContent({
           onClick={onTogglePin}
           className={cn(
             "-mr-1 shrink-0 cursor-pointer rounded-sm p-1 transition-colors",
-            isPinned ? "text-foreground" : "text-muted-foreground/55 hover:text-foreground",
+            isPinned
+              ? "text-foreground"
+              : "text-[var(--color-text-foreground-tertiary)] hover:text-foreground",
           )}
         >
           <PinStatusIcon pinned={isPinned} className="size-3" aria-hidden />
         </button>
       </div>
-      <div className={cn(ROW_CLASS_NAME, "text-foreground/80")}>
+      <div className={cn(ROW_CLASS_NAME, "text-muted-foreground")}>
         <MessageCircleIcon className={ICON_CLASS_NAME} aria-hidden />
         <span className="min-w-0 truncate">{formatChatCount(chatCount)}</span>
       </div>
       <div className="-mx-0.5 my-0.5 h-px bg-[color:var(--color-border)]" aria-hidden />
-      <div className={cn(ROW_CLASS_NAME, "text-foreground/80")}>
+      <div className={cn(ROW_CLASS_NAME, "text-muted-foreground")}>
         <FolderIcon className={ICON_CLASS_NAME} aria-hidden />
         <span className="min-w-0 truncate">{path}</span>
       </div>
@@ -98,11 +103,11 @@ export function ProjectHoverCardContent({
         onClick={onEditProject}
         className={cn(
           ROW_CLASS_NAME,
-          "cursor-pointer text-left text-foreground/80 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+          "cursor-pointer text-left text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
         )}
       >
         <SettingsIcon className={ICON_CLASS_NAME} aria-hidden />
-        <span className="min-w-0 truncate">Edit project</span>
+        <span className="min-w-0 truncate">{t("workspace:editProject")}</span>
       </button>
       {onEditProjectAgent ? (
         <button
@@ -110,11 +115,11 @@ export function ProjectHoverCardContent({
           onClick={onEditProjectAgent}
           className={cn(
             ROW_CLASS_NAME,
-            "cursor-pointer text-left text-foreground/80 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+            "cursor-pointer text-left text-muted-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
           )}
         >
           <BotIcon className={ICON_CLASS_NAME} aria-hidden />
-          <span className="min-w-0 truncate">Edit coordinator</span>
+          <span className="min-w-0 truncate">{t("workspace:editCoordinator")}</span>
         </button>
       ) : null}
     </div>

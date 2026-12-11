@@ -13,6 +13,13 @@ import {
   unblockThreadFromClient,
 } from "../lib/threadUnblock";
 import { readNativeApi } from "../nativeApi";
+import { useTranslation } from "~/i18n";
+
+async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessage: string) {
+  const api = readNativeApi();
+  if (!api) throw new Error(notConnectedMessage);
+  return unblockThreadFromClient(api.orchestration, threadId);
+}
 
 /**
  * Reconciles the blocking deliveries of `threadId` and reports the outcome.
@@ -28,6 +35,8 @@ export function useThreadUnblock(input: {
   readonly unblocking: boolean;
   readonly unblockingThreadId: ThreadId | null;
 } {
+  const { t } = useTranslation();
+
   const { threadId, onUnblocked } = input;
   const [unblockingThreadId, setUnblockingThreadId] = useState<ThreadId | null>(null);
   const inFlightThreadIdRef = useRef<ThreadId | null>(null);
@@ -46,29 +55,32 @@ export function useThreadUnblock(input: {
       if (!resolvedThreadId || inFlightThreadIdRef.current !== null) return;
       inFlightThreadIdRef.current = resolvedThreadId;
       setUnblockingThreadId(resolvedThreadId);
+      // `.finally` instead of try/finally, and the throwing call at module scope:
+      // React Compiler skips hooks that use either inside a try.
       void (async () => {
         try {
-          const api = readNativeApi();
-          if (!api) throw new Error("Not connected to the Synara server.");
-          const result = await unblockThreadFromClient(api.orchestration, resolvedThreadId);
+          const result = await unblockThreadWithNativeApi(
+            resolvedThreadId,
+            t("common:notConnectedToTheSynaraServer"),
+          );
           onUnblocked(resolvedThreadId);
           toastManager.add(describeThreadUnblockResult(result));
         } catch (error) {
           toastManager.add({
             type: "error",
-            title: "Could not unblock thread",
+            title: t("common:couldNotUnblockThread"),
             description:
               error instanceof Error
                 ? error.message
-                : "An unexpected error occurred while clearing the provider failure.",
+                : t("common:anUnexpectedErrorOccurredWhileClearingTheProviderFailure"),
           });
-        } finally {
-          inFlightThreadIdRef.current = null;
-          if (mountedRef.current) setUnblockingThreadId(null);
         }
-      })();
+      })().finally(() => {
+        inFlightThreadIdRef.current = null;
+        if (mountedRef.current) setUnblockingThreadId(null);
+      });
     },
-    [onUnblocked, threadId],
+    [onUnblocked, threadId, t],
   );
 
   return {

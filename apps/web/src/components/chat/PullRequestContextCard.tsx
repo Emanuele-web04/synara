@@ -12,22 +12,22 @@ import {
   CircleAlertIcon,
   GitMergeConflictIcon,
   GitPullRequestIcon,
-  HammerIcon,
   IssueOpenedIcon,
+  ToolGroupMixedIcon,
 } from "~/lib/icons";
 import {
   type PullRequestContextItemKind,
   type PullRequestContextScope,
 } from "~/lib/pullRequestContext";
-import { cn } from "~/lib/utils";
 import { AttachmentCard } from "./AttachmentCard";
+import { useTranslation } from "~/i18n";
 
 const SCOPE_ICONS: Record<PullRequestContextScope, ComponentType<{ className?: string }>> = {
   reference: GitPullRequestIcon,
   comments: ChatBubbleIcon,
   checks: CircleAlertIcon,
   conflicts: GitMergeConflictIcon,
-  everything: HammerIcon,
+  everything: ToolGroupMixedIcon,
 };
 
 interface PullRequestContextCardShellProps {
@@ -51,9 +51,8 @@ function PullRequestContextCardShell({
   const Icon = itemKind === "issue" ? IssueOpenedIcon : SCOPE_ICONS[scope];
   return (
     <AttachmentCard
-      size="md"
-      className={cn("w-64", className)}
-      icon={<Icon className="size-4" />}
+      className={className}
+      icon={<Icon />}
       title={title}
       subtitle={subtitle.length > 0 ? <span className="truncate">{subtitle}</span> : undefined}
       onRemove={onRemove}
@@ -93,13 +92,15 @@ export function UserMessagePullRequestContextCard({
   subtitle,
   text,
 }: UserMessagePullRequestContextCardProps) {
+  const { t } = useTranslation();
+
   const [expanded, setExpanded] = useState(false);
   return (
     <div className="flex flex-col items-end gap-1">
       <button
         type="button"
         aria-expanded={expanded}
-        title={expanded ? "Hide the prompt this card sent" : "Show the prompt this card sent"}
+        title={expanded ? t("git:hideThePromptThisCardSent") : t("git:showThePromptThisCardSent")}
         className="cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         onClick={() => setExpanded((value) => !value)}
       >

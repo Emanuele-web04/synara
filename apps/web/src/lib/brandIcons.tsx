@@ -6,6 +6,8 @@
 //   BRAND_GLYPH_TILE_CLASS_NAME
 
 import type { IconType } from "react-icons";
+import paperAppIcon from "~/assets/brands/paper.png";
+import { relativeLuminance } from "~/lib/relativeLuminance";
 import {
   SiAtlassian,
   SiCanva,
@@ -33,6 +35,7 @@ import {
 export type BrandArtwork = {
   color: string;
   icon: IconType;
+  appIcon?: boolean;
 };
 
 // Simple Icons glyph from a raw 24×24 path, for marks react-icons does not ship.
@@ -94,6 +97,11 @@ const SlackColorIcon: IconType = ({ className, style, title }) => (
   </svg>
 );
 
+// Official app artwork: https://paper.design/logos/app-icons/Paper%20App%20Icon%20512.png
+const PaperAppIcon: IconType = ({ className, style, title }) => (
+  <img src={paperAppIcon} alt={title ?? ""} className={className} style={style} />
+);
+
 /** Keyed by {@link normalizeBrandKey} of the brand or product name. */
 export const KNOWN_BRAND_ARTWORK: Record<string, BrandArtwork> = {
   atlassian: { icon: SiAtlassian, color: "#0052CC" },
@@ -111,6 +119,7 @@ export const KNOWN_BRAND_ARTWORK: Record<string, BrandArtwork> = {
   neon: { icon: SiNeon, color: "#34D59A" },
   netlify: { icon: SiNetlify, color: "#00C7B7" },
   notion: { icon: SiNotion, color: "#111111" },
+  paper: { icon: PaperAppIcon, color: "#86ACEA", appIcon: true },
   posthog: { icon: SiPosthog, color: "#111111" },
   prisma: { icon: SiPrisma, color: "#2D3748" },
   railway: { icon: SiRailway, color: "#0B0D0E" },
@@ -129,26 +138,15 @@ export function normalizeBrandKey(value: string | undefined): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
-function channel(value: number): number {
-  const scaled = value / 255;
-  return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
-}
-
 /**
  * The brand color, or undefined for near-black marks (Notion, Sentry, ...)
  * that would vanish on a dark tile; callers then inherit the text color.
  */
 export function readableBrandColor(hex: string): string | undefined {
-  const match = /^#?([0-9a-f]{6})$/iu.exec(hex.trim());
-  if (!match?.[1]) return undefined;
-  const value = Number.parseInt(match[1], 16);
-  const luminance =
-    0.2126 * channel((value >> 16) & 0xff) +
-    0.7152 * channel((value >> 8) & 0xff) +
-    0.0722 * channel(value & 0xff);
-  return luminance < 0.06 ? undefined : hex;
+  const luminance = relativeLuminance(hex);
+  return luminance === null || luminance < 0.06 ? undefined : hex;
 }
 
 /** The bordered square that frames a brand glyph in catalog rows. */
 export const BRAND_GLYPH_TILE_CLASS_NAME =
-  "inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border/60 bg-background";
+  "inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] border border-border bg-background";

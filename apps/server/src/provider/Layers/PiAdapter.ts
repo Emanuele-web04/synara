@@ -13,11 +13,11 @@ import type {
   AgentSessionEvent,
   CreateAgentSessionRuntimeFactory,
   ExtensionUIContext,
+  InlineExtension,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentToolResult, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Api, ImageContent, Model, TextContent } from "@earendil-works/pi-ai";
-import { resetApiProviders } from "@earendil-works/pi-ai/compat";
 import {
   ApprovalRequestId,
   type ChatAttachment,
@@ -71,7 +71,7 @@ import {
 } from "../../agentGateway/sessionLease.ts";
 import { resolveProviderAttachmentPath } from "../providerAttachmentPaths.ts";
 import { ServerConfig } from "../../config.ts";
-import { lazyModule } from "../../lazyModule.ts";
+import { resolvePiInstallation, type PiPackageImporter } from "../piSdkImports.ts";
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import {
   ProviderAdapterRequestError,
@@ -91,7 +91,6 @@ import { makeKeyedLock } from "../keyedLock.ts";
 import { settleConcurrentTeardowns } from "../settleConcurrentTeardowns.ts";
 import { classifyPiTurnFailure } from "../piTurnFailure.ts";
 import { fetchOpenRouterModels, OPENROUTER_BASE_URL } from "../OpenRouterDiscovery.ts";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import {
   buildProviderProcessEnv,
   MODEL_PROVIDER_API_KEY_ENV_MAPPINGS,
@@ -212,7 +211,42 @@ const PI_ANTHROPIC_ENSURED_MODEL_TEMPLATES: Record<
 type PiModelRegistry = Pick<ModelRegistry, "find" | "getAll" | "getAvailable">;
 type PiCodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
 type PiAgentRuntime = Awaited<ReturnType<PiCodingAgentModule["createAgentSessionRuntime"]>>;
-type PiShellConfig = ReturnType<PiCodingAgentModule["getShellConfig"]>;
+type PiShellConfig = Omit<ReturnType<PiCodingAgentModule["getShellConfig"]>, "commandTransport"> & {
+  readonly commandTransport?: "argv" | "stdin" | "env";
+};
+
+/**
+ * The Pi CLI supplies these as built-in extensions. SDK hosts must supply them
+ * explicitly; wrapping them as built-ins preserves `noExtensions` and
+ * `-builtin:<name>` disabling instead of making them unconditional inline extensions.
+ */
+export function makePiBuiltInExtensionFactories(
+  sdk: Pick<
+    PiCodingAgentModule,
+    "createCodemodeExtension" | "createToolSearchExtension" | "createMcpExtension"
+  >,
+): InlineExtension[] {
+  return [
+    {
+      name: "codemode",
+      factory: sdk.createCodemodeExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "tool-search",
+      factory: sdk.createToolSearchExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+    {
+      name: "mcp",
+      factory: sdk.createMcpExtension(),
+      replaceable: true,
+      builtin: true,
+    },
+  ];
+}
 
 interface PiActiveProcess {
   readonly child: ChildProcess;
@@ -287,10 +321,11 @@ export function makePiBashProcessSupervisor(
         throw new Error(`Invalid timeout: maximum is ${String(2_147_483_647 / 1_000)} seconds`);
       }
       const shell = options.getShellConfig(configuredShellPath);
-      const commandFromStdin = shell.commandTransport === "stdin";
+      const commandTransport = shell.commandTransport ?? "argv";
+      const commandFromStdin = commandTransport === "stdin";
       const child = spawnProcess(
         shell.shell,
-        commandFromStdin ? shell.args : [...shell.args, command],
+        commandTransport === "argv" ? [...shell.args, command] : shell.args,
         {
           cwd,
           lowerPriority: options.lowerPriority ?? true,
@@ -299,6 +334,7 @@ export function makePiBashProcessSupervisor(
             baseEnv: buildProviderProcessEnv({
               driver: PROVIDER,
               env: execution.env ?? process.env,
+              overlay: commandTransport === "env" ? { PI_BASH_COMMAND: command } : undefined,
               ...(options.environment !== undefined ? { environment: options.environment } : {}),
               ...(options.instanceId !== undefined ? { instanceId: options.instanceId } : {}),
               ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
@@ -388,13 +424,6 @@ export function makePiBashProcessSupervisor(
     },
   };
 }
-
-// Loads the Pi SDK only when the Pi provider is actually used. The SDK brings in
-// a native clipboard module, so importing it during Synara startup can bloat the
-// desktop backend before any Pi session exists.
-const loadPiCodingAgentModule: () => Promise<PiCodingAgentModule> = lazyModule(
-  () => import("@earendil-works/pi-coding-agent"),
-);
 
 interface PiSessionContext {
   harnessPolicyDelivered?: boolean;
@@ -877,7 +906,7 @@ function createProviderModelFallback(
   // Zen mixes four protocols. A missing model must not inherit an arbitrary API.
   if (
     parsed.provider === "opencode" &&
-    /^https:\/\/opencode\.ai\/zen(?:\/|$)/u.test(providerDefault.baseUrl)
+    /^https:\/\/opencode\.ai\/(?:zen|inference)(?:\/|$)/u.test(providerDefault.baseUrl)
   ) {
     return undefined;
   }
@@ -1737,7 +1766,7 @@ function isolatePiModelRuntimeFromAmbientEnvironment(
         "Amazon Bedrock is disabled for isolated Pi accounts because the SDK falls back to the ambient AWS credential chain.",
       );
     }
-    if (provider === "azure-openai-responses") {
+    if (provider === "azure" || provider === "azure-openai-responses") {
       throw new Error(
         "Azure OpenAI is disabled for isolated Pi accounts because the SDK reads process-level Azure routing.",
       );
@@ -1761,6 +1790,7 @@ function isolatePiModelRuntimeFromAmbientEnvironment(
 export async function createPiModelRuntime(
   agentDir: string,
   piSdk: Pick<PiCodingAgentModule, "ModelRuntime">,
+  importPackage: PiPackageImporter,
   signal?: AbortSignal,
   environment?: Readonly<Record<string, string>>,
   instanceId?: string,
@@ -1785,16 +1815,59 @@ export async function createPiModelRuntime(
   if (hasAccountBoundary) {
     isolatePiModelRuntimeFromAmbientEnvironment(runtime, runtimeEnvironment ?? {});
   }
+  // Pi 1.3 switched Kimi's native protocol. Route legacy official endpoints at
+  // request time so config reloads retain the repair without rewriting profiles.
+  const getAuth = runtime.getAuth.bind(runtime);
+  runtime.getAuth = (async (
+    providerOrModel: string | Model<Api>,
+    overrides?: Parameters<ModelRuntime["getAuth"]>[1],
+  ) => {
+    const resolution = await getAuth(providerOrModel as Model<Api>, overrides);
+    if (
+      !resolution ||
+      typeof providerOrModel === "string" ||
+      providerOrModel.provider !== "kimi-coding" ||
+      providerOrModel.api !== "openai-completions" ||
+      !/^https:\/\/api\.kimi\.com\/coding\/?$/u.test(
+        resolution.auth.baseUrl ?? providerOrModel.baseUrl,
+      )
+    )
+      return resolution;
+    return {
+      ...resolution,
+      auth: { ...resolution.auth, baseUrl: "https://api.kimi.com/coding/v1" },
+    };
+  }) as ModelRuntime["getAuth"];
+
+  // Pi renamed Azure in 1.0.3. Keep saved profiles, credentials and session model IDs
+  // working under their original key; models.json and extensions still compose on top.
+  const { azureProvider } = await importPackage<
+    typeof import("@earendil-works/pi-ai/providers/azure")
+  >("@earendil-works/pi-ai/providers/azure");
+  const azure = azureProvider();
+  const legacyAzureModels = azure
+    .getModels()
+    .filter((model) => model.api === "azure-openai-responses")
+    .map((model) => Object.assign({}, model, { provider: "azure-openai-responses" }));
+  runtime.registerNativeProvider({
+    ...azure,
+    id: "azure-openai-responses",
+    name: "Azure OpenAI",
+    getModels: () => legacyAzureModels,
+    getAllModels: () => legacyAzureModels,
+  });
   await applyPiRuntimeApiKeysFromEnvironment(runtime, runtimeEnvironment);
-  if (hasAccountBoundary) {
-    await runtime.refresh({ allowNetwork: false });
-  }
-  await refreshPiOpenCodeCatalog(runtime, { signal, environment: runtimeEnvironment });
+  await runtime.refresh({ allowNetwork: false });
+  await refreshPiOpenCodeCatalog(runtime, importPackage, {
+    signal,
+    environment: runtimeEnvironment,
+  });
   return runtime;
 }
 
 export async function refreshPiOpenRouterModels(
   runtime: ModelRuntime,
+  importPackage: PiPackageImporter,
   options: {
     readonly environment?: Readonly<NodeJS.ProcessEnv> | undefined;
     readonly instanceId?: string | undefined;
@@ -1813,13 +1886,23 @@ export async function refreshPiOpenRouterModels(
     return;
   const live = await fetchOpenRouterModels();
   if (live.length === 0) return;
+  const [{ openrouterProvider }, { isModelType }] = await Promise.all([
+    importPackage<typeof import("@earendil-works/pi-ai/providers/openrouter")>(
+      "@earendil-works/pi-ai/providers/openrouter",
+    ),
+    importPackage<typeof import("@earendil-works/pi-ai/utils/model-operations")>(
+      "@earendil-works/pi-ai/utils/model-operations",
+    ),
+  ]);
   const base = openrouterProvider();
   const models = new Map(base.getModels().map((model) => [model.id, model]));
   for (const model of live) models.set(model.id, model);
+  const otherModels = base.getAllModels?.().filter((model) => !isModelType(model, "chat")) ?? [];
   // Native providers remain below models.json, preserving user model overrides.
   runtime.registerNativeProvider({
     ...base,
     getModels: () => [...models.values()],
+    getAllModels: () => [...models.values(), ...otherModels],
     // Reuse the SDK store so a later session keeps discovered capacities offline.
     refreshModels: async ({ publish }) => {
       await publish({
@@ -1954,26 +2037,46 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
               ),
             },
       );
-    const preparePiDiscoveryMode = (
-      environment: Readonly<Record<string, string>> | undefined,
-      instanceId: string | undefined,
-    ) => {
+    const resolvePiSdk = async (input: {
+      readonly binaryPath?: string | undefined;
+      readonly environment?: Readonly<Record<string, string>> | undefined;
+      readonly instanceId?: string | undefined;
+    }) => {
+      const { importPackage } = await resolvePiInstallation({
+        binaryPath: input.binaryPath,
+        env: buildProviderProcessEnv({
+          driver: PROVIDER,
+          environment: input.environment,
+          instanceId: input.instanceId,
+          homeDir: serverConfig.homeDir,
+          isolationRootDir: serverConfig.stateDir,
+        }),
+      });
+      return {
+        codingAgent: await importPackage<PiCodingAgentModule>("@earendil-works/pi-coding-agent"),
+        importPackage,
+      };
+    };
+    const resetPiApiProviders = async (importPackage: PiPackageImporter) => {
+      const { resetApiProviders } = await importPackage<
+        typeof import("@earendil-works/pi-ai/compat")
+      >("@earendil-works/pi-ai/compat");
+      resetApiProviders();
+    };
+    const withPiDiscoveryReservation = async <A>(
+      input: Parameters<typeof resolvePiSdk>[0],
+      run: (noExtensions: boolean, loadSdk: () => ReturnType<typeof resolvePiSdk>) => Promise<A>,
+    ): Promise<A> => {
+      const { environment, instanceId } = input;
       const isolatedAccount =
         environment !== undefined || (instanceId !== undefined && instanceId !== PROVIDER);
       const reservation = reservePiExtensionMode(isolatedAccount);
-      if (isolatedAccount) {
-        resetApiProviders();
-      }
-      return reservation;
-    };
-    const withPiDiscoveryReservation = async <A>(
-      environment: Readonly<Record<string, string>> | undefined,
-      instanceId: string | undefined,
-      run: (noExtensions: boolean) => Promise<A>,
-    ): Promise<A> => {
-      const reservation = preparePiDiscoveryMode(environment, instanceId);
       try {
-        return await run(reservation.noExtensions);
+        return await run(reservation.noExtensions, async () => {
+          const sdk = await resolvePiSdk(input);
+          if (isolatedAccount) await resetPiApiProviders(sdk.importPackage);
+          return sdk;
+        });
       } finally {
         reservation.release();
       }
@@ -2006,18 +2109,6 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
         sizeOf: (item) => item.bytes,
       },
     );
-
-    const loadPiSdk = (method: string) =>
-      Effect.tryPromise({
-        try: () => loadPiCodingAgentModule(),
-        catch: (cause) =>
-          new ProviderAdapterRequestError({
-            provider: PROVIDER,
-            method,
-            detail: toMessage(cause, "Failed to load Pi SDK."),
-            cause,
-          }),
-      });
 
     const makeEventBase = makePiRuntimeEventBase;
 
@@ -2162,19 +2253,13 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       const warnUnsupported = (method: string) => {
         if (unsupportedWarnings.has(method)) return;
         unsupportedWarnings.add(method);
-        offerRuntimeEvent({
-          ...makeEventBase(context, { includeTurnId: false }),
-          type: "runtime.warning",
-          payload: {
-            message: `Pi extension UI API '${method}' is not supported in Synara yet.`,
-            detail: { method },
-          },
-          raw: {
-            source: "pi.sdk.event",
-            method: "extension/ui-unsupported",
-            payload: { method },
-          },
-        } satisfies ProviderRuntimeEvent);
+        // Terminal-only extension chrome is a developer concern, not transcript content.
+        Effect.runFork(
+          Effect.logDebug("pi.extension_ui_unsupported", {
+            threadId: context.session.threadId,
+            method,
+          }),
+        );
       };
       const uiContext: ExtensionUIContext = {
         async select(title, options, opts) {
@@ -3193,6 +3278,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
 
     const createSdkRuntime = async (input: {
       sdk: PiCodingAgentModule;
+      importPackage: PiPackageImporter;
       cwd: string;
       agentDir: string;
       environment?: Readonly<Record<string, string>>;
@@ -3208,6 +3294,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       const modelRuntime = await createPiModelRuntime(
         input.agentDir,
         input.sdk,
+        input.importPackage,
         input.signal,
         input.environment,
         input.instanceId,
@@ -3224,7 +3311,10 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           cwd,
           agentDir,
           modelRuntime,
-          ...(input.noExtensions ? { resourceLoaderOptions: { noExtensions: true } } : {}),
+          resourceLoaderOptions: {
+            extensionFactories: makePiBuiltInExtensionFactories(input.sdk),
+            ...(input.noExtensions ? { noExtensions: true } : {}),
+          },
         });
         const registry = modelRegistryFacade(services.modelRuntime, input.sdk);
         const requested = parseModelReference(input.modelId);
@@ -3232,7 +3322,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           requested?.provider === "openrouter" &&
           !registry.find(requested.provider, requested.id)
         ) {
-          await refreshPiOpenRouterModels(services.modelRuntime, {
+          await refreshPiOpenRouterModels(services.modelRuntime, input.importPackage, {
             environment: input.environment,
             instanceId: input.instanceId,
           });
@@ -3314,10 +3404,24 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             sessions.delete(input.threadId);
           }
         }
-        if (isolatedAccount) {
-          resetApiProviders();
-        }
-        const piSdk = yield* loadPiSdk("session/start");
+        const { codingAgent: piSdk, importPackage } = yield* Effect.tryPromise({
+          try: async () => {
+            const sdk = await resolvePiSdk({
+              binaryPath: piOptions?.binaryPath,
+              environment: piEnvironment,
+              instanceId: providerInstanceId,
+            });
+            if (isolatedAccount) await resetPiApiProviders(sdk.importPackage);
+            return sdk;
+          },
+          catch: (cause) =>
+            new ProviderAdapterRequestError({
+              provider: PROVIDER,
+              method: "session/start",
+              detail: toMessage(cause, "Failed to load Pi SDK."),
+              cause,
+            }),
+        });
         const processSupervisor = makePiBashProcessSupervisor({
           lowerPriority: yield* providerProcessPriorityEnabled,
           getShellConfig: () => piSdk.getShellConfig(),
@@ -3406,6 +3510,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
               createSdkRuntime({
                 signal,
                 sdk: piSdk,
+                importPackage,
                 cwd,
                 agentDir,
                 ...(piEnvironment !== undefined ? { environment: piEnvironment } : {}),
@@ -3866,7 +3971,10 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       );
 
     const hasSession: PiAdapterShape["hasSession"] = (threadId) =>
-      Effect.sync(() => sessions.has(threadId));
+      Effect.sync(() => {
+        const context = sessions.get(threadId);
+        return context !== undefined && !context.stopped;
+      });
 
     const snapshotThread = (context: PiSessionContext): ProviderThreadSnapshot => {
       const historyItems = mapMessageHistory(context.runtime.session);
@@ -3934,8 +4042,8 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
     const listModels: NonNullable<PiAdapterShape["listModels"]> = (input) =>
       Effect.tryPromise({
         try: (signal) =>
-          withPiDiscoveryReservation(input.environment, input.instanceId, async (noExtensions) => {
-            const piSdk = await loadPiCodingAgentModule();
+          withPiDiscoveryReservation(input, async (noExtensions, loadSdk) => {
+            const { codingAgent: piSdk, importPackage } = await loadSdk();
             const { agentDir } = makePiStoragePaths({
               agentDir: input.agentDir,
               environment: input.environment,
@@ -3948,6 +4056,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             const modelRuntime = await createPiModelRuntime(
               agentDir,
               piSdk,
+              importPackage,
               signal,
               input.environment,
               input.instanceId,
@@ -3959,7 +4068,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
               modelRuntime,
               ...(noExtensions ? { resourceLoaderOptions: { noExtensions: true } } : {}),
             });
-            await refreshPiOpenRouterModels(services.modelRuntime, {
+            await refreshPiOpenRouterModels(services.modelRuntime, importPackage, {
               environment: input.environment,
               instanceId: input.instanceId,
             });
@@ -3991,7 +4100,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
     const listSkills: NonNullable<PiAdapterShape["listSkills"]> = (input) =>
       Effect.tryPromise({
         try: (signal) =>
-          withPiDiscoveryReservation(input.environment, input.instanceId, async (noExtensions) => {
+          withPiDiscoveryReservation(input, async (noExtensions, loadSdk) => {
             const active = input.threadId
               ? sessions.get(ThreadId.makeUnsafe(input.threadId))
               : undefined;
@@ -4003,7 +4112,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
               | Awaited<ReturnType<PiCodingAgentModule["createAgentSessionServices"]>>
               | undefined;
             if (!loader) {
-              const piSdk = await loadPiCodingAgentModule();
+              const { codingAgent: piSdk, importPackage } = await loadSdk();
               const { agentDir } = makePiStoragePaths({
                 agentDir: input.agentDir,
                 environment: input.environment,
@@ -4015,6 +4124,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
               const modelRuntime = await createPiModelRuntime(
                 agentDir,
                 piSdk,
+                importPackage,
                 signal,
                 input.environment,
                 input.instanceId,
@@ -4063,7 +4173,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
     const listCommands: NonNullable<PiAdapterShape["listCommands"]> = (input) =>
       Effect.tryPromise({
         try: (signal) =>
-          withPiDiscoveryReservation(input.environment, input.instanceId, async (noExtensions) => {
+          withPiDiscoveryReservation(input, async (noExtensions, loadSdk) => {
             const active = input.threadId
               ? sessions.get(ThreadId.makeUnsafe(input.threadId))
               : undefined;
@@ -4101,7 +4211,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
                 cached: false,
               } satisfies ProviderListCommandsResult;
             }
-            const piSdk = await loadPiCodingAgentModule();
+            const { codingAgent: piSdk, importPackage } = await loadSdk();
             const { agentDir } = makePiStoragePaths({
               agentDir: input.agentDir,
               environment: input.environment,
@@ -4113,6 +4223,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
             const modelRuntime = await createPiModelRuntime(
               agentDir,
               piSdk,
+              importPackage,
               signal,
               input.environment,
               input.instanceId,
@@ -4197,6 +4308,7 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
       stopSession,
       listSessions,
       hasSession,
+      hasRetainedSession: (threadId) => Effect.sync(() => sessions.has(threadId)),
       readThread,
       rollbackThread,
       compactThread,

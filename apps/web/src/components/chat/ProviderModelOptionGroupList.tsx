@@ -23,6 +23,7 @@ import {
   COMPOSER_PICKER_MODEL_ROW_LABEL_INDENT_CLASS_NAME,
 } from "./composerPickerStyles";
 import { ModelStarButton } from "./ModelStarButton";
+import { useTranslation } from "~/i18n";
 
 type FavoriteModelProvider = "cursor" | "opencode" | "pi";
 
@@ -58,6 +59,8 @@ function ProviderModelRadioItem(
     onAfterSelection?: () => void;
   }>,
 ) {
+  const { t } = useTranslation();
+
   const {
     provider,
     modelOption,
@@ -92,15 +95,15 @@ function ProviderModelRadioItem(
             starred={isFavorite}
             label={
               isFavorite
-                ? `Remove ${accessibleModelName} from favourites`
-                : `Add ${accessibleModelName} to favourites`
+                ? t("chat:removeFromFavourites", { value0: accessibleModelName })
+                : t("chat:addToFavourites", { value0: accessibleModelName })
             }
             onToggle={() => onToggleFavorite(favoriteProvider, instanceId, modelOption.slug)}
           />
         ) : costMultiplierLabel && modelOption.description ? (
           <span
             title={modelOption.description}
-            className="shrink-0 text-ui-xs font-medium tabular-nums text-muted-foreground/65"
+            className="shrink-0 text-ui-xs font-medium tabular-nums text-[var(--color-text-foreground-tertiary)]"
           >
             <span aria-hidden="true">{costMultiplierLabel}</span>
             <span className="sr-only">{modelOption.description}</span>
@@ -122,7 +125,7 @@ function ProviderModelRadioItem(
           {provenanceLabel ? (
             <span
               aria-hidden="true"
-              className="block min-w-0 truncate text-ui-xs leading-tight text-muted-foreground/60"
+              className="block min-w-0 truncate text-ui-xs leading-tight text-[var(--color-text-foreground-tertiary)]"
             >
               {provenanceLabel}
             </span>
@@ -147,7 +150,10 @@ function CollapsibleModelGroup(
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="px-0.5">
       <CollapsibleTrigger
-        className={cn(COMPOSER_PICKER_MODEL_GROUP_HEADER_CLASS_NAME, open && "text-foreground/75")}
+        className={cn(
+          COMPOSER_PICKER_MODEL_GROUP_HEADER_CLASS_NAME,
+          open && "text-muted-foreground",
+        )}
         onPointerDown={(event) => {
           event.stopPropagation();
         }}
@@ -156,7 +162,7 @@ function CollapsibleModelGroup(
         <span className="col-start-2 min-w-0 truncate normal-case tracking-normal">
           {props.group.label}
         </span>
-        <span className="col-start-3 shrink-0 justify-self-end rounded-full bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-px text-ui-2xs font-normal tabular-nums normal-case tracking-normal text-muted-foreground/70">
+        <span className="col-start-3 shrink-0 justify-self-end rounded-full bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 py-px text-ui-2xs font-normal tabular-nums normal-case tracking-normal text-[var(--color-text-foreground-tertiary)]">
           {props.group.options.length}
         </span>
       </CollapsibleTrigger>

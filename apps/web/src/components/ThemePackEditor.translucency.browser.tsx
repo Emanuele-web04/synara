@@ -4,11 +4,11 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-// macOS desktop: the only platform where the translucent shell and desktop blur apply.
+// A see-through desktop window: macOS vibrancy by default, Hyprland's compositor blur on demand.
+const windowTranslucency = vi.hoisted(() => ({ current: "native" as "native" | "compositor" }));
 vi.mock("~/env", () => ({ isElectron: true }));
-vi.mock("~/lib/utils", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/lib/utils")>()),
-  isMacNavigatorPlatform: () => true,
+vi.mock("~/lib/desktopWindowTranslucency", () => ({
+  readDesktopWindowTranslucency: () => windowTranslucency.current,
 }));
 
 import { ThemePackEditor } from "./ThemePackEditor";
@@ -20,6 +20,7 @@ let previousTheme: string | null;
 
 beforeEach(() => {
   previousTheme = localStorage.getItem("synara:theme");
+  windowTranslucency.current = "native";
   setWindowMaterial.mockClear();
   window.desktopBridge = {
     setTheme: async () => {},
@@ -44,6 +45,10 @@ function setSliderValue(label: string, value: number) {
     String(value),
   );
   input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function bodyAlpha() {
+  return Number(getComputedStyle(document.body).backgroundColor.match(/[\d.]+(?=\)$)/)?.[0]);
 }
 
 it("tunes opacity, desktop blur, and scope, then switches to a solid window", async () => {
@@ -78,8 +83,6 @@ it("tunes opacity, desktop blur, and scope, then switches to a solid window", as
     .poll(() => root.style.getPropertyValue("--app-window-background"))
     .toMatch(/ 15%, transparent\)$/);
   // The coat has to actually paint on the body, not only exist as a variable.
-  const bodyAlpha = () =>
-    Number(getComputedStyle(document.body).backgroundColor.match(/[\d.]+(?=\)$)/)?.[0]);
   await expect.poll(bodyAlpha).toBeCloseTo(0.15, 2);
   setSliderValue("Dark theme translucency opacity", 60);
   await expect.poll(bodyAlpha).toBeCloseTo(0.6, 2);
@@ -107,4 +110,23 @@ it("tunes opacity, desktop blur, and scope, then switches to a solid window", as
     .poll(() => setWindowMaterial.mock.lastCall)
     .toEqual([{ material: "opaque", blurRadius: 0 }]);
   await expect.element(opacity).not.toBeInTheDocument();
+});
+
+it("leaves the blur to Hyprland on a compositor-blurred window", async () => {
+  windowTranslucency.current = "compositor";
+  localStorage.setItem("synara:theme", JSON.stringify({ ...DEFAULT_THEME_STATE, mode: "dark" }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "synara:theme" }));
+  await render(<ThemePackEditor variant="dark" />);
+  await expect.poll(() => root.getAttribute("data-window-material")).toBe("translucent");
+  await expect.poll(() => root.getAttribute("data-window-translucency")).toBe("window");
+  await expect.element(page.getByText("Set by your compositor")).toBeInTheDocument();
+  await expect
+    .element(page.getByRole("slider", { name: "Dark theme background blur" }))
+    .not.toBeInTheDocument();
+  // Opacity still drives the CSS coat over the compositor blur.
+  setSliderValue("Dark theme translucency opacity", 60);
+  await expect
+    .poll(() => root.style.getPropertyValue("--app-window-background"))
+    .toMatch(/ 60%, transparent\)$/);
+  expect(setWindowMaterial).not.toHaveBeenCalled();
 });

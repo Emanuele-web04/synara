@@ -19,6 +19,8 @@ import { cn } from "~/lib/utils";
 import { DisclosureRegion } from "../ui/DisclosureRegion";
 import { TRANSCRIPT_SELECTION_ACTION_HEIGHT_PX } from "./chatSelectionActions";
 import type { PendingTranscriptSelectionAction } from "./useTranscriptAssistantSelectionAction";
+import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface SelectionNewChatComposerProps {
   action: PendingTranscriptSelectionAction;
@@ -37,6 +39,8 @@ export function SelectionNewChatComposer({
   onOpenInChat,
   onClose,
 }: SelectionNewChatComposerProps) {
+  const { t } = useTranslation();
+
   const [prompt, setPrompt] = useState("");
   const [cursor, setCursor] = useState(0);
   const [envMode, setEnvMode] = useState(canUseWorktree ? defaultEnvMode : "local");
@@ -112,15 +116,20 @@ export function SelectionNewChatComposer({
     submittingRef.current = true;
     setBusy(true);
     setError(null);
-    try {
-      await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
-      onClose();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not start the chat. Try again.");
-    } finally {
-      submittingRef.current = false;
-      setBusy(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await (intent === "send" ? onSend : onOpenInChat)(nextPrompt, envMode);
+          onClose();
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : t("chat:couldNotStartTheChatTryAgain"));
+        }
+      },
+      () => {
+        submittingRef.current = false;
+        setBusy(false);
+      },
+    );
   };
 
   return (
@@ -128,7 +137,7 @@ export function SelectionNewChatComposer({
       ref={surfaceRef}
       data-transcript-selection-action="true"
       role="dialog"
-      aria-label="New chat from selection"
+      aria-label={t("chat:newChatFromSelection")}
       className="fixed z-50 w-[320px] max-w-[calc(100vw-16px)] text-foreground"
       // No overflow on this wrapper: a scroll box is square and would clip the rounded
       // surface's shadow into hard corners. The editor caps and scrolls its own height.
@@ -157,14 +166,14 @@ export function SelectionNewChatComposer({
                         void submit("compose");
                       }}
                     >
-                      Open in chat
+                      {t("chat:openInChat")}
                       <ArrowUpRightIcon className="size-3" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label="Close new chat composer"
+                      aria-label={t("chat:closeNewChatComposer")}
                       disabled={busy}
                       onClick={onClose}
                     >
@@ -178,9 +187,9 @@ export function SelectionNewChatComposer({
                   cursor={cursor}
                   terminalContexts={[]}
                   disabled={busy}
-                  ariaLabel="Message for new chat"
+                  ariaLabel={t("chat:messageForNewChat")}
                   className="min-h-[1lh]"
-                  placeholder="Ask about this selection…"
+                  placeholder={t("chat:askAboutThisSelection")}
                   onRemoveTerminalContext={() => {}}
                   onPaste={() => {}}
                   onChange={(value, nextCursor) => {
@@ -214,7 +223,7 @@ export function SelectionNewChatComposer({
                   variant="prominent"
                   size="icon-xs"
                   className="size-7 rounded-full sm:size-7"
-                  aria-label="Send to new chat"
+                  aria-label={t("chat:sendToNewChat")}
                   disabled={busy || !prompt.trim()}
                 >
                   {busy ? (

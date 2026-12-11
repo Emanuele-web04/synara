@@ -1,391 +1,599 @@
-import type {
-  ImportProjectResult,
-  ListProjectImportsResult,
-  ProjectImportProvider,
-} from "@synara/contracts";
-import { useEffect, useRef, useState } from "react";
+// FILE: ProjectImportPanel.tsx
+// Purpose: The Import projects surface: sources rail on the left, projects on the right,
+//          a fixed footer with the selection, progress and actions. Scans on open and
+//          preselects the recommended projects. Layout contract: header and footer never
+//          shrink, and each pane has exactly one scroll region, so the list and the
+//          footer buttons stay reachable at any window height.
+// Layer: Web UI (project import)
 
-import { ProviderIcon } from "~/components/ProviderIcon";
+import {
+  PROJECT_IMPORT_THREAD_PAGE_MAX,
+  PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
+  type ImportProjectResult,
+  type ListProjectImportsResult,
+  type ProjectImportProject,
+  type ProjectImportProvider,
+  type ProjectImportSessionHit,
+  type ProjectImportSourceSummary,
+  type ProjectImportCatalogThread,
+  type ProviderInstanceId,
+} from "@synara/contracts";
+import { parseProjectImportQuery } from "@synara/shared/projectImport";
+import { useDebouncedValue } from "@tanstack/react-pacer";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { FilterPillGroup } from "~/components/FilterPillGroup";
 import { Button } from "~/components/ui/button";
-import { Checkbox } from "~/components/ui/checkbox";
-import { Input } from "~/components/ui/input";
-import { CheckIcon, LoaderCircleIcon } from "~/lib/icons";
-import { cn } from "~/lib/utils";
+import { SearchInput } from "~/components/ui/search-input";
+import { useTranslation } from "~/i18n";
+import { LoaderCircleIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
 import {
-  buildProjectImportQueue,
+  effectiveProjectImportDestinations,
   IMPORT_PROVIDERS,
-  selectableProjectImportKeys,
-  IMPORT_PROVIDER_LABELS,
+  isRecentProjectImport,
+  mergeProjectImportThreads,
+  pendingProjectImportCount,
+  recommendedProjectImportPicks,
+  retainProjectImportPicks,
+  selectedProjectImportCount,
+  setProjectImportPicked,
+  setProjectImportThreadPicked,
+  visibleProjectImports,
+  withExactProjectImportHits,
+  type ProjectImportDestinations,
+  type ProjectImportPicks,
   type ProjectImportQueueItem,
+  type ProjectImportScope,
+  type ProjectImportView,
 } from "./logic";
-import { ProjectImportProjectCard } from "./ProjectImportProjectCard";
+import { ProjectImportProjectRow, type ProjectImportThreadPage } from "./ProjectImportProjectRow";
+import { ProjectImportRunStatus } from "./ProjectImportRunStatus";
+import { ProjectImportSourcesRail } from "./ProjectImportSourcesRail";
+import { prepareProjectImportQueue, useProjectImportRun } from "./useProjectImportRun";
 
-const ACTION_BUTTON = "h-8 rounded-lg px-3 font-normal text-ui sm:text-ui";
+const LOOKUP_DEBOUNCE_MS = 250;
 
-interface ImportOutcome {
-  readonly title: string;
-  readonly error: string | null;
+interface LoadedPage extends ProjectImportThreadPage {
+  readonly cursor: string | null;
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export function ProjectImportPanel(props: {
   readonly onBusyChange: (busy: boolean) => void;
   readonly initialProviders?: readonly ProjectImportProvider[];
-  readonly onResult?: (
-    result: ImportProjectResult,
-    workspaceRoot: string,
-    created: boolean,
-  ) => void;
+  /** Renders the dialog title row; receives the scan summary once known. */
+  readonly header?: (summary: string | null) => ReactNode;
+  readonly onClose?: () => void;
+  /** Turns a disabled account on; the panel rescans afterwards. */
+  readonly onEnableSource?: (source: ProjectImportSourceSummary) => Promise<void>;
+  readonly onResult?: (result: ImportProjectResult, item: ProjectImportQueueItem) => void;
 }) {
-  const [providers, setProviders] = useState<readonly ProjectImportProvider[]>(
-    props.initialProviders ?? IMPORT_PROVIDERS,
-  );
+  const { t } = useTranslation();
   const [catalog, setCatalog] = useState<ListProjectImportsResult | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [workspaceRoots, setWorkspaceRoots] = useState<Record<string, string>>({});
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scannedAt, setScannedAt] = useState<string | null>(null);
+  const [checkedSources, setCheckedSources] = useState<ReadonlySet<string>>(new Set());
+  const [picks, setPicks] = useState<ProjectImportPicks>(new Map());
+  const [view, setView] = useState<ProjectImportView>("all");
   const [search, setSearch] = useState("");
-  const [outcomes, setOutcomes] = useState<Record<string, ImportOutcome>>({});
-  const [progress, setProgress] = useState<{
-    current: number;
-    total: number;
-    title: string;
+  const [relinkedRoots, setRelinkedRoots] = useState<Record<string, string>>({});
+  const [destinationChoices, setDestinationChoices] = useState<ProjectImportDestinations>(
+    new Map(),
+  );
+  const [pages, setPages] = useState<ReadonlyMap<string, LoadedPage>>(new Map());
+  const [picking, setPicking] = useState(false);
+  const [enabling, setEnabling] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<{
+    query: string;
+    keys: ReadonlySet<string> | null;
+    error: string | null;
   } | null>(null);
-  const [stopRequested, setStopRequested] = useState(false);
-  const stopRef = useRef(false);
   const mountedRef = useRef(true);
-  const syncSnapshot = useStore((store) => store.syncServerShellSnapshot);
-  const { onBusyChange } = props;
-  const busy = running || picking;
-  useEffect(() => {
-    onBusyChange(busy);
-  }, [busy, onBusyChange]);
+  const knownSourcesRef = useRef<ReadonlySet<string> | null>(null);
+  const scannedProjectsRef = useRef(new Map<string, ProjectImportProject>());
+  const exactHitsRef = useRef(new Map<string, ProjectImportSessionHit>());
+  const storeProjects = useStore((store) => store.projects);
+  const initialProviders = useRef(props.initialProviders ?? IMPORT_PROVIDERS).current;
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      stopRef.current = true;
-      onBusyChange(false);
     };
-  }, [onBusyChange]);
+  }, []);
 
-  const completedKeys = new Set(
-    Object.entries(outcomes)
-      .filter(([, value]) => value.error === null)
-      .map(([key]) => key),
-  );
-  const queue = buildProjectImportQueue({
-    projects: catalog?.projects ?? [],
-    selected,
-    includeArchived,
-    workspaceRoots,
-  }).filter((item) => !completedKeys.has(item.key));
-  const selectableKeys = (catalog?.projects ?? []).flatMap((project) =>
-    selectableProjectImportKeys(project, includeArchived).filter((key) => !completedKeys.has(key)),
-  );
-  const allSelected = selectableKeys.length > 0 && selectableKeys.every((key) => selected.has(key));
-  const failures = Object.entries(outcomes).filter(([, value]) => value.error !== null);
-  const retryQueue = queue.filter((item) => outcomes[item.key]?.error);
-  const projectCount = new Set(queue.map((item) => item.input.projectKey)).size;
-
-  const scan = async () => {
+  const scan = useCallback(async () => {
     setScanning(true);
-    setError(null);
+    setScanError(null);
     try {
-      const result = await ensureNativeApi().orchestration.listProjectImports({ providers });
+      const result = await ensureNativeApi().orchestration.listProjectImports({
+        providers: [...IMPORT_PROVIDERS],
+        threadLimit: PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
+      });
       if (!mountedRef.current) return;
-      setCatalog(result);
-      setSelected(
-        new Set(
-          result.projects.flatMap((project) =>
-            selectableProjectImportKeys(project, includeArchived),
-          ),
-        ),
+      const enabled = result.sources.filter((source) => source.enabled);
+      const known = knownSourcesRef.current;
+      setCheckedSources((current) => {
+        if (known === null) {
+          return new Set(
+            enabled
+              .filter((source) => initialProviders.includes(source.provider))
+              .map((source) => source.providerInstanceId),
+          );
+        }
+        // Keep the user's choices; an account that just appeared starts checked.
+        return new Set(
+          enabled
+            .filter(
+              (source) =>
+                current.has(source.providerInstanceId) || !known.has(source.providerInstanceId),
+            )
+            .map((source) => source.providerInstanceId),
+        );
+      });
+      knownSourcesRef.current = new Set(enabled.map((source) => source.providerInstanceId));
+      scannedProjectsRef.current = new Map(
+        result.projects.map((project) => [project.key, project]),
       );
-      setOutcomes({});
-      setProgress(null);
+      const projects = withExactProjectImportHits(result.projects, exactHitsRef.current.values());
+      setPicks((current) =>
+        known === null
+          ? recommendedProjectImportPicks(projects)
+          : retainProjectImportPicks(current, projects),
+      );
+      setCatalog({ ...result, projects });
+      setPages(new Map());
+      setScannedAt(new Date().toISOString());
     } catch (caught) {
       if (mountedRef.current)
-        setError(caught instanceof Error ? caught.message : "Could not find local projects.");
+        setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
     } finally {
       if (mountedRef.current) setScanning(false);
     }
-  };
+  }, [initialProviders, t]);
 
-  const run = async (items: readonly ProjectImportQueueItem[]) => {
-    if (items.length === 0 || busy) return;
-    stopRef.current = false;
-    setStopRequested(false);
-    setRunning(true);
-    setError(null);
+  useEffect(() => {
+    void scan();
+  }, [scan]);
+
+  const run = useProjectImportRun({
+    onResult: (result, item) => {
+      const key = item.input.threadKey;
+      const hit = key === null ? undefined : exactHitsRef.current.get(key);
+      if (hit && result.threadId !== null) {
+        exactHitsRef.current.set(hit.thread.key, {
+          ...hit,
+          thread: { ...hit.thread, alreadyImported: true, importedThreadId: result.threadId },
+        });
+      }
+      props.onResult?.(result, item);
+    },
+    onFinished: () => void scan(),
+  });
+
+  const busy = run.running || picking || enabling !== null;
+  const { onBusyChange } = props;
+  useEffect(() => {
+    onBusyChange(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange(false), [onBusyChange]);
+
+  const includeArchived = view === "archived";
+  const scope: ProjectImportScope = useMemo(
+    () => ({ sources: checkedSources, includeArchived }),
+    [checkedSources, includeArchived],
+  );
+  const archivedFilter = includeArchived ? "include" : "exclude";
+  const pageKey = (projectKey: string) => `${archivedFilter}:${projectKey}`;
+  const loadedThreads = (project: ProjectImportProject): readonly ProjectImportCatalogThread[] => {
+    const inline = project.threads.filter((thread) => includeArchived || !thread.archived);
+    const page = pages.get(pageKey(project.key));
+    return page ? mergeProjectImportThreads(page.threads, inline) : inline;
+  };
+  // An exact hit may add an out-of-catalog row. It cannot fill a catalog page.
+  const incompleteScan = (project: ProjectImportProject) => {
+    const scanned = scannedProjectsRef.current.get(project.key);
+    if (!scanned) return null;
+    const page = pages.get(pageKey(project.key));
+    if (page && !page.loading && page.error === null && page.cursor === null) return null;
+    const inline = scanned.threads.filter((thread) => includeArchived || !thread.archived);
+    const threads = page ? mergeProjectImportThreads(page.threads, inline) : inline;
+    const total = includeArchived
+      ? scanned.threadCount
+      : scanned.threadCount - scanned.archivedCount;
+    const remaining = total - threads.length;
+    return remaining > 0 ? { project: scanned, threads, remaining } : null;
+  };
+  const remainingCatalogThreads = (project: ProjectImportProject) =>
+    incompleteScan(project)?.remaining ?? 0;
+
+  const showMore = async (project: ProjectImportProject) => {
+    const key = pageKey(project.key);
+    const current = pages.get(key);
+    const loaded = loadedThreads(project);
+    const update = (page: LoadedPage) => setPages((previous) => new Map(previous).set(key, page));
+    update({
+      threads: current?.threads ?? [],
+      cursor: current?.cursor ?? null,
+      loading: true,
+      error: null,
+    });
     try {
-      const api = ensureNativeApi();
-      for (const [index, item] of items.entries()) {
-        if (stopRef.current) break;
-        setProgress({ current: index + 1, total: items.length, title: item.title });
-        try {
-          const result = await api.orchestration.importProject(item.input);
-          if (!mountedRef.current) break;
-          setOutcomes((current) => ({
-            ...current,
-            [item.key]: { title: item.title, error: null },
-          }));
-          const project = catalog?.projects.find((entry) => entry.key === item.input.projectKey);
-          props.onResult?.(result, item.workspaceRoot, project?.existingProjectId === null);
-        } catch (caught) {
-          if (!mountedRef.current) break;
-          setOutcomes((current) => ({
-            ...current,
-            [item.key]: {
-              title: item.title,
-              error: caught instanceof Error ? caught.message : "Import failed. Try again.",
+      const result = await ensureNativeApi().orchestration.listProjectImportThreads(
+        current?.cursor
+          ? {
+              projectKey: project.key,
+              archived: archivedFilter,
+              cursor: current.cursor,
+              limit: PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
+            }
+          : {
+              projectKey: project.key,
+              archived: archivedFilter,
+              limit: Math.min(
+                PROJECT_IMPORT_THREAD_PAGE_MAX,
+                loaded.length + PROJECT_IMPORT_THREAD_PREVIEW_LIMIT,
+              ),
             },
-          }));
-        }
-      }
-      // Refresh once per batch. Import events also update the live store while the batch runs.
-      try {
-        const snapshot = await api.orchestration.getShellSnapshot();
-        if (mountedRef.current) syncSnapshot(snapshot);
-      } catch {
-        // A reconnect will hydrate the store; successful durable imports remain successful.
-      }
+      );
+      if (!mountedRef.current) return;
+      update({
+        threads: current?.cursor ? [...current.threads, ...result.threads] : result.threads,
+        cursor: result.nextCursor,
+        loading: false,
+        error: null,
+      });
     } catch (caught) {
-      if (mountedRef.current)
-        setError(caught instanceof Error ? caught.message : "Could not start the import.");
-    } finally {
-      if (mountedRef.current) setRunning(false);
+      if (!mountedRef.current) return;
+      update({
+        threads: current?.threads ?? [],
+        cursor: current?.cursor ?? null,
+        loading: false,
+        error: errorText(caught, t("workspace:projectImport_couldNotListConversations")),
+      });
     }
   };
 
-  const select = (keys: readonly string[], checked: boolean) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const key of keys) {
-        if (checked) next.add(key);
-        else next.delete(key);
+  // A pasted conversation ID or transcript path finds its project through the lookup.
+  const parsedQuery = parseProjectImportQuery(search);
+  const lookupQuery = parsedQuery.kind === "id" || parsedQuery.kind === "path" ? search.trim() : "";
+  const [debouncedLookup] = useDebouncedValue(lookupQuery, { wait: LOOKUP_DEBOUNCE_MS });
+  useEffect(() => {
+    if (!debouncedLookup) return;
+    let cancelled = false;
+    void ensureNativeApi()
+      .orchestration.findProjectImportSessions({ query: debouncedLookup })
+      .then((found) => {
+        if (cancelled) return;
+        // Keep selected exact matches when the input changes or the catalog refreshes.
+        for (const hit of found.hits) exactHitsRef.current.set(hit.thread.key, hit);
+        setCatalog((current) =>
+          current
+            ? { ...current, projects: withExactProjectImportHits(current.projects, found.hits) }
+            : current,
+        );
+        setLookup({
+          query: debouncedLookup,
+          keys: new Set(found.hits.map((hit) => hit.project.key)),
+          error: found.failedSources[0]?.error ?? null,
+        });
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setLookup({
+          query: debouncedLookup,
+          keys: new Set(),
+          error: errorText(caught, t("workspace:couldNotFindLocalProjects")),
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedLookup, t]);
+  const activeLookup = lookupQuery && lookup?.query === lookupQuery ? lookup : null;
+
+  const projects = catalog?.projects ?? [];
+  const now = Date.now();
+  const visible = lookupQuery
+    ? activeLookup
+      ? visibleProjectImports(projects, {
+          view,
+          sources: checkedSources,
+          query: "",
+          matchedProjectKeys: activeLookup.keys,
+          now,
+        })
+      : []
+    : visibleProjectImports(projects, {
+        view,
+        sources: checkedSources,
+        query: search,
+        matchedProjectKeys: null,
+        now,
+      });
+  const firstOlderIndex =
+    view === "all" ? visible.findIndex((project) => !isRecentProjectImport(project, now)) : -1;
+
+  const selectedCount = (project: ProjectImportProject) =>
+    selectedProjectImportCount(
+      project,
+      loadedThreads(project),
+      picks.get(project.key),
+      scope,
+      incompleteScan(project),
+    );
+  let selectedProjects = 0;
+  let selectedConversations = 0;
+  for (const project of projects) {
+    const selected = selectedCount(project);
+    if (selected === 0) continue;
+    selectedProjects += 1;
+    if (project.threadCount > 0) selectedConversations += selected;
+  }
+
+  // Choices the latest scan no longer allows fall back to the account a chat was found in.
+  const destinations = effectiveProjectImportDestinations(
+    catalog?.sources ?? [],
+    destinationChoices,
+  );
+
+  const startImport = () =>
+    void run.run((isStopped) =>
+      prepareProjectImportQueue({
+        projects,
+        picks,
+        loadedThreads,
+        remainingCatalogThreads,
+        scope,
+        relinkedRoots,
+        destinations,
+        isStopped,
+        t,
+      }),
+    );
+
+  const enableSource = props.onEnableSource
+    ? async (source: ProjectImportSourceSummary) => {
+        setEnabling(source.providerInstanceId);
+        try {
+          await props.onEnableSource?.(source);
+          if (mountedRef.current) await scan();
+        } catch (caught) {
+          if (mountedRef.current)
+            setScanError(errorText(caught, t("workspace:couldNotFindLocalProjects")));
+        } finally {
+          if (mountedRef.current) setEnabling(null);
+        }
       }
-      return next;
-    });
-  const query = search.trim().toLowerCase();
-  const visibleProjects =
-    catalog?.projects.filter((project) =>
-      `${project.title} ${project.workspaceRoot}`.toLowerCase().includes(query),
-    ) ?? [];
+    : undefined;
+
+  const summary = catalog
+    ? [
+        t("workspace:projectImport_sourceCount", {
+          count: catalog.sources.filter((source) => source.enabled).length,
+        }),
+        t("workspace:projectImport_projectCount", { count: projects.length }),
+        t("workspace:projectImport_conversationCount", {
+          count: projects.reduce((sum, project) => sum + project.threadCount, 0),
+        }),
+      ].join(" · ")
+    : null;
+  const existingNames = new Map(
+    storeProjects.map((project) => [project.id as string, project.name]),
+  );
+  const controlsDisabled = busy || scanning;
+
+  const emptyMessage = !catalog
+    ? null
+    : lookupQuery
+      ? activeLookup
+        ? (activeLookup.error ?? t("workspace:noLocalConversationMatches", { value0: lookupQuery }))
+        : null
+      : projects.length === 0
+        ? t("workspace:noLocalProjectsFoundForTheseProviders")
+        : search.trim()
+          ? t("workspace:noProjectsMatchYourSearch")
+          : view === "recent"
+            ? t("workspace:projectImport_noRecentProjects")
+            : view === "archived"
+              ? t("workspace:projectImport_noArchivedConversations")
+              : t("workspace:noProjectsMatchYourSearch");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 text-ui sm:text-ui">
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        {IMPORT_PROVIDERS.map((provider) => (
-          <label
-            key={provider}
-            className={cn(
-              "flex h-8 cursor-pointer items-center gap-2 rounded-lg border px-2.5 transition-colors motion-reduce:transition-none",
-              providers.includes(provider)
-                ? "border-foreground/14 bg-foreground/[0.05] text-foreground"
-                : "border-foreground/8 text-muted-foreground hover:bg-foreground/[0.03]",
-            )}
-          >
-            <Checkbox
-              aria-label={IMPORT_PROVIDER_LABELS[provider]}
-              checked={providers.includes(provider)}
-              disabled={busy || scanning}
-              onCheckedChange={(checked) => {
-                setProviders((current) =>
-                  checked ? [...current, provider] : current.filter((item) => item !== provider),
-                );
-                setCatalog(null);
-                setOutcomes({});
-                setProgress(null);
-              }}
-            />
-            <ProviderIcon provider={provider} className="size-3.5 shrink-0" />
-            <span>{IMPORT_PROVIDER_LABELS[provider]}</span>
-          </label>
-        ))}
-        <Button
-          variant="outline"
-          size="sm"
-          className="ml-auto h-8 rounded-lg font-normal text-ui sm:text-ui"
-          disabled={busy || scanning || providers.length === 0}
-          onClick={() => void scan()}
-        >
-          {scanning ? <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden /> : null}
-          {scanning ? "Finding projects…" : catalog ? "Scan again" : "Find projects"}
-        </Button>
-      </div>
-      <p className={cn("leading-relaxed text-muted-foreground", "text-ui-sm")}>
-        Projects keep their existing folders, and conversations are copied into Synara. Nothing in
-        your current projects changes.
-      </p>
-      {error ? (
-        <p role="alert" className={cn("text-destructive", "text-ui-sm")}>
-          {error}
-        </p>
+    <div className="flex min-h-0 flex-1 flex-col text-ui">
+      {props.header ? (
+        <div className="flex shrink-0 items-baseline gap-3 border-b border-border px-6 py-4 pe-14">
+          {props.header(summary)}
+        </div>
       ) : null}
-      {catalog?.sources.map((source) =>
-        source.error ? (
-          <p
-            key={`${source.provider}:${source.providerInstanceId ?? source.provider}`}
-            role="alert"
-            className={cn("text-destructive", "text-ui-sm")}
-          >
-            {IMPORT_PROVIDER_LABELS[source.provider]}
-            {source.accountLabel ? ` (${source.accountLabel})` : ""}: {source.error}
-          </p>
-        ) : null,
-      )}
-      {catalog ? (
-        <>
-          <div className="flex flex-wrap items-center gap-3">
-            <Input
-              aria-label="Search imported projects"
-              placeholder="Search projects or folders…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="h-8 min-w-40 flex-1 rounded-lg text-ui sm:text-ui"
-            />
-            <label className={cn("flex items-center gap-2 text-muted-foreground", "text-ui-sm")}>
-              <Checkbox
-                checked={includeArchived}
-                disabled={busy || scanning}
-                onCheckedChange={setIncludeArchived}
+      <div className="flex min-h-0 flex-1 max-sm:flex-col">
+        <ProjectImportSourcesRail
+          className="shrink-0 border-border max-sm:max-h-44 max-sm:border-b sm:w-[300px] sm:border-e"
+          sources={catalog?.sources ?? []}
+          checked={checkedSources}
+          onCheckedChange={(providerInstanceId, checked) =>
+            setCheckedSources((current) => {
+              const next = new Set(current);
+              if (checked) next.add(providerInstanceId);
+              else next.delete(providerInstanceId);
+              return next;
+            })
+          }
+          destinations={destinations}
+          onDestinationChange={(source: ProviderInstanceId, destination: ProviderInstanceId) =>
+            setDestinationChoices((current) => new Map(current).set(source, destination))
+          }
+          onEnable={enableSource}
+          enabling={enabling}
+          scanning={scanning}
+          scannedAt={scannedAt}
+          onRefresh={() => void scan()}
+          disabled={controlsDisabled}
+        />
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 pb-3">
+            <div className="min-w-48 flex-1">
+              <SearchInput
+                aria-label={t("workspace:searchImportedProjects")}
+                placeholder={t("workspace:projectImport_searchPlaceholder")}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
               />
-              Include archived
-            </label>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 shrink-0 rounded-lg font-normal text-ui sm:text-ui"
-              disabled={busy || scanning || selectableKeys.length === 0}
-              onClick={() => select(selectableKeys, !allSelected)}
-            >
-              {allSelected ? "Remove all" : "Select all"}
-            </Button>
+            </div>
+            <FilterPillGroup
+              ariaLabel={t("workspace:projectImport_filter")}
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "recent", label: t("workspace:projectImport_viewRecent") },
+                { value: "all", label: t("workspace:projectImport_viewAll") },
+                { value: "archived", label: t("workspace:projectImport_viewArchived") },
+              ]}
+            />
           </div>
-          <div className="-mr-2 min-h-0 flex-1 overflow-y-auto pr-2">
-            {visibleProjects.length > 0 ? (
-              <div
-                className="divide-y divide-foreground/8 overflow-hidden rounded-xl border border-foreground/10"
-                aria-label="Projects available to import"
-              >
-                {visibleProjects.map((project) => (
-                  <ProjectImportProjectCard
-                    key={project.key}
-                    project={project}
-                    selected={selected}
-                    includeArchived={includeArchived}
-                    disabled={busy || scanning}
-                    completedKeys={completedKeys}
-                    workspaceRoot={workspaceRoots[project.key] ?? ""}
-                    onWorkspaceRootChange={(path) =>
-                      setWorkspaceRoots((current) => ({ ...current, [project.key]: path }))
-                    }
-                    onSelectionChange={select}
-                    onPickerBusyChange={setPicking}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p className="py-6 text-center text-muted-foreground">
-                {catalog.projects.length
-                  ? "No projects match your search."
-                  : "No local projects found for these providers."}
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2"
+            aria-label={t("workspace:projectsAvailableToImport")}
+            role="region"
+          >
+            {scanError ? (
+              <p role="alert" className="px-3 py-2 text-ui-sm text-destructive">
+                {scanError}
               </p>
+            ) : null}
+            {!catalog && scanning ? (
+              <p className="flex items-center gap-2 px-3 py-6 text-muted-foreground">
+                <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden />
+                {t("workspace:findingProjects")}
+              </p>
+            ) : null}
+            {visible.map((project, index) => (
+              <Fragment key={project.key}>
+                {index === firstOlderIndex && index > 0 ? (
+                  <div className="flex items-center gap-3 px-3 pt-3 pb-1.5">
+                    <span className="text-ui-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      {t("workspace:projectImport_older")}
+                    </span>
+                    <span aria-hidden className="h-px flex-1 bg-foreground/8" />
+                  </div>
+                ) : null}
+                <ProjectImportProjectRow
+                  project={project}
+                  threads={loadedThreads(project)}
+                  page={pages.get(pageKey(project.key))}
+                  remainingThreads={remainingCatalogThreads(project)}
+                  pick={picks.get(project.key)}
+                  pending={pendingProjectImportCount(
+                    project,
+                    scope,
+                    remainingCatalogThreads(project) === 0 ? loadedThreads(project) : undefined,
+                  )}
+                  selected={selectedCount(project)}
+                  scope={scope}
+                  completed={run.completed}
+                  existingProjectName={
+                    project.existingProjectId
+                      ? (existingNames.get(project.existingProjectId) ?? null)
+                      : null
+                  }
+                  relinkedRoot={relinkedRoots[project.key]}
+                  disabled={controlsDisabled}
+                  onPickedChange={(checked) =>
+                    setPicks((current) => setProjectImportPicked(current, project.key, checked))
+                  }
+                  onThreadPickedChange={(threadKey, checked) =>
+                    setPicks((current) =>
+                      setProjectImportThreadPicked(current, project.key, threadKey, checked),
+                    )
+                  }
+                  onRelinkedRootChange={(path) =>
+                    setRelinkedRoots((current) => ({ ...current, [project.key]: path }))
+                  }
+                  onShowMore={() => void showMore(project)}
+                  onPickerBusyChange={setPicking}
+                />
+              </Fragment>
+            ))}
+            {visible.length === 0 && emptyMessage ? (
+              <p className="px-3 py-6 text-center text-muted-foreground">{emptyMessage}</p>
+            ) : null}
+          </div>
+        </section>
+      </div>
+      <footer className="flex shrink-0 flex-col gap-2.5 border-t border-border px-6 py-3">
+        <ProjectImportRunStatus run={run} />
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-64">
+            <p className="truncate font-medium text-foreground">
+              {[
+                t("workspace:projectImport_projectCount", { count: selectedProjects }),
+                t("workspace:projectImport_conversationCount", { count: selectedConversations }),
+              ].join(" · ")}
+            </p>
+            <p className="text-ui-sm text-muted-foreground">
+              {t(
+                destinations.size > 0
+                  ? "workspace:projectImport_ruleChosenAccounts"
+                  : "workspace:projectImport_rule",
+              )}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {props.onClose ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 rounded-lg px-3 font-normal"
+                disabled={busy}
+                onClick={props.onClose}
+              >
+                {t("common:form_cancel")}
+              </Button>
+            ) : null}
+            {run.running ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-lg px-3 font-normal"
+                disabled={run.stopRequested}
+                onClick={run.stop}
+              >
+                {t("workspace:stopAfterCurrent")}
+              </Button>
+            ) : (
+              <>
+                {run.retryable.length > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 rounded-lg px-3 font-normal"
+                    disabled={controlsDisabled}
+                    onClick={() => void run.retry()}
+                  >
+                    {t("workspace:projectImport_retryFailed", { count: run.retryable.length })}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  className="h-8 rounded-lg px-3"
+                  disabled={controlsDisabled || selectedProjects === 0}
+                  onClick={startImport}
+                >
+                  {selectedProjects > 0
+                    ? t("workspace:projectImport_importProjects", { count: selectedProjects })
+                    : t("workspace:importProjects")}
+                </Button>
+              </>
             )}
           </div>
-          <p className={cn("shrink-0 leading-relaxed text-muted-foreground/80", "text-ui-sm")}>
-            {queue.length > 0 && !running
-              ? `${queue.filter((item) => item.input.threadKey !== null).length} conversations across ${projectCount} project${projectCount === 1 ? "" : "s"} selected. `
-              : null}
-            History shows text messages; tool details and attachments may be missing.
-          </p>
-        </>
-      ) : null}
-      {progress ? (
-        <div role="status" aria-live="polite" className="rounded-lg bg-foreground/[0.04] px-3 py-2">
-          {running ? (
-            <>
-              <div className="flex items-center gap-2">
-                <LoaderCircleIcon className="size-3.5 animate-spin" aria-hidden />
-                <span>
-                  {stopRequested
-                    ? "Stopping after this conversation…"
-                    : `Importing ${progress.current} of ${progress.total}`}
-                </span>
-              </div>
-              <p className={cn("mt-0.5 truncate text-muted-foreground", "text-ui-sm")}>
-                {progress.title}
-              </p>
-            </>
-          ) : (
-            <p className="flex items-center gap-2">
-              <CheckIcon className="size-3.5 text-success" aria-hidden />
-              {completedKeys.size} imported or already present
-              {stopRequested
-                ? ". Import stopped; remaining selections are ready to continue."
-                : "."}
-            </p>
-          )}
         </div>
-      ) : null}
-      {failures.length > 0 ? (
-        <ul
-          aria-label="Import failures"
-          className={cn("space-y-1.5 text-destructive", "text-ui-sm")}
-        >
-          {failures.map(([key, failure]) => (
-            <li key={key}>
-              <span className="font-medium">{failure.title}</span>: {failure.error}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {catalog ? (
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-foreground/8 pt-2.5">
-          {running ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className={ACTION_BUTTON}
-              disabled={stopRequested}
-              onClick={() => {
-                stopRef.current = true;
-                setStopRequested(true);
-              }}
-            >
-              Stop after current
-            </Button>
-          ) : (
-            <>
-              {retryQueue.length > 0 ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className={ACTION_BUTTON}
-                  disabled={busy || scanning}
-                  onClick={() => void run(retryQueue)}
-                >
-                  Retry failed ({retryQueue.length})
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                className={ACTION_BUTTON}
-                disabled={busy || scanning || queue.length === 0}
-                onClick={() => void run(queue)}
-              >
-                {progress ? "Import remaining" : "Import selected"}
-              </Button>
-            </>
-          )}
-        </div>
-      ) : null}
+      </footer>
     </div>
   );
 }

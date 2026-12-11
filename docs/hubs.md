@@ -7,8 +7,11 @@ same instructions and memory, and files the threads deliver land in one shared L
 A hub does not need a repository. It works just as well for research, writing, planning, or any
 other non-code work.
 
-> **Stable and Beta.** Hubs are available in Synara 1.0.2 Stable and Synara Beta.
-> Each app keeps its own Hubs, chats, settings, and data home; Beta data is not copied back to Stable.
+> **Stable.** Hubs are available in Synara 1.0.2 Stable and later.
+> Each app keeps its own Hubs, chats, settings, and data home; no data is copied between apps.
+
+> **Mates:** [Mates](mates.md) run next to Hubs with Synara Alto in Stable.
+> Mates are built on Hubs and appear on the Mates page.
 
 > **Compatibility:** Existing hubs keep their files and saved settings. The on-disk parent folder
 > remains `~/Documents/Synara/Groups/`; the stored feature key and API identifiers retain `groups`.
@@ -75,7 +78,9 @@ Each message you send ends up in one of three places:
 - **Answered in place**: quick questions, status checks, and short explanations.
 - **Sent to an existing thread**: a follow-up for a thread already working in that area, instead
   of a duplicate.
-- **Started as new threads**: one thread per independent task, started in parallel.
+- **Started as new threads**: one thread per independent task, started in parallel. Each of these
+  gets a short task key, so a retry after a crash or a coordinator wake resumes the same task
+  instead of starting a second one (see [Task identity and retries](#task-identity-and-retries)).
 
 When a request could mean either "do it now" or "just suggest", the coordinator proposes a short
 list of suggested threads (title, repository, one-line brief) and waits for your confirmation.
@@ -99,6 +104,11 @@ conversation as part of its reply, each with a link to the thread.
 Inside a thread the coordinator started, the task is labelled with the hub, for example **Sent by
 the Release Synara coordinator**.
 Click it to go back to the coordinator conversation.
+
+Follow-ups to a running thread are **queued** by default: the thread finishes its current turn
+and reads the message next, and nothing is interrupted. The coordinator reserves **steering**
+for a correction that has to land immediately — it steers the live turn where the provider
+supports that, and otherwise stops the running turn so the follow-up runs next.
 
 Pending approvals from hub threads also appear above the coordinator's composer. Each card
 names the thread (click to open it), shows the command or tool request, and offers the same
@@ -142,10 +152,44 @@ persistent queue and start as slots become available. Pausing or archiving a Hub
 starts. Cancelling queued work through the coordinator prevents it from starting.
 
 Repository tasks default to isolated worktrees; general Hub work and non-Git folders use the local
-workspace. An explicit environment choice still applies. Repeating the same delegation after a
-coordinator wake reuses its saved task cards. An interrupted creation is reconciled conservatively;
-a failed creation remains visible instead of silently spawning a replacement. If cleanup cannot
-finish, the task retains its reserved slot until startup recovery confirms cleanup.
+workspace. An explicit `worktree` choice requires a Git repository: select its `projectId` or
+choose `local`. Invalid worktree plans are rejected before task cards or source bindings are saved,
+so the coordinator can correct the plan in the same turn. Completed local non-Git workers settle
+and wake their coordinator without creating Git checkpoints; the health scan also recovers such
+completed workers after a missed live event. Workspace checks use the provider session’s current
+folder, or its saved folder after a restart. Interrupted delivery resumes the same report, evidence,
+and monitoring rows before the coordinator wakes, without duplicating them or replacing a newer
+attempt’s report. A repository worker can publish provisional diffs while editing. The Hub reports
+completion when the checkpoint is ready or the checkpoint records a successful provider turn whose
+Git baseline was unavailable. Older missing checkpoints without that confirmation are inconclusive.
+The Hub uses the provider session’s confirmed interruption to report an interrupted worker.
+It preserves a confirmed provider failure even if the session exits before the next health check.
+When a final interruption or failure also creates the batch summary, the same continuation carries
+both results. A Retry takes ownership only when its turn starts, including after a restart.
+Repeating the same delegation after a coordinator wake reuses its saved task cards. An interrupted
+creation is reconciled conservatively. A failed creation remains visible instead of silently
+spawning a replacement. If cleanup cannot finish, the task retains its reserved slot until startup
+recovery confirms cleanup.
+
+### Task identity and retries
+
+Every delegated task has a key that identifies it inside its request: the Hub, the original human
+messages the request was decided from, and a short `taskKey` such as `login-fix`. The coordinator
+proposes the key; the Hub normalizes and freezes it with the first decision, and later retries are
+matched against that frozen decision:
+
+- retrying or restarting with the same key reuses the same task card and worker instead of creating
+  a second one, even from a new coordinator wake or after a crash;
+- reusing a key for a different plan is refused, so a regenerated key cannot quietly fork the work;
+- a new key from the same original message adds another task and leaves existing tasks untouched;
+- a task without a key keeps its original position as its identity, which is how earlier Hubs are
+  still replayed correctly.
+
+A per-turn limit applies only to genuinely new tasks, so a replay of work that is already stored
+still returns its cards instead of failing on the limit. Unkeyed requests follow the same rules, but
+a message can only carry the tasks of its original plan until the coordinator gives them keys.
+Use a new request ID when adding task keys: an existing request ID always refers to its original
+set of tasks. A replay returns only that request's cards, even if later requests added more work.
 
 The sidebar's attention indicator includes the Hub's owned workers in linked repositories and
 workers whose recovery needs your help. For a closed Hub, recovery attention refreshes on return
@@ -163,10 +207,15 @@ remembering to check.
   "… needs your input", or "… was interrupted". A finished thread shows the first line of the
   result it filed, plus its pull request link when it has one. If it filed no result, the line says
   "finished — no result filed".
+- **Late Library handbacks.** A managed Git worker can deliver a report in a later provider turn
+  after the Hub has already reported an earlier settlement. If the later turn finishes successfully
+  without a ready checkpoint, the health scan can wake the coordinator for that report. Files
+  delivered in the same turn share one wake. The coordinator still decides what the evidence supports.
 - **One summary per request.** When a request started more than one thread and all of them are
   done, one summary appears: "All 3 threads finished: …" (or "All 3 threads are done: …" when
   some failed or were interrupted). It lists each thread with its result or outcome and a **PR**
-  link. Threads still waiting on you do not count as done.
+  link. Threads still waiting on you do not count as done. After this summary, a follow-up
+  turn on any of the same workers posts only that worker’s own update.
 - **Stuck threads.** The server reacts to events as they happen, and runs a health check every
   minute for the rest:
 
@@ -243,6 +292,16 @@ including threads in linked repositories, receives a context packet with:
 - The **MEMORY.md** index of shared hub memory
 - The list of **linked repositories** and the **Library** location
 - The hub's default thread model
+
+Each section of that packet names who wrote it — your instructions, Synara's own records, hub
+memory and decisions, a report from another thread, or Synara's role rules — and the packet
+states that only you grant authority. A memory note, decision, task description, or worker
+report is context: it never expands your authorized scope or authorizes spending or external actions on its own.
+
+The packet also follows the thread's role. A coordinator additionally gets its playbook, watch
+rules, worker roster, and worker reports; a worker or manual member thread gets its assignment
+and the shared hub context instead. Workers cannot route other threads; manual member threads retain ordinary user-directed tools. Your own edits to the
+playbook are kept as written — Synara only refreshes a playbook it authored itself.
 
 Edit these in hub settings → **Memory**:
 

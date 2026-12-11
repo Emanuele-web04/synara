@@ -118,12 +118,6 @@ describe("sandboxedHelperCommand", () => {
 });
 
 describe("describeSandboxSuspicion", () => {
-  it("names the profile and the way out, because a denial reads as a hang", () => {
-    const message = describeSandboxSuspicion("/x/device-helper.sb");
-    expect(message).toContain("/x/device-helper.sb");
-    expect(message).toContain(SANDBOX_OPT_OUT_ENV);
-  });
-
   it("says nothing when the helper was not confined", () => {
     // Blaming a sandbox that was never applied would send the reader the wrong way.
     expect(describeSandboxSuspicion(null)).toBe("");

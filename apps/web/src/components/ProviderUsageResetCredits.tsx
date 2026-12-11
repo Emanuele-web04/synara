@@ -18,6 +18,8 @@ import {
 } from "~/lib/codexResetAttempt";
 import { consumeCodexResetCredit, serverQueryKeys } from "~/lib/serverReactQuery";
 import { readNativeApi } from "~/nativeApi";
+import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 function formatExpiry(expiresAt: string | undefined, now: number): string {
   if (!expiresAt) return "No expiry listed";
@@ -30,24 +32,38 @@ function formatExpiry(expiresAt: string | undefined, now: number): string {
   return `Expires in ${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
+// Module scope: React Compiler cannot lower a try (with a value block or a finally) inside
+// a component.
+function readPendingResetAttempt(accountId: string | undefined | null): {
+  pendingAttempt: ServerConsumeCodexResetCreditInput | null;
+  storageUnavailable: boolean;
+} {
+  try {
+    return {
+      pendingAttempt: accountId ? readCodexResetAttempt(accountId) : null,
+      storageUnavailable: false,
+    };
+  } catch {
+    return { pendingAttempt: null, storageUnavailable: true };
+  }
+}
+
 export function ProviderUsageResetCredits({
   resetCredits,
-  surface = "settings",
+  surface: surfaceProp,
 }: {
   resetCredits: ServerCodexResetCredits;
   surface?: "settings" | "popover";
 }) {
+  const { t } = useTranslation();
+  // Defaulted in the body: React Compiler cannot lower a default in the props pattern.
+  const surface = surfaceProp ?? "settings";
+
   const { accountId, availableCount, canUse, credits } = resetCredits;
   const queryClient = useQueryClient();
   const locked = useRef(false);
   const [confirming, setConfirming] = useState(false);
-  let pendingAttempt: ServerConsumeCodexResetCreditInput | null = null;
-  let storageUnavailable = false;
-  try {
-    pendingAttempt = accountId ? readCodexResetAttempt(accountId) : null;
-  } catch {
-    storageUnavailable = true;
-  }
+  const { pendingAttempt, storageUnavailable } = readPendingResetAttempt(accountId);
   const consumeMutation = useMutation({
     mutationFn: consumeCodexResetCredit,
     onSuccess: (result, attempt) => {
@@ -74,27 +90,32 @@ export function ProviderUsageResetCredits({
     if (!accountId || locked.current) return;
     locked.current = true;
     setConfirming(true);
-    try {
-      const api = readNativeApi();
-      const message =
-        "Use one Codex reset?\nThis spends one banked reset and cannot be undone. Synara will check your current account and usage first.";
-      const confirmed = api
-        ? await api.dialogs.confirm(message)
-        : await showConfirmDialogFallback(message);
-      if (confirmed)
-        await consumeMutation.mutateAsync(prepareCodexResetAttempt(accountId, creditId));
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Reset result not confirmed",
-        description:
-          error instanceof Error ? error.message : "Retry this reset to check the same attempt.",
-      });
-    } finally {
-      void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
-      locked.current = false;
-      setConfirming(false);
-    }
+    await settleAttempt(
+      async () => {
+        const api = readNativeApi();
+        const message = t("common:useOneCodexResetThisSpendsOneBankedReset");
+        const confirmed = api
+          ? await api.dialogs.confirm(message)
+          : await showConfirmDialogFallback(message);
+        if (confirmed)
+          await consumeMutation.mutateAsync(prepareCodexResetAttempt(accountId, creditId));
+      },
+      (error) => {
+        toastManager.add({
+          type: "error",
+          title: t("common:resetResultNotConfirmed"),
+          description:
+            error instanceof Error
+              ? error.message
+              : t("common:retryThisResetToCheckTheSameAttempt"),
+        });
+      },
+      () => {
+        void queryClient.invalidateQueries({ queryKey: serverQueryKeys.allProviderUsage() });
+        locked.current = false;
+        setConfirming(false);
+      },
+    );
   };
   if (availableCount <= 0 && !pendingAttempt) return null;
   const now = Date.now();
@@ -110,22 +131,22 @@ export function ProviderUsageResetCredits({
   const compact = surface === "popover";
   const rowClass = `flex items-center justify-between gap-2 ${compact ? "text-chat-meta leading-tight" : "text-ui leading-snug"}`;
   const subtitleClass = compact
-    ? "text-chat-meta leading-tight text-muted-foreground/80"
-    : "text-ui-sm text-muted-foreground/80";
+    ? "text-chat-meta leading-tight text-[var(--color-text-foreground-tertiary)]"
+    : "text-ui-sm text-[var(--color-text-foreground-tertiary)]";
   return (
     <div
       className={`space-y-0.5 border-t border-[color:var(--color-border)] ${compact ? "pt-2" : "pt-3"}`}
     >
       <div className={rowClass}>
-        <span className="font-medium text-foreground">Banked resets</span>
+        <span className="font-medium text-foreground">{t("common:bankedResets")}</span>
         <span className="text-right tabular-nums text-muted-foreground">
-          {availableCount} available
+          {availableCount} {t("chat:available2")}
         </span>
       </div>
       <p className={subtitleClass}>
         {pendingAttempt
-          ? "A previous reset is unconfirmed. Retry checks the same attempt."
-          : "Use when your 5-hour or weekly limit has 10% or less remaining."}
+          ? t("common:aPreviousResetIsUnconfirmedRetryChecksTheSame")
+          : t("common:useWhenYour5HourOrWeeklyLimitHas")}
       </p>
       {rows.length > 0 ? (
         <div className="mt-1.5 space-y-1.5">
@@ -135,7 +156,9 @@ export function ProviderUsageResetCredits({
               <div key={credit?.id ?? "next-available"}>
                 <div className={rowClass}>
                   <span className="font-medium text-foreground">
-                    {credit ? `Reset ${index + 1}` : "Next available reset"}
+                    {credit
+                      ? t("common:reset", { value0: index + 1 })
+                      : t("common:nextAvailableReset")}
                   </span>
                   <Button
                     size="xs"
@@ -149,7 +172,11 @@ export function ProviderUsageResetCredits({
                     }
                     onClick={() => void confirmAndConsume(credit?.id)}
                   >
-                    {busy ? "Applying…" : isRetry ? "Retry reset" : "Use reset"}
+                    {busy
+                      ? t("common:applying")
+                      : isRetry
+                        ? t("common:retryReset")
+                        : t("common:useReset")}
                   </Button>
                 </div>
                 {credit ? (

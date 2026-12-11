@@ -18,6 +18,17 @@ describe("decodeInlineVisualSpec", () => {
 });
 
 describe("formatVisualNumber", () => {
+  it("preserves custom prefixes and units and accepts an explicit locale", () => {
+    const amount = new Intl.NumberFormat("en", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(12345.67);
+    expect(formatVisualNumber(-12345.67, { prefix: "$", decimals: 2, unit: "KB" })).toBe(
+      `-$${amount} KB`,
+    );
+    expect(formatVisualNumber(1234567, {}, "en-IN")).toBe("12,34,567");
+  });
+
   it("groups digits, keeps whole numbers whole, and places units", () => {
     expect(formatVisualNumber(1840, { unit: "KB" })).toBe("1,840 KB");
     expect(formatVisualNumber(14.567, { unit: "%" })).toBe("14.57%");

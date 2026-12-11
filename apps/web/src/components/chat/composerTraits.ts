@@ -4,6 +4,8 @@
 // Depends on: shared model capability helpers and provider model option types.
 
 import {
+  CLAUDE_CODE_MODE_OPTIONS,
+  type CodexModelOptions,
   type ProviderOptionDescriptor,
   type ProviderKind,
   type ProviderModelDescriptor,
@@ -18,6 +20,7 @@ import {
 
 import { buildProviderOptionPatch, type ProviderOptions } from "../../providerModelOptions";
 import { getRuntimeAwareModelCapabilities } from "./runtimeModelCapabilities";
+import { t } from "~/i18n";
 
 const ULTRATHINK_PROMPT_PREFIX = "Ultrathink:\n";
 
@@ -97,6 +100,115 @@ function promptInjectedValuesForDescriptor(
   );
 }
 
+const EFFORT_LABEL_KEYS: Readonly<Record<string, string>> = {
+  none: "chat:none",
+  off: "automation:traitsPicker_off",
+  minimal: "chat:effortMinimal",
+  low: "chat:effortLow",
+  medium: "chat:effortMedium",
+  high: "chat:effortHigh",
+  xhigh: "chat:effortExtraHigh",
+  max: "chat:effortMax",
+  ultra: "chat:effortUltra",
+};
+
+const TRAIT_LABEL_KEYS: Readonly<Record<string, string>> = {
+  reasoningEffort: "chat:sessionStatus_reasoning",
+  thinkingLevel: "chat:sessionStatus_reasoning",
+  effort: "chat:sessionStatus_reasoning",
+  variant: "chat:traitsPicker_variant",
+  contextWindow: "chat:contextWindow",
+  autoCompactWindow: "chat:traitAutoCompact",
+  thinking: "chat:timeline_thinking",
+  fastMode: "chat:fastMode",
+};
+
+// These adapters construct canonical effort labels from IDs, rather than forwarding
+// arbitrary provider labels: ClaudeAdapter, CursorAcpSupport, PiAdapter,
+// OmpAcpSupport, DevinAdapter, GrokAdapter, and AntigravityAdapter.
+const GENERATED_EFFORT_LABEL_PROVIDERS = new Set<ProviderKind>([
+  "claudeAgent",
+  "cursor",
+  "pi",
+  "omp",
+  "devin",
+  "grok",
+  "antigravity",
+]);
+const SOURCE_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  none: "None",
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+  ultra: "Ultra",
+};
+const SOURCE_TRAIT_LABELS: Readonly<Record<string, string>> = {
+  reasoningEffort: "Reasoning",
+  thinkingLevel: "Reasoning",
+  effort: "Reasoning",
+  variant: "Variant",
+  contextWindow: "Context Window",
+  autoCompactWindow: "Auto-compact",
+  thinking: "Thinking",
+  fastMode: "Fast Mode",
+};
+
+// Localize Synara's standard presentation, including canonical labels built by
+// its adapters. Explicit labels from other providers and custom overrides stay data.
+function presentTraitDescriptor(
+  descriptor: ProviderOptionDescriptor,
+  provider: ProviderKind,
+  runtimeModel: ProviderModelDescriptor | undefined,
+  translate: typeof t,
+): ProviderOptionDescriptor {
+  const generatedDescriptor =
+    (provider === "claudeAgent" || provider === "devin") &&
+    SOURCE_TRAIT_LABELS[descriptor.id] === descriptor.label;
+  if (runtimeModel?.optionDescriptors && !generatedDescriptor) return descriptor;
+  const labelKey = TRAIT_LABEL_KEYS[descriptor.id];
+  const label = labelKey ? translate(labelKey) : descriptor.label;
+  if (descriptor.type !== "select") return { ...descriptor, label };
+  const isContext = descriptor.id === "contextWindow" || descriptor.id === "autoCompactWindow";
+  return {
+    ...descriptor,
+    label,
+    options: descriptor.options.map((option) => {
+      if (isContext) {
+        if (descriptor.id === "contextWindow" && runtimeModel?.contextWindowOptions) return option;
+        return option.id === "auto"
+          ? { ...option, label: translate("chat:traitAutoClaudeCode") }
+          : option;
+      }
+      const discovered = runtimeModel?.supportedReasoningEfforts?.find(
+        (effort) => effort.value === option.id,
+      );
+      const explicitLabel =
+        trimOrNull(discovered?.label) ?? (runtimeModel?.optionDescriptors ? option.label : null);
+      const generatedLabel =
+        GENERATED_EFFORT_LABEL_PROVIDERS.has(provider) &&
+        (explicitLabel === SOURCE_EFFORT_LABELS[option.id] ||
+          (option.id === "max" && explicitLabel === "Maximum"));
+      const optionLabelKey =
+        explicitLabel && !generatedLabel
+          ? undefined
+          : option.id === "max" && option.label === "Maximum"
+            ? "chat:effortMaximum"
+            : EFFORT_LABEL_KEYS[option.id];
+      return {
+        ...option,
+        ...(optionLabelKey ? { label: translate(optionLabelKey) } : {}),
+        ...(option.id === "ultracode" && option.description && !discovered?.description
+          ? { description: translate("chat:effortUltracodeDescription") }
+          : {}),
+      };
+    }),
+  };
+}
+
 // Resolve the currently selected composer traits from capabilities plus draft overrides.
 export function getComposerTraitSelection(
   provider: ProviderKind,
@@ -104,13 +216,14 @@ export function getComposerTraitSelection(
   prompt: string,
   modelOptions: ProviderOptions | null | undefined,
   runtimeModel?: ProviderModelDescriptor,
+  translate: typeof t = t,
 ) {
   const caps = getRuntimeAwareModelCapabilities({ provider, model, runtimeModel });
   const descriptors = getProviderOptionDescriptors({
     provider,
     caps,
     selections: modelOptions as Record<string, unknown> | undefined,
-  });
+  }).map((descriptor) => presentTraitDescriptor(descriptor, provider, runtimeModel, translate));
   const primarySelectDescriptor = primaryTraitSelectDescriptor(descriptors);
   const contextWindowDescriptor = asSelectDescriptor(
     descriptors.find((descriptor) => descriptor.id === "autoCompactWindow") ??
@@ -157,6 +270,11 @@ export function getComposerTraitSelection(
     Boolean(fastModeDescriptor) &&
     (fastModeDescriptor?.currentValue ??
       (provider === "cursor" ? getCursorBooleanModelParameter(model, "fast") : false)) === true;
+  const supportsUltrafastMode =
+    provider === "codex" && runtimeModel?.supportsUltrafastMode === true;
+  const ultrafastModeEnabled =
+    supportsUltrafastMode &&
+    (modelOptions as CodexModelOptions | undefined)?.serviceTier === "ultrafast";
 
   const contextWindow = resolvedContextWindow ?? defaultContextWindow;
 
@@ -176,6 +294,8 @@ export function getComposerTraitSelection(
     effortLevels,
     thinkingEnabled,
     fastModeEnabled,
+    supportsUltrafastMode,
+    ultrafastModeEnabled,
     contextWindowOptions,
     contextWindow,
     defaultContextWindow,
@@ -193,6 +313,7 @@ export function resolveComposerTraitStatusLabel(
     ReturnType<typeof getComposerTraitSelection>,
     "effort" | "effortLevels" | "thinkingEnabled" | "ultrathinkPromptControlled"
   >,
+  translate: typeof t = t,
 ): string | null {
   if (selection.ultrathinkPromptControlled) {
     return "Ultrathink";
@@ -205,7 +326,7 @@ export function resolveComposerTraitStatusLabel(
     return effortLabel;
   }
   return selection.thinkingEnabled !== null
-    ? `Thinking ${selection.thinkingEnabled ? "On" : "Off"}`
+    ? translate(selection.thinkingEnabled ? "chat:thinkingEnabled" : "chat:thinkingDisabled")
     : null;
 }
 
@@ -302,9 +423,8 @@ export function planComposerEffortCycle(input: {
 }): ComposerEffortChangePlan | null {
   const { selection } = input;
   if (selection.ultrathinkPromptControlled) return null;
-  const levels = selection.effortLevels.filter(
-    (level) => !selection.promptInjectedValues.includes(level.value),
-  );
+  const promptInjectedValues = new Set(selection.promptInjectedValues);
+  const levels = selection.effortLevels.filter((level) => !promptInjectedValues.has(level.value));
   if (levels.length < 2) return null;
   const currentIndex = levels.findIndex((level) => level.value === selection.effort);
   const nextLevel = levels[(currentIndex + 1) % levels.length];
@@ -321,11 +441,89 @@ export function resolveComposerEffortLadderIndex(
   >,
 ): number {
   if (selection.ultrathinkPromptControlled) {
+    const promptInjectedValues = new Set(selection.promptInjectedValues);
     const injectedIndex = selection.effortLevels.findIndex((level) =>
-      selection.promptInjectedValues.includes(level.value),
+      promptInjectedValues.has(level.value),
     );
     if (injectedIndex >= 0) return injectedIndex;
   }
   const index = selection.effortLevels.findIndex((level) => level.value === selection.effort);
   return index >= 0 ? index : 0;
+}
+
+// Canonical effort ids from least to most reasoning. A ladder counts as ordered only
+// when every level is one of these and they appear in this order.
+const ORDERED_EFFORT_RANK = new Map<string, number>(
+  ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(
+    (value, rank) => [value, rank] as const,
+  ),
+);
+// Descriptors that carry a reasoning ladder. OpenCode variants and other selects are
+// named choices with no inherent order.
+const ORDERED_EFFORT_DESCRIPTOR_IDS = new Set(["reasoningEffort", "effort", "thinkingLevel"]);
+// Claude Code modes (Ultracode) run on top of an API effort instead of extending the ladder.
+const EFFORT_MODE_VALUES = new Set<string>(CLAUDE_CODE_MODE_OPTIONS);
+
+export type ComposerOrderedEffortLadder = {
+  readonly levels: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  /** Position of the current effort within `levels`. */
+  readonly index: number;
+};
+
+// The model's effort ladder when it is a strict low-to-high scale and the current effort
+// sits on it; null otherwise (no ladder, variant/unknown values, a mode or Ultrathink
+// active). Prompt-injected levels and modes stay picker-only.
+export function resolveComposerOrderedEffortLadder(
+  selection: Pick<
+    ComposerTraitSelection,
+    | "effort"
+    | "effortLevels"
+    | "primarySelectDescriptor"
+    | "promptInjectedValues"
+    | "ultrathinkPromptControlled"
+  >,
+): ComposerOrderedEffortLadder | null {
+  if (selection.ultrathinkPromptControlled) return null;
+  const descriptorId = selection.primarySelectDescriptor?.id;
+  if (!descriptorId || !ORDERED_EFFORT_DESCRIPTOR_IDS.has(descriptorId)) return null;
+  const levels = selection.effortLevels.filter(
+    (level) =>
+      !selection.promptInjectedValues.includes(level.value) && !EFFORT_MODE_VALUES.has(level.value),
+  );
+  if (levels.length < 2) return null;
+  let previousRank = -1;
+  for (const level of levels) {
+    const rank = ORDERED_EFFORT_RANK.get(level.value) ?? -1;
+    if (rank <= previousRank) return null;
+    previousRank = rank;
+  }
+  const index = levels.findIndex((level) => level.value === selection.effort);
+  return index >= 0 ? { levels, index } : null;
+}
+
+// Jump to one position of the ordered ladder (0 is the least effort). Returns null when
+// the ladder is not ordered, the index is off the ladder, or it is already the current one.
+export function planComposerEffortSetIndex(input: {
+  provider: ProviderKind;
+  selection: ComposerTraitSelection;
+  prompt: string;
+  index: number;
+}): ComposerEffortChangePlan | null {
+  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  if (!ladder || input.index === ladder.index) return null;
+  const nextLevel = ladder.levels[input.index];
+  return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
+}
+
+// One step along the ordered ladder: +1 is more effort, -1 is less. Returns null at
+// either end (the step clamps) or when the ladder is not ordered.
+export function planComposerEffortStep(input: {
+  provider: ProviderKind;
+  selection: ComposerTraitSelection;
+  prompt: string;
+  direction: 1 | -1;
+}): ComposerEffortChangePlan | null {
+  const ladder = resolveComposerOrderedEffortLadder(input.selection);
+  if (!ladder) return null;
+  return planComposerEffortSetIndex({ ...input, index: ladder.index + input.direction });
 }

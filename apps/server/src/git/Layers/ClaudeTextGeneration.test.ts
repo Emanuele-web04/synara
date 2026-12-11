@@ -206,6 +206,8 @@ describe("ClaudeTextGenerationServiceLive", () => {
           assert.strictEqual(command, "claude");
           assert.strictEqual(args[0], "-p");
           assert.strictEqual(args[args.indexOf("--output-format") + 1], "json");
+          assert.isAtLeast(args.indexOf("--system-prompt"), 0);
+          assert.isBelow((args[args.indexOf("--system-prompt") + 1] ?? "").length, 200);
           assert.strictEqual(env?.HOME, homedir());
           return {
             stdout: '{"structured_output":{"title":"Provider instances"}}\n',
@@ -481,7 +483,8 @@ describe("ClaudeTextGenerationServiceLive", () => {
           "trap '' TERM",
           "(trap '' TERM; while :; do sleep 1; done) &",
           "descendant_pid=$!",
-          `printf '%s\\n%s\\n%s\\n' "$PWD" "$$" "$descendant_pid" > "$CLAUDE_TEST_STARTED_FILE"`,
+          `printf '%s\\n%s\\n%s\\n' "$PWD" "$$" "$descendant_pid" > "$CLAUDE_TEST_STARTED_FILE.tmp"`,
+          'mv "$CLAUDE_TEST_STARTED_FILE.tmp" "$CLAUDE_TEST_STARTED_FILE"',
           'wait "$descendant_pid"',
           "",
         ].join("\n"),

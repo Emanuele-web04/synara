@@ -23,7 +23,7 @@ const OAUTH_MAX_RESPONSE_BYTES = 1024 * 1024;
 type McpAuthModule = typeof import("@modelcontextprotocol/sdk/client/auth.js");
 let mcpAuthModule: Promise<McpAuthModule> | undefined;
 
-/** Loaded on first use so Stable, where connectors are off, never imports it. */
+/** Loaded on first use so unused connectors do not load the OAuth client. */
 export function loadMcpAuth(): Promise<McpAuthModule> {
   mcpAuthModule ??= import("@modelcontextprotocol/sdk/client/auth.js");
   return mcpAuthModule;
@@ -46,6 +46,7 @@ function requestBodyText(body: RequestInit["body"]): string | undefined {
 export async function connectorOAuthFetch(
   input: string | URL,
   init?: RequestInit,
+  loopbackOrigin?: string,
 ): Promise<Response> {
   const url = new URL(input);
   const method = (init?.method ?? "GET").toUpperCase();
@@ -62,6 +63,7 @@ export async function connectorOAuthFetch(
       maxConcurrent: 4,
       maxQueued: 32,
       requirePublicAddress: true,
+      ...(loopbackOrigin === url.origin ? { allowLoopbackHttp: "ipv4-subnet" as const } : {}),
     },
     url,
     method: method as OutboundMethod,

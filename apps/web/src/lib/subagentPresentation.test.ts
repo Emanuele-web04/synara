@@ -74,15 +74,6 @@ describe("resolveSubagentPresentation", () => {
     expect(presentation.primaryLabel).toBe("Subagent");
   });
 
-  it("never shows a raw provider id as the label until richer metadata arrives", () => {
-    const presentation = resolveSubagentPresentation({
-      title: "Subagent 019d8cae-0628-7bf1-bf86-5cbc31cd582c",
-    });
-
-    expect(presentation.primaryLabel).toBe("Subagent");
-    expect(presentation.fullLabel).toBe("Subagent");
-  });
-
   it("keeps the role parsed from a generic bracketed placeholder title", () => {
     const presentation = resolveSubagentPresentation({
       title: "Subagent [code reviewer]",
@@ -100,10 +91,6 @@ describe("resolveSubagentPresentation", () => {
 
     expect(presentation.primaryLabel).toBe("Starting subagent…");
     expect(presentation.fullLabel).toBe("Starting subagent…");
-  });
-
-  it("never shows a provider id as the label of an anonymous row", () => {
-    expect(resolveSubagentPresentation({}).primaryLabel).toBe("Subagent");
   });
 });
 

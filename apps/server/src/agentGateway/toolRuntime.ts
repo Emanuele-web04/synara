@@ -1,4 +1,4 @@
-import type { ProviderKind } from "@synara/contracts";
+import type { ProviderKind, RemoteAgentCallerPolicy } from "@synara/contracts";
 import type { Effect } from "effect";
 
 import type { AgentGatewayTargetError } from "./targetResolver.ts";
@@ -41,6 +41,8 @@ export interface ExternalClientPrincipal {
 export type AgentGatewayPrincipal = ProviderSessionPrincipal | ExternalClientPrincipal;
 
 export interface ToolContext {
+  /** Authenticated peer delegation; never populated from MCP arguments. */
+  readonly remoteCaller?: RemoteAgentCallerPolicy;
   readonly principal: ProviderSessionPrincipal;
   readonly callerThreadId: string;
   /**
@@ -75,6 +77,19 @@ export interface ToolEntry {
    * permission: capability checks, approval and audit all apply unchanged.
    */
   readonly discoveryOnly?: boolean;
+  /**
+   * Advertise in `tools/list` only to callers this predicate accepts (for example SynMate tools
+   * to mate chats). Like `discoveryOnly`, it is not a permission: handlers still check.
+   */
+  readonly advertisedTo?: (
+    context: Omit<ToolContext, "jsonRpcRequestId">,
+  ) => Effect.Effect<boolean>;
+  /**
+   * An entitlement the host can gain or lose while it runs (Synara Pro for the canvas
+   * tools). Read on every `tools/list` and `tools/call`: a non-null error keeps the tool
+   * out of the list and answers a call by name with that error, before the handler runs.
+   */
+  readonly unavailable?: () => GatewayToolError | null;
 }
 
 export interface McpToolEntry<Context, Capability extends string> {

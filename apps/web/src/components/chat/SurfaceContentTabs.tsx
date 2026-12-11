@@ -33,6 +33,7 @@ import {
 } from "./chatHeaderControls";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
 import { findHiddenSurfaceTabIndexes } from "./surfaceContentTabs.logic";
+import { useTranslation } from "~/i18n";
 
 // Tab width in `em` of the chip's own UI font, so it scales with the font size chosen in
 // Settings: every tab starts at a comfortable basis and shrinks evenly with the rest down
@@ -61,6 +62,8 @@ export interface SurfaceContentTab<Key extends string> {
   icon: ReactNode;
   /** Omitted for a tab that cannot switch to anything: its label renders as static text. */
   onSelect?: (() => void) | undefined;
+  /** Fires on primary pointer-down so navigation targets can begin prewarming before click. */
+  onPointerDown?: (() => void) | undefined;
   /** Omitted for a tab that cannot close: no X, and a middle click does nothing. */
   onClose?: (() => void) | undefined;
   onTitleDoubleClick?: (() => void) | undefined;
@@ -97,7 +100,7 @@ function SortableSurfaceTabChip({
           <DragHandleIcon
             aria-hidden
             className={cn(
-              "absolute size-3.5 text-[var(--color-text-foreground-secondary)] opacity-0 transition-opacity group-hover/dock-tab:opacity-100",
+              "absolute size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/dock-tab:opacity-100",
               sortable.isDragging && "opacity-100",
             )}
           />
@@ -131,7 +134,14 @@ export function SurfaceContentTabs<Key extends string>(props: {
   selectionAria?: ComponentProps<typeof SurfaceTabChip>["selectionAria"];
   /** Drops the dragged tab onto another tab's slot. Omitted, the tabs are not draggable. */
   onMove?: ((key: Key, overKey: Key) => void) | undefined;
+  /**
+   * Control pinned inside the strip, right after the last tab (a browser's `+`): it scrolls
+   * with the tabs and is not a drop target or a tab. Omitted, the strip ends at the last tab.
+   */
+  trailing?: ReactNode;
 }) {
+  const { t } = useTranslation();
+
   const { tabs, activeKey, onMove } = props;
   // A press that travels becomes a drag; a still one stays a click on the tab or its X.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -212,8 +222,9 @@ export function SurfaceContentTabs<Key extends string>(props: {
           title: tab.title,
           label: tab.title,
           icon: tab.icon,
-          closeLabel: `Close ${tab.title}`,
+          closeLabel: t("common:closeNamedItem", { title: tab.title }),
           onSelect: tab.onSelect,
+          onPointerDown: tab.onPointerDown,
           onClose: onClose
             ? () => {
                 freezeTabWidths();
@@ -229,6 +240,7 @@ export function SurfaceContentTabs<Key extends string>(props: {
           <SurfaceTabChip key={tab.key} {...chipProps} />
         );
       })}
+      {props.trailing}
     </SurfaceTabStrip>
   );
 
@@ -274,8 +286,11 @@ export function SurfaceContentTabs<Key extends string>(props: {
               <Button
                 variant="chrome"
                 size="icon-xs"
-                aria-label={`${hiddenTabs.length} more ${hiddenTabs.length === 1 ? "tab" : "tabs"}`}
-                title="Show hidden tabs"
+                aria-label={t("chat:more", {
+                  value0: hiddenTabs.length,
+                  value1: hiddenTabs.length === 1 ? t("computer:tab") : t("chat:tabs"),
+                })}
+                title={t("chat:showHiddenTabs")}
                 className={cn(DOCK_HEADER_ICON_BUTTON_CLASS, "ms-0.5 self-center")}
               />
             }

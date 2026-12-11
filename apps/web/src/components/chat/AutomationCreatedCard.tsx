@@ -12,7 +12,49 @@ import { Button } from "~/components/ui/button";
 import { ClockIcon } from "~/lib/icons";
 import { ensureNativeApi } from "~/nativeApi";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useTranslation } from "~/i18n";
+
+type ProposalState = "pending" | "accepted" | "dismissed";
+
+/**
+ * The card's proposal state: a new state from the message wins until the durable list says
+ * otherwise. Both are applied during render so the stale label never paints.
+ */
+function useProposalState(proposalState: ProposalState | undefined, automationId: string) {
+  const [currentProposalState, setCurrentProposalState] = useState(proposalState);
+  const [seenProposalState, setSeenProposalState] = useState(proposalState);
+  if (proposalState !== seenProposalState) {
+    setSeenProposalState(proposalState);
+    setCurrentProposalState(proposalState);
+  }
+  const proposalListQuery = useQuery({
+    queryKey: automationProposalListQueryKey,
+    queryFn: () => ensureNativeApi().automation.list({ includeArchived: true }),
+    enabled: currentProposalState === "pending",
+  });
+
+  const proposalList = proposalListQuery.data;
+  const [seenDurableSource, setSeenDurableSource] = useState<{
+    readonly automationId: string;
+    readonly list: typeof proposalList;
+  } | null>(null);
+  if (
+    seenDurableSource === null ||
+    seenDurableSource.automationId !== automationId ||
+    seenDurableSource.list !== proposalList
+  ) {
+    setSeenDurableSource({ automationId, list: proposalList });
+    const durableState = proposalList?.definitions.find(
+      (definition) => definition.id === automationId,
+    )?.proposalState;
+    if (durableState === "accepted" || durableState === "dismissed") {
+      setCurrentProposalState(durableState);
+    }
+  }
+
+  return [currentProposalState, setCurrentProposalState] as const;
+}
 
 export function AutomationCreatedCard({
   automationId,
@@ -31,25 +73,12 @@ export function AutomationCreatedCard({
   readonly metaFontSizePx?: number;
   readonly onOpen?: () => void;
 }) {
-  const [currentProposalState, setCurrentProposalState] = useState(proposalState);
-  const proposalListQuery = useQuery({
-    queryKey: automationProposalListQueryKey,
-    queryFn: () => ensureNativeApi().automation.list({ includeArchived: true }),
-    enabled: currentProposalState === "pending",
-  });
+  const { t } = useTranslation();
 
-  useEffect(() => {
-    setCurrentProposalState(proposalState);
-  }, [proposalState]);
-
-  useEffect(() => {
-    const durableState = proposalListQuery.data?.definitions.find(
-      (definition) => definition.id === automationId,
-    )?.proposalState;
-    if (durableState === "accepted" || durableState === "dismissed") {
-      setCurrentProposalState(durableState);
-    }
-  }, [automationId, proposalListQuery.data]);
+  const [currentProposalState, setCurrentProposalState] = useProposalState(
+    proposalState,
+    automationId,
+  );
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-[color:var(--color-border-light)] bg-[var(--color-background-elevated-primary)] px-3 py-2.5">
@@ -66,13 +95,13 @@ export function AutomationCreatedCard({
         </p>
         {cadenceLabel || currentProposalState ? (
           <p
-            className="truncate text-[var(--color-text-foreground-secondary)]"
+            className="truncate text-muted-foreground"
             style={metaFontSizePx ? { fontSize: `${metaFontSizePx}px` } : undefined}
           >
-            {currentProposalState === "pending" ? "Suggested · " : ""}
+            {currentProposalState === "pending" ? t("automation:suggested") : ""}
             {cadenceLabel}
-            {currentProposalState === "accepted" ? " · Accepted" : ""}
-            {currentProposalState === "dismissed" ? " · Dismissed" : ""}
+            {currentProposalState === "accepted" ? t("automation:accepted") : ""}
+            {currentProposalState === "dismissed" ? t("automation:dismissed") : ""}
           </p>
         ) : null}
       </div>
@@ -84,7 +113,7 @@ export function AutomationCreatedCard({
       ) : null}
       {onOpen && currentProposalState !== "pending" ? (
         <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onOpen}>
-          Open
+          {t("onboarding:notification_open")}
         </Button>
       ) : null}
     </div>

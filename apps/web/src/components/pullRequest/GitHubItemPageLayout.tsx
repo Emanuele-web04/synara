@@ -35,6 +35,7 @@ import type { GitHubItemInfoThread, GitHubItemInfoVariant } from "./GitHubItemIn
 import type { GitHubItemAgentTarget } from "./githubItemAgentContext";
 import { copyPullRequestLink } from "./PullRequestConfirmActionDialog";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
+import { useTranslation } from "~/i18n";
 
 /** What the code review page gives a detail panel beyond the item itself. */
 export interface GitHubItemPageHost {
@@ -87,6 +88,8 @@ export function GitHubItemAskComposer({
   host: GitHubItemPageHost;
   onSendToAgent: (projectId: ProjectId) => void;
 }) {
+  const { t } = useTranslation();
+
   const [chosenProjectId, setChosenProjectId] = useState<ProjectId | null>(null);
   const projectId =
     chosenProjectId !== null && sendTargets.some((target) => target.projectId === chosenProjectId)
@@ -96,7 +99,7 @@ export function GitHubItemAskComposer({
   const { onAskQuestion, onAsk } = host;
   return (
     <GitHubItemFloatingComposer
-      placeholder={`Ask about this ${noun}`}
+      placeholder={t("git:askAboutThis", { value0: noun })}
       projects={sendTargets}
       projectId={projectId}
       onProjectChange={setChosenProjectId}
@@ -107,7 +110,7 @@ export function GitHubItemAskComposer({
           {onAsk ? (
             <MenuItem onClick={() => onAsk(buildTarget(projectId))}>
               <ChatBubbleIcon className={MENU_ICON_CLASS_NAME} />
-              <span>Open side chat</span>
+              <span>{t("git:openSideChat")}</span>
             </MenuItem>
           ) : null}
           <SendToAgentMenuItems sendTargets={sendTargets} onSendToAgent={onSendToAgent} />
@@ -169,12 +172,18 @@ export function GitHubItemPageIconActions({
   url,
   itemLabel,
   pin,
+  openLabel: openLabelProp,
 }: {
   url: string;
   /** "pull request #12", for the pin control's accessible name. */
   itemLabel: string;
   pin: { pinned: boolean; onToggle: () => void } | undefined;
+  /** The external link's name; defaults to "Open on GitHub". */
+  openLabel?: string;
 }) {
+  const { t } = useTranslation();
+  const openLabel = openLabelProp ?? t("workspace:openOnGitHub");
+
   return (
     <>
       {pin ? (
@@ -193,8 +202,8 @@ export function GitHubItemPageIconActions({
       <IconButton
         variant="ghost"
         size="icon-sm"
-        label="Copy link"
-        tooltip="Copy link"
+        label={t("computer:panel_copyLink")}
+        tooltip={t("computer:panel_copyLink")}
         tooltipSide="bottom"
         onClick={() => copyPullRequestLink(url)}
       >
@@ -203,8 +212,8 @@ export function GitHubItemPageIconActions({
       <IconButton
         variant="ghost"
         size="icon-sm"
-        label="Open on GitHub"
-        tooltip="Open on GitHub"
+        label={openLabel}
+        tooltip={openLabel}
         tooltipSide="bottom"
         onClick={() => void ensureNativeApi().shell.openExternal(url)}
       >
@@ -322,6 +331,8 @@ export function GitHubItemPageBody({
   children: ReactNode;
   composer?: ReactNode;
 }) {
+  const { t } = useTranslation();
+
   return (
     <div className="@container/detail relative min-h-0 flex-1">
       <div className="h-full overflow-y-auto">
@@ -332,7 +343,7 @@ export function GitHubItemPageBody({
             {children}
           </div>
           <aside
-            aria-label="Details"
+            aria-label={t("common:detail_details")}
             className="sticky top-1 hidden w-[22rem] shrink-0 @min-[52rem]/detail:block"
           >
             {info("column")}

@@ -24,6 +24,7 @@ import { ensureNativeApi } from "~/nativeApi";
 import { PullRequestActorLabel } from "./PullRequestActorLabel";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { parseFindingComment, type PullRequestCommentSeverity } from "./pullRequestComment.logic";
+import { useTranslation } from "~/i18n";
 
 function severityToneClassName(severity: PullRequestCommentSeverity): string {
   if (severity === "High") return "text-destructive";
@@ -44,6 +45,8 @@ export function PullRequestCommentCard({
    *  dozens of markdown trees. */
   defaultOpen?: boolean;
 }) {
+  const { t, formatLocale } = useTranslation();
+
   const defaultOpen = defaultOpenProp ?? true;
   const [open, setOpen] = useState(defaultOpen);
   const finding = parseFindingComment(comment.body);
@@ -53,7 +56,7 @@ export function PullRequestCommentCard({
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className="border-t border-border/50 first:border-t-0"
+      className="border-t border-[color:var(--color-border-light)] first:border-t-0"
     >
       <CollapsibleTrigger className="flex w-full items-center gap-2 py-2.5 text-left">
         <PullRequestActorLabel
@@ -63,7 +66,7 @@ export function PullRequestCommentCard({
         <span
           className={cn(PR_FINE_TEXT_CLASS_NAME, "shrink-0 tabular-nums text-muted-foreground")}
         >
-          {formatRelativeTime(comment.createdAt)}
+          {formatRelativeTime(comment.createdAt, undefined, formatLocale)}
         </span>
         <DisclosureChevron open={open} />
       </CollapsibleTrigger>
@@ -91,7 +94,7 @@ export function PullRequestCommentCard({
                   severityToneClassName(finding.severity),
                 )}
               >
-                {finding.severity} Severity
+                {finding.severity} {t("git:severity")}
               </p>
             </div>
           ) : null}
@@ -109,7 +112,7 @@ export function PullRequestCommentCard({
                 "rounded px-1.5 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground",
               )}
             >
-              Reply
+              {t("git:reply")}
             </button>
           </div>
         </div>

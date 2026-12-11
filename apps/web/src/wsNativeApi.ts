@@ -1,3 +1,17 @@
+import { WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY } from "@synara/contracts";
+import {
+  remoteMethodUnavailable,
+  REMOTE_NATIVE_UNAVAILABLE,
+} from "@synara/shared/remoteCapabilities";
+import { readExecutionContext } from "./lib/hosts/executionContext";
+import {
+  getConnectionClients,
+  setExecutionGenerationHandler,
+  disposeConnectionClients,
+} from "./lib/hosts/connectionClients";
+import { resetThreadDetailResumeCursors } from "./threadDetailResumeCursors";
+import { useDeviceStateStore } from "./deviceStateStore";
+import { useComputerStateStore } from "./computerStateStore";
 // FILE: wsNativeApi.ts
 // Purpose: NativeApi implementation backed by the browser WebSocket RPC transport.
 // Layer: Web transport adapter
@@ -17,8 +31,6 @@ import {
   type AuthSessionState,
   type AuthWebSocketTokenResult,
   type ExternalMcpCreateIntegrationInput,
-  type ExternalMcpCreateIntegrationResult,
-  type ExternalMcpIntegration,
   type ExternalMcpRefreshPairingInput,
   type ExternalMcpRevokeIntegrationInput,
   type McpConnectorConnectInput,
@@ -39,9 +51,11 @@ import {
   ServerVoiceTranscriptionResult,
   type TerminalEvent,
   ORCHESTRATION_WS_CHANNELS,
+  WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
   ORCHESTRATION_WS_METHODS,
   type ContextMenuItem,
   type NativeApi,
+  type ListProjectImportsWireResult,
   ServerConfigUpdatedPayload,
   WS_CHANNELS,
   WS_METHODS,
@@ -53,22 +67,29 @@ import {
   DEVICE_WS_METHODS,
   type DeviceEvent,
   type ProjectAgentStreamEvent,
+  type MateStreamEvent,
   COMPUTER_WS_CHANNELS,
   COMPUTER_WS_METHODS,
   type ComputerEvent,
 } from "@synara/contracts";
-import { VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { Schema } from "effect";
 
 import { showConfirmDialogFallback } from "./confirmDialogFallback";
 import { TASKS_OFFERED_BY_BUILD } from "./tasksSurface";
+import { CHAT_RECAPS_ON, MATES_ON } from "./betaFeatures";
 import { showContextMenuFallback } from "./contextMenuFallback";
 import { requireHttpExternalUrl } from "./lib/externalUrl";
 import { withNativeMenuIcons } from "./lib/nativeMenuIcons";
 import { isMacNavigatorPlatform } from "./lib/utils";
-import { WsTransport, type WsThreadStreamFailure, type WsShellStreamFailure } from "./wsTransport";
+import {
+  type WsTransport,
+  type WsShellStreamFailure,
+  type WsThreadStreamFailure,
+} from "./wsTransport";
 import { emitWsCompatibilityIssue, emitWsTransportState } from "./wsTransportEvents";
-import { resolveWsHttpUrl } from "./lib/wsHttpUrl";
+import { fetchExecutionResource } from "./lib/wsHttpUrl";
+import type { HostsApi } from "./lib/hosts/api";
+import { normalizeProjectImportCatalog } from "./projectImport/normalizeCatalog";
 
 export type { WsThreadStreamFailure } from "./wsTransport";
 
@@ -263,23 +284,25 @@ async function requestAuthJson<T>(
 async function requestVoiceTranscriptionUpload(
   input: Parameters<NativeApi["server"]["transcribeVoice"]>[0],
 ) {
-  const params = new URLSearchParams({
-    provider: input.provider,
-    cwd: input.cwd,
-    mimeType: input.mimeType,
-    sampleRateHz: String(input.sampleRateHz),
-    durationMs: String(input.durationMs),
-    ...(input.threadId ? { threadId: input.threadId } : {}),
-    ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
-  });
   const decoded = atob(input.audioBase64);
   const bytes = new Uint8Array(decoded.length);
   for (let index = 0; index < decoded.length; index += 1) {
     bytes[index] = decoded.charCodeAt(index);
   }
-  const response = await fetch(
-    resolveWsHttpUrl(`${VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH}?${params.toString()}`),
-    { method: "POST", credentials: "include", body: bytes },
+  const response = await fetchExecutionResource(
+    {
+      kind: "voice-upload",
+      provider: input.provider,
+      cwd: input.cwd,
+      mimeType: input.mimeType,
+      sampleRateHz: input.sampleRateHz,
+      durationMs: input.durationMs,
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
+    },
+    {
+      body: bytes,
+    },
   );
   if (response.status === 404 || response.status === 405) {
     void response.body?.cancel().catch(() => undefined);
@@ -385,6 +408,22 @@ export function onServerWelcome(listener: (payload: WsWelcomePayload) => void): 
  * Subscribe to server config update events. Replays the latest update for
  * late subscribers to avoid missing config validation feedback.
  */
+export function readLatestServerConfigSnapshot() {
+  return instance?.transport.getLatestServerConfigSnapshot() ?? null;
+}
+
+export function waitForInitialServerConfigSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerConfigSnapshot(timeoutMs) ?? null;
+}
+
+export function readLatestServerSettingsSnapshot() {
+  return instance?.transport.getLatestServerSettingsSnapshot() ?? null;
+}
+
+export function waitForInitialServerSettingsSnapshot(timeoutMs?: number) {
+  return instance?.transport.waitForInitialServerSettingsSnapshot(timeoutMs) ?? null;
+}
+
 export function onServerConfigUpdated(
   listener: (payload: ServerConfigUpdatedPayload) => void,
 ): () => void {
@@ -477,13 +516,21 @@ export function createWsNativeApi(): NativeApi {
     instance = null;
   }
 
-  const transport = new WsTransport();
+  setExecutionGenerationHandler(() => {
+    resetThreadDetailResumeCursors();
+    useDeviceStateStore.getState().clear();
+    useComputerStateStore.getState().clear();
+  });
+  const { execution: transport, controller } = getConnectionClients();
+  const remoteExecution = Boolean(readExecutionContext()?.remote);
+  const executionRequest: typeof transport.request = (...args) => {
+    if (remoteExecution && remoteMethodUnavailable(args[0]))
+      return Promise.reject(new Error(REMOTE_NATIVE_UNAVAILABLE));
+    return transport.request(...args);
+  };
   let unsubscribeDomainEventTransport: (() => void) | null = null;
-  // Multiple consumers (Group panel, settings dialog, future surfaces) subscribe to the
-  // same project-agent event stream; the transport stream stays open until the last one
-  // detaches, so a closed panel can never tear down a dialog's subscription.
   const projectAgentSubscribeCounts = new Map<string, number>();
-  transport.onStateChange((state) => emitWsTransportState(state));
+  transport.onStateChange((state) => emitWsTransportState(state), { replayCurrent: true });
   transport.onCompatibilityIssue((issue) => emitWsCompatibilityIssue(issue), {
     replayCurrent: true,
   });
@@ -524,21 +571,26 @@ export function createWsNativeApi(): NativeApi {
   transport.subscribe(WS_CHANNELS.automationEvent, (message) => {
     automationEventListeners.emit(message.data);
   });
+  // Remote hosts reject these local-only streams; subscribing would trigger reconnects.
+  if (!remoteExecution) {
+    transport.subscribe(DEVICE_WS_CHANNELS.event, (message) => {
+      deviceEventListeners.emit(message.data);
+    });
+    transport.subscribe(COMPUTER_WS_CHANNELS.event, (message) => {
+      computerEventListeners.emit(message.data);
+    });
+  }
   // Do not open the Tasks stream when the connected server has refused it.
   if (TASKS_OFFERED_BY_BUILD) {
     transport.subscribe(WS_CHANNELS.todoEvent, (message) => {
       todoEventListeners.emit(message.data);
     });
   }
-  transport.subscribe(DEVICE_WS_CHANNELS.event, (message) => {
-    deviceEventListeners.emit(message.data);
-  });
   transport.subscribe(WS_CHANNELS.projectAgentEvent, (message) => {
     projectAgentEventListeners.emit(message.data);
   });
-  transport.subscribe(COMPUTER_WS_CHANNELS.event, (message) => {
-    computerEventListeners.emit(message.data);
-  });
+  // SynMate subscribes on demand via `api.mates.onEvent` so restarting sync after an Alto
+  // plan activation re-opens `mates.subscribe` cleanly without a permanent refused listener.
   transport.subscribe(ORCHESTRATION_WS_CHANNELS.shellEvent, (message) => {
     orchestrationShellEventListeners.emit(message.data);
   });
@@ -551,9 +603,23 @@ export function createWsNativeApi(): NativeApi {
   transport.onThreadStreamFailure((failure) => {
     threadStreamFailureListeners.emit(failure);
   });
-  const api: NativeApi = {
+  const api: NativeApi & { hosts: HostsApi } = {
     dialogs: {
       pickFolder: async () => {
+        const context = readExecutionContext();
+        if (context?.remote || !window.desktopBridge) {
+          const { showExecutionFolderPicker } = await import("./lib/hosts/ExecutionFolderPicker");
+          return showExecutionFolderPicker({
+            label: context?.execution.label ?? "this computer",
+            browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
+            ...(readWsServerCapabilities()?.includes(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY)
+              ? {
+                  createFolder: (input) =>
+                    executionRequest(WS_METHODS.filesystemCreateFolder, input),
+                }
+              : {}),
+          });
+        }
         if (!window.desktopBridge) return null;
         return window.desktopBridge.pickFolder();
       },
@@ -578,56 +644,72 @@ export function createWsNativeApi(): NativeApi {
       },
     },
     terminal: {
-      open: (input) => transport.request(WS_METHODS.terminalOpen, input),
-      write: (input) => transport.request(WS_METHODS.terminalWrite, input),
-      ackOutput: (input) => transport.request(WS_METHODS.terminalAckOutput, input),
-      resize: (input) => transport.request(WS_METHODS.terminalResize, input),
-      clear: (input) => transport.request(WS_METHODS.terminalClear, input),
-      restart: (input) => transport.request(WS_METHODS.terminalRestart, input),
-      close: (input) => transport.request(WS_METHODS.terminalClose, input),
+      open: (input) => executionRequest(WS_METHODS.terminalOpen, input),
+      write: (input) => executionRequest(WS_METHODS.terminalWrite, input),
+      ackOutput: (input) => executionRequest(WS_METHODS.terminalAckOutput, input),
+      resize: (input) => executionRequest(WS_METHODS.terminalResize, input),
+      clear: (input) => executionRequest(WS_METHODS.terminalClear, input),
+      restart: (input) => executionRequest(WS_METHODS.terminalRestart, input),
+      close: (input) => executionRequest(WS_METHODS.terminalClose, input),
       onEvent: terminalEventListeners.subscribe,
     },
+    editor: {
+      debugStart: (input, options) =>
+        transport.request(
+          WS_METHODS.editorDebugStart,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
+      debugAction: (input) => transport.request(WS_METHODS.editorDebugAction, input),
+      debugPoll: (input) => transport.request(WS_METHODS.editorDebugPoll, input),
+      intelligence: (input, options) =>
+        transport.request(
+          WS_METHODS.editorIntelligence,
+          input,
+          options?.signal ? { signal: options.signal } : {},
+        ),
+    },
     projects: {
-      discoverScripts: (input) => transport.request(WS_METHODS.projectsDiscoverScripts, input),
-      listDirectories: (input) => transport.request(WS_METHODS.projectsListDirectories, input),
-      searchEntries: (input) => transport.request(WS_METHODS.projectsSearchEntries, input),
-      searchLocalEntries: (input) =>
-        transport.request(WS_METHODS.projectsSearchLocalEntries, input),
-      searchContent: (input) => transport.request(WS_METHODS.projectsSearchContent, input),
-      prewarmSearchIndex: (input) =>
-        transport.request(WS_METHODS.projectsPrewarmSearchIndex, input),
+      discoverScripts: (input) => executionRequest(WS_METHODS.projectsDiscoverScripts, input),
+      listDirectories: (input) => executionRequest(WS_METHODS.projectsListDirectories, input),
+      searchEntries: (input) => executionRequest(WS_METHODS.projectsSearchEntries, input),
+      searchLocalEntries: (input) => executionRequest(WS_METHODS.projectsSearchLocalEntries, input),
+      searchContent: (input) => executionRequest(WS_METHODS.projectsSearchContent, input),
+      prewarmSearchIndex: (input) => executionRequest(WS_METHODS.projectsPrewarmSearchIndex, input),
       readFile: (input, options) =>
         options?.signal
-          ? transport.request(WS_METHODS.projectsReadFile, input, { signal: options.signal })
-          : transport.request(WS_METHODS.projectsReadFile, input),
+          ? executionRequest(WS_METHODS.projectsReadFile, input, { signal: options.signal })
+          : executionRequest(WS_METHODS.projectsReadFile, input),
       onFileChange: (input, callback) => transport.subscribeProjectFileChange(input, callback),
       resolveWorkspaceFileReferences: (input) =>
-        transport.request(WS_METHODS.projectsResolveWorkspaceFileReferences, input),
+        executionRequest(WS_METHODS.projectsResolveWorkspaceFileReferences, input),
       resolveOutOfRootFileReference: (input) =>
-        transport.request(WS_METHODS.projectsResolveOutOfRootFileReference, input),
+        executionRequest(WS_METHODS.projectsResolveOutOfRootFileReference, input),
+      resolveEntry: (input) => executionRequest(WS_METHODS.projectsResolveEntry, input),
       createLocalFilePreviewGrant: (input) =>
-        transport.request(WS_METHODS.projectsCreateLocalFilePreviewGrant, input),
-      writeFile: (input) => transport.request(WS_METHODS.projectsWriteFile, input),
-      runDevServer: (input) => transport.request(WS_METHODS.projectsRunDevServer, input),
-      stopDevServer: (input) => transport.request(WS_METHODS.projectsStopDevServer, input),
-      listDevServers: () => transport.request(WS_METHODS.projectsListDevServers),
+        executionRequest(WS_METHODS.projectsCreateLocalFilePreviewGrant, input),
+      writeFile: (input) => executionRequest(WS_METHODS.projectsWriteFile, input),
+      runDevServer: (input) => executionRequest(WS_METHODS.projectsRunDevServer, input),
+      stopDevServer: (input) => executionRequest(WS_METHODS.projectsStopDevServer, input),
+      listDevServers: () => executionRequest(WS_METHODS.projectsListDevServers),
       onDevServerEvent: projectDevServerEventListeners.subscribe,
       provisionFromGitHub: (input, options) =>
-        transport.request(WS_METHODS.projectsProvisionFromGitHub, input, {
+        executionRequest(WS_METHODS.projectsProvisionFromGitHub, input, {
           timeoutMs: null,
           ...(options?.signal ? { signal: options.signal } : {}),
         }),
       onProvisionProgress: projectProvisionProgressListeners.subscribe,
     },
     filesystem: {
-      browse: (input) => transport.request(WS_METHODS.filesystemBrowse, input),
+      createFolder: (input) => executionRequest(WS_METHODS.filesystemCreateFolder, input),
+      browse: (input) => executionRequest(WS_METHODS.filesystemBrowse, input),
     },
     studio: {
-      listThreadOutputs: (input) => transport.request(WS_METHODS.studioListThreadOutputs, input),
+      listThreadOutputs: (input) => executionRequest(WS_METHODS.studioListThreadOutputs, input),
     },
     shell: {
       openInEditor: (cwd, editor) =>
-        transport.request(WS_METHODS.shellOpenInEditor, { cwd, editor }),
+        executionRequest(WS_METHODS.shellOpenInEditor, { cwd, editor }),
       openExternal: async (url) => {
         const externalUrl = requireHttpExternalUrl(url);
         if (window.desktopBridge) {
@@ -643,6 +725,7 @@ export function createWsNativeApi(): NativeApi {
         window.open(externalUrl, "_blank", "noopener,noreferrer");
       },
       showInFolder: async (path) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.showInFolder(path);
         }
@@ -650,62 +733,62 @@ export function createWsNativeApi(): NativeApi {
       },
     },
     git: {
-      githubRepository: (input) => transport.request(WS_METHODS.gitGithubRepository, input),
-      pull: (input) => transport.request(WS_METHODS.gitPull, input),
-      status: (input) => transport.request(WS_METHODS.gitStatus, input),
-      readWorkingTreeDiff: (input) => transport.request(WS_METHODS.gitReadWorkingTreeDiff, input),
-      readFileAtRev: (input) => transport.request(WS_METHODS.gitReadFileAtRev, input),
-      workingTreeDiffStats: (input) => transport.request(WS_METHODS.gitWorkingTreeDiffStats, input),
-      blameLine: (input) => transport.request(WS_METHODS.gitBlameLine, input),
+      githubRepository: (input) => executionRequest(WS_METHODS.gitGithubRepository, input),
+      pull: (input) => executionRequest(WS_METHODS.gitPull, input),
+      status: (input) => executionRequest(WS_METHODS.gitStatus, input),
+      readWorkingTreeDiff: (input) => executionRequest(WS_METHODS.gitReadWorkingTreeDiff, input),
+      readFileAtRev: (input) => executionRequest(WS_METHODS.gitReadFileAtRev, input),
+      workingTreeDiffStats: (input) => executionRequest(WS_METHODS.gitWorkingTreeDiffStats, input),
+      blameLine: (input) => executionRequest(WS_METHODS.gitBlameLine, input),
       summarizeDiff: (input) =>
-        transport.request(WS_METHODS.gitSummarizeDiff, input, {
+        executionRequest(WS_METHODS.gitSummarizeDiff, input, {
           timeoutMs: null,
         }),
       runStackedAction: (input) =>
-        transport.request(WS_METHODS.gitRunStackedAction, input, {
+        executionRequest(WS_METHODS.gitRunStackedAction, input, {
           timeoutMs: null,
         }),
-      listBranches: (input) => transport.request(WS_METHODS.gitListBranches, input),
-      listRecentCommits: (input) => transport.request(WS_METHODS.gitListRecentCommits, input),
-      createWorktree: (input) => transport.request(WS_METHODS.gitCreateWorktree, input),
+      listBranches: (input) => executionRequest(WS_METHODS.gitListBranches, input),
+      listRecentCommits: (input) => executionRequest(WS_METHODS.gitListRecentCommits, input),
+      createWorktree: (input) => executionRequest(WS_METHODS.gitCreateWorktree, input),
       // Worktree materialization scales with checkout size; progress events
       // keep the UI honest while the stream runs, so no fixed timeout.
       createDetachedWorktree: (input) =>
-        transport.request(WS_METHODS.gitCreateDetachedWorktree, input, {
+        executionRequest(WS_METHODS.gitCreateDetachedWorktree, input, {
           timeoutMs: null,
         }),
-      removeWorktree: (input) => transport.request(WS_METHODS.gitRemoveWorktree, input),
-      createBranch: (input) => transport.request(WS_METHODS.gitCreateBranch, input),
-      checkout: (input) => transport.request(WS_METHODS.gitCheckout, input),
-      stashAndCheckout: (input) => transport.request(WS_METHODS.gitStashAndCheckout, input),
-      stashDrop: (input) => transport.request(WS_METHODS.gitStashDrop, input),
-      stashInfo: (input) => transport.request(WS_METHODS.gitStashInfo, input),
-      removeIndexLock: (input) => transport.request(WS_METHODS.gitRemoveIndexLock, input),
-      init: (input) => transport.request(WS_METHODS.gitInit, input),
-      stageFiles: (input) => transport.request(WS_METHODS.gitStageFiles, input),
-      unstageFiles: (input) => transport.request(WS_METHODS.gitUnstageFiles, input),
-      handoffThread: (input) => transport.request(WS_METHODS.gitHandoffThread, input),
-      resolvePullRequest: (input) => transport.request(WS_METHODS.gitResolvePullRequest, input),
-      pullRequestSnapshot: (input) => transport.request(WS_METHODS.gitPullRequestSnapshot, input),
+      removeWorktree: (input) => executionRequest(WS_METHODS.gitRemoveWorktree, input),
+      createBranch: (input) => executionRequest(WS_METHODS.gitCreateBranch, input),
+      checkout: (input) => executionRequest(WS_METHODS.gitCheckout, input),
+      stashAndCheckout: (input) => executionRequest(WS_METHODS.gitStashAndCheckout, input),
+      stashDrop: (input) => executionRequest(WS_METHODS.gitStashDrop, input),
+      stashInfo: (input) => executionRequest(WS_METHODS.gitStashInfo, input),
+      removeIndexLock: (input) => executionRequest(WS_METHODS.gitRemoveIndexLock, input),
+      init: (input) => executionRequest(WS_METHODS.gitInit, input),
+      stageFiles: (input) => executionRequest(WS_METHODS.gitStageFiles, input),
+      unstageFiles: (input) => executionRequest(WS_METHODS.gitUnstageFiles, input),
+      handoffThread: (input) => executionRequest(WS_METHODS.gitHandoffThread, input),
+      resolvePullRequest: (input) => executionRequest(WS_METHODS.gitResolvePullRequest, input),
+      pullRequestSnapshot: (input) => executionRequest(WS_METHODS.gitPullRequestSnapshot, input),
       preparePullRequestThread: (input) =>
-        transport.request(WS_METHODS.gitPreparePullRequestThread, input),
+        executionRequest(WS_METHODS.gitPreparePullRequestThread, input),
       onActionProgress: gitActionProgressListeners.subscribe,
       onWorktreeSetupProgress: gitWorktreeSetupProgressListeners.subscribe,
     },
     githubInbox: {
-      list: (input) => transport.request(WS_METHODS.githubInboxList, input),
-      issueDetail: (input) => transport.request(WS_METHODS.githubInboxIssueDetail, input),
-      issueComment: (input) => transport.request(WS_METHODS.githubInboxIssueComment, input),
+      list: (input) => executionRequest(WS_METHODS.githubInboxList, input),
+      issueDetail: (input) => executionRequest(WS_METHODS.githubInboxIssueDetail, input),
+      issueComment: (input) => executionRequest(WS_METHODS.githubInboxIssueComment, input),
     },
     pullRequests: {
-      detail: (input) => transport.request(WS_METHODS.pullRequestsDetail, input),
-      diff: (input) => transport.request(WS_METHODS.pullRequestsDiff, input),
+      detail: (input) => executionRequest(WS_METHODS.pullRequestsDetail, input),
+      diff: (input) => executionRequest(WS_METHODS.pullRequestsDiff, input),
       action: (input) =>
-        transport.request(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
-      comment: (input) => transport.request(WS_METHODS.pullRequestsComment, input),
-      setPinned: (input) => transport.request(WS_METHODS.pullRequestsSetPinned, input),
-      getAutoFix: (input) => transport.request(WS_METHODS.pullRequestsGetAutoFix, input),
-      setAutoFix: (input) => transport.request(WS_METHODS.pullRequestsSetAutoFix, input),
+        executionRequest(WS_METHODS.pullRequestsAction, input, { timeoutMs: null }),
+      comment: (input) => executionRequest(WS_METHODS.pullRequestsComment, input),
+      setPinned: (input) => executionRequest(WS_METHODS.pullRequestsSetPinned, input),
+      getAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsGetAutoFix, input),
+      setAutoFix: (input) => executionRequest(WS_METHODS.pullRequestsSetAutoFix, input),
     },
     contextMenu: {
       show: async <T extends string>(
@@ -721,10 +804,10 @@ export function createWsNativeApi(): NativeApi {
       },
     },
     server: {
-      getConfig: () => transport.request(WS_METHODS.serverGetConfig),
-      getEnvironment: () => transport.request(WS_METHODS.serverGetEnvironment),
-      getSettings: () => transport.request(WS_METHODS.serverGetSettings),
-      updateSettings: (input) => transport.request(WS_METHODS.serverUpdateSettings, input),
+      getConfig: () => executionRequest(WS_METHODS.serverGetConfig),
+      getEnvironment: () => executionRequest(WS_METHODS.serverGetEnvironment),
+      getSettings: () => executionRequest(WS_METHODS.serverGetSettings),
+      updateSettings: (input) => executionRequest(WS_METHODS.serverUpdateSettings, input),
       getAuthSession: () => requestAuthJson<AuthSessionState>("/api/auth/session"),
       bootstrapAuth: (input: AuthBootstrapInput) =>
         requestAuthJson<AuthBootstrapResult>("/api/auth/bootstrap", {
@@ -768,48 +851,58 @@ export function createWsNativeApi(): NativeApi {
         return result;
       },
       listExternalMcpIntegrations: () =>
-        transport.request(WS_METHODS.serverListExternalMcpIntegrations),
+        executionRequest(WS_METHODS.serverListExternalMcpIntegrations),
       createExternalMcpIntegration: (input: ExternalMcpCreateIntegrationInput) =>
-        transport.request(WS_METHODS.serverCreateExternalMcpIntegration, input),
+        executionRequest(WS_METHODS.serverCreateExternalMcpIntegration, input),
       revokeExternalMcpIntegration: (input: ExternalMcpRevokeIntegrationInput) =>
-        transport.request(WS_METHODS.serverRevokeExternalMcpIntegration, input),
+        executionRequest(WS_METHODS.serverRevokeExternalMcpIntegration, input),
       refreshExternalMcpPairing: (input: ExternalMcpRefreshPairingInput) =>
-        transport.request(WS_METHODS.serverRefreshExternalMcpPairing, input),
-      listMcpConnectors: () => transport.request(WS_METHODS.serverListMcpConnectors),
+        executionRequest(WS_METHODS.serverRefreshExternalMcpPairing, input),
+      listMcpConnectors: () => executionRequest(WS_METHODS.serverListMcpConnectors),
+      listMcpConnectorProposals: () => executionRequest(WS_METHODS.serverListMcpConnectorProposals),
+      resolveMcpConnectorProposal: (input) =>
+        executionRequest(WS_METHODS.serverResolveMcpConnectorProposal, input),
       connectMcpConnector: (input: McpConnectorConnectInput) =>
-        transport.request(WS_METHODS.serverConnectMcpConnector, input),
+        executionRequest(WS_METHODS.serverConnectMcpConnector, input),
       disconnectMcpConnector: (input: McpConnectorDisconnectInput) =>
-        transport.request(WS_METHODS.serverDisconnectMcpConnector, input),
-      getMcpConnectorSetup: () => transport.request(WS_METHODS.serverGetMcpConnectorSetup),
+        executionRequest(WS_METHODS.serverDisconnectMcpConnector, input),
+      getMcpConnectorSetup: () => executionRequest(WS_METHODS.serverGetMcpConnectorSetup),
       // Claude runs sequential CLI and auth probes, so a refresh can exceed the
       // generic 60-second RPC deadline. Keep this bounded while allowing slow
       // probes to finish; onboarding shows an error if this deadline expires.
       refreshProviders: () =>
-        transport.request(WS_METHODS.serverRefreshProviders, undefined, { timeoutMs: 180_000 }),
+        executionRequest(WS_METHODS.serverRefreshProviders, undefined, { timeoutMs: 180_000 }),
       // Provider updates run up to 2 minutes server-side; callers wrap this in
       // withProviderUpdateTimeout, which owns the client-side watchdog.
       updateProvider: (input) =>
-        transport.request(WS_METHODS.serverUpdateProvider, input, { timeoutMs: null }),
-      listWorktrees: () => transport.request(WS_METHODS.serverListWorktrees),
-      listLocalServers: () => transport.request(WS_METHODS.serverListLocalServers),
-      stopLocalServer: (input) => transport.request(WS_METHODS.serverStopLocalServer, input),
+        executionRequest(WS_METHODS.serverUpdateProvider, input, { timeoutMs: null }),
+      listWorktrees: () => executionRequest(WS_METHODS.serverListWorktrees),
+      listLocalServers: () => executionRequest(WS_METHODS.serverListLocalServers),
+      stopLocalServer: (input) => executionRequest(WS_METHODS.serverStopLocalServer, input),
       getProviderUsageSnapshot: (input) =>
-        transport.request(WS_METHODS.serverGetProviderUsageSnapshot, input),
-      listProviderUsage: (input) => transport.request(WS_METHODS.serverListProviderUsage, input),
+        executionRequest(WS_METHODS.serverGetProviderUsageSnapshot, input),
+      listProviderUsage: (input) => executionRequest(WS_METHODS.serverListProviderUsage, input),
       consumeCodexResetCredit: (input) =>
-        transport.request(WS_METHODS.serverConsumeCodexResetCredit, input),
-      getDiagnostics: () => transport.request(WS_METHODS.serverGetDiagnostics),
+        executionRequest(WS_METHODS.serverConsumeCodexResetCredit, input),
+      getDiagnostics: () => executionRequest(WS_METHODS.serverGetDiagnostics),
       readThreadDiagnostics: (input) =>
-        transport.request(WS_METHODS.serverReadThreadDiagnostics, input),
+        executionRequest(WS_METHODS.serverReadThreadDiagnostics, input),
       generateThreadRecap: (input) =>
-        transport.request(WS_METHODS.serverGenerateThreadRecap, input, {
+        executionRequest(WS_METHODS.serverGenerateThreadRecap, input, {
           timeoutMs: null,
         }),
+      // The server bounds generation itself; aborting interrupts it there too.
+      generateComposerPrediction: (input, options) =>
+        executionRequest(
+          WS_METHODS.serverGenerateComposerPrediction,
+          input,
+          options?.signal ? { signal: options.signal } : undefined,
+        ),
       generateAutomationIntent: (input) =>
-        transport.request(WS_METHODS.serverGenerateAutomationIntent, input, {
+        executionRequest(WS_METHODS.serverGenerateAutomationIntent, input, {
           timeoutMs: null,
         }),
-      prewarmVoice: (input) => transport.request(WS_METHODS.serverPrewarmVoice, input),
+      prewarmVoice: (input) => executionRequest(WS_METHODS.serverPrewarmVoice, input),
       transcribeVoice: async (input) => {
         try {
           return await requestVoiceTranscriptionUpload(input);
@@ -817,71 +910,85 @@ export function createWsNativeApi(): NativeApi {
           if (!(error instanceof VoiceUploadRouteUnavailableError)) {
             throw error;
           }
-          return transport.request(WS_METHODS.serverTranscribeVoice, input, { timeoutMs: null });
+          return executionRequest(WS_METHODS.serverTranscribeVoice, input, { timeoutMs: null });
         }
       },
-      upsertKeybinding: (input) => transport.request(WS_METHODS.serverUpsertKeybinding, input),
-      editKeybindings: (input) => transport.request(WS_METHODS.serverEditKeybindings, input),
+      upsertKeybinding: (input) => executionRequest(WS_METHODS.serverUpsertKeybinding, input),
+      editKeybindings: (input) => executionRequest(WS_METHODS.serverEditKeybindings, input),
     },
     stats: {
-      getProfileStats: (input) => transport.request(WS_METHODS.statsGetProfileStats, input),
+      getProfileStats: (input) => executionRequest(WS_METHODS.statsGetProfileStats, input),
       getProfileTokenStats: (input) =>
-        transport.request(WS_METHODS.statsGetProfileTokenStats, input),
-      getRecap: (input) => transport.request(WS_METHODS.statsGetRecap, input),
+        executionRequest(WS_METHODS.statsGetProfileTokenStats, input),
+      getRecap: (input) => executionRequest(WS_METHODS.statsGetRecap, input),
+      getUsageAnalytics: (input) => executionRequest(WS_METHODS.statsGetUsageAnalytics, input),
     },
     provider: {
       getComposerCapabilities: (input) =>
-        transport.request(WS_METHODS.providerGetComposerCapabilities, input),
+        executionRequest(WS_METHODS.providerGetComposerCapabilities, input),
       // Compaction is capped server-side per provider (ACP providers allow up
       // to the 10-minute turn-idle ceiling), so the server owns this bound.
       compactThread: (input) =>
-        transport.request(WS_METHODS.providerCompactThread, input, { timeoutMs: null }),
-      listCommands: (input) => transport.request(WS_METHODS.providerListCommands, input),
-      listSkills: (input) => transport.request(WS_METHODS.providerListSkills, input),
-      listSkillsCatalog: (input) => transport.request(WS_METHODS.providerListSkillsCatalog, input),
-      listPlugins: (input) => transport.request(WS_METHODS.providerListPlugins, input),
-      readPlugin: (input) => transport.request(WS_METHODS.providerReadPlugin, input),
-      listModels: (input) => transport.request(WS_METHODS.providerListModels, input),
-      listAgents: (input) => transport.request(WS_METHODS.providerListAgents, input),
+        executionRequest(WS_METHODS.providerCompactThread, input, { timeoutMs: null }),
+      prewarmThread: (input) => executionRequest(WS_METHODS.providerPrewarmThread, input),
+      listCommands: (input) => executionRequest(WS_METHODS.providerListCommands, input),
+      listSkills: (input) => executionRequest(WS_METHODS.providerListSkills, input),
+      listSkillsCatalog: (input) => executionRequest(WS_METHODS.providerListSkillsCatalog, input),
+      listPlugins: (input) => executionRequest(WS_METHODS.providerListPlugins, input),
+      readPlugin: (input) => executionRequest(WS_METHODS.providerReadPlugin, input),
+      listModels: (input) => executionRequest(WS_METHODS.providerListModels, input),
+      listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
     },
     orchestration: {
-      getSnapshot: () => transport.request(ORCHESTRATION_WS_METHODS.getSnapshot),
-      getShellSnapshot: () => transport.request(ORCHESTRATION_WS_METHODS.getShellSnapshot),
+      supportsSidechatSourceTranscript: () =>
+        transport
+          .getCompatibility()
+          ?.capabilities.includes(WS_SIDECHAT_SOURCE_TRANSCRIPT_CAPABILITY) === true,
+      getSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getSnapshot),
+      getShellSnapshot: () => executionRequest(ORCHESTRATION_WS_METHODS.getShellSnapshot),
       getThreadDetailSnapshot: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, input),
-      searchThreads: (input) => transport.request(ORCHESTRATION_WS_METHODS.searchThreads, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot, input),
+      searchThreads: (input) => executionRequest(ORCHESTRATION_WS_METHODS.searchThreads, input),
       dispatchCommand: (command) => {
-        return transport.request(ORCHESTRATION_WS_METHODS.dispatchCommand, {
+        return executionRequest(ORCHESTRATION_WS_METHODS.dispatchCommand, {
           command: omitNullUserInputAnswers(command),
         });
       },
-      importThread: (input) => transport.request(ORCHESTRATION_WS_METHODS.importThread, input),
+      settleTurnDispatch: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.settleTurnDispatch, input),
+      importThread: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importThread, input),
       listProjectImports: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.listProjectImports, input),
-      importProject: (input) => transport.request(ORCHESTRATION_WS_METHODS.importProject, input),
+        executionRequest<ListProjectImportsWireResult>(
+          ORCHESTRATION_WS_METHODS.listProjectImports,
+          input,
+        ).then(normalizeProjectImportCatalog),
+      listProjectImportThreads: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.listProjectImportThreads, input),
+      findProjectImportSessions: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.findProjectImportSessions, input),
+      importProject: (input) => executionRequest(ORCHESTRATION_WS_METHODS.importProject, input),
       loadProjectImportHistory: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.loadProjectImportHistory, input),
       regenerateThreadTitle: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.regenerateThreadTitle, input, {
+        executionRequest(ORCHESTRATION_WS_METHODS.regenerateThreadTitle, input, {
           timeoutMs: null,
         }),
-      repairState: () => transport.request(ORCHESTRATION_WS_METHODS.repairState),
-      getTurnDiff: (input) => transport.request(ORCHESTRATION_WS_METHODS.getTurnDiff, input),
-      getInlineVisual: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.getInlineVisual, input),
+      repairState: () => executionRequest(ORCHESTRATION_WS_METHODS.repairState),
+      getTurnDiff: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getTurnDiff, input),
+      getInlineVisual: (input) => executionRequest(ORCHESTRATION_WS_METHODS.getInlineVisual, input),
       getFullThreadDiff: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.getFullThreadDiff, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.getFullThreadDiff, input),
       replayEvents: (fromSequenceExclusive, threadId) =>
-        transport.request(ORCHESTRATION_WS_METHODS.replayEvents, {
+        executionRequest(ORCHESTRATION_WS_METHODS.replayEvents, {
           fromSequenceExclusive,
           ...(threadId === undefined ? {} : { threadId }),
         }),
       listProviderDeliveryBlockers: (input = {}) =>
-        transport.request(ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers, input),
       reconcileProviderDelivery: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.reconcileProviderDelivery, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.reconcileProviderDelivery, input),
       prepareQuitResume: (input) =>
-        transport.request(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
+        executionRequest(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
       subscribeShell: () => transport.request<void>(ORCHESTRATION_WS_METHODS.subscribeShell, {}),
       unsubscribeShell: () =>
         transport.request<void>(ORCHESTRATION_WS_METHODS.unsubscribeShell, {}),
@@ -909,53 +1016,119 @@ export function createWsNativeApi(): NativeApi {
       onShellEvent: orchestrationShellEventListeners.subscribe,
       onThreadEvent: orchestrationThreadEventListeners.subscribe,
     },
+    account: {
+      status: () => controller.request(WS_METHODS.accountStatus),
+      recordOpening: () => controller.request(WS_METHODS.accountRecordOpening),
+      billingStatus: () => controller.request(WS_METHODS.accountBillingStatus),
+      billingCheckout: (input) => controller.request(WS_METHODS.accountBillingCheckout, input),
+      billingPortal: () => controller.request(WS_METHODS.accountBillingPortal),
+      sendOtp: (input) => controller.request(WS_METHODS.accountSendOtp, input),
+      // The input carries the emailed code — a credential. Pass it straight
+      // through: do not wrap, retry, or log it, and do not keep it after the
+      // promise settles.
+      authenticateOtp: (input) => controller.request(WS_METHODS.accountAuthenticateOtp, input),
+      beginSso: (input) => controller.request(WS_METHODS.accountBeginSso, input),
+      // No deadline: the server waits on the browser callback for as long as
+      // the attempt lives. If the socket drops, the sign-in still completed
+      // server-side — re-querying `status` on reconnect recovers it.
+      completeSso: (input, options) =>
+        controller.request(WS_METHODS.accountCompleteSso, input, {
+          timeoutMs: null,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        }),
+      cancelSso: (input) => controller.request(WS_METHODS.accountCancelSso, input),
+      usageSummary: (input) => controller.request(WS_METHODS.accountUsageSummary, input),
+      saveInboxRecap: (input) => controller.request(WS_METHODS.accountSaveInboxRecap, input),
+      listInboxRecaps: (input) => controller.request(WS_METHODS.accountListInboxRecaps, input),
+      deleteInboxRecap: (input) => controller.request(WS_METHODS.accountDeleteInboxRecap, input),
+      updateProfile: (input) => controller.request(WS_METHODS.accountUpdateProfile, input),
+      uploadAvatar: (input) => controller.request(WS_METHODS.accountUploadAvatar, input),
+      deleteAvatar: () => controller.request(WS_METHODS.accountDeleteAvatar),
+      deleteAccount: (input) => controller.request(WS_METHODS.accountDelete, input),
+      signOut: () => controller.request(WS_METHODS.accountSignOut),
+      openVerificationUrl: (input) =>
+        controller.request(WS_METHODS.accountOpenVerificationUrl, input),
+    },
+    hosts: {
+      remoteAccess: (input, options) =>
+        controller.request(
+          WS_METHODS.hostsRemoteAccess,
+          { request: input },
+          {
+            // Copying the SSH runtime over a slow uplink outlasts every other operation; the
+            // server allows 55 minutes for it.
+            timeoutMs: input.operation === "copy-ssh-runtime" ? 60 * 60_000 : 11 * 60_000,
+            ...(options?.signal ? { signal: options.signal } : {}),
+          },
+        ),
+      listHosts: () => controller.request(WS_METHODS.hostsList),
+      updateHost: (input) => controller.request(WS_METHODS.hostsUpdate, input),
+      deleteHost: (input) => controller.request(WS_METHODS.hostsDelete, input),
+      listDevices: () => controller.request(WS_METHODS.hostsListDevices),
+      revokeDevice: (input) => controller.request(WS_METHODS.hostsRevokeDevice, input),
+      approveDeviceLink: (input) => controller.request(WS_METHODS.hostsApproveDeviceLink, input),
+      requestGrant: (input) => controller.request(WS_METHODS.hostsRequestGrant, input),
+      enrollment: () => controller.request(WS_METHODS.hostsEnrollment),
+      unlinkLocalHost: () => controller.request(WS_METHODS.hostsUnlinkLocalHost),
+      listSessions: () => controller.request(WS_METHODS.hostsListSessions),
+      endSession: (input) => controller.request(WS_METHODS.hostsEndSession, input),
+      beginSyncKeyPairing: () => controller.request(WS_METHODS.hostsBeginSyncKeyPairing),
+      offerSyncKey: (input) => controller.request(WS_METHODS.hostsOfferSyncKey, input),
+      receiveSyncKey: () => controller.request(WS_METHODS.hostsReceiveSyncKey),
+      confirmSyncKey: (input) => controller.request(WS_METHODS.hostsConfirmSyncKey, input),
+      // Dialing races several transports with a 3s deadline and then does a
+      // two-round-trip handshake; the default RPC deadline is too tight.
+      connect: (input) => controller.request(WS_METHODS.hostsConnect, input, { timeoutMs: 30_000 }),
+      disconnect: (input) => controller.request(WS_METHODS.hostsDisconnect, input),
+      listConnections: () => controller.request(WS_METHODS.hostsListConnections),
+    },
     projectAgent: {
-      getOverview: (input) => transport.request(WS_METHODS.projectAgentGetOverview, input),
-      listSummaries: (input = {}) => transport.request(WS_METHODS.projectAgentListSummaries, input),
-      configure: (input) => transport.request(WS_METHODS.projectAgentConfigure, input),
-      linkProject: (input) => transport.request(WS_METHODS.projectAgentLinkProject, input),
-      unlinkProject: (input) => transport.request(WS_METHODS.projectAgentUnlinkProject, input),
-      pauseGroup: (input) => transport.request(WS_METHODS.projectAgentPauseGroup, input),
-      resumeGroup: (input) => transport.request(WS_METHODS.projectAgentResumeGroup, input),
-      archiveGroup: (input) => transport.request(WS_METHODS.projectAgentArchiveGroup, input),
-      unarchiveGroup: (input) => transport.request(WS_METHODS.projectAgentUnarchiveGroup, input),
+      getOverview: (input) => executionRequest(WS_METHODS.projectAgentGetOverview, input),
+      listSummaries: (input = {}) => executionRequest(WS_METHODS.projectAgentListSummaries, input),
+      configure: (input) => executionRequest(WS_METHODS.projectAgentConfigure, input),
+      linkProject: (input) => executionRequest(WS_METHODS.projectAgentLinkProject, input),
+      unlinkProject: (input) => executionRequest(WS_METHODS.projectAgentUnlinkProject, input),
+      pauseGroup: (input) => executionRequest(WS_METHODS.projectAgentPauseGroup, input),
+      resumeGroup: (input) => executionRequest(WS_METHODS.projectAgentResumeGroup, input),
+      archiveGroup: (input) => executionRequest(WS_METHODS.projectAgentArchiveGroup, input),
+      unarchiveGroup: (input) => executionRequest(WS_METHODS.projectAgentUnarchiveGroup, input),
       restartCoordinator: (input) =>
-        transport.request(WS_METHODS.projectAgentRestartCoordinator, input),
-      deleteGroup: (input) => transport.request(WS_METHODS.projectAgentDeleteGroup, input),
-      resolveWorker: (input) => transport.request(WS_METHODS.projectAgentResolveWorker, input),
-      startGoal: (input) => transport.request(WS_METHODS.projectAgentStartGoal, input),
-      updateGoal: (input) => transport.request(WS_METHODS.projectAgentUpdateGoal, input),
-      pauseGoal: (input) => transport.request(WS_METHODS.projectAgentPauseGoal, input),
-      resumeGoal: (input) => transport.request(WS_METHODS.projectAgentResumeGoal, input),
-      stopGoal: (input) => transport.request(WS_METHODS.projectAgentStopGoal, input),
-      listTasks: (input) => transport.request(WS_METHODS.projectAgentListTasks, input),
-      createTask: (input) => transport.request(WS_METHODS.projectAgentCreateTask, input),
-      updateTask: (input) => transport.request(WS_METHODS.projectAgentUpdateTask, input),
-      listEvidence: (input) => transport.request(WS_METHODS.projectAgentListEvidence, input),
-      listThreadIndex: (input) => transport.request(WS_METHODS.projectAgentListThreadIndex, input),
-      excludeThread: (input) => transport.request(WS_METHODS.projectAgentExcludeThread, input),
+        executionRequest(WS_METHODS.projectAgentRestartCoordinator, input),
+      deleteGroup: (input) => executionRequest(WS_METHODS.projectAgentDeleteGroup, input),
+      resolveWorker: (input) => executionRequest(WS_METHODS.projectAgentResolveWorker, input),
+      startGoal: (input) => executionRequest(WS_METHODS.projectAgentStartGoal, input),
+      updateGoal: (input) => executionRequest(WS_METHODS.projectAgentUpdateGoal, input),
+      pauseGoal: (input) => executionRequest(WS_METHODS.projectAgentPauseGoal, input),
+      resumeGoal: (input) => executionRequest(WS_METHODS.projectAgentResumeGoal, input),
+      stopGoal: (input) => executionRequest(WS_METHODS.projectAgentStopGoal, input),
+      listTasks: (input) => executionRequest(WS_METHODS.projectAgentListTasks, input),
+      createTask: (input) => executionRequest(WS_METHODS.projectAgentCreateTask, input),
+      updateTask: (input) => executionRequest(WS_METHODS.projectAgentUpdateTask, input),
+      listEvidence: (input) => executionRequest(WS_METHODS.projectAgentListEvidence, input),
+      listThreadIndex: (input) => executionRequest(WS_METHODS.projectAgentListThreadIndex, input),
+      excludeThread: (input) => executionRequest(WS_METHODS.projectAgentExcludeThread, input),
       backfillSummaries: (input) =>
-        transport.request(WS_METHODS.projectAgentBackfillSummaries, input),
-      listActivity: (input) => transport.request(WS_METHODS.projectAgentListActivity, input),
-      listDocuments: (input) => transport.request(WS_METHODS.projectAgentListDocuments, input),
-      readDocument: (input) => transport.request(WS_METHODS.projectAgentReadDocument, input),
-      writeDocument: (input) => transport.request(WS_METHODS.projectAgentWriteDocument, input),
-      exportDocuments: (input) => transport.request(WS_METHODS.projectAgentExportDocuments, input),
-      refreshDigest: (input) => transport.request(WS_METHODS.projectAgentRefreshDigest, input),
+        executionRequest(WS_METHODS.projectAgentBackfillSummaries, input),
+      listActivity: (input) => executionRequest(WS_METHODS.projectAgentListActivity, input),
+      listDocuments: (input) => executionRequest(WS_METHODS.projectAgentListDocuments, input),
+      readDocument: (input) => executionRequest(WS_METHODS.projectAgentReadDocument, input),
+      writeDocument: (input) => executionRequest(WS_METHODS.projectAgentWriteDocument, input),
+      exportDocuments: (input) => executionRequest(WS_METHODS.projectAgentExportDocuments, input),
+      refreshDigest: (input) => executionRequest(WS_METHODS.projectAgentRefreshDigest, input),
       library: {
-        list: (input) => transport.request(WS_METHODS.projectAgentLibraryList, input),
-        mkdir: (input) => transport.request(WS_METHODS.projectAgentLibraryMkdir, input),
-        rename: (input) => transport.request(WS_METHODS.projectAgentLibraryRename, input),
-        delete: (input) => transport.request(WS_METHODS.projectAgentLibraryDelete, input),
-        history: (input) => transport.request(WS_METHODS.projectAgentLibraryHistory, input),
-        restore: (input) => transport.request(WS_METHODS.projectAgentLibraryRestore, input),
-        status: (input) => transport.request(WS_METHODS.projectAgentLibraryStatus, input),
+        list: (input) => executionRequest(WS_METHODS.projectAgentLibraryList, input),
+        mkdir: (input) => executionRequest(WS_METHODS.projectAgentLibraryMkdir, input),
+        rename: (input) => executionRequest(WS_METHODS.projectAgentLibraryRename, input),
+        delete: (input) => executionRequest(WS_METHODS.projectAgentLibraryDelete, input),
+        history: (input) => executionRequest(WS_METHODS.projectAgentLibraryHistory, input),
+        restore: (input) => executionRequest(WS_METHODS.projectAgentLibraryRestore, input),
+        status: (input) => executionRequest(WS_METHODS.projectAgentLibraryStatus, input),
       },
       subscribe: async (input) => {
         const count = (projectAgentSubscribeCounts.get(input.projectId) ?? 0) + 1;
         projectAgentSubscribeCounts.set(input.projectId, count);
         if (count > 1) return;
-        await transport.request(WS_METHODS.subscribeProjectAgentEvents, input);
+        await executionRequest(WS_METHODS.subscribeProjectAgentEvents, input);
       },
       unsubscribe: async (input) => {
         const count = (projectAgentSubscribeCounts.get(input.projectId) ?? 0) - 1;
@@ -968,72 +1141,141 @@ export function createWsNativeApi(): NativeApi {
       },
       onEvent: projectAgentEventListeners.subscribe,
     },
+    mates: {
+      list: () => executionRequest(WS_METHODS.matesList, {}),
+      ensureMain: (input) => executionRequest(WS_METHODS.matesEnsureMain, input),
+      create: (input) => executionRequest(WS_METHODS.matesCreate, input),
+      update: (input) => executionRequest(WS_METHODS.matesUpdate, input),
+      remove: (input) => executionRequest(WS_METHODS.matesRemove, input),
+      updateSettings: (input) => executionRequest(WS_METHODS.matesUpdateSettings, input),
+      cardAction: (input) => executionRequest(WS_METHODS.matesCardAction, input),
+      suggest: (input) => executionRequest(WS_METHODS.matesSuggest, input),
+      cancelDelegation: (input) => executionRequest(WS_METHODS.matesCancelDelegation, input),
+      mergeProof: (input) => executionRequest(WS_METHODS.matesMergeProof, input),
+      // Merging waits on GitHub's asynchronous merge, past the default RPC deadline.
+      merge: (input) => executionRequest(WS_METHODS.matesMerge, input, { timeoutMs: 300_000 }),
+      updateBranch: (input) => executionRequest(WS_METHODS.matesUpdateBranch, input),
+      applyLocal: (input) => executionRequest(WS_METHODS.matesApplyLocal, input),
+      stopAll: (input) => executionRequest(WS_METHODS.matesStopAll, input ?? {}),
+      react: (input) => executionRequest(WS_METHODS.matesReact, input),
+      markRead: (input) => executionRequest(WS_METHODS.matesMarkRead, input),
+      addRule: (input) => executionRequest(WS_METHODS.matesAddRule, input),
+      removeRule: (input) => executionRequest(WS_METHODS.matesRemoveRule, input),
+      onEvent: (callback) => {
+        if (!MATES_ON) return () => undefined;
+        return transport.subscribe(WS_CHANNELS.matesEvent, (message) => {
+          callback(message.data);
+        });
+      },
+    },
+    inboxRecaps: {
+      list: (input) => executionRequest(WS_METHODS.inboxRecapsList, input ?? {}),
+      markRead: (input) => executionRequest(WS_METHODS.inboxRecapsMarkRead, input),
+      markAllRead: () => executionRequest(WS_METHODS.inboxRecapsMarkAllRead, {}),
+      onEvent: (callback) => {
+        if (!CHAT_RECAPS_ON) return () => undefined;
+        return transport.subscribe(WS_CHANNELS.inboxRecapsEvent, (message) => {
+          callback(message.data);
+        });
+      },
+    },
     automation: {
-      list: (input) => transport.request(WS_METHODS.automationList, input),
-      getMemory: (input) => transport.request(WS_METHODS.automationGetMemory, input),
-      create: (input) => transport.request(WS_METHODS.automationCreate, input),
-      update: (input) => transport.request(WS_METHODS.automationUpdate, input),
-      delete: (input) => transport.request(WS_METHODS.automationDelete, input),
-      runNow: (input) => transport.request(WS_METHODS.automationRunNow, input),
-      cancelRun: (input) => transport.request(WS_METHODS.automationCancelRun, input),
-      markRunRead: (input) => transport.request(WS_METHODS.automationMarkRunRead, input),
-      archiveRun: (input) => transport.request(WS_METHODS.automationArchiveRun, input),
-      resolveProposal: (input) => transport.request(WS_METHODS.automationResolveProposal, input),
+      list: (input) => executionRequest(WS_METHODS.automationList, input),
+      getMemory: (input) => executionRequest(WS_METHODS.automationGetMemory, input),
+      create: (input) => executionRequest(WS_METHODS.automationCreate, input),
+      update: (input) => executionRequest(WS_METHODS.automationUpdate, input),
+      delete: (input) => executionRequest(WS_METHODS.automationDelete, input),
+      runNow: (input) => executionRequest(WS_METHODS.automationRunNow, input),
+      cancelRun: (input) => executionRequest(WS_METHODS.automationCancelRun, input),
+      markRunRead: (input) => executionRequest(WS_METHODS.automationMarkRunRead, input),
+      archiveRun: (input) => executionRequest(WS_METHODS.automationArchiveRun, input),
+      resolveProposal: (input) => executionRequest(WS_METHODS.automationResolveProposal, input),
       onEvent: automationEventListeners.subscribe,
     },
+    canvas: {
+      onEvent: (listener) =>
+        transport.subscribe(WS_CHANNELS.canvasEvent, (message) => listener(message.data)),
+      list: (input) => executionRequest(WS_METHODS.canvasList, input),
+      get: (input) => executionRequest(WS_METHODS.canvasGet, input),
+      getAsset: (input) => executionRequest(WS_METHODS.canvasGetAsset, input),
+      copyAssets: (input) => executionRequest(WS_METHODS.canvasCopyAssets, input),
+      create: (input) => executionRequest(WS_METHODS.canvasCreate, input),
+      createFolder: (input) => executionRequest(WS_METHODS.canvasCreateFolder, input),
+      update: (input) => executionRequest(WS_METHODS.canvasUpdate, input),
+      duplicate: (input) => executionRequest(WS_METHODS.canvasDuplicate, input),
+      changePages: (input) => executionRequest(WS_METHODS.canvasChangePages, input),
+      bindChat: (input) => executionRequest(WS_METHODS.canvasBindChat, input),
+      layout: (input) => executionRequest(WS_METHODS.canvasLayout, input),
+      editLayers: (input) => executionRequest(WS_METHODS.canvasEditLayers, input),
+      restoreFrames: (input) => executionRequest(WS_METHODS.canvasRestoreFrames, input),
+      changeComments: (input) => executionRequest(WS_METHODS.canvasChangeComments, input),
+      importImage: (input) => executionRequest(WS_METHODS.canvasImportImage, input),
+      fontCatalog: () => executionRequest(WS_METHODS.canvasFontCatalog, {}),
+      addFont: (input) => executionRequest(WS_METHODS.canvasAddFont, input),
+      turnActivity: (input) => executionRequest(WS_METHODS.canvasTurnActivity, input),
+      restoreTurn: (input) => executionRequest(WS_METHODS.canvasRestoreTurn, input),
+      submitRender: (input) => executionRequest(WS_METHODS.canvasSubmitRender, input),
+      setChatSelection: async (input) => {
+        await executionRequest(WS_METHODS.canvasSetChatSelection, input);
+      },
+    },
     todo: {
-      list: () => transport.request(WS_METHODS.todoList, {}),
-      create: (input) => transport.request(WS_METHODS.todoCreate, input),
-      update: (input) => transport.request(WS_METHODS.todoUpdate, input),
-      delete: (input) => transport.request(WS_METHODS.todoDelete, input),
+      list: () => executionRequest(WS_METHODS.todoList, {}),
+      create: (input) => executionRequest(WS_METHODS.todoCreate, input),
+      update: (input) => executionRequest(WS_METHODS.todoUpdate, input),
+      delete: (input) => executionRequest(WS_METHODS.todoDelete, input),
       onEvent: todoEventListeners.subscribe,
     },
+    secretRequest: {
+      answer: (input) => executionRequest(WS_METHODS.secretRequestAnswer, input),
+    },
     device: {
-      list: (input) => transport.request(DEVICE_WS_METHODS.list, input),
+      list: (input) => executionRequest(DEVICE_WS_METHODS.list, input),
       // Booting a cold simulator routinely outruns the default RPC deadline.
-      boot: (input) => transport.request(DEVICE_WS_METHODS.boot, input, { timeoutMs: null }),
-      shutdown: (input) => transport.request(DEVICE_WS_METHODS.shutdown, input),
-      attach: (input) => transport.request(DEVICE_WS_METHODS.attach, input),
-      detach: (input) => transport.request(DEVICE_WS_METHODS.detach, input),
-      getThreadState: (input) => transport.request(DEVICE_WS_METHODS.getThreadState, input),
-      tap: (input) => transport.request(DEVICE_WS_METHODS.tap, input),
-      swipe: (input) => transport.request(DEVICE_WS_METHODS.swipe, input),
-      typeText: (input) => transport.request(DEVICE_WS_METHODS.typeText, input),
-      keyEvent: (input) => transport.request(DEVICE_WS_METHODS.keyEvent, input),
-      pressButton: (input) => transport.request(DEVICE_WS_METHODS.pressButton, input),
+      boot: (input) => executionRequest(DEVICE_WS_METHODS.boot, input, { timeoutMs: null }),
+      shutdown: (input) => executionRequest(DEVICE_WS_METHODS.shutdown, input),
+      attach: (input) => executionRequest(DEVICE_WS_METHODS.attach, input),
+      detach: (input) => executionRequest(DEVICE_WS_METHODS.detach, input),
+      getThreadState: (input) => executionRequest(DEVICE_WS_METHODS.getThreadState, input),
+      tap: (input) => executionRequest(DEVICE_WS_METHODS.tap, input),
+      swipe: (input) => executionRequest(DEVICE_WS_METHODS.swipe, input),
+      typeText: (input) => executionRequest(DEVICE_WS_METHODS.typeText, input),
+      keyEvent: (input) => executionRequest(DEVICE_WS_METHODS.keyEvent, input),
+      pressButton: (input) => executionRequest(DEVICE_WS_METHODS.pressButton, input),
       installApp: (input) =>
-        transport.request(DEVICE_WS_METHODS.installApp, input, { timeoutMs: null }),
-      launchApp: (input) => transport.request(DEVICE_WS_METHODS.launchApp, input),
-      openUrl: (input) => transport.request(DEVICE_WS_METHODS.openUrl, input),
-      screenshot: (input) => transport.request(DEVICE_WS_METHODS.screenshot, input),
+        executionRequest(DEVICE_WS_METHODS.installApp, input, { timeoutMs: null }),
+      launchApp: (input) => executionRequest(DEVICE_WS_METHODS.launchApp, input),
+      openUrl: (input) => executionRequest(DEVICE_WS_METHODS.openUrl, input),
+      screenshot: (input) => executionRequest(DEVICE_WS_METHODS.screenshot, input),
       startRecording: (input) =>
-        transport.request(DEVICE_WS_METHODS.startRecording, input, { timeoutMs: null }),
+        executionRequest(DEVICE_WS_METHODS.startRecording, input, { timeoutMs: null }),
       stopRecording: (input) =>
-        transport.request(DEVICE_WS_METHODS.stopRecording, input, { timeoutMs: null }),
-      describeUi: (input) => transport.request(DEVICE_WS_METHODS.describeUi, input),
+        executionRequest(DEVICE_WS_METHODS.stopRecording, input, { timeoutMs: null }),
+      describeUi: (input) => executionRequest(DEVICE_WS_METHODS.describeUi, input),
       // A scroll loop runs several swipe/describe round-trips on the device.
       scrollToElement: (input) =>
-        transport.request(DEVICE_WS_METHODS.scrollToElement, input, { timeoutMs: null }),
+        executionRequest(DEVICE_WS_METHODS.scrollToElement, input, { timeoutMs: null }),
       onEvent: deviceEventListeners.subscribe,
     },
     computer: {
-      getStatus: (input) => transport.request(COMPUTER_WS_METHODS.getStatus, input),
-      getAuditHistory: (input) => transport.request(COMPUTER_WS_METHODS.getAuditHistory, input),
-      getState: (input) => transport.request(COMPUTER_WS_METHODS.getState, input),
+      getStatus: (input) => executionRequest(COMPUTER_WS_METHODS.getStatus, input),
+      getAuditHistory: (input) => executionRequest(COMPUTER_WS_METHODS.getAuditHistory, input),
+      getState: (input) => executionRequest(COMPUTER_WS_METHODS.getState, input),
       provision: (input) =>
-        transport.request(COMPUTER_WS_METHODS.provision, input, { timeoutMs: null }),
-      getThreadState: (input) => transport.request(COMPUTER_WS_METHODS.getThreadState, input),
-      setControlEnabled: (input) => transport.request(COMPUTER_WS_METHODS.setControlEnabled, input),
-      inputClick: (input) => transport.request(COMPUTER_WS_METHODS.inputClick, input),
-      inputScroll: (input) => transport.request(COMPUTER_WS_METHODS.inputScroll, input),
-      inputKey: (input) => transport.request(COMPUTER_WS_METHODS.inputKey, input),
+        executionRequest(COMPUTER_WS_METHODS.provision, input, { timeoutMs: null }),
+      getThreadState: (input) => executionRequest(COMPUTER_WS_METHODS.getThreadState, input),
+      setControlEnabled: (input) => executionRequest(COMPUTER_WS_METHODS.setControlEnabled, input),
+      inputClick: (input) => executionRequest(COMPUTER_WS_METHODS.inputClick, input),
+      inputScroll: (input) => executionRequest(COMPUTER_WS_METHODS.inputScroll, input),
+      inputKey: (input) => executionRequest(COMPUTER_WS_METHODS.inputKey, input),
       onEvent: computerEventListeners.subscribe,
     },
     browser: {
-      ...(window.desktopBridge?.browser?.vault
+      ...(!remoteExecution && window.desktopBridge?.browser?.vault
         ? { vault: window.desktopBridge.browser.vault }
         : {}),
       open: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.open(input);
         }
@@ -1048,6 +1290,7 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       close: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.close(input);
         }
@@ -1060,34 +1303,40 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       hide: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.hide(input);
         }
       },
       getState: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.getState(input);
         }
         return cloneBrowserState(getFallbackBrowserState(input.threadId));
       },
       setPanelBounds: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.setPanelBounds(input);
           return;
         }
       },
       attachWebview: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.attachWebview(input);
         }
         return cloneBrowserState(getFallbackBrowserState(input.threadId));
       },
       detachWebview: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.detachWebview(input);
         }
       },
       copyLink: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.copyLink(input);
           return;
@@ -1095,6 +1344,7 @@ export function createWsNativeApi(): NativeApi {
         throw new Error("Copying the browser link requires the desktop app.");
       },
       copyScreenshotToClipboard: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.copyScreenshotToClipboard(input);
           return;
@@ -1102,13 +1352,16 @@ export function createWsNativeApi(): NativeApi {
         throw new Error("Browser screenshots require the desktop app.");
       },
       captureScreenshot: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.captureScreenshot(input);
         }
         throw new Error("Browser screenshots require the desktop app.");
       },
-      capturePreview: async (input) => window.desktopBridge?.browser.capturePreview(input) ?? null,
+      capturePreview: async (input) =>
+        remoteExecution ? null : (window.desktopBridge?.browser.capturePreview(input) ?? null),
       navigate: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.navigate(input);
         }
@@ -1124,24 +1377,28 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       reload: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.reload(input);
         }
         return cloneBrowserState(getFallbackBrowserState(input.threadId));
       },
       goBack: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.goBack(input);
         }
         return cloneBrowserState(getFallbackBrowserState(input.threadId));
       },
       goForward: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.goForward(input);
         }
         return cloneBrowserState(getFallbackBrowserState(input.threadId));
       },
       newTab: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.newTab(input);
         }
@@ -1155,6 +1412,7 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       closeTab: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.closeTab(input);
         }
@@ -1176,6 +1434,7 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       selectTab: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           return window.desktopBridge.browser.selectTab(input);
         }
@@ -1186,18 +1445,21 @@ export function createWsNativeApi(): NativeApi {
         return emitFallbackBrowserState(input.threadId);
       },
       openDevTools: async (input) => {
+        if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
         if (window.desktopBridge) {
           await window.desktopBridge.browser.openDevTools(input);
         }
       },
       annotations: {
         start: async (input) => {
+          if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
           if (window.desktopBridge) {
             return window.desktopBridge.browser.annotations.start(input);
           }
           throw new Error("Browser annotations require the desktop app.");
         },
         cancel: async (input) => {
+          if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
           if (window.desktopBridge) {
             await window.desktopBridge.browser.annotations.cancel(input);
             return;
@@ -1205,6 +1467,7 @@ export function createWsNativeApi(): NativeApi {
           throw new Error("Browser annotations require the desktop app.");
         },
         syncMarkers: async (input) => {
+          if (remoteExecution) throw new Error(REMOTE_NATIVE_UNAVAILABLE);
           if (window.desktopBridge) {
             await window.desktopBridge.browser.annotations.syncMarkers(input);
             return;
@@ -1212,6 +1475,7 @@ export function createWsNativeApi(): NativeApi {
           throw new Error("Browser annotations require the desktop app.");
         },
         onEvent: (callback) => {
+          if (remoteExecution) return () => {};
           if (window.desktopBridge) {
             return window.desktopBridge.browser.annotations.onEvent(callback);
           }
@@ -1219,12 +1483,14 @@ export function createWsNativeApi(): NativeApi {
         },
       },
       onState: (callback) => {
+        if (remoteExecution) return () => {};
         if (window.desktopBridge) {
           return window.desktopBridge.browser.onState(callback);
         }
         return fallbackBrowserStateListeners.subscribe(callback);
       },
       onCopyLink: (callback) => {
+        if (remoteExecution) return () => {};
         if (window.desktopBridge) {
           return window.desktopBridge.browser.onBrowserCopyLink(callback);
         }
@@ -1240,16 +1506,15 @@ export function createWsNativeApi(): NativeApi {
 // Browser-mode tests mount full app roots repeatedly in one page; reset the
 // singleton so each test gets a fresh WebSocket stream and cached push state.
 export async function resetWsNativeApiForTest(): Promise<void> {
-  const transport = instance?.transport;
   instance = null;
   clearWsNativeApiListeners();
   fallbackBrowserStates.clear();
-  await transport?.dispose();
+  await disposeConnectionClients();
 }
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    void instance?.transport.dispose();
+    void disposeConnectionClients();
     instance = null;
     clearWsNativeApiListeners();
   });

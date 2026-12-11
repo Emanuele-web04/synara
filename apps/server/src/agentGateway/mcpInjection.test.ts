@@ -8,10 +8,10 @@ import {
   SYNARA_MANAGED_CODEX_CONFIG_END,
 } from "../codexProcessEnv.ts";
 import {
-  buildAntigravityMcpPluginConfig,
   buildAcpSynaraMcpServers,
   buildClaudeMcpServers,
   buildCodexMcpConfigToml,
+  SYNARA_CODEX_MCP_TOOL_TIMEOUT_SEC,
   buildCodexMcpThreadConfig,
   buildOpenCodeConnectorMcpServers,
   buildOpenCodeMcpServer,
@@ -31,24 +31,6 @@ const stdioProxy = {
 };
 
 describe("agent gateway MCP injection", () => {
-  it("builds a secret-free Antigravity stdio plugin config", () => {
-    assert.deepEqual(buildAntigravityMcpPluginConfig(stdioProxy), {
-      mcpServers: {
-        synara: {
-          command: stdioProxy.command,
-          args: stdioProxy.args,
-          env: {
-            SYNARA_AGENT_GATEWAY_URL: "$SYNARA_AGENT_GATEWAY_URL",
-            SYNARA_AGENT_GATEWAY_BOOTSTRAP_TOKEN: "$SYNARA_AGENT_GATEWAY_BOOTSTRAP_TOKEN",
-            ELECTRON_RUN_AS_NODE: "1",
-          },
-          disabled: false,
-          disabledTools: [],
-        },
-      },
-    });
-  });
-
   it("builds a codex config block that references the token env var, not the token", () => {
     const block = buildCodexMcpConfigToml(connection.url);
     assert.include(block, "[mcp_servers.synara]");
@@ -177,17 +159,6 @@ describe("agent gateway MCP injection", () => {
     assert.isUndefined(extractManagedCodexConfigSection('[model]\nname = "gpt-5.5"\n'));
   });
 
-  it("builds a claude http server entry with the bearer header", () => {
-    const servers = buildClaudeMcpServers(connection);
-    assert.deepEqual(servers, {
-      synara: {
-        type: "http",
-        url: connection.url,
-        headers: { Authorization: `Bearer ${connection.bearerToken}` },
-      },
-    });
-  });
-
   it("builds an authenticated OpenCode remote MCP config with OAuth disabled", () => {
     assert.deepEqual(buildOpenCodeMcpServer(connection), {
       type: "remote",
@@ -314,7 +285,11 @@ describe("connector injection", () => {
   it("adds connector proxies only to Codex's per-thread config", () => {
     assert.deepEqual(buildCodexMcpThreadConfig(withConnectors), {
       mcp_servers: {
-        synara: { url: connection.url, http_headers: { Authorization: authorization } },
+        synara: {
+          url: connection.url,
+          http_headers: { Authorization: authorization },
+          tool_timeout_sec: SYNARA_CODEX_MCP_TOOL_TIMEOUT_SEC,
+        },
         supabase_connector: {
           url: "http://127.0.0.1:3773/mcp/connectors/mcp_conn_1",
           http_headers: { Authorization: authorization },
@@ -322,9 +297,13 @@ describe("connector injection", () => {
       },
     });
     assert.notInclude(buildCodexMcpConfigToml(connection.url, "thread"), "connector");
+    assert.include(
+      buildCodexMcpConfigToml(connection.url, "thread"),
+      `tool_timeout_sec = ${SYNARA_CODEX_MCP_TOOL_TIMEOUT_SEC}`,
+    );
   });
 
-  it("adds connectors for HTTP-capable ACP agents and omits them over stdio", () => {
+  it("adds connectors using the transport advertised by ACP agents", () => {
     const http = buildAcpSynaraMcpServers({
       connection: withConnectors,
       initializeResult: { agentCapabilities: { mcpCapabilities: { http: true } } },
@@ -341,7 +320,7 @@ describe("connector injection", () => {
     });
     assert.deepEqual(
       stdio.map((server) => server.name),
-      ["synara"],
+      ["synara", "supabase_connector"],
     );
   });
 

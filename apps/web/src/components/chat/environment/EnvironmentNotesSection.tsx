@@ -8,6 +8,7 @@ import { Textarea } from "~/components/ui/textarea";
 
 import { EnvironmentCollapsibleSection } from "./EnvironmentRow";
 import { useThreadNotesAutosave } from "./useThreadNotesAutosave";
+import { useTranslation } from "~/i18n";
 
 export function EnvironmentNotesSection({
   threadId,
@@ -18,10 +19,12 @@ export function EnvironmentNotesSection({
   notes: string;
   onChange: (threadId: ThreadId, notes: string) => Promise<void>;
 }) {
+  const { t } = useTranslation();
+
   const autosave = useThreadNotesAutosave({ threadId, notes, onChange });
 
   return (
-    <EnvironmentCollapsibleSection label="Notepad">
+    <EnvironmentCollapsibleSection label={t("chat:general_notepad")}>
       <div className="px-2 pb-1">
         <Textarea
           // `unstyled` drops the default surface (filled background + focus ring/border tint),
@@ -30,12 +33,12 @@ export function EnvironmentNotesSection({
           // use) that warms slightly on focus — no fill, no ring. The child selector bumps the
           // inner textarea padding for a touch more breathing room around the text.
           unstyled
-          className="relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-foreground/25 [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2"
+          className="relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2"
           value={autosave.value}
           onChange={autosave.onChange}
           onFocus={autosave.onFocus}
           onBlur={autosave.onBlur}
-          placeholder="Type here"
+          placeholder={t("chat:notepad_placeholder")}
           maxLength={THREAD_NOTES_MAX_CHARS}
         />
       </div>

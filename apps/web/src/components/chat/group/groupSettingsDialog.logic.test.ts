@@ -6,15 +6,12 @@ import {
   buildGroupConfigureInput,
   buildGroupSettingsBaseline,
   buildGroupSettingsDraft,
-  clampCharacterCount,
   FALLBACK_GROUP_MODEL_SELECTION,
-  formatCharacterCount,
-  GROUP_GOAL_MAX_CHARS,
   groupSettingsDirtySections,
   isGroupOnboardingDiscardable,
-  isGroupSettingsSection,
   memoryNoteDocumentPath,
   modelSelectionsEqual,
+  rebaseGroupSettingsBaseline,
   resolveGroupModelCatalogPrefetchProviders,
   resolveSaveAttemptRequestId,
   saveAttemptFingerprint,
@@ -122,17 +119,6 @@ describe("buildGroupSettingsDraft", () => {
     });
     expect(noDefault.coordinatorModelSelection).toEqual(FALLBACK_GROUP_MODEL_SELECTION);
     expect(noDefault.workerModelSelection).toEqual(FALLBACK_GROUP_MODEL_SELECTION);
-  });
-
-  it("snapshots the config into the baseline", () => {
-    const baseline = buildGroupSettingsBaseline({
-      config: baseConfig,
-      projectName: "alpha",
-      defaultModelSelection: null,
-    });
-    expect(baseline.config).toBe(baseConfig);
-    expect(baseline.config?.revision).toBe(4);
-    expect(baseline.draft.name).toBe("alpha");
   });
 });
 
@@ -286,6 +272,47 @@ describe("resolveSaveAttemptRequestId", () => {
         generateRequestId: () => "req-fresh",
       }),
     ).toBe("req-fresh");
+  });
+});
+
+describe("rebaseGroupSettingsBaseline", () => {
+  it("adopts a newer revision that only changed lifecycle state or links", () => {
+    const baseline = makeBaseline({ name: "edited" });
+    const paused: ProjectAgentConfig = {
+      ...baseConfig,
+      revision: 5,
+      updatedAt: "2026-09-02T00:00:00.000Z",
+      pausedAt: "2026-09-02T00:00:00.000Z",
+      archivedAt: "2026-09-02T00:00:00.000Z",
+      pausedAutomationIds: [],
+      linkedProjectIds: [ProjectId.makeUnsafe("project-linked")],
+    };
+    expect(rebaseGroupSettingsBaseline(baseline, paused)).toEqual({
+      draft: baseline.draft,
+      config: paused,
+    });
+  });
+
+  it("keeps the baseline when a newer revision changed a setting", () => {
+    const baseline = makeBaseline();
+    const otherSave: ProjectAgentConfig = {
+      ...baseConfig,
+      revision: 5,
+      pausedAt: "2026-09-02T00:00:00.000Z",
+      coordinatorModelSelection: claudeSelection,
+    };
+    expect(rebaseGroupSettingsBaseline(baseline, otherSave)).toBe(baseline);
+  });
+
+  it("keeps the baseline when the config is not newer or is missing", () => {
+    const baseline = makeBaseline();
+    const older: ProjectAgentConfig = {
+      ...baseConfig,
+      revision: 3,
+      pausedAt: "2026-09-02T00:00:00.000Z",
+    };
+    expect(rebaseGroupSettingsBaseline(baseline, older)).toBe(baseline);
+    expect(rebaseGroupSettingsBaseline(baseline, null)).toBe(baseline);
   });
 });
 
@@ -508,35 +535,6 @@ describe("saveGroupSettings", () => {
     if (!result.ok) {
       expect(result.error).toContain("changed");
     }
-  });
-
-  it("wraps configure failures", async () => {
-    const result = await saveGroupSettings({
-      projectId,
-      requestId: "req",
-      mode: "edit",
-      draft: makeDraft(),
-      baseline: makeBaseline(),
-      configure: () => Promise.reject(new Error("boom")),
-    });
-    expect(result).toEqual({ ok: false, error: "boom" });
-  });
-});
-
-describe("character counters and section guards", () => {
-  it("clamps the count at the max", () => {
-    expect(clampCharacterCount("abc", 10)).toBe(3);
-    expect(clampCharacterCount("x".repeat(9000), GROUP_GOAL_MAX_CHARS)).toBe(8000);
-  });
-
-  it("formats like 'N / 8,000'", () => {
-    expect(formatCharacterCount("abc", GROUP_GOAL_MAX_CHARS)).toBe("3 / 8,000");
-    expect(formatCharacterCount("", GROUP_GOAL_MAX_CHARS)).toBe("0 / 8,000");
-  });
-
-  it("validates section names", () => {
-    expect(isGroupSettingsSection("memory")).toBe(true);
-    expect(isGroupSettingsSection("nope")).toBe(false);
   });
 });
 

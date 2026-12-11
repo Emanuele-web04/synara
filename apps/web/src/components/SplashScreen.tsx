@@ -2,8 +2,9 @@
 // Purpose: Render the branded startup face while the app is still booting a route or session.
 // Layer: Shared app loading presentation
 
+import { SynaraLogo } from "@synara/profile-ui/logo";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
-import { SynaraLogo } from "~/components/SynaraLogo";
+import { useTranslation } from "~/i18n";
 
 export function SplashScreen({
   errorMessage,
@@ -12,6 +13,8 @@ export function SplashScreen({
   errorMessage?: string | null;
   onRetry?: (() => void) | null;
 }) {
+  const { t } = useTranslation();
+
   const showRetry = Boolean(errorMessage && onRetry);
 
   return (
@@ -24,14 +27,16 @@ export function SplashScreen({
 
           {errorMessage ? (
             <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-              <span className="text-sm text-muted-foreground/75">{errorMessage}</span>
+              <span className="text-sm text-[var(--color-text-foreground-tertiary)]">
+                {errorMessage}
+              </span>
               {showRetry ? (
                 <button
                   type="button"
-                  className="rounded-md border border-border/70 px-3 py-1.5 text-sm text-foreground/85 transition-colors hover:bg-[var(--sidebar-accent)]"
+                  className="rounded-md border border-border px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-[var(--sidebar-accent)]"
                   onClick={onRetry ?? undefined}
                 >
-                  Retry
+                  {t("common:common_retry")}
                 </button>
               ) : null}
             </div>

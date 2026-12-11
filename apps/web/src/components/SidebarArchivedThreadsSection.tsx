@@ -8,6 +8,7 @@ import { useMemo, useState } from "react";
 
 import type { ProjectId, ThreadId } from "@synara/contracts";
 
+import { useTranslation } from "~/i18n";
 import { formatRelativeTime } from "~/lib/relativeTime";
 import { Undo2Icon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
@@ -48,8 +49,11 @@ function SidebarArchivedThreadRow({
   projectLabel: string | null;
   onRestore: (threadId: ThreadId) => void;
 }) {
+  const { t, formatLocale } = useTranslation();
   const provider = thread.session?.provider ?? thread.modelSelection.provider;
-  const archivedLabel = thread.archivedAt ? formatRelativeTime(thread.archivedAt) : null;
+  const archivedLabel = thread.archivedAt
+    ? formatRelativeTime(thread.archivedAt, undefined, formatLocale)
+    : null;
 
   return (
     <div
@@ -93,8 +97,8 @@ function SidebarArchivedThreadRow({
       <SidebarRowHoverActions threadId={thread.id}>
         <SidebarIconButton
           icon={Undo2Icon}
-          label={`Restore ${thread.title}`}
-          title="Restore thread"
+          label={t("workspace:sidebar_restoreThreadWithTitle", { value0: thread.title })}
+          title={t("workspace:sidebar_restoreThread")}
           size="md"
           iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
           className="hover:text-foreground/89 text-muted-foreground/42"
@@ -123,6 +127,7 @@ export function SidebarArchivedThreadsSection({
   onToggle: () => void;
   onRestore: (threadId: ThreadId) => void;
 }) {
+  const { t } = useTranslation();
   const [extraPages, setExtraPages] = useState(0);
   const paging = resolveSidebarThreadListPaging({
     totalCount: threads.length,
@@ -138,7 +143,11 @@ export function SidebarArchivedThreadsSection({
   if (threads.length === 0) return null;
 
   return (
-    <SidebarCollapsibleSection label="Archived" open={open} onToggle={onToggle}>
+    <SidebarCollapsibleSection
+      label={t("workspace:sidebar_archivedSection")}
+      open={open}
+      onToggle={onToggle}
+    >
       {visibleThreads.map((thread) => (
         <SidebarArchivedThreadRow
           key={thread.id}

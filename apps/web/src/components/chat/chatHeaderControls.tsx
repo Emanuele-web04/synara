@@ -18,6 +18,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type RefObject,
+  type ReactElement,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -34,6 +35,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useTranslation } from "~/i18n";
 
 /**
  * Fixed height of the top chrome bar shared by the chat header, the diff panel
@@ -101,8 +103,7 @@ export const CHAT_HEADER_ICON_STRENGTH_CLASS_NAME =
 export const CHAT_HEADER_CONTROL_CLASS_NAME = "!h-7 shrink-0 rounded-lg squircle";
 
 /** Idle text tone for flat header/dock controls (toggles, tabs, chrome icon buttons). */
-export const CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME =
-  "text-[var(--color-text-foreground-secondary)]";
+export const CHAT_SURFACE_CONTROL_IDLE_TEXT_CLASS_NAME = "text-muted-foreground";
 
 /** Active/pressed flat background shared by header toggles and dock tabs. */
 export const CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME =
@@ -201,7 +202,7 @@ export const DOCK_TAB_CHIP_CLASS_NAME = cn(
  *  Color is muted while the tab (not the close button) is hovered and brightens to full
  *  foreground on direct hover of the close button so the X reads as interactive. */
 export const DOCK_TAB_ICON_SLOT_CLASS_NAME =
-  "relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-[var(--color-text-foreground-secondary)] transition-colors group-hover/dock-tab:bg-[var(--color-background-button-secondary-hover)] group-focus-within/dock-tab:bg-[var(--color-background-button-secondary-hover)] hover:bg-[var(--color-background-button-secondary)] hover:text-[var(--color-text-foreground)]";
+  "relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full bg-transparent text-muted-foreground transition-colors group-hover/dock-tab:bg-[var(--color-background-button-secondary-hover)] group-focus-within/dock-tab:bg-[var(--color-background-button-secondary-hover)] hover:bg-[var(--color-background-button-secondary)] hover:text-[var(--color-text-foreground)]";
 
 /** Dock-only extra: fade the resting glyph out so the hover X can swap in.
  *  Layered on top of {@link SurfaceChipIcon}'s shared size/strength. */
@@ -215,7 +216,7 @@ export const DOCK_TAB_CLOSE_GLYPH_CLASS_NAME =
 /** Trailing close button for content tabs: a 24px target overlaid on the chip's end with
  *  its own hover disc, so it reads as separate from the (already filled) chip behind it. */
 const SURFACE_TAB_TRAILING_CLOSE_CLASS_NAME =
-  "absolute top-1/2 right-1 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-[var(--color-text-foreground-secondary)] outline-none transition-[opacity,background-color,color] hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-[var(--color-text-foreground)] focus-visible:ring-1 focus-visible:ring-ring/60";
+  "absolute top-1/2 right-1 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none transition-[opacity,background-color,color] hover:bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] hover:text-[var(--color-text-foreground)] focus-visible:ring-1 focus-visible:ring-ring/60";
 
 /** Keyboard focus ring for a chip's select button (the chip itself carries no focus). */
 const SURFACE_TAB_SELECT_FOCUS_CLASS_NAME =
@@ -223,6 +224,20 @@ const SURFACE_TAB_SELECT_FOCUS_CLASS_NAME =
 
 /** Marks the selected chip so {@link SurfaceTabStrip} can keep it scrolled into view. */
 const SURFACE_TAB_ACTIVE_SELECTOR = "[data-surface-tab-active]";
+
+/**
+ * `element` as a tooltip trigger when there is a tooltip, else as it is. Tab strips sit at the
+ * top of their surface, so the tooltip opens below.
+ */
+function withTooltip(tooltip: ReactNode, element: ReactElement): ReactElement {
+  if (tooltip === undefined || tooltip === null) return element;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={element} />
+      <TooltipPopup side="bottom">{tooltip}</TooltipPopup>
+    </Tooltip>
+  );
+}
 
 /**
  * Shared flat tab chip for every chat surface that renders a row of closable tabs —
@@ -255,6 +270,7 @@ export function SurfaceTabChip({
   label,
   active,
   title,
+  tooltip,
   leading,
   trailing,
   className,
@@ -262,16 +278,22 @@ export function SurfaceTabChip({
   closeLabel,
   closePlacement,
   selectionAria,
+  tabId,
+  tabPanelId,
   onSelect,
+  onPointerDown,
   onClose,
   onLabelDoubleClick,
   onContextMenu,
   sortable,
 }: {
+  /** `null` leaves the icon slot out (a text-only tab in a narrow strip). */
   icon: ReactNode;
   label: ReactNode;
   active?: boolean | undefined;
   title?: string | undefined;
+  /** The select button's tooltip (a label with its shortcut), in place of the native title. */
+  tooltip?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
   className?: string | undefined;
@@ -279,9 +301,13 @@ export function SurfaceTabChip({
   closeLabel?: string | undefined;
   closePlacement?: "icon" | "trailing" | undefined;
   // Tool toggles announce selection as pressed; navigation tabs (one per route) as the
-  // current page.
-  selectionAria?: "pressed" | "current" | undefined;
+  // current page; chips of a `role="tablist"` strip that switch panels as selected tabs.
+  selectionAria?: "pressed" | "current" | "tab" | undefined;
+  /** With `selectionAria="tab"`: the tab's id and the id of the panel it shows. */
+  tabId?: string | undefined;
+  tabPanelId?: string | undefined;
   onSelect?: (() => void) | undefined;
+  onPointerDown?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   onLabelDoubleClick?: (() => void) | undefined;
   /** Opens the tab's own menu at the pointer, in place of the default context menu. */
@@ -336,6 +362,18 @@ export function SurfaceTabChip({
       ref={sortable?.setNodeRef}
       style={sortable?.style}
       {...sortable?.listeners}
+      onPointerDown={(event) => {
+        if (
+          event.button === 0 &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey
+        ) {
+          onPointerDown?.();
+        }
+        sortable?.listeners?.onPointerDown?.(event);
+      }}
       data-surface-tab=""
       data-surface-tab-active={active ? "" : undefined}
       className={cn(
@@ -346,7 +384,7 @@ export function SurfaceTabChip({
               CHAT_SURFACE_CHIP_CLASS_NAME,
               "relative flex !h-8 min-w-0 items-center rounded-md px-0 squircle",
             )
-          : DOCK_TAB_CHIP_CLASS_NAME,
+          : cn(DOCK_TAB_CHIP_CLASS_NAME, icon === null && "ps-2.5"),
         active && CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME,
         className,
       )}
@@ -392,25 +430,35 @@ export function SurfaceTabChip({
           </span>
           <CentralIcon name="cross-small" className={DOCK_TAB_CLOSE_GLYPH_CLASS_NAME} />
         </button>
-      ) : (
+      ) : icon === null ? null : (
         glyph
       )}
       {onSelect ? (
-        <button
-          type="button"
-          className={cn(labelClassNames, SURFACE_TAB_SELECT_FOCUS_CLASS_NAME)}
-          title={title}
-          {...(selectionAria === "current"
-            ? { "aria-current": active ? ("page" as const) : undefined }
-            : { "aria-pressed": active })}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect();
-          }}
-          onDoubleClick={onLabelDoubleClick}
-        >
-          {labelContent}
-        </button>
+        withTooltip(
+          tooltip,
+          <button
+            type="button"
+            className={cn(labelClassNames, SURFACE_TAB_SELECT_FOCUS_CLASS_NAME)}
+            title={tooltip ? undefined : title}
+            {...(selectionAria === "current"
+              ? { "aria-current": active ? ("page" as const) : undefined }
+              : selectionAria === "tab"
+                ? {
+                    role: "tab",
+                    id: tabId,
+                    "aria-selected": active ?? false,
+                    "aria-controls": tabPanelId,
+                  }
+                : { "aria-pressed": active })}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect();
+            }}
+            onDoubleClick={onLabelDoubleClick}
+          >
+            {labelContent}
+          </button>,
+        )
       ) : (
         // Non-selectable chips (a lone tab that cannot switch to anything) render the
         // label as static text so keyboard/AT users don't land on a button that does
@@ -680,6 +728,8 @@ export function SurfacePanelToggle({
   ariaLabel: string;
   tooltip: ReactNode;
 }) {
+  const { t } = useTranslation();
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -688,7 +738,9 @@ export function SurfacePanelToggle({
             className={SURFACE_PANEL_TOGGLE_CLASS_NAME}
             pressed={state.open}
             onPressedChange={state.onOpenChange}
-            aria-label={state.attention ? `${ariaLabel}, needs attention` : ariaLabel}
+            aria-label={
+              state.attention ? t("chat:needsAttention", { value0: ariaLabel }) : ariaLabel
+            }
             variant="default"
             size="xs"
           >

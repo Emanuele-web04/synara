@@ -15,6 +15,7 @@ import type { Project } from "../types";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   applyGroupWorkerRoutingDefaults,
+  isGroupContainerThreadCandidate,
   resolveGroupContainerThreadDefaults,
   resolveGroupWorkerRoutingDefaults,
 } from "./groupWorkerRouting";
@@ -254,6 +255,26 @@ describe("applyGroupWorkerRoutingDefaults", () => {
     expect(draft?.providerOptionsForDispatch).toEqual(GROUP_PROVIDER_OPTIONS);
   });
 
+  it("uses the configured healthy account when the provider default is disabled", () => {
+    const modelSelection = { ...GROUP_MODEL, instanceId: "work_claude" } satisfies ModelSelection;
+    useComposerDraftStore
+      .getState()
+      .setModelSelection(THREAD_ID, { provider: "codex", model: "gpt-5.4" });
+    applyGroupWorkerRoutingDefaults({
+      threadId: THREAD_ID,
+      defaults: { modelSelection },
+      providerStatuses: [
+        { ...GROUP_PROVIDER_STATUS, enabled: false, available: false },
+        { ...GROUP_PROVIDER_STATUS, instanceId: "work_claude" },
+        FALLBACK_PROVIDER_STATUS,
+      ],
+    });
+
+    expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.activeProvider).toBe(
+      "work_claude",
+    );
+  });
+
   it("pins the group's model optimistically while provider statuses are still loading", () => {
     applyGroupWorkerRoutingDefaults({
       threadId: THREAD_ID,
@@ -326,5 +347,23 @@ describe("applyGroupWorkerRoutingDefaults", () => {
     const draft = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
     expect(draft?.activeProvider).toBe("codex");
     expect(draft?.modelSelectionByProvider.claudeAgent?.model).toBe("claude-opus-4-5");
+  });
+
+  it("identifies group container chat candidates synchronously without RPC", () => {
+    useWorkspacePathsStore.setState(PATHS);
+    useStore.setState({
+      projects: [
+        makeProject({ id: GROUP_ID, kind: "group", cwd: `${GROUPS_ROOT}/team` }),
+        makeProject({ id: ORDINARY_ID, kind: "project", cwd: "/Users/tester/repo" }),
+      ],
+    });
+    expect(isGroupContainerThreadCandidate({ projectId: GROUP_ID, entryPoint: "chat" })).toBe(true);
+    expect(isGroupContainerThreadCandidate({ projectId: GROUP_ID, entryPoint: "terminal" })).toBe(
+      false,
+    );
+    expect(isGroupContainerThreadCandidate({ projectId: ORDINARY_ID, entryPoint: "chat" })).toBe(
+      false,
+    );
+    expect(nativeApiMocks.getOverview).not.toHaveBeenCalled();
   });
 });

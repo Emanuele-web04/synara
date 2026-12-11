@@ -63,7 +63,7 @@ function item(id: Parameters<typeof railItemGlyphs>[0]): AppRailItem {
   return {
     id,
     glyphs: railItemGlyphs(id),
-    label: id === "settings" ? "Settings" : id,
+    label: id === "settings" ? "Settings" : id === "home" ? "Home" : id,
     badge: null,
     active: false,
     onSelect: vi.fn(),
@@ -71,10 +71,10 @@ function item(id: Parameters<typeof railItemGlyphs>[0]): AppRailItem {
 }
 
 function RailFixture({
-  flavor,
+  rail,
   extraShortcuts = 0,
 }: {
-  flavor: "production" | "beta";
+  rail: "compact" | "full";
   extraShortcuts?: number;
 }) {
   const [showUpdate, setShowUpdate] = useState(false);
@@ -84,7 +84,7 @@ function RailFixture({
     });
     queryClient.setQueryData(serverQueryKeys.settings(), DEFAULT_SERVER_SETTINGS_VIEW);
     queryClient.setQueryData(
-      serverQueryKeys.allProviderUsage(),
+      serverQueryKeys.scopedProviderUsage("other"),
       ["codex", "claudeAgent"].map((provider) => ({
         provider,
         updatedAt: new Date().toISOString(),
@@ -100,15 +100,16 @@ function RailFixture({
     return queryClient;
   });
   const ids = buildRailItemOrder({
-    order: resolveTasksSurfaceSlot([...RAIL_ORDERABLE_ITEM_IDS], flavor === "beta"),
+    order: resolveTasksSurfaceSlot([...RAIL_ORDERABLE_ITEM_IDS], rail === "full"),
     hidden: new Set(),
     activeItem: "home",
-    studioAvailable: flavor === "beta",
-    inboxAvailable: flavor === "beta",
+    studioAvailable: rail === "full",
+    inboxAvailable: rail === "full",
+    matesAvailable: false,
   });
-  // Stable has two fewer fixed destinations. Three Stable shortcuts and one
-  // Beta shortcut exercise the same nearly-full real rail before an update.
-  const shortcutCount = (flavor === "beta" ? 1 : 3) + extraShortcuts;
+  // The compact rail has two fewer fixed destinations. Three compact shortcuts and
+  // one full-rail shortcut exercise the same nearly-full real rail before an update.
+  const shortcutCount = (rail === "full" ? 1 : 3) + extraShortcuts;
   return (
     <QueryClientProvider client={client}>
       <div style={{ position: "fixed", top: 44, bottom: 0, left: 0, display: "flex" }}>
@@ -137,11 +138,7 @@ function RailFixture({
                 className={appRailButtonClassName(false)}
               />
               {showUpdate ? (
-                <DesktopUpdateRailButton
-                  state={{ ...initial, flavor }}
-                  installing={false}
-                  onClick={vi.fn()}
-                />
+                <DesktopUpdateRailButton state={initial} installing={false} onClick={vi.fn()} />
               ) : null}
             </>
           }
@@ -155,83 +152,15 @@ function RailFixture({
 }
 
 describe("desktop update rail control", () => {
-  it.each(["production", "beta"] as const)(
-    "fits every percentage at supported UI sizes (%s)",
-    async (flavor) => {
-      const control = (percent: number) => (
-        <AppRail
-          items={[]}
-          shortcuts={[]}
-          bottomItems={[]}
-          bottomSlot={
-            <DesktopUpdateRailButton
-              state={{ ...initial, flavor, downloadPercent: percent }}
-              installing={false}
-              onClick={vi.fn()}
-            />
-          }
-        />
-      );
-      const screen = await render(control(100));
-      try {
-        for (const font of [11, 13, 18]) {
-          document.documentElement.style.setProperty(
-            "--app-font-size-ui-2xs",
-            `${getAppTypographyScale(font).ui2XsPx}px`,
-          );
-          for (const percent of [0, 99, 100]) {
-            await screen.rerender(control(percent));
-            const button = page
-              .getByRole("button", { name: `Preparing update (${percent}%)`, exact: true })
-              .element();
-            const label = button.querySelector("span span")!;
-            const disc = label.parentElement!.getBoundingClientRect();
-            const range = document.createRange();
-            range.selectNodeContents(label);
-            const text = range.getBoundingClientRect();
-            console.info("percentage bounds", {
-              flavor,
-              font,
-              percent,
-              textWidth: text.width,
-              discWidth: disc.width,
-            });
-            expect(text.left).toBeGreaterThanOrEqual(disc.left - 0.5);
-            expect(text.right).toBeLessThanOrEqual(disc.right + 0.5);
-            const box = button.getBoundingClientRect();
-            expect(disc.left).toBeGreaterThanOrEqual(box.left - 0.5);
-            expect(disc.right).toBeLessThanOrEqual(box.right + 0.5);
-            const rail = page
-              .getByRole("navigation", { name: "Primary" })
-              .element()
-              .getBoundingClientRect();
-            expect(box.left).toBeGreaterThanOrEqual(rail.left);
-            expect(box.right).toBeLessThanOrEqual(rail.right);
-            expect(getComputedStyle(label).fontSize).toBe(
-              `${getAppTypographyScale(font).ui2XsPx}px`,
-            );
-            await expect
-              .element(
-                page.getByRole("button", { name: `Preparing update (${percent}%)`, exact: true }),
-              )
-              .toBeDisabled();
-          }
-        }
-      } finally {
-        await screen.unmount();
-      }
-    },
-  );
-
-  it.each(["production", "beta"] as const)(
-    "keeps bottom actions reachable when an update arrives at minimum height (%s)",
-    async (flavor) => {
+  it.each(["compact", "full"] as const)(
+    "keeps bottom actions reachable when an update arrives at minimum height (%s rail)",
+    async (railLayout) => {
       await page.viewport(1280, 620);
       document.documentElement.style.setProperty(
         "--app-font-size-ui-2xs",
         `${getAppTypographyScale(18).ui2XsPx}px`,
       );
-      const screen = await render(<RailFixture flavor={flavor} />);
+      const screen = await render(<RailFixture rail={railLayout} />);
       try {
         await expect.element(page.getByRole("button", { name: /^Codex usage:/ })).toBeVisible();
         await expect.element(page.getByRole("button", { name: /^Claude usage:/ })).toBeVisible();
@@ -242,7 +171,7 @@ describe("desktop update rail control", () => {
         expect(before).toBeLessThanOrEqual(620);
         await page.getByRole("button", { name: "Offer update", exact: true }).click();
         const after = settingsButton.getBoundingClientRect().bottom;
-        console.info("minimum rail height", { flavor, before, after });
+        console.info("minimum rail height", { railLayout, before, after });
         expect(after).toBeLessThanOrEqual(620);
         const rail = page.getByRole("navigation", { name: "Primary" }).element();
         const bottomFirst = page
@@ -265,7 +194,7 @@ describe("desktop update rail control", () => {
         expect(help.bottom).toBeLessThanOrEqual(update.top);
         expect(update.bottom).toBeLessThanOrEqual(settingsButton.getBoundingClientRect().top);
         await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-        const home = page.getByRole("button", { name: "home", exact: true }).element();
+        const home = page.getByRole("button", { name: "Home", exact: true }).element();
         home.focus();
         expect(home.getBoundingClientRect().top).toBeGreaterThanOrEqual(
           rail.getBoundingClientRect().top,

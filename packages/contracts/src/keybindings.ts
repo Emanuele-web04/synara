@@ -87,8 +87,32 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.attention.next",
   "threadTab.next",
   "threadTab.previous",
+  "threadTab.close",
+  "threadTab.jump.1",
+  "threadTab.jump.2",
+  "threadTab.jump.3",
+  "threadTab.jump.4",
+  "threadTab.jump.5",
+  "threadTab.jump.6",
+  "threadTab.jump.7",
+  "threadTab.jump.8",
+  "threadTab.jump.9",
   "editor.openFavorite",
   "editor.file.save",
+  "editor.commands",
+  "editor.rename",
+  "editor.goToDefinition",
+  "editor.findReferences",
+  "editor.goToSymbol",
+  "editor.goToLine",
+  "editor.problems",
+  "editor.quickFix",
+  "editor.debug.start",
+  "editor.debug.stop",
+  "editor.debug.toggleBreakpoint",
+  "editor.debug.stepOver",
+  "editor.debug.stepInto",
+  "editor.debug.stepOut",
   "git.commitAndPush",
   "search.files",
   "search.content",
@@ -122,6 +146,21 @@ export const SPACE_JUMP_KEYBINDING_COMMANDS = [
   "space.jump.9",
 ] as const;
 export type SpaceJumpKeybindingCommand = (typeof SPACE_JUMP_KEYBINDING_COMMANDS)[number];
+
+// Shared list of numbered open-thread-tab jumps used by the web shortcut UI. Index 0 is
+// the leftmost tab in the chat header's tab strip. They ship without default bindings.
+export const THREAD_TAB_JUMP_KEYBINDING_COMMANDS = [
+  "threadTab.jump.1",
+  "threadTab.jump.2",
+  "threadTab.jump.3",
+  "threadTab.jump.4",
+  "threadTab.jump.5",
+  "threadTab.jump.6",
+  "threadTab.jump.7",
+  "threadTab.jump.8",
+  "threadTab.jump.9",
+] as const;
+export type ThreadTabJumpKeybindingCommand = (typeof THREAD_TAB_JUMP_KEYBINDING_COMMANDS)[number];
 
 export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([
   Schema.Literal("script."),

@@ -11,11 +11,7 @@ import {
 import { memo, useCallback, useMemo, useState } from "react";
 
 import { SettingsIcon, UserIcon } from "~/lib/icons";
-import {
-  MISSING_PROVIDER_INSTANCE_LABEL,
-  resolveProviderInstanceLabel,
-} from "~/lib/providerInstancePresentation";
-import { cn } from "~/lib/utils";
+import { resolveProviderInstanceLabel } from "~/lib/providerInstancePresentation";
 import {
   Menu,
   MenuItem,
@@ -31,6 +27,7 @@ import {
   resolveLiveProviderAvailability,
   type ProviderModelPickerInstance,
 } from "./ProviderModelPicker";
+import { useTranslation, t } from "~/i18n";
 
 export interface ProviderInstancePickerProps {
   readonly provider: ProviderKind;
@@ -46,18 +43,22 @@ export interface ProviderInstancePickerProps {
 }
 
 function pickerSectionLabel(provider: ProviderKind): string {
-  return provider === "codex" || provider === "claudeAgent" ? "Accounts" : "Profiles";
+  return provider === "codex" || provider === "claudeAgent"
+    ? t("chat:accounts")
+    : t("chat:profiles");
 }
 
 function manageLabel(provider: ProviderKind): string {
   return provider === "codex" || provider === "claudeAgent"
-    ? "Manage accounts…"
-    : "Manage profiles…";
+    ? t("chat:manageAccounts")
+    : t("chat:manageProfiles");
 }
 
 export const ProviderInstancePicker = memo(function ProviderInstancePicker(
   props: ProviderInstancePickerProps,
 ) {
+  const { t } = useTranslation();
+
   const [open, setOpen] = useState(false);
   const instances = useMemo(
     () => props.providerInstances.filter((instance) => instance.provider === props.provider),
@@ -66,19 +67,29 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
   const selectedInstance = instances.find(
     (instance) => instance.instanceId === props.selectedProviderInstanceId,
   );
-  const selectedLabel = resolveProviderInstanceLabel(instances, props.selectedProviderInstanceId);
-  const triggerLabel = `Account: ${selectedLabel}`;
+  const selectedLabel = resolveProviderInstanceLabel(
+    instances,
+    props.selectedProviderInstanceId,
+    t,
+  );
+  const triggerLabel = t("chat:account", { value0: selectedLabel });
 
+  const {
+    selectionLocked,
+    selectedProviderInstanceId,
+    onProviderInstanceChange,
+    onSelectionCommitted,
+  } = props;
   const handleInstanceChange = useCallback(
     (value: string) => {
-      if (!value || props.selectionLocked || value === props.selectedProviderInstanceId) {
+      if (!value || selectionLocked || value === selectedProviderInstanceId) {
         return;
       }
-      props.onProviderInstanceChange(value as ProviderInstanceId);
+      onProviderInstanceChange(value as ProviderInstanceId);
       setOpen(false);
-      props.onSelectionCommitted?.();
+      onSelectionCommitted?.();
     },
-    [props],
+    [selectionLocked, selectedProviderInstanceId, onProviderInstanceChange, onSelectionCommitted],
   );
 
   return (
@@ -97,7 +108,7 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
         <span className="sr-only">{triggerLabel}</span>
       </MenuTrigger>
       <ComposerPickerMenuPopup align="start" fixedWidth>
-        <div className="px-2.5 pb-1 pt-1 text-ui-xs font-medium text-muted-foreground uppercase tracking-[0.08em]">
+        <div className="px-2.5 pb-1 pt-1 text-ui leading-snug text-muted-foreground">
           {pickerSectionLabel(props.provider)}
         </div>
         <MenuRadioGroup
@@ -106,9 +117,9 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
         >
           {!selectedInstance ? (
             <MenuRadioItem value={props.selectedProviderInstanceId} disabled>
-              <span className="truncate">{MISSING_PROVIDER_INSTANCE_LABEL}</span>
-              <span className="ms-auto text-ui-xs text-muted-foreground/80 uppercase tracking-[0.08em]">
-                Unavailable
+              <span className="truncate">{t("settings:missingAccount")}</span>
+              <span className="ms-auto text-ui-xs text-muted-foreground">
+                {t("chat:providerModelPicker_unavailable")}
               </span>
             </MenuRadioItem>
           ) : null}
@@ -121,10 +132,10 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
                     instanceId: instance.instanceId,
                   }),
                 )
-              : { disabled: true, label: "Disabled" };
+              : { disabled: true, label: t("chat:disabled") };
             const lockedSibling =
               props.selectionLocked && instance.instanceId !== props.selectedProviderInstanceId;
-            const statusLabel = lockedSibling ? "New thread" : availability.label;
+            const statusLabel = lockedSibling ? t("chat:sections_newThread") : availability.label;
             return (
               <MenuRadioItem
                 key={instance.instanceId}
@@ -133,14 +144,7 @@ export const ProviderInstancePicker = memo(function ProviderInstancePicker(
               >
                 <span className="truncate">{instance.label}</span>
                 {statusLabel ? (
-                  <span
-                    className={cn(
-                      "ms-auto text-ui-xs text-muted-foreground/80",
-                      statusLabel !== "Checking" && "uppercase tracking-[0.08em]",
-                    )}
-                  >
-                    {statusLabel}
-                  </span>
+                  <span className="ms-auto text-ui-xs text-muted-foreground">{statusLabel}</span>
                 ) : null}
               </MenuRadioItem>
             );

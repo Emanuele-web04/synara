@@ -1,9 +1,42 @@
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@synara/contracts";
 import { Option, ServiceMap } from "effect";
 import type { Effect } from "effect";
 
 import type { PersistenceSqlError } from "../Errors.ts";
 
-export type ManagedAttachmentState = "uploading" | "staged" | "claimed" | "deleting" | "deleted";
+// One managed attachment blob, from upload to tombstone.
+//
+//   reserve ─> uploading ─finalizeStaged─> staged ─claimForAcceptedTurn─> claimed
+//   uploading | staged ─cancelStaged, or expiry sweep─> deleting
+//   uploading | staged | claimed ─markCleanupByIds | markCleanupByThread─> deleting
+//   claimed ─markUnreferencedClaimedForCleanup─> deleting
+//   deleting ─completeCleanup (cleanup-job lease owner)─> deleted (terminal; compacted later)
+//
+// The database repeats this table as `trg_managed_attachment_blobs_state_transition`
+// (migration 055), which aborts an illegal write. The per-helper SQL guards decide which
+// legal edge each helper takes; the lifecycle matrix in `ManagedAttachments.test.ts`
+// fails when one of them drifts.
+export const MANAGED_ATTACHMENT_TRANSITIONS = {
+  uploading: ["staged", "deleting"],
+  staged: ["claimed", "deleting"],
+  claimed: ["deleting"],
+  deleting: ["deleted"],
+  deleted: [],
+} as const;
+
+export type ManagedAttachmentState = keyof typeof MANAGED_ATTACHMENT_TRANSITIONS;
+
+export function canTransitionManagedAttachment(
+  from: ManagedAttachmentState,
+  to: ManagedAttachmentState,
+): boolean {
+  return (MANAGED_ATTACHMENT_TRANSITIONS[from] as ReadonlyArray<ManagedAttachmentState>).includes(
+    to,
+  );
+}
 
 export interface ManagedAttachmentBlob {
   readonly attachmentId: string;
@@ -15,6 +48,7 @@ export interface ManagedAttachmentBlob {
   readonly mimeType: string;
   readonly reservedBytes: number;
   readonly sizeBytes: number | null;
+  readonly thumbnailBytes: number;
   readonly sha256: string | null;
   readonly relativePath: string;
   readonly state: ManagedAttachmentState;
@@ -51,11 +85,16 @@ export interface ManagedAttachmentLimits {
   readonly principalStagingCount: number;
 }
 
+// Staging must hold at least one full message of the largest allowed attachments,
+// and the count keeps headroom for a second message while the first is claimed.
 export const DEFAULT_MANAGED_ATTACHMENT_LIMITS: ManagedAttachmentLimits = {
   homeBytes: 5 * 1024 * 1024 * 1024,
   homeCount: 20_000,
-  principalStagingBytes: 256 * 1024 * 1024,
-  principalStagingCount: 16,
+  principalStagingBytes: Math.max(
+    256 * 1024 * 1024,
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS * PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ),
+  principalStagingCount: 2 * PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 };
 
 export type ReserveManagedAttachmentResult =
@@ -121,6 +160,15 @@ export interface ManagedAttachmentRepositoryShape {
     readonly ownerId: string;
     readonly now: string;
   }) => Effect.Effect<Option.Option<ManagedAttachmentBlob>, PersistenceSqlError>;
+  /** Changes the thumbnail charge for an owned image while keeping both storage limits atomic. */
+  readonly setThumbnailBytes: (input: {
+    readonly attachmentId: string;
+    readonly ownerThreadId: string;
+    readonly ownerKind: string;
+    readonly ownerId: string;
+    readonly now: string;
+    readonly bytes: number;
+  }) => Effect.Effect<boolean, PersistenceSqlError>;
   readonly findClaimedById: (input: {
     readonly attachmentId: string;
   }) => Effect.Effect<Option.Option<ManagedAttachmentBlob>, PersistenceSqlError>;

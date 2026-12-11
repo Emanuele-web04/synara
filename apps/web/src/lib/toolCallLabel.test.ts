@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { t } from "~/i18n";
 import {
   deriveFriendlyCommandTarget,
   deriveCommandReadTargets,
@@ -14,6 +15,34 @@ import {
   resolveCommandVisualKind,
   sanitizeSynaraMcpToolPreview,
 } from "./toolCallLabel";
+
+const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
+
+describe("tool presentation", () => {
+  it("derives English cache titles through a source translator", () => {
+    const read = { fallbackLabel: "Tool", requestKind: "file-read" } as const;
+    const command = {
+      fallbackLabel: "Tool",
+      itemType: "command_execution",
+      command: "cat Settings",
+      isRunning: true,
+    } as const;
+    const computer = { fallbackLabel: "Tool", payload: { name: "computer_click" } };
+    const synara = { toolName: "synara_read_thread", status: "running" } as const;
+    expect(deriveReadableToolTitle(read, sourceTranslate)).toBe("Read");
+    expect(deriveReadableToolTitle(command, sourceTranslate)).toBe("Reading");
+    expect(deriveReadableToolTitle(computer, sourceTranslate)).toBe("Click");
+    expect(deriveSynaraMcpToolTitle(synara, sourceTranslate)).toBe("Synara is reading a thread");
+    expect(deriveReadableCommandDisplay("rg Settings .", true, sourceTranslate)).toEqual({
+      verb: "Searching",
+      target: "for Settings in current directory",
+      fullCommand: "rg Settings .",
+    });
+    expect(
+      deriveSynaraMcpToolTitle({ toolName: "synara_settings", status: "running" }, sourceTranslate),
+    ).toBe("Synara is handling settings");
+  });
+});
 
 describe("extractWebFetchUrl", () => {
   it("pulls the url out of a WebFetch argument summary", () => {

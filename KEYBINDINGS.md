@@ -31,7 +31,7 @@ Settings → Keybindings lists every built-in command with its shortcuts and wri
 - If the chord types a character on your keyboard layout (for example ⌥L types "@" on a German Mac), the recorder warns that saving stops those keys from typing it.
 - When the keys already run another command in a context that can overlap, the recorder names it and saving moves the shortcut over. If it has no other shortcuts, the other command is left unassigned. Commands for two different focused surfaces, such as `composerFocus` and `terminalFocus`, never overlap, because only one surface has focus at a time.
 - The plus adds another shortcut to a command, and the trash removes one. A command with none left shows as Unassigned.
-- "Jump to visible thread 1–9" and "Jump to space 1–9" are each rebound as one modifier combination across the number keys. Rebind a single number in the file and the list shows the nine commands separately.
+- "Jump to visible thread 1–9", "Jump to space 1–9" and "Jump to tab 1–9" are each rebound as one modifier combination across the number keys. Rebind a single number in the file and the list shows the nine commands separately.
 - "Reset to default" in the recorder restores one command. If another command has since taken one of its shipped keys, the recorder names it first, and resetting takes the key back. "Reset all to defaults" restores every built-in command. Project script shortcuts are kept.
 - If the bindings change while the recorder is open (another window, or `keybindings.json` edited by hand), it says so and won't save. The server also rejects any edit made against bindings that are no longer there.
 
@@ -153,7 +153,18 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "meta+ctrl+p", "command": "git.commitAndPush", "when": "!terminalFocus && isMac" },
   { "key": "ctrl+alt+p", "command": "git.commitAndPush", "when": "!terminalFocus && !isMac" },
   { "key": "mod+o", "command": "editor.openFavorite" },
-  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" }
+  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" },
+  { "key": "f1", "command": "editor.commands", "when": "!terminalFocus" },
+  { "key": "f2", "command": "editor.rename", "when": "!terminalFocus" },
+  { "key": "f12", "command": "editor.goToDefinition", "when": "!terminalFocus" },
+  { "key": "shift+f12", "command": "editor.findReferences", "when": "!terminalFocus" },
+  { "key": "mod+.", "command": "editor.quickFix", "when": "!terminalFocus" },
+  { "key": "f5", "command": "editor.debug.start", "when": "!terminalFocus" },
+  { "key": "shift+f5", "command": "editor.debug.stop", "when": "!terminalFocus" },
+  { "key": "f9", "command": "editor.debug.toggleBreakpoint", "when": "!terminalFocus" },
+  { "key": "f10", "command": "editor.debug.stepOver", "when": "!terminalFocus" },
+  { "key": "f11", "command": "editor.debug.stepInto", "when": "!terminalFocus" },
+  { "key": "shift+f11", "command": "editor.debug.stepOut", "when": "!terminalFocus" }
 ]
 ```
 
@@ -232,10 +243,24 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.visible.next`, `chat.visible.previous`             | Cycle threads currently visible in the sidebar.                                                      |
 | `chat.attention.next`                                    | Cycle through chats needing attention: waiting on you first, then unseen work.                       |
 | `threadTab.next`, `threadTab.previous`                   | Select the next or previous open thread tab.                                                         |
+| `threadTab.jump.1` … `threadTab.jump.9`                  | Select an open thread tab by its position in the tab strip; no default binding.                      |
 | `editor.openFavorite`                                    | Open the current project or worktree in the last-used editor.                                        |
 | `editor.file.save`                                       | Save the focused file editor's unsaved changes.                                                      |
+| `editor.commands`                                        | Open the editor command picker for the focused code editor.                                          |
+| `editor.rename`                                          | Rename the symbol under the cursor across the workspace.                                             |
+| `editor.goToDefinition`, `editor.findReferences`         | Jump to the definition of, or peek references to, the symbol under the cursor.                       |
+| `editor.goToSymbol`                                      | Jump to a symbol in the open file; no default binding.                                               |
+| `editor.goToLine`                                        | Jump to a line, or line:column, in the open file; no default binding.                                |
+| `editor.problems`                                        | List diagnostics for the open file; no default binding.                                              |
+| `editor.quickFix`                                        | Show quick fixes and refactorings for the code at the cursor.                                        |
+| `editor.debug.start`, `editor.debug.stop`                | Start or continue debugging the open file, or stop the debug session.                                |
+| `editor.debug.toggleBreakpoint`                          | Add or remove a breakpoint on the cursor line.                                                       |
+| `editor.debug.stepOver`                                  | Run the next statement without entering calls.                                                       |
+| `editor.debug.stepInto`, `editor.debug.stepOut`          | Enter the next call, or run until the current call returns.                                          |
 | `git.commitAndPush`                                      | Commit pending changes and push the active thread's repository.                                      |
 | `script.{id}.run`                                        | Run a project script, for example `script.test.run`.                                                 |
+
+The in-app code editor runs `editor.commands` through `editor.debug.stepOut` while it has focus. These commands belong to the native editor (see [Native editor intelligence](docs/editor/intelligence.md)) and appear in the Shortcuts sheet and Settings → Keybindings. Their defaults are F-keys, which keep the same chord on every platform; on macOS, F11 is Show Desktop unless you change it in System Settings. `editor.goToSymbol`, `editor.goToLine` and `editor.problems` ship unassigned because Mod+Shift+O, Mod+G and Mod+Shift+M already add a project, toggle the terminal and open the model picker; the editor command picker (F1) reaches them. The engine's own editing chords (Ctrl+Space, Alt+F12, F8, Alt+Up and the rest) stay active while the editor has focus unless a Synara binding claims the key.
 
 The legacy identifiers `terminal.split`, `terminal.splitRight`, `terminal.splitLeft`, `terminal.splitDown`, and `terminal.splitUp` remain accepted by the schema for old files. They have no defaults, are omitted from Settings, and the dispatcher ignores them so they cannot consume terminal input.
 
@@ -267,6 +292,7 @@ Examples:
 - `mod+shift+d`
 - `ctrl+l`
 - `cmd+k`
+- `f5`, `shift+f12` (function keys need no modifier)
 
 ### `when` Conditions
 

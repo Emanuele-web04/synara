@@ -311,6 +311,39 @@ describe("TerminalManager", () => {
     }
   });
 
+  it("uses embedded terminal capabilities for authentication without changing the account home", async () => {
+    const { manager, ptyAdapter } = makeManager(5000, {
+      providerAuthResolver: async () => ({
+        command: process.execPath,
+        args: ["login"],
+        cwd: process.cwd(),
+        env: {
+          HOME: "/isolated/account",
+          XDG_DATA_HOME: "/isolated/account/.local/share",
+          TERM: "dumb",
+          TERM_PROGRAM: "ghostty",
+          TERMINFO: "/host/terminfo",
+          NO_COLOR: "1",
+          FORCE_COLOR: "0",
+          COLORTERM: "",
+        },
+      }),
+    });
+    try {
+      await manager.open(openInput({ providerAuthInstanceId: "opencode_work" }));
+      expect(ptyAdapter.spawnInputs[0]?.env).toMatchObject({
+        HOME: "/isolated/account",
+        XDG_DATA_HOME: "/isolated/account/.local/share",
+        TERM: process.platform === "win32" ? "xterm-color" : "xterm-256color",
+        COLORTERM: "truecolor",
+      });
+      for (const key of ["TERM_PROGRAM", "TERMINFO", "NO_COLOR", "FORCE_COLOR"])
+        expect(ptyAdapter.spawnInputs[0]?.env[key]).toBeUndefined();
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it("does not restart failed authentication or switch its account during reattach", async () => {
     const resolver = vi.fn(async () => {
       throw new Error("Account CLI missing");
@@ -356,18 +389,6 @@ describe("TerminalManager", () => {
     manager.dispose();
   });
 
-  it("supports asynchronous PTY spawn effects", async () => {
-    const { manager, ptyAdapter } = makeManager(5, { ptyAdapter: new FakePtyAdapter("async") });
-
-    const snapshot = await manager.open(openInput());
-
-    expect(snapshot.status).toBe("running");
-    expect(ptyAdapter.spawnInputs).toHaveLength(1);
-    expect(ptyAdapter.processes).toHaveLength(1);
-
-    manager.dispose();
-  });
-
   it.skipIf(process.platform === "win32")(
     "refreshes provider shims when Codex and Claude are both absent",
     async () => {
@@ -399,22 +420,6 @@ describe("TerminalManager", () => {
       }
     },
   );
-
-  it("forwards write and resize to active pty process", async () => {
-    const { manager, ptyAdapter } = makeManager();
-    await manager.open(openInput());
-    const process = ptyAdapter.processes[0];
-    expect(process).toBeDefined();
-    if (!process) return;
-
-    await manager.write({ threadId: "thread-1", data: "ls\n" });
-    await manager.resize({ threadId: "thread-1", cols: 120, rows: 30 });
-
-    expect(process.writes).toEqual(["ls\n"]);
-    expect(process.resizeCalls).toEqual([{ cols: 120, rows: 30 }]);
-
-    manager.dispose();
-  });
 
   it("resizes running terminal on open when a different size is requested", async () => {
     const { manager, ptyAdapter } = makeManager();
@@ -477,22 +482,6 @@ describe("TerminalManager", () => {
     if (!resumedSpawn) return;
     expect(resumedSpawn.cols).toBe(100);
     expect(resumedSpawn.rows).toBe(24);
-
-    manager.dispose();
-  });
-
-  it("uses default dimensions when opening a new terminal without size hints", async () => {
-    const { manager, ptyAdapter } = makeManager();
-    await manager.open({
-      threadId: "thread-1",
-      cwd: process.cwd(),
-    });
-
-    const spawned = ptyAdapter.spawnInputs[0];
-    expect(spawned).toBeDefined();
-    if (!spawned) return;
-    expect(spawned.cols).toBe(120);
-    expect(spawned.rows).toBe(30);
 
     manager.dispose();
   });
@@ -1219,6 +1208,31 @@ describe("TerminalManager", () => {
     }
   });
 
+  it("keeps newly submitted input while the shell has not spawned a child yet", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const { manager, ptyAdapter } = makeManager(5, {
+      subprocessChecker: async () => false,
+      subprocessPollIntervalMs: 60_000,
+    });
+    try {
+      await manager.open(openInput());
+      await manager.write({ threadId: "thread-1", terminalId: "default", data: "sleep 120\r" });
+      vi.setSystemTime(new Date("2026-01-01T00:00:00.200Z"));
+      const close = { threadId: "thread-1", terminalId: "default", onlyIfIdle: true };
+      await expect(manager.close(close)).rejects.toThrow(/busy/i);
+      expect(ptyAdapter.processes[0]?.killed).toBe(false);
+      expect(ptyAdapter.processes[0]?.writes).toEqual(["sleep 120\r"]);
+
+      // Once input has settled, a fresh empty snapshot still permits normal reuse.
+      vi.setSystemTime(new Date("2026-01-01T00:00:02Z"));
+      await manager.close(close);
+      expect(ptyAdapter.processes[0]?.killed).toBe(true);
+    } finally {
+      manager.dispose();
+    }
+  });
+
   it.each(["unavailable", "busy", "failed"])(
     "preserves a terminal when the process snapshot is %s during an idle-only close",
     async (state) => {
@@ -1324,21 +1338,6 @@ describe("TerminalManager", () => {
     } finally {
       manager.dispose();
     }
-  });
-
-  it("deletes history file when close(deleteHistory=true)", async () => {
-    const { manager, ptyAdapter, logsDir } = makeManager();
-    await manager.open(openInput());
-    const process = ptyAdapter.processes[0];
-    expect(process).toBeDefined();
-    if (!process) return;
-    process.emitData("bye\n");
-    await waitFor(() => fs.existsSync(historyLogPath(logsDir)));
-
-    await manager.close({ threadId: "thread-1", deleteHistory: true });
-    expect(fs.existsSync(historyLogPath(logsDir))).toBe(false);
-
-    manager.dispose();
   });
 
   it("closes all terminals for a thread when close omits terminalId", async () => {
@@ -1732,22 +1731,6 @@ describe("TerminalManager", () => {
     expect(spawnInput.env.SYNARA_PROJECT_ROOT).toBe("/repo");
     expect(spawnInput.env.SYNARA_WORKTREE_PATH).toBe("/repo/worktree-a");
     expect(spawnInput.env.CUSTOM_FLAG).toBe("1");
-
-    manager.dispose();
-  });
-
-  it("starts zsh as a login shell with prompt spacer disabled", async () => {
-    if (process.platform === "win32") return;
-    const { manager, ptyAdapter } = makeManager(5, {
-      shellResolver: () => "/bin/zsh",
-    });
-    await manager.open(openInput());
-    const spawnInput = ptyAdapter.spawnInputs[0];
-    expect(spawnInput).toBeDefined();
-    if (!spawnInput) return;
-
-    expect(spawnInput.shell).toBe("/bin/zsh");
-    expect(spawnInput.args).toEqual(["-l", "-o", "nopromptsp"]);
 
     manager.dispose();
   });

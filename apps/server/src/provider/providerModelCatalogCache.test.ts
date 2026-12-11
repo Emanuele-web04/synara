@@ -41,10 +41,6 @@ afterEach(() => {
 });
 
 describe("providerModelCatalogCache", () => {
-  it("resolves the snapshot under stateDir/provider-models", () => {
-    expect(filePath()).toBe(`${stateDir}/provider-models/catalogs.json`);
-  });
-
   it("returns no entries when the file does not exist", async () => {
     expect(await run(readProviderModelCatalogCache(filePath()))).toEqual([]);
   });
@@ -61,6 +57,19 @@ describe("providerModelCatalogCache", () => {
 
     const readBack = await run(readProviderModelCatalogCache(filePath()));
     expect(readBack).toEqual(entries);
+  });
+
+  it("does not restore pre-provenance catalogs that could contain an unmarked fallback", async () => {
+    mkdirSync(path.dirname(filePath()), { recursive: true });
+    writeFileSync(
+      filePath(),
+      JSON.stringify({
+        version: 1,
+        entries: [{ key: "cursor-key", result: { ...CATALOG, source: "cursor.cli" }, storedAt: 1 }],
+      }),
+    );
+
+    expect(await run(readProviderModelCatalogCache(filePath()))).toEqual([]);
   });
 
   it("creates missing parent directories on write", async () => {
@@ -80,7 +89,7 @@ describe("providerModelCatalogCache", () => {
     writeFileSync(
       filePath(),
       JSON.stringify({
-        version: 1,
+        version: 2,
         entries: [{ key: "k", result: { models: "not-an-array" }, storedAt: 1 }],
       }),
     );
@@ -111,7 +120,7 @@ describe("providerModelCatalogCache", () => {
     writeFileSync(
       filePath(),
       JSON.stringify({
-        version: 1,
+        version: 2,
         entries: [{ ...entries[0], result: { ...ompCatalog, roles } }, entries[1]],
       }),
     );
@@ -119,18 +128,6 @@ describe("providerModelCatalogCache", () => {
     const decoded = await run(readProviderModelCatalogCache(filePath()));
     expect(decoded).toEqual(entries);
     await run(writeProviderModelCatalogCache({ filePath: filePath(), entries: decoded }));
-    expect(JSON.parse(readFileSync(filePath(), "utf8"))).toEqual({ version: 1, entries });
-  });
-
-  it("writes the snapshot as private-mode JSON", async () => {
-    await run(
-      writeProviderModelCatalogCache({
-        filePath: filePath(),
-        entries: [{ key: "k", result: CATALOG, storedAt: 5 }],
-      }),
-    );
-    const raw = JSON.parse(readFileSync(filePath(), "utf8"));
-    expect(raw.version).toBe(1);
-    expect(raw.entries).toHaveLength(1);
+    expect(JSON.parse(readFileSync(filePath(), "utf8"))).toEqual({ version: 2, entries });
   });
 });

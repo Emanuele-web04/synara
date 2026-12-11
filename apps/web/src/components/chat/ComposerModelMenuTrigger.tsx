@@ -8,7 +8,7 @@ import type { ProviderKind } from "@synara/contracts";
 import { useState } from "react";
 
 import type { FastModeNotice } from "~/lib/fastModeState";
-import { ChevronDownIcon, SettingsIcon } from "~/lib/icons";
+import { UltrafastModeIcon } from "~/lib/icons";
 import { FastModeBadgeIcon } from "./FastModeBadgeIcon";
 import { cn } from "~/lib/utils";
 import { ProviderAccountDot } from "../ProviderAccountMark";
@@ -18,19 +18,19 @@ import { MenuTrigger } from "../ui/menu";
 import { ShortcutKbd } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
   COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
   COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
 } from "./composerPickerStyles";
 import { getProviderIconClassName } from "./ProviderModelPicker";
+import { useTranslation } from "~/i18n";
 
 // Effort and context window ("High", "1M") share one muted tone after the model name.
-const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn(
-  "shrink-0 dark:text-muted-foreground/45",
-  COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
-);
+const TRIGGER_TRAIT_LABEL_CLASS_NAME = cn("shrink-0", COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME);
 
-// Must render inside a `Menu`. `hideModelLabel` / `hideStatusLabel` are the narrow-composer
-// degradation steps: the text moves to title/sr-only so assistive tech keeps it.
+// Must render inside a `Menu`. `collapseAccountName` / `hideContextWindowLabel` are the
+// narrow-composer degradation steps: the text moves to title/sr-only so assistive tech keeps
+// it. The model and effort names always stay visible; the model name ellipsizes instead.
 export function ComposerModelMenuTrigger(props: {
   provider: ProviderKind;
   /** Set while the provider has several accounts, to tell which one the composer runs in. */
@@ -40,12 +40,17 @@ export function ComposerModelMenuTrigger(props: {
   accountAccentColor?: string | undefined;
   modelLabel: string;
   statusLabel: string | null;
+  hasTrailingEffortBars?: boolean | undefined;
   contextWindowLabel?: string | null | undefined;
   showsFastBadge: boolean;
+  /** Codex Ultrafast is on; its stacked bolt replaces the Fast badge. */
+  showsUltrafastBadge?: boolean | undefined;
   /** Fast mode was requested but is not serving; the badge turns into a muted outline. */
   fastModeNotice?: FastModeNotice | null | undefined;
-  hideModelLabel?: boolean | undefined;
-  hideStatusLabel?: boolean | undefined;
+  /** Narrow footer: the account name collapses to its colored dot. */
+  collapseAccountName?: boolean | undefined;
+  /** Narrow footer: the context-window label ("1M") hides. */
+  hideContextWindowLabel?: boolean | undefined;
   disabled?: boolean | undefined;
   isMenuOpen: boolean;
   /** Laid over the model/effort text while the menu is open. The text underneath stays in
@@ -54,9 +59,9 @@ export function ComposerModelMenuTrigger(props: {
   openPlaceholderLabel?: string | null | undefined;
   shortcutLabel?: string | null | undefined;
 }) {
+  const { t } = useTranslation();
+
   const freezesLabel = props.isMenuOpen && Boolean(props.openPlaceholderLabel);
-  // A compact (icon-only) trigger has no room for the placeholder; it only freezes.
-  const showsPlaceholder = freezesLabel && !props.hideModelLabel;
   // Opening must not move the trigger at all: Base UI opens on mousedown and cancels the
   // open when the matching mouseup lands outside the trigger, so a resize under the cursor
   // eats the first click.
@@ -65,6 +70,7 @@ export function ComposerModelMenuTrigger(props: {
     statusLabel: props.statusLabel,
     contextWindowLabel: props.contextWindowLabel,
     showsFastBadge: props.showsFastBadge,
+    showsUltrafastBadge: props.showsUltrafastBadge ?? false,
   };
   const [frozenLabel, setFrozenLabel] = useState<typeof liveLabel | null>(null);
   if (freezesLabel && frozenLabel === null) setFrozenLabel(liveLabel);
@@ -72,13 +78,17 @@ export function ComposerModelMenuTrigger(props: {
   const label = freezesLabel && frozenLabel !== null ? frozenLabel : liveLabel;
   // The label only plays its entry once it has actually been covered, never on mount.
   const [hasShownPlaceholder, setHasShownPlaceholder] = useState(false);
-  if (showsPlaceholder && !hasShownPlaceholder) setHasShownPlaceholder(true);
+  if (freezesLabel && !hasShownPlaceholder) setHasShownPlaceholder(true);
+  // The effort name replays the label entry each time it changes, never on mount.
+  const [initialStatusLabel] = useState(label.statusLabel);
+  const [hasStatusLabelChanged, setHasStatusLabelChanged] = useState(false);
+  if (!hasStatusLabelChanged && label.statusLabel !== initialStatusLabel) {
+    setHasStatusLabelChanged(true);
+  }
   const ProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[props.provider];
   const hiddenTriggerTitle = [
     props.accountLabel,
-    props.hideModelLabel ? props.modelLabel : null,
-    props.hideStatusLabel ? props.statusLabel : null,
-    props.hideStatusLabel ? props.contextWindowLabel : null,
+    props.hideContextWindowLabel ? props.contextWindowLabel : null,
   ]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join(" · ");
@@ -89,10 +99,12 @@ export function ComposerModelMenuTrigger(props: {
       variant="chrome"
       disabled={props.disabled ?? false}
       className={cn(
-        "min-w-0 shrink-0 justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        "min-w-0 max-w-full shrink justify-start gap-1.5 whitespace-nowrap px-2 sm:px-2.5 [&_svg]:mx-0",
+        props.hasTrailingEffortBars && "pe-1 sm:pe-1",
         COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME,
+        COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME,
       )}
-      aria-label="Change model and reasoning"
+      aria-label={t("chat:modelEffort_changeModelAndReasoning")}
       {...(hiddenTriggerTitle.length > 0 ? { title: hiddenTriggerTitle } : {})}
     />
   );
@@ -103,7 +115,7 @@ export function ComposerModelMenuTrigger(props: {
         <span
           className={cn(
             "flex min-w-0 items-center gap-1.5 overflow-hidden",
-            showsPlaceholder ? "invisible" : hasShownPlaceholder && "composer-trigger-label-enter",
+            freezesLabel ? "invisible" : hasShownPlaceholder && "composer-trigger-label-enter",
           )}
         >
           <ProviderIcon
@@ -119,7 +131,7 @@ export function ComposerModelMenuTrigger(props: {
             className="-ms-1 size-1.5 shrink-0 self-start ring-0"
           />
           {props.accountName ? (
-            props.hideModelLabel ? (
+            props.collapseAccountName ? (
               <span className="sr-only">{props.accountLabel}</span>
             ) : (
               <span
@@ -129,42 +141,45 @@ export function ComposerModelMenuTrigger(props: {
               </span>
             )
           ) : null}
-          {props.hideModelLabel ? (
-            <span className="sr-only">{label.modelLabel}</span>
-          ) : (
-            <span className="min-w-0 truncate text-[var(--color-text-foreground)]">
-              {label.modelLabel}
-            </span>
-          )}
-          {label.showsFastBadge ? (
+          <span
+            data-composer-model-label=""
+            className="min-w-0 truncate text-[var(--color-text-foreground)]"
+          >
+            {label.modelLabel}
+          </span>
+          {label.showsUltrafastBadge ? (
+            <>
+              <UltrafastModeIcon className="text-[var(--color-text-foreground)]" />
+              <span className="sr-only">{t("chat:traitsPicker_ultrafast")}</span>
+            </>
+          ) : label.showsFastBadge ? (
             <FastModeBadgeIcon
               notice={props.fastModeNotice}
               className="size-3.5 shrink-0 text-[var(--color-text-foreground)] opacity-100"
             />
           ) : null}
           {label.statusLabel ? (
-            props.hideStatusLabel ? (
-              <>
-                <SettingsIcon
-                  aria-hidden="true"
-                  className={cn(
-                    "size-3.5 shrink-0 dark:text-muted-foreground/45",
-                    COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME,
-                  )}
-                />
-                <span className="sr-only">{label.statusLabel}</span>
-              </>
-            ) : (
-              <span className={TRIGGER_TRAIT_LABEL_CLASS_NAME}>{label.statusLabel}</span>
-            )
+            // The trigger's group is right-anchored, so a wider effort grows it leftward
+            // and the bars stay under a stationary wheel pointer without reserved width.
+            <span
+              key={label.statusLabel}
+              className={cn(
+                TRIGGER_TRAIT_LABEL_CLASS_NAME,
+                hasStatusLabelChanged && "composer-trigger-label-enter",
+              )}
+            >
+              {label.statusLabel}
+            </span>
           ) : null}
           {label.contextWindowLabel ? (
-            <span className={props.hideStatusLabel ? "sr-only" : TRIGGER_TRAIT_LABEL_CLASS_NAME}>
+            <span
+              className={props.hideContextWindowLabel ? "sr-only" : TRIGGER_TRAIT_LABEL_CLASS_NAME}
+            >
               {label.contextWindowLabel}
             </span>
           ) : null}
         </span>
-        {showsPlaceholder ? (
+        {freezesLabel ? (
           <span
             className={cn(
               "composer-trigger-label-enter absolute inset-0 truncate text-center",
@@ -175,7 +190,6 @@ export function ComposerModelMenuTrigger(props: {
           </span>
         ) : null}
       </span>
-      <ChevronDownIcon aria-hidden="true" className="ms-0.5 size-3 shrink-0 opacity-60" />
     </span>
   );
 
@@ -190,7 +204,7 @@ export function ComposerModelMenuTrigger(props: {
       {!props.isMenuOpen ? (
         <TooltipPopup side="top" sideOffset={6} variant="picker">
           <span className="inline-flex items-center gap-2 px-1 py-0.5">
-            <span>Change model</span>
+            <span>{t("chat:providerModelPicker_changeModel")}</span>
             <ShortcutKbd shortcutLabel={props.shortcutLabel} className="h-4 min-w-4 text-ui-2xs" />
           </span>
         </TooltipPopup>

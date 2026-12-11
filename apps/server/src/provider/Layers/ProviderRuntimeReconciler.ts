@@ -13,11 +13,14 @@ import {
   type OrchestrationSession,
   type OrchestrationThreadShell,
 } from "@synara/contracts";
-import { Cause, Duration, Effect, Layer, Schedule } from "effect";
+import { Cause, Duration, Effect, Layer, Option, Queue, Schedule, Semaphore, Stream } from "effect";
 
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { OrchestrationReactor } from "../../orchestration/Services/OrchestrationReactor.ts";
-import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
+import {
+  ProjectionSnapshotQuery,
+  type ProjectionStaleInFlightThreadCursor,
+} from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import {
   PROVIDER_RUNTIME_INGESTION_CONSUMER,
   ProviderRuntimeEventRepository,
@@ -40,9 +43,12 @@ import {
 } from "../Services/ProviderSessionDirectory.ts";
 
 const DEFAULT_RECONCILIATION_INTERVAL_MS = 5_000;
+const IDLE_RECONCILIATION_INTERVAL_MS = 30_000;
+const IDLE_RECONCILIATION_STREAK_THRESHOLD = 2;
 const DEFAULT_RECONCILIATION_CANDIDATE_LIMIT = 256;
 
 export interface ProviderRuntimeReconcilerLiveOptions {
+  readonly now?: () => number;
   readonly intervalMs?: number;
   readonly staleAfterMs?: number;
   readonly maxStalledStartAgeMs?: number;
@@ -161,10 +167,13 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
       // Nothing left to repair: the projected session already matches the plan
       // and no turn is left running. Dispatching anyway writes two fresh events
       // on every tick for as long as the thread stays a candidate.
-      if (
-        thread.latestTurn?.state !== "running" &&
-        isSameProjectedSession(thread.session, session)
-      ) {
+      const turnNeedsRepair =
+        plan.action === "align-running-turn"
+          ? thread.latestTurn?.turnId !== plan.runtimeTurnId ||
+            thread.latestTurn.state !== "running" ||
+            thread.latestTurn.completedAt !== null
+          : thread.latestTurn?.state === "running";
+      if (!turnNeedsRepair && isSameProjectedSession(thread.session, session)) {
         return;
       }
 
@@ -225,16 +234,39 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
       }
     });
 
+    const reconciliationLock = yield* Semaphore.make(1);
+    let candidateCursor: ProjectionStaleInFlightThreadCursor | null = null;
+    let lastReconcileFoundCandidates = false;
+
     const reconcileNow = Effect.gen(function* () {
-      const nowMs = Date.now();
-      const candidateThreadIds = yield* projectionSnapshotQuery.listStaleInFlightThreadIds({
-        updatedBefore: new Date(nowMs - staleAfterMs).toISOString(),
+      const nowMs = (options?.now ?? Date.now)();
+      const updatedBefore = new Date(nowMs - staleAfterMs).toISOString();
+      let page = yield* projectionSnapshotQuery.listStaleInFlightThreadPage({
+        updatedBefore,
         limit: candidateLimit,
+        ...(candidateCursor === null ? {} : { after: candidateCursor }),
       });
+      // The stored ordering key remains usable if the previous candidate was
+      // repaired or deleted. Wrap with at most one extra query at the boundary.
+      if (page.threadIds.length === 0 && candidateCursor !== null) {
+        candidateCursor = null;
+        page = yield* projectionSnapshotQuery.listStaleInFlightThreadPage({
+          updatedBefore,
+          limit: candidateLimit,
+        });
+      }
+      candidateCursor = page.nextCursor;
+      const candidateThreadIds = page.threadIds;
+      lastReconcileFoundCandidates = candidateThreadIds.length > 0;
       if (candidateThreadIds.length === 0) return;
       const [bindings, liveSessions, pumpHealth, runtimeJournalLagging] = yield* Effect.all(
         [
-          directory.listBindings(),
+          // The planner reads bindings only for candidate threads. Point reads
+          // keep a tick bounded by the candidate page instead of decoding every
+          // binding row ever written (stopped rows are never deleted).
+          Effect.forEach(candidateThreadIds, (threadId) => directory.getBinding(threadId), {
+            concurrency: 1,
+          }).pipe(Effect.map((found) => found.flatMap(Option.toArray))),
           providerService.listSessions(),
           providerService.getRuntimeEventPumpHealth?.() ?? Effect.succeed([]),
           runtimeEvents.hasPendingEventsForThreads({
@@ -292,7 +324,7 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
         { concurrency: 1, discard: true },
       );
       yield* orchestrationReactor.reconcileSettledOpenTurns;
-    });
+    }).pipe(reconciliationLock.withPermits(1));
 
     const reconcileSafely = reconcileNow.pipe(
       Effect.catchCause((cause) =>
@@ -304,10 +336,54 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
       ),
     );
 
-    const start = () =>
-      Effect.forkScoped(
-        reconcileSafely.pipe(Effect.repeat(Schedule.spaced(Duration.millis(intervalMs)))),
+    const start = () => {
+      if (options?.intervalMs !== undefined) {
+        return Effect.forkScoped(
+          reconcileSafely.pipe(Effect.repeat(Schedule.spaced(Duration.millis(intervalMs)))),
+        ).pipe(Effect.asVoid);
+      }
+      return Effect.forkScoped(
+        Effect.gen(function* () {
+          const wake = yield* Queue.sliding<void>(1);
+          const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+          if (domainEventSubscription) {
+            const domainEvents = yield* domainEventSubscription;
+            yield* domainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "thread.turn-start-requested" ||
+                  event.type === "thread.session-set" ||
+                  event.type === "thread.turn-interrupt-requested",
+              ),
+              Stream.runForEach(() => Effect.sync(() => Queue.offerUnsafe(wake, undefined))),
+              Effect.forkScoped,
+            );
+          }
+          let idleStreak = 0;
+          while (true) {
+            yield* reconcileSafely;
+            const liveSessions = yield* providerService
+              .listSessions()
+              .pipe(Effect.catch(() => Effect.succeed([])));
+            const hasActivity = lastReconcileFoundCandidates || liveSessions.length > 0;
+            idleStreak = hasActivity
+              ? 0
+              : Math.min(idleStreak + 1, IDLE_RECONCILIATION_STREAK_THRESHOLD);
+            const delayMs =
+              idleStreak >= IDLE_RECONCILIATION_STREAK_THRESHOLD
+                ? Math.max(intervalMs, IDLE_RECONCILIATION_INTERVAL_MS)
+                : intervalMs;
+            const woke = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+              Effect.as(false),
+              Effect.raceFirst(Queue.take(wake).pipe(Effect.as(true))),
+            );
+            if (woke) {
+              idleStreak = 0;
+            }
+          }
+        }),
       ).pipe(Effect.asVoid);
+    };
 
     return { reconcileNow, start } satisfies ProviderRuntimeReconcilerShape;
   });

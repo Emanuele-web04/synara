@@ -20,6 +20,7 @@ import {
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useHorizontalWheelScroll } from "./chat/chatHeaderControls";
+import { useTranslation } from "~/i18n";
 
 export interface BrowserTabStripProps {
   tabs: readonly BrowserTabState[];
@@ -34,6 +35,8 @@ export interface BrowserTabStripProps {
 }
 
 export function BrowserTabStrip(props: BrowserTabStripProps) {
+  const { t } = useTranslation();
+
   const { activeTabId, onCloseTab, onCreateTab, onSelectTab } = props;
   const stripRef = useRef<HTMLDivElement>(null);
   useHorizontalWheelScroll(stripRef);
@@ -67,8 +70,10 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
           const isActive = tab.id === activeTabId;
           const tabIsBlank = isBlankBrowserTabUrl(tab);
           return (
+            // Pointer-only middle-click close; the tab's buttons carry the keyboard path.
             <div
               key={tab.id}
+              role="presentation"
               data-browser-tab-active={isActive ? "true" : undefined}
               onMouseDown={(event) => {
                 // Suppress middle-button autoscroll/paste before auxclick closes the tab.
@@ -85,14 +90,14 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
                 "group flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center pr-0.5 text-left text-ui transition-colors [-webkit-app-region:no-drag]",
                 isActive
                   ? cn(BROWSER_CHROME_CONTROL_FILLED_CLASS_NAME, "text-foreground")
-                  : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-background/40 hover:text-foreground",
+                  : "border-transparent text-muted-foreground hover:border-border hover:bg-background/40 hover:text-foreground",
                 tab.status === "suspended" && !tabIsBlank ? "opacity-75" : "",
               )}
             >
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-md pl-2 pr-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset"
-                title={tab.title || "Untitled"}
+                title={tab.title || t("computer:panel_untitled")}
                 onClick={() => onSelectTab(tab.id)}
               >
                 {tab.faviconUrl ? (
@@ -100,20 +105,20 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
                 ) : (
                   <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
                 )}
-                <span className="truncate">{tab.title || "Untitled"}</span>
+                <span className="truncate">{tab.title || t("computer:panel_untitled")}</span>
               </button>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-chip"
-                className="rounded-md text-muted-foreground/60 hover:text-foreground"
+                className="rounded-md text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onCloseTab(tab.id);
                 }}
               >
                 <XIcon className="size-3" />
-                <span className="sr-only">Close tab</span>
+                <span className="sr-only">{t("computer:panel_closeTab")}</span>
               </Button>
             </div>
           );
@@ -127,14 +132,14 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
               variant="ghost"
               size="icon-chip"
               className="text-muted-foreground hover:text-foreground"
-              aria-label="New tab"
+              aria-label={t("computer:panel_newTab")}
               onClick={onCreateTab}
             />
           }
         >
           <PlusIcon className="size-3.5" />
         </TooltipTrigger>
-        <TooltipPopup>New tab</TooltipPopup>
+        <TooltipPopup>{t("computer:panel_newTab")}</TooltipPopup>
       </Tooltip>
       {props.status ? (
         <div
@@ -142,7 +147,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
             "ml-auto max-w-[13rem] shrink-0 truncate rounded-full border px-2.5 py-1 text-ui-sm leading-none sm:max-w-[16rem]",
             props.status.tone === "error"
               ? "border-destructive/25 bg-destructive/8 text-destructive"
-              : "border-border/60 bg-background/80 text-muted-foreground",
+              : "border-border bg-background/80 text-muted-foreground",
           )}
           title={props.status.label}
         >

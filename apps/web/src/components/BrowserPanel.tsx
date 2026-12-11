@@ -6,7 +6,7 @@
 // Note: raw <button>s for autocomplete-suggestion rows and tab-title activate
 // regions are intentional — list-row and tab semantics, not shadcn Buttons.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -98,6 +98,8 @@ import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { Skeleton } from "./ui/skeleton";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 interface BrowserPanelProps {
   mode: DiffPanelMode;
@@ -118,7 +120,7 @@ const BROWSER_ACTION_MENU_PANEL_CLASS_NAME = "w-52 min-w-52";
 const BROWSER_ACTION_MENU_ITEM_CLASS_NAME =
   "text-[var(--color-text-foreground)] data-highlighted:text-[var(--color-text-foreground)]";
 const BROWSER_ACTION_MENU_ICON_CLASS_NAME =
-  "inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-secondary)] [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
+  "inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
 const EMPTY_BROWSER_ANNOTATIONS: readonly BrowserAnnotationDraft[] = [];
 const NATIVE_BROWSER_OBSCURING_OVERLAY_SELECTOR = [
   NATIVE_SURFACE_MENU_OVERLAY_SELECTOR,
@@ -147,7 +149,11 @@ export function BrowserAnnotationButton(props: {
   controller: BrowserAnnotationsController;
   disabled: boolean;
 }) {
-  const label = props.controller.active ? "Cancel annotation" : "Annotate page";
+  const { t } = useTranslation();
+
+  const label = props.controller.active
+    ? t("computer:cancelAnnotation")
+    : t("computer:annotatePage");
   return (
     <Tooltip>
       <TooltipTrigger
@@ -171,8 +177,8 @@ export function BrowserAnnotationButton(props: {
       </TooltipTrigger>
       <TooltipPopup side="bottom">
         {props.controller.active
-          ? "Cancel element selection (Esc)"
-          : "Select an element to annotate"}
+          ? t("computer:cancelElementSelectionEsc")
+          : t("computer:selectAnElementToAnnotate")}
       </TooltipPopup>
     </Tooltip>
   );
@@ -250,6 +256,39 @@ function ignoreBrowserBoundsSyncError(): void {
 
 function ignoreBrowserWebviewDetachError(): void {
   // Renderer webview detach is best-effort cleanup; a stale/destroyed guest is already gone.
+}
+
+// Kept outside the component: React Compiler cannot lower try/finally inside a hook callback.
+function removeBrowserWebviewThen(webview: BrowserWebviewElement, onRemoved: () => void): void {
+  try {
+    webview.remove();
+  } catch {
+    ignoreBrowserWebviewDetachError();
+  } finally {
+    onRemoved();
+  }
+}
+
+// NUL never appears in a tab id, so it separates the ids without escaping.
+const POPUP_OPENER_TAB_ID_SEPARATOR = "\u0000";
+
+function resolvePopupOpenerTabIdsKey(
+  tabs: ReadonlyArray<{ readonly openerTabId?: string | undefined }> | undefined,
+): string {
+  const openerTabIds = new Set<string>();
+  for (const tab of tabs ?? []) {
+    if (tab.openerTabId) {
+      openerTabIds.add(tab.openerTabId);
+    }
+  }
+  return [...openerTabIds].toSorted().join(POPUP_OPENER_TAB_ID_SEPARATOR);
+}
+
+function popupOpenerTabIdsKeyHas(key: string, tabId: string | undefined): boolean {
+  if (!tabId || key.length === 0) {
+    return false;
+  }
+  return key.split(POPUP_OPENER_TAB_ID_SEPARATOR).includes(tabId);
 }
 
 function setBrowserWebviewOverlayOcclusion(
@@ -389,13 +428,15 @@ function isBrowserPerfLoggingEnabled(): boolean {
 
 // Keeps a restored browser pane visually occupied while the live webview hydrates.
 function BrowserRuntimePreview(props: { title: string; detail: string }) {
+  const { t } = useTranslation();
+
   return (
     <div
       className="absolute inset-0 flex items-center justify-center bg-background/35 p-6"
       role="status"
       aria-live="polite"
     >
-      <div className="w-full max-w-sm rounded-xl border border-border/60 bg-card/70 p-4 shadow-sm">
+      <div className="w-full max-w-sm rounded-xl border border-border bg-card/70 p-4 shadow-sm">
         <div className="mb-4 flex items-center gap-3">
           <Skeleton className="size-9 rounded-lg" />
           <div className="min-w-0 flex-1 space-y-2">
@@ -412,7 +453,9 @@ function BrowserRuntimePreview(props: { title: string; detail: string }) {
           </div>
         </div>
         <div className="mt-4 min-w-0 text-center">
-          <p className="text-ui leading-snug font-medium text-foreground">Restoring browser</p>
+          <p className="text-ui leading-snug font-medium text-foreground">
+            {t("computer:panel_restoringBrowser")}
+          </p>
           <p className="mt-1 truncate text-ui-sm text-muted-foreground" title={props.detail}>
             {props.title}
           </p>
@@ -423,6 +466,8 @@ function BrowserRuntimePreview(props: { title: string; detail: string }) {
 }
 
 function BrowserRuntimeError(props: { message: string; onReload: () => void }) {
+  const { t } = useTranslation();
+
   return (
     <div
       className="absolute inset-0 z-20 flex items-center justify-center bg-[#0d0d0d] px-6 text-center text-white"
@@ -430,7 +475,9 @@ function BrowserRuntimeError(props: { message: string; onReload: () => void }) {
     >
       <div className="flex max-w-xs flex-col items-center">
         <CircleAlertIcon className="size-7 text-white/35" aria-hidden="true" />
-        <p className="mt-3 text-ui-lg font-medium text-white/80">This page could not be loaded</p>
+        <p className="mt-3 text-ui-lg font-medium text-white/80">
+          {t("computer:thisPageCouldNotBeLoaded")}
+        </p>
         <p className="mt-1 text-ui leading-snug text-white/45">{props.message}</p>
         <Button
           type="button"
@@ -439,7 +486,7 @@ function BrowserRuntimeError(props: { message: string; onReload: () => void }) {
           className="mt-4"
           onClick={props.onReload}
         >
-          Reload page
+          {t("computer:reloadPage")}
         </Button>
       </div>
     </div>
@@ -462,6 +509,8 @@ function browserLocalServerUrl(server: ServerLocalServerProcess): string | null 
 // Paints a tiny browser-preview tile without fetching screenshots or adding network work.
 // The page name and address are rendered into the tile so it reads as a real preview.
 function BrowserLocalServerThumbnail({ server }: { server: ServerLocalServerProcess }) {
+  const { t } = useTranslation();
+
   const label = localServerPrimaryLabel(server);
   const port = server.ports[0];
 
@@ -479,7 +528,8 @@ function BrowserLocalServerThumbnail({ server }: { server: ServerLocalServerProc
         <span className="truncate text-[7px] font-bold leading-none text-[#2a2a2a]">{label}</span>
         {port ? (
           <span className="truncate text-[6px] font-medium leading-none text-[#9a9a9a]">
-            localhost:{port}
+            {t("computer:localhost")}
+            {port}
           </span>
         ) : null}
       </span>
@@ -501,13 +551,17 @@ function BrowserLocalServersHome({
   onRefresh: () => void;
   servers: readonly ServerLocalServerProcess[];
 }) {
+  const { t } = useTranslation();
+
   const hasServers = servers.length > 0;
 
   return (
     <div className="absolute inset-0 z-20 flex flex-col overflow-hidden bg-[#0d0d0d] text-white">
       <div className="mx-auto flex h-full w-full max-w-[52rem] flex-col px-8 py-9">
         <div className="flex shrink-0 items-center justify-between">
-          <p className="text-[15px] font-medium text-white/35">Local</p>
+          <p className="text-[15px] font-medium text-white/35">
+            {t("computer:worktreeMode_local")}
+          </p>
           <Button
             type="button"
             variant="ghost"
@@ -515,8 +569,8 @@ function BrowserLocalServersHome({
             className="size-8 text-white/35 hover:bg-white/[0.06] hover:text-white/70"
             disabled={loading}
             onClick={onRefresh}
-            aria-label="Refresh local servers"
-            title="Refresh local servers"
+            aria-label={t("computer:panel_refreshLocalServers")}
+            title={t("computer:panel_refreshLocalServers")}
           >
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
           </Button>
@@ -527,14 +581,22 @@ function BrowserLocalServersHome({
             {loading ? (
               <>
                 <RefreshCwIcon className="mb-4 size-12 animate-spin text-white/20" />
-                <p className="text-base font-semibold text-white">Scanning local servers</p>
-                <p className="mt-2 text-ui leading-snug text-white/35">Checking localhost ports</p>
+                <p className="text-base font-semibold text-white">
+                  {t("computer:panel_scanningLocalServers")}
+                </p>
+                <p className="mt-2 text-ui leading-snug text-white/35">
+                  {t("computer:panel_checkingLocalhostPorts")}
+                </p>
               </>
             ) : (
               <>
                 <GlobeIcon className="mb-4 size-16 stroke-[1.5] text-white/30" />
-                <p className="text-base font-semibold text-white">No local servers</p>
-                <p className="mt-2 text-ui leading-snug text-white/35">Try another browser URL</p>
+                <p className="text-base font-semibold text-white">
+                  {t("computer:panel_noLocalServers")}
+                </p>
+                <p className="mt-2 text-ui leading-snug text-white/35">
+                  {t("computer:panel_tryAnotherBrowserUrl")}
+                </p>
               </>
             )}
           </div>
@@ -578,6 +640,8 @@ export function BrowserPanel({
   runtimeMode: runtimeModeProp,
   onRequestLive,
 }: BrowserPanelProps) {
+  const { t } = useTranslation();
+
   // Defaults belong in the body, never in the destructuring pattern: React Compiler cannot lower an
   // AssignmentPattern there and silently drops the whole component's memoization.
   const runtimeMode = runtimeModeProp ?? "live";
@@ -614,7 +678,6 @@ export function BrowserPanel({
   // the in-flight key here prevents that render from issuing another bind for
   // the same physical guest and starving its compositor with IPC churn.
   const browserWebviewAttachInFlightKeyRef = useRef<string | null>(null);
-  const activeTabInitialUrlRef = useRef(BROWSER_BLANK_URL);
   const copyScreenshotButtonRef = useRef<HTMLButtonElement>(null);
   const addressDraftsByTabIdRef = useRef(new Map<string, string>());
   const lastSyncedAddressByTabIdRef = useRef(new Map<string, string>());
@@ -657,13 +720,12 @@ export function BrowserPanel({
     null;
   const activeTabId = activeTab?.id ?? null;
   const usesNativeRuntime = activeTab?.runtimeSurface === "native";
-  const rendererHasPopup =
-    threadBrowserState?.tabs.some(
-      (tab) =>
-        Boolean(tab.openerTabId) && tab.openerTabId === browserWebviewRef.current?.dataset.tabId,
-    ) ?? false;
+  // Tabs that opened a popup, as a stable key. The layout effect matches it against the
+  // renderer-owned webview's tab, which lives in a ref and cannot be read during render.
+  const popupOpenerTabIdsKey = resolvePopupOpenerTabIdsKey(threadBrowserState?.tabs);
   const activeTabInitialUrl = activeTab?.lastCommittedUrl ?? activeTab?.url ?? BROWSER_BLANK_URL;
-  activeTabInitialUrlRef.current = activeTabInitialUrl;
+  // Read when the webview first loads a tab, without re-running the attach effect per URL.
+  const readActiveTabInitialUrl = useEffectEvent(() => activeTabInitialUrl);
   const loading = activeTab?.isLoading ?? false;
   const activeTabIsBlank = isBlankBrowserTabUrl(activeTab);
   const showLocalServersHome = isLiveRuntime && workspaceReady && (!activeTab || activeTabIsBlank);
@@ -744,7 +806,9 @@ export function BrowserPanel({
       if (api && isLiveRuntime && tabId) {
         let webContentsId = browserWebviewWebContentsIdRef.current ?? undefined;
         try {
-          webContentsId ??= webview.getWebContentsId?.();
+          if (webContentsId == null) {
+            webContentsId = webview.getWebContentsId?.();
+          }
         } catch {
           // A destroyed guest can no longer answer getWebContentsId(). Retain the
           // id captured during attachment so main can still discard its lease.
@@ -760,11 +824,7 @@ export function BrowserPanel({
         }
       }
 
-      try {
-        webview.remove();
-      } catch {
-        ignoreBrowserWebviewDetachError();
-      } finally {
+      removeBrowserWebviewThen(webview, () => {
         if (browserWebviewRef.current === webview) {
           browserWebviewRef.current = null;
           browserWebviewTabIdRef.current = null;
@@ -777,7 +837,7 @@ export function BrowserPanel({
           stage.remove();
           browserWebviewStageRef.current = null;
         }
-      }
+      });
     },
     [api, isLiveRuntime, threadId],
   );
@@ -865,6 +925,10 @@ export function BrowserPanel({
     }
 
     if (showLocalServersHome || usesNativeRuntime) {
+      const rendererHasPopup = popupOpenerTabIdsKeyHas(
+        popupOpenerTabIdsKey,
+        browserWebviewRef.current?.dataset.tabId,
+      );
       if (rendererHasPopup && browserWebviewStageRef.current) {
         // Keep the renderer-owned opener alive while its native popup is shown.
         browserWebviewStageRef.current.style.visibility = "hidden";
@@ -925,7 +989,7 @@ export function BrowserPanel({
       slotHeight: host.clientHeight,
     });
 
-    const initialUrl = activeTabInitialUrlRef.current;
+    const initialUrl = readActiveTabInitialUrl();
     const shouldLoadInitialUrl = browserWebviewTabIdRef.current !== activeTabId;
     if (shouldLoadInitialUrl) {
       browserWebviewTabIdRef.current = activeTabId;
@@ -1085,7 +1149,7 @@ export function BrowserPanel({
     threadId,
     upsertThreadState,
     usesNativeRuntime,
-    rendererHasPopup,
+    popupOpenerTabIdsKey,
     workspaceReady,
   ]);
 
@@ -1334,19 +1398,21 @@ export function BrowserPanel({
       return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const capture = async () => {
-      try {
-        if (!document.hidden) {
-          const src = await api.browser.capturePreview({ threadId, tabId: activeTabId });
-          if (!cancelled && src) setPreviewFrame({ tabId: activeTabId, src });
-        }
-      } catch {
+    const capture = (): Promise<void> =>
+      settleAttempt(
+        async () => {
+          if (!document.hidden) {
+            const src = await api.browser.capturePreview({ threadId, tabId: activeTabId });
+            if (!cancelled && src) setPreviewFrame({ tabId: activeTabId, src });
+          }
+        },
         // A navigation or closing tab can invalidate a frame; retry without
         // disturbing the live page or surfacing a transient capture error.
-      } finally {
-        if (!cancelled) timer = setTimeout(capture, 500);
-      }
-    };
+        () => undefined,
+        () => {
+          if (!cancelled) timer = setTimeout(capture, 500);
+        },
+      );
     void capture();
     return () => {
       cancelled = true;
@@ -1546,22 +1612,27 @@ export function BrowserPanel({
       if (!screenshot) {
         return;
       }
+      let inserted: boolean;
       try {
-        const inserted = addComposerDraftImage(
+        inserted = addComposerDraftImage(
           threadId,
           await prepareComposerImageFromBrowserScreenshot(screenshot),
         );
-        if (!inserted) {
-          throw new Error(
-            `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
-          );
-        }
-        setLocalError(null);
       } catch (cause) {
         setLocalError(
-          cause instanceof Error ? cause.message : "The browser screenshot could not be prepared.",
+          cause instanceof Error
+            ? cause.message
+            : t("computer:theBrowserScreenshotCouldNotBePrepared"),
         );
+        return;
       }
+      if (!inserted) {
+        setLocalError(
+          `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
+        );
+        return;
+      }
+      setLocalError(null);
     });
   }, [
     activeTab,
@@ -1573,6 +1644,7 @@ export function BrowserPanel({
     ensureLiveRuntime,
     runBrowserAction,
     threadId,
+    t,
   ]);
 
   const onCopyScreenshotToClipboard = useCallback(() => {
@@ -1599,17 +1671,17 @@ export function BrowserPanel({
             anchor,
           },
           timeout: 1_200,
-          title: "Browser screenshot copied",
+          title: t("computer:panel_browserScreenshotCopied"),
         });
         return;
       }
 
       toastManager.add({
         type: "success",
-        title: "Browser screenshot copied",
+        title: t("computer:panel_browserScreenshotCopied"),
       });
     });
-  }, [activeTab, api, ensureLiveRuntime, runBrowserAction, threadId]);
+  }, [activeTab, api, ensureLiveRuntime, runBrowserAction, threadId, t]);
 
   const copyActiveTabLink = useCallback(() => {
     if (!activeTab) {
@@ -1714,11 +1786,11 @@ export function BrowserPanel({
     >
       {/* Keep the browser chrome interactive inside Electron's draggable titlebar. */}
       <div className="relative flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-        <ButtonGroup label="Navigation">
+        <ButtonGroup label={t("computer:navigation")}>
           <IconButton
             variant="ghost"
             size="icon-sm"
-            label="Go back"
+            label={t("computer:panel_goBack")}
             disabled={!activeTab?.canGoBack}
             onClick={() => {
               if (!ensureLiveRuntime()) return;
@@ -1737,7 +1809,7 @@ export function BrowserPanel({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            label="Go forward"
+            label={t("computer:panel_goForward")}
             disabled={!activeTab?.canGoForward}
             onClick={() => {
               if (!ensureLiveRuntime()) return;
@@ -1757,7 +1829,7 @@ export function BrowserPanel({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            label="Reload"
+            label={t("computer:panel_reload")}
             disabled={!activeTab}
             onClick={() => {
               if (!ensureLiveRuntime()) return;
@@ -1778,7 +1850,7 @@ export function BrowserPanel({
             )}
           </IconButton>
         </ButtonGroup>
-        <ButtonGroup label="Page tools">
+        <ButtonGroup label={t("computer:pageTools")}>
           <BrowserAnnotationButton
             controller={annotationController}
             disabled={
@@ -1834,7 +1906,7 @@ export function BrowserPanel({
                 setAddressSuggestionsSuppressed(false);
               }
             }}
-            placeholder="Search or enter a URL"
+            placeholder={t("computer:panel_searchOrEnterUrl")}
             className={cn(
               "min-w-0 [-webkit-app-region:no-drag]",
               BROWSER_CHROME_CONTROL_CLASS_NAME,
@@ -1877,7 +1949,7 @@ export function BrowserPanel({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-        <ButtonGroup label="Page actions">
+        <ButtonGroup label={t("computer:pageActions")}>
           <BrowserVaultButton
             destination={
               activeTab
@@ -1895,9 +1967,9 @@ export function BrowserPanel({
             ref={copyScreenshotButtonRef}
             variant="ghost"
             size="icon-sm"
-            label="Copy screenshot"
+            label={t("computer:panel_copyScreenshot")}
             disabled={!activeTab}
-            title="Copy screenshot"
+            title={t("computer:panel_copyScreenshot")}
             onClick={onCopyScreenshotToClipboard}
           >
             <Camera01Icon className="size-3.5" />
@@ -1905,15 +1977,15 @@ export function BrowserPanel({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            label="Copy link"
+            label={t("computer:panel_copyLink")}
             disabled={!activeTab}
-            title="Copy link"
+            title={t("computer:panel_copyLink")}
             onClick={copyActiveTabLink}
           >
             <LinkIcon className="size-3.5" />
           </IconButton>
         </ButtonGroup>
-        <ButtonGroup label="Browser menu">
+        <ButtonGroup label={t("computer:browserMenu")}>
           <Menu
             modal={false}
             open={browserActionsMenuOpen}
@@ -1921,7 +1993,11 @@ export function BrowserPanel({
           >
             <MenuTrigger
               render={
-                <IconButton variant="ghost" size="icon-sm" label="Browser actions">
+                <IconButton
+                  variant="ghost"
+                  size="icon-sm"
+                  label={t("computer:panel_browserActions")}
+                >
                   <MoreHorizontalIcon className="size-3.5" />
                 </IconButton>
               }
@@ -1933,7 +2009,7 @@ export function BrowserPanel({
             >
               <MenuItem className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME} onClick={onCreateTab}>
                 <BrowserActionMenuIcon icon={PlusIcon} />
-                <span>New tab</span>
+                <span>{t("computer:panel_newTab")}</span>
               </MenuItem>
               <MenuItem
                 className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
@@ -1941,7 +2017,7 @@ export function BrowserPanel({
                 onClick={onCaptureScreenshot}
               >
                 <BrowserActionMenuIcon icon={Camera01Icon} />
-                <span>Capture screenshot</span>
+                <span>{t("computer:panel_captureScreenshot")}</span>
               </MenuItem>
               <MenuItem
                 className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME}
@@ -1953,12 +2029,12 @@ export function BrowserPanel({
                 }}
               >
                 <BrowserActionMenuIcon icon={ExternalLinkIcon} />
-                <span>Open externally</span>
+                <span>{t("computer:panel_openExternally")}</span>
               </MenuItem>
               <MenuSeparator />
               <MenuItem className={BROWSER_ACTION_MENU_ITEM_CLASS_NAME} onClick={onClosePanel}>
                 <BrowserActionMenuIcon icon={XIcon} />
-                <span>Close browser panel</span>
+                <span>{t("computer:panel_closeBrowserPanel")}</span>
               </MenuItem>
             </ComposerPickerMenuPopup>
           </Menu>
@@ -1971,7 +2047,7 @@ export function BrowserPanel({
     return (
       <div className="contents" data-browser-panel="true">
         <DiffPanelShell mode={mode} header={isFloatingMode ? null : header}>
-          <DiffPanelLoadingState label="Browser is unavailable." />
+          <DiffPanelLoadingState label={t("computer:panel_browserUnavailable")} />
         </DiffPanelShell>
       </div>
     );
@@ -1995,12 +2071,12 @@ export function BrowserPanel({
           <div className="relative min-h-0 flex-1 bg-transparent">
             {!isLiveRuntime ? (
               <BrowserRuntimePreview
-                title={activeTab?.title || "Browser is sleeping"}
+                title={activeTab?.title || t("computer:panel_browserIsSleeping")}
                 detail={activeTab?.lastCommittedUrl ?? activeTab?.url ?? "Restoring cached browser"}
               />
             ) : !workspaceReady ? (
               <div className="absolute inset-0 z-10">
-                <DiffPanelLoadingState label="Starting browser..." />
+                <DiffPanelLoadingState label={t("computer:panel_startingBrowser")} />
               </div>
             ) : null}
             {isLiveRuntime ? (
@@ -2025,7 +2101,7 @@ export function BrowserPanel({
             previewFrame?.tabId === activeTabId ? (
               <img
                 src={previewFrame.src}
-                alt="Browser preview"
+                alt={t("computer:browserPreview")}
                 draggable={false}
                 className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain"
               />

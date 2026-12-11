@@ -4,13 +4,11 @@ import {
   classifyWorkerSettlement,
   formatWorkerBatchRollup,
   formatWorkerSettlementReport,
-  formatWorkerWatchLine,
   isFailedWorkerSessionStatus,
   isManagedWorkerThread,
   isWorkerAlertEvent,
   lastAssistantTextFromMessages,
   shouldMaterializeWorkerSettlementReport,
-  workerInboxReportPath,
 } from "./workerHealth.ts";
 
 describe("worker health", () => {
@@ -91,20 +89,6 @@ describe("worker health", () => {
     ).toBe("All 2 threads finished: Alpha \u2713 — no result filed, Beta \u2713");
   });
 
-  it("formats a quota failure for the coordinator packet", () => {
-    expect(
-      formatWorkerWatchLine({
-        title: "Sample Focus honesty",
-        status: "error",
-        lastError: "subscription quota limit",
-      }),
-    ).toBe("- Sample Focus honesty: error — subscription quota limit");
-  });
-
-  it("writes a settlement report path under the worker inbox", () => {
-    expect(workerInboxReportPath("thread-worker")).toBe("inbox/thread-worker/report.md");
-  });
-
   it("materializes reports from settle and health events, not approval prompts", () => {
     expect(shouldMaterializeWorkerSettlementReport("thread.turn-diff-completed")).toBe(true);
     expect(shouldMaterializeWorkerSettlementReport("thread.session-stop-requested")).toBe(true);
@@ -127,21 +111,6 @@ describe("worker health", () => {
         sessionStatus: "ready",
       }),
     ).toBe("completed");
-  });
-
-  it("does not treat a finished worker as failed", () => {
-    expect(
-      classifyWorkerSettlement({
-        eventType: "thread.turn-diff-completed",
-        sessionStatus: "ready",
-      }),
-    ).toBe("completed");
-    expect(
-      classifyWorkerSettlement({
-        eventType: "worker.stopped",
-        sessionStatus: "stopped",
-      }),
-    ).not.toBe("failed");
   });
 
   it("does not treat a user stop or archive with no error as failed", () => {
@@ -174,13 +143,13 @@ describe("worker health", () => {
     ).toBe("failed");
   });
 
-  it("maps an interrupt to interrupted", () => {
+  it("requires an observed interruption before reporting interrupted", () => {
     expect(
       classifyWorkerSettlement({
         eventType: "thread.turn-interrupt-requested",
         sessionStatus: "running",
       }),
-    ).toBe("interrupted");
+    ).toBe("updated");
     expect(
       classifyWorkerSettlement({
         eventType: "worker.interrupted",

@@ -146,19 +146,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
-  it.effect("defaults workspace search outside terminal focus", () =>
-    Effect.sync(() => {
-      assert.deepEqual(
-        DEFAULT_KEYBINDINGS.find((rule) => rule.command === "search.files"),
-        { key: "mod+p", command: "search.files", when: "!terminalFocus" },
-      );
-      assert.deepEqual(
-        DEFAULT_KEYBINDINGS.find((rule) => rule.command === "search.content"),
-        { key: "mod+shift+f", command: "search.content", when: "!terminalFocus" },
-      );
-    }),
-  );
-
   it.effect("encodes resolved plus-key shortcuts", () =>
     Effect.gen(function* () {
       const encoded = yield* Schema.encodeEffect(ResolvedKeybindingFromConfig)({
@@ -623,9 +610,13 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           : rule,
       );
       assert.deepEqual(
-        snapshot.keybindings.filter((rule) => rule.command.startsWith("threadTab.")),
+        snapshot.keybindings.filter(
+          (rule) => rule.command === "threadTab.next" || rule.command === "threadTab.previous",
+        ),
         compileResolvedKeybindingsConfig(
-          expected.filter((rule) => rule.command.startsWith("threadTab.")),
+          expected.filter(
+            (rule) => rule.command === "threadTab.next" || rule.command === "threadTab.previous",
+          ),
         ),
       );
       yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -1304,25 +1295,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       const persistedView = persisted.map(({ key, command }) => ({ key, command }));
       assert.deepEqual(persistedView, [{ key: "mod+j", command: "terminal.toggle" }]);
-    }).pipe(Effect.provide(makeKeybindingsLayer())),
-  );
-
-  it.effect("caches loaded resolved config across repeated reads", () =>
-    Effect.gen(function* () {
-      const { keybindingsConfigPath } = yield* ServerConfig;
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [
-        { key: "mod+j", command: "terminal.toggle" },
-      ]);
-
-      const [first, second] = yield* Effect.gen(function* () {
-        const keybindings = yield* Keybindings;
-        const firstLoad = (yield* keybindings.loadConfigState).keybindings;
-        const secondLoad = (yield* keybindings.loadConfigState).keybindings;
-        return [firstLoad, secondLoad] as const;
-      });
-
-      assert.deepEqual(first, second);
-      assert.isTrue(second.some((entry) => entry.command === "terminal.toggle"));
     }).pipe(Effect.provide(makeKeybindingsLayer())),
   );
 

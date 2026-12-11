@@ -11,6 +11,7 @@ import { DiffPanelFileList, type DiffFileChatActions } from "./DiffPanelFileList
 import type { DiffLineBlameTarget } from "./DiffLineBlamePopover";
 import { DiffPanelLoadingState } from "./DiffPanelShell";
 import { PanelStateMessage } from "./chat/PanelStateMessage";
+import { useTranslation } from "~/i18n";
 
 type DiffRenderMode = "stacked" | "split";
 
@@ -35,9 +36,14 @@ export const DiffPanelPatchViewport = memo(
     unavailableLabel: string;
     viewKind: "repo" | "turn";
   }) {
+    const { t } = useTranslation();
+
     const viewportClassName = "flex h-full min-h-0 w-full flex-1 flex-col";
     const refreshStatus = props.refreshStatus ? (
-      <p role="status" className="shrink-0 px-3 py-2 text-ui-xs text-muted-foreground/75">
+      <p
+        role="status"
+        className="shrink-0 px-3 py-2 text-ui-xs text-[var(--color-text-foreground-tertiary)]"
+      >
         {props.refreshStatus}
       </p>
     ) : null;
@@ -81,7 +87,7 @@ export const DiffPanelPatchViewport = memo(
                 ? props.emptyLabel
                 : props.viewKind === "repo"
                   ? props.unavailableLabel
-                  : "No patch available for this selection."}
+                  : t("common:noPatchAvailableForThisSelection")}
             </p>
           </PanelStateMessage>
         </div>
@@ -111,10 +117,12 @@ export const DiffPanelPatchViewport = memo(
       <div className={cn(viewportClassName, "overflow-auto p-2")}>
         {refreshStatus}
         <div className="space-y-2">
-          <p className="text-ui-sm text-muted-foreground/75">{props.renderablePatch.reason}</p>
+          <p className="text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+            {props.renderablePatch.reason}
+          </p>
           <pre
             className={cn(
-              "max-h-[72vh] rounded-md border border-border/70 bg-background/70 p-3 font-mono text-ui-sm leading-relaxed text-muted-foreground/90",
+              "max-h-[72vh] rounded-md border border-border bg-background/70 p-3 font-mono text-ui-sm leading-relaxed text-muted-foreground",
               props.diffWordWrap
                 ? "overflow-auto whitespace-pre-wrap wrap-break-word"
                 : "overflow-auto",

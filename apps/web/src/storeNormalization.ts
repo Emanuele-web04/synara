@@ -17,7 +17,7 @@ import {
 } from "@synara/contracts";
 import { resolveThreadBranchRegressionGuard } from "@synara/shared/git";
 import { mergeAsyncUserInput } from "@synara/shared/asyncUserInput";
-import { normalizeModelSlug } from "@synara/shared/model";
+import { normalizeStoredModelSlug } from "@synara/shared/model";
 import { createStalePendingInteractionMatcher } from "@synara/shared/pendingInteractions";
 import {
   deriveThreadSummaryMetadata,
@@ -26,17 +26,19 @@ import {
 } from "@synara/shared/threadSummary";
 
 import { orderedActivities } from "./workLog";
-import { toAttachmentPreviewUrl } from "./lib/wsHttpUrl";
+import { toAttachmentPreviewUrl, toAttachmentThumbnailUrl } from "./lib/wsHttpUrl";
 import { textSegmentsCoverText } from "./messageTextSegments";
 import {
   countOutstandingBackgroundWork,
   derivePendingBackgroundWork,
   hasLiveTurnTailWork,
+  isSessionOrLatestTurnRunning,
 } from "./session-logic";
 import { getRememberedProjectUiState, projectCwdKey } from "./storePersistence";
 import { resolveInitialLastVisitedAt } from "./threadVisitedPersistence";
 import type {
   ChatAttachment,
+  ChatImageAttachment,
   ChatMessage,
   Project,
   Space,
@@ -120,6 +122,7 @@ export function threadSessionsEqual(
   if (left == null || right == null) return false;
   return (
     left.provider === right.provider &&
+    left.supportsNativeTurnSteering === right.supportsNativeTurnSteering &&
     left.status === right.status &&
     left.orchestrationStatus === right.orchestrationStatus &&
     left.runtimeMode === right.runtimeMode &&
@@ -206,10 +209,13 @@ export function threadShellsEqual(left: ThreadShell | undefined, right: ThreadSh
     (left.sidechatLastActivityAt ?? null) === (right.sidechatLastActivityAt ?? null) &&
     (left.sidechatExpiredAt ?? null) === (right.sidechatExpiredAt ?? null) &&
     deepEqualJson(left.lastKnownPr ?? null, right.lastKnownPr ?? null) &&
+    deepEqualJson(left.pullRequests ?? [], right.pullRequests ?? []) &&
     (left.handoff ?? null) === (right.handoff ?? null) &&
     (left.isProjectImport ?? false) === (right.isProjectImport ?? false) &&
     deepEqualJson(left.claudeCacheReview ?? null, right.claudeCacheReview ?? null) &&
     left.claudeCacheReviewSequence === right.claudeCacheReviewSequence &&
+    deepEqualJson(left.usageLimitRecovery ?? null, right.usageLimitRecovery ?? null) &&
+    left.usageLimitRecoverySequence === right.usageLimitRecoverySequence &&
     left.snoozeSequence === right.snoozeSequence &&
     deepEqualJson(left.pinnedMessages ?? null, right.pinnedMessages ?? null) &&
     (left.notes ?? "") === (right.notes ?? "") &&
@@ -222,6 +228,8 @@ export function threadShellsEqual(left: ThreadShell | undefined, right: ThreadSh
     left.hasPendingApprovals === right.hasPendingApprovals &&
     left.hasPendingUserInput === right.hasPendingUserInput &&
     left.hasActionableProposedPlan === right.hasActionableProposedPlan &&
+    left.pendingBackgroundTaskCount === right.pendingBackgroundTaskCount &&
+    left.latestReplyPreview === right.latestReplyPreview &&
     left.pendingInteractions === right.pendingInteractions &&
     left.lastVisitedAt === right.lastVisitedAt
   );
@@ -380,7 +388,7 @@ export function normalizeModelSelection<T extends { provider: ProviderKind; mode
   value: T,
   previous: T | null | undefined,
 ): T {
-  const normalizedModel = normalizeModelSlug(value.model, value.provider) ?? value.model;
+  const normalizedModel = normalizeStoredModelSlug(value.model, value.provider) ?? value.model;
   const next = normalizedModel === value.model ? value : { ...value, model: normalizedModel };
   return previous && deepEqualJson(previous, next) ? previous : next;
 }
@@ -545,14 +553,7 @@ function normalizeChatAttachments(
               mimeType: attachment.mimeType,
               sizeBytes: attachment.sizeBytes,
             }
-          : {
-              type: "image",
-              id: attachment.id,
-              name: attachment.name,
-              mimeType: attachment.mimeType,
-              sizeBytes: attachment.sizeBytes,
-              previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
-            };
+          : imageAttachmentView(attachment);
     const existing = previousById.get(attachment.id);
     if (
       existing &&
@@ -565,7 +566,9 @@ function normalizeChatAttachments(
           existing.name === nextAttachment.name &&
           existing.mimeType === nextAttachment.mimeType &&
           existing.sizeBytes === nextAttachment.sizeBytes &&
-          existing.previewUrl === nextAttachment.previewUrl) ||
+          existing.sourcePath === nextAttachment.sourcePath &&
+          existing.previewUrl === nextAttachment.previewUrl &&
+          existing.thumbnailUrl === nextAttachment.thumbnailUrl) ||
         (existing.type === "file" &&
           nextAttachment.type === "file" &&
           existing.name === nextAttachment.name &&
@@ -677,6 +680,7 @@ function readModelAttachmentsFromChatMessage(
               id: attachment.id,
               name: attachment.name,
               type: "image" as const,
+              ...(attachment.sourcePath !== undefined ? { sourcePath: attachment.sourcePath } : {}),
               mimeType: attachment.mimeType,
               sizeBytes: attachment.sizeBytes,
             },
@@ -740,8 +744,9 @@ function shouldRetainLiveUserMessageForHotPath(
 ): boolean {
   const latestTurn = previousThread.latestTurn;
   if (latestTurn && message.turnId != null && message.turnId === latestTurn.turnId) {
-    return (
-      latestTurn.state === "running" || previousThread.session?.orchestrationStatus === "running"
+    return isSessionOrLatestTurnRunning(
+      previousThread.session?.orchestrationStatus,
+      latestTurn.state,
     );
   }
   const createdAtMs = Date.parse(message.createdAt);
@@ -943,6 +948,9 @@ function readModelSessionFromThreadSession(
       previousThread?.runtimeMode ??
       incomingSession?.runtimeMode ??
       "full-access",
+    ...(previousSession.supportsNativeTurnSteering !== undefined
+      ? { supportsNativeTurnSteering: previousSession.supportsNativeTurnSteering }
+      : {}),
     activeTurnId: previousSession.activeTurnId ?? null,
     lastError: previousSession.lastError ?? null,
     updatedAt: previousSession.updatedAt,
@@ -1080,6 +1088,31 @@ function clearSettledTurnStreamingFlags(
   return changed ? nextMessages : messages;
 }
 
+// A cancellation must survive older detail hydration and sidebar snapshots alike.
+function normalizeUsageLimitRecovery(
+  incoming: Pick<ReadModelThread, "usageLimitRecovery" | "updatedAt">,
+  previous: Thread | undefined,
+  snapshotSequence?: number,
+) {
+  const candidate =
+    previous !== undefined &&
+    (snapshotSequence === undefined
+      ? incoming.updatedAt < (previous.updatedAt ?? previous.createdAt)
+      : snapshotSequence < (previous.usageLimitRecoverySequence ?? 0))
+      ? previous.usageLimitRecovery
+      : incoming.usageLimitRecovery;
+  return {
+    usageLimitRecovery:
+      previous?.usageLimitRecovery && deepEqualJson(previous.usageLimitRecovery, candidate ?? null)
+        ? previous.usageLimitRecovery
+        : (candidate ?? null),
+    usageLimitRecoverySequence:
+      snapshotSequence === undefined
+        ? previous?.usageLimitRecoverySequence
+        : Math.max(snapshotSequence, previous?.usageLimitRecoverySequence ?? 0),
+  };
+}
+
 export function mergeReadModelThreadDetailWithLiveHotPath(
   incoming: ReadModelThread,
   previousThread: Thread | undefined,
@@ -1127,6 +1160,13 @@ export function mergeReadModelThreadDetailWithLiveHotPath(
       : snapshotSequence < (previousThread.claudeCacheReviewSequence ?? 0))
       ? previousThread.claudeCacheReview
       : incoming.claudeCacheReview;
+  const usageLimitRecovery = (
+    snapshotSequence === undefined
+      ? incoming.updatedAt < (previousThread.updatedAt ?? previousThread.createdAt)
+      : snapshotSequence < (previousThread.usageLimitRecoverySequence ?? 0)
+  )
+    ? previousThread.usageLimitRecovery
+    : incoming.usageLimitRecovery;
   const preserveSnooze =
     snapshotSequence === undefined
       ? incoming.updatedAt < (previousThread.updatedAt ?? previousThread.createdAt)
@@ -1140,6 +1180,7 @@ export function mergeReadModelThreadDetailWithLiveHotPath(
     session === incoming.session &&
     latestTurn === incoming.latestTurn &&
     claudeCacheReview === incoming.claudeCacheReview &&
+    usageLimitRecovery === incoming.usageLimitRecovery &&
     snoozedUntil === incoming.snoozedUntil &&
     snoozeReminderAt === incoming.snoozeReminderAt
   ) {
@@ -1151,6 +1192,7 @@ export function mergeReadModelThreadDetailWithLiveHotPath(
     session,
     latestTurn,
     ...(claudeCacheReview !== undefined ? { claudeCacheReview } : {}),
+    ...(usageLimitRecovery !== undefined ? { usageLimitRecovery } : {}),
     ...(snoozedUntil !== undefined ? { snoozedUntil } : {}),
     ...(snoozeReminderAt !== undefined ? { snoozeReminderAt } : {}),
   };
@@ -1735,6 +1777,9 @@ export function normalizeThreadSession(
     status: toLegacySessionStatus(incoming.status),
     orchestrationStatus: incoming.status,
     runtimeMode: incoming.runtimeMode,
+    ...(incoming.supportsNativeTurnSteering !== undefined
+      ? { supportsNativeTurnSteering: incoming.supportsNativeTurnSteering }
+      : {}),
     activeTurnId: incoming.activeTurnId ?? undefined,
     createdAt: incoming.updatedAt,
     updatedAt: incoming.updatedAt,
@@ -1747,6 +1792,7 @@ export function normalizeThreadSession(
     previous.status === nextSession.status &&
     previous.orchestrationStatus === nextSession.orchestrationStatus &&
     previous.runtimeMode === nextSession.runtimeMode &&
+    previous.supportsNativeTurnSteering === nextSession.supportsNativeTurnSteering &&
     previous.activeTurnId === nextSession.activeTurnId &&
     previous.createdAt === nextSession.createdAt &&
     previous.updatedAt === nextSession.updatedAt &&
@@ -1824,6 +1870,11 @@ export function normalizeThreadFromReadModel(
     snapshotSequence === undefined
       ? previous?.snoozeSequence
       : Math.max(snapshotSequence, previous?.snoozeSequence ?? 0);
+  const { usageLimitRecovery, usageLimitRecoverySequence } = normalizeUsageLimitRecovery(
+    incoming,
+    previous,
+    snapshotSequence,
+  );
   const incomingClaudeCacheReview =
     snapshotSequence !== undefined && snapshotSequence < (previous?.claudeCacheReviewSequence ?? 0)
       ? previous?.claudeCacheReview
@@ -1843,6 +1894,10 @@ export function normalizeThreadFromReadModel(
     deepEqualJson(previous.lastKnownPr, incoming.lastKnownPr)
       ? previous.lastKnownPr
       : (incoming.lastKnownPr ?? null);
+  const pullRequests =
+    previous?.pullRequests && deepEqualJson(previous.pullRequests, incoming.pullRequests ?? [])
+      ? previous.pullRequests
+      : (incoming.pullRequests ?? []);
   const pinnedMessages =
     previous?.pinnedMessages &&
     deepEqualJson(previous.pinnedMessages, incoming.pinnedMessages ?? null)
@@ -1971,6 +2026,8 @@ export function normalizeThreadFromReadModel(
     (previous.isProjectImport ?? false) === (incoming.isProjectImport ?? false) &&
     (previous.claudeCacheReview ?? null) === claudeCacheReview &&
     previous.claudeCacheReviewSequence === claudeCacheReviewSequence &&
+    (previous.usageLimitRecovery ?? null) === usageLimitRecovery &&
+    previous.usageLimitRecoverySequence === usageLimitRecoverySequence &&
     previous.pinnedMessages === pinnedMessages &&
     previous.notes === notes &&
     previous.goal === goal &&
@@ -2028,8 +2085,11 @@ export function normalizeThreadFromReadModel(
     sidechatLastActivityAt: incoming.sidechatLastActivityAt ?? null,
     sidechatExpiredAt: incoming.sidechatExpiredAt ?? null,
     lastKnownPr,
+    pullRequests,
     handoff,
     ...(incoming.isProjectImport ? { isProjectImport: true } : {}),
+    usageLimitRecovery,
+    ...(usageLimitRecoverySequence !== undefined ? { usageLimitRecoverySequence } : {}),
     claudeCacheReview,
     ...(claudeCacheReviewSequence !== undefined ? { claudeCacheReviewSequence } : {}),
     ...(pinnedMessages !== undefined ? { pinnedMessages } : {}),
@@ -2052,6 +2112,14 @@ export function normalizeThreadFromReadModel(
       : {}),
     ...(resolvedHasActionableProposedPlan !== undefined
       ? { hasActionableProposedPlan: resolvedHasActionableProposedPlan }
+      : {}),
+    // Only thread shells carry the server's background-task count and reply preview; detail
+    // keeps them.
+    ...(previous?.pendingBackgroundTaskCount !== undefined
+      ? { pendingBackgroundTaskCount: previous.pendingBackgroundTaskCount }
+      : {}),
+    ...(previous?.latestReplyPreview !== undefined
+      ? { latestReplyPreview: previous.latestReplyPreview }
       : {}),
     turnDiffSummaries,
     activities,
@@ -2089,6 +2157,11 @@ export function normalizeThreadShellSnapshot(
     snapshotSequence === undefined
       ? previous?.snoozeSequence
       : Math.max(snapshotSequence, previous?.snoozeSequence ?? 0);
+  const { usageLimitRecovery, usageLimitRecoverySequence } = normalizeUsageLimitRecovery(
+    incoming,
+    previous,
+    snapshotSequence,
+  );
   const incomingClaudeCacheReview =
     snapshotSequence !== undefined && snapshotSequence < (previous?.claudeCacheReviewSequence ?? 0)
       ? previous?.claudeCacheReview
@@ -2108,6 +2181,10 @@ export function normalizeThreadShellSnapshot(
     deepEqualJson(previous.lastKnownPr, incoming.lastKnownPr)
       ? previous.lastKnownPr
       : (incoming.lastKnownPr ?? null);
+  const pullRequests =
+    previous?.pullRequests && deepEqualJson(previous.pullRequests, incoming.pullRequests ?? [])
+      ? previous.pullRequests
+      : (incoming.pullRequests ?? []);
   const error = normalizeThreadErrorMessage(incoming.session?.lastError);
   const lastVisitedAt = previous?.lastVisitedAt ?? resolveInitialLastVisitedAt(incoming, options);
   const nextWorktreePath = incoming.worktreePath;
@@ -2175,8 +2252,11 @@ export function normalizeThreadShellSnapshot(
     sidechatLastActivityAt: incoming.sidechatLastActivityAt ?? null,
     sidechatExpiredAt: incoming.sidechatExpiredAt ?? null,
     lastKnownPr,
+    pullRequests,
     handoff,
     ...(incoming.isProjectImport ? { isProjectImport: true } : {}),
+    usageLimitRecovery,
+    ...(usageLimitRecoverySequence !== undefined ? { usageLimitRecoverySequence } : {}),
     claudeCacheReview,
     ...(claudeCacheReviewSequence !== undefined ? { claudeCacheReviewSequence } : {}),
     // The sidebar shell snapshot/event does not carry detail-only annotations, so keep those
@@ -2203,6 +2283,12 @@ export function normalizeThreadShellSnapshot(
       : {}),
     ...(incoming.hasActionableProposedPlan !== undefined
       ? { hasActionableProposedPlan: incoming.hasActionableProposedPlan }
+      : {}),
+    ...(incoming.pendingBackgroundTaskCount !== undefined
+      ? { pendingBackgroundTaskCount: incoming.pendingBackgroundTaskCount }
+      : {}),
+    ...(incoming.latestReplyPreview !== undefined
+      ? { latestReplyPreview: incoming.latestReplyPreview }
       : {}),
     ...(previous?.pendingInteractions !== undefined
       ? { pendingInteractions: previous.pendingInteractions }
@@ -2315,6 +2401,26 @@ function attachmentPreviewRoutePath(attachmentId: string): string {
   return `/attachments/${encodeURIComponent(attachmentId)}`;
 }
 
+function imageAttachmentView(attachment: {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly sourcePath?: string | undefined;
+}): ChatImageAttachment {
+  const thumbnailUrl = toAttachmentThumbnailUrl(attachment.id);
+  return {
+    type: "image",
+    ...(attachment.sourcePath !== undefined ? { sourcePath: attachment.sourcePath } : {}),
+    id: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    previewUrl: toAttachmentPreviewUrl(attachmentPreviewRoutePath(attachment.id)),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+  };
+}
+
 export function resolveThreadSidebarMetadata(
   thread: Thread,
 ): Pick<
@@ -2362,15 +2468,19 @@ export function resolveThreadSidebarMetadata(
         session: thread.session,
       }),
     ),
-    // Thread-wide, so the sidebar keeps showing background work after a
-    // finished subagent wakes the agent into a newer turn.
-    pendingBackgroundWorkCount: Math.max(
-      derivePendingBackgroundWork({
-        activities: thread.activities,
-        latestTurn: thread.latestTurn,
-        session: thread.session,
-      })?.count ?? 0,
-      countOutstandingBackgroundWork({ activities: thread.activities, session: thread.session }),
-    ),
+    // The server's count covers threads whose detail is not live here; local
+    // activity is only a fallback for servers that do not send it. Thread-wide,
+    // so background work stays visible after a finished subagent wakes the
+    // agent into a newer turn.
+    pendingBackgroundWorkCount:
+      thread.pendingBackgroundTaskCount ??
+      Math.max(
+        derivePendingBackgroundWork({
+          activities: thread.activities,
+          latestTurn: thread.latestTurn,
+          session: thread.session,
+        })?.count ?? 0,
+        countOutstandingBackgroundWork({ activities: thread.activities, session: thread.session }),
+      ),
   };
 }

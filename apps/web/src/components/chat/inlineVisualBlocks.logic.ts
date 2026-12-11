@@ -7,7 +7,8 @@
 
 import { InlineVisualSpec } from "@synara/contracts";
 import { Schema } from "effect";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { getFormatLocale } from "~/i18n";
 
 const decodeSpec = Schema.decodeUnknownOption(Schema.fromJsonString(InlineVisualSpec));
 
@@ -18,11 +19,20 @@ export function decodeInlineVisualSpec(source: string): InlineVisualSpec | null 
 }
 
 const formatters = new Map<string, Intl.NumberFormat>();
-function numberFormat(minimumFractionDigits: number, maximumFractionDigits: number) {
-  const key = `${minimumFractionDigits}:${maximumFractionDigits}`;
+const DEFAULT_NUMBER_LOCALE = new Intl.NumberFormat().resolvedOptions().locale;
+function numberFormat(
+  minimumFractionDigits: number,
+  maximumFractionDigits: number,
+  locale: string | undefined,
+) {
+  const resolvedLocale = locale ?? DEFAULT_NUMBER_LOCALE;
+  const key = `${resolvedLocale}:${minimumFractionDigits}:${maximumFractionDigits}`;
   let format = formatters.get(key);
   if (format === undefined) {
-    format = new Intl.NumberFormat(undefined, { minimumFractionDigits, maximumFractionDigits });
+    format = new Intl.NumberFormat(resolvedLocale, {
+      minimumFractionDigits,
+      maximumFractionDigits,
+    });
     formatters.set(key, format);
   }
   return format;
@@ -39,12 +49,13 @@ export function formatVisualNumber(
     readonly prefix?: string | undefined;
     readonly unit?: string | undefined;
   } = {},
+  locale = getFormatLocale(),
 ): string {
   if (!Number.isFinite(value)) return "—";
   const maximum = options.decimals ?? (Number.isInteger(value) ? 0 : Math.abs(value) < 1 ? 4 : 2);
   const minimum = options.decimals ?? 0;
   const sign = value < 0 ? "-" : "";
-  const digits = numberFormat(minimum, maximum).format(Math.abs(value));
+  const digits = numberFormat(minimum, maximum, locale).format(Math.abs(value));
   const unit = options.unit ? (options.unit === "%" ? "%" : ` ${options.unit}`) : "";
   return `${sign}${options.prefix ?? ""}${digits}${unit}`;
 }
@@ -80,6 +91,7 @@ export type TableSort = { readonly column: number; readonly direction: "asc" | "
 export function sortTableRows(
   rows: ReadonlyArray<ReadonlyArray<TableCell>>,
   sort: TableSort,
+  locale = getFormatLocale(),
 ): ReadonlyArray<{ readonly index: number; readonly cells: ReadonlyArray<TableCell> }> {
   const indexed = rows.map((cells, index) => ({ index, cells }));
   if (sort === null) return indexed;
@@ -91,7 +103,7 @@ export function sortTableRows(
     const order =
       typeof a === "number" && typeof b === "number"
         ? a - b
-        : String(a).localeCompare(String(b), undefined, { numeric: true });
+        : String(a).localeCompare(String(b), locale, { numeric: true });
     return order === 0 ? left.index - right.index : order * direction;
   });
 }
@@ -101,6 +113,14 @@ export function sortTableRows(
 // it comes back. Bounded: the oldest entries go first.
 const READER_STATE_MAX = 2_000;
 const readerState = new Map<string, unknown>();
+
+function rememberReaderState(key: string, value: unknown): void {
+  readerState.delete(key);
+  readerState.set(key, value);
+  while (readerState.size > READER_STATE_MAX) {
+    readerState.delete(readerState.keys().next().value!);
+  }
+}
 
 export function useInlineVisualState<T>(
   key: string,
@@ -113,17 +133,15 @@ export function useInlineVisualState<T>(
         ? (initial as () => T)()
         : initial,
   );
+  // Only `update` changes the value, so this tracks it exactly and keeps the updater pure.
+  const latestRef = useRef(value);
   const update = useCallback(
     (next: T | ((previous: T) => T)) => {
-      setValue((previous) => {
-        const resolved = typeof next === "function" ? (next as (previous: T) => T)(previous) : next;
-        readerState.delete(key);
-        readerState.set(key, resolved);
-        while (readerState.size > READER_STATE_MAX) {
-          readerState.delete(readerState.keys().next().value!);
-        }
-        return resolved;
-      });
+      const resolved =
+        typeof next === "function" ? (next as (previous: T) => T)(latestRef.current) : next;
+      latestRef.current = resolved;
+      rememberReaderState(key, resolved);
+      setValue(() => resolved);
     },
     [key],
   );

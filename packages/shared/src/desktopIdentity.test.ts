@@ -1,3 +1,4 @@
+// Protects packaged app identity, immutable flavor routing and separate storage contracts.
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,9 +7,6 @@ import {
   resolveSynaraDesktopRuntimeFlavor,
   canOverrideDesktopSmokeUserData,
   SYNARA_SOURCE_DESKTOP_BUILD_MARKER,
-  SYNARA_BETA_BUNDLE_ID,
-  SYNARA_BETA_DESKTOP_ENTRY_URL,
-  SYNARA_BETA_DESKTOP_ORIGIN,
   SYNARA_CANARY_BUNDLE_ID,
   SYNARA_CANARY_DESKTOP_ENTRY_URL,
   SYNARA_CANARY_DESKTOP_ORIGIN,
@@ -20,7 +18,9 @@ import {
   SYNARA_DESKTOP_UPDATE_CHANNEL,
   SYNARA_DEVELOPMENT_BUNDLE_ID,
   SYNARA_PRODUCTION_BUNDLE_ID,
+  SYNARA_REMOTE_BUNDLE_ID,
   synaraDesktopIdentity,
+  synaraSourceDesktopIdentity,
 } from "./desktopIdentity";
 
 describe("desktopIdentity", () => {
@@ -31,17 +31,27 @@ describe("desktopIdentity", () => {
     expect(synaraDesktopIdentity("development").bundleId).toBe(SYNARA_DEVELOPMENT_BUNDLE_ID);
   });
 
+  it("keeps source Remote launches off the installed apps' privacy identity", () => {
+    const remote = synaraSourceDesktopIdentity(synaraDesktopIdentity("remote"));
+    expect(remote).toEqual({
+      ...synaraDesktopIdentity("remote"),
+      displayName: "Synara Remote (Source)",
+      bundleId: `${SYNARA_REMOTE_BUNDLE_ID}.source`,
+    });
+    for (const flavor of ["development", "canary", "cua"] as const) {
+      expect(synaraSourceDesktopIdentity(synaraDesktopIdentity(flavor))).toEqual(
+        synaraDesktopIdentity(flavor),
+      );
+    }
+  });
+
   it("uses the exact packaged renderer origin and entry URL", () => {
     expect(SYNARA_DESKTOP_ORIGIN).toBe("synara://app");
     expect(SYNARA_DESKTOP_ENTRY_URL).toBe("synara://app/index.html");
   });
 
-  it("uses the isolated Synara desktop update channel", () => {
-    expect(SYNARA_DESKTOP_UPDATE_CHANNEL).toBe("synara");
-  });
-
-  it("matches the beta update channel to prerelease tags and keeps synara otherwise", () => {
-    expect(desktopUpdateChannel("beta")).toBe("beta");
+  it("matches the Remote update channel to prerelease tags and keeps synara otherwise", () => {
+    expect(desktopUpdateChannel("remote")).toBe("remote");
     expect(desktopUpdateChannel("production")).toBe(SYNARA_DESKTOP_UPDATE_CHANNEL);
     expect(desktopUpdateChannel("canary")).toBe(SYNARA_DESKTOP_UPDATE_CHANNEL);
     expect(desktopUpdateChannel("development")).toBe(SYNARA_DESKTOP_UPDATE_CHANNEL);
@@ -81,21 +91,23 @@ describe("desktopIdentity", () => {
     });
   });
 
-  it("gives Beta a fully separate desktop identity and storage profile", () => {
-    expect(SYNARA_BETA_BUNDLE_ID).toBe("com.emanueledipietro.synara.beta");
-    expect(SYNARA_BETA_DESKTOP_ORIGIN).toBe("synara-beta://app");
-    expect(SYNARA_BETA_DESKTOP_ENTRY_URL).toBe("synara-beta://app/index.html");
-    expect(synaraDesktopIdentity("beta")).toEqual({
-      flavor: "beta",
-      displayName: "Synara Beta",
-      bundleId: SYNARA_BETA_BUNDLE_ID,
-      scheme: "synara-beta",
-      origin: SYNARA_BETA_DESKTOP_ORIGIN,
-      entryUrl: SYNARA_BETA_DESKTOP_ENTRY_URL,
-      userDataDirectoryName: "synara-beta",
-      defaultHomeDirectoryName: ".synara-beta",
+  it("gives Remote its own app, account service, protocol, storage and updater identity", () => {
+    expect(synaraDesktopIdentity("remote")).toEqual({
+      flavor: "remote",
+      displayName: "Synara Remote",
+      bundleId: "com.emanueledipietro.synara.remote",
+      scheme: "synara-remote",
+      origin: "synara-remote://app",
+      entryUrl: "synara-remote://app/index.html",
+      userDataDirectoryName: "synara-remote",
+      defaultHomeDirectoryName: ".synara-remote",
+      defaultAccountUrl: "https://synara-account-api-trial.synara-orgs.workers.dev",
       usesScriptedUpdates: false,
     });
+    expect(SYNARA_REMOTE_BUNDLE_ID).toBe("com.emanueledipietro.synara.remote");
+    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: "remote" })).toBe(
+      "remote",
+    );
   });
 
   it("selects explicit source flavors without changing packaged Stable", () => {
@@ -121,26 +133,25 @@ describe("desktopIdentity", () => {
       "cua",
     );
     expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: "CUA" })).toBe("cua");
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: "beta" })).toBe(
-      "beta",
-    );
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: " beta " })).toBe(
-      "beta",
-    );
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: "beta" })).toBe(
-      "beta",
-    );
   });
+
+  it.each([false, true])(
+    "rejects a retired Beta source launch (development: %s)",
+    (isDevelopment) => {
+      expect(() =>
+        resolveSynaraDesktopFlavor({ isDevelopment, requestedFlavor: " beta " }),
+      ).toThrow("Synara Beta has been retired");
+    },
+  );
 
   it("isolates development and Canary homes from packaged Stable", () => {
     expect(synaraDesktopIdentity("development").defaultHomeDirectoryName).toBe(".synara-dev");
     expect(synaraDesktopIdentity("canary").defaultHomeDirectoryName).toBe(".synara-canary");
     expect(synaraDesktopIdentity("cua").defaultHomeDirectoryName).toBe(".synara-cua");
-    expect(synaraDesktopIdentity("beta").defaultHomeDirectoryName).toBe(".synara-beta");
     expect(synaraDesktopIdentity("production").defaultHomeDirectoryName).toBe(".synara");
   });
 
-  it.each(["production", "canary", "cua", "beta"] as const)(
+  it.each(["production", "canary", "cua", "remote"] as const)(
     "uses the immutable %s package flavor despite inherited source settings",
     (packagedFlavor) => {
       expect(
@@ -183,7 +194,7 @@ describe("desktopIdentity", () => {
     ).toBe("canary");
   });
 
-  it.each(["development", "CUA", null])(
+  it.each(["development", "CUA", "beta", null])(
     "rejects malformed packaged identity %j before opening any profile",
     (packagedFlavor) => {
       expect(() =>
@@ -198,7 +209,7 @@ describe("desktopIdentity", () => {
 
   it("isolates smoke profiles only for source launches or isolated packages", () => {
     expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "cua" })).toBe(true);
-    expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "beta" })).toBe(true);
+    expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "remote" })).toBe(true);
     expect(
       canOverrideDesktopSmokeUserData({
         sourceBuildMarker: SYNARA_SOURCE_DESKTOP_BUILD_MARKER,

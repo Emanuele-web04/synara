@@ -10,6 +10,7 @@ import {
   KeybindingRule,
   KeybindingsConfig,
   MAX_KEYBINDINGS_COUNT,
+  MAX_KEYBINDING_VALUE_LENGTH,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
   STATIC_KEYBINDING_COMMANDS,
@@ -130,6 +131,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
   { key: "mod+shift+j", command: "terminal.workspace.newFullWidth" },
   { key: "mod+w", command: "terminal.workspace.closeActive", when: "terminalWorkspaceOpen" },
+  // With no terminal focused and no workspace open, Cmd/Ctrl+W owns the regular
+  // chat surface instead of Electron's native window-close role: it closes the
+  // active open-thread tab like a browser tab.
+  { key: "mod+w", command: "threadTab.close", when: "!terminalFocus && !terminalWorkspaceOpen" },
   // Keep workspace tabs on literal Ctrl so Cmd+1…9 remains consistent app navigation
   // on macOS even when a thread was opened directly as a full-width terminal.
   { key: "ctrl+1", command: "terminal.workspace.terminal", when: "terminalWorkspaceOpen" },
@@ -243,7 +248,84 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "ctrl+alt+p", command: "git.commitAndPush", when: "!terminalFocus && !isMac" },
   { key: "mod+o", command: "editor.openFavorite" },
   { key: "mod+s", command: "editor.file.save", when: "!terminalFocus" },
+  // In-app code editor. The editor only runs these while it has focus; the guard keeps
+  // F-keys flowing to terminal programs. Go to symbol, Go to line and Show problems ship
+  // unassigned: their usual chords (Mod+Shift+O / Mod+G / Mod+Shift+M) already add a
+  // project, toggle the terminal and open the model picker.
+  { key: "f1", command: "editor.commands", when: "!terminalFocus" },
+  { key: "f2", command: "editor.rename", when: "!terminalFocus" },
+  { key: "f12", command: "editor.goToDefinition", when: "!terminalFocus" },
+  { key: "shift+f12", command: "editor.findReferences", when: "!terminalFocus" },
+  { key: "mod+.", command: "editor.quickFix", when: "!terminalFocus" },
+  { key: "f5", command: "editor.debug.start", when: "!terminalFocus" },
+  { key: "shift+f5", command: "editor.debug.stop", when: "!terminalFocus" },
+  { key: "f9", command: "editor.debug.toggleBreakpoint", when: "!terminalFocus" },
+  { key: "f10", command: "editor.debug.stepOver", when: "!terminalFocus" },
+  { key: "f11", command: "editor.debug.stepInto", when: "!terminalFocus" },
+  { key: "shift+f11", command: "editor.debug.stepOut", when: "!terminalFocus" },
 ];
+
+const BUILT_IN_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(STATIC_KEYBINDING_COMMANDS);
+const MAX_KEYBINDING_WHEN_LENGTH = 256;
+const SCRIPT_RUN_COMMAND_REGEX = /^script\.[a-z0-9][a-z0-9-]{0,23}\.run$/;
+
+function isValidKeybindingCommand(command: unknown): command is KeybindingRule["command"] {
+  return (
+    typeof command === "string" &&
+    (BUILT_IN_KEYBINDING_COMMANDS.has(command) || SCRIPT_RUN_COMMAND_REGEX.test(command))
+  );
+}
+
+/**
+ * Fast-path validation and compilation for plain keybinding rules.
+ * Mirrors `KeybindingRule` + `ResolvedKeybindingFromConfig` without invoking the Effect Schema
+ * interpreter for every built-in or persisted rule during server startup; non-matching or unusual
+ * entries fall back to Schema so diagnostics stay identical.
+ */
+function tryFastDecodeAndCompileKeybindingEntry(
+  entry: unknown,
+): { readonly rule: KeybindingRule; readonly resolved: ResolvedKeybindingRule } | null {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return null;
+  }
+  const candidate = entry as {
+    readonly key?: unknown;
+    readonly command?: unknown;
+    readonly when?: unknown;
+  };
+  if (typeof candidate.key !== "string" || !isValidKeybindingCommand(candidate.command)) {
+    return null;
+  }
+  const key = candidate.key.trim();
+  if (key.length === 0 || key.length > MAX_KEYBINDING_VALUE_LENGTH) {
+    return null;
+  }
+  let when: string | undefined;
+  if ("when" in candidate) {
+    if (typeof candidate.when !== "string") {
+      return null;
+    }
+    const trimmedWhen = candidate.when.trim();
+    if (trimmedWhen.length === 0 || trimmedWhen.length > MAX_KEYBINDING_WHEN_LENGTH) {
+      return null;
+    }
+    when = trimmedWhen;
+  }
+  const rule: KeybindingRule =
+    when === undefined
+      ? { key, command: candidate.command }
+      : { key, command: candidate.command, when };
+  const resolved = compileResolvedKeybindingRule(rule);
+  if (
+    resolved === null ||
+    resolved.shortcut.key.length === 0 ||
+    resolved.shortcut.key.length > MAX_KEYBINDING_VALUE_LENGTH ||
+    resolved.shortcut.key.trim() !== resolved.shortcut.key
+  ) {
+    return null;
+  }
+  return { rule, resolved };
+}
 
 /** @internal - Exported for testing */
 export function compileResolvedKeybindingRule(rule: KeybindingRule): ResolvedKeybindingRule | null {
@@ -255,6 +337,11 @@ export function compileResolvedKeybindingsConfig(
 ): ResolvedKeybindingsConfig {
   const compiled: Mutable<ResolvedKeybindingsConfig> = [];
   for (const rule of config) {
+    const fast = tryFastDecodeAndCompileKeybindingEntry(rule);
+    if (fast !== null) {
+      compiled.push(fast.resolved);
+      continue;
+    }
     const result = Schema.decodeExit(ResolvedKeybindingFromConfig)(rule);
     if (result._tag === "Success") {
       compiled.push(result.value);
@@ -331,7 +418,6 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
-const BUILT_IN_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(STATIC_KEYBINDING_COMMANDS);
 const DEFAULT_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set(
   DEFAULT_KEYBINDINGS.map((rule) => rule.command),
 );
@@ -861,6 +947,10 @@ function decodeKeybindingEntry(
 ):
   | { readonly _tag: "rule"; readonly rule: KeybindingRule }
   | { readonly _tag: "invalid"; readonly detail: string } {
+  const fast = tryFastDecodeAndCompileKeybindingEntry(entry);
+  if (fast !== null) {
+    return { _tag: "rule", rule: fast.rule };
+  }
   const decodedRule = Schema.decodeUnknownExit(KeybindingRule)(entry);
   if (decodedRule._tag === "Failure") {
     return { _tag: "invalid", detail: Cause.pretty(decodedRule.cause) };

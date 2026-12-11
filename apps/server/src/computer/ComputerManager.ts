@@ -5,14 +5,16 @@ import { ComputerControlState } from "./ComputerControlState.ts";
 import { computerApprovalGate } from "./ComputerApprovalGate.ts";
 import { currentComputerTask } from "./computerTaskContext.ts";
 import { CursorActivity } from "./cursorActivity.ts";
-import { waitForWindow } from "./waitForWindow.ts";
-import { observedComputerTargetNode } from "./computerElementIdentity.ts";
+import { boundedLaunchRead, waitForWindow } from "./waitForWindow.ts";
+import { observedComputerTargetNode, observedScrollViewport } from "./computerElementIdentity.ts";
 import {
   ComputerId,
   ComputerPoint,
   ComputerScreenSize,
+  COMPUTER_APP_LIST_MAX_LENGTH,
   COMPUTER_PROVISION_SUMMARY_MAX_LENGTH,
   COMPUTER_TEXT_MAX_LENGTH,
+  COMPUTER_WINDOW_LIST_MAX_LENGTH,
   ThreadId,
   type ComputerAccessibilityTreeResult,
   type ComputerActionResult,
@@ -68,6 +70,7 @@ import {
   type ComputerAgentDialect,
   type ComputerBackend,
   type ComputerBackendActionResult,
+  type ComputerBackendState,
   type ComputerBrowserCallResult,
   type ComputerCaptureRequest,
   type ComputerClipboardPayload,
@@ -87,6 +90,7 @@ import {
 } from "./computerCallContext.ts";
 import {
   rectContainsPoint,
+  rectsOverlap,
   topmostWindowAtPoint,
   windowsCoveringPoint,
 } from "./computerGeometry.ts";
@@ -686,9 +690,12 @@ export class ComputerManager {
   private async deniedMatchForPid(
     pid: number,
     name: string | undefined,
+    bundleId?: string,
   ): Promise<ReturnType<typeof computerDenylistMatch>> {
-    const direct = computerDenylistMatch({ name });
-    if (direct) return direct;
+    const direct = computerDenylistMatch({ name, bundleId });
+    // The app-level menu already resolved this process from a fresh list.
+    // Other pid-grain callers can still recover a missing bundle id by pid.
+    if (direct || bundleId) return direct;
     const owner = (await this.runningAppsForDenylist()).find((candidate) => candidate.pid === pid);
     if (owner === undefined) return undefined;
     return computerDenylistMatch({
@@ -1295,8 +1302,11 @@ export class ComputerManager {
    * open a window?" without paying for a read it would otherwise not need: the
    * baseline is whatever the last read already saw.
    */
-  private async readWindows(): Promise<readonly ComputerWindow[]> {
-    const windows = await this.backend.listWindows();
+  private async readWindows(options?: {
+    readonly fresh?: boolean;
+    readonly requireComplete?: boolean;
+  }): Promise<readonly ComputerWindow[]> {
+    const windows = await this.backend.listWindows(options);
     this.lastKnownWindowIds = windowIdSet(windows);
     this.lastKnownWindows = new Map(windows.map((window) => [window.id, window]));
     this.rememberObservedAppNames(windows);
@@ -1332,8 +1342,11 @@ export class ComputerManager {
       /** Walk the accessibility tree. Defaults to whatever `includeText` asked for. */
       readonly includeTree?: boolean;
       readonly windowId?: string;
+      readonly expectedWindowTitle?: string;
     } = {},
-  ): Promise<ComputerState> {
+  ): Promise<ComputerBackendState> {
+    if (options.expectedWindowTitle !== undefined && !options.windowId)
+      throw new ComputerBackendError("Verifying a window title requires an exact window ID.");
     this.engageBackend();
     // A scoped read of a denied window refuses outright — its accessibility
     // tree carries field values. An unscoped read refuses only what it would
@@ -1362,6 +1375,9 @@ export class ComputerManager {
           : {}),
         includeTree: options.includeTree ?? options.includeText === true,
         ...(options.windowId ? { windowId: options.windowId } : {}),
+        ...(options.expectedWindowTitle !== undefined
+          ? { expectedWindowTitle: options.expectedWindowTitle }
+          : {}),
       }),
       this.backend.availability(),
     ]);
@@ -1839,7 +1855,7 @@ export class ComputerManager {
       assertDesktopOperationActive();
       this.assertDrivenAppAllowed(app);
       this.spaceBroker.assertNativeLaunchAllowed(agentThreadId(threadId));
-      const result = await timedComputerLeg("dispatch", () =>
+      let result = await timedComputerLeg("dispatch", () =>
         this.backend.launchApp(app, args, options),
       );
       const owner = agentThreadId(threadId);
@@ -1858,9 +1874,16 @@ export class ComputerManager {
         this.publishCached(owner);
       }
       this.emitAction(threadId, "computer_launch_app");
-      if (!result.window && result.windowStatus !== "no_usable_window" && waitForWindowMs > 0) {
+      const deadline = performance.now() + Math.min(waitForWindowMs, 2_000);
+      const checkReadiness =
+        !result.window && result.windowStatus !== "no_usable_window" && waitForWindowMs > 0;
+      let observedWindows: readonly ComputerWindow[] | undefined;
+      if (checkReadiness) {
         const readiness = await waitForWindow(
-          () => this.readWindows(),
+          async () => {
+            observedWindows = await this.readWindows({ fresh: true });
+            return observedWindows;
+          },
           app,
           waitForWindowMs,
           desktopOperationSignal(),
@@ -1878,7 +1901,27 @@ export class ComputerManager {
             windowReason: "input_unavailable" as const,
           };
         });
-        return { ...result, ...readiness };
+        result = { ...result, ...readiness };
+      }
+      const remainingMs = Math.floor(deadline - performance.now());
+      if (
+        remainingMs > 0 &&
+        (!checkReadiness || observedWindows !== undefined) &&
+        !options?.hidden &&
+        !result.window &&
+        result.windowStatus === "no_usable_window" &&
+        (result.windowReason === "input_unavailable" || result.windowReason === "ambiguous") &&
+        this.agentDialect === "macos" &&
+        result.pid !== undefined &&
+        /^[a-zA-Z][\w-]*(\.[\w-]+)+$/.test(app)
+      ) {
+        const visible = await this.observeVisibleLaunchWindow(
+          app,
+          result.pid,
+          observedWindows,
+          remainingMs,
+        );
+        if (visible) result = { ...result, visibleWindowObserved: true };
       }
       return {
         ...result,
@@ -1887,12 +1930,141 @@ export class ComputerManager {
     });
   }
 
+  private observeVisibleLaunchWindow(
+    bundleId: string,
+    pid: number,
+    observedWindows: readonly ComputerWindow[] | undefined,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    return boundedLaunchRead(
+      async (signal) => {
+        const windows = observedWindows ?? (await this.backend.listWindows({ fresh: true }));
+        const candidates = windows.filter(
+          (window) =>
+            window.pid === pid &&
+            window.visible &&
+            !window.minimized &&
+            window.onCurrentSpace === true &&
+            !computerDenylistMatch({ name: window.appName }),
+        );
+        if (!candidates.length) return false;
+        signal.throwIfAborted();
+        // The driver's launch receipt may echo the requested bundle ID. Confirm
+        // the live owner independently and cross-check the visible window IDs.
+        const {
+          apps,
+          windows: visible,
+          truncated,
+          availability,
+        } = await this.getAccessibilityTree();
+        const requested = bundleId.toLowerCase();
+        const owners = apps.filter(
+          (entry) => entry.pid === pid || entry.bundleId?.toLowerCase() === requested,
+        );
+        const owner = owners[0];
+        if (
+          truncated ||
+          availability.kind !== "available" ||
+          owners.length !== 1 ||
+          owner?.pid !== pid ||
+          owner.bundleId?.toLowerCase() !== requested ||
+          computerDenylistMatch(owner)
+        )
+          return false;
+        return candidates.some((window) =>
+          visible.some((row) => row.id === window.id && row.pid === pid && row.onScreen !== false),
+        );
+      },
+      timeoutMs,
+      desktopOperationSignal(),
+      false,
+    );
+  }
+
   async listApps(): Promise<ComputerListAppsResult> {
     this.engageBackend();
     const listApps = this.backend.listApps?.bind(this.backend);
     if (!listApps) throw new ComputerBackendError("This backend cannot enumerate applications.");
     const [availability, apps] = await Promise.all([this.backend.availability(), listApps()]);
     return { computerId: this.computerId, apps, availability };
+  }
+
+  /** Match a fresh running-app identity against all observed windows, including off-Space siblings. */
+  async resolveBundleWindow(
+    bundleId: string,
+    windowTitle?: string,
+    preferAppWindow = false,
+  ): Promise<string> {
+    this.assertDrivenAppAllowed(bundleId);
+    const [windows, inventory] = await Promise.all([
+      this.readWindows({ fresh: true, requireComplete: true }),
+      this.getAccessibilityTree(),
+    ]);
+    const { apps, availability } = inventory;
+    if (availability.kind !== "available") {
+      throw new ComputerBackendError(
+        "message" in availability ? availability.message : "Computer control is unavailable.",
+        { setupRequired: availability.kind === "permission-required" },
+      );
+    }
+    if (this.agentDialect !== "macos") {
+      throw new ComputerBackendError("Selecting a running app by bundle_id requires macOS.");
+    }
+    const requestedId = bundleId.toLowerCase();
+    const owners = apps.filter((app) => app.bundleId?.toLowerCase() === requestedId);
+    const ownerPids = new Set(owners.map((app) => app.pid));
+    const identities = apps.filter((app) => ownerPids.has(app.pid));
+    const candidates = windows.filter(
+      (window) => window.pid !== undefined && ownerPids.has(window.pid),
+    );
+    // Refuse protected identities before printing a candidate title, even on an incomplete inventory.
+    for (const app of identities) {
+      const denied = computerDenylistMatch(app);
+      if (denied) throw new ComputerDenylistError(denied.app, denied.matched);
+    }
+    for (const window of candidates) this.assertDrivenAppAllowed(window.appName ?? window.id);
+    if (
+      inventory.truncated ||
+      apps.length >= COMPUTER_APP_LIST_MAX_LENGTH ||
+      inventory.windows.length >= COMPUTER_WINDOW_LIST_MAX_LENGTH ||
+      windows.length >= COMPUTER_WINDOW_LIST_MAX_LENGTH ||
+      identities.length !== owners.length
+    ) {
+      throw new ComputerTargetError({
+        code: "computer_target_ambiguous",
+        message:
+          "Desktop inventory could not establish a unique bundle identity. Check computer_list_windows for an exact window_id.",
+      });
+    }
+    const matches =
+      windowTitle === undefined
+        ? candidates
+        : candidates.filter((window) => window.title === windowTitle);
+    if (matches.length === 0) {
+      throw new ComputerTargetError({
+        code: "computer_target_not_found",
+        message:
+          windowTitle === undefined
+            ? "No window was observed for the requested running bundle. Check computer_list_windows."
+            : "No window matched that exact title in the requested running bundle. Check computer_list_windows.",
+      });
+    }
+    if (owners.length !== 1 || matches.length !== 1) {
+      const owner = owners[0];
+      if (preferAppWindow && windowTitle === undefined && owners.length === 1 && owner) {
+        assertDesktopOperationActive();
+        const appWindow = await this.backend.readAppWindow?.(owner.pid, bundleId);
+        assertDesktopOperationActive();
+        if (appWindow !== undefined && matches.some((window) => window.id === appWindow))
+          return appWindow;
+      }
+      const ids = matches.slice(0, 8).map(({ id, title }) => ({ id, title }));
+      throw new ComputerTargetError({
+        code: "computer_target_ambiguous",
+        message: `Choose an exact window_id for this bundle. Observed windows: ${JSON.stringify(ids)}`,
+      });
+    }
+    return matches[0]!.id;
   }
 
   /**
@@ -1960,10 +2132,13 @@ export class ComputerManager {
     path: readonly string[],
     authorization?: ComputerForegroundAuthorization,
   ): Promise<ComputerActionResult> {
+    let nativeOwnsRestore = false;
     return this.withForegroundRestore(
       threadId,
-      () =>
+      (previousWindowId) =>
         withDesktopDeliveryMode("foreground", async () => {
+          nativeOwnsRestore =
+            "bundleId" in target && this.backend.supportsForegroundAppMenu === true;
           const invoke = this.backend.invokeMenu?.bind(this.backend);
           if (!invoke) throw new ComputerBackendError("This backend cannot invoke menu items.");
           if ("windowId" in target) {
@@ -1986,33 +2161,47 @@ export class ComputerManager {
           const resolved = await timedComputerLeg("resolve", () =>
             this.resolveMenuAppTarget(target),
           );
-          const consentKey = "app" in target ? target.app : (resolved.name ?? `pid ${target.pid}`);
+          const consentKey =
+            "app" in target ? target.app : (resolved.name ?? `pid ${resolved.pid}`);
           this.assertDrivenAppAllowed(consentKey);
           if (agentThreadId(threadId) !== undefined) {
-            const denied = await this.deniedMatchForPid(resolved.pid, resolved.name);
+            const denied = await this.deniedMatchForPid(
+              resolved.pid,
+              resolved.name,
+              resolved.bundleId,
+            );
             if (denied) throw new ComputerDenylistError(denied.app, denied.matched);
           }
           await this.assertSpaceAppMutationAllowed(threadId, resolved.pid);
           const result = await timedComputerLeg("dispatch", () =>
-            invoke({ pid: resolved.pid }, path),
+            invoke(
+              {
+                pid: resolved.pid,
+                ...(nativeOwnsRestore && resolved.bundleId
+                  ? { foregroundBundle: resolved.bundleId, previousWindowId }
+                  : {}),
+              },
+              path,
+            ),
           );
           return this.actionResult(threadId, "computer_invoke_menu", undefined, result);
         }),
       authorization,
+      () => nativeOwnsRestore,
     );
   }
 
   /**
    * The live process an application-level menu target names. An `app` is
    * resolved through the same running-app inventory the consent path
-   * consults — exact name or bundle id, case-insensitive — and refuses when
-   * nothing matches; a `pid` is passed through with whatever name the
+   * consults — exactly one running match by name or bundle id, case-insensitive,
+   * in a complete listing. A `pid` is passed through with whatever name the
    * inventory has for it, because an unknown pid is the driver's refusal to
    * make, matching set_app_visibility.
    */
   private async resolveMenuAppTarget(
     target: Exclude<ComputerMenuTarget, { readonly windowId: string }>,
-  ): Promise<{ readonly pid: number; readonly name?: string }> {
+  ): Promise<Pick<ComputerApp, "pid" | "bundleId"> & { readonly name?: string }> {
     const listApps = this.backend.listApps?.bind(this.backend);
     if (listApps === undefined) {
       throw new ComputerBackendError(
@@ -2029,17 +2218,34 @@ export class ComputerManager {
         });
       }
       const owner = (await listApps()).find((app) => app.pid === target.pid && app.running);
-      return { pid: target.pid, ...(owner !== undefined ? { name: owner.name } : {}) };
+      return owner ?? { pid: target.pid };
     }
-    const spelling = target.app.trim();
-    const owner = (await listApps()).find(
+    const spelling = ("bundleId" in target ? target.bundleId : target.app).trim();
+    const requested = spelling.toLowerCase();
+    const apps = await listApps();
+    const owners = apps.filter(
       (app) =>
         app.running &&
-        (app.name.trim().toLowerCase() === spelling.toLowerCase() ||
-          (app.bundleId !== undefined && app.bundleId.toLowerCase() === spelling.toLowerCase())),
+        (app.bundleId?.toLowerCase() === requested ||
+          ("app" in target && app.name.trim().toLowerCase() === requested)),
     );
+    const owner = owners[0];
+    if (
+      apps.length >= COMPUTER_APP_LIST_MAX_LENGTH ||
+      owners.length > 1 ||
+      (owner &&
+        (!Number.isSafeInteger(owner.pid) ||
+          owner.pid <= 0 ||
+          apps.some((other) => other !== owner && other.running && other.pid === owner.pid)))
+    ) {
+      throw new ComputerTargetError({
+        code: "computer_target_ambiguous",
+        message:
+          "The app inventory cannot establish a unique menu target. Choose an exact observed pid or window_id.",
+      });
+    }
     if (owner === undefined) throw menuAppNotFoundError(spelling);
-    return { pid: owner.pid, name: owner.name };
+    return owner;
   }
 
   /**
@@ -2557,8 +2763,9 @@ export class ComputerManager {
    */
   async withForegroundRestore<T>(
     threadId: string | undefined,
-    action: () => Promise<T>,
+    action: (previousWindowId: string | null) => Promise<T>,
     authorization?: ComputerForegroundAuthorization,
+    nativeOwnsRestore?: () => boolean,
   ): Promise<T> {
     currentComputerCall()?.timing?.count("foreground_excursion");
     return this.withDesktopControl(
@@ -2571,11 +2778,11 @@ export class ComputerManager {
           | { readonly ok: true; readonly value: T }
           | { readonly ok: false; readonly error: unknown };
         try {
-          outcome = { ok: true, value: await action() };
+          outcome = { ok: true, value: await action(previousId) };
         } catch (error) {
           outcome = { ok: false, error };
         }
-        if (previousId !== null) {
+        if (previousId !== null && !nativeOwnsRestore?.()) {
           const raise = this.backend.raiseWindow?.bind(this.backend);
           if (raise && this.backendCapabilities.raise) {
             let frontmost: string | null | undefined;
@@ -2801,7 +3008,7 @@ export class ComputerManager {
       return this.actionResult(
         threadId,
         "computer_scroll",
-        resolved?.point,
+        observedScrollViewport(target) ? undefined : resolved?.point,
         result,
         resolved?.windowId,
       );
@@ -2927,6 +3134,9 @@ export class ComputerManager {
       if (
         before !== undefined &&
         observedWindowId !== undefined &&
+        // A retained clipped ref authorizes one vertical gesture. A calibration
+        // probe could otherwise dispatch even the vertical part of a diagonal.
+        !observedScrollViewport(target) &&
         !measured(plannedRoute(0)) &&
         Math.abs(deltaY) > SCROLL_PROBE_TRIGGER_PX
       ) {
@@ -2976,7 +3186,8 @@ export class ComputerManager {
               windowKey(remainderRoute),
               durableKey(remainderRoute),
             );
-            after = remainderLeg.capture ?? after;
+            // The probe frame predates the second input and cannot ground the next action.
+            after = remainderLeg.capture;
             traveledY =
               probeLeg.traveled !== undefined && remainderLeg.traveled !== undefined
                 ? probeLeg.traveled + remainderLeg.traveled
@@ -3020,7 +3231,7 @@ export class ComputerManager {
       const base = this.actionResult(
         threadId,
         "computer_scroll",
-        resolved?.point,
+        observedScrollViewport(target) ? undefined : resolved?.point,
         result,
         resolved?.windowId,
       );
@@ -3334,6 +3545,7 @@ export class ComputerManager {
     threadId: string | undefined,
     text: string,
     target: ComputerTarget,
+    options?: { readonly exactLabel?: boolean },
   ): Promise<ComputerActionResult> {
     if (!this.supportsFocusNeutralSemanticText) {
       throw new ComputerBackendError(
@@ -3346,7 +3558,7 @@ export class ComputerManager {
     const windowId = target.windowId;
     return this.withBackgroundWindowControl(threadId, windowId, async () => {
       const resolved = await timedComputerLeg("resolve", () =>
-        this.resolveSemanticTarget(target, true),
+        this.resolveSemanticTarget(target, true, options?.exactLabel),
       );
       assertDesktopOperationActive();
       const result = await timedComputerLeg("dispatch", () =>
@@ -3545,11 +3757,17 @@ export class ComputerManager {
     threadId: string | undefined,
     target: ComputerTarget,
     value: string,
+    options?: { readonly exactLabel?: boolean },
   ): Promise<ComputerActionResult> {
     return this.withSemanticControl(threadId, target.windowId, async () => {
       // Preferred over click-then-type when the target carries a live element
       // token: one atomic write instead of focus plus keystrokes.
-      const resolved = await this.prepareSemanticDispatch(target, threadId);
+      const resolved = await this.prepareSemanticDispatch(
+        target,
+        threadId,
+        false,
+        options?.exactLabel,
+      );
       const result = await timedComputerLeg("dispatch", () =>
         this.backend.setValue(resolved, value),
       );
@@ -3567,9 +3785,15 @@ export class ComputerManager {
     threadId: string | undefined,
     target: ComputerTarget,
     action: string,
+    options?: { readonly exactLabel?: boolean },
   ): Promise<ComputerActionResult> {
     return this.withBackgroundProcessControl(threadId, target.windowId, async () => {
-      const resolved = await this.prepareSemanticDispatch(target, threadId);
+      const resolved = await this.prepareSemanticDispatch(
+        target,
+        threadId,
+        false,
+        options?.exactLabel,
+      );
       const result = await timedComputerLeg("dispatch", () =>
         this.backend.performAction(resolved, action),
       );
@@ -4837,9 +5061,10 @@ export class ComputerManager {
     target: ComputerTarget,
     threadId: string | undefined,
     allowUniqueTextTarget = false,
+    exactLabel = false,
   ): Promise<ComputerResolvedTarget> {
     const resolved = await timedComputerLeg("resolve", () =>
-      this.resolveSemanticTarget(target, allowUniqueTextTarget),
+      this.resolveSemanticTarget(target, allowUniqueTextTarget, exactLabel),
     );
     if (this.canUseBackgroundTarget() && target.windowId) {
       await this.assertWindowInputAllowed(threadId, target.windowId);
@@ -4911,6 +5136,7 @@ export class ComputerManager {
   private async resolveSemanticTarget(
     target: ComputerTarget,
     allowUniqueTextTarget = false,
+    exactLabel = false,
   ): Promise<ComputerResolvedTarget> {
     const unnamedTarget = target.label === undefined && target.role === undefined;
     // Without a label or role the query matches every control in scope, and
@@ -4956,53 +5182,61 @@ export class ComputerManager {
       reuseRecentTree: true,
       ...(target.windowId ? { windowId: target.windowId } : {}),
     });
-    if (!state.root) {
-      throw new ComputerTargetError({
-        code: "computer_target_not_found",
-        message: "Computer accessibility state did not include a target tree.",
-        notFound: true,
-      });
-    }
-    const resolve = (root: NonNullable<ComputerState["root"]>): ComputerResolvedTarget => ({
-      target,
-      ...(unnamedTarget
-        ? resolveComputerUniqueTextTarget(root, target.windowId!, allowUniqueTextTarget)
-        : resolveComputerSemanticTarget(root, target, allowUniqueTextTarget)),
-    });
+    const resolve = (root: ComputerState["root"]): ComputerResolvedTarget => {
+      if (!root) {
+        throw new ComputerTargetError({
+          code: "computer_target_not_found",
+          message: "Computer accessibility state did not include a target tree.",
+          notFound: true,
+        });
+      }
+      return {
+        target,
+        ...(unnamedTarget
+          ? resolveComputerUniqueTextTarget(root, target.windowId!, allowUniqueTextTarget)
+          : resolveComputerSemanticTarget(root, target, allowUniqueTextTarget, exactLabel)),
+      };
+    };
     try {
       return resolve(state.root);
     } catch (error) {
+      let targetError: unknown = error;
       // A tree served from the recent cache can miss a control that only just
       // appeared. Pay for one fresh walk before declaring it absent; on a
       // genuinely-missing target the extra walk is a rare error-path cost.
       // Other failure shapes (ambiguity, bad target) retrying cannot fix.
-      if (error instanceof ComputerTargetError && error.code === "computer_target_not_found") {
+      if (
+        state.reusedTree &&
+        targetError instanceof ComputerTargetError &&
+        targetError.code === "computer_target_not_found"
+      ) {
         state = await this.backend.getState({
           includeTree: true,
           ...(target.windowId ? { windowId: target.windowId } : {}),
         });
         try {
-          if (state.root) return resolve(state.root);
+          return resolve(state.root);
         } catch (freshError) {
           // The miss is confirmed against fresh state; report its candidates.
-          if (freshError instanceof ComputerTargetError) error = freshError;
+          if (freshError instanceof ComputerTargetError) targetError = freshError;
         }
       }
       // A truncated tree may simply not contain the control: name the narrow
       // query so the miss is recoverable instead of a dead end.
       if (
-        error instanceof ComputerTargetError &&
-        error.code === "computer_target_not_found" &&
+        targetError instanceof ComputerTargetError &&
+        targetError.code === "computer_target_not_found" &&
         state.root?.truncated === true
       ) {
         throw new ComputerTargetError({
-          code: error.code,
-          message: `${error.message} The accessibility tree was truncated; use computer_get_state with label_contains to narrow the list and check whether the control is present.`,
-          candidates: error.candidates,
+          code: targetError.code,
+          message: `${targetError.message} The accessibility tree was truncated; use computer_get_state with label_contains to narrow the list and check whether the control is present.`,
+          candidates: targetError.candidates,
           notFound: true,
+          unresolvedTextControl: targetError.unresolvedTextControl,
         });
       }
-      throw error;
+      throw targetError;
     }
   }
 
@@ -5393,16 +5627,6 @@ function windowIdSet(windows: readonly ComputerWindow[]): ReadonlySet<string> {
   return new Set(windows.map((window) => window.id));
 }
 
-/** Rectangle intersection in the desktop's global coordinate space. */
-function rectsOverlap(first: ComputerRect, second: ComputerRect): boolean {
-  return (
-    first.x < second.x + second.width &&
-    second.x < first.x + first.width &&
-    first.y < second.y + second.height &&
-    second.y < first.y + first.height
-  );
-}
-
 function agentThreadId(threadId: string | undefined): string | undefined {
   const trimmed = threadId?.trim();
   return trimmed ? trimmed : undefined;
@@ -5444,7 +5668,7 @@ function menuAppNotFoundError(app: string): ComputerTargetError {
     code: "computer_target_not_found",
     message:
       `No running application matches ${JSON.stringify(app)}. ` +
-      "Call computer_list_apps for the running apps and their pids, then name one by app or pid.",
+      "Check computer_list_apps for the intended running app's bundle identifier or pid.",
     notFound: true,
   });
 }

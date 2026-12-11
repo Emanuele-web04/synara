@@ -17,6 +17,7 @@ import { DisclosureChevron } from "../ui/DisclosureChevron";
 import { IconButton } from "../ui/icon-button";
 import { CircleAlertIcon, XIcon } from "~/lib/icons";
 import { cn } from "~/lib/utils";
+import { useTranslation } from "~/i18n";
 
 type ThreadErrorBannerProps = {
   error: string | null;
@@ -28,6 +29,8 @@ type ThreadErrorBannerProps = {
   /** Recovery action offered only when the error is a provider-delivery quarantine. */
   onUnblock?: () => void;
   unblocking?: boolean;
+  /** Offer "Copy error" (default true). */
+  copyable?: boolean;
   className?: string;
 };
 
@@ -46,8 +49,11 @@ function ThreadErrorBannerContent({
   onDismiss,
   onUnblock,
   unblocking,
+  copyable = true,
   className,
 }: ThreadErrorBannerProps & { error: string }) {
+  const { t } = useTranslation();
+
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
   const textRef = useRef<HTMLParagraphElement>(null);
@@ -79,51 +85,58 @@ function ThreadErrorBannerContent({
         >
           {error}
         </p>
-        <div className="flex flex-wrap items-center gap-1">
-          {clamped || expanded ? (
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-expanded={expanded}
-              aria-controls={detailsId}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              <DisclosureChevron open={expanded} />
-              {expanded ? "Hide details" : "Show details"}
-            </Button>
-          ) : null}
-          <CopyTextButton text={error} label="error" />
-          {onContinue ? (
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={recoveryDisabled}
-              onClick={onContinue}
-            >
-              Continue task
-            </Button>
-          ) : null}
-          {onContinue && onChangeModel ? (
-            <Button size="xs" variant="outline" disabled={recoveryDisabled} onClick={onChangeModel}>
-              Change model
-            </Button>
-          ) : null}
-          {canUnblock ? (
-            <Button
-              size="xs"
-              variant="destructive-outline"
-              disabled={unblocking}
-              onClick={() => onUnblock?.()}
-            >
-              {unblocking ? "Unblocking…" : "Unblock thread"}
-            </Button>
-          ) : null}
-        </div>
+        {clamped || expanded || copyable || onContinue || canUnblock ? (
+          <div className="flex flex-wrap items-center gap-1">
+            {clamped || expanded ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-expanded={expanded}
+                aria-controls={detailsId}
+                onClick={() => setExpanded((value) => !value)}
+              >
+                <DisclosureChevron open={expanded} />
+                {expanded ? t("chat:hideDetails") : t("chat:showDetails")}
+              </Button>
+            ) : null}
+            {copyable ? <CopyTextButton text={error} label={t("common:error")} /> : null}
+            {onContinue ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={recoveryDisabled}
+                onClick={onContinue}
+              >
+                {t("chat:continueTask")}
+              </Button>
+            ) : null}
+            {onContinue && onChangeModel ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={recoveryDisabled}
+                onClick={onChangeModel}
+              >
+                {t("chat:providerModelPicker_changeModel")}
+              </Button>
+            ) : null}
+            {canUnblock ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={unblocking}
+                onClick={() => onUnblock?.()}
+              >
+                {unblocking ? t("chat:unblocking") : t("chat:unblockThread")}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </AlertDescription>
       {onDismiss ? (
         <AlertAction className="items-center">
           <IconButton
-            label="Dismiss error"
+            label={t("chat:threadError_dismissError")}
             className="size-6 text-destructive/60 hover:text-destructive sm:size-6"
             onClick={onDismiss}
           >
