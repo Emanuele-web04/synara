@@ -34,11 +34,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      # macOS is the sole consumer of its node_modules key; Linux restores the
-      # entry CI's typecheck job saves, and Windows never archives modules.
+      # Linux restores the archive CI's typecheck job saves on main. This
+      # workflow runs only on pull requests, which never save node_modules, so
+      # macOS installs fresh instead of archiving 690 MB per pull request, and
+      # Windows never archives modules.
       - uses: ./.github/actions/setup-workspace
-        with:
-          save-modules: ${{ matrix.os == 'macos-15' }}
       - name: Test real compiler and DAP lifecycle
         env:
           SYNARA_TEST_JS_DEBUG: "1"

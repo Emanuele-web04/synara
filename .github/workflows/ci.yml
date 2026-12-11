@@ -31,17 +31,23 @@ env:
 jobs:
   # Root + scripts dependencies suffice for every static check and release smoke.
   # Never wait for the changes job to report formatting or lint failures.
+  # Steps every lane repeats are anchored on first use (&name) and reused
+  # as aliases (*name). The budget each lane's last step enforces is job env.
   static-fast:
     name: Static Checks (fast)
     runs-on: ubuntu-24.04
     timeout-minutes: 4
+    env:
+      CI_JOB_BUDGET_SECONDS: "75"
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v6
 
       # The budget clock starts after checkout: a clone that stalls on GitHub's
       # side is not the lane being slow. The job timeout still bounds it.
-      - name: Start job clock
+      - &job-clock
+        name: Start job clock
         shell: bash
         run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
@@ -74,15 +80,16 @@ jobs:
           - name: Exercise release-only workflow steps
             run: node scripts/release-smoke.ts
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: "75"
+      - &job-budget
+        name: Enforce job budget
         run: node .github/scripts/job-budget.mjs
 
   static-typecheck:
     name: Static Checks (typecheck)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      CI_JOB_BUDGET_SECONDS: "135"
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
@@ -93,13 +100,12 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Start job clock
-        shell: bash
-        run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - *job-clock
 
       # Docs-only changes skip the rest of this lane. The lane decides for itself,
       # so it starts with the run instead of after a separate filter job.
-      - name: Detect code changes
+      - &detect-changes
+        name: Detect code changes
         id: changes
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -128,10 +134,7 @@ jobs:
               test -n "$(git tag --list 'v[0-9]*')" || { echo "::error::Release tags are missing; lineage cannot be verified."; exit 1; }
               node scripts/check-migration-lineage.ts
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: "135"
-        run: node .github/scripts/job-budget.mjs
+      - *job-budget
 
   # Use three independent server runners, each with one Vitest worker per CPU.
   # The measured native 3-way split lowers the slowest shard without changing
@@ -141,6 +144,8 @@ jobs:
     name: Unit Tests (${{ matrix.pkg }})
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    env:
+      CI_JOB_BUDGET_SECONDS: ${{ matrix.budget }}
     outputs:
       code: ${{ steps.changes.outputs.code }}
     strategy:
@@ -180,18 +185,9 @@ jobs:
             scope: "server"
             budget: 210
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Start job clock
-        shell: bash
-        run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Detect code changes
-        id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/detect-code-changes.mjs
+      - *checkout
+      - *job-clock
+      - *detect-changes
 
       - name: Setup workspace
         if: steps.changes.outputs.code == 'true'
@@ -220,20 +216,23 @@ jobs:
               --config=vitest.unit.ci.config.ts --project=web-compiler
               --no-passWithNoTests --maxWorkers=2
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: ${{ matrix.budget }}
-        run: node .github/scripts/job-budget.mjs
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true' && matrix.web-transform-cache != ''
+        uses: ./.github/actions/save-web-transform-cache
+
+      - *job-budget
 
   # ChatView is one large file. Its three projects split it by complementary
   # test-name groups, and each project runs as two or three processes that take
   # the cases by name length (apps/web/vitest.browser.ci.config.ts). The other
-  # browser files run as ten Vitest file shards. Every job runs two processes;
-  # each browser process still executes its files serially.
+  # browser files run as ten Vitest file shards (no slice). Every job runs two
+  # processes, A and B; each browser process still executes its files serially.
   browser:
     name: Browser Tests (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 9
+    env:
+      CI_JOB_BUDGET_SECONDS: ${{ matrix.budget }}
     outputs:
       code: ${{ steps.changes.outputs.code }}
     strategy:
@@ -250,7 +249,7 @@ jobs:
             projectB: chat-follow
             sliceB: "2/2"
             shardB: 1/1
-            budget: 315
+            budget: 285
           - name: chat-projects
             cache: chat-projects
             projectA: chat-projects
@@ -281,61 +280,42 @@ jobs:
           - name: components 1/5
             cache: components
             projectA: components
-            sliceA: ""
             shardA: 1/10
             projectB: components
-            sliceB: ""
             shardB: 2/10
             budget: 330
           - name: components 2/5
             cache: components
             projectA: components
-            sliceA: ""
             shardA: 3/10
             projectB: components
-            sliceB: ""
             shardB: 4/10
             budget: 330
           - name: components 3/5
             cache: components
             projectA: components
-            sliceA: ""
             shardA: 5/10
             projectB: components
-            sliceB: ""
             shardB: 6/10
             budget: 330
           - name: components 4/5
             cache: components
             projectA: components
-            sliceA: ""
             shardA: 7/10
             projectB: components
-            sliceB: ""
             shardB: 8/10
             budget: 330
           - name: components 5/5
             cache: components
             projectA: components
-            sliceA: ""
             shardA: 9/10
             projectB: components
-            sliceB: ""
             shardB: 10/10
             budget: 330
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Start job clock
-        shell: bash
-        run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Detect code changes
-        id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/detect-code-changes.mjs
+      - *checkout
+      - *job-clock
+      - *detect-changes
 
       # Chromium restores to its own directory while the workspace installs.
       - name: Restore Chromium headless shell
@@ -356,7 +336,14 @@ jobs:
         with:
           scope: "web"
           web-transform-cache: browser-${{ matrix.cache }}-${{ strategy.job-index }}
-          web-transform-fallback: ${{ github.event_name == 'pull_request' && strategy.job-index != 5 && 'browser-components-5' || '' }}
+
+      # Bun compiles ChatView and Sidebar into this cache while Chromium installs
+      # and Vite starts; the tests wait for those entries and reuse them.
+      - name: Pre-compile the slowest React Compiler modules
+        id: compiler-prewarm
+        if: steps.changes.outputs.code == 'true'
+        background: true
+        run: node apps/web/scripts/prewarm-transform-cache.ts
 
       - name: Wait for Chromium cache
         wait: chromium-cache
@@ -373,13 +360,16 @@ jobs:
           cd apps/web
           ./node_modules/.bin/playwright install chromium --only-shell
 
-      # One lane saves the shared key after Playwright has installed the shell.
+      # One lane saves the shared key after Playwright has installed the shell,
+      # on a push to main only: a pull request that changes bun.lock downloads
+      # the shell from Playwright's CDN (2-3 s) instead of archiving 108 MB.
       - name: Save Chromium headless shell
         if: >-
           steps.changes.outputs.code == 'true' &&
           matrix.name == 'chat-follow' &&
           steps.chromium-cache.outputs.cache-hit != 'true' &&
-          steps.chromium-cache.outputs.cache-primary-key != ''
+          steps.chromium-cache.outputs.cache-primary-key != '' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/playwright-headless
@@ -408,30 +398,28 @@ jobs:
               VITEST_BROWSER_CHAT_SLICE: ${{ matrix.sliceB }}
             run: bun run --cwd apps/web test:browser:ci -- --project=${{ matrix.projectB }} --shard=${{ matrix.shardB }}
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: ${{ matrix.budget }}
-        run: node .github/scripts/job-budget.mjs
+      - name: Wait for the React Compiler pre-compile
+        wait: compiler-prewarm
+
+      # Keeps this lane's compiled modules for main or this pull request's next run.
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true'
+        uses: ./.github/actions/save-web-transform-cache
+
+      - *job-budget
 
   build:
     name: Desktop Build
     runs-on: ubuntu-24.04
     timeout-minutes: 7
+    env:
+      CI_JOB_BUDGET_SECONDS: "285"
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Start job clock
-        shell: bash
-        run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Detect code changes
-        id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/detect-code-changes.mjs
+      - *checkout
+      - *job-clock
+      - *detect-changes
 
       - name: Setup workspace
         if: steps.changes.outputs.code == 'true'
@@ -454,21 +442,25 @@ jobs:
         id: desktop-build
         env:
           SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR: ${{ runner.temp }}/web-transform-cache
+          # Main lists this run's tasks so its Turbo archive keeps only them.
+          TURBO_RUN_SUMMARY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: bun run build:desktop
         background: true
 
       # The lifecycle smoke bundles its own fixture and can run during the build.
+      # These checks build their own fixtures from source and never read the
+      # desktop build's output, so they run while it builds. The two Electron
+      # checks still run one after the other, each on its own Xvfb display.
       - name: Verify live Electron browser lifecycle
         if: steps.changes.outputs.code == 'true'
         run: xvfb-run -a bun run --cwd apps/desktop smoke:browser-lifecycle
 
-      - name: Wait for the desktop build
-        wait: desktop-build
-
-      - name: Check portable bundle size budgets
+      - name: Verify browser navigation preserves composer focus
         if: steps.changes.outputs.code == 'true'
-        run: bun run bundle-size:check
+        run: xvfb-run -a bun run --cwd apps/web test:electron:e2e visibleBrowserMcp.e2e.ts --grep 'preserves composer keyboard ownership'
 
+      # Analytics imports workspace packages through their source exports, not
+      # the contracts dist the build rewrites.
       - name: Build analytics dashboard and bundle Worker
         if: steps.changes.outputs.code == 'true'
         run: |
@@ -476,9 +468,18 @@ jobs:
           cd apps/analytics
           bunx wrangler deploy --dry-run
 
-      - name: Verify browser navigation preserves composer focus
+      - name: Wait for the desktop build
+        wait: desktop-build
+
+      # Main restores its previous Turbo archive and saves a new one at the end
+      # of the job; drop every entry this build did not produce or replay.
+      - name: Prune Turbo cache to this build (main)
+        if: steps.changes.outputs.code == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node .github/scripts/prune-turbo-cache.mjs
+
+      - name: Check portable bundle size budgets
         if: steps.changes.outputs.code == 'true'
-        run: xvfb-run -a bun run --cwd apps/web test:electron:e2e visibleBrowserMcp.e2e.ts --grep 'preserves composer keyboard ownership'
+        run: bun run bundle-size:check
 
       - name: Verify preload bundle output
         if: steps.changes.outputs.code == 'true'
@@ -486,14 +487,16 @@ jobs:
           test -f apps/desktop/dist-electron/preload.js
           grep -nE "desktopBridge|getWsUrl|PICK_FOLDER_CHANNEL|wsUrl" apps/desktop/dist-electron/preload.js
 
+      # Its startup timings run with nothing else on the runner.
       - name: Verify server performance budgets
         if: steps.changes.outputs.code == 'true'
         run: node scripts/check-server-perf-budgets.ts
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: "330"
-        run: node .github/scripts/job-budget.mjs
+      - name: Save web transform cache
+        if: steps.changes.outputs.code == 'true'
+        uses: ./.github/actions/save-web-transform-cache
+
+      - *job-budget
 
   # Aggregate only: no checkout, install, build or test execution.
   # Preserve the branch-protection display name and always() failure handling.
@@ -560,21 +563,14 @@ jobs:
     name: Windows Process Regression
     runs-on: windows-2022
     timeout-minutes: 6
+    env:
+      CI_JOB_BUDGET_SECONDS: "195"
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Start job clock
-        shell: bash
-        run: echo "CI_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Detect code changes
-        id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/detect-code-changes.mjs
+      - *checkout
+      - *job-clock
+      - *detect-changes
 
       - name: Setup workspace
         if: steps.changes.outputs.code == 'true'
@@ -639,7 +635,4 @@ jobs:
           src/backendShutdown.windows.integration.test.ts
           src/desktopMigrationRecovery.test.ts
 
-      - name: Enforce job budget
-        env:
-          CI_JOB_BUDGET_SECONDS: "195"
-        run: node .github/scripts/job-budget.mjs
+      - *job-budget

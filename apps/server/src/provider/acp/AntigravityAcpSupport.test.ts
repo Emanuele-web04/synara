@@ -36,6 +36,19 @@ const updateStepsCall = (rawInput: Record<string, unknown>) => ({
 });
 
 describe("Antigravity ACP support", () => {
+  it.skipIf(process.platform === "win32")(
+    "runs an additional account's chats as if over SSH, so agy stays on its sign-in file",
+    () => {
+      const additional = buildAntigravityAcpSpawnInput(
+        { baseEnvironment: { HOME: "/accounts/work", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" } },
+        "/repo",
+      );
+      const standard = buildAntigravityAcpSpawnInput({ baseEnvironment: { HOME: "/me" } }, "/repo");
+      expect(additional.env?.SSH_CONNECTION).toBeTruthy();
+      expect(standard.env?.SSH_CONNECTION).toBeUndefined();
+    },
+  );
+
   it("passes guest paths to agy while retaining the WSL cwd for process launch", () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     try {

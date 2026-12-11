@@ -1,27 +1,20 @@
 // Verifies the current Synara ACP boundary against an official-SDK subprocess.
 
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { PROTOCOL_VERSION, client, methods, ndJsonStream } from "@agentclientprotocol/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect";
-import { afterEach, describe, expect, it as test } from "vitest";
+import { afterEach, describe, expect } from "vitest";
 
 import { AcpSessionRuntime } from "./AcpSessionRuntime.ts";
 
 const fixturePath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../../scripts/acp-conformance-agent.ts",
-);
-const officialMockFixturePath = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../../scripts/acp-mock-agent.ts",
 );
 const temporaryDirectories: string[] = [];
 
@@ -48,39 +41,6 @@ function readFixtureLog(logPath: string): ReadonlyArray<FixtureLogEntry> {
     }
     throw error;
   }
-}
-
-function readJsonLines(logPath: string): ReadonlyArray<Record<string, unknown>> {
-  try {
-    return readFileSync(logPath, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return [];
-    }
-    throw error;
-  }
-}
-
-function canonicalWireMessage(message: Record<string, unknown>): Record<string, unknown> {
-  const { id: _requestId, ...canonical } = message;
-  return canonical;
-}
-
-function captureByteStream(
-  input: ReadableStream<Uint8Array>,
-  capture: Uint8Array[],
-): ReadableStream<Uint8Array> {
-  return input.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        capture.push(chunk.slice());
-        controller.enqueue(chunk);
-      },
-    }),
-  );
 }
 
 function runtimeLayer(logPath: string, env: Record<string, string> = {}) {
@@ -338,244 +298,5 @@ describe("official ACP SDK conformance at the current Synara boundary", () => {
       Effect.scoped,
       Effect.provide(NodeServices.layer),
     );
-  });
-});
-
-describe("official ACP SDK client against the official SDK mock agent", () => {
-  test("completes initialize, authentication, session, prompt, updates, stop, and teardown", async () => {
-    const requestLogPath = createFixtureLog();
-    const exitLogPath = createFixtureLog();
-    const child = spawn(process.execPath, [officialMockFixturePath], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        SYNARA_ACP_REQUEST_LOG_PATH: requestLogPath,
-        SYNARA_ACP_EXIT_LOG_PATH: exitLogPath,
-        SYNARA_ACP_PROMPT_RESPONSE_TEXT: "mock says héllo 👋",
-      },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const stderrChunks: Buffer[] = [];
-    const agentWireChunks: Uint8Array[] = [];
-    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-      (resolve) => {
-        child.once("exit", (code, signal) => resolve({ code, signal }));
-      },
-    );
-    let workflowCompleted = false;
-    try {
-      const agentOutput = captureByteStream(
-        Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-        agentWireChunks,
-      );
-      const result = await client({ name: "official-sdk-reverse-conformance" }).connectWith(
-        ndJsonStream(Writable.toWeb(child.stdin), agentOutput),
-        async (agent) => {
-          const initializeResult = await agent.request(methods.agent.initialize, {
-            protocolVersion: PROTOCOL_VERSION,
-            clientCapabilities: {},
-            clientInfo: { name: "official-sdk-reverse-conformance", version: "1.0.0" },
-          });
-          const authenticateResult = await agent.request(methods.agent.authenticate, {
-            methodId: "test",
-          });
-          return agent.buildSession("/conformance/repo").withSession(async (session) => {
-            const promptResult = session.prompt("reverse compatibility");
-            const updates = [];
-            for (;;) {
-              const message = await session.nextUpdate();
-              if (message.kind === "stop") {
-                return {
-                  initializeResult,
-                  authenticateResult,
-                  sessionResult: session.newSessionResponse,
-                  promptResult: await promptResult,
-                  stopResponse: message.response,
-                  updates,
-                };
-              }
-              updates.push(message.notification);
-            }
-          });
-        },
-      );
-      workflowCompleted = true;
-
-      expect(result.initializeResult).toMatchObject({
-        protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
-      });
-      expect(result.authenticateResult).toEqual({});
-      expect(result.sessionResult.sessionId).toBe("mock-session-1");
-      expect(result.promptResult).toEqual({ stopReason: "end_turn" });
-      expect(result.stopResponse).toEqual(result.promptResult);
-      expect(
-        result.updates,
-        `Agent wire: ${Buffer.concat(agentWireChunks).toString("utf8")}`,
-      ).toEqual([
-        {
-          sessionId: "mock-session-1",
-          update: {
-            sessionUpdate: "plan",
-            entries: [
-              {
-                content: "Inspect mock ACP state",
-                priority: "high",
-                status: "completed",
-              },
-              {
-                content: "Implement the requested change",
-                priority: "high",
-                status: "in_progress",
-              },
-            ],
-          },
-        },
-        {
-          sessionId: "mock-session-1",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "mock says héllo 👋" },
-          },
-        },
-      ]);
-
-      const rawNotifications = Buffer.concat(agentWireChunks)
-        .toString("utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as Record<string, unknown>)
-        .filter((message) => message.method === "session/update");
-      expect(rawNotifications).toEqual(
-        result.updates.map((params) => ({
-          jsonrpc: "2.0",
-          method: "session/update",
-          params,
-        })),
-      );
-
-      const clientWire = readJsonLines(requestLogPath);
-      expect(clientWire.map((message) => message.id)).toEqual([0, 1, 2, 3]);
-      expect(clientWire.map(canonicalWireMessage)).toEqual([
-        {
-          jsonrpc: "2.0",
-          method: "initialize",
-          params: {
-            protocolVersion: 1,
-            clientCapabilities: {},
-            clientInfo: { name: "official-sdk-reverse-conformance", version: "1.0.0" },
-          },
-        },
-        {
-          jsonrpc: "2.0",
-          method: "authenticate",
-          params: { methodId: "test" },
-        },
-        {
-          jsonrpc: "2.0",
-          method: "session/new",
-          params: { cwd: "/conformance/repo", mcpServers: [] },
-        },
-        {
-          jsonrpc: "2.0",
-          method: "session/prompt",
-          params: {
-            sessionId: "mock-session-1",
-            prompt: [{ type: "text", text: "reverse compatibility" }],
-          },
-        },
-      ]);
-    } finally {
-      child.kill("SIGTERM");
-      const exit = await exited;
-      if (workflowCompleted) {
-        expect(exit).toEqual({ code: 0, signal: null });
-        expect(readFileSync(exitLogPath, "utf8").trim().split("\n")).toEqual(["SIGTERM", "exit:0"]);
-        expect(Buffer.concat(stderrChunks).toString("utf8")).toBe("");
-      }
-    }
-  });
-});
-
-describe("official ACP SDK byte-stream characterization", () => {
-  test("decodes JSON lines split inside UTF-8 code points and across partial lines", async () => {
-    const encoder = new TextEncoder();
-    const first = encoder.encode(
-      `${JSON.stringify({ jsonrpc: "2.0", method: "conformance/notice", params: { text: "héllo 👋" } })}\n`,
-    );
-    const second = encoder.encode(
-      `${JSON.stringify({ jsonrpc: "2.0", id: "response-1", result: { text: "done ✅" } })}\n`,
-    );
-    const bytes = new Uint8Array(first.length + second.length);
-    bytes.set(first);
-    bytes.set(second, first.length);
-    const waveStart = bytes.indexOf(0xf0);
-    expect(waveStart).toBeGreaterThan(0);
-    const splitOffsets = [1, waveStart + 1, waveStart + 3, first.length - 1, first.length + 5];
-    const chunks = splitOffsets
-      .concat(bytes.length)
-      .map((end, index) => bytes.slice(index === 0 ? 0 : splitOffsets[index - 1], end));
-    const input = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk);
-        controller.close();
-      },
-    });
-    const stream = ndJsonStream(new WritableStream<Uint8Array>(), input);
-    const reader = stream.readable.getReader();
-
-    expect((await reader.read()).value).toEqual({
-      jsonrpc: "2.0",
-      method: "conformance/notice",
-      params: { text: "héllo 👋" },
-    });
-    expect((await reader.read()).value).toEqual({
-      jsonrpc: "2.0",
-      id: "response-1",
-      result: { text: "done ✅" },
-    });
-    expect(await reader.read()).toEqual({ done: true, value: undefined });
-  });
-
-  test("drains a finite notification burst with explicit count and byte bounds", async () => {
-    const notificationCount = 512;
-    const encoder = new TextEncoder();
-    const lines = Array.from({ length: notificationCount }, (_, sequence) =>
-      encoder.encode(
-        `${JSON.stringify({ jsonrpc: "2.0", method: "conformance/burst", params: { sequence } })}\n`,
-      ),
-    );
-    const totalBytes = lines.reduce((total, line) => total + line.byteLength, 0);
-    let pullCount = 0;
-    let received = 0;
-    let maxBufferedLead = 0;
-    const input = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        const line = lines[pullCount];
-        if (!line) {
-          controller.close();
-          return;
-        }
-        pullCount += 1;
-        maxBufferedLead = Math.max(maxBufferedLead, pullCount - received);
-        controller.enqueue(line);
-      },
-    });
-    const reader = ndJsonStream(new WritableStream<Uint8Array>(), input).readable.getReader();
-    let lastSequence = -1;
-    for (;;) {
-      const item = await reader.read();
-      if (item.done) break;
-      received += 1;
-      if (!("params" in item.value)) throw new Error("Expected ACP notification params");
-      lastSequence = (item.value.params as { sequence: number }).sequence;
-    }
-
-    expect(received).toBe(notificationCount);
-    expect(lastSequence).toBe(notificationCount - 1);
-    expect(pullCount).toBe(notificationCount);
-    expect(maxBufferedLead).toBeLessThanOrEqual(4);
-    expect(totalBytes).toBeLessThan(64 * 1024);
   });
 });

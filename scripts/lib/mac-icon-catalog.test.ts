@@ -125,9 +125,9 @@ describe("cached macOS icon catalog verification", () => {
         key,
         source,
         catalogSha256: createHash("sha256").update(catalog).digest("hex"),
-        xcode: "Xcode 26.3\nBuild version 17A1",
-        actool: "short-bundle-version: 26.3",
-        macos: "26.1 (25B78)",
+        xcode: "Xcode 27.2\nBuild version 27B52",
+        actool: "short-bundle-version: 27.2",
+        macos: "27.0.1 (26A434)",
         ...overrides,
       }),
     );
@@ -142,7 +142,7 @@ describe("cached macOS icon catalog verification", () => {
     ["another key", { key: `mac-icon-v1-${"b".repeat(64)}` }, "different key"],
     ["another source", { source: "assets/other/Synara.icon" }, "different Icon Composer source"],
     ["another Xcode", { xcode: "Xcode 26.4\nBuild version 17B1" }, "pinned Xcode"],
-    ["a similar Xcode", { xcode: "Xcode 26.30\nBuild version 17B1" }, "pinned Xcode"],
+    ["a similar Xcode", { xcode: "Xcode 27.20\nBuild version 27B1" }, "pinned Xcode"],
     ["changed bytes", { catalogSha256: "0".repeat(64) }, "do not match"],
   ])("rejects %s", (_, overrides, message) => {
     expect(() =>

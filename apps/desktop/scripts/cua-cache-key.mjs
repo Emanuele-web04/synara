@@ -63,9 +63,14 @@ export function collectCuaCacheInputs(root, env = process.env) {
     arch: process.arch,
     // Apple Silicon also cross-compiles the Intel driver.
     targetArch: env.SYNARA_CUA_TARGET_ARCH || process.arch,
+    // macOS: the major version only. Hosted runners serve several images of one
+    // label at once (macos-15 from August and December 2026 in one evening), and
+    // a patch-level key made every leg on the other image compile the driver
+    // from source (453 s arm64, 752 s Intel). The pinned Xcode, SDK, compiler
+    // and Rust toolchain below still decide the bytes.
     os:
       process.platform === "darwin"
-        ? output("sw_vers", ["-productVersion"])
+        ? output("sw_vers", ["-productVersion"]).split(".")[0]
         : readFileSync("/etc/os-release", "utf8"),
     rust: output("rustc", ["-vV"]),
     cargo: output("cargo", ["--version"]),

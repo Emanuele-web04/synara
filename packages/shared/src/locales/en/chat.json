@@ -87,6 +87,7 @@
   "detail_status": "Status",
   "toolCallDetails_stderr": "Stderr",
   "toolCallDetails_stdout": "Stdout",
+  "toolCallDetails_toolCalls": "Tool calls",
   "images": "images",
   "minute": "minute",
   "outOf": "out of",

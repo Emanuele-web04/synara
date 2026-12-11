@@ -736,13 +736,14 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       `;
         yield* sql`
         INSERT INTO projection_turns (
-          thread_id, turn_id, state, requested_at, completed_at, checkpoint_files_json
+          thread_id, turn_id, state, requested_at, completed_at, pending_message_id,
+          checkpoint_files_json
         ) VALUES
-          ('latest-a', 'turn-old', 'completed', '2026-09-10T00:00:01.000Z', '2026-09-10T00:00:09.000Z', '[]'),
-          ('latest-a', 'turn-a', 'completed', '2026-09-10T00:00:02.000Z', NULL, '[]'),
-          ('latest-a', 'turn-z', 'running', '2026-09-10T00:00:02.000Z', NULL, '[]'),
-          ('latest-a', NULL, 'pending', '2026-09-10T00:00:10.000Z', NULL, '[]'),
-          ('latest-b', 'turn-old', 'completed', '2026-09-10T00:00:03.000Z', NULL, '[]')
+          ('latest-a', 'turn-old', 'completed', '2026-09-10T00:00:01.000Z', '2026-09-10T00:00:09.000Z', 'message-old-a', '[]'),
+          ('latest-a', 'turn-a', 'completed', '2026-09-10T00:00:02.000Z', NULL, 'message-a', '[]'),
+          ('latest-a', 'turn-z', 'running', '2026-09-10T00:00:02.000Z', NULL, 'message-z', '[]'),
+          ('latest-a', NULL, 'pending', '2026-09-10T00:00:10.000Z', NULL, NULL, '[]'),
+          ('latest-b', 'turn-old', 'completed', '2026-09-10T00:00:03.000Z', NULL, 'message-old-b', '[]')
       `;
         for (const snapshot of [
           yield* query.getSnapshot(),
@@ -754,8 +755,18 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
             "turn-z",
           );
           assert.equal(
+            snapshot.threads.find((thread) => thread.id === "latest-a")?.latestTurn
+              ?.pendingMessageId,
+            "message-z",
+          );
+          assert.equal(
             snapshot.threads.find((thread) => thread.id === "latest-b")?.latestTurn?.turnId,
             "turn-old",
+          );
+          assert.equal(
+            snapshot.threads.find((thread) => thread.id === "latest-b")?.latestTurn
+              ?.pendingMessageId,
+            "message-old-b",
           );
           assert.equal(snapshot.updatedAt, "2026-09-10T00:00:09.000Z");
         }
@@ -1106,6 +1117,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
             requestedAt: "2026-02-24T00:00:08.000Z",
             startedAt: "2026-02-24T00:00:08.000Z",
             completedAt: "2026-02-24T00:00:08.000Z",
+            pendingMessageId: null,
             assistantMessageId: asMessageId("message-1"),
             sourceProposedPlan: {
               threadId: ThreadId.makeUnsafe("thread-1"),
@@ -2500,6 +2512,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
             requestedAt: "2026-03-03T00:00:05.000Z",
             startedAt: "2026-03-03T00:00:05.000Z",
             completedAt: "2026-03-03T00:00:05.000Z",
+            pendingMessageId: null,
             assistantMessageId: null,
           },
           latestUserMessageAt: "2026-03-03T00:00:02.500Z",

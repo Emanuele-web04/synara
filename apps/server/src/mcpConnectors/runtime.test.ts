@@ -1034,3 +1034,54 @@ describe("McpConnectorRuntime persistence", () => {
     ).toHaveLength(3);
   });
 });
+
+describe("McpConnectorRuntime connects from a paired device", () => {
+  const url = "https://mcp.example.com/fixture?tenant=test";
+  const signInWithResource = (resource?: string) =>
+    mocks.auth.mockImplementation(async (provider) => {
+      const page = new URL("https://auth.example.com/authorize");
+      page.searchParams.set("state", await provider.state());
+      if (resource) page.searchParams.set("resource", resource);
+      provider.redirectToAuthorization(page);
+      return "REDIRECT";
+    });
+
+  it("signs in to a URL the device typed, path and query included", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource(url);
+    await expect(runtime.connect({ url }, { pairedDevice: true })).rejects.toMatchObject({
+      code: "mcp-connector-owner-approval-required",
+    });
+    const started = await runtime.connect(
+      { url },
+      { pairedDevice: true, urlFromPairedDevice: true },
+    );
+    expect(new URL(started.authorizationUrl!).searchParams.get("resource")).toBe(url);
+  });
+
+  it("reconnects by id on the saved URL, which a paired device never learns", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await runtime.connect({ url, name: "Fixture" });
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource();
+
+    await expect(
+      runtime.reconnect(connector!.connectorId, {
+        pairedDevice: true,
+        urlFromPairedDevice: true,
+      }),
+    ).rejects.toMatchObject({ code: "mcp-connector-owner-approval-required" });
+    const owner = await runtime.reconnect(connector!.connectorId);
+    expect(owner.authorizationUrl).not.toBeNull();
+    expect(mocks.auth).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ serverUrl: url }),
+    );
+    expect(runtime.list()).toHaveLength(1);
+    await expect(runtime.reconnect("missing")).rejects.toThrow(
+      "This connector is no longer connected.",
+    );
+  });
+});

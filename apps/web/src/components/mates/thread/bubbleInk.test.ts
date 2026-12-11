@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MASCOT_TONES, MATES_ACCENT } from "../kit/mascotTones";
+import { MASCOT_TONES } from "../kit/mascotTones";
 import { BUBBLE_TEXT_CONTRAST, bubbleColors, contrastWithWhite } from "./bubbleInk";
 
 describe("bubbleColors", () => {
@@ -42,11 +42,7 @@ describe("bubbleColors", () => {
     expect(bubbleColors("#1d4ed8")).toEqual({ fill: "#1d4ed8", ink: "#ffffff" });
   });
 
-  it("keeps SynMate's themed accent and a value that is not a hex color", () => {
-    expect(bubbleColors(MATES_ACCENT)).toEqual({
-      fill: MATES_ACCENT,
-      ink: "var(--mates-accent-ink)",
-    });
+  it("keeps a value that is not a hex color", () => {
     expect(bubbleColors("blue")).toEqual({ fill: "blue", ink: "#ffffff" });
   });
 });

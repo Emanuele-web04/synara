@@ -71,6 +71,7 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
   { "key": "mod+alt+s", "command": "sidechat.toggle", "when": "!terminalFocus || isMac" },
+  { "key": "mod+alt+j", "command": "rightDock.terminal", "when": "!terminalFocus || isMac" },
   { "key": "mod+d", "command": "diff.toggle", "when": "!terminalFocus" },
   { "key": "alt+arrowdown", "command": "diff.change.next", "when": "!terminalFocus" },
   { "key": "alt+arrowup", "command": "diff.change.previous", "when": "!terminalFocus" },
@@ -234,6 +235,8 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.newClaude`, `chat.newCodex`, `chat.newCursor`      | Start a thread with the named provider selected.                                                     |
 | `chat.split`                                             | Open the current conversation in a second pane.                                                      |
 | `sidechat.toggle`                                        | Open or hide the active main thread's side chat.                                                     |
+| `rightDock.toggle`                                       | Show or hide the right dock, like the chat header's dock button; no default binding.                 |
+| `rightDock.terminal`                                     | Show a terminal in the right dock beside the chat, or hide the dock when that terminal shows.        |
 | `view.recent.next`, `view.recent.previous`               | Cycle recent primary views in an installed Electron or standalone PWA window.                        |
 | `thread.jump.1` … `thread.jump.9`                        | Select a visible sidebar thread by its numbered position.                                            |
 | `thread.copyId`                                          | Copy the active thread's ID.                                                                         |
@@ -273,6 +276,8 @@ the thread menu's availability rules and opens its existing date and time picker
 All three can be changed or unassigned in Settings → Keyboard shortcuts.
 
 `sidechat.toggle` defaults to ⌘⌥S on macOS and Ctrl+Alt+S elsewhere. In the single-chat view, it reopens an existing side chat (or creates one using `/side`) and focuses its composer. Pressing it again hides the panel and focuses the main composer without interrupting either chat. Escape also hides a visible side chat when no menu or dialog needs dismissal; terminal input keeps Escape. The shortcut can be changed in Settings → Keyboard shortcuts.
+
+`rightDock.terminal` defaults to ⌘⌥J on macOS and Ctrl+Alt+J elsewhere. It shows the right dock with a terminal pane: the active or newest terminal tab, or a new one when the dock has none (the same as Add panel → Terminal). The terminal gets focus. Pressing it again while a terminal is the visible pane hides the dock and focuses the main composer; the terminal tabs stay. In a split view, it acts on the focused pane's thread. On Windows and Linux the chord yields to a focused terminal; on macOS it also works from the terminal. `rightDock.toggle` has no default binding: assign one to show or hide the dock with its last active pane.
 
 Enter while a composer voice note is recording is not a configurable command: a plain Enter (no modifiers) finishes the recording instead of sending the typed draft. Settings → Behavior → Enter while dictating decides whether it only transcribes into the composer (the default) or also sends the message once the transcript is in.
 

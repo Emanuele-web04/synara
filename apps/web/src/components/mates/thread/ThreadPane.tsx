@@ -239,6 +239,7 @@ export function ThreadPane({
               composerPlaceholder={t("mates:placeholder", { name: mate.name })}
               composerStatusTarget={controls}
               composerReply={composerReply}
+              mateEngine={mate}
             />
           ) : (
             <div className="first-use">

@@ -15,6 +15,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnId,
 } from "./baseSchemas";
 import { HubWorkItem } from "./hubWork";
 import { ModelSelection } from "./orchestration";
@@ -25,6 +26,9 @@ export const MATES_MAIN_MATE_NAME = "SynMate";
 /** Orchestration caps (HoloBot defaults). Tunable later; enforced on the server. */
 export const MATE_DELEGATION_MAX_DEPTH = 3;
 export const MATE_DELEGATIONS_PER_TURN = 4;
+/** Steps a mate may start on its own (from a wake or report turn, not a user message) for one
+ * user request: HoloBot's roll-up cap. A user message resets nothing; it is its own request. */
+export const MATE_SELF_STEPS_PER_REQUEST = 2;
 export const MATE_PARALLEL_TASKS_MIN = 1;
 export const MATE_PARALLEL_TASKS_MAX = 8;
 export const MATE_PARALLEL_TASKS_DEFAULT = 3;
@@ -50,6 +54,7 @@ export const MATE_MASCOT_SHAPES = [
   "clover",
   "star",
   "drop",
+  "heart",
 ] as const;
 export const MateMascotShape = Schema.Literals(MATE_MASCOT_SHAPES);
 export type MateMascotShape = typeof MateMascotShape.Type;
@@ -166,6 +171,12 @@ export const Mate = Schema.Struct({
   readAt: Schema.optional(IsoDateTime),
   /** The user marked the chat unread after reading it. */
   markedUnread: Schema.optional(Schema.Boolean),
+  /**
+   * When the mate last said something in its chat: its newest finished reply that is not a
+   * silent check-in (`SILENT`). Null when it has said nothing yet; absent from hosts that
+   * predate it.
+   */
+  lastSpokeAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Its approval rules, oldest first; absent from hosts that predate them. */
   rules: Schema.optional(Schema.Array(MateApprovalRule)),
 });
@@ -242,6 +253,8 @@ export const MateDelegation = Schema.Struct({
   depth: PositiveInt,
   fromMateId: ProjectId,
   fromThreadId: ThreadId,
+  /** The requester's turn that handed this out; null when unknown, absent from older hosts. */
+  fromTurnId: Schema.optional(Schema.NullOr(TurnId)),
   toMateId: ProjectId,
   toThreadId: ThreadId,
   brief: TrimmedNonEmptyString.check(Schema.isMaxLength(MATE_BRIEF_MAX_LENGTH)),
@@ -277,6 +290,10 @@ export const MateCardKind = Schema.Literals([
   "mate-proposal",
   "delegation-start",
   "git-init",
+  /** "Push <branch> and open a pull request?" once a mate's task finishes with commits. */
+  "ship-pr",
+  /** "Merge PR #N into <base>?" once a finished task's pull request is open. */
+  "merge-pr",
 ]);
 export type MateCardKind = typeof MateCardKind.Type;
 
@@ -290,6 +307,36 @@ export type MateCardOption = typeof MateCardOption.Type;
 export const MATE_CARD_TITLE_MAX_LENGTH = 400;
 export const MATE_CARD_BODY_MAX_LENGTH = 4_000;
 
+/** The pull request a `merge-pr` card asks about, as it stood when the card was posted. */
+export const MateCardPullRequest = Schema.Struct({
+  /** The task's thread, which the pull request is linked to. */
+  threadId: ThreadId,
+  number: PositiveInt,
+  url: TrimmedNonEmptyString,
+  baseBranch: TrimmedNonEmptyString,
+  headBranch: TrimmedNonEmptyString,
+  /** The head the question is about: Yes refuses once the pull request moved past it. */
+  headSha: Schema.optional(TrimmedNonEmptyString),
+});
+export type MateCardPullRequest = typeof MateCardPullRequest.Type;
+
+/** The finished task a `ship-pr` card asks about: nothing is pushed until the user says Yes. */
+export const MateCardTask = Schema.Struct({
+  /** The task's Hub work id. */
+  id: TrimmedNonEmptyString,
+  /** The task's thread, which the pull request will be linked to. */
+  threadId: ThreadId,
+  branch: TrimmedNonEmptyString,
+});
+export type MateCardTask = typeof MateCardTask.Type;
+
+/** What an answer did beyond being recorded: a `merge-pr` card's merge, or why it did not. */
+export const MateCardOutcome = Schema.Struct({
+  kind: Schema.Literals(["merged", "enqueued", "refused"]),
+  message: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
+});
+export type MateCardOutcome = typeof MateCardOutcome.Type;
+
 /** Payload of a `mates.card` activity. */
 export const MateCard = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -302,6 +349,8 @@ export const MateCard = Schema.Struct({
   drafts: Schema.optional(Schema.Array(MateDraft)),
   delegationId: Schema.optional(TrimmedNonEmptyString),
   projectPath: Schema.optional(TrimmedNonEmptyString),
+  pullRequest: Schema.optional(MateCardPullRequest),
+  task: Schema.optional(MateCardTask),
   createdAt: IsoDateTime,
 });
 export type MateCard = typeof MateCard.Type;
@@ -311,6 +360,7 @@ export const MateCardResolution = Schema.Struct({
   cardId: TrimmedNonEmptyString,
   optionId: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
+  outcome: Schema.optional(MateCardOutcome),
   resolvedAt: IsoDateTime,
 });
 export type MateCardResolution = typeof MateCardResolution.Type;
@@ -507,6 +557,8 @@ export const MatesCardActionResult = Schema.Struct({
   optionId: TrimmedNonEmptyString,
   /** Mates created by this answer, when the card created any. */
   createdMateIds: Schema.Array(ProjectId),
+  /** What the answer did, when it did more than record itself (a merge). */
+  outcome: Schema.optional(MateCardOutcome),
 });
 export type MatesCardActionResult = typeof MatesCardActionResult.Type;
 

@@ -1,18 +1,15 @@
 // FILE: CardParts.tsx
 // Purpose: The pieces every work card in a mate's thread shares (the task, the merge proof, a
 //          hand-off's message): the head (faces, a title with a quiet line under it, the state
-//          chip on the right), the state chip (Synara's shared status pill), the one checklist
+//          chip on the right), the one checklist
 //          mark (a task's steps, the proof's checks), and "5m ago" that keeps itself current.
 // Layer: SynMate thread UI
-// Exports: CardHead, CARD_FACE, StatusChip, StatusMark, MarkShape, MarkTone, useTimeAgo
+// Exports: CardHead, CARD_FACE, StatusMark, MarkShape, MarkTone, useTimeAgo
 
 import type { ReactNode } from "react";
 
 import { useNowMs } from "~/hooks/useNowMs";
 import { formatRelativeTimeAgo } from "~/lib/relativeTime";
-
-import { StatusChip as SharedStatusChip } from "../../ui/status-chip";
-import type { Tone } from "../kit/controls";
 
 /** The faces' size in a card's head and folded line. */
 export const CARD_FACE = 22;
@@ -38,30 +35,6 @@ export function CardHead({
       </span>
       {status}
     </div>
-  );
-}
-
-/** Each tone in the colors of Synara's own Tasks pills (TaskGlyphs' STATUS_TONE), except
- * running work: the kit's blue, as the sidebar's working dot, not the theme accent. */
-const STATUS_PILL: Record<Tone, string> = {
-  muted: "bg-muted text-muted-foreground",
-  active: "bg-[var(--hb-tone-active-fill)] text-[var(--hb-tone-active-text)]",
-  attention: "bg-warning/14 text-warning",
-  good: "bg-success/12 text-success",
-  bad: "bg-status-failure/12 text-status-failure",
-};
-
-/** Where a card's work stands, as Synara's shared status pill: a dot and the state, the dot
- * pulsing while the work runs; a touch roomier than the shared one, like the kit's chips. */
-export function StatusChip({ tone, label }: { readonly tone: Tone; readonly label: string }) {
-  return (
-    <SharedStatusChip
-      variant="pill"
-      pulse={tone === "active"}
-      className={`h-6 px-2.5 ${STATUS_PILL[tone]}`}
-    >
-      {label}
-    </SharedStatusChip>
   );
 }
 

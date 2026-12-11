@@ -63,6 +63,30 @@ export function ambientClaudeConfigDir(): string {
   return claudeConfigDirForEnvironment(process.env);
 }
 
+/** Check filenames only: a transcript can exist before the SDK can read its metadata. */
+export async function hasClaudeResumeTranscript(
+  sessionId: string,
+  configDir: string,
+): Promise<boolean> {
+  const projects = nodePath.join(configDir, "projects");
+  try {
+    for (const entry of await fsPromises.readdir(projects, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      try {
+        await fsPromises.access(nodePath.join(projects, entry.name, sessionId + ".jsonl"));
+        return true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      }
+    }
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export function claudeHistoricalSessionChildEnvironment(
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {

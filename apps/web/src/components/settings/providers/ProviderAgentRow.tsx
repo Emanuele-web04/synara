@@ -1,7 +1,8 @@
 // FILE: ProviderAgentRow.tsx
 // Purpose: One enabled agent in the Agents list: drag handle, setup and CLI version
-//          status, enable switch, and the disclosure with picker visibility, docs,
-//          update details, provider-wide CLI fields, and the link to its accounts.
+//          status, its sign-in or install action where offered, enable switch, and the
+//          disclosure with picker visibility, docs, update details, provider-wide CLI
+//          fields, and the link to its accounts.
 // Layer: Settings UI
 // Exports: ProviderAgentRow
 
@@ -14,10 +15,12 @@ import type {
 } from "@synara/contracts";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useState } from "react";
 
 import type { AppSettings } from "~/appSettings";
 import { useTranslation } from "~/i18n";
 import { CentralIcon } from "~/lib/central-icons";
+import { ExternalLinkIcon } from "~/lib/icons";
 import { providerStatusInstanceKey } from "~/lib/providerAvailability";
 import { providerSetupStatusLabel } from "~/lib/providerSetupStatus";
 import { cn } from "~/lib/utils";
@@ -36,6 +39,7 @@ import {
 import { ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME } from "~/surfaceStyles";
 
 import { ProviderIcon } from "../../ProviderIcon";
+import { ProviderGuidedSignIn } from "../accounts/ProviderGuidedSignIn";
 import { Button } from "../../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { DisclosureChevron } from "../../ui/DisclosureChevron";
@@ -50,6 +54,23 @@ import {
 } from "./providerInstallSettings";
 import { ProviderUpdateAction } from "./ProviderUpdateAction";
 import { formatProviderVersion, providerUpdateStatusLabel } from "./providerUpdateLabels";
+
+/** Agents whose row offers sign-in, or the installer while the CLI is missing. */
+const ROW_SETUP_ACTION_PROVIDERS: ReadonlySet<ProviderKind> = new Set(["antigravity"]);
+
+/**
+ * What the default account still needs before the agent can run: its CLI, or a sign-in.
+ * A login the probe could not confirm (agy timed out or failed to list models) offers
+ * Sign in too, since signing in again is the one fix Settings can start.
+ */
+function rowSetupAction(
+  status: ServerProviderStatus | undefined,
+  reconciled: boolean,
+): "install" | "signIn" | null {
+  if (!reconciled || !status) return null;
+  if (status.installed === false) return "install";
+  return status.available && status.authStatus !== "authenticated" ? "signIn" : null;
+}
 
 function isProviderPickerProviderEnabled(
   providerStatus: Pick<ServerProviderStatus, "available"> | null | undefined,
@@ -143,6 +164,13 @@ export function ProviderAgentRow(props: {
     ? shouldOfferProviderUpdateAction(props.providerStatus) &&
       !isProviderLatestVersionKnowable(props.providerStatus)
     : false;
+  const setupAction = ROW_SETUP_ACTION_PROVIDERS.has(provider)
+    ? rowSetupAction(props.providerStatus, props.statusReconciled)
+    : null;
+  const installHref = props.config?.docs.find(
+    (doc) => doc.label === "settings:providers_docInstall",
+  )?.href;
+  const [signingIn, setSigningIn] = useState(false);
   const setupMessage =
     props.statusReconciled &&
     props.setupStatus?.message &&
@@ -204,6 +232,27 @@ export function ProviderAgentRow(props: {
               ) : null}
             </div>
           </div>
+          {setupAction === "signIn" ? (
+            <Button
+              type="button"
+              size="xs"
+              disabled={signingIn}
+              aria-label={t("settings:signInTo2", { value0: title })}
+              onClick={() => setSigningIn(true)}
+            >
+              {t("chat:providerModelPicker_signIn")}
+            </Button>
+          ) : setupAction === "install" && installHref ? (
+            <Button
+              size="xs"
+              variant="outline"
+              render={<a href={installHref} target="_blank" rel="noreferrer" />}
+              aria-label={t("settings:providers_installAgent", { provider: title })}
+            >
+              <span>{t("settings:providers_docInstall")}</span>
+              <ExternalLinkIcon className="size-3" />
+            </Button>
+          ) : null}
           {showUpdateButton && props.providerStatus ? (
             <ProviderUpdateAction
               providerStatus={props.providerStatus}
@@ -312,6 +361,16 @@ export function ProviderAgentRow(props: {
           </div>
         </CollapsiblePanel>
       </Collapsible>
+      {signingIn ? (
+        <ProviderGuidedSignIn
+          account={{
+            provider,
+            instanceId: props.providerStatus?.instanceId ?? provider,
+            label: title,
+          }}
+          onClosed={() => setSigningIn(false)}
+        />
+      ) : null}
     </div>
   );
 }

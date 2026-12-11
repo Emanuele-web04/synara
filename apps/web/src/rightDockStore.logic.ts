@@ -437,6 +437,25 @@ export function toggleSingletonPaneInState(
   return openPaneInState(state, input);
 }
 
+// Keyboard toggle for a terminal beside the chat. A visible terminal pane collapses the
+// dock (tabs are kept). Otherwise the dock shows the active or newest terminal tab, or
+// adds a terminal pane when there is none, the same as Add panel → Terminal.
+export function toggleTerminalPaneInState(
+  state: RightDockThreadState,
+  input: { paneId: string },
+): RightDockThreadState {
+  if (resolveActivePane(state)?.kind === "terminal") {
+    return { ...state, open: false };
+  }
+  const active = state.panes.find((pane) => pane.id === state.activePaneId);
+  const existing =
+    active?.kind === "terminal" ? active : state.panes.findLast((pane) => pane.kind === "terminal");
+  if (existing) {
+    return { ...state, open: true, activePaneId: existing.id };
+  }
+  return openPaneInState(state, { paneId: input.paneId, kind: "terminal" });
+}
+
 export function resolveActivePane(state: RightDockThreadState): RightDockPane | null {
   if (!state.open || state.activePaneId === null) {
     return null;
