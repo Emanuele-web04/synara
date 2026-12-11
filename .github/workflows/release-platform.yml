@@ -109,8 +109,8 @@ jobs:
           run-id: ${{ github.run_id }}
           path: release-publish
 
-      # Cua needs only the checkout and Node (prepare_cua runs it without an
-      # install), so it restores or builds beside the workspace install. No
+      # Cua needs only the checkout and Node, so it restores or builds beside
+      # the workspace install. No
       # checkpoint found here means none can be restored below; a found one
       # either restores (Cua is not needed) or fails the job. Its environment
       # (SYNARA_CUA_ARTIFACT_DIR) reaches the steps after `Wait for Cua

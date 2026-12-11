@@ -10,9 +10,7 @@ const lane = process.env.RELEASE_LANE || "clean";
 if (lane !== "clean" && lane !== "bridge") throw new Error(`Unsupported release lane: ${lane}`);
 const scope = resolveReleaseBuildScope(
   process.env.BUILD_PLATFORM || "all",
-  process.env.BUILD_STAGE || "artifact",
   process.env.PUBLISH_RELEASE === "true",
-  process.env.CUA_BENCHMARK_BASELINE || "",
   flavor,
   lane,
 );

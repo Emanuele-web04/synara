@@ -20,15 +20,6 @@ on:
         type: choice
         default: all
         options: [all, mac-arm64, mac-x64, linux-x64, linux-arm64, win-x64]
-      stage:
-        description: "Build-only stage (publication requires artifact; preflight runs only the quality gates)"
-        type: choice
-        default: artifact
-        options: [artifact, native, icon, js, preflight]
-      cua_benchmark_baseline:
-        description: "Optional full baseline commit for paired cold Cua builds (native, one Mac only)"
-        type: string
-        default: ""
 
 permissions: {}
 
@@ -65,15 +56,8 @@ jobs:
       ref: ${{ steps.source_provenance.outputs.source_commit }}
       mac_matrix: ${{ steps.scope.outputs.mac_matrix }}
       non_mac_matrix: ${{ steps.scope.outputs.non_mac_matrix }}
+      package_mac: ${{ steps.scope.outputs.package_mac }}
       package_non_mac: ${{ steps.scope.outputs.package_non_mac }}
-      cua_matrix: ${{ steps.scope.outputs.cua_matrix }}
-      prepare_cua: ${{ steps.scope.outputs.prepare_cua }}
-      build_icon: ${{ steps.scope.outputs.build_icon }}
-      build_js: ${{ steps.scope.outputs.build_js }}
-      build_native: ${{ steps.scope.outputs.build_native }}
-      benchmark_native: ${{ steps.scope.outputs.benchmark_native }}
-      quality_gates: ${{ steps.scope.outputs.quality_gates }}
-      package_artifacts: ${{ steps.scope.outputs.package_artifacts }}
       build_server: ${{ steps.scope.outputs.build_server }}
     steps:
       - name: Checkout
@@ -107,9 +91,7 @@ jobs:
         name: Validate build scope
         env:
           BUILD_PLATFORM: ${{ inputs.platform || 'all' }}
-          BUILD_STAGE: ${{ inputs.stage || 'artifact' }}
           PUBLISH_RELEASE: ${{ steps.release_mode.outputs.publish_release }}
-          CUA_BENCHMARK_BASELINE: ${{ inputs.cua_benchmark_baseline }}
           DESKTOP_FLAVOR: ${{ steps.release_meta.outputs.desktop_flavor }}
           RELEASE_LANE: ${{ steps.release_meta.outputs.release_lane }}
         run: node scripts/resolve-release-build-scope.ts
@@ -212,15 +194,12 @@ jobs:
         run: bun run brand:check
 
       - name: Lint
-        if: needs.preflight.outputs.quality_gates == 'true'
         run: bun run lint
 
       - name: Typecheck
-        if: needs.preflight.outputs.quality_gates == 'true'
         run: bun run typecheck
 
       - name: Test every package except the server and web
-        if: needs.preflight.outputs.quality_gates == 'true'
         run: bunx turbo run test --filter='!@synara/cli' --filter='!@synara/web'
 
   # The web suite alone uses every core of its runner. Beside the nine other
@@ -229,7 +208,6 @@ jobs:
   web_tests:
     name: Web tests
     needs: preflight
-    if: needs.preflight.outputs.quality_gates == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -262,7 +240,6 @@ jobs:
   server_tests:
     name: Server tests (${{ matrix.shard }})
     needs: preflight
-    if: needs.preflight.outputs.quality_gates == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -302,7 +279,6 @@ jobs:
       SYNARA_STABLE_ACCOUNT_URL: ${{ needs.preflight.outputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_URL || '' }}
       SYNARA_STABLE_ACCOUNT_ISSUER: ${{ needs.preflight.outputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_ISSUER || '' }}
       VITE_SYNARA_BILLING_ENABLED: ${{ needs.preflight.outputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_URL != '' && vars.SYNARA_STABLE_BILLING_UI || '' }}
-    if: needs.preflight.outputs.build_js == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -345,7 +321,7 @@ jobs:
   # (release-platform.yml), and publication requires the one valid outcome.
   restore_mac_icon:
     name: Restore macOS icon
-    if: needs.preflight.outputs.build_icon == 'true'
+    if: needs.preflight.outputs.package_mac == 'true'
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -373,11 +349,9 @@ jobs:
 
       # The macOS producer saves this workspace-relative path: an absolute
       # runner.temp path differs between macOS and Linux and changes the
-      # cache version, so it could never be restored here. The icon-only
-      # validation stage never restores: it exists to exercise the compile.
+      # cache version, so it could never be restored here.
       - id: cache
         name: Restore exact icon catalog
-        if: needs.preflight.outputs.package_artifacts == 'true'
         uses: actions/cache/restore@v4
         with:
           path: mac-icon-catalog
@@ -389,7 +363,7 @@ jobs:
 
       - id: persistent
         name: Find trusted persistent icon catalog
-        if: needs.preflight.outputs.package_artifacts == 'true' && steps.cache.outputs.cache-hit != 'true'
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/github-script@v8
         env:
           CACHE_KEY: ${{ steps.key.outputs.key }}
@@ -435,7 +409,7 @@ jobs:
 
   build_mac_icon:
     name: Compile macOS icon
-    if: needs.preflight.outputs.build_icon == 'true' && needs.restore_mac_icon.outputs.hit != 'true'
+    if: needs.preflight.outputs.package_mac == 'true' && needs.restore_mac_icon.outputs.hit != 'true'
     needs: [preflight, restore_mac_icon]
     runs-on: xcode-27
     timeout-minutes: 10
@@ -468,43 +442,6 @@ jobs:
           path: ${{ runner.temp }}/mac-icon/Assets.car
           if-no-files-found: error
 
-  prepare_cua:
-    name: Prepare Cua ${{ matrix.label }}
-    needs: preflight
-    if: needs.preflight.outputs.prepare_cua == 'true'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ needs.preflight.outputs.benchmark_native == 'true' && 25 || 30 }}
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.preflight.outputs.cua_matrix) }}
-    steps:
-      # Only the paired benchmark archives an older baseline commit
-      # (scripts/benchmark-cua-build.ts); provisioning reads the checkout alone.
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.preflight.outputs.ref }}
-          fetch-depth: ${{ needs.preflight.outputs.benchmark_native == 'true' && '0' || '1' }}
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: package.json
-      - name: Report runner capacity
-        run: node scripts/report-build-runner.ts
-      - name: Provision verified Cua
-        uses: ./.github/actions/provision-cua
-        with:
-          arch: ${{ matrix.arch }}
-          benchmark-baseline: ${{ inputs.cua_benchmark_baseline || '' }}
-      - name: Upload Cua benchmark evidence
-        if: ${{ always() && needs.preflight.outputs.benchmark_native == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: cua-benchmark-${{ matrix.arch }}
-          path: ${{ runner.temp }}/cua-benchmark/evidence
-          if-no-files-found: error
-
   build_mac:
     name: Build ${{ matrix.label }}
     # Packaging legs need only preflight: they install and provision while the
@@ -515,7 +452,7 @@ jobs:
     # successful miss; GitHub and npm publication require that outcome and
     # build_portable directly.
     needs: [preflight]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_artifacts == 'true' && needs.preflight.outputs.build_icon == 'true' }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.package_mac == 'true' }}
     permissions:
       contents: read
       actions: read
