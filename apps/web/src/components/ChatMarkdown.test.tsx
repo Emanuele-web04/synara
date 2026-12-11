@@ -912,3 +912,20 @@ describe("ChatMarkdown streaming block split", () => {
     expect(streaming).toContain('<h2 dir="ltr">');
   });
 });
+
+describe("defaultWrapCode", () => {
+  it("defaults fenced code blocks to unwrapped and wraps when defaultWrapCode is true", async () => {
+    const { default: ChatMarkdown } = await import("./ChatMarkdown");
+    const sample = "```ts\nconst longUrl = 'https://example.com/' + 'a'.repeat(120);\n```";
+
+    const unwrapped = renderWithQueryClient(
+      <ChatMarkdown text={sample} cwd={undefined} isStreaming={false} />,
+    );
+    expect(unwrapped).toContain('data-wrap="false"');
+
+    const wrapped = renderWithQueryClient(
+      <ChatMarkdown text={sample} cwd={undefined} isStreaming={false} defaultWrapCode />,
+    );
+    expect(wrapped).toContain('data-wrap="true"');
+  });
+});
