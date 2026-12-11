@@ -158,7 +158,7 @@ export async function probeHexEngine(
         requireExecutable: true,
       });
     } catch (error) {
-      finish({ ok: false, version: null, detail: describeError(error) });
+      resolveProbe({ ok: false, version: null, detail: describeError(error) });
       return;
     }
     let output = "";
@@ -168,7 +168,7 @@ export async function probeHexEngine(
     child.once("error", (error: Error) => {
       finish({ ok: false, version: null, detail: describeError(error) });
     });
-    child.once("exit", (code: number | null) => {
+    child.once("close", (code: number | null) => {
       const version = output.match(/\bhex\s+(\d+\.\d+\.\d+)\b/u)?.[1] ?? null;
       finish(
         code === 0 && version
