@@ -53,7 +53,14 @@ class FakePtyProcess implements PtyProcess {
   killed = false;
   paused = false;
 
-  constructor(readonly pid: number) {}
+  constructor(
+    readonly pid: number,
+    public workingDirectory: string | null,
+  ) {}
+
+  async getWorkingDirectory(): Promise<string | null> {
+    return this.workingDirectory;
+  }
 
   write(data: string): void {
     this.writes.push(data);
@@ -123,7 +130,7 @@ class FakePtyAdapter implements PtyAdapterShape {
         }),
       );
     }
-    const process = new FakePtyProcess(this.nextPid++);
+    const process = new FakePtyProcess(this.nextPid++, input.cwd);
     this.processes.push(process);
     if (this.mode === "async") {
       return Effect.tryPromise({
@@ -329,6 +336,26 @@ describe("TerminalManager", () => {
       expect(await manager.hasLiveSessionInPath(sibling)).toBe(false);
 
       ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it("keeps a worktree when a live terminal's current directory cannot be read", async () => {
+    const { manager, ptyAdapter, logsDir } = makeManager();
+    const worktree = path.join(logsDir, "worktree");
+    fs.mkdirSync(worktree);
+
+    try {
+      await manager.open(openInput({ cwd: logsDir }));
+      const terminal = ptyAdapter.processes[0]!;
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+
+      terminal.workingDirectory = null;
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(true);
+
+      terminal.emitExit({ exitCode: 0, signal: 0 });
       expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
     } finally {
       manager.dispose();

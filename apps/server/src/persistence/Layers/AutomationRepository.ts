@@ -2289,6 +2289,7 @@ const makeAutomationRepository = Effect.gen(function* () {
     getDefinitionById,
     listDueDefinitions,
     setDefinitionNextRunAt,
+    setWatchGateState,
     attachDefinitionThread: (input) => protect(attachDefinitionThread(input)),
     archiveDefinition,
     list,

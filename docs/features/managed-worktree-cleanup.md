@@ -14,8 +14,9 @@ not sufficient, so squash and rebase merges use the same exact-commit check.
 Dirty files, detached HEADs, missing pull request data, lookup failures, enabled
 continuation automations, and unresolved provider work preserve the worktree.
 Cleanup also checks for other chats, projects, and live Synara terminal launch
-directories inside the checkout. On Linux, it also checks the live PTY's current
-directory. Automatic removal, including archived-thread
+directories inside the checkout. If a live terminal's current directory cannot
+be verified, automatic cleanup skips the worktree rather than guessing from the
+terminal's launch directory. Automatic removal, including archived-thread
 retention, rechecks usage, settings, and Git state under the same lifecycle
 fence as running turns.
 

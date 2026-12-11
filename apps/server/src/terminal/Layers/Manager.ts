@@ -1318,7 +1318,9 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       }
       for (const process of processes) {
         const cwd = await process.getWorkingDirectory?.();
-        if (cwd && isPathInside(root, cwd)) return true;
+        // A live terminal can change directory after launch. Without a current
+        // path (including on platforms without inspection), keep the worktree.
+        if (!cwd || isPathInside(root, cwd)) return true;
       }
       return false;
     } catch {
