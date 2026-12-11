@@ -196,7 +196,7 @@ setInterval(() => {}, 1000);
 `,
       { mode: 0o755 },
     );
-    const launch = { ...resolved, command: agy, args: ["acp", "--login"] };
+    const launch = { ...resolved, command: agy, args: ["login"] };
 
     const snapshot = await Effect.runPromise(
       Effect.scoped(

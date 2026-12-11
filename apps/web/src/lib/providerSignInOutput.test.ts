@@ -55,7 +55,7 @@ describe("parseProviderSignInOutput", () => {
   });
 });
 
-// What `agy acp --login` 1.5.20 prints, with its OAuth values shortened.
+// What `agy login` prints when it cannot open a browser, with its OAuth values shortened.
 const AGY_URL =
   "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=agy.apps.googleusercontent.com&code_challenge=Zr4q&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=Qm9x";
 const AGY_OUTPUT = [
@@ -72,6 +72,28 @@ describe("Antigravity sign-in", () => {
       url: AGY_URL,
       asksForCode: true,
     });
+  });
+
+  it("offers the link `agy login` opens itself, which reports back to agy's loopback server", () => {
+    const loopback = AGY_URL.replace(
+      "https%3A%2F%2Fantigravity.google%2Foauth-callback",
+      "http%3A%2F%2Flocalhost%3A57709%2Fauth%2Fcallback",
+    );
+    const output = [
+      "Opening your browser to sign in with Google...",
+      "If the browser doesn't open automatically, visit:",
+      "",
+      `  ${loopback}`,
+      "",
+      "Waiting for sign-in to complete...",
+    ].join("\r\n");
+
+    expect(parseProviderSignInOutput(output, "antigravity")).toEqual({
+      url: loopback,
+      asksForCode: false,
+    });
+    const elsewhere = output.replace("localhost%3A57709", "evil.example");
+    expect(parseProviderSignInOutput(elsewhere, "antigravity").url).toBeNull();
   });
 
   it("offers no link until agy has printed Google's page back to its callback", () => {

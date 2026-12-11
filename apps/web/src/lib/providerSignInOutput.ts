@@ -28,11 +28,30 @@ const URL_CHARACTERS = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
 const CODE_PROMPT = /\b(?:paste|enter)\b[^\n]{0,60}\bcode\b/i;
 
-// `agy acp --login` sends the browser to Google's consent page, which lands on agy's
-// callback page and shows the code. Nothing else agy prints is a page worth opening.
+// `agy login` sends the browser to Google's consent page. When agy cannot open a browser it
+// lands on agy's callback page, which shows the code to paste; otherwise it reports back to
+// agy's own loopback server. Nothing else agy prints is a page worth opening.
 const AGY_SIGN_IN_ORIGIN = "https://accounts.google.com";
 const AGY_SIGN_IN_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const AGY_CALLBACK = "https://antigravity.google/oauth-callback";
+const AGY_LOOPBACK_CALLBACK_PATH = "/auth/callback";
+
+function isAgyRedirect(value: string | null): boolean {
+  if (value === AGY_CALLBACK) return true;
+  if (value === null) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "http:" &&
+      LOCAL_HOSTS.has(url.hostname) &&
+      url.pathname === AGY_LOOPBACK_CALLBACK_PATH &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
 // agy reads one line; anything longer than a URL could be is not an answer.
 const MAX_CODE_CHARACTERS = 16_384;
 
@@ -49,7 +68,7 @@ function isAgySignInUrl(url: URL): boolean {
     !url.password &&
     !url.hash &&
     singleSearchParam(url, "response_type") === "code" &&
-    singleSearchParam(url, "redirect_uri") === AGY_CALLBACK
+    isAgyRedirect(singleSearchParam(url, "redirect_uri"))
   );
 }
 
