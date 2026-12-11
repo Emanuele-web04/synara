@@ -14,6 +14,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
 import {
   LocalTranscription,
   isLocalTranscriptionError,
+  findHexModel,
   recommendHexModel,
   resolveHexLanguage,
   type VocabularyEntry,
@@ -99,7 +100,7 @@ export function resolveLocalVoiceSelection(settings: VoiceSettings): {
   readonly language: string;
 } {
   const model = settings.model.trim() || recommendHexModel(settings.language).id;
-  return { model, language: resolveHexLanguage(null, settings.language) };
+  return { model, language: resolveHexLanguage(findHexModel(model), settings.language) };
 }
 
 export type VoiceTranscriptionMode = "on-device" | "cloud";
