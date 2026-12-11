@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extractAbsoluteFilesystemPaths,
   markdownFilePathHref,
+  resolveChatFileChipTarget,
   resolveMarkdownFileLinkTarget,
   resolveUniqueAbsoluteSuffixTarget,
   rewriteMarkdownFileUriHref,
@@ -92,6 +93,33 @@ describe("resolveUniqueAbsoluteSuffixTarget", () => {
         "/Users/tester/.config/opencode/skills/annotate-pr",
       ]),
     ).toBeNull();
+  });
+});
+
+describe("resolveChatFileChipTarget", () => {
+  // Issue #2546: tool output that happens to start with "/" (a code comment
+  // followed by more lines and a real absolute path) can land in the
+  // known-paths set and win the suffix match, so the chip target becomes the
+  // whole multi-line snippet.
+  const toolOutput =
+    "// render because it closes over the message's mention references).\n" +
+    "const X = [remarkGfm];\n" +
+    "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx";
+
+  it("does not resolve a chip to multi-line tool output", () => {
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [toolOutput]),
+    ).toBe("/Users/r/proj/ChatPaneKeepAlive.browser.tsx");
+  });
+
+  it("prefers the real known path over a multi-line snippet containing it", () => {
+    const realPath = "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx";
+    expect(
+      resolveChatFileChipTarget("ChatPaneKeepAlive.browser.tsx", "/Users/r/proj", [
+        toolOutput,
+        realPath,
+      ]),
+    ).toBe(realPath);
   });
 });
 

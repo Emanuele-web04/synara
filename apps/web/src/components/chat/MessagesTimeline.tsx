@@ -13,7 +13,6 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -139,6 +138,7 @@ import {
   collapsibleHiddenRowCount,
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
+  collectAbsoluteFilePathsFromWorkEntries,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   formatTurnHeaderLabel,
@@ -3867,20 +3867,6 @@ function createInlineVisualEmbedResolverCache(
     }
     return resolver;
   };
-}
-
-function collectAbsoluteFilePathsFromWorkEntries(entries: ReadonlyArray<WorkLogEntry>): string[] {
-  const paths = new Set<string>();
-  for (const entry of entries) {
-    for (const path of entry.changedFiles ?? []) {
-      if (isLocalAbsolutePath(path)) paths.add(path);
-    }
-    const detail = entry.detail?.trim();
-    if (detail && isLocalAbsolutePath(detail)) paths.add(detail);
-    const command = entry.command?.trim();
-    if (command && isLocalAbsolutePath(command)) paths.add(command);
-  }
-  return [...paths];
 }
 
 const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(props: {

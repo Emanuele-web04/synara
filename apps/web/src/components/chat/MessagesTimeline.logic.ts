@@ -11,6 +11,7 @@ import {
   type TurnId,
 } from "@synara/contracts";
 import { readInlineVisualEmbedIds } from "@synara/shared/inlineVisual";
+import { isLocalAbsolutePath } from "@synara/shared/path";
 import { t } from "~/i18n";
 import { type TimelineEntry, type WorkLogEntry, formatElapsed } from "../../session-logic";
 import {
@@ -37,6 +38,36 @@ import {
 } from "../../types";
 
 export const MAX_VISIBLE_WORK_LOG_ENTRIES = 6;
+
+// A control character means the value is tool output, not a path — a
+// multi-line snippet that happens to start with "/" is never a single file
+// path. Spaces stay allowed: real paths may contain them.
+const CONTROL_CHARACTER_PATTERN = /[\x00-\x1F\x7F]/;
+
+// Absolute paths the transcript knows about, collected from a row's work
+// entries so file chips can resolve display names to real destinations.
+// `detail`/`command` are free-form tool text, so only single-line values
+// qualify — otherwise a code snippet ending in a path wins the chip's suffix
+// match and the tooltip shows source instead of opening the file (#2546).
+export function collectAbsoluteFilePathsFromWorkEntries(
+  entries: ReadonlyArray<WorkLogEntry>,
+): string[] {
+  const paths = new Set<string>();
+  for (const entry of entries) {
+    for (const path of entry.changedFiles ?? []) {
+      if (isLocalAbsolutePath(path)) paths.add(path);
+    }
+    const detail = entry.detail?.trim();
+    if (detail && !CONTROL_CHARACTER_PATTERN.test(detail) && isLocalAbsolutePath(detail)) {
+      paths.add(detail);
+    }
+    const command = entry.command?.trim();
+    if (command && !CONTROL_CHARACTER_PATTERN.test(command) && isLocalAbsolutePath(command)) {
+      paths.add(command);
+    }
+  }
+  return [...paths];
+}
 
 // A "Show N more" toggle costs a row of its own, so hiding one or two rows
 // behind it saves nothing and only hides work. Lists collapse only when the

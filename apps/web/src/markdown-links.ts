@@ -158,6 +158,8 @@ function uniqueAbsolutePathEndingWith(
   let match: string | null = null;
   for (const rawPath of knownAbsolutePaths) {
     const candidate = pathWithoutPositionSuffix(rawPath).replaceAll("\\", "/");
+    // A multi-line value is tool output, not a path — never a chip target.
+    if (candidate.includes("\n") || candidate.includes("\r")) continue;
     if (!isLocalAbsolutePath(candidate)) continue;
     if (candidate !== suffix && !candidate.endsWith(`/${suffix}`)) continue;
     if (match !== null && match !== candidate) return null;

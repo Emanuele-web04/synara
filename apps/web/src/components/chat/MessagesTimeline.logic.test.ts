@@ -14,6 +14,7 @@ import {
   capOpenWorkEntryRenderChunks,
   chunkCollapsedTurnItems,
   collapsibleHiddenRowCount,
+  collectAbsoluteFilePathsFromWorkEntries,
   computeMessageDurationStart,
   computeStableMessagesTimelineRows,
   collectInlineVisualEmbedOwners,
@@ -3692,5 +3693,52 @@ describe("live tail claim", () => {
       );
       expect(deriveMessagesTimelineRows({ ...thread.rowsInput })).toBe(thread.rows);
     }
+  });
+});
+
+describe("collectAbsoluteFilePathsFromWorkEntries", () => {
+  const workEntry = (overrides: Partial<WorkLogEntry>): WorkLogEntry => ({
+    id: "w1",
+    createdAt: "2026-01-01T00:00:00Z",
+    label: "tool",
+    tone: "tool",
+    ...overrides,
+  });
+
+  it("collects single-line detail, command, and changedFiles absolute paths", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        workEntry({
+          detail: "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+          command: "/Users/r/my project/file name.ts",
+          changedFiles: ["/Users/r/src/index.ts"],
+        }),
+      ]),
+    ).toEqual([
+      "/Users/r/src/index.ts",
+      "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx",
+      "/Users/r/my project/file name.ts",
+    ]);
+  });
+
+  it("ignores multi-line tool output that starts with a slash", () => {
+    const toolOutput =
+      "// render because it closes over the message's mention references).\n" +
+      "const X = [remarkGfm];\n" +
+      "/Users/r/src/components/chat/ChatPaneKeepAlive.browser.tsx";
+    expect(collectAbsoluteFilePathsFromWorkEntries([workEntry({ detail: toolOutput })])).toEqual(
+      [],
+    );
+    expect(collectAbsoluteFilePathsFromWorkEntries([workEntry({ command: toolOutput })])).toEqual(
+      [],
+    );
+  });
+
+  it("keeps changedFiles entries regardless of the single-line guard", () => {
+    expect(
+      collectAbsoluteFilePathsFromWorkEntries([
+        workEntry({ changedFiles: ["/Users/r/src/index.ts", "relative/file.ts"] }),
+      ]),
+    ).toEqual(["/Users/r/src/index.ts"]);
   });
 });
