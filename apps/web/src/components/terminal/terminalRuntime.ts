@@ -59,25 +59,22 @@ import { waitForTerminalFontReady } from "./terminalFontSettle";
 import { observeTerminalWriteParsed } from "./terminalPerformance";
 
 const ENABLE_TERMINAL_WEBGL = true;
-const VISUAL_RESIZE_MIN_INTERVAL_MS = 32;
-const BACKEND_RESIZE_DEBOUNCE_MS = 60;
+const VISUAL_RESIZE_MIN_INTERVAL_MS = 64;
+const BACKEND_RESIZE_DEBOUNCE_MS = 120;
+// Linux hosts get tighter resize pacing and a leading-edge write path for small
+// interactive output; other platforms keep the timings above.
+const LINUX_VISUAL_RESIZE_MIN_INTERVAL_MS = 32;
+const LINUX_BACKEND_RESIZE_DEBOUNCE_MS = 60;
+const LINUX_LEADING_WRITE_BYTE_LIMIT = 4_096;
+const LINUX_LEADING_WRITE_COOLDOWN_MS = 16;
 const WRITE_BATCH_SIZE_LIMIT = 262_144;
 const WRITE_BATCH_MAX_LATENCY_MS = 50;
 const HIDDEN_OUTPUT_BUFFER_MAX_BYTES = 131_072;
-const LEADING_WRITE_BYTE_LIMIT = 4_096;
-const LEADING_WRITE_COOLDOWN_MS = 16;
-const MAX_WARM_WEBGL_CONTEXTS = 4;
-const DEFERRED_ADDON_LOAD_DELAY_MS = 200;
 const LINK_MATCH_CACHE_LIMIT = 512;
 const OPEN_SNAPSHOT_RECONCILE_DELAY_MS = 250;
 const MAX_IMMEDIATE_SNAPSHOT_RECOVERY_RETRIES = 3;
 const TERMINAL_TEXT_ENCODER = new TextEncoder();
 const TERMINAL_PARKING_CONTAINER_ID = "synara-terminal-parking";
-
-// Track active WebGL-backed terminals so a hidden terminal can keep a bounded
-// warm GPU context pool (instant reopen on Linux/Wayland/Mesa without
-// context-creation stalls) while strictly staying under Chromium's context cap.
-const activeWebglEntries = new Set<TerminalRuntimeEntry>();
 
 type SynaraTerminalOptions = NonNullable<ConstructorParameters<typeof Terminal>[0]> & {
   fontWeight?: string | number;
@@ -359,17 +356,22 @@ function flushPendingWrites(entry: TerminalRuntimeEntry): void {
   });
 }
 
+function isLinuxTerminalHost(): boolean {
+  return isLinuxPlatform(getNavigatorPlatform());
+}
+
 function scheduleWrite(entry: TerminalRuntimeEntry, data: string, byteLength: number): void {
   const now = performance.now();
-  // Leading-edge interactive flush: when no batch is pending and the channel
-  // has been quiet for at least one frame, feed small interactive output (e.g.
-  // keystroke echoes, prompt redraws) straight into xterm instead of waiting a
-  // full requestAnimationFrame. Sustained bursts still coalesce cleanly below.
+  // Linux only: when nothing is queued and the channel has been quiet for a
+  // frame, feed small interactive output (keystroke echoes, prompt redraws)
+  // straight into xterm instead of waiting for the next animation frame.
+  // Anything queued keeps its order because the bypass requires an empty queue.
   if (
     entry.pendingWrites.length === 0 &&
     entry.writeRafHandle === null &&
-    byteLength <= LEADING_WRITE_BYTE_LIMIT &&
-    now - entry.lastWriteFlushAt >= LEADING_WRITE_COOLDOWN_MS
+    byteLength <= LINUX_LEADING_WRITE_BYTE_LIMIT &&
+    now - entry.lastWriteFlushAt >= LINUX_LEADING_WRITE_COOLDOWN_MS &&
+    isLinuxTerminalHost()
   ) {
     entry.lastWriteFlushAt = now;
     entry.terminal.write(data, () => {
@@ -443,10 +445,13 @@ function queueBackendResize(entry: TerminalRuntimeEntry, cols: number, rows: num
   }
   entry.pendingResize = { cols, rows };
   clearBackendResizeTimer(entry);
-  entry.resizeDispatchTimer = window.setTimeout(() => {
-    entry.resizeDispatchTimer = null;
-    flushPendingResize(entry);
-  }, BACKEND_RESIZE_DEBOUNCE_MS);
+  entry.resizeDispatchTimer = window.setTimeout(
+    () => {
+      entry.resizeDispatchTimer = null;
+      flushPendingResize(entry);
+    },
+    isLinuxTerminalHost() ? LINUX_BACKEND_RESIZE_DEBOUNCE_MS : BACKEND_RESIZE_DEBOUNCE_MS,
+  );
 }
 
 function runTerminalResize(
@@ -506,7 +511,10 @@ function scheduleVisualResize(entry: TerminalRuntimeEntry): void {
   }
 
   const now = Date.now();
-  const remaining = Math.max(0, VISUAL_RESIZE_MIN_INTERVAL_MS - (now - entry.lastVisualResizeAt));
+  const minIntervalMs = isLinuxTerminalHost()
+    ? LINUX_VISUAL_RESIZE_MIN_INTERVAL_MS
+    : VISUAL_RESIZE_MIN_INTERVAL_MS;
+  const remaining = Math.max(0, minIntervalMs - (now - entry.lastVisualResizeAt));
 
   const run = () => {
     entry.visualResizeTimer = null;
@@ -652,7 +660,6 @@ function syncTheme(entry: TerminalRuntimeEntry): void {
   terminalOptions.cursorStyle = TERMINAL_CURSOR_STYLE;
   terminalOptions.cursorInactiveStyle = TERMINAL_INACTIVE_CURSOR_STYLE;
   terminalOptions.cursorWidth = TERMINAL_CURSOR_WIDTH;
-  terminalOptions.cursorBlink = true;
   if (shouldClearTextureAtlas) {
     scheduleFontSettleRefit(entry);
   }
@@ -672,21 +679,8 @@ function cancelPendingWebglLoad(entry: TerminalRuntimeEntry): void {
 
 function disposeWebglAddon(entry: TerminalRuntimeEntry): void {
   cancelPendingWebglLoad(entry);
-  activeWebglEntries.delete(entry);
   entry.webglAddon?.dispose();
   entry.webglAddon = null;
-}
-
-function evictHiddenWebglContextsIfNeeded(): void {
-  if (activeWebglEntries.size < MAX_WARM_WEBGL_CONTEXTS) return;
-  for (const candidate of activeWebglEntries) {
-    if (!isEntryActivelyVisible(candidate)) {
-      disposeWebglAddon(candidate);
-      if (activeWebglEntries.size < MAX_WARM_WEBGL_CONTEXTS) {
-        return;
-      }
-    }
-  }
 }
 
 function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
@@ -696,7 +690,7 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
     suggestedRendererType === "dom" ||
     entry.webglAddon !== null ||
     entry.webglLoadFrame !== null ||
-    !isEntryActivelyVisible(entry)
+    !entry.viewState.isVisible
   ) {
     return;
   }
@@ -708,15 +702,8 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
       !ENABLE_TERMINAL_WEBGL ||
       suggestedRendererType === "dom" ||
       entry.webglAddon !== null ||
-      !isEntryActivelyVisible(entry)
+      !entry.viewState.isVisible
     ) {
-      return;
-    }
-
-    evictHiddenWebglContextsIfNeeded();
-    if (activeWebglEntries.size >= MAX_WARM_WEBGL_CONTEXTS) {
-      // Fall back to xterm's fast DOM renderer for overflow tiles instead of
-      // exhausting Chromium's per-page WebGL context limit.
       return;
     }
 
@@ -724,7 +711,6 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
       const nextWebglAddon = new WebglAddon();
       nextWebglAddon.onContextLoss(() => {
         suggestedRendererType = "dom";
-        activeWebglEntries.delete(entry);
         nextWebglAddon.dispose();
         if (entry.webglAddon === nextWebglAddon) {
           entry.webglAddon = null;
@@ -733,10 +719,8 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
       });
       entry.terminal.loadAddon(nextWebglAddon);
       entry.webglAddon = nextWebglAddon;
-      activeWebglEntries.add(entry);
     } catch {
       suggestedRendererType = "dom";
-      activeWebglEntries.delete(entry);
       entry.webglAddon = null;
     }
   });
@@ -745,27 +729,29 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
 function applyInitialVisualResize(entry: TerminalRuntimeEntry): void {
   if (!entry.viewState.isVisible) return;
 
-  // Synchronous fit when the host container already has layout geometry so the
-  // first painted frame matches the exact viewport without a 2-frame jump.
-  const rect = entry.container?.getBoundingClientRect();
-  if (rect && rect.width > 1 && rect.height > 1) {
-    cancelScheduledVisualResize(entry);
-    entry.lastVisualResizeAt = Date.now();
-    runTerminalResize(entry, { refresh: true });
-    return;
-  }
-
   let firstFrame = 0;
+  let secondFrame = 0;
+
   firstFrame = window.requestAnimationFrame(() => {
-    firstFrame = 0;
     cancelScheduledVisualResize(entry);
     entry.lastVisualResizeAt = Date.now();
-    runTerminalResize(entry, { refresh: true });
+    runTerminalResize(entry, {
+      clearTextureAtlas: true,
+      refresh: true,
+    });
+
+    secondFrame = window.requestAnimationFrame(() => {
+      entry.lastVisualResizeAt = Date.now();
+      runTerminalResize(entry, { refresh: true });
+    });
   });
 
   entry.attachDisposables.push(() => {
     if (firstFrame !== 0) {
       window.cancelAnimationFrame(firstFrame);
+    }
+    if (secondFrame !== 0) {
+      window.cancelAnimationFrame(secondFrame);
     }
   });
 }
@@ -950,11 +936,10 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
 
   const fitAddon = new FitAddon();
   const clipboardAddon = new ClipboardAddon();
+  const imageAddon = new ImageAddon();
   const searchAddon = new SearchAddon();
   const unicode11Addon = new Unicode11Addon();
   const theme = terminalThemeFromApp();
-  const platform = getNavigatorPlatform();
-  const isLinux = isLinuxPlatform(platform);
   const terminalOptions: SynaraTerminalOptions = {
     cursorBlink: true,
     fontSize: getTerminalFontSizePx(),
@@ -979,17 +964,14 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
   const terminal = new Terminal(terminalOptions);
   terminal.loadAddon(fitAddon);
   terminal.loadAddon(clipboardAddon);
+  terminal.loadAddon(imageAddon);
   terminal.loadAddon(searchAddon);
   terminal.loadAddon(unicode11Addon);
   terminal.unicode.activeVersion = "11";
-  // LigaturesAddon inspects font tables and hooks every line render; skipping it
-  // on Linux cuts terminal spawn/split latency and avoids font-shaping stalls.
-  if (!isLinux) {
-    try {
-      terminal.loadAddon(new LigaturesAddon());
-    } catch {
-      // Keep terminal startup resilient when the active font doesn't support ligatures.
-    }
+  try {
+    terminal.loadAddon(new LigaturesAddon());
+  } catch {
+    // Keep terminal startup resilient when the active font doesn't support ligatures.
   }
   terminal.open(wrapper);
 
@@ -1028,7 +1010,6 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
     pendingWriteLength: 0,
     pendingWriteBytes: 0,
     lastWriteFlushAt: 0,
-    deferredAddonTimer: null,
     linkMatchCache: new Map(),
     outputEventVersion: 0,
     snapshotReconcileRequestId: 0,
@@ -1055,45 +1036,8 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
     entry.runtimeEnv = config.runtimeEnv;
   }
 
-  // Defer ImageAddon initialization off the critical open path so the first
-  // shell prompt paints faster without paying sixel/iTerm-image setup upfront.
-  entry.deferredAddonTimer = window.setTimeout(() => {
-    entry.deferredAddonTimer = null;
-    if (entry.disposed) return;
-    try {
-      entry.terminal.loadAddon(new ImageAddon());
-    } catch {
-      // Optional image protocol support; ignore if unavailable.
-    }
-  }, DEFERRED_ADDON_LOAD_DELAY_MS);
-
   scheduleFontSettleRefit(entry);
   entry.querySuppressionDispose = suppressQueryResponses(terminal);
-
-  // Shells (zsh vi-mode, starship, oh-my-zsh, readline) commonly emit steady
-  // DECSCUSR (CSI 2/4/6 SP q) or DEC private mode 12 reset (CSI ? 12 l), which
-  // overrides xterm's `cursorBlink: true` via `decPrivateModes.cursorBlink`.
-  // Preserve the requested cursor shape while keeping blinking enabled.
-  entry.terminalDisposables.push(
-    terminal.parser.registerCsiHandler({ intermediates: " ", final: "q" }, (params) => {
-      const rawCode = params[0];
-      const code = typeof rawCode === "number" ? rawCode : 0;
-      const nextStyle: NonNullable<SynaraTerminalOptions["cursorStyle"]> =
-        code === 1 || code === 2
-          ? "block"
-          : code === 3 || code === 4
-            ? "underline"
-            : code === 5 || code === 6
-              ? "bar"
-              : TERMINAL_CURSOR_STYLE;
-      terminal.options.cursorStyle = nextStyle;
-      terminal.options.cursorBlink = true;
-      return true;
-    }),
-    terminal.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
-      return params.length === 1 && params[0] === 12;
-    }),
-  );
 
   const handleCopy = (event: ClipboardEvent) => {
     const selection = terminal.getSelection();
@@ -1518,12 +1462,7 @@ export function updateRuntimeViewState(
     } else if (!nextViewState.isVisible && wasVisible) {
       cancelScheduledVisualResize(entry);
       stopVisibilityRecovery(entry);
-      // Keep the WebGL context warm while under the global pool cap so hide/show
-      // doesn't stall recreating GPU state on Linux/Mesa; hidden contexts are
-      // evicted first when another terminal needs GPU capacity.
-      if (activeWebglEntries.size > MAX_WARM_WEBGL_CONTEXTS) {
-        disposeWebglAddon(entry);
-      }
+      disposeWebglAddon(entry);
       clearAttachDisposables(entry);
       parkPendingWritesWhileHidden(entry);
       setTerminalCursorBlink(entry, false);
@@ -1554,10 +1493,6 @@ export function detachRuntimeFromContainer(entry: TerminalRuntimeEntry): void {
 export function disposeRuntimeEntry(entry: TerminalRuntimeEntry): void {
   detachRuntimeFromContainer(entry);
   entry.disposed = true;
-  if (entry.deferredAddonTimer !== null) {
-    window.clearTimeout(entry.deferredAddonTimer);
-    entry.deferredAddonTimer = null;
-  }
   // Closing a terminal should not synchronously paint queued output into a buffer
   // that is about to be destroyed; acknowledge and drop it to keep close latency low.
   clearPendingWrites(entry);

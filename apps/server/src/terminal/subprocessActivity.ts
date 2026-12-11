@@ -11,11 +11,14 @@ import {
 } from "@synara/shared/terminalThreads";
 
 import { runProcess } from "../processRunner";
+import { mapWithConcurrency } from "../providerUsageSnapshot";
 import { parseProcessChildrenMap, type ProcessChildrenMap } from "./processTreeKiller";
 import { captureWindowsProcessChildrenMap } from "./windowsProcessSnapshot";
 
 const POSIX_SUBPROCESS_TREE_WALK_MAX_VISITED = 256;
 const DEFAULT_LINUX_PROC_ROOT = "/proc";
+const LINUX_PROC_CAPTURE_TIMEOUT_MS = 1_000;
+const LINUX_PROC_READ_CONCURRENCY = 32;
 
 export interface TerminalSubprocessActivity {
   cliKind: TerminalCliKind | null;
@@ -226,146 +229,173 @@ async function checkPosixSubprocessActivity(
   return inspectSubprocessActivity(terminalPid, childrenByParentPid);
 }
 
-async function readLinuxProcChildPids(
-  parentPid: number,
+interface LinuxProcStat {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly comm: string;
+}
+
+export interface LinuxProcFileSystem {
+  readonly readdir: (dirPath: string) => Promise<ReadonlyArray<string>>;
+  readonly readFile: (filePath: string, signal: AbortSignal) => Promise<string>;
+}
+
+export interface LinuxProcCaptureOptions {
+  readonly procRoot?: string;
+  /** Overall budget for the whole capture; matches the `ps` snapshot timeout. */
+  readonly timeoutMs?: number;
+  /** Maximum `/proc` reads in flight at once. */
+  readonly concurrency?: number;
+  readonly fileSystem?: LinuxProcFileSystem;
+}
+
+const defaultLinuxProcFileSystem: LinuxProcFileSystem = {
+  readdir: (dirPath) => fs.readdir(dirPath),
+  readFile: (filePath, signal) => fs.readFile(filePath, { encoding: "utf8", signal }),
+};
+
+function isVanishedProcessError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) return false;
+  return error.code === "ENOENT" || error.code === "ESRCH";
+}
+
+function parseLinuxProcStat(pid: number, raw: string): LinuxProcStat | null {
+  // `comm` sits inside parentheses and may itself contain spaces or
+  // parentheses, so split around the last ')'. The field after it is the state,
+  // then the parent pid.
+  const commStart = raw.indexOf("(");
+  const commEnd = raw.lastIndexOf(")");
+  if (commStart === -1 || commEnd < commStart) return null;
+  const fields = raw
+    .slice(commEnd + 1)
+    .trim()
+    .split(/\s+/g);
+  const ppid = Number(fields[1]);
+  if (!Number.isInteger(ppid) || ppid < 0) return null;
+  return { pid, ppid, comm: raw.slice(commStart + 1, commEnd) };
+}
+
+async function readLinuxProcTree(
+  rootPids: ReadonlyArray<number>,
   procRoot: string,
-): Promise<number[] | null> {
-  try {
-    const taskEntries = await fs.readdir(path.join(procRoot, String(parentPid), "task"));
-    const childPids = new Set<number>();
-    let readAnyChildrenFile = false;
-    await Promise.all(
-      taskEntries.map(async (tid) => {
-        try {
-          const raw = await fs.readFile(
-            path.join(procRoot, String(parentPid), "task", tid, "children"),
-            "utf8",
-          );
-          readAnyChildrenFile = true;
-          for (const token of raw.trim().split(/\s+/g)) {
-            if (!token) continue;
-            const pid = Number(token);
-            if (Number.isInteger(pid) && pid > 0) {
-              childPids.add(pid);
-            }
-          }
-        } catch {
-          // A thread can exit mid-read or CONFIG_PROC_CHILDREN may be disabled.
-        }
-      }),
-    );
-    return readAnyChildrenFile ? [...childPids] : null;
-  } catch {
-    return null;
-  }
-}
-
-async function readLinuxProcCommand(pid: number, procRoot: string): Promise<string> {
-  try {
-    const rawCmdline = await fs.readFile(path.join(procRoot, String(pid), "cmdline"));
-    const decoded = rawCmdline.toString("utf8").replaceAll("\u0000", " ").trim();
-    if (decoded.length > 0) {
-      return decoded;
+  concurrency: number,
+  fileSystem: LinuxProcFileSystem,
+  signal: AbortSignal,
+): Promise<ProcessChildrenMap | null> {
+  // Returns null for a process that exited mid-scan; any other error aborts the
+  // whole capture so the caller can fall back to `ps` instead of trusting a
+  // partial tree.
+  const readProcFile = async (pid: number, file: "cmdline" | "stat"): Promise<string | null> => {
+    try {
+      return await fileSystem.readFile(path.join(procRoot, String(pid), file), signal);
+    } catch (error) {
+      if (isVanishedProcessError(error)) return null;
+      throw error;
     }
-  } catch {
-    // Fall back to /proc/<pid>/comm for kernel threads or races.
-  }
-  try {
-    return (await fs.readFile(path.join(procRoot, String(pid), "comm"), "utf8")).trim();
-  } catch {
-    return "";
-  }
-}
-
-/**
- * Inspect subprocess activity below `terminalPid` directly through Linux `/proc`
- * without spawning `pgrep` or `ps`. Returns `null` when `/proc` child listings
- * are unavailable (e.g., restricted container or non-Linux kernel) so callers
- * can fall back to the POSIX `ps` path.
- */
-export async function checkLinuxProcSubprocessActivity(
-  terminalPid: number,
-  procRoot = DEFAULT_LINUX_PROC_ROOT,
-): Promise<TerminalSubprocessActivity | null> {
-  let visited = 0;
-
-  const inspectPid = async (parentPid: number): Promise<TerminalSubprocessActivity | null> => {
-    if (visited >= POSIX_SUBPROCESS_TREE_WALK_MAX_VISITED) {
-      return {
-        cliKind: null,
-        hasNonProviderSubprocess: true,
-        hasProviderDescendant: false,
-        hasRunningSubprocess: true,
-      };
-    }
-
-    const childPids = await readLinuxProcChildPids(parentPid, procRoot);
-    if (childPids === null) {
-      return parentPid === terminalPid ? null : emptySubprocessActivity();
-    }
-    if (childPids.length === 0) {
-      return emptySubprocessActivity();
-    }
-
-    let activity = emptySubprocessActivity();
-    for (const childPid of childPids) {
-      visited += 1;
-      const command = await readLinuxProcCommand(childPid, procRoot);
-      if (!command) continue;
-      const nestedActivity = (await inspectPid(childPid)) ?? emptySubprocessActivity();
-      activity = includeChildActivity(activity, command, nestedActivity);
-    }
-
-    return activity;
   };
 
-  return inspectPid(terminalPid);
+  const entries = await fileSystem.readdir(procRoot);
+  signal.throwIfAborted();
+  const pids = entries.filter((name) => /^\d+$/.test(name)).map(Number);
+  if (pids.length === 0) return null;
+
+  // Pass 1: `stat` alone gives every process's parent and short name.
+  const stats = await mapWithConcurrency(
+    pids,
+    concurrency,
+    async (pid) => {
+      const raw = await readProcFile(pid, "stat");
+      if (raw === null) return null;
+      const parsed = parseLinuxProcStat(pid, raw);
+      if (parsed === null) throw new Error(`Unrecognized /proc/${pid}/stat`);
+      return parsed;
+    },
+    signal,
+  );
+  const childPidsByParent = new Map<number, number[]>();
+  const statByPid = new Map<number, LinuxProcStat>();
+  for (const stat of stats) {
+    if (stat === null) continue;
+    statByPid.set(stat.pid, stat);
+    const siblings = childPidsByParent.get(stat.ppid);
+    if (siblings) siblings.push(stat.pid);
+    else childPidsByParent.set(stat.ppid, [stat.pid]);
+  }
+
+  // Pass 2: full command lines, only for processes below the polled terminals.
+  // Provider detection needs arguments (`node …/codex.js`), which `comm` lacks.
+  const descendantPids: number[] = [];
+  const seen = new Set<number>(rootPids);
+  const queue = [...rootPids];
+  for (let pid = queue.shift(); pid !== undefined; pid = queue.shift()) {
+    for (const childPid of childPidsByParent.get(pid) ?? []) {
+      if (seen.has(childPid)) continue;
+      seen.add(childPid);
+      descendantPids.push(childPid);
+      queue.push(childPid);
+    }
+  }
+  const commands = await mapWithConcurrency(
+    descendantPids,
+    concurrency,
+    async (pid) => {
+      const raw = await readProcFile(pid, "cmdline");
+      if (raw === null) return null;
+      // Zombies and kernel threads have an empty cmdline; use `comm` instead.
+      const command = raw.replaceAll("\u0000", " ").trim() || statByPid.get(pid)?.comm || "";
+      return { pid, command };
+    },
+    signal,
+  );
+
+  const childrenByParentPid: ProcessChildrenMap = new Map();
+  for (const entry of commands) {
+    if (entry === null || entry.command.length === 0) continue;
+    const ppid = statByPid.get(entry.pid)?.ppid;
+    if (ppid === undefined) continue;
+    const siblings = childrenByParentPid.get(ppid);
+    if (siblings) siblings.push(entry);
+    else childrenByParentPid.set(ppid, [entry]);
+  }
+  return childrenByParentPid;
 }
 
 /**
- * Build a process children map from Linux `/proc` without spawning `ps`.
- * Used on Linux when polling multiple terminals in one pass.
+ * Build the process children map below `rootPids` from Linux `/proc` without
+ * spawning `ps`. Only for activity polling: it returns null on any read error
+ * other than a process exiting mid-scan, or when the deadline passes, so the
+ * caller falls back to `ps`. Destructive guards must keep using
+ * `captureProcessChildrenMap`.
  */
 export async function captureLinuxProcChildrenMap(
-  procRoot = DEFAULT_LINUX_PROC_ROOT,
+  rootPids: ReadonlyArray<number>,
+  options: LinuxProcCaptureOptions = {},
 ): Promise<ProcessChildrenMap | null> {
+  const controller = new AbortController();
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    deadlineTimer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, options.timeoutMs ?? LINUX_PROC_CAPTURE_TIMEOUT_MS);
+  });
   try {
-    const entries = await fs.readdir(procRoot);
-    const pids = entries
-      .filter((name) => /^\d+$/.test(name))
-      .map((name) => Number(name))
-      .filter((pid) => Number.isInteger(pid) && pid > 0);
-    if (pids.length === 0) return null;
-
-    const childrenByParentPid: ProcessChildrenMap = new Map();
-    await Promise.all(
-      pids.map(async (pid) => {
-        try {
-          const stat = await fs.readFile(path.join(procRoot, String(pid), "stat"), "utf8");
-          // Process comm sits inside (...) and may contain spaces or parentheses;
-          // parse ppid strictly after the final ')'.
-          const commEnd = stat.lastIndexOf(")");
-          if (commEnd === -1) return;
-          const fields = stat
-            .slice(commEnd + 2)
-            .trim()
-            .split(/\s+/g);
-          const ppid = Number(fields[1]);
-          if (!Number.isInteger(ppid) || ppid < 0) return;
-          const command = await readLinuxProcCommand(pid, procRoot);
-          if (!command) return;
-          const siblings = childrenByParentPid.get(ppid) ?? [];
-          siblings.push({ pid, command });
-          childrenByParentPid.set(ppid, siblings);
-        } catch {
-          // Process may exit while iterating /proc.
-        }
-      }),
-    );
-
-    return childrenByParentPid.size > 0 ? childrenByParentPid : null;
+    return await Promise.race([
+      readLinuxProcTree(
+        rootPids,
+        options.procRoot ?? DEFAULT_LINUX_PROC_ROOT,
+        options.concurrency ?? LINUX_PROC_READ_CONCURRENCY,
+        options.fileSystem ?? defaultLinuxProcFileSystem,
+        controller.signal,
+      ),
+      deadline,
+    ]);
   } catch {
     return null;
+  } finally {
+    clearTimeout(deadlineTimer);
+    // Stop workers that are still queued after an error or the deadline.
+    controller.abort();
   }
 }
 
@@ -380,12 +410,6 @@ export async function defaultSubprocessChecker(
     return childrenByParentPid === null
       ? emptySubprocessActivity()
       : inspectSubprocessActivity(terminalPid, childrenByParentPid);
-  }
-  if (process.platform === "linux") {
-    const procActivity = await checkLinuxProcSubprocessActivity(terminalPid);
-    if (procActivity !== null) {
-      return procActivity;
-    }
   }
   return checkPosixSubprocessActivity(terminalPid);
 }

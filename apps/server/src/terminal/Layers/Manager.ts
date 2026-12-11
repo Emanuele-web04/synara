@@ -69,6 +69,7 @@ import {
 import { createTerminalModeReplayTracker } from "../terminalModeReplay";
 import {
   defaultProcessTreeKiller,
+  type ProcessChildrenMap,
   type ProcessTreeKiller,
   type TerminalKillSignal,
 } from "../processTreeKiller";
@@ -1264,9 +1265,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         ? pendingSnapshot === null
           ? null
           : await this.processSnapshotObserver.capture()
-        : process.platform === "linux"
-          ? ((await captureLinuxProcChildrenMap()) ?? (await captureProcessChildrenMap()))
-          : await captureProcessChildrenMap();
+        : await captureProcessChildrenMap();
       if (children === null) {
         throw new Error("Unable to verify terminal activity. The terminal was kept open.");
       }
@@ -2276,6 +2275,26 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     this.subprocessPollTimer = null;
   }
 
+  /**
+   * Capture the process tree once per poll cycle. Linux reads `/proc` below the
+   * polled terminals and falls back to `ps` when that read fails or runs out of
+   * time; other POSIX hosts use one `ps`, and Windows uses one persistent
+   * observer process. Every running terminal is then inspected synchronously
+   * against the same immutable snapshot. Activity polling only: the idle guard
+   * in `assertSessionIdle` keeps the `ps` snapshot.
+   */
+  private async captureSharedPollChildrenMap(
+    terminalPids: ReadonlyArray<number>,
+  ): Promise<ProcessChildrenMap | null> {
+    if (this.processSnapshotObserver) return this.processSnapshotObserver.capture();
+    if (!this.useDefaultSubprocessChecker || process.platform === "win32") return null;
+    if (process.platform === "linux") {
+      const procChildrenMap = await captureLinuxProcChildrenMap(terminalPids);
+      if (procChildrenMap !== null) return procChildrenMap;
+    }
+    return captureProcessChildrenMap();
+  }
+
   private async pollSubprocessActivity(): Promise<void> {
     if (this.subprocessPollInFlight) return;
 
@@ -2289,20 +2308,22 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     }
 
     this.subprocessPollInFlight = true;
-    // Capture the whole process tree once per cycle. Linux reads `/proc`, other
-    // POSIX hosts use one `ps`, and Windows uses one persistent observer process.
-    // Every running terminal is then inspected synchronously against the same
-    // immutable snapshot.
-    const sharedChildrenMap = this.processSnapshotObserver
-      ? await this.processSnapshotObserver.capture()
-      : this.useDefaultSubprocessChecker && process.platform !== "win32"
-        ? process.platform === "linux"
-          ? ((await captureLinuxProcChildrenMap()) ?? (await captureProcessChildrenMap()))
-          : await captureProcessChildrenMap()
-        : null;
-    const sharedSnapshotUnavailable =
-      this.processSnapshotObserver !== null && sharedChildrenMap === null;
     try {
+      let sharedChildrenMap: ProcessChildrenMap | null;
+      try {
+        sharedChildrenMap = await this.captureSharedPollChildrenMap(
+          runningSessions.map((session) => session.pid),
+        );
+      } catch (error) {
+        // Treat a throwing capture like an unavailable one so the poll cycle
+        // still finishes and schedules the next one.
+        this.logger.warn("failed to capture terminal process snapshot", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        sharedChildrenMap = null;
+      }
+      const sharedSnapshotUnavailable =
+        this.processSnapshotObserver !== null && sharedChildrenMap === null;
       await Promise.all(
         runningSessions.map(async (session) => {
           // A failed Windows snapshot proves nothing. Preserve the last known
