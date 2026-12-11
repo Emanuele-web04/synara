@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  detectOpenCodeBackgroundShell,
+  detectOpenCodeBackgroundShellFromToolResult,
   detectOpenCodeBackgroundTaskSettlement,
   detectOpenCodeBackgroundTaskStart,
   detectOpenCodeBackgroundTaskStartFromToolResult,
@@ -315,5 +317,62 @@ describe("detectOpenCodeBackgroundTaskStartFromToolResult marker strictness", ()
         '<task id="ses_12" state="running"><summary>Background task started</summary></task>',
     });
     expect(start).toMatchObject({ taskId: "ses_12", childSessionId: null });
+  });
+});
+
+describe("detectOpenCodeBackgroundShell", () => {
+  it("reads the background shell id, command, and PID from a completed bash part", () => {
+    const part = makeToolPart({
+      tool: "bash",
+      metadata: {
+        status: "running",
+        truncated: false,
+        shellID: "sh_2657b4596001YwXxiIu78WXtfi",
+      },
+      toolInput: {
+        background: true,
+        command: "scripts/release.sh",
+        workdir: "/repo/payments-v2",
+      },
+      output:
+        "Command moved to the background (shell ID: sh_2657b4596001YwXxiIu78WXtfi).\n" +
+        "PID: 1647233\n" +
+        "Output is streaming to: /home/mohamad/.local/share/opencode/shell/abc/sh_1.out",
+    });
+
+    expect(detectOpenCodeBackgroundShell(part)).toEqual({
+      taskId: "sh_2657b4596001YwXxiIu78WXtfi",
+      shellId: "sh_2657b4596001YwXxiIu78WXtfi",
+      command: "scripts/release.sh",
+      workdir: "/repo/payments-v2",
+      pid: 1647233,
+      logPath: "/home/mohamad/.local/share/opencode/shell/abc/sh_1.out",
+    });
+  });
+
+  it("does not treat an ordinary foreground bash call as a background shell", () => {
+    const part = makeToolPart({
+      tool: "bash",
+      toolInput: { command: "bun run lint" },
+      output: "ok",
+    });
+
+    expect(detectOpenCodeBackgroundShell(part)).toBeNull();
+  });
+
+  it("reads the live tool-result shape of the same hand-off", () => {
+    expect(
+      detectOpenCodeBackgroundShellFromToolResult({
+        tool: "bash",
+        input: { background: true, command: "scripts/release.sh" },
+        structured: { status: "running", shellID: "sh_live" },
+        outputText: "Command moved to the background (shell ID: sh_live).\nPID: 42",
+        fallbackId: "call-live",
+      }),
+    ).toMatchObject({
+      taskId: "sh_live",
+      command: "scripts/release.sh",
+      pid: 42,
+    });
   });
 });
