@@ -15,22 +15,22 @@ const tabNavigationPattern =
   "(?:pending editor chat tab switch|horizontal tabs|Cmd/Ctrl\\+W yields to the editor surface)";
 const projectPattern = `(?:project|worktree|Space|approval|preserves three answers|queued|queue|sidebar|handoff|${tabNavigationPattern})`;
 
-// CI runs each ChatView project as several processes. A process takes the
-// cases whose full name length has one remainder modulo the slice count, so the
-// slices of a project are complete and disjoint by construction, and a new case
-// lands in exactly one of them without a keyword list to maintain. Measured
-// balance and the job layout: .github/CI.md.
+// Each full test name maps to one remainder, and each remainder has one
+// owner. Group smaller buckets by measured time without pinning test names.
+// The project slice counts match the workflow matrix (see .github/CI.md).
 export const CHAT_SLICE_COUNTS = {
   "chat-follow": 2,
   "chat-projects": 3,
   "chat-workflows": 3,
 } as const;
+type ChatProject = keyof typeof CHAT_SLICE_COUNTS;
+const sliceByRemainder: Record<ChatProject, readonly number[]> = {
+  "chat-follow": [1, 2, 2, 1],
+  "chat-projects": [1, 2, 3],
+  "chat-workflows": [1, 2, 3, 3, 1, 2, 3, 2, 1],
+};
 
-// Native placement put EventRouter (40 s of tests) on shard 9 beside the
-// lightest shard, 10, so four files move from 9 to 10. Per-file times from 11
-// warm runs then left shard 7 heaviest and shards 3 and 10 lightest, so four
-// more files move. Every other file keeps its native shard (.github/CI.md,
-// "Component shard pins").
+// Keep EventRouter on shard 9 and move lighter neighbors to spare capacity.
 const componentSequencer = createPinnedShardSequencer({
   10: {
     "src/components/chat/group/GroupSettingsDialog.browser.tsx": 10,
@@ -41,19 +41,28 @@ const componentSequencer = createPinnedShardSequencer({
     "src/components/canvas/editor/CanvasCamera.browser.tsx": 10,
     "src/components/chat/project/ProjectPanel.browser.tsx": 10,
     "src/components/SidebarSearchPalette.browser.tsx": 10,
+    "src/components/canvas/CanvasDockPane.browser.tsx": 7,
+    "src/lib/contextMenuFallback.browser.ts": 2,
+    "src/components/mates/thread/ApprovalCard.browser.tsx": 8,
   },
 });
 
-function sliceCondition(): string {
+function sliceCondition(project: ChatProject): string {
   const slice = process.env.VITEST_BROWSER_CHAT_SLICE;
   if (slice === undefined || slice === "") return "";
   const match = /^([1-9])\/([1-9])$/.exec(slice);
   const index = Number(match?.[1]);
   const count = Number(match?.[2]);
-  if (!match || index > count) throw new Error(`Invalid VITEST_BROWSER_CHAT_SLICE: ${slice}`);
-  return `(?=(?:[\\s\\S]{${count}})*[\\s\\S]{${index - 1}}$)`;
+  if (!match || index > count || !Object.values(CHAT_SLICE_COUNTS).some((n) => n === count))
+    throw new Error(`Invalid VITEST_BROWSER_CHAT_SLICE: ${slice}`);
+  // Vitest also resolves unselected projects with different slice counts.
+  if (count !== CHAT_SLICE_COUNTS[project]) return "";
+  const owners = sliceByRemainder[project];
+  const endings = owners.flatMap((owner, remainder) =>
+    owner === index ? [`[\\s\\S]{${remainder}}`] : [],
+  );
+  return `(?=(?:[\\s\\S]{${owners.length}})*(?:${endings.join("|")})$)`;
 }
-const slice = sliceCondition();
 
 export default defineConfig({
   ...stableConfig,
@@ -73,7 +82,9 @@ export default defineConfig({
         test: {
           name: "chat-follow",
           include: [chatViewFile],
-          testNamePattern: new RegExp(`${stablePattern.source}(?=.*${followPattern})${slice}`),
+          testNamePattern: new RegExp(
+            `${stablePattern.source}(?=.*${followPattern})${sliceCondition("chat-follow")}`,
+          ),
         },
       },
       {
@@ -82,7 +93,7 @@ export default defineConfig({
           name: "chat-projects",
           include: [chatViewFile],
           testNamePattern: new RegExp(
-            `${stablePattern.source}(?!.*${followPattern})(?=.*${projectPattern})${slice}`,
+            `${stablePattern.source}(?!.*${followPattern})(?=.*${projectPattern})${sliceCondition("chat-projects")}`,
           ),
         },
       },
@@ -92,7 +103,7 @@ export default defineConfig({
           name: "chat-workflows",
           include: [chatViewFile],
           testNamePattern: new RegExp(
-            `${stablePattern.source}(?!.*${followPattern})(?!.*${projectPattern})${slice}`,
+            `${stablePattern.source}(?!.*${followPattern})(?!.*${projectPattern})${sliceCondition("chat-workflows")}`,
           ),
         },
       },

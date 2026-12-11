@@ -130,9 +130,19 @@ describe("browser CI partitions", () => {
             sliceOwners.map(({ project }) => project),
             name,
           ).toEqual([`${lane} (chromium)`]);
-          expect(sliceOwners[0]!.slice, name).toBe(
-            `${(name.length % CHAT_SLICES[lane]) + 1}/${CHAT_SLICES[lane]}`,
-          );
+          // Exercise a full period of every length bucket, including non-ASCII names.
+          const expected = {
+            "chat-follow": [1, 2, 2, 1],
+            "chat-projects": [1, 2, 3],
+            "chat-workflows": [1, 2, 3, 3, 1, 2, 3, 2, 1],
+          }[lane];
+          for (let i = 0; i < expected.length; i++) {
+            const sample = name + "🧪" + "x".repeat(i);
+            expect(
+              ciOwners.filter(({ pattern }) => pattern?.test(sample)).map(({ slice }) => slice),
+              sample,
+            ).toEqual([`${expected[sample.length % expected.length]}/${CHAT_SLICES[lane]}`]);
+          }
           const quarantined = `[geometry:linux] ${name}`;
           expect(
             owners.filter(({ pattern }) => pattern?.test(quarantined)),
@@ -150,7 +160,7 @@ describe("browser CI partitions", () => {
 
   it("rejects a slice that is not one of a project's processes", async () => {
     try {
-      for (const slice of ["a", "0/3", "4/3", "1/10", "1"]) {
+      for (const slice of ["a", "0/3", "4/3", "1/10", "1/4", "1"]) {
         vi.stubEnv("VITEST_BROWSER_CHAT_SLICE", slice);
         await expect(collectPartitions("vitest.browser.ci.config.ts"), slice).rejects.toThrow(
           /Invalid VITEST_BROWSER_CHAT_SLICE/,
@@ -179,6 +189,9 @@ describe("browser CI partitions", () => {
       "src/components/canvas/editor/CanvasCamera.browser.tsx": 10,
       "src/components/chat/project/ProjectPanel.browser.tsx": 10,
       "src/components/SidebarSearchPalette.browser.tsx": 10,
+      "src/components/canvas/CanvasDockPane.browser.tsx": 7,
+      "src/lib/contextMenuFallback.browser.ts": 2,
+      "src/components/mates/thread/ApprovalCard.browser.tsx": 8,
     };
     for (const [file, index] of Object.entries(expectedPins)) {
       expect(shards[index - 1]!.configured).toContain(file);
