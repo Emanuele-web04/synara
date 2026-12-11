@@ -20,8 +20,12 @@ retention, rechecks usage, settings, and Git state under the same lifecycle
 fence as running turns.
 
 Ignored files are not part of the recovery snapshot unless `.worktreeinclude`
-lists them, and ordinary Git worktree removal still deletes them. A worktree
-with ignored files outside `.worktreeinclude` is therefore kept.
+lists them, and ordinary Git worktree removal still deletes them. After a verified
+merge, cleanup treats ignored files under `node_modules` as disposable, including
+in nested packages. Keep local edits outside those directories. A nested Git
+repository, an `.env` or `.env.*` file, `.npmrc`, or a `.key` or `.pem` file in
+those directories blocks cleanup. Other ignored files outside `.worktreeinclude`
+still block removal. This exception does not apply to ordinary retention.
 Cleanup also keeps checkouts with nested Git history or files that Git's index
 flags hide from ordinary change detection.
 

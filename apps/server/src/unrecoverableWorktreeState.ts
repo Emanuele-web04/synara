@@ -14,12 +14,16 @@ async function lstatIfPresent(filename: string) {
   }
 }
 
-async function hasNestedGitMetadata(root: string): Promise<boolean> {
+async function hasProtectedFiles(root: string, merged: boolean): Promise<boolean> {
   const pending = [root];
   while (pending.length > 0) {
     const directory = pending.pop()!;
+    const inDependencies =
+      merged && path.relative(root, directory).split(path.sep).includes("node_modules");
     for await (const entry of await fs.opendir(directory)) {
       if (entry.name.includes("\ufffd")) return true;
+      if (inDependencies && /^(?:\.env(?:\..*)?|\.npmrc|.*\.(?:key|pem))$/i.test(entry.name))
+        return true;
       if (entry.name.toLowerCase() === ".git") {
         if (directory !== root) return true;
       } else if (entry.isDirectory()) {
@@ -34,6 +38,7 @@ async function hasNestedGitMetadata(root: string): Promise<boolean> {
 export function hasUnrecoverableWorktreeState(input: {
   readonly git: Pick<GitCoreShape, "execute">;
   readonly cwd: string;
+  readonly merged?: boolean;
 }): Effect.Effect<boolean, Error> {
   return input.git
     .execute({
@@ -103,7 +108,7 @@ export function hasUnrecoverableWorktreeState(input: {
             }
             // Even incomplete nested repositories can contain objects or refs
             // that Git omits from every status and index probe above.
-            return hasNestedGitMetadata(root);
+            return hasProtectedFiles(root, input.merged === true);
           },
           catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
         });

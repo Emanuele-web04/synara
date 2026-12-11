@@ -385,7 +385,8 @@ describe("managed worktrees", () => {
         core.createWorktree({ cwd: repo, branch: "HEAD", newBranch: branch, path: null }),
       );
       await fs.writeFile(path.join(worktree.path, "fixture.txt"), "squashed\n");
-      git("-C", worktree.path, "add", "fixture.txt");
+      await fs.writeFile(path.join(worktree.path, ".gitignore"), "node_modules/\n.env\n");
+      git("-C", worktree.path, "add", "fixture.txt", ".gitignore");
       git("-C", worktree.path, "commit", "-m", "Add fixture");
       const head = git("rev-parse", branch).trim();
       git("merge", "--squash", branch);
@@ -448,6 +449,21 @@ describe("managed worktrees", () => {
 
       expect(await sweep(main)).toHaveLength(1);
       expect(await fs.readFile(path.join(worktree.path, "fixture.txt"), "utf8")).toBe("squashed\n");
+      const deps = path.join(worktree.path, "packages", "app", "node_modules");
+      await fs.mkdir(deps, { recursive: true });
+      await fs.writeFile(path.join(deps, "package.js"), "installed");
+      const secret = path.join(worktree.path, ".env");
+      await fs.writeFile(secret, "private");
+      expect(await sweep(head)).toHaveLength(1);
+      expect(await fs.readFile(secret, "utf8")).toBe("private");
+      const nestedSecret = path.join(deps, ".env");
+      await fs.rename(secret, nestedSecret);
+      expect(await sweep(head)).toHaveLength(1);
+      await fs.unlink(nestedSecret);
+      const nestedGit = path.join(deps, ".git");
+      await fs.mkdir(nestedGit);
+      expect(await sweep(head)).toHaveLength(1);
+      await fs.rmdir(nestedGit);
       expect(await sweep(head)).toEqual([]);
       await expect(fs.stat(worktree.path)).rejects.toHaveProperty("code", "ENOENT");
       expect(git("rev-parse", branch).trim()).toBe(head);

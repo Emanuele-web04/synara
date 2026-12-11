@@ -129,6 +129,7 @@ function mergedWorktreeCandidate(input: {
   readonly ownersByPath: ReadonlyMap<string, ReadonlyArray<ManagedWorktreeThreadRef>>;
   readonly git: GitCoreShape;
   readonly policy: ManagedWorktreeMergeCleanup;
+  readonly rechecking?: boolean;
   readonly proofs: Map<string, ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>;
 }): Effect.Effect<ManagedWorktreeRemovalCandidate | null, Error> {
   return Effect.gen(function* () {
@@ -154,12 +155,13 @@ function mergedWorktreeCandidate(input: {
     })).stdout.trim();
     if (!/^[a-f0-9]{40,64}$/u.test(head)) return null;
     for (const owner of liveOwners) {
-      if (yield* input.policy.isProtected(owner.id)) return null;
       const cwd = input.entry.workspaceRoot;
       const reference = owner.lastKnownPr!.url;
       const key = JSON.stringify([cwd, reference]);
       let proof = input.proofs.get(key);
       if (!proof) {
+        // A new PR reference needs a fresh sweep. Never wait for GitHub under the removal lock.
+        if (input.rechecking) return null;
         proof = yield* Effect.cached(
           input.policy.github.getPullRequestWithChecks({ cwd, reference }),
         );
@@ -489,12 +491,25 @@ function parseNullSeparatedPaths(stdout: string): string[] {
   return stdout.split("\0").filter((entry) => entry.length > 0);
 }
 
-const listIgnoredWorktreePaths = (input: { readonly git: GitCoreShape; readonly cwd: string }) =>
+type IgnoredFileQuery = {
+  readonly git: GitCoreShape;
+  readonly cwd: string;
+  readonly merged?: boolean;
+};
+
+const listIgnoredWorktreePaths = (input: IgnoredFileQuery) =>
   input.git
     .execute({
       operation: "ManagedWorktrees.ignoredPaths",
       cwd: input.cwd,
-      args: ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
+      args: [
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+        ...(input.merged ? ["--", ":(exclude,glob)**/node_modules/**"] : []),
+      ],
       timeoutMs: 10_000,
       maxOutputBytes: 4 * 1024 * 1024,
       outputMode: "truncate",
@@ -519,10 +534,11 @@ export const hasIgnoredWorktreeFiles = (input: {
  * opts them in, and `git worktree remove` still deletes them. Return null when
  * the list cannot be read safely, so the caller keeps the checkout.
  */
-const listUnpreservedIgnoredPaths = (input: { readonly git: GitCoreShape; readonly cwd: string }) =>
+const listIgnoredPathsForCleanup = (input: IgnoredFileQuery, phase: "before" | "verify") =>
   Effect.gen(function* () {
     const all = yield* listIgnoredWorktreePaths(input);
-    if (all === null || all.length === 0) return all;
+    if (all === null) return null;
+    if (phase === "before" ? !all.length : !input.merged) return all;
 
     const includePath = path.join(input.cwd, ".worktreeinclude");
     const hasInclude = yield* Effect.tryPromise({
@@ -548,7 +564,10 @@ const listUnpreservedIgnoredPaths = (input: { readonly git: GitCoreShape; readon
     });
     if (included.stdoutTruncated || included.stdout.includes("\uFFFD")) return null;
     const includedPaths = new Set(parseNullSeparatedPaths(included.stdout));
-    return all.filter((entry) => !includedPaths.has(entry));
+    // Explicitly included dependency files must still match the snapshot.
+    return phase === "verify"
+      ? [...new Set([...all, ...includedPaths])]
+      : all.filter((entry) => !includedPaths.has(entry));
   });
 
 function sameFileVersion(before: BigIntStats, after: BigIntStats): boolean {
@@ -594,13 +613,13 @@ async function snapshotFileIdentity(root: string, relativePath: string, signal: 
   }
 }
 
-const ignoredFilesMatchSnapshot = (input: {
-  readonly git: GitCoreShape;
-  readonly cwd: string;
-  readonly snapshotPath: string;
-}) =>
+const ignoredFilesMatchSnapshot = (
+  input: IgnoredFileQuery & {
+    readonly snapshotPath: string;
+  },
+) =>
   Effect.gen(function* () {
-    const paths = yield* listIgnoredWorktreePaths(input);
+    const paths = yield* listIgnoredPathsForCleanup(input, "verify");
     if (paths === null) return false;
     if (paths.length === 0) return true;
     return yield* Effect.tryPromise({
@@ -630,7 +649,7 @@ const ignoredFilesMatchSnapshot = (input: {
       Effect.flatMap((versions) =>
         Effect.gen(function* () {
           if (!versions) return false;
-          const latestPaths = yield* listIgnoredWorktreePaths(input);
+          const latestPaths = yield* listIgnoredPathsForCleanup(input, "verify");
           if (!latestPaths || latestPaths.length !== versions.size) return false;
           return yield* Effect.tryPromise({
             try: async () => {
@@ -664,7 +683,7 @@ function removeManagedWorktreeSafely(input: {
   readonly candidate: ManagedWorktreeRemovalCandidate;
   readonly git: GitCoreShape;
   readonly withOwnership?: ManagedWorktreeMergeCleanup["withOwnership"];
-  readonly revalidate?: (
+  readonly revalidate: (
     candidate: ManagedWorktreeRemovalCandidate,
   ) => Effect.Effect<WorktreeRemovalDecision, Error>;
 }): Effect.Effect<ManagedWorktreeReclaimResult, Error> {
@@ -677,10 +696,8 @@ function removeManagedWorktreeSafely(input: {
     worktreePath: entry.path,
   });
 
-  const canPreserveIgnoredFiles = listUnpreservedIgnoredPaths({
-    git: input.git,
-    cwd: entry.path,
-  }).pipe(
+  const query = { git: input.git, cwd: entry.path, merged: reason === "merged" };
+  const canPreserveIgnoredFiles = listIgnoredPathsForCleanup(query, "before").pipe(
     Effect.flatMap((ignoredPaths) =>
       ignoredPaths !== null && ignoredPaths.length === 0
         ? Effect.succeed(true)
@@ -695,8 +712,8 @@ function removeManagedWorktreeSafely(input: {
           ).pipe(Effect.as(false)),
     ),
   );
-  const revalidate = input.revalidate?.(input.candidate) ?? Effect.succeed("remove" as const);
-  const unrecoverable = hasUnrecoverableWorktreeState({ git: input.git, cwd: entry.path });
+  const revalidate = input.revalidate(input.candidate);
+  const unrecoverable = hasUnrecoverableWorktreeState(query);
   const removal = Effect.gen(function* () {
     const before = yield* revalidate;
     if (before !== "remove") return before;
@@ -706,31 +723,16 @@ function removeManagedWorktreeSafely(input: {
     // Changes to included ignored files are invisible to Git's clean-state check.
     yield* input.git.snapshotWorktree({ cwd: entry.path, outputPath: snapshotPath });
 
-    const status = yield* input.git.statusDetails(entry.path).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("managed worktree cleanup could not read dirty state", {
-          threadId: thread.id,
-          worktreePath: entry.path,
-          reason,
-          error: error instanceof Error ? error.message : String(error),
-        }).pipe(Effect.as(null)),
-      ),
-    );
-    if (status === null) return "retry" as const;
-    if (!status.branch || status.hasWorkingTreeChanges) {
-      yield* Effect.logWarning("managed worktree cleanup kept a dirty or detached checkout", {
-        threadId: thread.id,
-        worktreePath: entry.path,
-        reason,
-        branch: status.branch,
-      });
-      return "keep" as const;
+    // Merge revalidation already reads branch and dirty state together with HEAD.
+    if (reason !== "merged") {
+      const status = yield* input.git.statusDetails(entry.path);
+      if (!status.branch || status.hasWorkingTreeChanges) return "keep" as const;
     }
 
     const after = yield* revalidate;
     if (after !== "remove") return after;
     if (yield* unrecoverable) return "keep" as const;
-    if (!(yield* ignoredFilesMatchSnapshot({ git: input.git, cwd: entry.path, snapshotPath }))) {
+    if (!(yield* ignoredFilesMatchSnapshot({ ...query, snapshotPath }))) {
       yield* Effect.logDebug("managed worktree cleanup kept local files changed after snapshot", {
         worktreePath: entry.path,
       });
@@ -871,13 +873,14 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
             }
           }
         }
-        if (candidate.reason === "merged" && mergeCleanup) {
-          if (!(yield* mergeCleanup.enabled)) return "keep" as const;
+        if (candidate.reason === "merged") {
+          if (!mergeCleanup || !(yield* mergeCleanup.enabled)) return "keep" as const;
           const fresh = yield* mergedWorktreeCandidate({
             entry: candidate.entry,
             ownersByPath,
             git: input.git,
             policy: mergeCleanup,
+            rechecking: true,
             proofs,
           });
           if (fresh === null || fresh.expectedHead !== candidate.expectedHead)
