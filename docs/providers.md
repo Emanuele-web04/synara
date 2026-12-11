@@ -8,6 +8,16 @@ consistent workspace.
 
 Settings → Providers → Performance → Turn inactivity timeout applies to new turns. Provider default keeps each host override and provider default (10 minutes for Antigravity, Cursor, Droid, Grok and Omp, 15 for Codex, 30 for Devin). Off disables the ordinary silent-turn watchdog. Activity resets the timer and pending human decisions pause it. Separate transport, tool, background and process recovery policies continue to apply.
 
+The host override is a per-provider server environment variable:
+`SYNARA_ANTIGRAVITY_TURN_IDLE_TIMEOUT_MS`, `SYNARA_CODEX_TURN_IDLE_TIMEOUT_MS`,
+`SYNARA_CURSOR_TURN_IDLE_TIMEOUT_MS`, `SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS`,
+`SYNARA_DROID_TURN_IDLE_TIMEOUT_MS`, `SYNARA_GROK_TURN_IDLE_TIMEOUT_MS` and
+`SYNARA_OMP_TURN_IDLE_TIMEOUT_MS`. Each takes a positive number of milliseconds
+and replaces the built-in provider default; an unset, empty, non-numeric or
+non-positive value keeps that default, so `0` does not disable the watchdog. A
+timeout selected in Settings replaces the host override, while Provider default
+keeps it.
+
 ## Supported providers
 
 | Provider                                                                | What Synara connects to                                        |
