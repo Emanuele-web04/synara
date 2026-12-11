@@ -8,6 +8,7 @@ import path from "node:path";
 import type { ServerSettings, ServerSettingsPatch } from "@synara/contracts";
 import { PROVIDER_AUTHENTICATION } from "@synara/shared/providerCliProfiles";
 import { deriveProviderInstances } from "@synara/shared/providerInstances";
+import { shellQuote } from "@synara/shared/shell";
 import {
   buildProviderChildEnvironment,
   providerCredentialKeysFor,
@@ -52,10 +53,6 @@ const RESTORED_KEYS = [
   "XDG_STATE_HOME",
   "PATH",
 ] as const;
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-}
 
 function browserOpenerScript(restored: NodeJS.ProcessEnv): string {
   return [

@@ -8,6 +8,7 @@ import { createGunzip, createGzip } from "node:zlib";
 
 import { Effect } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { shellQuote } from "@synara/shared/shell";
 import {
   MIGRATION_RECOVERY_MAX_RESUME_ATTEMPTS,
   migrationBackupDirectory,
@@ -52,10 +53,6 @@ export const MIGRATION_BACKUP_RETENTION = 5;
 export const FAILED_MIGRATION_BUNDLE_RETENTION = 3;
 
 const STALE_RECOVERY_ARTIFACT_AGE_MS = 24 * 60 * 60 * 1_000;
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`;
-}
 
 export class MigrationRecoveryRequiredError extends Error {
   readonly _tag = "MigrationRecoveryRequiredError";
