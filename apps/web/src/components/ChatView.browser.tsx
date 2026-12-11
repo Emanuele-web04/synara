@@ -47,6 +47,7 @@ import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 import { page, userEvent } from "vitest/browser";
 import React, { Profiler, type ProfilerOnRenderCallback } from "react";
+import { flushSync } from "react-dom";
 import {
   afterAll,
   afterEach,
@@ -5110,10 +5111,11 @@ describe("ChatView transcript geometry (full app)", () => {
         value: { ...api, orchestration: { ...api.orchestration, dispatchCommand } },
       });
       try {
-        for (const id of [1, 2, 3]) {
+        const autoAdvance = navigation === "auto-advance";
+        for (const id of autoAdvance ? [1, 2] : [1, 2, 3]) {
           await page.getByRole("button", { name: new RegExp(`Choice ${id}`) }).click();
           // Single-choice answers advance themselves; another Next click races the timer.
-          if (id < 3 && navigation !== "auto-advance")
+          if (id < 3 && !autoAdvance)
             await page.getByRole("button", { name: "Next question", exact: true }).first().click();
         }
         if (navigation === "custom") {
@@ -5121,7 +5123,17 @@ describe("ChatView transcript geometry (full app)", () => {
           await userEvent.keyboard("Custom answer");
         }
         const submit = page.getByRole("button", { name: "Submit answers", exact: true });
-        await expect.element(submit).toBeEnabled();
+        if (autoAdvance) {
+          // The last choice also submits on its own 200ms later. Pick it in the same task as
+          // the Submit clicks so they always land while that submit is pending; awaiting a
+          // Playwright step in between can outlast the delay on a loaded CI machine.
+          const lastChoice = page.getByRole("button", { name: /Choice 3/ });
+          await expect.element(lastChoice).toBeVisible();
+          flushSync(() => (lastChoice.element() as HTMLButtonElement).click());
+          expect((submit.element() as HTMLButtonElement).disabled).toBe(false);
+        } else {
+          await expect.element(submit).toBeEnabled();
+        }
         const button = submit.element() as HTMLButtonElement;
         button.click();
         button.click();
