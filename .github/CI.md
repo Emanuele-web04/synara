@@ -44,8 +44,9 @@ queue.
   Vite cache and a shared compiler cache. `chat-follow` runs slices 1/2 and 2/2,
   `chat-projects` and `chat-workflows` slices 1/3 and 2/3, `chat-mixed` both
   3/3 slices, and `components 1/5`–`5/5` component file shards 1/10–10/10, two
-  per job. Slices split by test name length modulo the slice count, so they are
-  complete and disjoint and a new case needs no keyword. `[geometry:linux]`
+  per job. Slices assign each test by full name length modulo a bucket count.
+  Every bucket has one owner, including for new tests. The follow, projects
+  and workflows groups use 4, 3 and 9 buckets respectively. `[geometry:linux]`
   cases run only in nightly geometry. Stable lanes install the
   headless shell only (0.65 s against 16.86 s for `--with-deps`).
   `scripts/browser-ci-partitions.test.ts` checks every case and file has
@@ -56,17 +57,21 @@ queue.
   and server performance budgets wait for the build; the performance budgets
   run last, alone.
 
-### Component shard pins
+### Browser shard balance
 
-Native hashing put `EventRouter.browser.tsx` (about 40 s of tests) on shard 9
-beside the lightest shard, 10. Eight files leave their native shard
-(`apps/web/vitest.browser.ci.config.ts`), chosen with per-file times from 11
-warm runs; a process's first file also carries about 11.2 s of startup, which
-stays with its shard. Modelled slowest component lane: 114.0 s with four pins,
-107.6 s with eight. A warm `Browser test (components k/10)` step should take
-90–100 s; re-derive the pins from fresh per-file times when one component job
-drifts about 20 s from the others. `browser-ci-partitions.test.ts` fails if a
-pin moves or another file leaves its native shard.
+Across five December 11 PRs (runs 48864735582 through 48871719331), the
+sum of per-case median test times for the three workflow slices was
+70 / 94 / 63 s. Mapping nine length buckets to those same three processes
+models 80 / 75 / 73 s. Four buckets split follow into 73 / 70 s instead of
+64 / 79 s. These estimates exclude import and setup. Projects keeps its
+existing split.
+
+Component shard 9 had 61 s of tests, including 44 s in EventRouter alone.
+CanvasDockPane, contextMenuFallback and ApprovalCard move to 7, 2 and 8,
+each with 37–39 s of tests before the move. The other eight pins stay in
+place. `browser-ci-partitions.test.ts` checks ownership for every file and
+every ChatView remainder. Recheck the distribution when any lane drifts
+about 20 s from its peers.
 
 ## Job budgets
 
