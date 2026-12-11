@@ -9986,7 +9986,14 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           }
         })().catch(() => undefined);
 
-        return await discover(queryRuntime);
+        // The SDK can leave initialization pending after an abort. Enter the
+        // supervised cleanup path without waiting for its internal timeout.
+        const cancelled = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+            once: true,
+          });
+        });
+        return await Promise.race([discover(queryRuntime), cancelled]);
       } finally {
         try {
           tempQuery?.close();
