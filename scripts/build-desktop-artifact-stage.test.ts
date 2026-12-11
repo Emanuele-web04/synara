@@ -58,12 +58,15 @@ describe("build-desktop-artifact stage handoff", () => {
     expect(result.output).toContain("--prepare-only never signs");
   });
 
-  it("keeps the stage outside the repository", () => {
-    for (const stage of [repoRoot, join(repoRoot, "release-stage")]) {
-      const result = run("--prepare-only", "--stage-dir", stage);
-      expect(result.status).not.toBe(0);
-      expect(result.output).toContain("--stage-dir must be outside the repository");
-    }
+  // One build-script process per case: two in one case passed the 5 s limit on
+  // a loaded release runner.
+  it.each([
+    ["the repository root", repoRoot],
+    ["a directory inside it", join(repoRoot, "release-stage")],
+  ])("keeps the stage outside the repository: %s", (_label, stage) => {
+    const result = run("--prepare-only", "--stage-dir", stage);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain("--stage-dir must be outside the repository");
   });
 
   it("prepares only into a new or empty directory", () => {
