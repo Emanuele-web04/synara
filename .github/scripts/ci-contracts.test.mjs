@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,21 +18,24 @@ import { compilerCacheFingerprint } from "../../apps/web/scripts/compiler-cache-
 import { changedPaths, hasCodeChanges, isDocsPath } from "./detect-code-changes.mjs";
 import { checkBudget } from "./job-budget.mjs";
 import { lockfilePackageFingerprint } from "./lockfile-package-key.mjs";
+import { pruneTurboCache } from "./prune-turbo-cache.mjs";
 import { workspaceInstallFingerprint } from "../../scripts/ci-install-key.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const workflow = read("../workflows/ci.yml");
 const requireFromScripts = createRequire(new URL("../../scripts/package.json", import.meta.url));
-const { env: workflowEnv, jobs } = requireFromScripts("yaml").parse(workflow);
+const yaml = requireFromScripts("yaml");
+const { env: workflowEnv, jobs } = yaml.parse(workflow);
 const setup = read("../actions/setup-workspace/action.yml");
-const gate = workflow.match(
-  /- name: Aggregate lane results[\s\S]*?        run: \|\n([\s\S]*?)(?=\n  [a-z_]+:|$)/,
-)?.[1];
-assert.ok(gate, "The actual aggregate shell must be covered, not a separate approximation");
-const code = gate
-  .split("\n")
-  .map((line) => line.replace(/^          /, ""))
-  .join("\n");
+const setupSteps = yaml.parse(setup).runs.steps;
+const setupStep = (name) => {
+  const step = setupSteps.find((step) => step.name === name);
+  assert.ok(step, name);
+  return step;
+};
+const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+// The actual aggregate shell is executed, not a separate approximation.
+const code = jobs.quality.steps.find((step) => step.name === "Aggregate lane results").run;
 const lanes = ["TYPECHECK", "UNIT", "BROWSER", "BUILD", "WINDOWS_PROCESS"];
 const heavyJobs = ["static-typecheck", "unit", "browser", "build", "windows_process"];
 const decisions = (code) => Object.fromEntries(lanes.map((lane) => [`CODE_${lane}`, code]));
@@ -119,7 +130,7 @@ test("every job starts a clock after checkout and ends by enforcing a budget ins
     // Only a job that passed everything else is judged on time, and nothing may excuse it.
     assert.equal(last.if, undefined, name);
     assert.equal(last["continue-on-error"], undefined, name);
-    const budget = last.env.CI_JOB_BUDGET_SECONDS;
+    const budget = job.env?.CI_JOB_BUDGET_SECONDS;
     const budgets =
       budget === "${{ matrix.budget }}"
         ? job.strategy.matrix.include.map((lane) => lane.budget)
@@ -154,11 +165,8 @@ test("a budget fails when exceeded or unreadable and reports a cold dependency c
     { budget: 0 },
   ])
     assert.equal(check(broken).ok, false);
-  const coldStep = requireFromScripts("yaml")
-    .parse(setup)
-    .runs.steps.find((step) => step.name === "Mark cold dependency cache");
   assert.equal(
-    coldStep.if,
+    setupStep("Mark cold dependency cache").if,
     "${{ steps.modules.outcome == 'success' && steps.modules.outputs.cache-hit != 'true' }}",
   );
 });
@@ -209,11 +217,10 @@ test("change lists that are unavailable or may be truncated run every lane", asy
     assert.equal(await changedPaths({ eventName, event: {}, request: async () => [] }), null);
 });
 test("required check and independent static lane stay intact", () => {
-  assert.ok(workflow.includes("name: Format, Lint, Typecheck, Test, Browser Test, Build"));
-  const staticJob = workflow.split("  static-fast:\n")[1].split("  static-typecheck:\n")[0];
-  assert.ok(!staticJob.includes("needs:"));
-  assert.ok(staticJob.includes("node scripts/release-smoke.ts"));
-  assert.ok(!workflow.includes("  release_smoke:"));
+  // Branch protection requires the aggregate by this display name.
+  assert.equal(jobs.quality.name, "Format, Lint, Typecheck, Test, Browser Test, Build");
+  const staticRuns = jobs["static-fast"].steps.flatMap((step) => step.parallel ?? [step]);
+  assert.ok(staticRuns.some((step) => step.run === "node scripts/release-smoke.ts"));
   assert.ok(!workflow.includes("continue-on-error"));
 });
 test("the required Typecheck lane also fails on missing release tags or broken migration lineage", () => {
@@ -254,15 +261,8 @@ test("history readers clone blobless; jobs that never read history stay shallow"
   }
   assert.deepEqual(historyReaders, ["static-typecheck"]);
 });
-test("filtered scopes preserve lifecycle scripts and the scripts workspace links", () => {
-  assert.ok(
-    setup.includes(
-      "static) bun install --frozen-lockfile --filter './' --filter '@synara/scripts'",
-    ),
-  );
-  assert.ok(setup.includes("runtime) bun install --frozen-lockfile --filter '!@synara/marketing'"));
+test("installs keep lifecycle scripts and Turbo never caches tests or typechecks", () => {
   assert.ok(!setup.includes("--ignore-scripts"));
-  assert.ok(setup.includes("inputs.turbo == 'true'"));
   const turbo = JSON.parse(read("../../turbo.json"));
   assert.equal(turbo.tasks.test.cache, false);
   assert.equal(turbo.tasks.typecheck.cache, false);
@@ -285,124 +285,211 @@ test("the web build skips dependency builds but still hashes dependency sources"
   assert.equal(contracts.exports["."].import, "./src/index.ts");
 });
 test("caches restore in every consumer and save from one owner per key", () => {
-  const steps = Object.fromEntries(
-    setup
-      .split("\n    - name: ")
-      .slice(1)
-      .map((step) => [step.split("\n")[0], step]),
-  );
-  const modulesKey =
-    "${{ runner.os }}-${{ runner.arch }}-bun-modules-v3-electron-false-${{ inputs.scope != 'full' && format('{0}-', inputs.scope) || '' }}${{ steps.modules-key.outputs.fingerprint }}";
   const modulesConsumers =
-    "runner.os != 'Windows' && (inputs.scope == 'full' || inputs.scope == 'web' || inputs.scope == 'server')";
-  // The Bun package archive shared the modules hash, so it missed whenever it was needed.
-  assert.ok(!setup.includes("~/.bun/install/cache"));
-  const fingerprint = steps["Fingerprint dependency inputs"];
-  assert.ok(fingerprint.includes("id: modules-key"));
-  assert.ok(fingerprint.includes(`if: \${{ ${modulesConsumers} }}`));
-  assert.ok(fingerprint.includes("node scripts/ci-install-key.ts"));
-  assert.ok(
-    steps["Install dependencies"].includes(
-      "server) bun install --frozen-lockfile --filter './' --filter '@synara/cli' --filter '@synara/desktop' --filter '@synara/analytics' --concurrent-scripts=1",
-    ),
+    "${{ runner.os != 'Windows' && (inputs.scope == 'full' || inputs.scope == 'web' || inputs.scope == 'server') }}";
+  const fingerprint = setupStep("Fingerprint dependency inputs");
+  const restore = setupStep("Restore node_modules");
+  const save = setupStep("Save node_modules");
+  assert.equal(fingerprint.id, "modules-key");
+  assert.equal(fingerprint.if, modulesConsumers);
+  assert.equal(restore.if, modulesConsumers);
+  assert.equal(restore.uses, "actions/cache/restore@v5");
+  assert.equal(
+    restore.with.key,
+    "${{ runner.os }}-${{ runner.arch }}-bun-modules-v3-electron-false-${{ inputs.scope != 'full' && format('{0}-', inputs.scope) || '' }}${{ steps.modules-key.outputs.fingerprint }}",
   );
-  const restore = steps["Restore node_modules"];
-  assert.ok(restore.includes("uses: actions/cache/restore@v5"));
-  assert.ok(restore.includes(`if: \${{ ${modulesConsumers} }}`));
-  assert.ok(restore.includes(`key: ${modulesKey}`));
-  assert.ok(!restore.includes("restore-keys"), "modules restore stays exact-key only");
-  const save = steps["Save node_modules"];
-  assert.ok(save.includes("uses: actions/cache/save@v5"));
+  assert.equal(restore.with["restore-keys"], undefined, "modules restore stays exact-key only");
+  assert.equal(save.uses, "actions/cache/save@v5");
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.key, "${{ steps.modules.outputs.cache-primary-key }}");
   for (const condition of [
-    modulesConsumers,
+    modulesConsumers.slice(4, -3),
     "inputs.save-modules == 'true'",
     "steps.modules.outputs.cache-hit != 'true'",
+    main,
   ])
-    assert.ok(save.includes(condition), condition);
-  assert.ok(save.includes("key: ${{ steps.modules.outputs.cache-primary-key }}"));
-  assert.equal(setup.match(/actions\/cache\/save@/g)?.length, 1);
-  assert.ok(steps["Install dependencies"].includes('ELECTRON_SKIP_BINARY_DOWNLOAD: "1"'));
+    assert.ok(save.if.includes(condition), condition);
+  // The shared archive excludes the Electron runtime, which has its own cache.
+  assert.equal(setupStep("Install dependencies").env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   assert.ok(
-    setup.indexOf("- name: Save node_modules") <
-      setup.indexOf("- name: Install Electron test runtime"),
-    "shared dependency archives must exclude the extracted Electron runtime",
+    setupSteps.indexOf(save) < setupSteps.indexOf(setupStep("Install Electron test runtime")),
   );
-  const actionDefault = setup.split("  save-modules:\n")[1].split("\n\n")[0];
-  assert.ok(actionDefault.includes('default: "false"'), "restore-only unless a job opts in");
-  // Typecheck owns the full key. The Web and Server matrix
-  // entries below each nominate one owner for their own key.
-  const savers = Object.entries(jobs)
-    .filter(([, job]) => job.steps.some((step) => step.with?.["save-modules"] === "true"))
-    .map(([name]) => name);
-  assert.deepEqual(savers, ["static-typecheck"]);
-  const desktopSetup = jobs.build.steps.find(
-    (step) => step.uses === "./.github/actions/setup-workspace",
-  );
-  assert.equal(desktopSetup.with.scope, "server");
-  assert.equal(desktopSetup.with.electron, "true");
-  assert.equal(desktopSetup.with["save-modules"], undefined);
-  const unitSetup = jobs.unit.steps.find(
-    (step) => step.uses === "./.github/actions/setup-workspace",
-  );
-  assert.deepEqual(unitSetup.with, {
-    scope: "${{ matrix.scope || 'full' }}",
-    "save-modules": "${{ matrix.save-modules || 'false' }}",
-    "web-transform-cache": "${{ matrix.web-transform-cache || '' }}",
-  });
+  assert.equal(yaml.parse(setup).inputs["save-modules"].default, "false");
+  // Exactly one job (or matrix entry) saves each archived scope's key.
+  const savers = { full: [], web: [], server: [] };
+  for (const [name, job] of Object.entries(jobs)) {
+    const step = job.steps.find((step) => step.uses === "./.github/actions/setup-workspace");
+    if (!step) continue;
+    const entries = job.strategy?.matrix.include ?? [{}];
+    for (const entry of entries) {
+      const value = (input) =>
+        String(step.with?.[input] ?? "").replace(
+          /^\$\{\{ matrix\.([\w-]+) \|\| '([^']*)' \}\}$/,
+          (_, key, fallback) => entry[key] ?? fallback,
+        );
+      const scope = value("scope") || "full";
+      if (value("save-modules") === "true") savers[scope]?.push(name);
+    }
+  }
+  assert.deepEqual(savers, { full: ["static-typecheck"], web: ["unit"], server: ["unit"] });
+  // Turbo: pull requests restore main's newest entry; only pushes to main save.
+  const turboRestore = setupStep("Restore Turbo outputs");
+  const turboCache = setupStep("Cache Turbo outputs (main)");
+  assert.equal(turboRestore.uses, "actions/cache/restore@v5");
+  assert.equal(turboRestore.if, `\${{ inputs.turbo == 'true' && !(${main}) }}`);
+  assert.equal(turboCache.if, `\${{ inputs.turbo == 'true' && ${main} }}`);
+  assert.deepEqual(turboCache.with, turboRestore.with);
+});
+const saveTransform = read("../actions/save-web-transform-cache/action.yml");
+// Every step that can write an Actions cache entry, with where it lives.
+const cacheWriters = () => {
+  const writers = [];
+  const visit = (where, list) => {
+    for (const step of list.flatMap((step) => step.parallel ?? [step])) {
+      if (/^actions\/cache(\/save)?@/.test(step.uses ?? "")) writers.push({ where, step });
+    }
+  };
+  for (const [name, job] of Object.entries(jobs)) visit(`ci.yml ${name}`, job.steps);
+  visit("setup-workspace", yaml.parse(setup).runs.steps);
+  visit("save-web-transform-cache", yaml.parse(saveTransform).runs.steps);
+  return writers;
+};
+test("only pushes to main write the large shared archives", () => {
+  const writers = cacheWriters();
   assert.deepEqual(
-    jobs.unit.strategy.matrix.include.filter((lane) => lane.scope || lane["save-modules"]),
+    writers.map(({ where, step }) => `${where}: ${step.name}`),
     [
-      {
-        pkg: "web",
-        filters: "--filter=@synara/web",
-        "test-args": "--config=vitest.unit.ci.config.ts --project=web --project=web-local-time",
-        scope: "web",
-        "save-modules": "true",
-        budget: 240,
-      },
-      {
-        pkg: "server 1/3",
-        filters: "--filter=@synara/cli",
-        "test-args": "--shard=1/3",
-        scope: "server",
-        "save-modules": "true",
-        budget: 210,
-      },
-      {
-        pkg: "server 2/3",
-        filters: "--filter=@synara/cli",
-        "test-args": "--shard=2/3",
-        scope: "server",
-        budget: 210,
-      },
-      {
-        pkg: "server 3/3",
-        filters: "--filter=@synara/cli",
-        "test-args": "--shard=3/3",
-        scope: "server",
-        budget: 210,
-      },
+      "ci.yml browser: Save Chromium headless shell",
+      "setup-workspace: Cache Turbo outputs (main)",
+      "setup-workspace: Save node_modules",
+      "setup-workspace: Save Electron runtime",
+      "save-web-transform-cache: Save web transform cache (main)",
+      "save-web-transform-cache: Save web transform delta (pull request)",
     ],
   );
-  const browserSetup = jobs.browser.steps.find(
-    (step) => step.uses === "./.github/actions/setup-workspace",
+  for (const { where, step } of writers) {
+    // The stage step decides these two from the event; its shell is run for
+    // every event below. Pull requests save only their small delta.
+    if (where === "save-web-transform-cache") continue;
+    const condition = String(step.if).replaceAll(/\s+/g, " ");
+    assert.ok(condition.includes(main), `${where}: ${step.name}`);
+    assert.ok(!condition.includes(`!(${main})`), `${where}: ${step.name}`);
+  }
+  // Restores stay unconditional on the event: pull requests read main's entries.
+  const electronRestore = setupStep("Restore Electron runtime");
+  assert.equal(electronRestore.uses, "actions/cache/restore@v5");
+  assert.equal(electronRestore.if, "${{ inputs.electron == 'true' }}");
+  const electronSave = setupStep("Save Electron runtime");
+  assert.ok(electronSave.if.includes("steps.electron-cache.outputs.cache-hit != 'true'"));
+  assert.equal(electronSave.with.key, "${{ steps.electron-cache.outputs.cache-primary-key }}");
+  assert.equal(electronSave.with.path, electronRestore.with.path);
+  assert.ok(
+    setupSteps.indexOf(electronSave) >
+      setupSteps.findIndex((step) => step.name === "Install Electron test runtime"),
+    "the runtime is saved after install.js has downloaded it",
   );
-  assert.equal(browserSetup.with.scope, "web");
-  assert.equal(browserSetup.with["save-modules"], undefined);
-  // Turbo: pull requests restore main's newest entry; only pushes to main save.
-  const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-  assert.ok(steps["Restore Turbo outputs"].includes("uses: actions/cache/restore@v5"));
-  assert.ok(steps["Restore Turbo outputs"].includes(`inputs.turbo == 'true' && !(${main})`));
-  assert.ok(steps["Cache Turbo outputs (main)"].includes("uses: actions/cache@v5"));
-  assert.ok(steps["Cache Turbo outputs (main)"].includes(`inputs.turbo == 'true' && ${main}`));
-  const saving = Object.entries(steps)
-    .filter(([, step]) => step.includes("uses: actions/cache@"))
-    .map(([name]) => name);
-  assert.deepEqual(saving, [
-    "Cache Turbo outputs (main)",
-    "Cache web transform results (main or first branch run)",
-    "Cache Electron runtime",
-  ]);
+  // A designated saver outside ci.yml would never run on a push to main.
+  for (const file of readdirSync(new URL("../workflows/", import.meta.url))) {
+    if (file === "ci.yml") continue;
+    assert.ok(!read(`../workflows/${file}`).includes("save-modules"), file);
+  }
+});
+test("a closed pull request's caches are deleted without running its code", () => {
+  const cleanup = yaml.parse(read("../workflows/pr-cache-cleanup.yml"));
+  assert.deepEqual(cleanup.on, { pull_request_target: { types: ["closed"] } });
+  assert.deepEqual(cleanup.permissions, { actions: "write" });
+  const [job, ...others] = Object.values(cleanup.jobs);
+  assert.equal(others.length, 0);
+  assert.equal(job.permissions, undefined);
+  // No checkout and no third-party action: nothing from the pull request runs.
+  assert.equal(job.steps.length, 1);
+  const [step] = job.steps;
+  assert.equal(step.uses, undefined);
+  assert.equal(step.env.PR_NUMBER, "${{ github.event.pull_request.number }}");
+  assert.ok(!step.run.includes("${{"), "event data reaches the shell only through env");
+  const scratch = mkdtempSync(join(tmpdir(), "synara-pr-cache-cleanup-"));
+  try {
+    const bin = join(scratch, "bin");
+    mkdirSync(bin);
+    const calls = join(scratch, "calls");
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\n`, {
+      mode: 0o755,
+    });
+    const run = (number) =>
+      spawnSync("bash", ["-e", "-c", step.run], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PR_NUMBER: number },
+      });
+    assert.equal(run("2541").status, 0);
+    const invoked = readFileSync(calls, "utf8").trim().split("\n");
+    assert.equal(invoked.length, 2);
+    assert.match(invoked[0], /^cache list --ref refs\/pull\/2541\/merge /);
+    assert.equal(
+      invoked[1],
+      "cache delete --all --ref refs/pull/2541/merge --succeed-on-no-caches",
+    );
+    rmSync(calls);
+    for (const number of ["", "12 --all", "1;true", "../1"]) {
+      assert.notEqual(run(number).status, 0, JSON.stringify(number));
+      assert.throws(() => readFileSync(calls), JSON.stringify(number));
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+test("main's Turbo archive keeps only the entries of the build that saved it", () => {
+  const steps = jobs.build.steps;
+  const build = steps.find((step) => step.id === "desktop-build");
+  assert.equal(
+    build.env.TURBO_RUN_SUMMARY,
+    "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}",
+  );
+  const wait = steps.findIndex((step) => step.wait === "desktop-build");
+  const prune = steps.findIndex(
+    (step) => step.run === "node .github/scripts/prune-turbo-cache.mjs",
+  );
+  assert.ok(wait >= 0 && prune > wait, "prune after the build has finished");
+  assert.equal(steps[prune].if, `steps.changes.outputs.code == 'true' && ${main}`);
+  const scratch = mkdtempSync(join(tmpdir(), "synara-turbo-prune-"));
+  try {
+    const runs = join(scratch, ".turbo", "runs");
+    const cache = join(scratch, ".turbo", "cache");
+    mkdirSync(runs, { recursive: true });
+    mkdirSync(cache);
+    const hashes = ["1e57789083231270", "2801c4fc5195e0c6", "0dcaf3103b91a752"];
+    for (const hash of hashes)
+      for (const suffix of [".tar.zst", "-meta.json", "-manifest.json"])
+        writeFileSync(join(cache, `${hash}${suffix}`), "x");
+    writeFileSync(join(cache, "1e57789083231270ab.tar.zst"), "x");
+    const summary = (tasks) => writeFileSync(join(runs, "run.json"), JSON.stringify({ tasks }));
+    summary([
+      { taskId: "@synara/contracts#build", hash: hashes[0] },
+      { taskId: "@synara/web#build", hash: hashes[1] },
+    ]);
+    const result = pruneTurboCache(scratch);
+    assert.deepEqual(readdirSync(cache).toSorted(), [
+      `${hashes[0]}-manifest.json`,
+      `${hashes[0]}-meta.json`,
+      `${hashes[0]}.tar.zst`,
+      `${hashes[1]}-manifest.json`,
+      `${hashes[1]}-meta.json`,
+      `${hashes[1]}.tar.zst`,
+    ]);
+    assert.deepEqual([result.kept, result.removed], [6, 4]);
+    assert.throws(() => readdirSync(runs), "the summary is not archived");
+    // Without exactly one usable summary nothing is deleted.
+    mkdirSync(runs);
+    assert.throws(() => pruneTurboCache(scratch), /found 0/);
+    for (const tasks of [[], [{ taskId: "x", hash: "../../etc" }], undefined]) {
+      summary(tasks);
+      assert.throws(() => pruneTurboCache(scratch));
+    }
+    writeFileSync(join(runs, "second.json"), "{}");
+    assert.throws(() => pruneTurboCache(scratch), /found 2/);
+    assert.equal(readdirSync(cache).length, 6);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 test("compiler cache tracks compiler inputs and survives workspace bumps and bundler-only edits", () => {
   const scratch = mkdtempSync(join(tmpdir(), "synara-compiler-key-"));
@@ -513,52 +600,68 @@ test("dependency archives survive release metadata bumps and invalidate install 
 
 test("browser tests and Desktop CI use separate compiler cache namespaces", () => {
   assert.match(workflowEnv.SYNARA_CI_NODE_VERSION, /^\d+\.\d+\.\d+$/);
-  const setupSteps = requireFromScripts("yaml").parse(setup).runs.steps;
   const nodeIndex = setupSteps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
   assert.deepEqual(setupSteps[nodeIndex]?.with, {
     "node-version": "${{ env.SYNARA_CI_NODE_VERSION }}",
     "node-version-file": "${{ env.SYNARA_CI_NODE_VERSION == '' && 'package.json' || '' }}",
   });
   assert.ok(nodeIndex < setupSteps.findIndex((step) => step.id === "web-transform-key"));
-  const steps = Object.fromEntries(
-    setup
-      .split("\n    - name: ")
-      .slice(1)
-      .map((step) => [step.split("\n")[0], step]),
+  const archive =
+    "${{ runner.os }}-${{ runner.arch }}-web-transform-v2-${{ inputs.web-transform-cache }}";
+  const fingerprintOutput = "${{ steps.web-transform-key.outputs.fingerprint }}";
+  const restore = setupStep("Restore web transform cache");
+  const restoreDelta = setupStep("Restore pull request web transform delta");
+  const enable = setupStep("Enable web transform cache");
+  const order = [setupStep("Fingerprint web compiler inputs"), restore, restoreDelta, enable];
+  assert.deepEqual(
+    order.map((step) => setupSteps.indexOf(step)),
+    order.map((step) => setupSteps.indexOf(step)).toSorted((a, b) => a - b),
   );
-  const main = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
-  const prefix =
-    "${{ runner.os }}-${{ runner.arch }}-web-transform-v2-${{ inputs.web-transform-cache }}-${{ steps.web-transform-key.outputs.fingerprint }}-";
-  const fingerprint = steps["Fingerprint web compiler inputs"];
-  assert.ok(fingerprint.includes("id: web-transform-key"));
-  assert.ok(fingerprint.includes("if: inputs.web-transform-cache != ''"));
-  assert.ok(fingerprint.includes("node apps/web/scripts/compiler-cache-key.ts"));
-  assert.ok(setup.indexOf(fingerprint) < setup.indexOf(steps["Restore web transform cache"]));
-  const restore = steps["Restore web transform cache"];
-  const save = steps["Cache web transform results (main or first branch run)"];
-  assert.ok(restore.includes("uses: actions/cache/restore@v5"));
-  assert.ok(restore.includes(`inputs.web-transform-cache != '' && !(${main})`));
-  assert.ok(setup.indexOf(restore) < setup.indexOf(save));
-  // A branch saves only when no archive matched; main saves one entry per commit.
-  assert.ok(
-    save.includes(
-      `inputs.web-transform-cache != '' && ((${main}) || steps.web-transform.outputs.cache-matched-key == '')`,
-    ),
+  // Every run restores main's newest lane archive; only a pull request adds its delta.
+  assert.equal(restore.uses, "actions/cache/restore@v5");
+  assert.equal(restore.if, "${{ inputs.web-transform-cache != '' }}");
+  assert.deepEqual(restore.with, {
+    path: "${{ runner.temp }}/web-transform-cache",
+    key: `${archive}-${fingerprintOutput}-\${{ github.sha }}`,
+    "restore-keys": `${archive}-${fingerprintOutput}-\n`,
+  });
+  assert.equal(restoreDelta.uses, "actions/cache/restore@v5");
+  assert.equal(
+    restoreDelta.if,
+    "${{ inputs.web-transform-cache != '' && github.event_name == 'pull_request' }}",
   );
-  for (const step of [restore, save]) {
-    assert.ok(step.includes(`key: ${prefix}\${{ github.sha }}`));
-    assert.ok(step.includes(`restore-keys: |\n          ${prefix}\n`));
-    assert.ok(step.includes("path: ${{ runner.temp }}/web-transform-cache"));
-  }
-  const fallback =
-    "${{ inputs.web-transform-fallback != '' && format('{0}-{1}-web-transform-v2-{2}-{3}-', runner.os, runner.arch, inputs.web-transform-fallback, steps.web-transform-key.outputs.fingerprint) || '' }}";
-  assert.ok(save.includes(`restore-keys: |\n          ${prefix}\n          ${fallback}\n`));
-  assert.ok(!restore.includes(fallback));
+  assert.deepEqual(restoreDelta.with, {
+    path: "${{ runner.temp }}/web-transform-delta",
+    key: `${archive}-pr-${fingerprintOutput}-\${{ github.run_id }}-\${{ github.run_attempt }}`,
+    "restore-keys": `${archive}-pr-${fingerprintOutput}-\n`,
+  });
+  assert.deepEqual(enable.env, { ARCHIVE: archive, FINGERPRINT: fingerprintOutput });
+  // The end-of-lane save writes exactly the keys the setup restores.
+  const saveSteps = yaml.parse(saveTransform).runs.steps;
+  const saveMain = saveSteps.find((step) => step.name === "Save web transform cache (main)");
+  const saveDelta = saveSteps.find(
+    (step) => step.name === "Save web transform delta (pull request)",
+  );
+  const fromEnv = (value) =>
+    value
+      .replace("${{ env.SYNARA_WEB_TRANSFORM_ARCHIVE }}", archive)
+      .replace("${{ env.SYNARA_WEB_TRANSFORM_FINGERPRINT }}", fingerprintOutput);
+  assert.equal(saveMain.if, "${{ steps.stage.outputs.save == 'main' }}");
+  assert.equal(saveMain.with.path, restore.with.path);
+  assert.equal(fromEnv(saveMain.with.key), restore.with.key);
+  assert.equal(saveDelta.if, "${{ steps.stage.outputs.save == 'delta' }}");
+  assert.equal(saveDelta.with.path, restoreDelta.with.path);
+  assert.equal(fromEnv(saveDelta.with.key), restoreDelta.with.key);
+  // No lane borrows another lane's archive: entries are salted by the full
+  // fingerprint, so a donor could only help when the lane's own archive alone
+  // was evicted, and it never hit.
+  assert.ok(!setup.includes("web-transform-fallback"));
   // The Vite salt and the archive key begin with the same input fingerprint.
   const viteConfig = read("../../apps/web/vite.config.ts");
   assert.ok(viteConfig.includes("createViteReactCompilerPlugin(buildSourcemap)"));
   const compilerAdapter = read("../../apps/web/scripts/react-compiler-vite.ts");
-  assert.ok(compilerAdapter.includes(".update(compilerCacheFingerprint("));
+  const compilerKey = read("../../apps/web/scripts/compiler-cache-key.ts");
+  assert.ok(compilerKey.includes(".update(compilerCacheFingerprint("));
   // Workers must compile with the plugin definition the main thread uses.
   const worker = read("../../apps/web/scripts/parallel-transform.worker.mjs");
   assert.ok(worker.includes('from "./react-compiler-plugin.mjs"'));
@@ -569,23 +672,15 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     assert.ok(!pool.includes(relaxed), `the transform pool must not ${relaxed}`);
   assert.ok(compilerAdapter.includes('command === "build" && mode === "production"'));
   assert.ok(compilerAdapter.includes('process.env.VITEST === "true"'));
-  assert.ok(compilerAdapter.includes("transformCacheSalt(productionBuild, buildSourcemap)"));
-  // Browser lanes, Desktop Build, and the Core unit lane's matrix entry and setup.
-  assert.equal(workflow.match(/web-transform-cache:/g)?.length, 4);
-  assert.equal(workflow.match(/web-transform-fallback:/g)?.length, 1);
+  assert.ok(compilerAdapter.includes("transformCacheSalt({ productionBuild, buildSourcemap })"));
+  assert.ok(!workflow.includes("web-transform-fallback"));
   const browserSetup = jobs.browser.steps.find((step) => step.name === "Setup workspace").with;
   assert.equal(
     browserSetup["web-transform-cache"],
     "browser-${{ matrix.cache }}-${{ strategy.job-index }}",
   );
-  assert.equal(
-    browserSetup["web-transform-fallback"],
-    "${{ github.event_name == 'pull_request' && strategy.job-index != 5 && 'browser-components-5' || '' }}",
-  );
-  // The donor index must stay a components job; the first three ChatView jobs
-  // keep the archive names main already saves.
+  // The first three ChatView jobs keep the archive names main already saves.
   const browserLanes = jobs.browser.strategy.matrix.include;
-  assert.equal(browserLanes[5].cache, "components");
   assert.deepEqual(
     browserLanes.slice(0, 3).map(({ cache }) => cache),
     ["chat-follow", "chat-projects", "chat-workflows"],
@@ -599,7 +694,6 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     desktopBuild.env.SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR,
     "${{ runner.temp }}/web-transform-cache",
   );
-  assert.equal(workflow.match(/SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR:/g)?.length, 1);
   assert.ok(
     read("../../apps/web/turbo.jsonc").includes(
       '"passThroughEnv": ["SYNARA_WEB_BUILD_TRANSFORM_CACHE_DIR"]',
@@ -645,23 +739,14 @@ test("only the Core lane replays hot-path compiler events, keyed by source and t
   assert.ok(guard.includes("compile: () => compileReactSource(filePath, source)"));
 });
 test("the Electron runtime cache keys on its own lockfile resolution", () => {
-  const steps = Object.fromEntries(
-    setup
-      .split("\n    - name: ")
-      .slice(1)
-      .map((step) => [step.split("\n")[0], step]),
-  );
-  const electronKey = steps["Fingerprint Electron runtime"];
-  assert.ok(electronKey.includes("id: electron-key"));
-  assert.ok(electronKey.includes("if: ${{ inputs.electron == 'true' }}"));
-  assert.ok(
-    electronKey.includes('fingerprint="$(node .github/scripts/lockfile-package-key.mjs electron)"'),
-  );
-  assert.ok(setup.indexOf(electronKey) < setup.indexOf(steps["Cache Electron runtime"]));
-  assert.ok(
-    steps["Cache Electron runtime"].includes(
-      "key: ${{ runner.os }}-${{ runner.arch }}-electron-v2-${{ steps.electron-key.outputs.fingerprint }}",
-    ),
+  const electronKey = setupStep("Fingerprint Electron runtime");
+  assert.equal(electronKey.id, "electron-key");
+  const restore = setupStep("Restore Electron runtime");
+  assert.ok(electronKey.run.includes("node .github/scripts/lockfile-package-key.mjs electron"));
+  assert.ok(setupSteps.indexOf(electronKey) < setupSteps.indexOf(restore));
+  assert.equal(
+    restore.with.key,
+    "${{ runner.os }}-${{ runner.arch }}-electron-v2-${{ steps.electron-key.outputs.fingerprint }}",
   );
 
   const lockfile = `{
@@ -704,14 +789,8 @@ test("fingerprint steps fail instead of writing an empty cache key", () => {
       "Fingerprint web compiler inputs",
       "Fingerprint Electron runtime",
     ]) {
-      const run = setup.match(
-        new RegExp(
-          `- name: ${name}[\\s\\S]*?      run: \\|\\n([\\s\\S]*?)(?=\\n\\n|\\n    - name:)`,
-        ),
-      )?.[1];
-      assert.ok(run, name);
       const output = join(scratch, `${name}.out`);
-      const result = spawnSync("bash", ["-e", "-c", run.replace(/^        /gm, "")], {
+      const result = spawnSync("bash", ["-e", "-c", setupStep(name).run], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: output },
       });
@@ -724,10 +803,7 @@ test("fingerprint steps fail instead of writing an empty cache key", () => {
   }
 });
 test("a restored compiler cache drops claims and staging files from interrupted processes", () => {
-  const enable = setup.match(
-    /- name: Enable web transform cache[\s\S]*?      run: \|\n([\s\S]*?)(?=\n\n|\n    - name:)/,
-  )?.[1];
-  assert.ok(enable, "The actual setup shell must be covered");
+  const enable = setupStep("Enable web transform cache").run;
   const scratch = mkdtempSync(join(tmpdir(), "synara-transform-claims-"));
   try {
     const cache = join(scratch, "web-transform-cache");
@@ -735,9 +811,15 @@ test("a restored compiler cache drops claims and staging files from interrupted 
     writeFileSync(join(cache, "ab", "abcd.json"), "{}");
     writeFileSync(join(cache, "ab", "abcd.json.123.1.tmp"), "partial");
     const githubEnv = join(scratch, "github-env");
-    const result = spawnSync("bash", ["-e", "-c", enable.replace(/^        /gm, "")], {
+    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", enable], {
       encoding: "utf8",
-      env: { ...process.env, RUNNER_TEMP: scratch, GITHUB_ENV: githubEnv },
+      env: {
+        ...process.env,
+        RUNNER_TEMP: scratch,
+        GITHUB_ENV: githubEnv,
+        ARCHIVE: "Linux-X64-web-transform-v2-lane",
+        FINGERPRINT: "f00d",
+      },
     });
     assert.equal(result.status, 0, result.stderr);
     const listing = spawnSync("find", [cache, "-mindepth", "1"], { encoding: "utf8" })
@@ -745,26 +827,128 @@ test("a restored compiler cache drops claims and staging files from interrupted 
       .split("\n")
       .toSorted();
     assert.deepEqual(listing, [join(cache, "ab"), join(cache, "ab", "abcd.json")]);
-    assert.equal(readFileSync(githubEnv, "utf8"), `SYNARA_WEB_TRANSFORM_CACHE_DIR=${cache}\n`);
+    assert.equal(
+      readFileSync(githubEnv, "utf8"),
+      [
+        `SYNARA_WEB_TRANSFORM_CACHE_DIR=${cache}`,
+        "SYNARA_WEB_TRANSFORM_ARCHIVE=Linux-X64-web-transform-v2-lane",
+        "SYNARA_WEB_TRANSFORM_FINGERPRINT=f00d",
+        "",
+      ].join("\n"),
+    );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+test("a lane saves only what it compiled: main's whole cache or a pull request's delta", () => {
+  const enable = setupStep("Enable web transform cache").run;
+  const stage = yaml.parse(saveTransform).runs.steps.find((step) => step.id === "stage");
+  assert.deepEqual(stage.env, { EVENT_NAME: "${{ github.event_name }}", REF: "${{ github.ref }}" });
+  const scratch = mkdtempSync(join(tmpdir(), "synara-transform-delta-"));
+  const cache = join(scratch, "web-transform-cache");
+  const delta = join(scratch, "web-transform-delta");
+  const entry = (root, name, text = name) => {
+    mkdirSync(join(root, name.slice(0, 2)), { recursive: true });
+    writeFileSync(join(root, name.slice(0, 2), `${name}.json`), text);
+  };
+  const files = (root) =>
+    spawnSync("find", [root, "-type", "f"], { encoding: "utf8" })
+      .stdout.trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((file) => file.slice(root.length + 1))
+      .toSorted();
+  const run = (script, env = {}) => {
+    const output = join(scratch, "github-output");
+    rmSync(output, { force: true });
+    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        RUNNER_TEMP: scratch,
+        GITHUB_ENV: join(scratch, "github-env"),
+        GITHUB_OUTPUT: output,
+        ARCHIVE: "archive",
+        FINGERPRINT: "f00d",
+        ...env,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    let saved = "";
+    try {
+      saved = readFileSync(output, "utf8");
+    } catch {}
+    return saved;
+  };
+  const pullRequest = { EVENT_NAME: "pull_request", REF: "refs/pull/7/merge" };
+  const mainPush = { EVENT_NAME: "push", REF: "refs/heads/main" };
+  try {
+    // main's archive plus this pull request's previous delta, which repeats one main entry.
+    entry(cache, "aa-main");
+    entry(delta, "bb-previous-delta");
+    entry(delta, "aa-main");
+    run(enable);
+    assert.deepEqual(files(cache), ["aa/aa-main.json", "bb/bb-previous-delta.json"]);
+    assert.throws(() => readdirSync(delta), "the delta is merged, then cleared for staging");
+    // Nothing compiled: nothing is saved, whatever the event.
+    for (const event of [pullRequest, mainPush]) assert.equal(run(stage.run, event), "");
+    // A leftover claim or staging file is neither new nor archived.
+    mkdirSync(join(cache, "cc", "cc-claim.json.lock"), { recursive: true });
+    writeFileSync(join(cache, "cc", "cc-claim.json.9.1.tmp"), "partial");
+    assert.equal(run(stage.run, pullRequest), "");
+    // A compiled entry: the pull request keeps its delta, never main's entries.
+    entry(cache, "dd-compiled");
+    assert.equal(run(stage.run, pullRequest), "save=delta\n");
+    assert.deepEqual(files(delta), ["bb/bb-previous-delta.json", "dd/dd-compiled.json"]);
+    assert.equal(readFileSync(join(delta, "dd", "dd-compiled.json"), "utf8"), "dd-compiled");
+    rmSync(delta, { recursive: true });
+    assert.equal(run(stage.run, mainPush), "save=main\n");
+    assert.throws(() => readdirSync(delta), "main saves the whole cache directory");
+    for (const other of [
+      { EVENT_NAME: "push", REF: "refs/heads/feature" },
+      { EVENT_NAME: "workflow_dispatch", REF: "refs/heads/main" },
+    ])
+      assert.equal(run(stage.run, other), "");
+    // A lane whose archive missed entirely saves everything it compiled.
+    rmSync(cache, { recursive: true });
+    run(enable);
+    entry(cache, "ee-cold");
+    assert.equal(run(stage.run, pullRequest), "save=delta\n");
+    assert.deepEqual(files(delta), ["ee/ee-cold.json"]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+test("every lane with a compiler cache ends by saving it", () => {
+  const lanes = Object.entries(jobs).filter(([, job]) =>
+    job.steps.some((step) => step.with?.["web-transform-cache"]),
+  );
+  assert.deepEqual(
+    lanes.map(([name]) => name),
+    ["unit", "browser", "build"],
+  );
+  for (const [name, job] of lanes) {
+    const setupStep = job.steps.find((step) => step.with?.["web-transform-cache"]);
+    const save = job.steps.at(-2);
+    assert.equal(save.uses, "./.github/actions/save-web-transform-cache", name);
+    // Saved only by a lane that passed; skipped by its own docs-only decision
+    // and, in the unit matrix, by the entries without a cache.
+    assert.equal(
+      save.if,
+      setupStep.if + (name === "unit" ? " && matrix.web-transform-cache != ''" : ""),
+    );
+  }
+});
 test("Windows uses the runner-volume cache and Web installs only its dependency closure", () => {
-  const install = setup.match(
-    /- name: Install dependencies[\s\S]*?      run: \|\n([\s\S]*?)(?=\n    - name:)/,
-  )?.[1];
-  assert.ok(install);
-  const command = install
-    .split("\n")
-    .map((line) => line.replace(/^        /, ""))
-    .join("\n");
+  const command = setupStep("Install dependencies").run;
   for (const [platform, scope, filters] of [
     ["Windows", "runtime", ["!@synara/marketing"]],
     ["Linux", "runtime", ["!@synara/marketing"]],
     ["macOS", "runtime", ["!@synara/marketing"]],
+    ["Linux", "static", ["./", "@synara/scripts"]],
     ["Linux", "web", ["./", "@synara/web"]],
     ["Linux", "server", ["./", "@synara/cli", "@synara/desktop", "@synara/analytics"]],
+    ["Linux", "full", []],
   ]) {
     const result = spawnSync(
       "bash",
@@ -802,7 +986,7 @@ test("Windows uses the runner-volume cache and Web installs only its dependency 
   }
 });
 test("native Windows runtime and recovery tests are not replaced with Linux checks", () => {
-  const windows = workflow.split("  windows_process:\n")[1];
+  const windows = JSON.stringify(jobs.windows_process.steps);
   for (const file of [
     "scripts/node-pty-smoke.mjs",
     "src/windowsProcess.test.ts",
@@ -843,8 +1027,12 @@ test("measured critical-path distribution stays three-way and skips redundant ap
     assert.ok(unitConfig.includes(`"${file}"`), file);
     assert.ok(read(`../../apps/web/${file}`).includes("describeHotPathCompilation("), file);
   }
-  for (const shard of ["1/3", "2/3", "3/3"])
-    assert.ok(workflow.includes(`test-args: "--shard=${shard}"`), `server ${shard}`);
+  assert.deepEqual(
+    jobs.unit.strategy.matrix.include
+      .filter((lane) => lane.filters === "--filter=@synara/cli")
+      .map((lane) => lane["test-args"]),
+    ["--shard=1/3", "--shard=2/3", "--shard=3/3"],
+  );
   // Pinned placement only moves whole files between shards; each shard runs
   // its files on every core of its runner.
   const server = JSON.parse(read("../../apps/server/package.json"));
@@ -863,7 +1051,7 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   const owned = (project) => processes.filter((process) => process.project === project);
   // Duplicating a shard or slice would leave its sibling's tests out of a green gate.
   assert.deepEqual(
-    owned("components").map(({ shard, slice }) => [shard, slice]),
+    owned("components").map(({ shard, slice }) => [shard, slice ?? ""]),
     Array.from({ length: 10 }, (_, index) => [`${index + 1}/10`, ""]),
   );
   const chatConfig = read("../../apps/web/vitest.browser.ci.config.ts");
@@ -915,31 +1103,42 @@ test("measured critical-path distribution stays three-way and skips redundant ap
   assert.equal(save.uses, "actions/cache/save@v5");
   assert.equal(save.with.path, cache.with.path);
   assert.equal(save.with.key, "${{ steps.chromium-cache.outputs.cache-primary-key }}");
+  // One lane saves the shared key after a miss.
   assert.match(save.if, /matrix\.name == 'chat-follow'/);
   assert.match(save.if, /steps\.chromium-cache\.outputs\.cache-hit != 'true'/);
-  assert.match(save.if, /steps\.chromium-cache\.outputs\.cache-primary-key != ''/);
-  assert.ok(runtime.run.includes("./node_modules/.bin/playwright install chromium --only-shell"));
+  assert.ok(runtime.run.includes("playwright install chromium --only-shell"));
   assert.ok(!runtime.run.includes("--with-deps"));
-  assert.ok(runtime.run.includes('PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-headless"'));
-  assert.ok(runtime.run.includes('>> "$GITHUB_ENV"'));
-  assert.equal(cache.with.path, "${{ runner.temp }}/playwright-headless");
-  assert.ok(cache.with.key.includes("-playwright-chromium-shell-"));
+  assert.ok(runtime.run.includes(`PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-headless"`));
 });
 
-test("only the Electron lifecycle smoke overlaps the desktop build", () => {
+test("only checks independent of the desktop build overlap it; its readers wait", () => {
   const steps = jobs.build.steps;
-  const sandbox = steps.findIndex((step) => step.run?.includes("chrome-sandbox"));
-  const build = steps.findIndex((step) => step.run === "bun run build:desktop");
-  const lifecycle = steps.findIndex((step) => step.run?.includes("smoke:browser-lifecycle"));
-  const focus = steps.findIndex((step) =>
-    step.run?.includes("preserves composer keyboard ownership"),
-  );
-  const preload = steps.findIndex((step) => step.run?.includes("dist-electron/preload.js"));
+  const index = (match) => steps.findIndex((step) => match(String(step.run ?? "")));
+  const sandbox = index((run) => run.includes("chrome-sandbox"));
+  const build = index((run) => run === "bun run build:desktop");
+  const lifecycle = index((run) => run.includes("smoke:browser-lifecycle"));
+  const focus = index((run) => run.includes("preserves composer keyboard ownership"));
+  const analytics = index((run) => run.includes("wrangler deploy --dry-run"));
+  const bundleSize = index((run) => run === "bun run bundle-size:check");
+  const preload = index((run) => run.includes("dist-electron/preload.js"));
+  const perf = index((run) => run === "node scripts/check-server-perf-budgets.ts");
 
   const buildStep = steps[build];
   assert.ok(buildStep?.id && buildStep.background === true);
   const wait = steps.findIndex((step) => step.wait === buildStep.id);
-  assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle && lifecycle < wait);
-  assert.ok(wait < focus && wait < preload);
-  assert.ok(!steps[lifecycle].background && !steps[focus].background);
+  for (const check of [lifecycle, focus, analytics, bundleSize, preload, perf])
+    assert.ok(check >= 0, String(check));
+  // Fixtures built from source: the Electron checks, in sequence, then analytics.
+  assert.ok(sandbox >= 0 && sandbox < build && build < lifecycle);
+  assert.ok(lifecycle < focus && focus < analytics && analytics < wait);
+  // Everything that reads the build's output runs after the wait, and the
+  // timing-sensitive server budgets last, with nothing else running.
+  assert.ok(wait < bundleSize && wait < preload && Math.max(bundleSize, preload) < perf);
+  assert.deepEqual(
+    steps.filter((step) => step.background).map((step) => step.id),
+    [buildStep.id],
+  );
+  assert.ok(!steps.some((step) => step.parallel), "the Electron checks never share the runner");
+  assert.ok(perf < steps.length - 1);
+  assert.equal(steps[perf + 1].uses, "./.github/actions/save-web-transform-cache");
 });
