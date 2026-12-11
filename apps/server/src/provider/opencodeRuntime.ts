@@ -61,6 +61,7 @@ import {
 } from "./supervisedProcessTeardown.ts";
 import { isWindowsShellCommandMissingResult } from "../shell-command-detection.ts";
 import {
+  compareOpenCodeEfforts,
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
   parseOpenCodeVariants,
@@ -635,11 +636,8 @@ function parseOpenCodeCliModelJson(
     name,
     variants,
     supportedReasoningEfforts: supportedReasoningEfforts
-      .map(openCodeEffortOption)
-      .toSorted(
-        (left, right) =>
-          (left.rank ?? Number.MAX_SAFE_INTEGER) - (right.rank ?? Number.MAX_SAFE_INTEGER),
-      ),
+      .toSorted(compareOpenCodeEfforts)
+      .map(openCodeEffortOption),
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
     ...(contextWindowOptions ?? {}),
   };
