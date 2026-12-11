@@ -2319,6 +2319,55 @@ layer("AutomationService", (it) => {
     }),
   );
 
+  it.effect("keeps a deferred gated run past the defer window until its target is free", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-long-busy");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-long-busy-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://long-busy.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = () =>
+        Effect.sync(() => ({ ok: true as const, value: { status, body: "abc" } }));
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      yield* tick("2026-06-16T10:05:00.000Z");
+      // The next change finds the target still busy with that run: it is deferred.
+      status = "500";
+      const deferred = (yield* tick("2026-06-16T10:10:00.000Z"))[0]?.run;
+      assert.isNotNull(deferred?.deferredUntil ?? null);
+
+      // Still busy past the 10-minute window: the change waits instead of being dropped.
+      yield* tick("2026-06-16T10:25:00.000Z");
+      const after = Option.getOrUndefined(yield* repository.getRunById({ id: deferred!.id }));
+      assert.strictEqual(after?.status, "pending");
+      assert.isTrue(Date.parse(after!.deferredUntil!) > Date.parse("2026-06-16T10:25:00.000Z"));
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
   it.effect("refuses to set a watch gate on a host without Mates", () =>
     Effect.gen(function* () {
       resetHarness();

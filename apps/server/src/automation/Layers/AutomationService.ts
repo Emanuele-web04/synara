@@ -3919,7 +3919,17 @@ export const AutomationServiceLive = Layer.effect(
           );
           return Option.some(result);
         }
-        const deferState = heartbeatDeferState(run.scheduledFor, now);
+        // A gated watch's run carries a change the gate already recorded as seen: it waits for its
+        // busy target past the usual window, or the change would never reach the mate.
+        const deferState =
+          definition.mode === "heartbeat" && definition.watchGate
+            ? {
+                expired: false,
+                deferredUntil: new Date(
+                  Date.parse(now) + AUTOMATION_HEARTBEAT_DEFER_RETRY_MS,
+                ).toISOString(),
+              }
+            : heartbeatDeferState(run.scheduledFor, now);
         const continuationThreadId = automationContinuationThreadId(definition);
         const runState = continuationThreadId
           ? yield* heartbeatThreadRunState(continuationThreadId)
