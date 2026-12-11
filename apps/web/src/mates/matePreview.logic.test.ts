@@ -6,6 +6,8 @@ import type { ChatMessage } from "../types";
 import { latestMateActivityAt, latestMatePreview } from "./matePreview.logic";
 
 const thread = ThreadId.makeUnsafe("mate-thread");
+/** A mate from a host that predates `lastSpokeAt`. */
+const mate = { threadId: thread };
 
 function stateWith(messages: readonly Partial<ChatMessage>[]): AppState {
   const byId: Record<string, ChatMessage> = {};
@@ -70,6 +72,26 @@ describe("latestMatePreview", () => {
     expect(latestMatePreview(unreadable, thread)?.text).toBe("Earlier");
   });
 
+  it("skips a reply streaming in while it may still become SILENT", () => {
+    const streaming = (text: string) => stateWith([{ text: "Earlier" }, { text, streaming: true }]);
+    expect(latestMatePreview(streaming("SIL"), thread)?.text).toBe("Earlier");
+    expect(latestMatePreview(streaming("silent"), thread)?.text).toBe("Earlier");
+    expect(latestMatePreview(streaming("Sure"), thread)?.text).toBe("Sure");
+  });
+
+  it("skips a usage-limit resume's prompt like a check-in's", () => {
+    const state = stateWith([
+      { text: "Earlier" },
+      {
+        id: MessageId.makeUnsafe("usage-limit:r1"),
+        role: "user",
+        text: "I hit my usage limit while you were working",
+        dispatchOrigin: "automation",
+      },
+    ]);
+    expect(latestMatePreview(state, thread)?.text).toBe("Earlier");
+  });
+
   it("is null when the thread is not loaded", () => {
     expect(latestMatePreview({} as AppState, thread)).toBeNull();
   });
@@ -78,7 +100,7 @@ describe("latestMatePreview", () => {
 describe("latestMateActivityAt", () => {
   it("takes the shown message's time when the thread is loaded", () => {
     const state = stateWith([{ text: "Earlier" }, { role: "user", text: "Ship it" }]);
-    expect(latestMateActivityAt(state, thread)).toBe("2026-11-05T09:01:00.000Z");
+    expect(latestMateActivityAt(state, mate)).toBe("2026-11-05T09:01:00.000Z");
   });
 
   it("falls back to the mate's latest reply when the thread is not loaded", () => {
@@ -89,7 +111,20 @@ describe("latestMateActivityAt", () => {
         },
       },
     } as unknown as AppState;
-    expect(latestMateActivityAt(state, thread)).toBe("2026-11-05T09:07:00.000Z");
-    expect(latestMateActivityAt({} as AppState, thread)).toBeNull();
+    expect(latestMateActivityAt(state, mate)).toBe("2026-11-05T09:07:00.000Z");
+    expect(latestMateActivityAt({} as AppState, mate)).toBeNull();
+  });
+
+  it("keeps the row's time on the host's last word when a silent wake ended later", () => {
+    const state = {
+      sidebarThreadSummaryById: {
+        [thread]: {
+          latestTurn: { assistantMessageId: "silent", completedAt: "2026-11-05T12:00:00.000Z" },
+        },
+      },
+    } as unknown as AppState;
+    expect(
+      latestMateActivityAt(state, { threadId: thread, lastSpokeAt: "2026-11-05T09:00:00.000Z" }),
+    ).toBe("2026-11-05T09:00:00.000Z");
   });
 });

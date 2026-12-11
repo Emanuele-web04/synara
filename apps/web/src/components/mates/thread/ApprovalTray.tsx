@@ -30,7 +30,7 @@ export function ApprovalTray({ mate, ...hub }: HubPendingApprovalsProps & { read
   if (threadIds.length === 0) return null;
   return (
     <section
-      className="approval-tray"
+      className="approval-tray squircle"
       aria-label={t("mates:trayTitle", { count: threadIds.length })}
     >
       <p className="approval-tray__title">{t("mates:trayTitle", { count: threadIds.length })}</p>

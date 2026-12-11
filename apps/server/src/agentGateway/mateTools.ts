@@ -40,6 +40,16 @@ const rosterEntry = (mate: Mate, self: Mate) => ({
   you: mate.id === self.id,
 });
 
+/** The `paths` argument: repository paths as strings, blanks dropped. */
+const readPathsArg = (value: unknown): readonly string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .slice(0, 16)
+    : [];
+
 export function makeMateTools(dependencies: {
   readonly mates: MateServiceShape;
 }): ReadonlyArray<ToolEntry> {
@@ -109,11 +119,14 @@ export function makeMateTools(dependencies: {
     definition: {
       name: "synara_mate_delegate",
       description:
-        "Hand work to another mate. It receives your brief plus the user's original request, does the work in its own chat and tasks, and Synara reports the result back to you as a 'Mates report' message: do not poll. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
+        "Hand work to another mate. It receives your brief plus the user's original request as a message in its chat, starts the work itself in its own tasks, and Synara reports the result back to you as a 'Mates report' message: do not poll. Pass projectId (and baseRef) to name the project and branch it works in. Without mateId, pass projectId (and paths) and Synara picks the mate that owns that work. Reuse the same requestId when retrying. At most 4 per turn; chains stop at 3 mates and never return to a mate already in the chain.",
       inputSchema: {
         type: "object",
         properties: {
-          mateId: { type: "string", description: "Target mate id from synara_mates_list." },
+          mateId: {
+            type: "string",
+            description: "Target mate id from synara_mates_list; leave out to route by projectId.",
+          },
           brief: {
             type: "string",
             maxLength: MATE_BRIEF_MAX_LENGTH,
@@ -123,8 +136,25 @@ export function makeMateTools(dependencies: {
             type: "string",
             description: "Your idempotency key for this hand-off (for example a short slug).",
           },
+          projectId: {
+            type: "string",
+            description:
+              "The project the work runs in, named in the brief; also picks the mate without mateId.",
+          },
+          baseRef: {
+            type: "string",
+            description:
+              "The branch its task should start from, named in the brief, to build on an earlier task's work.",
+          },
+          paths: {
+            type: "array",
+            items: { type: "string" },
+            maxItems: 16,
+            description:
+              "Repository paths the work touches; only used to pick the mate without mateId.",
+          },
         },
-        required: ["mateId", "brief", "requestId"],
+        required: ["brief", "requestId"],
         additionalProperties: false,
       },
       annotations: { title: "Delegate to a mate", ...WRITE_TOOL_ANNOTATIONS },
@@ -133,18 +163,25 @@ export function makeMateTools(dependencies: {
       run(context, (caller) =>
         Effect.gen(function* () {
           yield* context.assertCallerTurnActive();
-          const mateId = readStringArg(args, "mateId", { required: true })!;
+          const mateId = readStringArg(args, "mateId")?.trim() || null;
           const brief = readStringArg(args, "brief", { required: true })!;
           const requestId = readStringArg(args, "requestId", { required: true })!;
+          const projectId = readStringArg(args, "projectId")?.trim();
+          const baseRef = readStringArg(args, "baseRef")?.trim();
+          const paths = readPathsArg(args.paths);
           if (!brief.trim()) return yield* Effect.fail(new ToolInputError("The brief is empty."));
           const delegation = yield* mates.delegate({
             caller,
-            targetMateId: ProjectId.makeUnsafe(mateId),
+            targetMateId: mateId ? ProjectId.makeUnsafe(mateId) : null,
             brief,
             requestId,
+            ...(projectId ? { projectId: ProjectId.makeUnsafe(projectId) } : {}),
+            ...(baseRef ? { baseRef } : {}),
+            ...(paths.length > 0 ? { paths } : {}),
           });
           return {
             delegationId: delegation.id,
+            mateId: delegation.toMateId,
             state: delegation.state,
             note:
               delegation.state === "awaiting-start"

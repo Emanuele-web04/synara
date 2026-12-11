@@ -78,6 +78,7 @@ import {
 } from "@synara/shared/chatThreads";
 import {
   collectTailTurnIds,
+  failedTailTurnHintFor,
   resolveTailUserMessageEditTarget,
 } from "@synara/shared/conversationEdit";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@synara/shared/git";
@@ -8564,6 +8565,7 @@ const make = Effect.gen(function* () {
               (originalThread.session?.status === "running"
                 ? (originalThread.session.activeTurnId ?? null)
                 : null),
+            failedTailTurn: failedTailTurnHintFor(originalThread.latestTurn),
           });
     if (!editTarget.editable) {
       return yield* Effect.fail(

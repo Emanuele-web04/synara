@@ -1,20 +1,37 @@
 // FILE: ChoiceParts.tsx
 // Purpose: The parts every ask card shares (HoloBot's thread/ChoiceCard.tsx and InlineText.tsx):
-//          lettered answer rows (A, B, C…, each with an optional line under it; answered, the
+//          its head (the question and what sits beside it), lettered answer rows (A, B, C…, each with an optional line under it; answered, the
 //          pick keeps its own letter), the two-way pair of answer buttons (primary only when the
 //          answer is, a danger one red), and plain text with its `backticked` commands and paths
 //          in the monospace face. The letters answer from the keyboard through the card's own
 //          onKeyDown (cardKeys.ts).
 // Layer: SynMate thread UI
-// Exports: ChoiceRow, ChoiceRows, Pair, InlineText
+// Exports: ChoiceHead, ChoiceRow, ChoiceRows, Pair, InlineText
 
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { useTranslation } from "~/i18n";
 
 import { CapsuleButton } from "../kit/controls";
 import { Icon } from "../kit/Icon";
 import { LETTERS } from "./cardKeys";
+
+/** An ask card's head: the question as its title, and what sits at its right end (a ×, a
+ * state chip, Cancel turn). */
+export function ChoiceHead({
+  title,
+  children,
+}: {
+  readonly title: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <div className="choice__head">
+      <p className="choice__title">{title}</p>
+      {children}
+    </div>
+  );
+}
 
 export interface ChoiceRow {
   readonly id: string;

@@ -347,17 +347,40 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
     const agentGatewayCredentials = Option.getOrUndefined(
       yield* Effect.serviceOption(AgentGatewayCredentials),
     );
-    const accountEnvironment = (
+    const prepareAccountEnvironment = (
+      method: "session/start" | "model/list",
       instanceId?: string,
       environment?: Readonly<Record<string, string>>,
-    ) =>
-      buildProviderProcessEnv({
-        driver: "antigravity",
-        instanceId,
-        environment,
-        homeDir: serverConfig.homeDir,
-        isolationRootDir: serverConfig.stateDir,
+    ) => {
+      const homeError = (cause: unknown) =>
+        new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method,
+          detail: `Failed to prepare the private provider account home. ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        });
+      return Effect.gen(function* () {
+        const baseEnvironment = yield* Effect.try({
+          try: () =>
+            buildProviderProcessEnv({
+              driver: "antigravity",
+              instanceId,
+              environment,
+              homeDir: serverConfig.homeDir,
+              isolationRootDir: serverConfig.stateDir,
+            }),
+          catch: homeError,
+        });
+        if (environment !== undefined && baseEnvironment.HOME) {
+          // Configured homes bypass the synthetic-home preparation above.
+          // Recursive creation also verifies an existing home is a directory.
+          yield* fileSystem
+            .makeDirectory(baseEnvironment.HOME, { recursive: true, mode: 0o700 })
+            .pipe(Effect.mapError(homeError));
+        }
+        return baseEnvironment;
       });
+    };
     const makeRuntime = dependencies.makeRuntime ?? makeAntigravityAcpRuntime;
     const runHelper = dependencies.runHelper ?? runAntigravityHelperProcess;
     const backgroundQuietMs = dependencies.backgroundQuietMs ?? ANTIGRAVITY_BACKGROUND_QUIET_MS;
@@ -866,6 +889,13 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
           }
           const modelSelection =
             input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
+          const providerOptions = input.providerOptions?.antigravity;
+          // A failed home preparation must leave the current session available.
+          const baseEnvironment = yield* prepareAccountEnvironment(
+            "session/start",
+            input.providerInstanceId,
+            providerOptions?.environment,
+          );
           const existing = sessions.get(input.threadId);
           if (existing && !existing.stopped) {
             yield* stopSessionInternal(existing);
@@ -940,13 +970,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             );
 
           const resumeSessionId = readAntigravityResumeSessionId(input.resumeCursor);
-          const providerOptions = input.providerOptions?.antigravity;
           const antigravitySettings = {
             ...(providerOptions?.binaryPath ? { binaryPath: providerOptions.binaryPath } : {}),
-            baseEnvironment: accountEnvironment(
-              input.providerInstanceId,
-              providerOptions?.environment,
-            ),
+            baseEnvironment,
           };
           const acp = yield* makeRuntime({
             antigravitySettings,
@@ -2065,13 +2091,16 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         }),
       );
 
-    const listLegacyModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
+    const listLegacyModels = (
+      input: Parameters<NonNullable<AntigravityAdapterShape["listModels"]>>[0],
+      baseEnvironment: NodeJS.ProcessEnv,
+    ) =>
       Effect.tryPromise({
         try: async () => {
           const result = await runHelper(trim(input.binaryPath) ?? "agy", ["models"], {
             ...(input.cwd ? { cwd: input.cwd } : {}),
             timeoutMs: ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS,
-            baseEnvironment: accountEnvironment(input.instanceId, input.environment),
+            baseEnvironment,
           });
           if (result.code !== 0) throw new Error(result.stderr || "agy models failed");
           const models = parseAntigravityModelLines(result.stdout);
@@ -2103,6 +2132,11 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
 
     const listModels: NonNullable<AntigravityAdapterShape["listModels"]> = (input) =>
       Effect.gen(function* () {
+        const baseEnvironment = yield* prepareAccountEnvironment(
+          "model/list",
+          input.instanceId,
+          input.environment,
+        );
         // A disposable session reads this instance's catalog without changing the active thread.
         // The catalog belongs to the account, not to a project, so the session runs in an empty
         // folder: no project's settings shape it, and every project can share one cached catalog.
@@ -2120,7 +2154,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             antigravitySettings: {
               ...(input.binaryPath ? { binaryPath: input.binaryPath } : {}),
               baseEnvironment: {
-                ...accountEnvironment(input.instanceId, input.environment),
+                ...baseEnvironment,
                 AGY_CLI_DISABLE_AUTO_UPDATE: "true",
                 NO_BROWSER: "true",
               },
@@ -2188,7 +2222,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         );
         if (discovered) return discovered;
         const { cwd: _projectCwd, ...accountInput } = input;
-        return yield* listLegacyModels(accountInput);
+        return yield* listLegacyModels(accountInput, baseEnvironment);
       });
 
     const stopAll = () => settleConcurrentTeardowns(sessions.values(), stopSessionInternal);

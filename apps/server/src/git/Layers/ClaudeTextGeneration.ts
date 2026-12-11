@@ -18,6 +18,7 @@ import {
 } from "../Services/TextGeneration.ts";
 import {
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildAutomationIntentPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -559,6 +560,24 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       });
     });
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+    "ClaudeTextGeneration.extractMemoryNotes",
+  )(function* (input) {
+    const modelSelection = yield* requireClaudeModelSelection(
+      "extractMemoryNotes",
+      input.modelSelection,
+    );
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return yield* runClaudeJson({
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      modelSelection,
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+  });
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -570,6 +589,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

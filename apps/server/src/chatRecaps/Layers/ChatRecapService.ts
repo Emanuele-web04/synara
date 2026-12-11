@@ -25,13 +25,6 @@ import {
 } from "@synara/contracts";
 import { CHAT_RECAPS_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import {
-  mergeProviderStartOptions,
-  providerStartOptionsFromInstance,
-  resolveModelSelectionInstanceId,
-  resolveProviderInstance,
-} from "@synara/shared/providerInstances";
-import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
-import {
   Cause,
   Clock,
   Deferred,
@@ -50,7 +43,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { isServerBetaFeatureEnabled } from "../../betaFeatureGate.ts";
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { TextGeneration } from "../../git/Services/TextGeneration.ts";
-import { resolveTextGenerationInputForSelection } from "../../git/textGenerationSelection.ts";
+import { resolveSettingsTextGenerationInput } from "../../git/textGenerationSelection.ts";
 import {
   checkServerAltoAccess,
   onServerAltoAccessRevoked,
@@ -265,23 +258,9 @@ export const makeChatRecapService = (options?: {
     // ── Writing a recap ──────────────────────────────────────────────
 
     /** The Settings text model, or null when its provider is turned off. */
-    const resolveRouting = Effect.gen(function* () {
-      const settings = yield* serverSettings.getSettings;
-      const selection = settings.textGenerationModelSelection;
-      const instance = resolveProviderInstance(settings, {
-        provider: selection.provider,
-        instanceId: resolveModelSelectionInstanceId(selection),
-      });
-      if (!instance?.enabled) return null;
-      return resolveTextGenerationInputForSelection(
-        selection,
-        mergeProviderStartOptions(
-          providerStartOptionsFromServerSettings(settings),
-          providerStartOptionsFromInstance(instance),
-        ),
-        instance.driver,
-      );
-    });
+    const resolveRouting = serverSettings.getSettings.pipe(
+      Effect.map(resolveSettingsTextGenerationInput),
+    );
 
     const readThread = (threadId: ThreadId) =>
       snapshotQuery.getThreadShellById(threadId).pipe(Effect.map(Option.getOrUndefined));

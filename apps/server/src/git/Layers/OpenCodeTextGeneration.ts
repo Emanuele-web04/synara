@@ -40,6 +40,7 @@ import {
 import {
   buildAutomationIntentPrompt,
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildComposerPredictionPrompt,
@@ -847,6 +848,27 @@ const makeOpenCodeCompatibleTextGeneration = (config: OpenCodeCompatibleTextGene
         });
       });
 
+    const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = Effect.fn(
+      `${config.serviceName}.extractMemoryNotes`,
+    )(function* (input) {
+      const modelSelection = resolveOpenCodeCompatibleModelSelection(config, input);
+      if (!modelSelection) {
+        return yield* new TextGenerationError({
+          operation: "extractMemoryNotes",
+          detail: `Invalid ${config.displayName} model selection.`,
+        });
+      }
+      const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+      return yield* runOpenCodeJson({
+        operation: "extractMemoryNotes",
+        cwd: input.cwd,
+        prompt,
+        outputSchemaJson,
+        modelSelection,
+        ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+      });
+    });
+
     return {
       generateCommitMessage,
       generatePrContent,
@@ -858,6 +880,7 @@ const makeOpenCodeCompatibleTextGeneration = (config: OpenCodeCompatibleTextGene
       generateProjectDigest,
       generateAutomationIntent,
       evaluateAutomationCompletion,
+      extractMemoryNotes,
     } satisfies TextGenerationShape;
   });
 
