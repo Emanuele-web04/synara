@@ -185,6 +185,8 @@ export const RemoteAccessResult = Schema.Union([
     inviteId: Schema.String,
     expiresAt: IsoDateTime,
     rootFingerprint: Schema.String,
+    /** The host's account API issuer, for the scannable link. Absent from older hosts. */
+    accountAuthority: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("pairing-preview"),

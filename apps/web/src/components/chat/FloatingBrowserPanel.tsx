@@ -26,15 +26,15 @@ import {
 import { cn } from "../../lib/utils";
 import { IconButton } from "../ui/icon-button";
 import {
-  clampFloatingBrowserPanelRect,
-  floatingBrowserComposerClearancePx,
   FLOATING_BROWSER_PANEL_DEFAULT_SIZE,
   FLOATING_BROWSER_PANEL_MARGIN_PX,
   floatingBrowserResizeCursor,
   initialFloatingBrowserPanelRect,
   isFloatingBrowserDragGesture,
   moveFloatingBrowserPanelRect,
+  placeFloatingBrowserPanelRect,
   resizeFloatingBrowserPanelRect,
+  type FloatingBrowserComposerBounds,
   type FloatingBrowserPanelHostSize,
   type FloatingBrowserPanelRect,
   type FloatingBrowserResizeEdge,
@@ -89,95 +89,109 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
   const panelRectRef = useRef<FloatingBrowserPanelRect>(DEFAULT_FLOATING_RECT);
   const [panelRect, setPanelRect] = useState<FloatingBrowserPanelRect>(DEFAULT_FLOATING_RECT);
   const [controlsOpen, setControlsOpen] = useState(false);
-  // The host stops above the chat's composer so the card can never sit over its controls
-  // (Send lives bottom-right, exactly where the card starts).
-  const [composerClearancePx, setComposerClearancePx] = useState(0);
+  const composerBoundsRef = useRef<FloatingBrowserComposerBounds | null>(null);
 
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    const pane = host?.parentElement;
-    if (!host || !pane) return;
-    let observedComposer: HTMLElement | null = null;
-    const resizeObserver = new ResizeObserver(() => update());
-    const update = () => {
-      const composer = pane.querySelector<HTMLElement>("[data-chat-composer-form]");
-      if (composer !== observedComposer) {
-        if (observedComposer) resizeObserver.unobserve(observedComposer);
-        if (composer) resizeObserver.observe(composer);
-        observedComposer = composer;
-      }
-      const next = floatingBrowserComposerClearancePx({
-        paneBottom: pane.getBoundingClientRect().bottom,
-        composerTop: composer ? composer.getBoundingClientRect().top : null,
-      });
-      setComposerClearancePx((previous) => (previous === next ? previous : next));
-    };
-    update();
-    resizeObserver.observe(pane);
-    // The composer remounts when the empty landing gives way to the transcript. Streaming
-    // mutates this subtree constantly, so only a changed composer element re-measures.
-    const mutationObserver = new MutationObserver(() => {
-      if (pane.querySelector("[data-chat-composer-form]") !== observedComposer) update();
-    });
-    mutationObserver.observe(pane, { childList: true, subtree: true });
-    return () => {
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
-    };
-  }, []);
-
-  const applyPanelRect = useCallback((next: FloatingBrowserPanelRect, host: HTMLElement) => {
-    const clamped = clampFloatingBrowserPanelRect(next, hostSize(host));
-    panelRectRef.current = clamped;
+  const applyPanelRect = useCallback((rect: FloatingBrowserPanelRect) => {
+    if (rect.width > 0) panelRectRef.current = rect;
     const panel = panelRef.current;
     if (panel) {
-      panel.style.left = `${clamped.left}px`;
-      panel.style.top = `${clamped.top}px`;
-      panel.style.width = `${clamped.width}px`;
-      panel.style.height = `${clamped.height}px`;
+      panel.style.display = rect.width === 0 ? "none" : "";
+      panel.style.left = `${rect.left}px`;
+      panel.style.top = `${rect.top}px`;
+      panel.style.width = `${rect.width}px`;
+      panel.style.height = `${rect.height}px`;
     }
     requestBrowserPanelBoundsSync();
-    return clamped;
   }, []);
 
   const commitPanelRect = useCallback(
     (next: FloatingBrowserPanelRect, host: HTMLElement) => {
-      setPanelRect(applyPanelRect(next, host));
+      const rect = placeFloatingBrowserPanelRect(next, hostSize(host), composerBoundsRef.current);
+      applyPanelRect(rect);
+      setPanelRect(rect);
     },
     [applyPanelRect],
   );
 
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
+    const pane = host?.parentElement;
+    if (!host || !pane) return;
 
+    let observedForm: HTMLElement | null = null;
+    let observedColumn: HTMLElement | null = null;
     const measure = () => {
+      const composer = observedColumn?.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const bounds =
+        composer && composer.width > 0 && composer.height > 0
+          ? {
+              left: composer.left - hostRect.left,
+              right: composer.right - hostRect.left,
+              top: composer.top - hostRect.top,
+              bottom: composer.bottom - hostRect.top,
+            }
+          : null;
+      composerBoundsRef.current = bounds;
       if (interactingRef.current) return;
+
       const size = hostSize(host);
       if (!hasMeasuredHostRef.current) {
         hasMeasuredHostRef.current = true;
-        commitPanelRect(initialFloatingBrowserPanelRect(size), host);
+        const initial = initialFloatingBrowserPanelRect(size);
+        if (bounds) {
+          // Start above the composer as before. Dragging can use the space alongside it.
+          initial.top = Math.min(
+            initial.top,
+            bounds.top - initial.height - FLOATING_BROWSER_PANEL_MARGIN_PX,
+          );
+        }
+        commitPanelRect(initial, host);
         return;
       }
-      const clamped = clampFloatingBrowserPanelRect(panelRectRef.current, size);
+
+      const current = panelRectRef.current;
+      const placed = placeFloatingBrowserPanelRect(current, size, bounds);
       if (
-        clamped.left === panelRectRef.current.left &&
-        clamped.top === panelRectRef.current.top &&
-        clamped.width === panelRectRef.current.width &&
-        clamped.height === panelRectRef.current.height
+        placed.left === current.left &&
+        placed.top === current.top &&
+        placed.width === current.width &&
+        placed.height === current.height &&
+        panelRef.current?.style.display !== "none"
       ) {
         // A sidebar resize can move the host without changing the panel's local rect.
         requestBrowserPanelBoundsSync();
         return;
       }
-      commitPanelRect(clamped, host);
+      applyPanelRect(placed);
+      setPanelRect(placed);
     };
 
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(host);
-    return () => observer.disconnect();
-  }, [commitPanelRect]);
+    const resizeObserver = new ResizeObserver(measure);
+    const refreshObservedComposer = () => {
+      const form = pane.querySelector<HTMLElement>("[data-chat-composer-form]");
+      const column = form?.querySelector<HTMLElement>("[data-chat-composer-column]") ?? form;
+      if (form === observedForm && column === observedColumn) return;
+      if (observedForm) resizeObserver.unobserve(observedForm);
+      if (observedColumn) resizeObserver.unobserve(observedColumn);
+      observedForm = form;
+      observedColumn = column;
+      if (form) resizeObserver.observe(form);
+      if (column && column !== form) resizeObserver.observe(column);
+      measure();
+    };
+    resizeObserver.observe(host);
+    refreshObservedComposer();
+    if (!observedForm) measure();
+    // The composer remounts when the empty landing gives way to the transcript. Only remeasure
+    // when it is replaced, rather than doing layout reads on each streamed transcript mutation.
+    const mutationObserver = new MutationObserver(refreshObservedComposer);
+    mutationObserver.observe(pane, { childList: true, subtree: true });
+    return () => {
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+    };
+  }, [applyPanelRect, commitPanelRect]);
 
   useEffect(() => {
     return () => {
@@ -232,18 +246,17 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
     };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
-      applyPanelRect(
-        resizeFloatingBrowserPanelRect(
-          startRect,
-          {
-            edge: resizeEdge,
-            deltaX: moveEvent.clientX - startClientX,
-            deltaY: moveEvent.clientY - startClientY,
-          },
-          hostSize(host),
-        ),
-        host,
+      const size = hostSize(host);
+      const next = resizeFloatingBrowserPanelRect(
+        startRect,
+        {
+          edge: resizeEdge,
+          deltaX: moveEvent.clientX - startClientX,
+          deltaY: moveEvent.clientY - startClientY,
+        },
+        size,
       );
+      applyPanelRect(placeFloatingBrowserPanelRect(next, size, composerBoundsRef.current));
     };
 
     document.body.style.cursor = cursor;
@@ -311,7 +324,9 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
         document.body.style.cursor = "grabbing";
         document.body.style.userSelect = "none";
       }
-      applyPanelRect(moveFloatingBrowserPanelRect(startRect, delta, hostSize(host)), host);
+      const size = hostSize(host);
+      const next = moveFloatingBrowserPanelRect(startRect, delta, size);
+      applyPanelRect(placeFloatingBrowserPanelRect(next, size, composerBoundsRef.current));
     };
 
     detachPointerSession = attachPanelPointerOverlaySession(resizeOverlay, {
@@ -326,8 +341,8 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
     <div
       ref={hostRef}
       data-floating-browser-host="true"
-      className="pointer-events-none absolute inset-x-0 z-30 overflow-hidden"
-      style={{ top: `${CHAT_SURFACE_HEADER_HEIGHT_PX}px`, bottom: `${composerClearancePx}px` }}
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-30 overflow-hidden"
+      style={{ top: CHAT_SURFACE_HEADER_HEIGHT_PX }}
     >
       <div
         ref={panelRef}
@@ -336,6 +351,7 @@ export function FloatingBrowserPanel(props: FloatingBrowserPanelProps) {
         aria-label={t("computer:floatingBrowser")}
         className="group/floating-browser pointer-events-auto absolute flex flex-col overflow-visible rounded-2xl border border-border bg-popover/95 text-foreground shadow-[0_12px_48px_-12px_rgb(0_0_0/0.25)] backdrop-blur-xl"
         style={{
+          display: panelRect.width === 0 ? "none" : undefined,
           left: `${panelRect.left}px`,
           top: `${panelRect.top}px`,
           width: `${panelRect.width}px`,

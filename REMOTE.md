@@ -1,6 +1,8 @@
 # Remote Access Setup
 
-Use this when you want to open Synara from another device (phone, tablet, another laptop).
+Use this when you want to open Synara's web UI in a browser on another device (phone, tablet, another laptop).
+
+The Synara iPhone and iPad app does not use this setup: it pairs with a computer through your Synara account. To control agents on a Linux server or VPS from the app, follow [docs/vps.md](docs/vps.md).
 
 ## CLI ↔ Env option map
 

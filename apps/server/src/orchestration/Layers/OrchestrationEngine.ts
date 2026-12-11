@@ -2261,7 +2261,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }),
         );
-      }),
+      }).pipe(
+        // Replay can rewrite rows while every cursor lands back where it was, so a
+        // shell snapshot memoized before or during repair (or a partial replay a
+        // failed restore left behind) must not be served or kept until it ends.
+        (repair) => projectionSnapshotQuery.withShellSnapshotMemoSuspended?.(repair) ?? repair,
+      ),
     );
 
   const repairState: OrchestrationEngineShape["repairState"] = () =>

@@ -21,3 +21,14 @@ export function deriveTurnStopActivity(
     sequenceSource: "orchestration",
   };
 }
+
+/** The turn a user pressed Stop on, from a projected thread activity; null for any other. */
+export function userStoppedTurnId(activity: {
+  readonly kind: string;
+  readonly turnId: TurnId | null;
+  readonly payload: unknown;
+}): TurnId | null {
+  if (activity.kind !== "turn.stop-requested" || activity.turnId === null) return null;
+  const payload = activity.payload as { readonly requestedBy?: unknown } | null;
+  return payload?.requestedBy === "user" ? activity.turnId : null;
+}
