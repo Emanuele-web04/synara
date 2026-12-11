@@ -27,6 +27,12 @@ const lastKnownPrJson = (title: string) =>
   });
 const bytesOf = (snapshot: OrchestrationShellSnapshot) => JSON.stringify(encodeShell(snapshot));
 
+const invalidateShellSnapshotMemo = Effect.gen(function* () {
+  const query = yield* ProjectionSnapshotQuery;
+  assert.isDefined(query.invalidateShellSnapshotMemo);
+  yield* query.invalidateShellSnapshotMemo!();
+});
+
 const clearShell = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM projection_thread_messages`;
@@ -37,6 +43,8 @@ const clearShell = Effect.gen(function* () {
   yield* sql`DELETE FROM projection_projects`;
   yield* sql`DELETE FROM projection_spaces`;
   yield* sql`DELETE FROM projection_state`;
+  // The layer, and so the memo, is shared by every test in this file.
+  yield* invalidateShellSnapshotMemo;
 });
 
 const setProjectionFence = (sequence: number, updatedAt = now) =>
@@ -286,6 +294,63 @@ it.layer(
         after.threads.map((thread) => thread.modelSelection),
         before.threads.map((thread) => thread.modelSelection),
       );
+    }),
+  );
+
+  it.effect("rebuilds after an invalidation when rows change behind unchanged cursors", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-replay");
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      assert.equal(before.threads[0]?.title, "Thread memo-replay");
+
+      // Projection repair replays the journal over existing rows and lands every
+      // cursor where it was: the revision cannot see this, so repair invalidates.
+      yield* sql`UPDATE projection_threads SET title = 'Replayed title'
+        WHERE thread_id = 'memo-replay'`;
+      assert.strictEqual(yield* query.getShellSnapshot(), before);
+
+      yield* invalidateShellSnapshotMemo;
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[0]?.title, "Replayed title");
+      assert.strictEqual(yield* query.getShellSnapshot(), after);
+    }),
+  );
+
+  it.effect("never retains a snapshot read inside a transaction that rolls back", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-rollback");
+      yield* setProjectionFence(4);
+      yield* query.getShellSnapshot();
+
+      const rolledBack = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* setProjectionFence(5);
+            yield* sql`UPDATE projection_threads SET title = 'Rolled back'
+              WHERE thread_id = 'memo-rollback'`;
+            const inside = yield* query.getShellSnapshot();
+            assert.equal(inside.threads[0]?.title, "Rolled back");
+            return yield* Effect.fail("rollback" as const);
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(rolledBack, "rollback");
+
+      // The next event reuses the rolled-back cursor value with different rows.
+      yield* setProjectionFence(5);
+      yield* sql`UPDATE projection_threads SET title = 'Committed'
+        WHERE thread_id = 'memo-rollback'`;
+      const after = yield* query.getShellSnapshot();
+      assert.equal(after.threads[0]?.title, "Committed");
     }),
   );
 
