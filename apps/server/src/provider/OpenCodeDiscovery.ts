@@ -8,14 +8,16 @@ import type {
   ProviderListCommandsResult,
   ProviderListModelsResult,
 } from "@synara/contracts";
-import { reasoningValueSemantics } from "@synara/shared/model";
+
 import type { Agent, OpencodeClient } from "@opencode-ai/sdk/v2";
 
 import { type OpenCodeCliModelDescriptor, type OpenCodeRuntimeError } from "./opencodeRuntime.ts";
 import {
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
-  readOpenCodeEffortSetting,
+  parseOpenCodeVariants,
+  resolveOpenCodeVariantDefault,
+  openCodeEffortOption,
   type OpenCodeReasoningDescriptor,
 } from "./openCodeReasoningOptions.ts";
 import { positiveInteger } from "./tokenUsage.ts";
@@ -158,79 +160,6 @@ function compareOpenCodeModelDescriptors(
   );
 }
 
-function readOpenCodeInventoryVariant(
-  variantKey: string,
-  variant: Record<string, unknown>,
-): { value: string; effort?: string } | undefined {
-  const effort = readOpenCodeEffortSetting(variant);
-  if (effort) {
-    return { value: variantKey, effort };
-  }
-
-  if (
-    "thinking" in variant ||
-    "thinkingConfig" in variant ||
-    "thinking_config" in variant ||
-    "reasoning" in variant ||
-    "reasoningConfig" in variant ||
-    "reasoning_config" in variant ||
-    Object.keys(variant).length === 0
-  ) {
-    // A reasoning-shaped variant with no discrete effort is a level when its
-    // key is a canonical effort id, otherwise an opaque preset.
-    return {
-      value: variantKey,
-      ...(reasoningValueSemantics(variantKey).kind === "level" ? { effort: variantKey } : {}),
-    };
-  }
-  return undefined;
-}
-
-function normalizeOpenCodeReasoningDescriptors(input: {
-  readonly descriptors: ReadonlyArray<OpenCodeReasoningDescriptor>;
-  readonly defaultReasoningEffort?: string | undefined;
-}) {
-  const descriptors = Array.from(
-    new Map(
-      input.descriptors
-        .map((descriptor) => {
-          const value = descriptor.value.trim();
-          if (value.length === 0) {
-            return null;
-          }
-
-          const label = trimNonEmptyString(descriptor.label);
-          const description = trimNonEmptyString(descriptor.description);
-          return [
-            value,
-            {
-              value,
-              ...(label ? { label } : {}),
-              ...(description ? { description } : {}),
-              ...(descriptor.kind ? { kind: descriptor.kind } : {}),
-              ...(descriptor.rank !== undefined ? { rank: descriptor.rank } : {}),
-              ...(descriptor.effort ? { effort: descriptor.effort } : {}),
-            },
-          ] as const;
-        })
-        .filter((descriptor) => descriptor !== null),
-    ).values(),
-  ).toSorted(
-    (left, right) =>
-      (left.rank ?? Number.MAX_SAFE_INTEGER) - (right.rank ?? Number.MAX_SAFE_INTEGER),
-  );
-  const defaultReasoningEffort = trimNonEmptyString(input.defaultReasoningEffort);
-
-  return {
-    descriptors,
-    defaultReasoningEffort:
-      defaultReasoningEffort &&
-      descriptors.some((descriptor) => descriptor.value === defaultReasoningEffort)
-        ? defaultReasoningEffort
-        : undefined,
-  };
-}
-
 function resolveOpenCodeModelReasoningSupport(
   model: OpenCodeInventoryProvider["models"][string] | undefined,
 ) {
@@ -250,49 +179,23 @@ function resolveOpenCodeModelReasoningSupport(
         : model.options?.reasoning_options !== undefined
           ? model.options.reasoning_options
           : model.options?.reasoningOptions;
-  const variantDescriptors = Object.entries(model.variants ?? {}).flatMap(
-    ([variantKey, variant]) => {
-      const parsed = readOpenCodeInventoryVariant(variantKey, variant);
-      if (!parsed) {
-        return [];
-      }
-
-      const label = trimNonEmptyString(variant.label);
-      const description = trimNonEmptyString(variant.description);
-      const semantics = parsed.effort
-        ? reasoningValueSemantics(parsed.effort)
-        : ({ kind: "preset" } as const);
-      return [
-        {
-          value: parsed.value,
-          ...(parsed.effort ? { effort: parsed.effort } : {}),
-          ...(label ? { label } : {}),
-          ...(description ? { description } : {}),
-          ...semantics,
-        },
-      ];
-    },
-  );
   // The server's variants include provider transport limits and user overrides.
   // An empty record can mean every variant was disabled by the user.
   const descriptors =
     model.variants !== undefined
-      ? variantDescriptors
+      ? parseOpenCodeVariants(model.variants)
       : parseOpenCodeReasoningOptions(rawReasoningOptions);
   if (descriptors.length > 0) {
     const rawDefaultEffort =
       trimNonEmptyString(model.options?.reasoningEffort) ??
       trimNonEmptyString(model.options?.reasoning_effort) ??
       trimNonEmptyString(model.options?.effort);
-    const defaultReasoningEffort =
-      rawDefaultEffort === undefined
-        ? undefined
-        : (descriptors.find((descriptor) => descriptor.value === rawDefaultEffort)?.value ??
-          descriptors.find((descriptor) => descriptor.effort === rawDefaultEffort)?.value);
-    return normalizeOpenCodeReasoningDescriptors({
-      descriptors,
-      defaultReasoningEffort,
-    });
+    return {
+      descriptors: descriptors.toSorted(
+        (a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER),
+      ),
+      defaultReasoningEffort: resolveOpenCodeVariantDefault(descriptors, rawDefaultEffort),
+    };
   }
 
   return empty;
@@ -384,20 +287,7 @@ function toOpenCodeModelDescriptor(input: {
     ...(upstreamProviderName.length > 0 ? { upstreamProviderName } : {}),
     ...(reasoningSupport.descriptors.length > 0
       ? {
-          supportedReasoningEfforts: reasoningSupport.descriptors.map((descriptor) => ({
-            value: descriptor.value,
-            ...(descriptor.label ? { label: descriptor.label } : {}),
-            ...(descriptor.description ? { description: descriptor.description } : {}),
-            ...(descriptor.kind ? { kind: descriptor.kind } : {}),
-            ...(descriptor.rank !== undefined ? { rank: descriptor.rank } : {}),
-            // The effort a variant runs at; read back when a saved value predates
-            // dispatching the variant key.
-            ...(descriptor.kind === "level" &&
-            descriptor.effort &&
-            descriptor.effort !== descriptor.value
-              ? { apiEffortValue: descriptor.effort }
-              : {}),
-          })),
+          supportedReasoningEfforts: reasoningSupport.descriptors.map(openCodeEffortOption),
         }
       : {}),
     ...(reasoningSupport.defaultReasoningEffort

@@ -14,7 +14,7 @@ import type {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@synara/contracts";
-import { reasoningValueSemantics } from "@synara/shared/model";
+
 import type {
   ConsoleState,
   Agent,
@@ -63,7 +63,9 @@ import { isWindowsShellCommandMissingResult } from "../shell-command-detection.t
 import {
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
-  readOpenCodeEffortSetting,
+  parseOpenCodeVariants,
+  resolveOpenCodeVariantDefault,
+  openCodeEffortOption,
 } from "./openCodeReasoningOptions.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
 import { isOpenCodeV2Client, withOpenCodeV2Client } from "./openCodeV2Client.ts";
@@ -505,29 +507,6 @@ function parseOpenCodeContextWindowOptions(object: Record<string, unknown>):
   };
 }
 
-function readOpenCodeVariantEffort(
-  variantKey: string,
-  variantObject: Record<string, unknown>,
-): string | null {
-  const effort = readOpenCodeEffortSetting(variantObject);
-  if (effort) {
-    return effort;
-  }
-
-  if (
-    "thinking" in variantObject ||
-    "thinkingConfig" in variantObject ||
-    "thinking_config" in variantObject ||
-    "reasoning" in variantObject ||
-    "reasoningConfig" in variantObject ||
-    "reasoning_config" in variantObject ||
-    Object.keys(variantObject).length === 0
-  ) {
-    return trimToNull(variantKey);
-  }
-  return null;
-}
-
 export function parseOpenCodeCredentialProviderIDs(content: string): ReadonlyArray<string> {
   const parsed = JSON.parse(content) as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -625,36 +604,8 @@ function parseOpenCodeCliModelJson(
             ? (object.options as Record<string, unknown>).reasoning_options
             : (object.options as Record<string, unknown>).reasoningOptions
           : undefined;
-  const variantReasoningEfforts = Object.entries(variantsObject).flatMap(
-    ([variantKey, variant]) => {
-      const variantObject =
-        variant && typeof variant === "object" && !Array.isArray(variant)
-          ? (variant as Record<string, unknown>)
-          : null;
-      if (!variantObject) {
-        return [];
-      }
-
-      const reasoningValue = readOpenCodeVariantEffort(variantKey, variantObject);
-      if (!reasoningValue) {
-        return [];
-      }
-
-      const label = trimToNull(variantObject.label) ?? undefined;
-      const description = trimToNull(variantObject.description) ?? undefined;
-      return [
-        {
-          value: variantKey,
-          effort: reasoningValue,
-          ...(label ? { label } : {}),
-          ...(description ? { description } : {}),
-          ...reasoningValueSemantics(reasoningValue),
-        },
-      ];
-    },
-  );
   const supportedReasoningEfforts = hasNormalizedVariants
-    ? Array.from(new Map(variantReasoningEfforts.map((effort) => [effort.value, effort])).values())
+    ? parseOpenCodeVariants(variantsObject)
     : parseOpenCodeReasoningOptions(rawReasoningOptions);
   const rawDefaultReasoningEffort =
     trimToNull(object.defaultReasoningEffort) ??
@@ -673,14 +624,7 @@ function parseOpenCodeCliModelJson(
       ? hasAliasedEffort
         ? inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts)
         : undefined
-      : (supportedReasoningEfforts.find(
-          (effort) => effort.kind !== "preset" && effort.value === rawDefaultReasoningEffort,
-        )?.value ??
-        supportedReasoningEfforts.find((effort) => effort.effort === rawDefaultReasoningEffort)
-          ?.value ??
-        // A preset has no inner effort, but its key is still a valid default.
-        supportedReasoningEfforts.find((effort) => effort.value === rawDefaultReasoningEffort)
-          ?.value ??
+      : (resolveOpenCodeVariantDefault(supportedReasoningEfforts, rawDefaultReasoningEffort) ??
         inferOpenCodeDefaultReasoningEffort(providerID, supportedReasoningEfforts));
   const contextWindowOptions = parseOpenCodeContextWindowOptions(object);
 
@@ -691,18 +635,7 @@ function parseOpenCodeCliModelJson(
     name,
     variants,
     supportedReasoningEfforts: supportedReasoningEfforts
-      .map((effort) => ({
-        value: effort.value,
-        ...(effort.label ? { label: effort.label } : {}),
-        ...(effort.description ? { description: effort.description } : {}),
-        ...(effort.kind ? { kind: effort.kind } : {}),
-        ...(effort.rank !== undefined ? { rank: effort.rank } : {}),
-        // The effort a variant runs at; read back when a saved value predates
-        // dispatching the variant key.
-        ...(effort.kind === "level" && effort.effort && effort.effort !== effort.value
-          ? { apiEffortValue: effort.effort }
-          : {}),
-      }))
+      .map(openCodeEffortOption)
       .toSorted(
         (left, right) =>
           (left.rank ?? Number.MAX_SAFE_INTEGER) - (right.rank ?? Number.MAX_SAFE_INTEGER),

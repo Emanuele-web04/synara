@@ -110,3 +110,59 @@ export function inferOpenCodeDefaultReasoningEffort(
   }
   return undefined;
 }
+
+export function parseOpenCodeVariants(
+  variants: Record<string, unknown>,
+): OpenCodeReasoningDescriptor[] {
+  const descriptors: OpenCodeReasoningDescriptor[] = [];
+  for (const [value, raw] of Object.entries(variants)) {
+    const variant = asRecord(raw);
+    if (!variant || !value.trim()) continue;
+    const effort = readOpenCodeEffortSetting(variant);
+    if (
+      !effort &&
+      Object.keys(variant).length &&
+      ![
+        "thinking",
+        "thinkingConfig",
+        "thinking_config",
+        "reasoning",
+        "reasoningConfig",
+        "reasoning_config",
+      ].some((key) => key in variant)
+    )
+      continue;
+    const semantics = reasoningValueSemantics(effort ?? value);
+    const label = trimNonEmptyString(variant.label);
+    const description = trimNonEmptyString(variant.description);
+    descriptors.push({
+      value,
+      ...semantics,
+      ...(effort ? { effort } : {}),
+      ...(label ? { label } : {}),
+      ...(description ? { description } : {}),
+    });
+  }
+  return descriptors;
+}
+
+export function resolveOpenCodeVariantDefault(
+  descriptors: readonly OpenCodeReasoningDescriptor[],
+  value: string | undefined,
+) {
+  if (!value) return undefined;
+  return (
+    descriptors.find((d) => d.kind !== "preset" && d.value === value)?.value ??
+    descriptors.find((d) => d.effort === value)?.value ??
+    descriptors.find((d) => d.value === value)?.value
+  );
+}
+
+export function openCodeEffortOption({ effort, ...option }: OpenCodeReasoningDescriptor) {
+  return {
+    ...option,
+    ...(option.kind === "level" && effort && effort !== option.value
+      ? { apiEffortValue: effort }
+      : {}),
+  };
+}
