@@ -178,6 +178,7 @@ import Migration0152 from "./Migrations/152_ImportedScopedAuth.ts";
 import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts";
 import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
+import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -349,6 +350,7 @@ export const migrationEntries = [
   [153, "ArchivedAntigravityUsageIdentity", Migration0153],
   [154, "AutomationWatchGate", Migration0154],
   [155, "MateMemoryCapture", Migration0155],
+  [156, "ShellSnapshotRevision", Migration0156],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

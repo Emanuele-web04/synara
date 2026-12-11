@@ -10,6 +10,7 @@ import {
   OrchestrationProjectionSnapshotQueryLive,
   REQUIRED_SNAPSHOT_PROJECTORS,
   SHELL_SNAPSHOT_REVISION_SQL,
+  SHELL_SNAPSHOT_REVISION_TRIGGERS,
   SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS,
   SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS,
 } from "./ProjectionSnapshotQuery.ts";
@@ -46,6 +47,7 @@ const clearShell = Effect.gen(function* () {
   yield* sql`DELETE FROM projection_projects`;
   yield* sql`DELETE FROM projection_spaces`;
   yield* sql`DELETE FROM projection_state`;
+  yield* sql`DELETE FROM orchestration_events`;
   // The layer, and so the memo, is shared by every test in this file.
   yield* invalidateShellSnapshotMemo;
 });
@@ -97,7 +99,6 @@ it.layer(
   it.effect("rebuilds after a projection cursor advance", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
-      const sql = yield* SqlClient.SqlClient;
       yield* clearShell;
       yield* seedThread("memo-cursor");
       yield* setProjectionFence(4);
@@ -119,7 +120,6 @@ it.layer(
       assert.notStrictEqual(revalidated, after);
       assert.equal(revalidated.updatedAt, later);
       assert.equal((yield* query.getShellSnapshot()).updatedAt, later);
-      yield* sql`SELECT 1`;
     }),
   );
 
@@ -499,7 +499,7 @@ it.layer(
     }),
   );
 
-  it.effect("reads the revision without scanning messages, turns, or activities", () =>
+  it.effect("reads the revision without scanning messages, turns, activities or sessions", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const plan = yield* sql.unsafe<{ detail: string }>(
@@ -510,6 +510,8 @@ it.layer(
         "projection_thread_messages",
         "projection_turns",
         "projection_thread_activities",
+        "projection_thread_sessions",
+        "project_import_origins",
       ]) {
         assert.notInclude(tables, table);
       }
@@ -521,7 +523,7 @@ it.layer(
       const sql = yield* SqlClient.SqlClient;
       const columns = yield* sql<{ name: string }>`
         SELECT name FROM pragma_table_info('projection_thread_sessions') ORDER BY name`;
-      // A new session column must join one list: the revision digests the first.
+      // A new session column must join one list: the revision counts writes to the first.
       assert.deepEqual(
         columns.map((column) => column.name),
         [
@@ -529,6 +531,48 @@ it.layer(
           ...SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS,
         ].toSorted(),
       );
+      const [trigger] = yield* sql<{ sql: string }>`
+        SELECT sql FROM sqlite_master
+        WHERE type = 'trigger' AND name = 'trg_shell_snapshot_revision_session_activity'`;
+      assert.isDefined(trigger);
+      const watched = /AFTER UPDATE OF ([\w\s,]+?) ON projection_thread_sessions/u
+        .exec(trigger!.sql)?.[1]
+        ?.split(",")
+        .map((column) => column.trim());
+      assert.deepEqual(watched, [...SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS]);
+    }),
+  );
+
+  it.effect("keeps every revision trigger after the full migration chain", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const triggers = yield* sql<{ name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'trigger'
+          AND name LIKE 'trg_shell_snapshot_revision_%' ORDER BY name`;
+      assert.deepEqual(
+        triggers.map((trigger) => trigger.name),
+        [...SHELL_SNAPSHOT_REVISION_TRIGGERS].toSorted(),
+      );
+    }),
+  );
+
+  it.effect("keeps the entry when an activity clamp leaves the pair unchanged", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-activity-noop");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
+        VALUES ('memo-activity-noop', 'running', 'codex', 'full-access', ${later}, ${later})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      // A replayed runtime event older than the stored activity: the MAX keeps it.
+      yield* sql`UPDATE projection_thread_sessions
+        SET last_activity_at = MAX(COALESCE(last_activity_at, ${now}), ${now})
+        WHERE thread_id = 'memo-activity-noop'`;
+      assert.strictEqual(yield* query.getShellSnapshot(), before);
     }),
   );
 
@@ -567,14 +611,15 @@ it.layer(
       assert.notStrictEqual(second, first);
       assert.isTrue(first.emptyThreadShellVerified ?? false);
 
-      yield* sql`INSERT INTO orchestration_events
-        (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
-         command_id, actor_kind, payload_json, metadata_json)
-        VALUES ('memo-journal-event', 'thread', 'memo-unprojected', 0, 'thread.created',
-          ${now}, 'memo-journal-command', 'user', '{}', '{}')`;
-      const unprojected = yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      const unprojected = yield* Effect.gen(function* () {
+        yield* sql`INSERT INTO orchestration_events
+          (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+           command_id, actor_kind, payload_json, metadata_json)
+          VALUES ('memo-journal-event', 'thread', 'memo-unprojected', 0, 'thread.created',
+            ${now}, 'memo-journal-command', 'user', '{}', '{}')`;
+        return yield* query.getShellSnapshot({ verifyEmptyThreads: true });
+      }).pipe(Effect.ensuring(sql`DELETE FROM orchestration_events`.pipe(Effect.orDie)));
       assert.isFalse(unprojected.emptyThreadShellVerified ?? true);
-      yield* sql`DELETE FROM orchestration_events`;
     }),
   );
 
@@ -645,6 +690,41 @@ it.layer(
       const rebuilt = yield* query.getShellSnapshot();
       assert.notStrictEqual(rebuilt, afterFailure);
       assert.strictEqual(yield* query.getShellSnapshot(), rebuilt);
+    }),
+  );
+});
+
+// A migration that rebuilds projection_thread_sessions or project_import_origins drops
+// their triggers with the table; the memo must then stay off instead of going stale.
+const DropSessionActivityTriggerLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TRIGGER trg_shell_snapshot_revision_session_activity`;
+  }),
+);
+
+it.layer(
+  OrchestrationProjectionSnapshotQueryLive.pipe(
+    Layer.provideMerge(DropSessionActivityTriggerLive),
+    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provideMerge(ServerSettingsService.layerTest()),
+  ),
+)("ProjectionSnapshotQuery shell snapshot memo without its triggers", (it) => {
+  it.effect("keeps no memo when a revision trigger is missing", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-no-trigger");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
+        VALUES ('memo-no-trigger', 'running', 'codex', 'full-access', ${now}, ${now})`;
+      yield* setProjectionFence(4);
+
+      const first = yield* query.getShellSnapshot();
+      assert.notStrictEqual(yield* query.getShellSnapshot(), first);
+      yield* sql`UPDATE projection_thread_sessions SET last_activity_at = ${later}`;
+      assert.equal((yield* query.getShellSnapshot()).threads[0]?.session?.lastActivityAt, later);
     }),
   );
 });
