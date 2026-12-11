@@ -16,12 +16,15 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  RuntimeItemId,
   ThreadId,
   TurnId,
 } from "@synara/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  Clock,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -574,6 +577,7 @@ describe("CheckpointReactor", () => {
     readonly startReactor?: boolean;
     readonly simulateProviderBaseline?: boolean;
     readonly liveTurnDiffThrottleWindowMs?: number;
+    readonly checkpointClock?: Clock.Clock;
     readonly hubWakes?: string[];
     readonly hubMonitorLive?: boolean;
     readonly hubRuntimeIngestion?: boolean;
@@ -639,11 +643,17 @@ describe("CheckpointReactor", () => {
         : undefined,
     );
 
-    const checkpointLayer = makeCheckpointReactorLive(
+    const defaultCheckpointLayer = makeCheckpointReactorLive(
       options?.liveTurnDiffThrottleWindowMs === undefined
         ? undefined
         : { liveTurnDiffThrottleWindowMs: options.liveTurnDiffThrottleWindowMs },
     );
+    const checkpointLayer =
+      options?.checkpointClock === undefined
+        ? defaultCheckpointLayer
+        : defaultCheckpointLayer.pipe(
+            Layer.provide(Layer.succeed(Clock.Clock, options.checkpointClock)),
+          );
     const hubAutomation = {
       list: () => Effect.succeed({ definitions: [], runs: [] }),
       runNow: (input: { automationId: string }) =>
@@ -6338,16 +6348,42 @@ describe("CheckpointReactor", () => {
   );
 
   it("throttles live turn-diff captures per thread and ends a burst with its last edit", async () => {
-    // About twice the ~0.25 s the five drained edits below take locally.
     const throttleWindowMs = 500;
+    const liveClock = Clock.Clock.defaultValue();
+    const pendingCaptures: Array<{
+      readonly deadline: Deferred.Deferred<void>;
+      readonly fiber: Fiber.Fiber<unknown, unknown>;
+    }> = [];
+    const checkpointClock: Clock.Clock = {
+      currentTimeMillisUnsafe: () => liveClock.currentTimeMillisUnsafe(),
+      currentTimeMillis: liveClock.currentTimeMillis,
+      currentTimeNanosUnsafe: () => liveClock.currentTimeNanosUnsafe(),
+      currentTimeNanos: liveClock.currentTimeNanos,
+      // Pause only the capture deadline. Journal and Git work still use live time.
+      sleep: (duration) =>
+        Duration.toMillis(duration) === throttleWindowMs
+          ? Effect.withFiber((fiber) =>
+              Effect.suspend(() => {
+                const deadline = Deferred.makeUnsafe<void>();
+                pendingCaptures.push({ deadline, fiber });
+                return Deferred.await(deadline);
+              }),
+            )
+          : liveClock.sleep(duration),
+    };
     const harness = await createHarness({
       seedFilesystemCheckpoints: false,
       providerName: "claudeAgent",
       liveTurnDiffThrottleWindowMs: throttleWindowMs,
+      checkpointClock,
     });
     const threadId = ThreadId.makeUnsafe("thread-1");
     const turnId = asTurnId("turn-claude-burst");
     const createdAt = new Date().toISOString();
+    const appendAndDrain = async (event: ProviderRuntimeEvent) => {
+      await Effect.runPromise(harness.runtimeEvents.append(event));
+      await harness.drain();
+    };
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.session.set",
@@ -6366,30 +6402,45 @@ describe("CheckpointReactor", () => {
       }),
     );
     await harness.prepareBaseline(turnId);
-    harness.provider.emit({
+    await appendAndDrain({
       type: "turn.started",
       eventId: EventId.makeUnsafe("evt-turn-started-claude-burst"),
       provider: "claudeAgent",
       createdAt: new Date().toISOString(),
       threadId,
       turnId,
+      payload: {},
     });
-    await waitForGitRefExists(harness.cwd, checkpointRefForThreadTurnStart(threadId, turnId));
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const finishThrottleWindow = async () => {
+      const capture = await vi.waitFor(() => {
+        expect(pendingCaptures).toHaveLength(1);
+        return pendingCaptures[0]!;
+      });
+      pendingCaptures.shift();
+      now += throttleWindowMs;
+      await Effect.runPromise(
+        Deferred.succeed(capture.deadline, undefined).pipe(
+          Effect.andThen(Fiber.await(capture.fiber)),
+        ),
+      );
+    };
 
     const liveRef = checkpointRefForThreadTurnLive(threadId, turnId);
     const captures = vi.spyOn(harness.checkpointStore, "captureCheckpoint");
     const liveCaptures = () =>
       captures.mock.calls.filter(([input]) => input.checkpointRef.startsWith(`${liveRef}_`)).length;
-    const emitFileChange = (index: number) => {
+    const emitFileChange = async (index: number) => {
       fs.writeFileSync(path.join(harness.cwd, `burst-${index}.txt`), `edit ${index}\n`, "utf8");
-      harness.provider.emit({
+      await appendAndDrain({
         type: "item.completed",
         eventId: EventId.makeUnsafe(`evt-item-file-change-burst-${index}`),
         provider: "claudeAgent",
         createdAt: new Date().toISOString(),
         threadId,
         turnId,
-        itemId: `item-file-change-burst-${index}`,
+        itemId: RuntimeItemId.makeUnsafe(`item-file-change-burst-${index}`),
         payload: { itemType: "file_change", status: "completed" },
       });
     };
@@ -6397,33 +6448,35 @@ describe("CheckpointReactor", () => {
     // Each edit is processed on its own (no newer journaled edit supersedes it),
     // so only the throttle keeps this burst from capturing once per edit.
     for (let index = 1; index <= 5; index++) {
-      emitFileChange(index);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      await harness.drain();
+      await emitFileChange(index);
     }
     expect(liveCaptures()).toBe(1);
 
     const burstFiles = [1, 2, 3, 4, 5].map((index) => `burst-${index}.txt`);
-    await waitForThread(harness.engine, (entry) =>
-      entry.checkpoints.some(
-        (checkpoint) =>
-          checkpoint.status === "missing" &&
-          burstFiles.every((file) => checkpoint.files?.some((entry) => entry.path === file)),
-      ),
-    );
+    const readThread = async () =>
+      (await Effect.runPromise(harness.engine.getReadModel())).threads.find(
+        (entry) => entry.id === threadId,
+      );
+    await finishThrottleWindow();
+    expect((await readThread())?.checkpoints).toEqual([
+      expect.objectContaining({
+        status: "missing",
+        files: expect.arrayContaining(
+          burstFiles.map((file) => expect.objectContaining({ path: file })),
+        ),
+      }),
+    ]);
     expect(liveCaptures()).toBe(2);
     const retainedLiveRefs = () =>
       captures.mock.calls
         .map(([input]) => input.checkpointRef)
         .filter((ref) => ref.startsWith(`${liveRef}_`) && gitRefExists(harness.cwd, ref));
-    await vi.waitFor(() => expect(retainedLiveRefs()).toHaveLength(1));
+    expect(retainedLiveRefs()).toHaveLength(1);
 
     // A stale completion for another turn must not cancel this turn's pending
     // capture or replace its journal watermark with a terminal fence.
-    emitFileChange(6);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await harness.drain();
-    harness.provider.emit({
+    await emitFileChange(6);
+    await appendAndDrain({
       type: "turn.completed",
       eventId: EventId.makeUnsafe("evt-old-turn-completed-claude-burst"),
       provider: "claudeAgent",
@@ -6432,21 +6485,16 @@ describe("CheckpointReactor", () => {
       turnId: asTurnId("old-burst-turn"),
       payload: { state: "completed" },
     });
-    await waitForThread(
-      harness.engine,
-      (entry) =>
-        entry.checkpoints.some((checkpoint) =>
-          checkpoint.files?.some((file) => file.path === "burst-6.txt"),
-        ),
-      2000,
+    expect(liveCaptures()).toBe(2);
+    await finishThrottleWindow();
+    expect((await readThread())?.checkpoints[0]?.files).toContainEqual(
+      expect.objectContaining({ path: "burst-6.txt" }),
     );
     expect(liveCaptures()).toBe(3);
 
     // An edit inside the next window stays pending; its own completion drops it.
-    emitFileChange(7);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    await harness.drain();
-    harness.provider.emit({
+    await emitFileChange(7);
+    await appendAndDrain({
       type: "turn.completed",
       eventId: EventId.makeUnsafe("evt-turn-completed-claude-burst"),
       provider: "claudeAgent",
@@ -6455,20 +6503,12 @@ describe("CheckpointReactor", () => {
       turnId,
       payload: { state: "completed" },
     });
-    await waitForThread(harness.engine, (entry) =>
-      entry.checkpoints.some(
-        (checkpoint) => checkpoint.checkpointTurnCount === 1 && checkpoint.status === "ready",
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, throttleWindowMs + 200));
-    await harness.drain();
+    await finishThrottleWindow();
     expect(liveCaptures()).toBe(3);
     expect(retainedLiveRefs()).toHaveLength(0);
-    const thread = (await Effect.runPromise(harness.engine.getReadModel())).threads.find(
-      (entry) => entry.id === threadId,
-    );
+    const thread = await readThread();
     expect(thread?.checkpoints).toHaveLength(1);
-    expect(thread?.checkpoints[0]?.status).toBe("ready");
+    expect(thread?.checkpoints[0]).toMatchObject({ checkpointTurnCount: 1, status: "ready" });
     expect(thread?.checkpoints[0]?.files?.map((file) => file.path).toSorted()).toEqual([
       ...burstFiles,
       "burst-6.txt",
