@@ -1702,11 +1702,48 @@ describe("ProviderCommandReactor", () => {
     expect(harness.startSession).toHaveBeenCalled();
   });
 
-  it("classifies a provider startup failure that lands inside the settle grace", async () => {
+  it("abandons a queued checkpoint lease when its command deadline interrupts the wait", async () => {
+    const leaseGate = Deferred.makeUnsafe<void>();
+    let leaseEntries = 0;
     const harness = await createHarness({
       commandEventTimeout: Duration.millis(25),
-      commandSettleGrace: Duration.millis(500),
+      commandLeaseAcquireTimeout: Duration.seconds(30),
+      threadLease: (_threadId, effect) =>
+        Deferred.await(leaseGate).pipe(
+          Effect.andThen(Effect.sync(() => (leaseEntries += 1))),
+          Effect.andThen(effect),
+        ),
     });
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "lease-wait-interrupted",
+      text: "Interrupted while waiting for a checkpoint",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+    expect(
+      (
+        await Effect.runPromise(
+          harness.deliveryRepository.listBlockingDeliveries({
+            consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+            threadId: "thread-1",
+            limit: 10,
+          }),
+        )
+      ).map((blocker) => blocker.state),
+    ).toEqual(["uncertain"]);
+
+    // A lease taken after the attempt ended would be held with nobody to release it.
+    await Effect.runPromise(Deferred.succeed(leaseGate, undefined));
+    await Effect.runPromise(Effect.sleep(Duration.millis(20)));
+    expect(leaseEntries).toBe(0);
+    expect(harness.startSession).not.toHaveBeenCalled();
+  });
+
+  it("settles a provider call at its deadline without waiting for a late outcome", async () => {
+    // The delivery holds its thread's lock while the call runs, so the deadline
+    // must not stretch to classify an outcome that lands after it.
+    const harness = await createHarness({ commandEventTimeout: Duration.millis(25) });
     harness.startSession.mockImplementationOnce(() =>
       Effect.sleep(Duration.millis(60)).pipe(
         Effect.andThen(
@@ -1729,16 +1766,18 @@ describe("ProviderCommandReactor", () => {
     });
     await harness.drain();
 
-    expect((await readHarnessThread(harness))?.session?.status).toBe("error");
-    expect(
-      await Effect.runPromise(
-        harness.deliveryRepository.listBlockingDeliveries({
-          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-          threadId: "thread-1",
-          limit: 10,
-        }),
-      ),
-    ).toEqual([]);
+    const blockers = await Effect.runPromise(
+      harness.deliveryRepository.listBlockingDeliveries({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        threadId: "thread-1",
+        limit: 10,
+      }),
+    );
+    expect(blockers).toHaveLength(1);
+    expect(blockers[0]).toMatchObject({
+      state: "uncertain",
+      lastError: "The provider command 'thread.turn-start-requested' did not respond within 25ms.",
+    });
   });
 
   it("accepts a new message after a failed Codex startup without reconciliation", async () => {

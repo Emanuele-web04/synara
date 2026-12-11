@@ -407,7 +407,6 @@ export function useProviderCommandReactorHarness(options?: {
     readonly startReactor?: boolean;
     readonly interruptTurn?: ProviderServiceShape["interruptTurn"];
     readonly commandEventTimeout?: Duration.Duration;
-    readonly commandSettleGrace?: Duration.Duration;
     readonly commandLeaseAcquireTimeout?: Duration.Duration;
     readonly threadLease?: TurnCheckpointCoordinatorShape["withThreadLease"];
     readonly preTurnBaselineTimeout?: Duration.Duration;
@@ -883,11 +882,9 @@ export function useProviderCommandReactorHarness(options?: {
         }),
       ),
     );
-    const reactorLayer = makeProviderCommandReactorLive({
-      ...input,
-      // Hanging mocks use the primary deadline unless a case exercises grace.
-      commandSettleGrace: input?.commandSettleGrace ?? Duration.zero,
-    }).pipe(Layer.provide(providerDiscoveryLayer));
+    const reactorLayer = makeProviderCommandReactorLive(input).pipe(
+      Layer.provide(providerDiscoveryLayer),
+    );
     const layer = Layer.mergeAll(reactorLayer, ProviderRuntimeIngestionLive).pipe(
       Layer.provideMerge(projectAgentLayer),
       Layer.provideMerge(projectAgentRepositoryLayer),

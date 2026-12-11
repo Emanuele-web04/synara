@@ -56,7 +56,6 @@ import {
 import {
   Cache,
   Cause,
-  Clock,
   Duration,
   Deferred,
   Effect,
@@ -372,49 +371,36 @@ const reduceProviderCallExit = <E>(
         });
 
 /**
- * Runs a provider call under a hard deadline and reduces it to a decision. The
- * call keeps running for a bounded settle grace past the deadline so an outcome
- * that lands just late is still classified by what actually happened instead of
- * being written off as uncertain. A call that never returns cannot simply be
- * awaited here: the caller holds the reactor's single delivery permit, so
- * waiting forever stalls every thread. Interruption is re-raised untouched so
- * shutdown still cancels cleanly.
+ * Runs a provider call under a hard deadline and reduces it to a decision.
+ * A call that never returns cannot simply be awaited here: the caller holds the
+ * reactor's single delivery permit, so waiting forever stalls every thread.
+ * Interruption is re-raised untouched so shutdown still cancels cleanly.
  */
 const runBoundedProviderCall = <E, R>(input: {
   readonly label: string;
   readonly timeout: Duration.Duration;
-  readonly settleGrace?: Duration.Duration;
   readonly call: Effect.Effect<unknown, E, R>;
 }): Effect.Effect<BoundedProviderCallResult<E>, E, R> =>
-  Effect.gen(function* () {
-    const startedAt = yield* Clock.currentTimeMillis;
-    const timeoutMs = Duration.toMillis(input.timeout);
-    const settleGraceMs = Duration.toMillis(input.settleGrace ?? Duration.zero);
-    const exit = yield* input.call.pipe(
-      Effect.timeoutOption(Duration.millis(timeoutMs + settleGraceMs)),
+  Effect.suspend(() => {
+    let timedOut = false;
+    return input.call.pipe(
+      Effect.timeoutOption(input.timeout),
+      Effect.flatMap((result) =>
+        Effect.sync(() => {
+          timedOut = Option.isNone(result);
+        }),
+      ),
       Effect.exit,
+      Effect.flatMap(
+        (exit): Effect.Effect<BoundedProviderCallResult<E>, E> =>
+          Exit.isSuccess(exit) && timedOut
+            ? Effect.succeed({
+                _tag: "timeout",
+                detail: `${input.label} did not respond within ${Duration.toMillis(input.timeout)}ms.`,
+              })
+            : reduceProviderCallExit(exit),
+      ),
     );
-    if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
-      return yield* Effect.failCause(exit.cause);
-    }
-    const timedOut = Exit.isSuccess(exit) && Option.isNone(exit.value);
-    const elapsedMs = (yield* Clock.currentTimeMillis) - startedAt;
-    if (!timedOut && elapsedMs > timeoutMs) {
-      yield* Effect.logInfo("provider command settled within its settle grace", {
-        label: input.label,
-        timeoutMs,
-        settleGraceMs,
-        elapsedMs,
-        outcome: Exit.isSuccess(exit) ? "accepted" : "failed",
-      });
-    }
-    if (timedOut) {
-      return {
-        _tag: "timeout" as const,
-        detail: `${input.label} did not respond within ${timeoutMs}ms plus ${settleGraceMs}ms settlement grace.`,
-      };
-    }
-    return yield* reduceProviderCallExit(exit);
   });
 
 export function isSafeLegacyProviderBlocker(lastError: string | null): boolean {
@@ -837,15 +823,6 @@ const PROVIDER_COMMAND_INTERRUPT_TIMEOUT = Duration.seconds(10);
 const PROVIDER_COMMAND_STOP_TIMEOUT = Duration.seconds(15);
 const PROVIDER_COMMAND_EVENT_TIMEOUT = Duration.seconds(120);
 /**
- * A provider call that settles just after its command deadline can still carry
- * a definitive outcome: a bounded startup failure whose retirement outlived the
- * deadline proves the command never ran. Waiting this short grace window before
- * declaring the delivery uncertain keeps such recoveries from quarantining the
- * thread, while a call that never returns still degrades into a terminal
- * failure well before it could deadlock the single-permit delivery lock.
- */
-const PROVIDER_COMMAND_SETTLE_GRACE = Duration.seconds(15);
-/**
  * Provider intents take the per-thread checkpoint lease before they can start,
  * and that lease is also held by checkpoint captures that park on slow git
  * work. Bound only the acquisition: a command that cannot start within this
@@ -1158,7 +1135,6 @@ function buildGeneratedWorktreeBranchName(raw: string): string {
 
 export interface ProviderCommandReactorLiveOptions {
   readonly commandEventTimeout?: Duration.Duration;
-  readonly commandSettleGrace?: Duration.Duration;
   readonly commandLeaseAcquireTimeout?: Duration.Duration;
   readonly preTurnBaselineTimeout?: Duration.Duration;
   readonly cacheResponseTimeout?: Duration.Duration;
@@ -1169,7 +1145,6 @@ export interface ProviderCommandReactorLiveOptions {
 
 interface ProviderCommandReactorConfigShape {
   readonly commandEventTimeout: Duration.Duration;
-  readonly commandSettleGrace: Duration.Duration;
   readonly commandLeaseAcquireTimeout: Duration.Duration;
   readonly preTurnBaselineTimeout: Duration.Duration;
   readonly cacheResponseTimeout: Duration.Duration;
@@ -1201,7 +1176,6 @@ function matchesProviderSessionState(
 const make = Effect.gen(function* () {
   const {
     commandEventTimeout,
-    commandSettleGrace,
     commandLeaseAcquireTimeout,
     preTurnBaselineTimeout,
     cacheResponseTimeout,
@@ -7669,7 +7643,6 @@ const make = Effect.gen(function* () {
       ? yield* runBoundedProviderCall({
           label: "The provider Stop target observation",
           timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
-          settleGrace: commandSettleGrace,
           call: read({ threadId: owner?.id ?? input.threadId }).pipe(
             Effect.mapError(stopPersistenceError),
             Effect.tap((value) =>
@@ -7965,7 +7938,6 @@ const make = Effect.gen(function* () {
     const result = yield* runBoundedProviderCall({
       label: "The provider interrupt",
       timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
-      settleGrace: commandSettleGrace,
       call: providerService
         .interruptTurn({
           threadId: providerThread.id,
@@ -8783,7 +8755,6 @@ const make = Effect.gen(function* () {
       runBoundedProviderCall({
         label: "The provider interrupt",
         timeout: PROVIDER_COMMAND_INTERRUPT_TIMEOUT,
-        settleGrace: commandSettleGrace,
         call: providerService
           .interruptTurn({
             threadId: providerThread?.id ?? thread.id,
@@ -8834,7 +8805,6 @@ const make = Effect.gen(function* () {
           const stopped = yield* runBoundedProviderCall({
             label: "The provider session stop",
             timeout: PROVIDER_COMMAND_STOP_TIMEOUT,
-            settleGrace: commandSettleGrace,
             call: providerService
               .stopRuntimeSession({
                 threadId: providerThread.id,
@@ -9212,7 +9182,6 @@ const make = Effect.gen(function* () {
       // outcome below run outside the generic provider deadline, so database
       // contention cannot erase this known result or quarantine the thread.
       timeout: Duration.millis(Duration.toMillis(commandEventTimeout) * 0.9),
-      settleGrace: commandSettleGrace,
       call: Effect.gen(function* () {
         if (
           Array.from(pendingClaudeCacheResponses.values()).some(
@@ -10666,7 +10635,6 @@ const make = Effect.gen(function* () {
               // Native compaction and its follow-up get a longer finite deadline;
               // a provider that never answers must still release its durable claim.
               timeout: cacheResponse ? cacheResponseTimeout : commandEventTimeout,
-              settleGrace: commandSettleGrace,
               call:
                 cacheResponse &&
                 event.type === "thread.claude-cache-response-requested" &&
@@ -12131,7 +12099,6 @@ export const makeProviderCommandReactorLive = (options?: ProviderCommandReactorL
     Layer.provide(
       Layer.succeed(ProviderCommandReactorConfig, {
         commandEventTimeout: options?.commandEventTimeout ?? PROVIDER_COMMAND_EVENT_TIMEOUT,
-        commandSettleGrace: options?.commandSettleGrace ?? PROVIDER_COMMAND_SETTLE_GRACE,
         commandLeaseAcquireTimeout:
           options?.commandLeaseAcquireTimeout ?? PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT,
         preTurnBaselineTimeout,
