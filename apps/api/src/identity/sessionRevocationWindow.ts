@@ -36,7 +36,8 @@ export const SESSION_FENCE_CLOCK_SKEW_SECONDS = 5 * 60;
  * revocation — keeping it would lock that device out of registering for good.
  */
 export const SESSION_FENCE_WINDOW_SECONDS =
-  ACCESS_TOKEN_MAX_AGE_SECONDS + SESSION_FENCE_CLOCK_SKEW_SECONDS;
+  // Verification accepts the exact maximum age. Release on the next second.
+  ACCESS_TOKEN_MAX_AGE_SECONDS + SESSION_FENCE_CLOCK_SKEW_SECONDS + 1;
 
 export const SESSION_FENCE_WINDOW_SQL = sql.raw(
   `interval '${SESSION_FENCE_WINDOW_SECONDS} seconds'`,
