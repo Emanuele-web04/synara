@@ -1,6 +1,7 @@
 // FILE: Product.tsx
 // Purpose: Aggregate permitted product activity and mature cohorts without event-level drilldowns.
 
+import type { ProductAnalyticsConnectionFailure } from "@synara/contracts/productAnalytics";
 import { useMemo, useState } from "react";
 
 import { api, type ProductFilters } from "../api";
@@ -17,6 +18,7 @@ import {
   EmptyLine,
   ErrorState,
   Loading,
+  RelTime,
   Stat,
   TableWrap,
   useApiData,
@@ -26,8 +28,11 @@ import {
 const DAY_MS = 86_400_000;
 const observationLabel = (value: string) => `${value.slice(0, 10)} ${value.slice(11, 16)} UTC`;
 const today = () => new Date().toISOString().slice(0, 10);
-const compact = (value: number) =>
-  new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+const compactFormat = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const compact = (value: number) => compactFormat.format(value);
 const providers: Record<string, { name: string; color: string; icon?: string }> = {
   codex: { name: "Codex", color: "#679bff", icon: codexLogo },
   claude: { name: "Claude", color: "#d98d73", icon: claudeLogo },
@@ -69,11 +74,48 @@ const reasonLabels: Record<string, string> = {
   rejected: "Rejected",
   other: "Other",
 };
+const turnFailureLabels: Record<string, string> = {
+  edge_blocked: "Network edge blocked (Cloudflare)",
+  auth: "Not signed in",
+  account: "Account issue",
+  billing: "Billing",
+  rate_limit: "Rate limited",
+  usage_limit: "Usage limit",
+  overloaded: "Provider overloaded",
+  server_error: "Provider server error",
+  network: "Connection lost",
+  invalid_request: "Request rejected",
+  model_unavailable: "Model unavailable",
+  context_limit: "Context full",
+  output_limit: "Output limit",
+  other: "Other",
+};
 const eventLabels: Record<string, string> = {
   "chat.request": "Chat request",
   "connection.connect": "Connect",
   "connection.reconnect": "Reconnect",
   "connection.pair": "Pairing",
+};
+const pairingModeLabels: Record<string, string> = {
+  local: "Local pairing",
+  remote: "Remote pairing",
+};
+const pairingFailureStageLabels: Record<ProductAnalyticsConnectionFailure, string> = {
+  account_unavailable: "Account request",
+  subscription_required: "Remote access paused",
+  billing_unavailable: "Billing service unavailable",
+  host_unlinked: "Computer lookup",
+  identity_mismatch: "Identity verification",
+  no_route: "Route lookup",
+  route_connect: "Route connection",
+  route_upgrade: "Route upgrade",
+  tls_handshake: "TLS handshake",
+  inner_upgrade: "Host upgrade",
+  session_mint: "Session credential",
+  session_authorize: "Session authorization",
+  incompatible: "Protocol compatibility",
+  timeout: "Attempt deadline",
+  other: "Unspecified stage",
 };
 
 const sectionCopy = {
@@ -501,7 +543,7 @@ export function Product({
                 ) : (
                   <EChart
                     height={250}
-                    ariaLabel="Daily opt-in product events"
+                    ariaLabel="Daily product events"
                     option={{
                       ...chartChrome(theme),
                       xAxis: {
@@ -870,12 +912,12 @@ export function Product({
                             <td className="num">{row.cancelled.toLocaleString()}</td>
                             {(
                               [
-                                [row.inputTokens, row.inputSamples],
-                                [row.outputTokens, row.outputSamples],
-                                [row.cachedInputTokens, row.cachedInputSamples],
+                                ["input", row.inputTokens, row.inputSamples],
+                                ["output", row.outputTokens, row.outputSamples],
+                                ["cachedInput", row.cachedInputTokens, row.cachedInputSamples],
                               ] as const
-                            ).map(([value, samples], index) => (
-                              <td className="num" key={index}>
+                            ).map(([kind, value, samples]) => (
+                              <td className="num" key={kind}>
                                 {value === null ? "Unknown" : value.toLocaleString()}
                                 <div className="chart-caption">
                                   {samples.toLocaleString()} {samples === 1 ? "sample" : "samples"}
@@ -939,13 +981,88 @@ export function Product({
                           </tr>
                         </thead>
                         <tbody>
-                          {data.failureReasons.map((row) => (
-                            <tr key={`${row.event}:${row.reason}:${row.surface}`}>
-                              <td>{eventLabels[row.event] ?? row.event}</td>
-                              <td>{reasonLabels[row.reason] ?? row.reason}</td>
-                              <td>{surfaceLabel(row.surface)}</td>
-                              <td className="num">{row.events.toLocaleString()}</td>
+                          {data.failureReasons.map((row) => {
+                            const action =
+                              pairingModeLabels[row.pairingMode ?? ""] ??
+                              eventLabels[row.event] ??
+                              row.event;
+                            const cause = [
+                              reasonLabels[row.reason] ?? row.reason,
+                              row.failureStage &&
+                                (pairingFailureStageLabels[row.failureStage] ?? row.failureStage),
+                              row.httpStatus == null ? undefined : `HTTP ${row.httpStatus}`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            const key = [
+                              row.event,
+                              row.reason,
+                              row.surface,
+                              row.pairingMode,
+                              row.failureStage,
+                              row.httpStatus,
+                            ].join(":");
+                            return (
+                              <tr key={key}>
+                                <td>{action}</td>
+                                <td>{cause}</td>
+                                <td>{surfaceLabel(row.surface)}</td>
+                                <td className="num">{row.events.toLocaleString()}</td>
+                                <td className="num">{row.installations.toLocaleString()}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </TableWrap>
+                  )}
+                </section>
+              )}
+              {data.turnFailures && (
+                <section className="section" aria-labelledby="product-turn-failures">
+                  <h2 id="product-turn-failures" className="heading-20 section-head">
+                    Why turns failed
+                  </h2>
+                  {data.turnFailures.length === 0 ? (
+                    <EmptyLine text="No failed or error-interrupted turns in this range." />
+                  ) : (
+                    <TableWrap>
+                      <table className="data">
+                        <thead>
+                          <tr>
+                            <th scope="col">Provider</th>
+                            <th scope="col">Cause</th>
+                            <th scope="col" className="num">
+                              HTTP
+                            </th>
+                            <th scope="col">Ended as</th>
+                            <th scope="col">Channel</th>
+                            <th scope="col" className="num">
+                              Turns
+                            </th>
+                            <th scope="col" className="num">
+                              Installations
+                            </th>
+                            <th scope="col">Last seen</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.turnFailures.map((row) => (
+                            <tr
+                              key={`${row.provider}:${row.failure}:${row.httpStatus}:${row.outcome}:${row.channel}`}
+                            >
+                              <td>
+                                <ProviderLabel provider={row.provider ?? "unknown"} />
+                              </td>
+                              <td>{turnFailureLabels[row.failure] ?? row.failure}</td>
+                              <td className="num">{row.httpStatus ?? "—"}</td>
+                              <td>{row.outcome === "cancelled" ? "Interrupted" : "Failed"}</td>
+                              <td>{row.channel}</td>
+                              <td className="num">{row.turns.toLocaleString()}</td>
                               <td className="num">{row.installations.toLocaleString()}</td>
+                              <td>
+                                <RelTime ts={row.lastSeen} />
+                              </td>
                             </tr>
                           ))}
                         </tbody>

@@ -106,10 +106,95 @@ export interface AccountUrlResolutionInput {
  * they never meant to use.
  */
 export function resolveConfiguredAccountUrl(input: AccountUrlResolutionInput): string | undefined {
+  const env = input.env ?? process.env;
   const flag = input.flag?.trim();
-  if (flag) return flag;
-  const fromEnv = (input.env ?? process.env)[ACCOUNT_URL_ENV_NAME]?.trim();
-  return fromEnv || undefined;
+  const configured = flag || env[ACCOUNT_URL_ENV_NAME]?.trim() || undefined;
+  return configured === undefined ? undefined : accountIdentityUrl(configured, env);
+}
+
+/**
+ * Environment variable naming the API issuer (`<origin>/api/v1`) of the
+ * account service that {@link ACCOUNT_URL_ENV_NAME} serves, when the two
+ * differ.
+ *
+ * Stored credentials, host links, device registrations and pairings are bound
+ * to the issuer, which clients derive from the account URL they store. When an
+ * account service moves to a new address but keeps its issuer, setting this
+ * keeps every existing sign-in and pairing valid: the issuer's origin stays the
+ * stored identity, and only requests go to the configured address. Operator
+ * configuration is the only thing that can establish this alias; nothing an
+ * account server returns does.
+ */
+export const ACCOUNT_ISSUER_ENV_NAME = "SYNARA_ACCOUNT_ISSUER";
+
+const ACCOUNT_API_PATH = "/api/v1";
+
+/** An account service origin without credentials, path, query or fragment. */
+function accountOrigin(value: string): string | undefined {
+  const url = URL.parse(value.trim());
+  if (
+    !url ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    (url.pathname !== "/" && url.pathname !== "") ||
+    url.search ||
+    url.hash
+  ) {
+    return undefined;
+  }
+  return url.origin;
+}
+
+/**
+ * The configured address/identity pair, or `undefined` when no valid alias is
+ * configured. Both must be plain origins; an invalid issuer disables the alias
+ * rather than guessing, which leaves the configured address as the identity.
+ */
+export function resolveAccountUrlAlias(
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly identityUrl: string; readonly transportUrl: string } | undefined {
+  const issuer = env[ACCOUNT_ISSUER_ENV_NAME]?.trim();
+  const configured = env[ACCOUNT_URL_ENV_NAME]?.trim();
+  if (!issuer || !configured) return undefined;
+  const issuerUrl = URL.parse(issuer.replace(/\/+$/, ""));
+  if (
+    !issuerUrl ||
+    issuerUrl.pathname !== ACCOUNT_API_PATH ||
+    issuerUrl.username ||
+    issuerUrl.password ||
+    issuerUrl.search ||
+    issuerUrl.hash
+  ) {
+    return undefined;
+  }
+  const identityUrl = accountOrigin(issuerUrl.origin);
+  const transportUrl = accountOrigin(configured);
+  if (!identityUrl || !transportUrl || identityUrl === transportUrl) return undefined;
+  // An alias never downgrades the transport below the identity's scheme.
+  if (URL.parse(identityUrl)?.protocol === "https:" && !transportUrl.startsWith("https:")) {
+    return undefined;
+  }
+  return { identityUrl, transportUrl };
+}
+
+/**
+ * The account URL to store and derive the issuer from: the configured
+ * address maps to its identity; every other URL is returned unchanged.
+ */
+export function accountIdentityUrl(url: string, env: NodeJS.ProcessEnv = process.env): string {
+  const alias = resolveAccountUrlAlias(env);
+  return alias && accountOrigin(url) === alias.transportUrl ? alias.identityUrl : url;
+}
+
+/**
+ * The address to send requests to for a stored account URL: the configured
+ * identity maps to the configured address; every other URL is returned
+ * unchanged, so self-hosted and legacy sessions keep their own server.
+ */
+export function accountTransportUrl(url: string, env: NodeJS.ProcessEnv = process.env): string {
+  const alias = resolveAccountUrlAlias(env);
+  return alias && accountOrigin(url) === alias.identityUrl ? alias.transportUrl : url;
 }
 
 /** The account service to talk to, falling back to the hosted one. */
@@ -126,7 +211,7 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * Per-attempt deadline on the GRANT-consuming requests: OTP redemption, the
- * PKCE code exchange, and refresh.
+ * PKCE code exchange, and the one-off workspace exchange at sign-in.
  * Longer than {@link REQUEST_TIMEOUT_MS}, and deliberately longer than the
  * account service's own upstream grant deadline (45s): these requests spend a
  * single-use credential, so this client must never give up before the service
@@ -134,6 +219,10 @@ export const REQUEST_TIMEOUT_MS = 15_000;
  * shown to a user who is actually signed in.
  */
 export const GRANT_REQUEST_TIMEOUT_MS = 60_000;
+
+// Leave room for the API's 25-second WorkOS budget and for the desktop to
+// dispatch a replay before WorkOS's 30-second grace period closes.
+const SESSION_REFRESH_TIMEOUT_MS = 26_000;
 
 type FetchLike = typeof fetch;
 
@@ -212,6 +301,8 @@ export interface CreateAccountClientOptions {
 
 export interface RefreshAccessTokenOptions {
   refreshToken: string;
+  /** Override for the one-off exchange that scopes a new sign-in. */
+  timeoutMs?: number;
   /**
    * Which workspace to authenticate into. The resulting access token carries
    * the organization claim the account authorizes on — so a refresh without
@@ -219,6 +310,12 @@ export interface RefreshAccessTokenOptions {
    */
   organizationId?: string;
 }
+
+export const RemoteEntitlement = Schema.Struct({
+  admitted: Schema.Literal(true),
+  leaseSeconds: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3_600 })),
+});
+export type RemoteEntitlement = typeof RemoteEntitlement.Type;
 
 export interface AccountClient {
   instance(): Promise<InstanceInfo>;
@@ -236,7 +333,14 @@ export interface AccountClient {
    */
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
+  recordOpening(token: string): Promise<void>;
   billingStatus(token: string): Promise<AccountBillingStatus>;
+  /**
+   * Whether this account may use remote access now (Alto when enforced, otherwise the beta
+   * allowlist). Desktop-managed SSH hosts never call the API, so their desktop asks (ADR 0017).
+   * Refusals reject with `subscription_required`, `billing_unavailable` or `not_host_owner`.
+   */
+  remoteEntitlement(token: string): Promise<RemoteEntitlement>;
   billingCheckout(
     token: string,
     input: AccountBillingCheckoutRequest,
@@ -284,6 +388,7 @@ export interface AccountClient {
     hostProof: string,
     hostId: string,
     endpoints: readonly AccountHostEndpoint[],
+    appVersion?: string,
   ): Promise<AccountHost>;
   publishRemotePairingCode(
     hostProof: string,
@@ -611,11 +716,26 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
 
+    async recordOpening(token) {
+      await requestJson(
+        "/api/v1/account-activity/open",
+        { method: "POST", headers: authHeaders(token), redirect: "error" },
+        Schema.Struct({ recorded: Schema.Literal(true) }),
+        8_000,
+      );
+    },
     billingStatus(token) {
       return requestJson(
         "/api/v1/billing/status",
         { method: "GET", headers: authHeaders(token) },
         AccountBillingStatus,
+      );
+    },
+    remoteEntitlement(token) {
+      return requestJson(
+        "/api/v1/remote/entitlement",
+        { method: "GET", headers: authHeaders(token) },
+        RemoteEntitlement,
       );
     },
     billingCheckout(token, input) {
@@ -796,13 +916,13 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       return requestJson("/api/v1/keys/jwks", { method: "GET" }, ApiJwksSchema);
     },
 
-    async replaceHostEndpoints(hostProof, hostId, endpoints) {
+    async replaceHostEndpoints(hostProof, hostId, endpoints, appVersion) {
       const decoded = await requestJson(
         `/api/v1/hosts/${encodeURIComponent(hostId)}/endpoints`,
         {
           method: "PUT",
           headers: { ...hostProofHeaders(hostProof), "content-type": "application/json" },
-          body: JSON.stringify({ endpoints }),
+          body: JSON.stringify({ endpoints, appVersion }),
         },
         UpdateHostResponse,
       );
@@ -999,8 +1119,7 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
             }),
           },
           RefreshTokenResponseSchema,
-          // Grant-consuming: the refresh token is single-use.
-          GRANT_REQUEST_TIMEOUT_MS,
+          refreshOptions.timeoutMs ?? SESSION_REFRESH_TIMEOUT_MS,
         ),
       );
       // Only meaningful when the service echoed the field; an absent echo is

@@ -5,16 +5,20 @@ import { page } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-vi.mock("~/appSettings", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/appSettings")>()),
-  useAppSettings: () => ({
-    settings: { defaultProvider: "codex", sidebarProjectSortOrder: "manual" },
-    setSetting: vi.fn(),
-  }),
-  getProviderInstanceOptions: () => [{ instanceId: "codex", provider: "codex" }],
-  getProviderStartOptions: () => [],
-  resolveAssistantDeliveryMode: () => "default",
-}));
+vi.mock("~/appSettings", async (importOriginal) => {
+  const appSettings = await importOriginal<typeof import("~/appSettings")>();
+  const settings = appSettings.AppSettingsSchema.makeUnsafe({
+    defaultProvider: "codex",
+    sidebarProjectSortOrder: "manual",
+  });
+  return {
+    ...appSettings,
+    useAppSettings: () => ({ settings, setSetting: vi.fn() }),
+    getProviderInstanceOptions: () => [{ instanceId: "codex", provider: "codex" }],
+    getProviderStartOptions: () => [],
+    resolveAssistantDeliveryMode: () => "default",
+  };
+});
 vi.mock("~/hooks/useProviderStatusesForLocalConfig", () => ({
   useProviderStatusesForLocalConfig: () => [READY_CODEX_STATUS],
 }));
@@ -65,7 +69,7 @@ vi.mock("./useKanbanBoard", () => ({
 }));
 
 import type { ServerProviderStatus, ThreadId } from "@synara/contracts";
-import { KANBAN_ATTENTION_LABELS, KANBAN_COLUMN_V2_LABELS } from "@synara/shared/kanban";
+import { KANBAN_COLUMN_V2_LABELS } from "@synara/shared/kanban";
 import { dispatchKanbanDraftCardAsGoal } from "../../lib/kanbanDispatch";
 import { KanbanProjectBoardView } from "./KanbanProjectBoardView";
 import { buildKanbanBoard, type KanbanCard, type KanbanProjectBoard } from "./kanban.logic";
@@ -140,6 +144,24 @@ function findCardButton(titleSnippet: string): HTMLButtonElement | null {
   return (match ?? null) as HTMLButtonElement | null;
 }
 
+// Real drags space input across frames, letting React flush the measure /
+// collision effects between events. A synchronous burst would deliver every
+// event before any effect runs, so collisions (and `over`) never compute.
+const frame = () => new Promise((resolve) => window.setTimeout(resolve, 16));
+
+const pointerEvent = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
+  new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    buttons: type === "pointerup" ? 0 : 1,
+    pointerId: 1,
+    isPrimary: true,
+    pointerType: "mouse",
+  });
+
 /**
  * Drives a dnd-kit PointerSensor drag with synthetic pointer events: pointerdown
  * on the card (the sortable `li` picks it up through bubbling), then moves and
@@ -165,22 +187,6 @@ async function dragCardOntoColumn(titleSnippet: string, columnHeading: string) {
   const fromY = from.y + from.height / 2;
   const toX = to.x + to.width / 2;
   const toY = to.y + to.height / 2;
-  const pointerEvent = (type: "pointerdown" | "pointermove" | "pointerup", x: number, y: number) =>
-    new PointerEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      clientX: x,
-      clientY: y,
-      button: 0,
-      buttons: type === "pointerup" ? 0 : 1,
-      pointerId: 1,
-      isPrimary: true,
-      pointerType: "mouse",
-    });
-  // Real drags space input across frames, letting React flush the measure /
-  // collision effects between events. A synchronous burst would deliver every
-  // event before any effect runs, so collisions (and `over`) never compute.
-  const frame = () => new Promise((resolve) => window.setTimeout(resolve, 16));
   source.dispatchEvent(pointerEvent("pointerdown", fromX, fromY));
   await frame();
   const steps = 8;
@@ -318,49 +324,6 @@ describe("KanbanProjectBoardView v2 (browser)", () => {
     } finally {
       await screen.unmount();
     }
-  });
-
-  it("renders the four-column attention-first layout with pills and filter", async () => {
-    await render(
-      <KanbanProjectBoardView
-        board={board}
-        onOpenCard={vi.fn()}
-        onNewTask={vi.fn()}
-        prByThreadId={new Map()}
-        nowMs={NOW_MS}
-        viewMode="v2"
-      />,
-    );
-
-    for (const label of Object.values(KANBAN_COLUMN_V2_LABELS)) {
-      await expect.element(page.getByRole("heading", { name: label })).toBeVisible();
-    }
-    for (const cardTitle of ["Card draft-1", "Card live-1", "Card awaiting-1", "Card done-1"]) {
-      await expect.element(page.getByText(cardTitle)).toBeVisible();
-    }
-    await expect
-      .element(page.getByText(KANBAN_ATTENTION_LABELS["awaiting-approval"]))
-      .toBeVisible();
-    await expect.element(page.getByText("Needs review")).toBeVisible();
-  });
-
-  it("keeps classic mode at three columns without the awaiting-you column", async () => {
-    const { unmount } = await render(
-      <KanbanProjectBoardView
-        board={{ ...board, awaitingYou: [] }}
-        onOpenCard={vi.fn()}
-        onNewTask={vi.fn()}
-        prByThreadId={new Map()}
-        nowMs={NOW_MS}
-        viewMode="classic"
-      />,
-    );
-
-    for (const label of ["Draft", "In Progress"] as const) {
-      await expect.element(page.getByRole("heading", { name: label })).toBeVisible();
-    }
-    expect(document.body.textContent).not.toContain(KANBAN_COLUMN_V2_LABELS.awaitingYou);
-    await unmount();
   });
 
   it("dispatches a draft drop on In Progress WITH the goal variant", async () => {

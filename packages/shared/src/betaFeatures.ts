@@ -1,9 +1,10 @@
 // FILE: betaFeatures.ts
-// Purpose: The single list of features that ship in Beta but not in Stable.
+// Purpose: The single list of features that ship in pre-release builds (Remote,
+//          Canary, Cua, development) but not in Stable. The historical "Beta"
+//          names are kept so existing gates and imports stay unchanged.
 // Layer: Shared contracts (consumed by desktop main, server, and web UI)
 
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_CANARY_BUNDLE_ID,
   SYNARA_CUA_BUNDLE_ID,
   SYNARA_DEVELOPMENT_BUNDLE_ID,
@@ -19,50 +20,76 @@ import {
  */
 export type BetaOnlyFeature = string;
 
-/** Hubs (Stable and Beta): the coordinator, its threads, the Hub panel and Library. */
+/** Hubs (all builds): the coordinator, its threads, the Hub panel and Library. */
 export const GROUPS_BETA_FEATURE = "groups";
 
-/** Inbox (Stable and Beta): the Inbox page and its `stats.getRecap` RPC. */
+/** Inbox (all builds): the Inbox page and its `stats.getRecap` RPC. */
 export const INBOX_BETA_FEATURE = "inbox";
 
 /**
- * Account-saved Inbox history (Stable and Beta): automatic private recap upload
+ * Account-saved Inbox history (all builds): automatic private recap upload
  * to the account and the saved-recap RPCs.
  */
 export const ACCOUNT_INBOX_BETA_FEATURE = "accountInbox";
 
 /**
- * Audio trail (Stable and Beta): the chat message trail moves with the Mac's
+ * Audio trail (all builds): the chat message trail moves with the Mac's
  * audio output and/or the microphone, read by the AppSnap helper's `--audio-level` mode.
  */
 export const AUDIO_TRAIL_BETA_FEATURE = "audio-trail";
 
-/** Auto-fix CI (Stable and Beta): the PR menu checkbox, RPCs, and check watcher. */
+/** Auto-fix CI (all builds): the PR menu checkbox, RPCs, and check watcher. */
 export const PULL_REQUEST_AUTO_FIX_BETA_FEATURE = "pull-request-auto-fix";
 
 /**
- * Inline visuals (Stable and Beta): the `synara_show_visual` agent tool,
+ * Inline visuals (all builds): the `synara_show_visual` agent tool,
  * component-spec and sandboxed HTML transcript rows, and the document read.
  */
 export const INLINE_VISUALS_BETA_FEATURE = "inline-visuals";
 
 /**
- * Connectors (Stable and Beta): remote MCP servers the user signs in to from
+ * Connectors (all builds): remote MCP servers the user signs in to from
  * Settings, proxied to supported provider sessions through the agent gateway.
  */
 export const MCP_CONNECTORS_BETA_FEATURE = "mcp-connectors";
 
 /**
- * Native editor (Stable and Beta): the Code OSS engine behind file, diff and
+ * Native editor (all builds): the Code OSS engine behind file, diff and
  * preview editing, its TypeScript language service and JavaScript debugger.
  */
 export const NATIVE_EDITOR_BETA_FEATURE = "native-editor";
 
+/**
+ * SynMate (Stable and Beta): mates built on Hubs, the main SynMate that routes work between them,
+ * delegations, mate cards and the merge proof. Not Beta-only: the server's own gate
+ * (apps/server/src/mates/matesGate.ts) requires Synara Alto on every host but the Beta, Canary
+ * and Dev flavors. See docs/plans/mates.md.
+ */
+export const MATES_BETA_FEATURE = "mates";
+
+/**
+ * Canvas (Stable and Beta): the design canvas destination, its chat cards and side pane, the
+ * `canvas.*` RPCs, the `synara_*canvas*` agent tools and the per-turn canvas context. Not a
+ * flavor gate: the server unlocks it per signed-in account with Synara Pro (see
+ * `apps/server/src/designCanvasAccess.ts`).
+ */
+export const DESIGN_CANVAS_BETA_FEATURE = "design-canvas";
+
+export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
+
+/**
+ * Inbox chat recaps (Stable and Beta, with a Beta label): the short AI recap the server writes
+ * when a chat's turn ends, its `inbox_chat_recaps` table, the `inbox.recaps.*` RPCs and the Inbox
+ * chat where they arrive as messages. Not Beta-only: like Mates, the server requires Synara Alto
+ * on every host but Beta, Canary and Dev (apps/server/src/mates/matesGate.ts).
+ */
+export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
+
 export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
 
 /**
- * Whether a Beta-only feature is on for this host. Only the Stable
- * (production) desktop build turns them off: Beta, Remote, Cua, Canary, development
+ * Whether a listed pre-release feature is on for this host. Only the Stable
+ * (production) desktop build turns them off: Remote, Cua, Canary, development
  * and non-desktop hosts (flavor "unknown") keep them.
  */
 export function isBetaFeatureEnabled(
@@ -87,8 +114,6 @@ export function desktopFlavorFromBundleId(
       return "cua";
     case SYNARA_REMOTE_BUNDLE_ID:
       return "remote";
-    case SYNARA_BETA_BUNDLE_ID:
-      return "beta";
     default:
       return "unknown";
   }
@@ -107,8 +132,6 @@ export function desktopFlavorFromProtocol(
   switch (protocol) {
     case "synara-remote:":
       return "remote";
-    case "synara-beta:":
-      return "beta";
     case "synara-canary:":
       return "canary";
     case "synara-cua:":

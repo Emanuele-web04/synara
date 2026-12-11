@@ -33,6 +33,7 @@ import {
   type DeviceAttachPhase,
   type DeviceAvailability,
   type DeviceBootResult,
+  type DeviceGeometry,
   type DeviceDescribeUiResult,
   type DeviceDescriptor,
   type DeviceEvent,
@@ -60,6 +61,7 @@ import {
   type DeviceScreenshotCapture,
   type DeviceSwipeGesture,
   type DeviceTapOptions,
+  type DeviceTouchPhase,
   type DeviceTypeTextOutcome,
 } from "./DeviceBackend.ts";
 import {
@@ -71,7 +73,6 @@ import {
 import { DeviceFrameTransport, type DeviceFrameSink } from "./deviceFrameTransport.ts";
 import {
   DeviceUiTargetError,
-  deviceKeyboardTop,
   SCROLL_SWIPE_DURATION_MS,
   describeTarget,
   findTarget,
@@ -259,7 +260,7 @@ export class DeviceManager {
    * a listing taken meanwhile, and reconciling against that listing released
    * its slot and forgot that Synara owns it.
    */
-  private readonly bootsInFlight = new Set<string>();
+  private readonly bootsInFlight = new Map<string, Promise<DeviceBootResult>>();
   private readonly idleTimers = new Map<string, NodeJS.Timeout>();
   /** New consumers wait out an already-issued idle poweroff before dispatching. */
   private readonly idleShutdowns = new Map<string, Promise<void>>();
@@ -432,12 +433,17 @@ export class DeviceManager {
 
   // ── Boot / shutdown ────────────────────────────────────────────────
 
-  async boot(udid: string): Promise<DeviceBootResult> {
+  async boot(udid: string, signal?: AbortSignal): Promise<DeviceBootResult> {
     this.assertNotDisposed();
     await this.waitForIdleShutdown(udid);
     this.assertNotDisposed();
+    signal?.throwIfAborted();
     const listed = await this.backend.listDevices({ includeShutdown: true }).catch(() => null);
     this.assertNotDisposed();
+    signal?.throwIfAborted();
+    // Several tools can reach a shut-down device before simctl reports it booting.
+    const pendingBoot = this.bootsInFlight.get(udid);
+    if (pendingBoot) return await pendingBoot;
     // Devices that stopped without Synara doing it still held their slots, so
     // three shutdowns from a shell were enough to make every later boot refuse.
     if (listed !== null) this.reconcileSynaraBooted(listed);
@@ -462,7 +468,13 @@ export class DeviceManager {
     // exists to stop Synara accumulating multi-gigabyte simulators would be
     // exceeded by however many requests arrived inside that window.
     this.synaraBooted.add(udid);
-    this.bootsInFlight.add(udid);
+    const pending = this.completeBoot(udid).finally(() => this.bootsInFlight.delete(udid));
+    this.bootsInFlight.set(udid, pending);
+    return await pending;
+  }
+
+  /** Record an admitted native boot before releasing callers waiting on it. */
+  private async completeBoot(udid: string): Promise<DeviceBootResult> {
     let device: DeviceDescriptor;
     try {
       device = await this.backend.boot(udid);
@@ -471,8 +483,6 @@ export class DeviceManager {
       // after a failure would leak the slot for the process lifetime.
       this.synaraBooted.delete(udid);
       throw cause;
-    } finally {
-      this.bootsInFlight.delete(udid);
     }
     // Persisted before the caller is told the boot succeeded, so a crash in the
     // next instant still leaves a record to reclaim from.
@@ -481,6 +491,36 @@ export class DeviceManager {
     this.clearIdleTimer(udid);
     await this.publishAllThreads();
     return { kind: "booted", device: { ...device, bootSource: "synara" } };
+  }
+
+  /**
+   * Boot `udid` if it is shut down, so putting an app on a simulator never
+   * stops at the one step the caller skipped.
+   *
+   * Synara powers its own simulators off after `DEVICE_IDLE_SHUTDOWN_MS`, so
+   * the device an agent used last turn is routinely off by the next one, and an
+   * install that failed on it left the user starting the simulator by hand.
+   * Join a boot already admitted here. A device booting outside Synara and an
+   * unknown udid are left for the action itself to handle. With no pane dialog
+   * on this path, hitting the boot cap names the devices that hold the slots.
+   */
+  async ensureBooted(udid: string, signal?: AbortSignal): Promise<void> {
+    this.assertNotDisposed();
+    signal?.throwIfAborted();
+    const listed = await this.backend.listDevices({ includeShutdown: true }).catch(() => null);
+    signal?.throwIfAborted();
+    const device = listed?.find((candidate) => candidate.udid === udid);
+    const pendingBoot = this.bootsInFlight.get(udid);
+    if (!pendingBoot && device?.state !== "shutdown") return;
+    const result = await (pendingBoot ?? this.boot(udid, signal));
+    // An admitted boot still records its ownership. A cancelled tool must stop
+    // before the app action, even when the native boot could not be interrupted.
+    signal?.throwIfAborted();
+    if (result.kind === "booted") return;
+    const running = result.synaraBooted.map((candidate) => candidate.name).join(", ");
+    throw new DeviceBackendError(
+      `${device?.name ?? udid} is shut down, and Synara already runs the ${result.limit} simulators it may boot${running ? ` (${running})` : ""}. Ask the user which one to shut down, then retry.`,
+    );
   }
 
   async shutdown(udid: string, onlyIfIdle = false): Promise<void> {
@@ -724,6 +764,17 @@ export class DeviceManager {
 
   async tap(udid: string, x: number, y: number, options: DeviceTapOptions = {}): Promise<void> {
     await this.withDeviceAction(udid, () => this.backend.tap(udid, x, y, options));
+  }
+
+  async touch(
+    udid: string,
+    input: { readonly phase: DeviceTouchPhase; readonly x: number; readonly y: number },
+    options?: DeviceInputOptions,
+  ): Promise<void> {
+    if (!this.backend.touch) throw new DeviceBackendError("Live simulator input is unavailable.");
+    await this.withDeviceAction(udid, () =>
+      this.backend.touch!(udid, input.phase, input.x, input.y, options),
+    );
   }
 
   /**
@@ -1001,14 +1052,24 @@ export class DeviceManager {
       readonly quietMs?: number;
       readonly timeoutMs?: number;
       readonly signal?: AbortSignal;
+      /**
+       * A read the caller just took (the change it was waiting for). The loop
+       * starts from it instead of sleeping `startDelayMs` and reading again:
+       * the gesture's effect has visibly begun already.
+       */
+      readonly seed?: { readonly root: DeviceUiNode; readonly fingerprint: string };
     } = {},
   ): Promise<DeviceSettleOutcome> {
     const quietMs = options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs;
     const timeoutMs = options.timeoutMs ?? DEVICE_SETTLE_DEFAULTS.timeoutMs;
     const started = this.now();
-    await this.delay(Math.min(DEVICE_SETTLE_DEFAULTS.startDelayMs, timeoutMs), options.signal);
-    let root: DeviceUiNode | null = null;
-    let fingerprint: string | null = null;
+    let root: DeviceUiNode | null = options.seed?.root ?? null;
+    let fingerprint: string | null = options.seed?.fingerprint ?? null;
+    if (options.seed === undefined) {
+      await this.delay(Math.min(DEVICE_SETTLE_DEFAULTS.startDelayMs, timeoutMs), options.signal);
+    } else {
+      await this.delay(DEVICE_SETTLE_DEFAULTS.pollMs, options.signal);
+    }
     let stableSince = this.now();
     while (true) {
       options.signal?.throwIfAborted();
@@ -1074,18 +1135,41 @@ export class DeviceManager {
         };
       }
     } else if (before !== null) {
-      const changed = await this.waitForChange(
+      const change = await this.waitForChange(
         udid,
         before,
         options.signal,
         options.awaitChange ? options.timeoutMs : undefined,
       );
-      if (options.awaitChange && !changed) {
+      if (change.changed === null) {
+        if (options.awaitChange) {
+          return {
+            settled: false,
+            waitedMs: this.now() - acted,
+            root: change.lastRoot ?? (await this.describeUi(udid).catch(() => null))?.root ?? null,
+            changed: false,
+          };
+        }
+        // The unchanged grace window can replace settling when it covers the quiet period.
+        if (
+          change.lastRoot !== null &&
+          (options.quietMs ?? DEVICE_SETTLE_DEFAULTS.quietMs) <=
+            DEVICE_SETTLE_DEFAULTS.changeGraceMs
+        ) {
+          return {
+            settled: true,
+            waitedMs: this.now() - acted,
+            root: change.lastRoot,
+            changed: false,
+          };
+        }
+      } else {
+        const settled = await this.waitForSettle(udid, { ...options, seed: change.changed });
+        const after = settled.root === null ? null : uiFingerprint(settled.root);
         return {
-          settled: false,
+          ...settled,
           waitedMs: this.now() - acted,
-          root: (await this.describeUi(udid).catch(() => null))?.root ?? null,
-          changed: false,
+          changed: after === null ? null : before !== after,
         };
       }
     }
@@ -1099,21 +1183,37 @@ export class DeviceManager {
     };
   }
 
-  /** Poll until the screen differs from `baseline`, for at most the change grace. */
+  /**
+   * Poll until the screen differs from `baseline`, for at most the change grace.
+   * Returns the first differing read, or `null` with the last read that still
+   * matched the baseline (only when every read succeeded and matched).
+   */
   private async waitForChange(
     udid: string,
     baseline: string,
     signal?: AbortSignal,
     timeoutMs: number = DEVICE_SETTLE_DEFAULTS.changeGraceMs,
-  ): Promise<boolean> {
+  ): Promise<{
+    readonly changed: { readonly root: DeviceUiNode; readonly fingerprint: string } | null;
+    readonly lastRoot: DeviceUiNode | null;
+  }> {
     const started = this.now();
+    let lastRoot: DeviceUiNode | null = null;
+    let allMatched = true;
     while (this.now() - started < timeoutMs) {
       signal?.throwIfAborted();
       const tree = await this.describeUi(udid).catch(() => null);
-      if (tree !== null && uiFingerprint(tree.root) !== baseline) return true;
+      if (tree === null) {
+        allMatched = false;
+      } else {
+        const fingerprint = uiFingerprint(tree.root);
+        if (fingerprint !== baseline)
+          return { changed: { root: tree.root, fingerprint }, lastRoot };
+        lastRoot = tree.root;
+      }
       await this.delay(DEVICE_SETTLE_DEFAULTS.pollMs, signal);
     }
-    return false;
+    return { changed: null, lastRoot: allMatched ? lastRoot : null };
   }
 
   /**
@@ -1198,8 +1298,15 @@ export class DeviceManager {
     await this.withDeviceAction(udid, () => this.backend.pressButton(udid, button, options));
   }
 
-  async install(udid: string, appPath: string): Promise<DeviceInstallAppResult> {
-    return await this.withDeviceAction(udid, () => this.backend.install(udid, appPath));
+  async install(
+    udid: string,
+    appPath: string,
+    signal?: AbortSignal,
+  ): Promise<DeviceInstallAppResult> {
+    return await this.withDeviceAction(udid, () => {
+      signal?.throwIfAborted();
+      return this.backend.install(udid, appPath);
+    });
   }
 
   async launch(
@@ -1260,6 +1367,11 @@ export class DeviceManager {
 
   async describeUi(udid: string): Promise<DeviceDescribeUiResult> {
     return await this.withDeviceAction(udid, () => this.backend.describeUi(udid));
+  }
+
+  /** Native screen size and scale for clients receiving resized video. */
+  frameGeometry(udid: string): DeviceGeometry | null {
+    return this.backend.geometry(udid);
   }
 
   /** The screen in points: helper geometry when attached, else the tree's root. */
@@ -1566,16 +1678,26 @@ export class DeviceManager {
   /**
    * Force a fresh codec-config frame followed by a keyframe.
    *
-   * There is no "emit an IDR now" call in the helper, and the encoder's natural
-   * keyframe interval is seconds away, so a decoder that has lost sync would
-   * otherwise sit frozen. Restarting the stream builds a new compression
-   * session, which always emits parameter sets and an IDR as its first frames.
+   * When the backend supports in-place keyframe requests (`stream.keyframe`),
+   * ask the live encoder for an immediate IDR without tearing down the socket
+   * or VideoToolbox session. Fall back to a stream restart when the backend
+   * lacks in-place keyframe support or the live request fails.
    *
    * Cached frames are dropped first so a late subscriber cannot be primed with
-   * a keyframe from the previous generation.
+   * a keyframe from before the resync.
    */
   async requestKeyframe(udid: string): Promise<void> {
     if (this.activeStreamUdid !== udid || this.disposed) return;
+    if (this.backend.requestKeyframe) {
+      this.transport.resetDevice(udid);
+      try {
+        await this.backend.requestKeyframe(udid);
+        return;
+      } catch {
+        // Fall through to a full stream rebuild when the helper cannot emit
+        // an in-place keyframe (e.g. stream died concurrently).
+      }
+    }
     this.desiredStreamUdid = null;
     await this.queueStreamReconciliation();
     if (

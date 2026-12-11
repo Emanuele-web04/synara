@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useMemo,
   useState,
   type CSSProperties,
@@ -8,22 +9,24 @@ import {
 import { useLocation } from "@tanstack/react-router";
 import type { useSortable } from "@dnd-kit/sortable";
 import { ThreadId } from "@synara/contracts";
-import type { SidebarThreadSortOrder } from "../../appSettings";
 import { CentralIcon } from "../../lib/central-icons";
 import {
   ArchiveIcon,
+  DeviceComputerIcon,
   EllipsisIcon,
   GlobeIcon,
+  HandoffIcon,
   NewThreadIcon,
   PencilIcon,
   PinIcon,
+  XIcon,
   type LucideIcon,
 } from "../../lib/icons";
 import { createClientPointMenuAnchor } from "../../lib/clientPointMenuAnchor";
 import { pinActionLabel } from "../../lib/pin";
 import { DEFAULT_PROJECT_ICON, projectColorValue } from "../../lib/projectAppearance";
 import {
-  deriveWorkspaceProjectThreadRows,
+  type deriveWorkspaceProjectThreadRows,
   workspaceThreadKey,
   type WorkspaceProjectEntry,
   type WorkspaceThreadEntry,
@@ -55,8 +58,19 @@ import {
 } from "../sidebarThreadRowGestures";
 import { RenameThreadDialog } from "../RenameThreadDialog";
 import { RenameDialog } from "../RenameDialog";
-import { Menu, MenuItem, MenuSeparator } from "../ui/menu";
-import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuSeparator,
+  MenuSub,
+  MenuSubTrigger,
+} from "../ui/menu";
+import {
+  ComposerPickerMenuPopup,
+  ComposerPickerMenuSubPopup,
+} from "../chat/ComposerPickerMenuPopup";
 import { Kbd } from "../ui/kbd";
 import {
   SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME,
@@ -85,6 +99,9 @@ import {
 } from "../../sidebarRowStyles";
 import { cn, randomUUID } from "../../lib/utils";
 import { showUndoToast } from "../../lib/threadUndoToast";
+import { readNativeApi } from "../../nativeApi";
+import { useTranslation } from "~/i18n";
+import { useRemoteThreadHandoffMenu } from "./RemoteThreadHandoffDialog";
 
 type SortableProjectHandleProps = Pick<
   ReturnType<typeof useSortable>,
@@ -93,14 +110,36 @@ type SortableProjectHandleProps = Pick<
 
 type WorkspaceMenuState = { position: { x: number; y: number }; session: WorkspaceSession };
 
+/** Destination projects under one heading per computer, in menu order. */
+function groupHandoffChoicesByComputer<T extends { readonly computer: string }>(
+  choices: readonly T[],
+): [string, T[]][] {
+  const groups = new Map<string, T[]>();
+  for (const choice of choices) {
+    const group = groups.get(choice.computer);
+    if (group) group.push(choice);
+    else groups.set(choice.computer, [choice]);
+  }
+  return [...groups];
+}
+
+type WorkspaceRowMenuItem =
+  | { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }
+  // Custom rows (submenus) keep their place among the plain actions.
+  | { key: string; node: ReactNode };
+
 function WorkspaceRowMenu({
   menu,
   onClose,
   items,
+  children,
+  hasSubmenu,
 }: {
   menu: WorkspaceMenuState | null;
+  children?: ReactNode;
   onClose: () => void;
-  items: readonly { label: string; icon: LucideIcon; onClick: () => void; separator?: boolean }[];
+  items: readonly WorkspaceRowMenuItem[];
+  hasSubmenu?: boolean;
 }) {
   const anchor = useMemo(() => (menu ? createClientPointMenuAnchor(menu.position) : null), [menu]);
   if (!menu || !anchor) return null;
@@ -108,6 +147,7 @@ function WorkspaceRowMenu({
   return (
     <Menu
       open
+      keepOpenOnSubmenuInteraction={hasSubmenu ?? Boolean(children)}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -117,24 +157,30 @@ function WorkspaceRowMenu({
         align="start"
         side="bottom"
         sideOffset={0}
-        className={SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME}
+        // Content-sized past the sidebar minimum, like the native chat menu.
+        className={cn(SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME, "w-auto")}
       >
-        {items.map((item) => (
-          <span key={item.label}>
-            {item.separator ? <MenuSeparator /> : null}
-            <MenuItem
-              disabled={!available}
-              className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-              onClick={() => {
-                onClose();
-                item.onClick();
-              }}
-            >
-              <SidebarContextMenuIcon icon={item.icon} />
-              <span>{item.label}</span>
-            </MenuItem>
-          </span>
-        ))}
+        {items.map((item) =>
+          "node" in item ? (
+            <Fragment key={item.key}>{item.node}</Fragment>
+          ) : (
+            <span key={item.label}>
+              {item.separator ? <MenuSeparator /> : null}
+              <MenuItem
+                disabled={!available}
+                className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+                onClick={() => {
+                  onClose();
+                  item.onClick();
+                }}
+              >
+                <SidebarContextMenuIcon icon={item.icon} />
+                <span>{item.label}</span>
+              </MenuItem>
+            </span>
+          ),
+        )}
+        {children}
       </ComposerPickerMenuPopup>
     </Menu>
   );
@@ -215,6 +261,8 @@ export function WorkspaceThreadActions({
   }) => ReactNode;
 }) {
   const href = useLocation({ select: (location) => location.href });
+  const { t } = useTranslation();
+  const readRemoteHandoffChoices = useRemoteThreadHandoffMenu();
   const { session, thread } = entry;
   const [menu, setMenu] = useState<WorkspaceMenuState | null>(null);
   const [renameSession, setRenameSession] = useState<WorkspaceSession | null>(null);
@@ -222,6 +270,54 @@ export function WorkspaceThreadActions({
   const online = Boolean(readAvailableWorkspaceNavigation(session)?.sidebar);
   const openMenu = (position: { x: number; y: number }) => setMenu({ position, session });
   const actionSession = menu?.session ?? session;
+  const handoffChoices = menu ? readRemoteHandoffChoices(thread, actionSession) : [];
+  const handoffLabel = t("chat:remoteHandoff_title");
+  const selectHandoff = (choice: (typeof handoffChoices)[number]) => {
+    setMenu(null);
+    choice.select();
+  };
+  const onlyHandoffChoice = handoffChoices.length === 1 ? handoffChoices[0] : undefined;
+  // One destination stays a plain row; several share one submenu, like the native chat menu.
+  const handoffMenuRow =
+    handoffChoices.length > 1 ? (
+      <MenuSub keepOpenOnFocusOut>
+        <MenuSubTrigger className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}>
+          <SidebarContextMenuIcon icon={HandoffIcon} />
+          <span className="min-w-0 truncate">{handoffLabel}</span>
+        </MenuSubTrigger>
+        <ComposerPickerMenuSubPopup className="max-w-80 min-w-48">
+          {groupHandoffChoicesByComputer(handoffChoices).map(([computer, choices], index) => (
+            <MenuGroup key={computer}>
+              {index > 0 ? <MenuSeparator /> : null}
+              <MenuGroupLabel className="flex min-w-0 items-center gap-2">
+                <DeviceComputerIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{computer}</span>
+              </MenuGroupLabel>
+              {choices.map((choice) => (
+                <MenuItem
+                  key={choice.id}
+                  aria-label={choice.label}
+                  title={choice.project}
+                  className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+                  onClick={() => selectHandoff(choice)}
+                >
+                  <SidebarContextMenuIcon icon={FolderIcon} />
+                  <span className="min-w-0 truncate">{choice.project}</span>
+                </MenuItem>
+              ))}
+            </MenuGroup>
+          ))}
+        </ComposerPickerMenuSubPopup>
+      </MenuSub>
+    ) : onlyHandoffChoice ? (
+      <MenuItem
+        className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+        onClick={() => selectHandoff(onlyHandoffChoice)}
+      >
+        <SidebarContextMenuIcon icon={HandoffIcon} />
+        <span className="min-w-0 truncate">{handoffLabel}</span>
+      </MenuItem>
+    ) : null;
   const runAction = (action: (actions: WorkspaceSidebarActions) => Promise<void> | void) => {
     void runWorkspaceSidebarAction(actionSession, action).catch(() => undefined);
   };
@@ -294,7 +390,7 @@ export function WorkspaceThreadActions({
       isSnoozed={thread.snoozedUntil != null}
       disabled={!online}
       archiveDisabled={Boolean(thread.parentThreadId)}
-      toneClassName="text-muted-foreground/42"
+      toneClassName="text-[var(--color-text-foreground-tertiary)]"
       onTogglePinned={() =>
         runQuickAction((actions) => actions.setThreadPinned(thread.id, thread.isPinned !== true))
       }
@@ -312,6 +408,7 @@ export function WorkspaceThreadActions({
       <WorkspaceRowMenu
         menu={menu}
         onClose={() => setMenu(null)}
+        hasSubmenu={handoffChoices.length > 1}
         items={[
           {
             label: "Rename chat",
@@ -324,6 +421,7 @@ export function WorkspaceThreadActions({
             onClick: () =>
               runAction((actions) => actions.setThreadPinned(thread.id, thread.isPinned !== true)),
           },
+          ...(handoffMenuRow ? [{ key: "remote-handoff", node: handoffMenuRow }] : []),
           ...(!thread.parentThreadId
             ? [
                 {
@@ -484,34 +582,31 @@ export function WorkspaceProjectItem({
   entry,
   expanded,
   onToggle,
-  threadSortOrder,
+  threadRows,
+  spaceMenu,
   dragHandleProps,
   manualSorting: manualSortingProp,
-  extraPages: extraPagesProp,
-  onExtraPagesChange,
+  onExtraPagesChange: setExtraPages,
   threadJumpLabels,
   renderThreadHoverCard,
 }: {
   entry: WorkspaceProjectEntry;
   expanded: boolean;
   onToggle: () => void;
-  threadSortOrder: SidebarThreadSortOrder;
+  threadRows: ReturnType<typeof deriveWorkspaceProjectThreadRows>;
+  spaceMenu?: ReactNode;
   dragHandleProps?: SortableProjectHandleProps | null;
   manualSorting?: boolean;
-  extraPages?: number;
-  onExtraPagesChange?: (pages: number) => void;
+  onExtraPagesChange: (pages: number) => void;
   threadJumpLabels?: ReadonlyMap<string, string>;
   renderThreadHoverCard?: (
     entry: WorkspaceThreadEntry,
   ) => ((anchorId: string) => ReactNode) | undefined;
 }) {
+  const { t } = useTranslation();
   const manualSorting = manualSortingProp ?? false;
-  const [localExtraPages, setLocalExtraPages] = useState(0);
-  const extraPages = extraPagesProp ?? localExtraPages;
-  const setExtraPages = onExtraPagesChange ?? setLocalExtraPages;
   const [menu, setMenu] = useState<WorkspaceMenuState | null>(null);
   const [renameSession, setRenameSession] = useState<WorkspaceSession | null>(null);
-  const href = useLocation({ select: (location) => location.href });
   const { project, session } = entry;
   if (!session) return null;
   const hostName = session.host.hostName;
@@ -520,15 +615,7 @@ export function WorkspaceProjectItem({
   const status = expanded
     ? null
     : resolveProjectStatusIndicator(entry.threads.map((thread) => thread.status));
-  const activeThreadId = entry.threads.find((thread) =>
-    selectedThreadPath(href, session, thread.id),
-  )?.id;
-  const { visibleEntries, paging, canShowMore } = deriveWorkspaceProjectThreadRows({
-    entry,
-    sortOrder: threadSortOrder,
-    activeThreadId,
-    extraPages,
-  });
+  const { visibleEntries, paging, canShowMore } = threadRows;
   const startChat = () => {
     const navigation = readAvailableWorkspaceNavigation(session);
     if (!online || !navigation) return;
@@ -546,6 +633,30 @@ export function WorkspaceProjectItem({
       );
   };
   const actionSession = menu?.session ?? session;
+  const canRemove =
+    project.kind === "project" &&
+    !project.hasThreads &&
+    entry.threads.length === 0 &&
+    Boolean(readAvailableWorkspaceNavigation(actionSession)?.sidebar?.removeEmptyProject);
+  const removeProject = async () => {
+    const api = readNativeApi();
+    if (
+      !api ||
+      !(await api.dialogs.confirm(
+        [
+          t("workspace:removeProject", { value0: project.name }),
+          t("workspace:remoteProjectRemovalKeepsFiles"),
+        ].join("\n"),
+      ))
+    ) {
+      return;
+    }
+    await runWorkspaceSidebarAction(actionSession, (actions) => {
+      if (!actions.removeEmptyProject)
+        throw new Error("This computer does not support removing projects.");
+      return actions.removeEmptyProject(project.id);
+    });
+  };
   const openMenu = (position: { x: number; y: number }) => setMenu({ position, session });
 
   return (
@@ -653,7 +764,7 @@ export function WorkspaceProjectItem({
                     <SidebarMenuSubButton
                       render={<button type="button" />}
                       size="sm"
-                      className="h-7 flex-1 translate-x-0 justify-start rounded-lg pr-2 pl-8 text-left text-ui text-muted-foreground/79 hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground"
+                      className="h-7 flex-1 translate-x-0 justify-start rounded-lg pr-2 pl-8 text-left text-ui text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground"
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => setExtraPages(paging.effectiveExtraPages + 1)}
                     >
@@ -665,7 +776,7 @@ export function WorkspaceProjectItem({
                       render={<button type="button" />}
                       size="sm"
                       className={cn(
-                        "h-7 translate-x-0 justify-start rounded-lg text-left text-ui text-muted-foreground/79 hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground",
+                        "h-7 translate-x-0 justify-start rounded-lg text-left text-ui text-muted-foreground hover:bg-transparent hover:text-foreground active:bg-transparent active:text-foreground",
                         canShowMore ? "w-auto flex-none px-2" : "flex-1 pr-2 pl-8",
                       )}
                       onMouseDown={(event) => event.preventDefault()}
@@ -698,8 +809,20 @@ export function WorkspaceProjectItem({
               ).catch(() => undefined);
             },
           },
+          ...(canRemove
+            ? [
+                {
+                  label: t("workspace:removeRemoteProject"),
+                  icon: XIcon,
+                  separator: true,
+                  onClick: () => void removeProject().catch(() => undefined),
+                },
+              ]
+            : []),
         ]}
-      />
+      >
+        {spaceMenu}
+      </WorkspaceRowMenu>
       <RenameDialog
         open={renameSession !== null}
         title="Rename project"

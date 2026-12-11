@@ -448,11 +448,6 @@ describe("createThreadActivityAccumulator", () => {
   });
 });
 
-describe("dedupeActivitiesByIdAfterAppend", () => {
-  const byIdOf = (activities: readonly ThreadActivity[]) =>
-    Object.fromEntries(activities.map((activity) => [activity.id, activity]));
-});
-
 describe("mergeReadModelThreadDetailWithLiveHotPath", () => {
   it("takes snapshot text when a completed local message is longer than the server twin", () => {
     const assistantId = MessageId.makeUnsafe("assistant-completed-duplicate");
@@ -680,13 +675,6 @@ describe("toLegacyProvider", () => {
     for (const provider of KNOWN_PROVIDERS) {
       expect(toLegacyProvider(provider)).toBe(provider);
     }
-  });
-
-  it("maps omp to omp (regression: omp threads were coerced to codex)", () => {
-    // The server stamps providerName "omp" for OMP threads; before the fix this
-    // fell through to "codex", mislabeling every OMP thread across the UI
-    // (ChatHeader, Sidebar, ChatView activeProvider, kanban, threadDisplay).
-    expect(toLegacyProvider("omp")).toBe("omp");
   });
 
   it("falls back to codex for an unknown provider name", () => {

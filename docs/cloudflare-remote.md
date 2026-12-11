@@ -65,6 +65,17 @@ Codes expire after nine minutes (leaving one minute of clock-skew headroom below
 
 ### Diagnosing a rejected pairing code
 
+The host allows up to one minute of forward clock difference when checking the
+phone's signed approval request. The proof must still be unexpired and tied
+to the host's fresh challenge. Keep automatic date and time enabled on both
+devices when diagnosing a pairing refusal.
+
+The host's `server-child.log` records rate-limited pairing failure codes for
+invitations, proof validation, clock skew, approval and handshake timeouts.
+It records the category without pairing codes, proofs or device identifiers.
+The retired Desktop Beta could also report these categories to the Analytics
+Reliability API when product sharing was enabled; no current build sends them. See the [reliability runbook](../apps/analytics/RELIABILITY.md).
+
 **Find computer** prepares the controller's device identity before submitting
 the code. Preparation failures appear in the dialog and leave the code unused
 so the user can retry. An account-revoked device key is a separate failure from
@@ -96,17 +107,24 @@ accept another account's invitation or replay a spent code to recover. A generic
 pairing `400` is not a reason to force account logout or blindly spend another
 single-use refresh token.
 
-Authorization polls have ±10% jitter around ten seconds and account requests have fifteen-second deadlines. Successful snapshots renew a sixty-second lease only after local application; the expiry check closes remote streams within approximately one additional second. Online revocation normally arrives on the next poll, with request/application latency added. Do not promise a strict wall-clock bound if the operating system or event loop is suspended. During outages the last lease expires; a failed refresh never extends it. Local provider tasks remain execution-host work when controllers disconnect.
+Authorization polls have ±10% jitter around ten seconds while a remote session or legacy remote socket is open, and account requests have fifteen-second deadlines, except the authorization snapshot on the poll and admission paths: each attempt has five seconds and is retried once, at once, when it timed out or its connection dropped (an answer from the account service, refusals and errors included, is never retried). Successful snapshots renew a sixty-second lease only after local application; the expiry check closes remote streams within approximately one additional second. Online revocation of a connected device normally arrives on the next poll, with request/application latency added. With no remote connection open the host keeps no lease renewed: every admission (Cloudflare ingress and its `/health`, the inner tunnel upgrade for direct, SSH-forwarded and pairing streams, device authorization, the connector token and legacy remote sockets) first fetches a snapshot unless one was requested within the last ten seconds, so a device revoked before that snapshot is refused. A jittered five-minute poll keeps tombstones, revocation confirmations, ownership denials and discoverability current, and revoking a device from this app checks at once. Revocation confirmations for devices revoked elsewhere can therefore show "delivery pending" for up to about five minutes on an idle host. The first connection that opens returns the host to the ten-second cadence. Do not promise a strict wall-clock bound if the operating system or event loop is suspended. During outages the last lease expires; a failed refresh never extends it. Local provider tasks remain execution-host work when controllers disconnect.
 
-Remote .15 treats the legacy temporary enrollment refusal as unavailable access and keeps polling without revoking device trust. Admission still requires a fresh successful snapshot. Opening a populated remote workspace on its home route also no longer treats the home as an empty chat identifier. If an older build already revoked a pairing, updating does not restore it automatically: create a fresh code and pair normally. Do not erase local app data or restore revoked devices through database edits.
+Remote .15 treats the legacy temporary enrollment refusal as unavailable access and keeps polling without revoking device trust. Admission still requires a fresh successful snapshot. A refusal closes every remote connection, so a refused host falls back to the five-minute idle poll; the next admission attempt after the owner regains access checks on demand and succeeds at once. A host refused when connectivity starts retries one, two, four… minutes apart (jittered), up to five; a token renewal does not bring that retry forward, while a changed host link retries at once, and so does a subscription read in this app that reports access granted (at most once a minute). That read only triggers the normal start, which still needs its own fresh authorization. An ownership denial closes admission on the snapshot that carries it; on an idle host the confirmations that retire trust come from the slower poll and from admissions, so retirement can take longer than five minutes, never less, and never with fewer than three confirmations. Opening a populated remote workspace on its home route also no longer treats the home as an empty chat identifier. If an older build already revoked a pairing, updating does not restore it automatically: create a fresh code and pair normally. Do not erase local app data or restore revoked devices through database edits.
 
 Remote .16 treats rejected/stale proofs and transient API/proxy failures as retryable checks; they expire the existing authorization lease rather than revoking every paired device. Known ownership denials close admission immediately and only retire local trust after repeated checks spanning at least five minutes. Successful snapshots reset that window. Explicit device revocation and durable tombstones still apply immediately. Proof timestamps are sampled after private-key import, and desktop backends default to a 16-worker libuv pool so blocked filesystem work is less likely to starve DNS/crypto.
 
 Device revocation closes RPC/resources before durable tombstone/ACK. Missing ACK is retried by later snapshots. Host unlink, replaced keys, owner removal and hard proof denial fence old admission. Ordinary network loss retains the allocation. Explicit remote disable retires it, and the account sweeper removes DNS/tunnel resources in bounded batches. Failed cleanup retains resource ownership evidence. Retired names are revisited hourly to catch a provider create that completes after a timeout; cleanup never uses a newer generation's name.
 
+Consecutive failed Remote negotiations grow the controller's per-host cooldown
+to 60 seconds. The negotiation endpoint reports the time remaining in
+`Retry-After` on transient `503` responses, and the renderer waits for it
+before retrying. With older controllers, the renderer's own reconnect delay
+still grows to 60 seconds. A successful reconnect resets the backoff. An
+explicit retry wakes the renderer as soon as the controller verifies the host.
+
 ## Automations on another computer
 
-In builds with remote connections enabled (Remote/Beta/Dev), open
+In builds with remote connections enabled (Remote and other non-Stable builds), open
 **Automations → New automation → Run on** and select a connected computer,
 then choose its project, provider/model and schedule. Switching computers carries
 only the title, prompt and scheduling/options draft; project, target chat and model
@@ -193,7 +211,7 @@ not a new live-provider or physical-device qualification.
 
 ## Local and live evidence
 
-Signed-in computers in Stable, Beta and Remote save Inbox recaps automatically,
+Signed-in computers in Stable and Remote save Inbox recaps automatically,
 including project names. **Save privately** requests an immediate update. Saved
 recaps belong to one account and workspace, independent of public profiles,
 pairing and source-host lifetimes. The history is available while the source
@@ -292,8 +310,15 @@ a per-account limit of eight, and durable coalescing/retry state. Tokens are
 cleared on retirement. No prompt, output, project path, or conversation title is
 uploaded; the background widget uses the generic title “Synara task”.
 
-The Beta host reporter polls only explicitly subscribed turns (15 seconds while
-idle, 5 seconds while watched); delivery sweeps run every 5 seconds. This is
+The host reporter polls only explicitly subscribed turns (15 seconds while
+idle, 5 seconds while watched); delivery sweeps run every 5 seconds. Idle reads
+run every 15 seconds while a device is connected, at once when one connects, and
+for ten minutes after the last one leaves; after that once a minute, because the
+phone can retry a registration while disconnected and the first report must land
+within ninety seconds. A watched turn is sent only when it changes, plus a
+30-second heartbeat. A host that has never approved a remote device skips the
+request, since no device can know its turns. A refused host waits one, two,
+four… minutes up to ten, and reads again when a device connects. This is
 bounded polling, not instantaneous streaming. Completion across multiple hosts
 ends the activity only once all watched turns settle. Ninety seconds without a
 fresh host report stops its displayed run; retry exhaustion retires the server

@@ -25,7 +25,8 @@ vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   readWorkspaceFrame: vi.fn(),
 }));
 
-vi.mock("~/lib/browserDownload", () => ({
+vi.mock("~/lib/browserDownload", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/lib/browserDownload")>()),
   downloadUrlAsBlob: vi.fn(async ({ url }: { url: string }) => {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Download failed: ${response.status}`);
@@ -246,6 +247,11 @@ it.each(["expired", "host-restarted"] as const)(
   },
 );
 
+const twoFrames = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+
 it("keeps a renewing portrait in place without painting an error card or a short placeholder", async () => {
   configureDesktopResourceFixture();
   const portraitCanvas = new OffscreenCanvas(256, 1024);
@@ -300,10 +306,6 @@ it("keeps a renewing portrait in place without painting an error card or a short
     });
     frame = requestAnimationFrame(sample);
   };
-  const twoFrames = () =>
-    new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    });
   try {
     await vi.waitFor(() =>
       expect(

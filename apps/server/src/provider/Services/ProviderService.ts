@@ -1,3 +1,4 @@
+import type { CodexImportSource } from "../codexImportRollout";
 /**
  * ProviderService - Service interface for provider sessions, turns, and checkpoints.
  *
@@ -16,6 +17,7 @@ import type {
   ProviderBackgroundTaskInput,
   ProviderForkThreadInput,
   ProviderForkThreadResult,
+  ProviderInstanceId,
   ProviderInterruptTurnInput,
   ProviderKind,
   ModelSelection,
@@ -83,6 +85,8 @@ export interface ProviderSessionStartOutcomeOptions {
    * driver stays protected: another home or account still cannot take it over.
    */
   readonly abandonOtherProviderContinuation?: boolean;
+  /** An explicit handoff to another account of this driver starts a fresh session. */
+  readonly startFreshForAccountHandoff?: true;
 }
 
 /** Durable identity of one Stop; its authority never transfers to a later turn. */
@@ -192,12 +196,23 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     readonly provider: "codex" | "claudeAgent";
     readonly externalThreadId: string;
+    readonly codexImportSource?: CodexImportSource;
     readonly sourceCwd: string;
     readonly cwd?: string;
     readonly modelSelection: ModelSelection;
     readonly providerOptions?: ProviderStartOptions;
     readonly runtimeMode: RuntimeMode;
-  }) => Effect.Effect<ProviderForkThreadResult, ProviderServiceError>;
+    /**
+     * Claude only: the account whose store holds the original, when the copy
+     * continues with the `modelSelection` account instead. The copy is made in
+     * the source store and bound to the destination; the caller moves the copy
+     * file into the destination store before it is resumed.
+     */
+    readonly sourceProviderInstanceId?: ProviderInstanceId;
+  }) => Effect.Effect<
+    ProviderForkThreadResult & { readonly codexImportGeneration?: string },
+    ProviderServiceError
+  >;
 
   /**
    * Interrupt a running provider turn.
@@ -207,6 +222,8 @@ export interface ProviderServiceShape {
       /** Internal conditional Stop authority; never part of the wire input. */
       readonly expectedLifecycleGeneration?: string | null;
       readonly controlRequestId?: string;
+      /** Refuse a different active turn even inside the same runtime generation. */
+      readonly exactTurnId?: boolean;
     },
   ) => Effect.Effect<void, ProviderServiceError>;
 
@@ -288,6 +305,14 @@ export interface ProviderServiceShape {
   readonly hasLiveRuntimeTasks?: (input: { readonly threadId: ThreadId }) => Effect.Effect<boolean>;
 
   /**
+   * The extra folders the thread's persisted runtime was launched with, or undefined
+   * without a binding. Covers runtimes this process recovered or prewarmed itself.
+   */
+  readonly getSessionAdditionalDirectories?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<string> | undefined, ProviderServiceError>;
+
+  /**
    * Forget a stale provider-native resume cursor while preserving local routing
    * metadata such as provider options and runtime mode.
    */
@@ -295,6 +320,11 @@ export interface ProviderServiceShape {
     readonly threadId: ThreadId;
     /** Clear only persisted resume state without stopping a runtime that owns live tasks. */
     readonly preserveActiveRuntime?: boolean;
+    /**
+     * Persist that the next fresh session start must bootstrap retained thread
+     * transcript context (for example after a restart-based conversation rollback).
+     */
+    readonly priorTranscriptBootstrapPending?: boolean;
   }) => Effect.Effect<void, ProviderServiceError>;
 
   /**
@@ -341,6 +371,20 @@ export interface ProviderServiceShape {
   readonly prewarmSession?: (input: {
     readonly threadId: ThreadId;
   }) => Effect.Effect<boolean, ProviderServiceError>;
+
+  /**
+   * Launch the runtime a draft's first turn would launch, ahead of that turn.
+   * At most one is held across all providers, never for a thread that already
+   * has a binding or a live runtime, and the adapter reaps it when no turn
+   * adopts it. Resolves true only when it launched one.
+   */
+  readonly prewarmDraftSession?: (
+    threadId: ThreadId,
+    input: ProviderSessionStartInput,
+  ) => Effect.Effect<boolean, ProviderServiceError>;
+
+  /** Tear down the runtime `prewarmDraftSession` holds for this draft, if any. */
+  readonly releaseDraftPrewarm?: (threadId: ThreadId) => Effect.Effect<void>;
 
   /**
    * Trigger provider-native context compaction for a thread.

@@ -3,9 +3,9 @@
 Connectors let agents in Synara use remote MCP servers such as Supabase, Linear, or Notion,
 loopback HTTP servers, and local stdio commands. Add them in **Settings → Connectors** or ask
 in a chat; new chats receive their tools after approval and any required sign-in.
-Connectors are available in Stable and Beta builds from current source, including RPCs, OAuth
-callbacks and proxy routes. Each app reads only its own saved connectors; credentials are not
-copied from Beta into Stable. Published builds gain these additions only after updating.
+Connectors are available in every build from current source, including Stable, with RPCs, OAuth
+callbacks and proxy routes. Each app reads only its own saved connectors; credentials are never
+copied between apps. Published builds gain these additions only after updating.
 
 One sign-in covers every provider account configured in Synara on this machine, such as all
 Claude accounts, Codex, and OpenCode, because the tokens live in Synara's own store rather than
@@ -131,8 +131,17 @@ Connect it in Settings → Connectors on the execution computer, then start a ne
 chat so the provider receives its tools.
 
 The paired view includes names, status and URL origins only; URL credentials,
-paths and queries are removed; stdio entries are withheld. OAuth setup, proposals, connecting and disconnecting remain
-local-owner operations. No connector token is transferred to the phone.
+paths and queries are removed; stdio entries are withheld.
+
+When the computer's sign-in redirect URL is loopback, whatever the bind, a paired
+device may also manage remote connectors: approve a proposal, add one from the
+catalog or by a URL it enters, reconnect one by its id, and disconnect one. It
+signs in on the device and relays the loopback redirect it catches, whose
+single-use `state` is the only authority. A sign-in link that would reveal the
+path or query of a URL saved on the computer is refused, so that connector is
+finished in Settings → Connectors. Adding, approving or removing a stdio
+connector and listing proposals remain local-owner operations. No connector
+token is transferred to the phone.
 
 ## Vercel sign-in renewal
 
@@ -151,8 +160,8 @@ See [Vercel’s scope reference](https://vercel.com/docs/sign-in-with-vercel/sco
 
 ## Limits
 
-- Connecting needs a loopback-only instance, because the OAuth redirect targets this machine's
-  loopback port. The desktop picks a new port per launch, so every sign-in registers a fresh
+- Connecting from Settings needs a loopback-only instance, because the OAuth redirect targets
+  this machine's loopback port. A paired device needs only that redirect URL to be loopback. The desktop picks a new port per launch, so every sign-in registers a fresh
   client.
 - A user's own OAuth app (Slack) accepts only the redirect URL registered with it, and that URL
   carries the current port. After the desktop restarts, reconnecting fails until the app's

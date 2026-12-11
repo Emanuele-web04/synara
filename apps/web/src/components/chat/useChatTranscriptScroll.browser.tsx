@@ -207,24 +207,24 @@ describe("transcript follow after switching threads", () => {
   });
 });
 
-describe("transcript detach on reader gestures", () => {
-  function createOverflowingList() {
-    // Detached nodes have no layout, so model an overflowing viewport directly.
-    const node = document.createElement("div");
-    Object.defineProperties(node, {
-      scrollHeight: { value: 1_000 },
-      clientHeight: { value: 200 },
-      scrollTop: { value: 800, writable: true },
-    });
-    return {
-      current: {
-        scrollToEnd: vi.fn(async () => {}),
-        getScrollableNode: () => node,
-        getState: () => ({ isAtEnd: false }),
-      } as unknown as LegendListRef,
-    };
-  }
+function createOverflowingList() {
+  // Detached nodes have no layout, so model an overflowing viewport directly.
+  const node = document.createElement("div");
+  Object.defineProperties(node, {
+    scrollHeight: { value: 1_000 },
+    clientHeight: { value: 200 },
+    scrollTop: { value: 800, writable: true },
+  });
+  return {
+    current: {
+      scrollToEnd: vi.fn(async () => {}),
+      getScrollableNode: () => node,
+      getState: () => ({ isAtEnd: false }),
+    } as unknown as LegendListRef,
+  };
+}
 
+describe("transcript detach on reader gestures", () => {
   it("commits the detached follow state before an already queued frame runs", async () => {
     const listRef = createOverflowingList();
     let controls: ReturnType<typeof useChatTranscriptScroll> | undefined;
@@ -299,6 +299,65 @@ describe("transcript detach on reader gestures", () => {
     } finally {
       consoleError.mockRestore();
       await screen.unmount();
+    }
+  });
+});
+
+describe("transcript follow when the composer changes height", () => {
+  // A composer prediction's ghost rows grow and shrink the composer like a multi-line draft;
+  // the transcript's bottom inset follows that height.
+  it("keeps a reader at the end as it grows and leaves a reader who scrolled up in place", async () => {
+    const node = document.createElement("div");
+    node.style.cssText = "height: 200px; overflow: auto";
+    const content = document.createElement("div");
+    content.style.height = "1000px";
+    node.append(content);
+    document.body.append(node);
+    const listRef = {
+      current: {
+        scrollToEnd: async () => {
+          node.scrollTop = node.scrollHeight;
+        },
+        getScrollableNode: () => node,
+      } as unknown as LegendListRef,
+    };
+    function Harness({ insetPx }: { insetPx: number }) {
+      useChatTranscriptScroll({
+        activeThreadId: ThreadId.makeUnsafe("thread"),
+        legendListRef: listRef,
+        timelineEntries: EMPTY_TIMELINE,
+        hasStreamingAssistantText: false,
+        composerTranscriptInsetPx: insetPx,
+        isInactiveSplitPane: false,
+      });
+      return null;
+    }
+    // The timeline pads its content by the inset in the same commit that changes it.
+    const setInset = async (insetPx: number) => {
+      content.style.paddingBottom = `${insetPx}px`;
+      await screen.rerender(<Harness insetPx={insetPx} />);
+      await waitForFrames();
+    };
+    const distanceFromEnd = () => node.scrollHeight - node.clientHeight - node.scrollTop;
+    const screen = await render(<Harness insetPx={0} />);
+    try {
+      node.scrollTop = node.scrollHeight;
+      await waitForFrames();
+
+      for (const insetPx of [48, 96]) {
+        await setInset(insetPx);
+        expect(distanceFromEnd()).toBeLessThan(1);
+      }
+
+      node.scrollTop = 300;
+      await waitForFrames();
+      for (const insetPx of [144, 48, 0]) {
+        await setInset(insetPx);
+        expect(node.scrollTop).toBe(300);
+      }
+    } finally {
+      await screen.unmount();
+      node.remove();
     }
   });
 });

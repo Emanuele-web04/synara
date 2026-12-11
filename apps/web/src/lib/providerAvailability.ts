@@ -104,6 +104,13 @@ export function providerStatusInstanceKey(
   return status.instanceId ?? status.provider;
 }
 
+/** Statuses keyed by the account (provider instance) they describe. */
+export function providerStatusesByInstance(
+  statuses: readonly ServerProviderStatus[],
+): Map<string, ServerProviderStatus> {
+  return new Map(statuses.map((status) => [providerStatusInstanceKey(status), status]));
+}
+
 // Advisory warnings the health layer marks available (Pi bundled SDK, Cursor
 // model-discovery warnings, unconfirmed custom binaries) stay sendable; only
 // unavailable or unauthenticated statuses block sends.
@@ -174,6 +181,11 @@ export function findUsableProviderStatus(
   return findProviderStatus(usable, provider, preferredInstanceId) ?? usable[0] ?? null;
 }
 
+const providerForStatus = (status: ServerProviderStatus): ProviderKind | null => {
+  const driver = status.driver ?? status.provider;
+  return isProviderKind(driver) ? driver : null;
+};
+
 export function resolveAvailableProviderPreference(input: {
   readonly preferredProvider: ProviderKind;
   readonly statuses: readonly ServerProviderStatus[];
@@ -190,10 +202,6 @@ export function resolveAvailableProviderPreference(input: {
 
   const hiddenProviders = new Set(input.hiddenProviders ?? []);
   const providerOrder = input.providerOrder ?? [];
-  const providerForStatus = (status: ServerProviderStatus): ProviderKind | null => {
-    const driver = status.driver ?? status.provider;
-    return isProviderKind(driver) ? driver : null;
-  };
   const orderedStatuses = input.statuses.toSorted((left, right) => {
     const leftProvider = providerForStatus(left);
     const rightProvider = providerForStatus(right);
@@ -220,8 +228,12 @@ export function resolveAvailableProviderPreference(input: {
             status.enabled !== false && status.available && providerForStatus(status) !== null,
         );
 
+  // Verified-sign-in providers first: an unknown-auth CLI may still hard-fail at
+  // session start, so it is only a fallback when nothing authenticated exists.
   const preferredInstalled =
-    installed.find((status) => status.authStatus !== "unauthenticated") ?? installed[0];
+    installed.find((status) => status.authStatus === "authenticated") ??
+    installed.find((status) => status.authStatus !== "unauthenticated") ??
+    installed[0];
   return (
     (preferredInstalled ? providerForStatus(preferredInstalled) : null) ?? input.preferredProvider
   );

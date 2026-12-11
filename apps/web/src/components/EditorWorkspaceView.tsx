@@ -57,6 +57,7 @@ import { cn } from "~/lib/utils";
 import { useTheme } from "~/hooks/useTheme";
 import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { NATIVE_EDITOR_ON } from "~/betaFeatures";
+import { CountBadge } from "./ui/count-badge";
 import { Skeleton } from "./ui/skeleton";
 import {
   ChatHeaderButton,
@@ -235,7 +236,9 @@ function DiffFileRow(props: {
         <div className="flex min-w-0 items-baseline gap-1.5 overflow-hidden">
           <span className="shrink-0 truncate font-medium">{name}</span>
           {dir ? (
-            <span className="min-w-0 truncate text-ui-sm text-muted-foreground/55">{dir}</span>
+            <span className="min-w-0 truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+              {dir}
+            </span>
           ) : null}
         </div>
       </div>
@@ -297,23 +300,19 @@ function DiffFilesSidebar(props: {
   };
 
   return (
-    <aside className="flex min-h-[11rem] w-full shrink-0 flex-col border-b border-border/65 app-content-surface lg:h-full lg:w-56 lg:border-b-0 lg:border-r">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/65 px-3">
+    <aside className="flex min-h-[11rem] w-full shrink-0 flex-col border-b border-border app-content-surface lg:h-full lg:w-56 lg:border-b-0 lg:border-r">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         <DiffIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground/86">
+        <span className="min-w-0 flex-1 truncate text-ui font-medium text-foreground">
           {t("workspace:triageOutcome_changedFiles")}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {props.files.length > 0 ? (
-            <span className="rounded-full bg-muted px-1.5 text-ui-xs font-medium text-muted-foreground tabular-nums">
-              {props.files.length}
-            </span>
-          ) : null}
+          <CountBadge count={props.files.length} />
           {props.optionsControl}
         </div>
       </div>
       {hasDiffStats ? (
-        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border/45 px-3">
+        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-[color:var(--color-border-light)] px-3">
           <DiffStat
             additions={totals.additions}
             deletions={totals.deletions}
@@ -371,7 +370,7 @@ function EditorActivityBar(props: {
   const searchActive = props.sidebarVisible && props.searchActive;
   return (
     <nav
-      className="flex w-12 shrink-0 flex-col items-center border-r border-border/65 app-content-surface"
+      className="flex w-12 shrink-0 flex-col items-center border-r border-border app-content-surface"
       aria-label={t("workspace:editor_editorActivityBar")}
     >
       <ExplorerActivityBarButton
@@ -438,14 +437,21 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
   // query lives here so it survives toggling between sidebar panes.
   const [searchPaneActive, setSearchPaneActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  // The file preview unmounts in Diff/Edit mode. Keep explicit Markdown choices
-  // in the editor shell, scoped to the workspace and file for this session.
+  // The file preview unmounts in Diff/Edit mode. Keep explicit Markdown/HTML
+  // view choices in the editor shell, scoped to the workspace and file for this
+  // session. Markdown defaults to Preview; HTML always defaults to Source.
   const [markdownPreviewModes, setMarkdownPreviewModes] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
+  const [htmlPreviewModes, setHtmlPreviewModes] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
   const markdownPreviewKey = `${props.workspaceRoot ?? ""}\0${props.selectedFilePath ?? ""}`;
   const handleMarkdownPreviewChange = (rendered: boolean) => {
     setMarkdownPreviewModes((current) => new Map(current).set(markdownPreviewKey, rendered));
+  };
+  const handleHtmlPreviewChange = (rendered: boolean) => {
+    setHtmlPreviewModes((current) => new Map(current).set(markdownPreviewKey, rendered));
   };
   const desktopTopBarWindowControlsGutterClassName =
     useDesktopTopBarWindowControlsGutterClassName();
@@ -529,12 +535,11 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     publishRailItems(items);
   }, [filesActive, diffActive, searchActive, publishRailItems]);
   useEffect(() => clearRailItems, [clearRailItems]);
+  // Persist outside the state updater: React may run updaters more than once.
   const toggleChatPaneVisible = () => {
-    setChatPaneVisible((previous) => {
-      const next = !previous;
-      storeEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY, next);
-      return next;
-    });
+    const next = !chatPaneVisible;
+    setChatPaneVisible(next);
+    storeEditorVisibility(EDITOR_CHAT_PANE_VISIBLE_STORAGE_KEY, next);
   };
 
   const stopChatPaneResize = () => {
@@ -558,7 +563,10 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
     chatPaneResizeStateRef.current = null;
   };
 
-  useEffect(() => stopChatPaneResize, [stopChatPaneResize]);
+  // Unmount-only: a dependency on the per-render `stopChatPaneResize` would end an
+  // in-progress drag on every re-render whenever the component is not compiled.
+  const stopChatPaneResizeOnUnmount = useEffectEvent(stopChatPaneResize);
+  useEffect(() => () => stopChatPaneResizeOnUnmount(), []);
 
   const handleChatPaneResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || typeof window === "undefined") {
@@ -671,7 +679,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
             <span className="truncate text-ui-lg font-medium text-foreground">
               {props.projectName ?? t("workspace:editor_workspaceLabel")}
             </span>
-            <span className="hidden truncate text-ui-sm text-muted-foreground/70 sm:inline">
+            <span className="hidden truncate text-ui-sm text-[var(--color-text-foreground-tertiary)] sm:inline">
               {props.workspaceRoot ?? t("workspace:editor_noWorkspace")}
             </span>
           </div>
@@ -789,7 +797,7 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
               },
             }}
           >
-            <main className="flex min-h-[16rem] min-w-0 flex-1 border-b border-border/65 lg:h-full lg:border-b-0">
+            <main className="flex min-h-[16rem] min-w-0 flex-1 border-b border-border lg:h-full lg:border-b-0">
               {/* Keep the diff panel mounted while browsing files: unmounting it
                 drops the parsed patch, diff worker pool, and query subscriptions,
                 which made every Files -> Diff switch a cold multi-second reload. */}
@@ -827,6 +835,8 @@ export function EditorWorkspaceView(props: EditorWorkspaceViewProps) {
                     filePath={props.selectedFilePath}
                     markdownPreviewEnabled={markdownPreviewModes.get(markdownPreviewKey) ?? true}
                     onMarkdownPreviewChange={handleMarkdownPreviewChange}
+                    htmlPreviewEnabled={htmlPreviewModes.get(markdownPreviewKey) ?? false}
+                    onHtmlPreviewChange={handleHtmlPreviewChange}
                     onReferenceInChat={props.onReferenceInChat}
                     onAskWhyInChat={props.onAskWhyInChat}
                     onCommentInChat={props.onCommentInChat}

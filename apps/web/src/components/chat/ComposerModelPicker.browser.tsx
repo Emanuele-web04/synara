@@ -91,13 +91,17 @@ type HarnessProps = {
     typeof ComposerModelPicker
   >["modelOptionsByProviderInstance"];
   lockedProvider?: ProviderKind | null;
-  boundProviderInstance?: React.ComponentProps<typeof ComposerModelPicker>["boundProviderInstance"];
   modelOptionsByProvider?: React.ComponentProps<
     typeof ComposerModelPicker
   >["modelOptionsByProvider"];
   effortControl?: "menu" | "slider";
+  runtimeModelsByProviderInstance?: React.ComponentProps<
+    typeof ComposerModelPicker
+  >["runtimeModelsByProviderInstance"];
   onProviderModelChange?: React.ComponentProps<typeof ComposerModelPicker>["onProviderModelChange"];
   onRefreshModels?: React.ComponentProps<typeof ComposerModelPicker>["onRefreshModels"];
+  collapseAccountName?: boolean;
+  showEffortBars?: boolean;
 };
 
 function Harness(props: HarnessProps) {
@@ -115,7 +119,6 @@ function Harness(props: HarnessProps) {
       provider="codex"
       model={(selectedModel ?? GPT_5_5) as ModelSlug}
       lockedProvider={props.lockedProvider ?? null}
-      boundProviderInstance={props.boundProviderInstance ?? null}
       effortControl={props.effortControl ?? "menu"}
       providers={props.providers ?? [readyProvider("codex"), readyProvider("claudeAgent")]}
       {...(props.providerInstances ? { providerInstances: props.providerInstances } : {})}
@@ -126,8 +129,16 @@ function Harness(props: HarnessProps) {
         ? { modelOptionsByProviderInstance: props.modelOptionsByProviderInstance }
         : {})}
       modelOptionsByProvider={props.modelOptionsByProvider ?? MODEL_OPTIONS_BY_PROVIDER}
+      {...(props.runtimeModelsByProviderInstance
+        ? { runtimeModelsByProviderInstance: props.runtimeModelsByProviderInstance }
+        : {})}
+      runtimeModel={props.runtimeModelsByProviderInstance?.[
+        props.selectedProviderInstanceId ?? "codex"
+      ]?.find((model) => model.slug === (selectedModel ?? GPT_5_5))}
       onProviderModelChange={props.onProviderModelChange ?? vi.fn()}
       {...(props.onRefreshModels ? { onRefreshModels: props.onRefreshModels } : {})}
+      {...(props.collapseAccountName ? { collapseAccountName: true } : {})}
+      {...(props.showEffortBars === undefined ? {} : { showEffortBars: props.showEffortBars })}
       threadId={THREAD_ID}
       modelOptions={modelOptions?.codex}
       prompt={prompt}
@@ -152,6 +163,22 @@ async function mountPicker(
   const screen = await render(<Harness {...harnessProps} />);
   await page.getByRole("button", { name: "Change model and reasoning" }).click();
   return screen;
+}
+
+// Returns whether the event was cancelled, i.e. the menu was kept from scrolling.
+function wheelOver(element: Element, deltaY: number): boolean {
+  const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY });
+  element.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function menuSliderTrack(): HTMLElement {
+  return document.querySelector<HTMLElement>('[role="menu"] [data-slot="slider-track"]')!;
+}
+
+function stickyCodexEffort(): unknown {
+  const options = useComposerDraftStore.getState().stickyModelSelectionByProvider.codex?.options;
+  return (options as CodexModelOptions | undefined)?.reasoningEffort;
 }
 
 function readStoredStars(): unknown {
@@ -334,24 +361,35 @@ describe("ComposerModelPicker", () => {
     }
   });
 
-  it("opens on starred presets and restores model + traits in one click", async () => {
-    const onProviderModelChange = vi.fn();
-    const screen = await mountPicker({ onProviderModelChange }, { reasoningEffort: "medium" }, [
-      { provider: "codex", model: GPT_5_4, effort: "low", fastMode: true, thinking: null },
-    ]);
-    try {
-      await expect
-        .element(page.getByRole("tab", { name: "Starred" }))
-        .toHaveAttribute("aria-selected", "true");
-      await page.getByRole("menuitem", { name: /GPT-5\.4.*Low · Fast/u }).click();
-      expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, {
-        modelOptions: { reasoningEffort: "low", fastMode: true },
-        instanceId: "codex",
-      });
-    } finally {
-      await screen.unmount();
-    }
-  });
+  it.each(["menu", "slider"] as const)(
+    "restores a starred preset and keeps the picker open only in slider mode (%s)",
+    async (effortControl) => {
+      const onProviderModelChange = vi.fn();
+      const screen = await mountPicker(
+        { effortControl, onProviderModelChange },
+        { reasoningEffort: "medium" },
+        [{ provider: "codex", model: GPT_5_4, effort: "low", fastMode: true, thinking: null }],
+      );
+      try {
+        const starred = page.getByRole("tab", { name: "Starred" });
+        await expect.element(starred).toHaveAttribute("aria-selected", "true");
+        await page.getByRole("menuitem", { name: /GPT-5\.4.*Low · Fast/u }).click();
+        expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, {
+          modelOptions: { reasoningEffort: "low", fastMode: true },
+          instanceId: "codex",
+        });
+        if (effortControl === "slider") {
+          await expect
+            .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
+            .toBeVisible();
+        } else {
+          await expect.element(starred).not.toBeInTheDocument();
+        }
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
 
   it("shows the star on every starred model of the provider tab, whatever its traits", async () => {
     const screen = await mountPicker({}, { reasoningEffort: "medium" }, [
@@ -443,7 +481,7 @@ describe("ComposerModelPicker", () => {
   it("renders the effort ladder as a footer slider and commits keyboard steps", async () => {
     const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
     try {
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
       // The slider card owns effort and speed, so their rows are gone.
       expect(page.getByRole("menuitem", { name: /^Effort/u }).elements()).toHaveLength(0);
@@ -457,6 +495,113 @@ describe("ComposerModelPicker", () => {
         provider: "codex",
         options: { reasoningEffort: "high" },
       });
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it.each([true, false])(
+    "steps the menu effort slider one level per wheel notch and clamps (bars %s)",
+    async (showEffortBars) => {
+      const screen = await mountPicker(
+        { effortControl: "slider", showEffortBars },
+        { reasoningEffort: "medium" },
+      );
+      try {
+        const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+
+        for (const expected of ["High", "Extra High", "Extra High"]) {
+          expect(wheelOver(menuSliderTrack(), -100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("xhigh");
+
+        for (const expected of ["High", "Medium", "Low", "Low"]) {
+          expect(wheelOver(menuSliderTrack(), 100)).toBe(true);
+          await expect.element(slider).toHaveAttribute("aria-valuetext", expected);
+        }
+        expect(stickyCodexEffort()).toBe("low");
+
+        // Pinch-zoom passes through untouched.
+        const pinch = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -100,
+          ctrlKey: true,
+        });
+        menuSliderTrack().dispatchEvent(pinch);
+        expect(pinch.defaultPrevented).toBe(false);
+        await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+      } finally {
+        await screen.unmount();
+      }
+    },
+  );
+
+  it("stands the effort bars on the trigger text's baseline at any UI font size", async () => {
+    useComposerDraftStore.getState().setModelSelection(THREAD_ID, {
+      provider: "codex",
+      model: GPT_5_5,
+      options: { reasoningEffort: "medium" },
+    });
+    const root = document.documentElement;
+    // Like the composer footer: a flex row that centers the trigger and the bars.
+    const screen = await render(
+      <div className="flex items-center">
+        <Harness showEffortBars />
+      </div>,
+    );
+    try {
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const bars = page.getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(bars).toBeVisible();
+
+      const measure = () => {
+        // A zero-height inline-block sits on its line's baseline, so its bottom is it.
+        const label = trigger.element().querySelector("[data-composer-model-label]")!;
+        const probe = document.createElement("span");
+        probe.style.display = "inline-block";
+        label.append(probe);
+        const baseline = probe.getBoundingClientRect().bottom;
+        probe.remove();
+        const barBottoms = Array.from(
+          bars.element().querySelectorAll("[data-effort-level-index] span.bg-current"),
+          (bar) => bar.getBoundingClientRect().bottom,
+        );
+        return { baseline, barBottoms };
+      };
+
+      for (const fontSize of ["12px", "17px"]) {
+        root.style.setProperty("--app-font-size-ui-sm", fontSize);
+        await new Promise(requestAnimationFrame);
+        const { baseline, barBottoms } = measure();
+        // GPT-5.5: Low, Medium, High, Extra High.
+        expect(barBottoms).toHaveLength(4);
+        for (const bottom of barBottoms) {
+          expect(Math.abs(bottom - baseline)).toBeLessThanOrEqual(0.5);
+        }
+      }
+    } finally {
+      root.style.removeProperty("--app-font-size-ui-sm");
+      await screen.unmount();
+    }
+  });
+
+  it("leaves wheel scrolling alone elsewhere in the slider menu", async () => {
+    const screen = await mountPicker({ effortControl: "slider" }, { reasoningEffort: "medium" });
+    try {
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      const effortBefore = stickyCodexEffort();
+      const modelRow = page.getByRole("menuitem", { name: /GPT-5\.4/u }).element();
+      const cardLabel = page.getByRole("menu").getByText("Medium", { exact: true }).element();
+      for (const outside of [modelRow, cardLabel]) {
+        expect(wheelOver(outside, -100)).toBe(false);
+        expect(wheelOver(outside, 100)).toBe(false);
+      }
+      await expect.element(slider).toHaveAttribute("aria-valuetext", "Medium");
+      expect(stickyCodexEffort()).toBe(effortBefore);
     } finally {
       await screen.unmount();
     }
@@ -483,7 +628,7 @@ describe("ComposerModelPicker", () => {
 
       await otherModel.click();
       expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_4, { instanceId: "codex" });
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       await expect.element(otherModel).toHaveAttribute("aria-current", "true");
 
@@ -510,7 +655,7 @@ describe("ComposerModelPicker", () => {
       // The covered label keeps sizing the pill; a resize under the cursor would make
       // Base UI cancel the open on mouseup.
       await expect.element(page.getByText("Select effort")).toBeVisible();
-      const slider = page.getByRole("slider", { name: "Reasoning effort" });
+      const slider = page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" });
       await expect.element(slider).toBeVisible();
       expect(trigger.element().getBoundingClientRect().width).toBeCloseTo(closedWidth, 1);
 
@@ -542,10 +687,108 @@ describe("ComposerModelPicker", () => {
       await reset.click();
 
       await expect
-        .element(page.getByRole("slider", { name: "Reasoning effort" }))
+        .element(page.getByRole("menu").getByRole("slider", { name: "Reasoning effort" }))
         .toHaveAttribute("aria-valuetext", "Medium");
       await expect.element(fastToggle).toHaveAttribute("aria-pressed", "false");
       await expect.element(reset).toBeDisabled();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("offers Ultrafast only for the selected account's model and saves the chosen speed", async () => {
+    const model = { slug: GPT_5_5, name: "GPT-5.5", supportsFastMode: true };
+    const props: HarnessProps = {
+      effortControl: "slider",
+      providers: [readyProvider("codex"), WORK_ACCOUNT_STATUS],
+      providerInstances: CODEX_ACCOUNTS,
+      runtimeModelsByProviderInstance: {
+        codex: [
+          {
+            ...model,
+            supportsUltrafastMode: true,
+            fastModeDescription: "2x speed, increased usage",
+          },
+        ],
+        codex_work: [model],
+      },
+    };
+    const screen = await mountPicker(props);
+    try {
+      const speed = page.getByRole("menuitem", { name: "Speed", exact: true });
+      await speed.click();
+      await expect.element(page.getByText("2x speed, increased usage")).toBeVisible();
+      const ultrafast = page.getByRole("menuitemradio", { name: "Ultrafast", exact: true });
+      await ultrafast.click();
+      await expect.element(speed).toHaveAttribute("aria-description", "Ultrafast");
+
+      await speed.click();
+      await expect.element(ultrafast).toHaveAttribute("aria-checked", "true");
+      await page.getByRole("menuitemradio", { name: "Standard", exact: true }).click();
+      await expect.element(speed).toHaveAttribute("aria-description", "Standard");
+
+      await screen.rerender(<Harness {...props} selectedProviderInstanceId="codex_work" />);
+      await expect.element(page.getByRole("button", { name: "Fast mode" })).toBeVisible();
+      await expect.element(speed).not.toBeInTheDocument();
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("shows the Ultrafast badge on the trigger when Ultrafast is selected", async () => {
+    const screen = await mountPicker(
+      {
+        runtimeModelsByProviderInstance: {
+          codex: [
+            { slug: GPT_5_5, name: "GPT-5.5", supportsFastMode: true, supportsUltrafastMode: true },
+          ],
+        },
+      },
+      { serviceTier: "ultrafast" },
+    );
+    try {
+      await expect
+        .element(page.getByRole("button", { name: "Change model and reasoning" }))
+        .toHaveTextContent(/Ultrafast/u);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
+  it("restores a Standard preset when the model offers Ultrafast without Fast", async () => {
+    const onProviderModelChange = vi.fn();
+    const screen = await mountPicker({
+      effortControl: "slider",
+      runtimeModelsByProviderInstance: {
+        codex: [
+          {
+            slug: GPT_5_5,
+            name: "GPT-5.5",
+            supportsFastMode: false,
+            supportsUltrafastMode: true,
+          },
+        ],
+      },
+      onProviderModelChange,
+    });
+    try {
+      await page
+        .getByRole("button", { name: "Star GPT-5.5 with its current effort and speed" })
+        .click();
+      const speed = page.getByRole("menuitem", { name: "Speed", exact: true });
+      await speed.click();
+      await page.getByRole("menuitemradio", { name: "Ultrafast", exact: true }).click();
+      await expect.element(speed).toHaveAttribute("aria-description", "Ultrafast");
+
+      await page.getByRole("tab", { name: "Starred" }).click();
+      await page.getByRole("menuitem", { name: /GPT-5\.5/u }).click();
+      expect(onProviderModelChange).toHaveBeenCalledWith("codex", GPT_5_5, {
+        instanceId: "codex",
+        modelOptions: expect.objectContaining({ fastMode: false }),
+      });
+      expect(onProviderModelChange.mock.lastCall?.[2].modelOptions).not.toHaveProperty(
+        "serviceTier",
+      );
     } finally {
       await screen.unmount();
     }
@@ -634,31 +877,28 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
-  it("names the composer's account on the trigger and dots it with its accent color", async () => {
+  it("collapses the account name to its dot in a narrow footer", async () => {
     const screen = await mountPicker({
       ...multiAccount,
       selectedProviderInstanceId: "codex_work",
-      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, accentColor: "#16a34a" }],
+      providerInstances: [CODEX_ACCOUNTS[0]!, { ...CODEX_ACCOUNTS[1]!, accentColor: "#22c55e" }],
+      collapseAccountName: true,
     });
     try {
-      const trigger = page.getByRole("button", { name: "Change model and reasoning" }).element();
-      const dot = trigger.querySelector<HTMLElement>("[data-accent]");
-      expect(dot?.dataset.accent).toBe("#16a34a");
-      // The account's name is written before the model.
-      expect(trigger.textContent).toContain("Work");
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("dots a lone account that has an accent color without naming it", async () => {
-    const screen = await mountPicker({
-      providerInstances: [{ ...CODEX_ACCOUNTS[0]!, accentColor: "#2563eb" }],
-    });
-    try {
-      const tab = page.getByRole("tab", { name: "Codex", exact: true }).element();
-      expect(tab.textContent).toBe("");
-      expect(tab.querySelector<HTMLElement>("[data-accent]")?.dataset.accent).toBe("#2563eb");
+      const trigger = page.getByRole("button", { name: "Change model and reasoning" });
+      const triggerElement = trigger.element();
+      // Only the colored dot stays on screen; the name moves to the title and assistive tech.
+      expect(triggerElement.querySelector("[data-accent]")).not.toBeNull();
+      expect(trigger.getByText("Work", { exact: true }).elements()).toHaveLength(0);
+      await expect
+        .element(trigger.getByText("Codex · Work", { exact: true }))
+        .toHaveClass("sr-only");
+      await expect.element(trigger).toHaveAttribute("title", "Codex · Work");
+      // The model and effort names never collapse.
+      const modelLabel = triggerElement.querySelector<HTMLElement>("[data-composer-model-label]");
+      expect(modelLabel?.textContent).toBeTruthy();
+      expect(modelLabel?.classList.contains("sr-only")).toBe(false);
+      await expect.element(trigger.getByText("Medium", { exact: true })).toBeVisible();
     } finally {
       await screen.unmount();
     }
@@ -682,25 +922,6 @@ describe("ComposerModelPicker with several accounts", () => {
         .element(page.getByRole("tab", { name: "Codex", exact: true }))
         .toHaveAttribute("aria-selected", "true");
       expect(page.getByRole("tab", { name: "Claude" }).elements()).toHaveLength(0);
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("opens other providers for a handoff but keeps the thread's account", async () => {
-    const screen = await mountPicker({
-      ...multiAccount,
-      boundProviderInstance: { provider: "codex", instanceId: "codex" },
-    });
-    try {
-      // Another provider is pickable: choosing it hands the thread off.
-      await expect
-        .element(page.getByRole("tab", { name: "Claude" }))
-        .not.toHaveAttribute("aria-disabled", "true");
-      // A sibling account of the thread's own provider stays closed.
-      await expect
-        .element(page.getByRole("tab", { name: "Codex · Work", exact: true }))
-        .toHaveAttribute("aria-disabled", "true");
     } finally {
       await screen.unmount();
     }
@@ -755,6 +976,76 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
+  it("loads the starred Pi account on open and makes its dynamic preset selectable", async () => {
+    const piModel = "pi:example" as ModelSlug;
+    const otherPiModel = "pi:another" as ModelSlug;
+    const piInstanceId = "pi_work";
+    const onRefreshModels = vi.fn().mockResolvedValue(undefined);
+    const onProviderModelChange = vi.fn();
+    const props: HarnessProps = {
+      onRefreshModels,
+      onProviderModelChange,
+      providers: [
+        readyProvider("codex"),
+        readyProvider("claudeAgent"),
+        readyProvider("pi"),
+        { ...readyProvider("pi"), instanceId: piInstanceId },
+      ],
+      providerInstances: [
+        CODEX_ACCOUNTS[0]!,
+        { instanceId: "pi", provider: "pi", label: "Pi", enabled: true, isDefault: true },
+        {
+          instanceId: piInstanceId,
+          provider: "pi",
+          label: "Work",
+          enabled: true,
+          isDefault: false,
+        },
+      ],
+    };
+    localStorage.setItem(
+      STARRED_MODELS_STORAGE_KEY,
+      JSON.stringify(
+        [piModel, otherPiModel].map((model) => ({
+          provider: "pi",
+          instanceId: piInstanceId,
+          model,
+          effort: null,
+          fastMode: null,
+          thinking: null,
+        })),
+      ),
+    );
+    const screen = await render(<Harness {...props} />);
+    try {
+      expect(onRefreshModels).not.toHaveBeenCalled();
+      await page.getByRole("button", { name: "Change model and reasoning" }).click();
+      await expect
+        .element(page.getByRole("tab", { name: "Starred" }))
+        .toHaveAttribute("aria-selected", "true");
+      await vi.waitFor(() =>
+        expect(onRefreshModels).toHaveBeenCalledExactlyOnceWith("pi", piInstanceId, "if-stale"),
+      );
+      await screen.rerender(
+        <Harness
+          {...props}
+          modelOptionsByProviderInstance={{
+            [piInstanceId]: [{ slug: piModel, name: "Example Pi" }],
+          }}
+        />,
+      );
+      await page.getByRole("menuitem", { name: /Example Pi/u }).click();
+      expect(onProviderModelChange).toHaveBeenCalledWith(
+        "pi",
+        piModel,
+        expect.objectContaining({ instanceId: piInstanceId }),
+      );
+      expect(onRefreshModels).toHaveBeenCalledTimes(1);
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("offers a started thread only its own account's starred presets", async () => {
     const screen = await mountPicker({ ...multiAccount, lockedProvider: "codex" }, undefined, [
       { provider: "codex", model: GPT_5_4, effort: null, fastMode: null, thinking: null },
@@ -776,7 +1067,7 @@ describe("ComposerModelPicker with several accounts", () => {
     }
   });
 
-  it("invites the user to set up an account that is not signed in", async () => {
+  it("offers sign-in in place for an account that is not signed in", async () => {
     const screen = await mountPicker({
       ...multiAccount,
       providers: [
@@ -791,10 +1082,12 @@ describe("ComposerModelPicker with several accounts", () => {
     });
     try {
       await page.getByRole("tab", { name: "Codex · Work", exact: true }).click();
+      // The picker signs the account in itself instead of sending the user to Settings.
+      await expect.element(page.getByText("Sign in to Codex · Work")).toBeVisible();
       await expect
-        .element(page.getByText("Open provider setup to sign in to this account."))
+        .element(page.getByRole("button", { name: "Sign in", exact: true }))
         .toBeVisible();
-      await expect.element(page.getByRole("button", { name: "Open provider setup" })).toBeVisible();
+      expect(page.getByRole("button", { name: "Open provider setup" }).elements()).toHaveLength(0);
       // Its catalog is not offered while it cannot run.
       expect(page.getByRole("menuitem", { name: /GPT-5 Work/u }).elements()).toHaveLength(0);
     } finally {
@@ -873,16 +1166,24 @@ describe("Claude composer budget suffix", () => {
           prompt=""
           onPromptChange={vi.fn()}
           contextWindowLabel={label === "(1M)" ? runtimeLabel : label}
-          hideModelLabel={compact}
-          hideStatusLabel={compact}
+          hideContextWindowLabel={compact}
+          showEffortBars={!compact}
         />,
       );
       const button = page.getByRole("button", { name: "Change model and reasoning" });
       expect(button.element().textContent).toBe(expected);
+      // A narrow footer hides only "1M"; the model and effort names stay on screen.
+      await expect.element(button.getByText(name, { exact: true })).toBeVisible();
+      await expect.element(button.getByText("High", { exact: true })).toBeVisible();
+      const contextWindow = button.getByText(label, { exact: true }).element();
+      expect(contextWindow.classList.contains("sr-only")).toBe(compact);
       if (compact) {
-        await expect.element(button).toHaveAttribute("title", `Fable 5.1 · High · ${label}`);
-        expect(button.element().getBoundingClientRect().width).toBeLessThan(150);
+        await expect.element(button).toHaveAttribute("title", label);
       }
+      // The effort bars go together with "1M".
+      expect(page.getByRole("slider", { name: "Reasoning effort" }).elements()).toHaveLength(
+        compact ? 0 : 1,
+      );
       await screen.unmount();
     },
   );

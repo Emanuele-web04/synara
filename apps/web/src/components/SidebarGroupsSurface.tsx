@@ -62,6 +62,7 @@ import {
   SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
   SIDEBAR_PROJECT_NAME_CLASS_NAME,
   SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
+  SIDEBAR_EMPTY_STATE_CLASS_NAME,
 } from "../sidebarRowStyles";
 import { useTranslation } from "~/i18n";
 
@@ -82,6 +83,17 @@ const studioAdoptionInFlightIds = new Set<string>();
 export function resetStudioAdoptionDispatchedIdsForTests(): void {
   studioAdoptionDispatchedIds.clear();
   studioAdoptionInFlightIds.clear();
+}
+
+async function unarchiveGroup(projectId: ProjectId) {
+  const api = readNativeApi();
+  if (!api?.projectAgent) return;
+  const overview = await api.projectAgent
+    .unarchiveGroup({ requestId: crypto.randomUUID(), projectId })
+    .catch(() => null);
+  if (overview) {
+    useProjectAgentSummariesStore.getState().applyOverview(overview);
+  }
 }
 
 export function SidebarGroupsSurface({
@@ -172,17 +184,6 @@ export function SidebarGroupsSurface({
     (project) => summariesByProjectId.get(project.id)?.archivedAt != null,
   );
 
-  const unarchiveGroup = async (projectId: ProjectId) => {
-    const api = readNativeApi();
-    if (!api?.projectAgent) return;
-    const overview = await api.projectAgent
-      .unarchiveGroup({ requestId: crypto.randomUUID(), projectId })
-      .catch(() => null);
-    if (overview) {
-      useProjectAgentSummariesStore.getState().applyOverview(overview);
-    }
-  };
-
   // Adopt the legacy Studio container in place: retitle it "Hubs" once so its
   // existing chats stay under it. Idempotent — the row stops matching once renamed.
   // threadsHydrated doubles as the connected-api signal: the hydrated snapshot only
@@ -232,6 +233,7 @@ export function SidebarGroupsSurface({
     groupsWorkspaceRoot,
     homeDir,
     studioWorkspaceRoot,
+    t,
     threadsHydrated,
   ]);
 
@@ -385,7 +387,7 @@ export function SidebarGroupsSurface({
                           </span>
                         </div>
                         {coordinatorConfigured ? null : (
-                          <span className="shrink-0 text-ui-xs text-muted-foreground/70">
+                          <span className="shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
                             {t("computer:setUp")}
                           </span>
                         )}
@@ -441,7 +443,7 @@ export function SidebarGroupsSurface({
                             pinned={coordinatorPinned}
                             presentation="inline"
                             targetLabel="coordinator"
-                            toneClassName="text-muted-foreground/79"
+                            toneClassName="text-[var(--color-text-foreground-tertiary)]"
                             onToggle={(event) => {
                               event.preventDefault();
                               event.stopPropagation();
@@ -489,7 +491,7 @@ export function SidebarGroupsSurface({
               );
             })
           ) : !remoteProjects?.length ? (
-            <div className="px-2 pt-4 text-center text-ui text-muted-foreground/58">
+            <div className={SIDEBAR_EMPTY_STATE_CLASS_NAME}>
               {emptyState === "loading" ? t("workspace:loadingHubs") : t("common:noHubsYet")}
             </div>
           ) : null}

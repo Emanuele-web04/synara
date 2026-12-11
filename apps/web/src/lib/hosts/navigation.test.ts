@@ -19,15 +19,6 @@ describe("the hosts settings pane", () => {
     expect(normalizeSettingsSection("connections")).toBe("connections");
   });
 
-  it("appears in the settings nav", () => {
-    const item = SETTINGS_NAV_ITEMS.find((entry) => entry.id === "connections");
-
-    expect(item).toBeDefined();
-    expect(item?.label).toBe("Connections");
-    expect(item?.description.length).toBeGreaterThan(0);
-    expect(item?.icon.length).toBeGreaterThan(0);
-  });
-
   // A nav item in a group the sidebar does not render is an invisible pane.
   it("sits in a rendered nav group", () => {
     const item = SETTINGS_NAV_ITEMS.find((entry) => entry.id === "connections")!;

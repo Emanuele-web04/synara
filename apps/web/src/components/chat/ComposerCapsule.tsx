@@ -22,7 +22,7 @@ import {
  *  input below it. The radius goes through `--composer-radius` because
  *  `.chat-composer-surface` sets `border-radius` in unlayered CSS. */
 const COMPOSER_CAPSULE_CLASS_NAME = [
-  "chat-composer-surface pointer-events-auto inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border px-2.5 text-ui text-foreground/85 [--composer-radius:9999px]",
+  "chat-composer-surface pointer-events-auto inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border px-2.5 text-ui text-foreground [--composer-radius:9999px]",
   RAISED_SURFACE_BORDER_CLASS_NAME,
   COMPOSER_SURFACE_SHADOW_CLASS_NAME,
 ].join(" ");
@@ -61,8 +61,15 @@ interface ComposerCapsuleProps {
   /** Trailing controls (tip action, dismiss) beside the label. */
   actions?: ReactNode;
   title?: string | undefined;
+  /** Accessible name when the visible label is abbreviated (an action-style capsule). */
+  ariaLabel?: string | undefined;
+  /** Text direction for the label, for user or provider-authored content. */
+  contentDir?: "auto" | "ltr" | "rtl" | undefined;
   role?: string;
   testId?: string;
+  /** Border and text-tone variants (dashed opt-in, muted unavailable). Never a fill:
+   *  the glass background is unlayered CSS that a utility class cannot override. */
+  className?: string | undefined;
 }
 
 export function ComposerCapsule({
@@ -71,21 +78,33 @@ export function ComposerCapsule({
   onClick,
   actions,
   title,
+  ariaLabel,
+  contentDir,
   role,
   testId,
+  className,
 }: ComposerCapsuleProps) {
   const label = (
     <>
       {icon}
-      <span className="min-w-0 truncate">{children}</span>
+      {/* User- or provider-authored labels opt into `dir="auto"` so the first-strong
+          rule owns their direction and the ellipsis lands on their logical end. */}
+      <span className="min-w-0 truncate" dir={contentDir}>
+        {children}
+      </span>
     </>
   );
   if (onClick && !actions) {
     return (
       <button
         type="button"
-        className={cn(COMPOSER_CAPSULE_CLASS_NAME, COMPOSER_CAPSULE_INTERACTIVE_CLASS_NAME)}
+        className={cn(
+          COMPOSER_CAPSULE_CLASS_NAME,
+          COMPOSER_CAPSULE_INTERACTIVE_CLASS_NAME,
+          className,
+        )}
         title={title}
+        aria-label={ariaLabel}
         data-testid={testId}
         onClick={onClick}
       >
@@ -95,8 +114,9 @@ export function ComposerCapsule({
   }
   return (
     <div
-      className={cn(COMPOSER_CAPSULE_CLASS_NAME, actions ? "pr-0.5" : null)}
+      className={cn(COMPOSER_CAPSULE_CLASS_NAME, actions ? "pr-0.5" : null, className)}
       title={title}
+      aria-label={ariaLabel}
       role={role}
       data-testid={testId}
     >

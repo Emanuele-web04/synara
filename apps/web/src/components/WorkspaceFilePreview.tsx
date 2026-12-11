@@ -1,15 +1,16 @@
 import { useTranslation } from "~/i18n";
 // FILE: WorkspaceFilePreview.tsx
 // Purpose: Shared single-file preview (code with syntax highlighting, parsed
-//          markdown, images, PDFs) for workspace files plus absolute local
+//          markdown, images, videos, PDFs) for workspace files plus absolute local
 //          file references reused by editor and right-dock panes.
 // Layer: Web chat presentation component
-// Exports: WorkspaceFilePreview, isMarkdownPreviewablePath
+// Exports: WorkspaceFilePreview, isMarkdownPreviewablePath, isHtmlPreviewablePath
 
 import type { ProjectFileChangeEvent, ProjectReadFileResult } from "@synara/contracts";
 import {
   isSupportedLocalImagePath,
   isSupportedLocalPdfPath,
+  isSupportedLocalVideoPath,
   lowerCaseExtensionOf,
 } from "@synara/shared/localPreviewFiles";
 import {
@@ -18,6 +19,7 @@ import {
   joinWorkspaceRelativePath,
 } from "@synara/shared/path";
 import { isScratchWorkspacePath } from "@synara/shared/threadWorkspace";
+import { isDirectoryPathError } from "@synara/shared/workspacePathErrors";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Component,
@@ -47,6 +49,7 @@ import { formatFileCommentRange, type FileCommentSelection } from "~/lib/fileCom
 import { showFileReferenceContextMenu } from "~/lib/fileReferenceContextMenu";
 import { gitWorkingTreeDiffQueryOptions } from "~/lib/gitReactQuery";
 import { PlusIcon } from "~/lib/icons";
+import { buildLocalImageUrl } from "~/lib/localImageUrls";
 import { toggleMarkdownTaskMarker } from "~/lib/markdownTaskList";
 import { isRpcCapacityExceededError } from "~/lib/expensiveReadRetry";
 import {
@@ -77,17 +80,25 @@ import { useFileLineCommenting } from "./chat/useFileLineCommenting";
 import { WorkspaceFilePreviewHeader } from "./chat/WorkspaceFilePreviewHeader";
 import { TranscriptSelectionAction } from "./chat/TranscriptSelectionAction";
 import { useCodeSelectionAction } from "./chat/useCodeSelectionAction";
+import { HtmlFilePreview } from "./HtmlFilePreview";
 import { LocalImagePreview } from "./LocalImagePreview";
+import { LocalVideoPreview } from "./LocalVideoPreview";
 import { PdfFilePreview } from "./PdfFilePreview";
 import { Skeleton } from "./ui/skeleton";
 import { CodeEditorPane } from "./codeEditor/CodeEditorPane";
 import { useCodeEditorSaveKeyDownHandler } from "./codeEditor/editorSaveShortcut";
 
 const MARKDOWN_PREVIEW_EXTENSIONS = new Set([".markdown", ".md", ".mdx"]);
+const HTML_PREVIEW_EXTENSIONS = new Set([".htm", ".html"]);
 
 export function isMarkdownPreviewablePath(filePath: string): boolean {
   const extension = lowerCaseExtensionOf(filePath);
   return extension !== null && MARKDOWN_PREVIEW_EXTENSIONS.has(extension);
+}
+
+export function isHtmlPreviewablePath(filePath: string): boolean {
+  const extension = lowerCaseExtensionOf(filePath);
+  return extension !== null && HTML_PREVIEW_EXTENSIONS.has(extension);
 }
 
 function parentDirectoryFromPath(path: string): string | null {
@@ -440,7 +451,7 @@ export interface WorkspaceFilePreviewProps {
   workspaceRoot: string | null;
   /**
    * Workspace-relative path of the previewed file. Binary previews (images,
-   * PDFs) may instead be absolute paths outside the workspace — e.g. a
+   * videos, PDFs) may instead be absolute paths outside the workspace — e.g. a
    * session's scratch directory — served by the local-image route, which never
    * touch the workspace-relative file-read RPC.
    */
@@ -455,6 +466,12 @@ export interface WorkspaceFilePreviewProps {
   /** Controlled mode for surfaces that preserve choices across preview remounts. */
   markdownPreviewEnabled?: boolean;
   onMarkdownPreviewChange?: (rendered: boolean) => void;
+  /**
+   * Controlled HTML preview mode. Uncontrolled HTML files always default to
+   * Source-first so untrusted workspace HTML never runs scripts on open.
+   */
+  htmlPreviewEnabled?: boolean;
+  onHtmlPreviewChange?: (rendered: boolean) => void;
   /** Enables guarded editing for complete, supported files inside the workspace. */
   editable?: boolean;
   /** Keeps the file watcher bounded to a currently visible preview surface. */
@@ -465,6 +482,11 @@ export interface WorkspaceFilePreviewProps {
   onAskWhyInChat?: ((reference: ChatFileReference) => void) | undefined;
   onCommentInChat?: ((comment: FileCommentSelection) => void) | undefined;
   onEditFile?: ((filePath: string) => void) | undefined;
+  /**
+   * Runs when the requested path is an existing directory. Return false when
+   * the surface could not route it, so the preview keeps showing the error.
+   */
+  onOpenDirectory?: ((filePath: string) => Promise<boolean> | boolean) | undefined;
 }
 
 export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
@@ -474,7 +496,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const { resolvedTheme } = useTheme();
   const diffThemeName = resolveDiffThemeName(resolvedTheme);
   const contentsRef = useRef<HTMLDivElement>(null);
-  const taskWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const taskWriteQueueRef = useRef<Promise<void> | null>(null);
   const latestTaskWriteVersionRef = useRef({ next: 0, byFile: new Map<string, number>() });
   const taskFileDiskVersionRef = useRef(new Map<string, string>());
   const {
@@ -502,30 +524,41 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const [binaryPreviewErrorKey, setBinaryPreviewErrorKey] = useState<string | null>(null);
   const [binaryPreviewRevision, setBinaryPreviewRevision] = useState(0);
   const [binaryPreviewReloading, setBinaryPreviewReloading] = useState(false);
+  const [htmlPreviewRevision, setHtmlPreviewRevision] = useState(0);
   const filePath = relocatedFullPath ?? requestedFilePath;
   const markdownPreviewDefault = props.markdownPreviewDefault ?? false;
   const fileIsImage = filePath !== null && isSupportedLocalImagePath(filePath);
+  const fileIsVideo = filePath !== null && isSupportedLocalVideoPath(filePath);
   const fileIsPdf = filePath !== null && isSupportedLocalPdfPath(filePath);
+  // Images, videos and PDFs stream through the local-image HTTP route instead
+  // of the text file-read RPC.
+  const fileIsBinaryPreview = fileIsImage || fileIsVideo || fileIsPdf;
   const fileIsLocalAbsolute = filePath !== null && isLocalAbsolutePath(filePath);
   const fileIsWorkspaceRelative = filePath !== null && isWorkspaceRelativePathSafe(filePath);
   const fileIsScratchBinaryPreview =
-    filePath !== null && (fileIsImage || fileIsPdf) && isScratchWorkspacePath(filePath);
+    filePath !== null && fileIsBinaryPreview && isScratchWorkspacePath(filePath);
   const fileNeedsLocalPreviewGrant =
     filePath !== null && fileIsLocalAbsolute && !fileIsScratchBinaryPreview;
   const fileIsMarkdown = filePath !== null && isMarkdownPreviewablePath(filePath);
-  // Per-file overrides of the markdown-preview default, keyed like the
-  // relocation request so each file remembers its own view mode for the
-  // surface's lifetime. Deriving (instead of syncing state in an effect)
-  // means switching files applies that file's choice in the same render, with
-  // no stale-value flash.
+  const fileIsHtml = filePath !== null && isHtmlPreviewablePath(filePath);
+  // Per-file overrides of the preview defaults, keyed like the relocation
+  // request so each file remembers its own view mode for the surface's
+  // lifetime. Deriving (instead of syncing state in an effect) means switching
+  // files applies that file's choice in the same render, with no stale-value
+  // flash. HTML files always default to Source-first.
   const [markdownPreviewOverrides, setMarkdownPreviewOverrides] = useState<
     ReadonlyMap<string, boolean>
   >(() => new Map());
+  const [htmlPreviewOverrides, setHtmlPreviewOverrides] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
   const markdownPreviewKey = `${workspaceRoot ?? ""}\0${filePath ?? ""}`;
   const markdownPreviewEnabled =
     props.markdownPreviewEnabled ??
     markdownPreviewOverrides.get(markdownPreviewKey) ??
     markdownPreviewDefault;
+  const htmlPreviewEnabled =
+    props.htmlPreviewEnabled ?? htmlPreviewOverrides.get(markdownPreviewKey) ?? false;
   const localPreviewGrantQuery = useQuery(
     projectLocalPreviewGrantQueryOptions({
       path: filePath,
@@ -536,19 +569,24 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
     fileNeedsLocalPreviewGrant && isLocalPreviewGrantUsable(localPreviewGrantQuery.data)
       ? (localPreviewGrantQuery.data?.grant ?? null)
       : null;
+  // Keep the player mounted across renewal so a temporary grant outage cannot
+  // discard a loaded frame or its seek position.
+  const videoHadGrant = fileIsVideo && localPreviewGrantQuery.data !== undefined;
   const binaryPreviewKey = `${props.workspaceRoot ?? ""}\0${filePath ?? ""}\0${localPreviewGrant ?? ""}\0${binaryPreviewRevision}`;
+  // A renewed grant must not remount a playing video; LocalVideoPreview adopts
+  // the fresh grant URL itself if the current one stops working.
+  const videoPreviewKey = `${props.workspaceRoot ?? ""}\0${filePath ?? ""}\0${binaryPreviewRevision}`;
   const fileQuery = useQuery(
     projectReadFileQueryOptions({
       cwd: props.workspaceRoot,
       relativePath: filePath,
       previewGrant: localPreviewGrant,
-      // Images and PDFs are binary: they stream through the local-image HTTP
-      // route instead of the text file-read RPC.
+      // Images, videos and PDFs are binary: they stream through the
+      // local-image HTTP route instead of the text file-read RPC.
       enabled:
         liveRevalidationEnabled &&
         filePath !== null &&
-        !fileIsImage &&
-        !fileIsPdf &&
+        !fileIsBinaryPreview &&
         (fileNeedsLocalPreviewGrant ? localPreviewGrant !== null : props.workspaceRoot !== null),
     }),
   );
@@ -558,7 +596,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       : null;
   const watchedWorkspaceRelativePath =
     resolvedWorkspaceRelativePath ??
-    ((fileIsImage || fileIsPdf) &&
+    (fileIsBinaryPreview &&
     workspaceRoot &&
     requestedFilePath &&
     isWorkspaceRelativePathSafe(requestedFilePath)
@@ -577,7 +615,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       // them stale until the window regains focus. Only active variants are
       // re-read, so an idle workspace costs nothing here.
       void refreshGitAfterFileWrite(queryClient, workspaceRoot);
-      if (fileIsImage || fileIsPdf) {
+      if (fileIsBinaryPreview) {
         setBinaryPreviewReloading(true);
         setBinaryPreviewRevision((current) => current + 1);
       }
@@ -589,8 +627,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       }
     },
     [
-      fileIsImage,
-      fileIsPdf,
+      fileIsBinaryPreview,
       queryClient,
       relocationRequestKey,
       requestedFilePath,
@@ -612,10 +649,52 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   // workspace file invalidation restore that priority when the local file is
   // created later.
   const binaryPreviewFailed = binaryPreviewErrorKey === relocationRequestKey;
+  const directoryPathError =
+    (isDirectoryPathError(localPreviewGrantQuery.error) && localPreviewGrantQuery.error) ||
+    (isDirectoryPathError(fileQuery.error) && fileQuery.error) ||
+    null;
+  const directoryRedirectKey = `${relocationRequestKey}\0${directoryPathError?.code ?? ""}`;
+  const [directoryRedirect, setDirectoryRedirect] = useState<{
+    key: string;
+    failed: boolean;
+  } | null>(null);
+  const directoryRedirectStartedRef = useRef<string | null>(null);
+  const directoryRedirectState =
+    directoryRedirect?.key === directoryRedirectKey ? directoryRedirect : null;
+  useEffect(() => {
+    if (!directoryPathError || !props.onOpenDirectory || filePath === null) {
+      return;
+    }
+    if (
+      directoryRedirectState !== null ||
+      directoryRedirectStartedRef.current === directoryRedirectKey
+    ) {
+      return;
+    }
+    directoryRedirectStartedRef.current = directoryRedirectKey;
+    setDirectoryRedirect({ key: directoryRedirectKey, failed: false });
+    void Promise.resolve(props.onOpenDirectory(filePath)).then(
+      (opened) => {
+        if (!opened) {
+          setDirectoryRedirect({ key: directoryRedirectKey, failed: true });
+        }
+      },
+      () => {
+        setDirectoryRedirect({ key: directoryRedirectKey, failed: true });
+      },
+    );
+  }, [
+    directoryPathError,
+    directoryRedirectKey,
+    directoryRedirectState,
+    filePath,
+    props.onOpenDirectory,
+  ]);
   const fileReadFailedWithoutContents =
     fileQuery.isError &&
     fileQuery.data === undefined &&
-    !isRpcCapacityExceededError(fileQuery.error);
+    !isRpcCapacityExceededError(fileQuery.error) &&
+    !isDirectoryPathError(fileQuery.error);
   const outOfRootResolutionEnabled =
     workspaceRoot !== null &&
     requestedFilePath !== null &&
@@ -664,6 +743,8 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
 
   const fileContents = fileQuery.data?.contents ?? "";
   const showMarkdownPreview = fileIsMarkdown && markdownPreviewEnabled;
+  const showHtmlPreview = fileIsHtml && htmlPreviewEnabled;
+  const showRenderedPreview = showMarkdownPreview || showHtmlPreview;
   const editor = useWorkspaceFileEditorBuffer({
     cwd: workspaceRoot,
     filePath,
@@ -696,7 +777,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const lineCount =
     displayedFileContents.length === 0 ? 0 : displayedFileContents.split("\n").length;
   const readOnlyReason =
-    !props.editable || showMarkdownPreview || fileQuery.data === undefined
+    !props.editable || showRenderedPreview || fileQuery.data === undefined
       ? null
       : !fileIsWorkspaceRelative
         ? "Only files inside the project can be edited."
@@ -706,16 +787,19 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
 
   const handleFileReload = useCallback(() => {
     if (!filePath) return;
-    if (fileIsImage || fileIsPdf) {
+    if (fileIsBinaryPreview) {
       setBinaryPreviewReloading(true);
       setBinaryPreviewRevision((current) => current + 1);
       return;
+    }
+    if (fileIsHtml) {
+      setHtmlPreviewRevision((current) => current + 1);
     }
     void refetchFreshProjectFileQuery(queryClient, {
       cwd: workspaceRoot,
       relativePath: filePath,
     });
-  }, [fileIsImage, fileIsPdf, filePath, queryClient, workspaceRoot]);
+  }, [fileIsBinaryPreview, fileIsHtml, filePath, queryClient, workspaceRoot]);
 
   const handleEditBufferReload = editor.reloadFromDisk;
   // Wait for the file read before asking for the working-tree diff: while the
@@ -725,9 +809,8 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
     props.workspaceRoot !== null &&
     resolvedWorkspaceRelativePath !== null &&
     fileQuery.data !== undefined &&
-    !fileIsImage &&
-    !fileIsPdf &&
-    !showMarkdownPreview &&
+    !fileIsBinaryPreview &&
+    !showRenderedPreview &&
     editableDocument === null;
   const workingTreeDiffQuery = useQuery(
     gitWorkingTreeDiffQueryOptions({
@@ -756,7 +839,10 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
     }
   };
   const previewSelectionAction = useCodeSelectionAction({
-    enabled: Boolean(onReferenceInChat && filePath) && (showMarkdownPreview || !editableDocument),
+    enabled:
+      Boolean(onReferenceInChat && filePath) &&
+      !showHtmlPreview &&
+      (showMarkdownPreview || !editableDocument),
     readSelection: readPreviewSelection,
     onCommit: commitPreviewSelection,
   });
@@ -765,7 +851,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   // `.line` resolves to an exact line number (the rendered-markdown view
   // restructures the source and cannot map a row back to a file line).
   const lineCommentingEnabled =
-    Boolean(onCommentInChat && filePath) && !showMarkdownPreview && !editableDocument;
+    Boolean(onCommentInChat && filePath) && !showRenderedPreview && !editableDocument;
   const lineCommenting = useFileLineCommenting({
     enabled: lineCommentingEnabled,
     resetKey: filePath,
@@ -850,7 +936,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
     const writeVersion = latestTaskWriteVersionRef.current.next + 1;
     latestTaskWriteVersionRef.current.next = writeVersion;
     latestTaskWriteVersionRef.current.byFile.set(fileKey, writeVersion);
-    taskWriteQueueRef.current = taskWriteQueueRef.current
+    taskWriteQueueRef.current = (taskWriteQueueRef.current ?? Promise.resolve())
       .catch(() => undefined)
       .then(async () => {
         const result = await api.projects.writeFile({
@@ -876,7 +962,12 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       });
     void taskWriteQueueRef.current;
   };
-  const handleMarkdownPreviewChange = (rendered: boolean) => {
+  const handlePreviewModeChange = (rendered: boolean) => {
+    if (fileIsHtml) {
+      setHtmlPreviewOverrides((current) => new Map(current).set(markdownPreviewKey, rendered));
+      props.onHtmlPreviewChange?.(rendered);
+      return;
+    }
     setMarkdownPreviewOverrides((current) => new Map(current).set(markdownPreviewKey, rendered));
     props.onMarkdownPreviewChange?.(rendered);
   };
@@ -898,8 +989,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const editFile =
     onEditFile &&
     canToggleTasks &&
-    !fileIsImage &&
-    !fileIsPdf &&
+    !fileIsBinaryPreview &&
     filePath !== null &&
     fileQuery.data !== undefined &&
     resolveWorkspaceFileEditorReadOnlyReason(fileQuery.data) === null
@@ -923,7 +1013,17 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       )
     );
   }
-  if (fileNeedsLocalPreviewGrant && !localPreviewGrant) {
+  // A folder reference must leave the text preview instead of rendering a read
+  // error. The surface routes it to Explorer (inside the workspace) or the
+  // external editor (outside), and reports false when neither was possible.
+  if (
+    directoryPathError !== null &&
+    props.onOpenDirectory !== undefined &&
+    directoryRedirectState?.failed !== true
+  ) {
+    return <FilePreviewLoadingState />;
+  }
+  if (fileNeedsLocalPreviewGrant && !localPreviewGrant && !videoHadGrant) {
     if (localPreviewGrantQuery.error) {
       return (
         <PanelStateMessage density="compact" fill="flex" className="items-start justify-start p-3">
@@ -972,17 +1072,37 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
   const showFileReadErrorIndicator =
     hasFileContents && fileReadError !== null && !activeEditBuffer?.error;
 
+  // A rejected Range request may mean the server restarted before the token's
+  // advertised expiry. Fetch a new grant at the point of recovery or download.
+  const resolveGrantedVideoUrl = async (download: boolean) => {
+    const { data: grant } = await localPreviewGrantQuery.refetch({
+      cancelRefetch: false,
+      throwOnError: true,
+    });
+    return buildLocalImageUrl({
+      src: filePath,
+      cwd: props.workspaceRoot ?? undefined,
+      canonicalPath: grant?.canonicalPath,
+      grant: grant?.grant,
+      download,
+      ...(download ? {} : { cacheKey: binaryPreviewRevision }),
+    });
+  };
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col app-content-surface">
       <WorkspaceFilePreviewHeader
         workspaceRoot={props.workspaceRoot}
         filePath={filePath}
         isMarkdown={fileIsMarkdown}
-        markdownPreviewEnabled={showMarkdownPreview}
-        onMarkdownPreviewChange={handleMarkdownPreviewChange}
+        previewKind={fileIsMarkdown ? "markdown" : fileIsHtml ? "html" : null}
+        markdownPreviewEnabled={showRenderedPreview}
+        onMarkdownPreviewChange={handlePreviewModeChange}
         onReferenceInChat={onReferenceInChat}
         onAskWhyInChat={onAskWhyInChat}
-        contentsForCopy={fileIsImage || fileQuery.data === undefined ? null : displayedFileContents}
+        contentsForCopy={
+          fileIsBinaryPreview || fileQuery.data === undefined ? null : displayedFileContents
+        }
         truncated={fileQuery.data?.truncated ?? false}
         onEditFile={editFile}
         dirty={editBufferDirty}
@@ -1000,7 +1120,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
         saving={activeEditBuffer?.saving ?? false}
         onSave={activeEditBuffer ? editor.save : undefined}
         readOnlyReason={readOnlyReason}
-        reloading={fileIsImage || fileIsPdf ? binaryPreviewReloading : fileQuery.isFetching}
+        reloading={fileIsBinaryPreview ? binaryPreviewReloading : fileQuery.isFetching}
         onReload={workspaceRoot && filePath ? handleFileReload : undefined}
       />
       {activeEditBuffer?.error ? (
@@ -1011,7 +1131,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
           <span className="min-w-0 flex-1">{activeEditBuffer.error}</span>
           <button
             type="button"
-            className="shrink-0 rounded-md px-2 py-1 font-medium text-foreground/80 hover:bg-foreground/8"
+            className="shrink-0 rounded-md px-2 py-1 font-medium text-muted-foreground hover:bg-foreground/8"
             onClick={handleEditBufferReload}
           >
             {t("workspace:reloadFromDisk")}
@@ -1020,14 +1140,14 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
       ) : editBufferExternallyChanged ? (
         <div
           role="alert"
-          className="flex shrink-0 items-center gap-3 border-b border-amber-500/25 bg-amber-500/5 px-3 py-2 text-ui-sm text-foreground/80"
+          className="flex shrink-0 items-center gap-3 border-b border-amber-500/25 bg-amber-500/5 px-3 py-2 text-ui-sm text-muted-foreground"
         >
           <span className="min-w-0 flex-1">
             {t("workspace:thisFileChangedOnDiskYourUnsavedEditsAre")}
           </span>
           <button
             type="button"
-            className="shrink-0 rounded-md px-2 py-1 font-medium text-foreground/80 hover:bg-foreground/8"
+            className="shrink-0 rounded-md px-2 py-1 font-medium text-muted-foreground hover:bg-foreground/8"
             onClick={handleEditBufferReload}
           >
             {t("workspace:reloadFromDisk")}
@@ -1038,7 +1158,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
           role={fileReadCapacityError ? "status" : "alert"}
           className={
             fileReadCapacityError
-              ? "flex shrink-0 items-center border-b border-border/60 px-3 py-2 text-ui-sm text-muted-foreground"
+              ? "flex shrink-0 items-center border-b border-border px-3 py-2 text-ui-sm text-muted-foreground"
               : "flex shrink-0 items-center border-b border-destructive/25 bg-destructive/5 px-3 py-2 text-ui-sm text-destructive"
           }
         >
@@ -1076,6 +1196,36 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
             onPreviewError={handleBinaryPreviewError}
           />
         </div>
+      ) : fileIsVideo ? (
+        <div
+          className="editor-file-viewer min-h-0 flex-1 overflow-auto"
+          onContextMenu={handleContentsContextMenu}
+        >
+          <LocalVideoPreview
+            key={videoPreviewKey}
+            src={filePath}
+            cwd={props.workspaceRoot}
+            previewGrant={localPreviewGrant}
+            cacheKey={binaryPreviewRevision}
+            label={basenameOfPath(filePath)}
+            className="min-h-full"
+            videoClassName="max-h-[calc(100vh-13rem)]"
+            resolveRecoveryUrl={
+              fileNeedsLocalPreviewGrant ? () => resolveGrantedVideoUrl(false) : undefined
+            }
+            resolveDownloadUrl={
+              fileNeedsLocalPreviewGrant ? () => resolveGrantedVideoUrl(true) : undefined
+            }
+            onRetry={() => {
+              if (fileNeedsLocalPreviewGrant) {
+                void localPreviewGrantQuery.refetch({ cancelRefetch: false });
+              }
+              handleFileReload();
+            }}
+            onPreviewReady={handleBinaryPreviewReady}
+            onPreviewError={handleBinaryPreviewError}
+          />
+        </div>
       ) : fileQuery.isLoading ? (
         <FilePreviewLoadingState />
       ) : !hasFileContents && fileReadError ? (
@@ -1098,7 +1248,7 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
               contents={activeEditBuffer.contents}
               version={editor.state.version}
               onReferenceInChat={props.onReferenceInChat}
-              hidden={showMarkdownPreview}
+              hidden={showRenderedPreview}
               theme={resolvedTheme}
               saving={activeEditBuffer.saving}
               invalid={activeEditBuffer.error !== null}
@@ -1108,9 +1258,19 @@ export function WorkspaceFilePreview(props: WorkspaceFilePreviewProps) {
               }}
             />
           ) : null}
-          {!activeEditBuffer || !editableDocument || showMarkdownPreview ? (
+          {showHtmlPreview ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <HtmlFilePreview
+                html={displayedFileContents}
+                title={basenameOfPath(filePath)}
+                truncated={fileQuery.data?.truncated ?? false}
+                reloadNonce={htmlPreviewRevision}
+              />
+            </div>
+          ) : !activeEditBuffer || !editableDocument || showMarkdownPreview ? (
             <div
               ref={contentsRef}
+              role="presentation"
               className={cn(
                 "editor-file-viewer min-h-0 flex-1 overflow-auto",
                 showMarkdownPreview && "editor-file-viewer--markdown-preview",

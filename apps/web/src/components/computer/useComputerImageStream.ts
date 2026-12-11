@@ -7,25 +7,20 @@ import {
   stepComputerFrameGate,
   type ComputerFrameGateState,
 } from "../ComputerPanel.logic";
+import { frameReconnectDelayMs, type FrameStreamStatus } from "~/lib/binaryFrameSource";
 import {
   createComputerFrameSource,
   type ComputerFrameSource,
   type ComputerFrameSourceResetReason,
 } from "~/lib/computerFrameSource";
-
-const FRAME_RECONNECT_MAX_DELAY_MS = 5_000;
+import { settleAfter } from "~/lib/settle";
 
 export interface ComputerImageDimensions {
   readonly width: number;
   readonly height: number;
 }
 
-export type ComputerImageStreamStatus =
-  | { readonly kind: "idle" }
-  | { readonly kind: "unsupported" }
-  | { readonly kind: "connecting" }
-  | { readonly kind: "streaming" }
-  | { readonly kind: "error"; readonly message: string };
+export type ComputerImageStreamStatus = FrameStreamStatus;
 
 /**
  * Keeps the previous status object when nothing about it actually changed. A
@@ -102,44 +97,51 @@ export function useComputerImageStream(input: {
       if (!isCurrent() || disposed) return;
       decoding = true;
       let bitmap: ImageBitmap | null = null;
-      try {
-        // The payload is a view over that message's own buffer, and the Blob
-        // constructor copies the bytes it is given, so this is the only copy a
-        // multi-megabyte frame needs. The cast narrows the decoder's
-        // `ArrayBufferLike` to what `Blob` accepts: this buffer came from a
-        // WebSocket message, which is never shared memory.
-        const payload = frame.payload as Uint8Array<ArrayBuffer>;
-        bitmap = await globalThis.createImageBitmap(new Blob([payload], { type: "image/png" }));
-        if (!isCurrent() || disposed) return;
-        const canvas = canvasRef.current;
-        const context = canvas?.getContext("2d");
-        if (!canvas || !context) return;
-        if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-        }
-        const { width, height } = bitmap;
-        setDimensions((previous) =>
-          previous?.width === width && previous.height === height ? previous : { width, height },
-        );
-        context.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height);
-        setCurrentStatus({ kind: "streaming" });
-      } catch (error) {
-        setCurrentStatus({
-          kind: "error",
-          message:
-            error instanceof Error ? error.message : "The computer frame could not be decoded.",
-        });
-        source?.requestResync();
-      } finally {
-        bitmap?.close();
-        decoding = false;
-        if (pendingFrame !== null && isCurrent() && !disposed) {
-          const next = pendingFrame;
-          pendingFrame = null;
-          void decodeFrame(next);
-        }
-      }
+      await settleAfter(
+        async () => {
+          try {
+            // The payload is a view over that message's own buffer, and the Blob
+            // constructor copies the bytes it is given, so this is the only copy a
+            // multi-megabyte frame needs. The cast narrows the decoder's
+            // `ArrayBufferLike` to what `Blob` accepts: this buffer came from a
+            // WebSocket message, which is never shared memory.
+            const payload = frame.payload as Uint8Array<ArrayBuffer>;
+            bitmap = await globalThis.createImageBitmap(new Blob([payload], { type: "image/png" }));
+            if (!isCurrent() || disposed) return;
+            const canvas = canvasRef.current;
+            const context = canvas?.getContext("2d");
+            if (!canvas || !context) return;
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
+            const { width, height } = bitmap;
+            setDimensions((previous) =>
+              previous?.width === width && previous.height === height
+                ? previous
+                : { width, height },
+            );
+            context.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height);
+            setCurrentStatus({ kind: "streaming" });
+          } catch (error) {
+            setCurrentStatus({
+              kind: "error",
+              message:
+                error instanceof Error ? error.message : "The computer frame could not be decoded.",
+            });
+            source?.requestResync();
+          }
+        },
+        () => {
+          bitmap?.close();
+          decoding = false;
+          if (pendingFrame !== null && isCurrent() && !disposed) {
+            const next = pendingFrame;
+            pendingFrame = null;
+            void decodeFrame(next);
+          }
+        },
+      );
     };
 
     const handleFrame = (frame: ComputerFrame) => {
@@ -169,7 +171,7 @@ export function useComputerImageStream(input: {
       if (reason === "closed") {
         setCurrentStatus({ kind: "connecting" });
         reconnectAttempts += 1;
-        const delay = Math.min(500 * 2 ** (reconnectAttempts - 1), FRAME_RECONNECT_MAX_DELAY_MS);
+        const delay = frameReconnectDelayMs(reconnectAttempts);
         reconnectTimer = setTimeout(() => {
           if (disposed || !isCurrent()) return;
           source?.close();

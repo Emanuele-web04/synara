@@ -3,6 +3,7 @@
 // Layer: Web settings UI
 // Exports: ThemePackEditor
 
+import { COARSE_HIT_AREA_TALL_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import { DESKTOP_WINDOW_BLUR_RADIUS_MAX, DESKTOP_WINDOW_BLUR_RADIUS_MIN } from "@synara/contracts";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 import { HexColorPicker } from "react-colorful";
@@ -62,10 +63,20 @@ const WINDOW_MATERIAL_OPTIONS = [
 ] as const;
 const COLOR_PICKER_COMMIT_DELAY_MS = 220;
 
+function clearCommitTimer(timerRef: { current: number | null }): void {
+  if (timerRef.current === null) {
+    return;
+  }
+  window.clearTimeout(timerRef.current);
+  timerRef.current = null;
+}
+
 /** Borderless text action in the editor's header chrome (Copy, Import). */
 const EDITOR_TEXT_ACTION_CLASS_NAME = cn(
-  "rounded-md px-2 py-1 text-ui leading-snug text-[var(--color-text-foreground-secondary)]",
+  "rounded-md px-2 py-1 text-ui leading-snug text-muted-foreground",
   ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
+  FOCUS_RING_CLASS_NAME,
+  COARSE_HIT_AREA_TALL_CLASS_NAME,
 );
 
 export function ThemePackEditor({
@@ -157,7 +168,7 @@ export function ThemePackEditor({
               type="button"
               onClick={() => resetThemeVariant(variant)}
               className={cn(
-                "rounded-md px-1.5 py-0.5 text-ui-sm text-[var(--color-text-foreground-secondary)]",
+                "rounded-md px-1.5 py-0.5 text-ui-sm text-muted-foreground",
                 ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
               )}
             >
@@ -165,7 +176,7 @@ export function ThemePackEditor({
             </button>
           ) : null}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex w-full min-w-0 items-center gap-1 sm:w-auto">
           <ImportThemeDialog variant={variant} onImport={handleImport} />
           <button
             type="button"
@@ -183,7 +194,10 @@ export function ThemePackEditor({
           >
             <SelectTrigger
               size="sm"
-              className={cn(SETTINGS_CONTROL_RADIUS_CLASS_NAME, "ml-1 min-w-52 gap-2")}
+              className={cn(
+                SETTINGS_CONTROL_RADIUS_CLASS_NAME,
+                "ml-1 min-w-0 flex-1 gap-2 sm:min-w-52 sm:flex-none",
+              )}
               aria-label={t("common:codeTheme", { value0: titleLabel })}
             >
               <SelectValue className="flex-1 text-left">
@@ -205,7 +219,7 @@ export function ThemePackEditor({
           </Select>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 text-ui-sm text-[var(--color-text-foreground-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3 text-ui-sm text-muted-foreground">
         <span>{contextLabel}</span>
         {!isActive ? (
           <Button variant="outline" size="xs" onClick={() => setTheme(variant)}>
@@ -294,7 +308,7 @@ export function ThemePackEditor({
         </ThemeRow>
 
         <ThemeRow label={t("common:theme_uiFont")}>
-          <div className="flex flex-col items-end gap-1">
+          <div className="flex min-w-0 flex-col items-end gap-1">
             <FontInput
               value={theme.fonts.ui ?? ""}
               placeholder={t("common:theme_systemDefault")}
@@ -302,7 +316,7 @@ export function ThemePackEditor({
               onChange={(next) => updateThemeFonts(variant, { ui: next.length > 0 ? next : null })}
             />
             {systemUiFont ? (
-              <span className="text-ui-sm text-muted-foreground">
+              <span className="max-w-44 text-end text-ui-sm break-words text-muted-foreground sm:max-w-none sm:whitespace-nowrap">
                 {t("common:useSystemUIFontIsOnThemeFontsAre")}
               </span>
             ) : null}
@@ -421,7 +435,7 @@ function ThemeRow({ label, children }: { label: string; children: React.ReactNod
         "flex min-h-12 items-center justify-between gap-3",
       )}
     >
-      <span className="text-ui leading-snug text-foreground/90">{label}</span>
+      <span className="text-ui leading-snug text-foreground">{label}</span>
       <div className="flex shrink-0 items-center gap-2">{children}</div>
     </div>
   );
@@ -463,19 +477,11 @@ export function ColorPill({
     colorRef.current = color;
   }, [color]);
 
-  const clearCommitTimer = () => {
-    if (commitTimerRef.current === null) {
-      return;
-    }
-    window.clearTimeout(commitTimerRef.current);
-    commitTimerRef.current = null;
-  };
-
   // Explicit undefined check instead of a ref-reading default parameter,
   // which React Compiler does not support yet (it would skip this component).
   const commitColor = (nextInput?: string | null) => {
     const next = nextInput === undefined ? pendingCommitRef.current : nextInput;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     pendingCommitRef.current = null;
     if (!next || next === colorRef.current) {
       return;
@@ -485,7 +491,7 @@ export function ColorPill({
 
   const scheduleCommit = (next: string) => {
     pendingCommitRef.current = next;
-    clearCommitTimer();
+    clearCommitTimer(commitTimerRef);
     commitTimerRef.current = window.setTimeout(() => {
       commitColor(next);
     }, COLOR_PICKER_COMMIT_DELAY_MS);
@@ -493,9 +499,9 @@ export function ColorPill({
 
   useEffect(
     () => () => {
-      clearCommitTimer();
+      clearCommitTimer(commitTimerRef);
     },
-    [clearCommitTimer],
+    [],
   );
 
   // Dragging updates only this local preview; the real theme store is committed
@@ -521,7 +527,7 @@ export function ColorPill({
         <button
           type="button"
           onClick={() => {
-            clearCommitTimer();
+            clearCommitTimer(commitTimerRef);
             pendingCommitRef.current = null;
             setDraftHex(null);
             onReset();
@@ -529,6 +535,9 @@ export function ColorPill({
           className={cn(
             "rounded-md p-1 text-[var(--color-text-foreground-tertiary)]",
             ELEVATED_HOVER_SURFACE_RAISED_TEXT_CLASS_NAME,
+            FOCUS_RING_CLASS_NAME,
+            COARSE_HIT_AREA_TALL_CLASS_NAME,
+            "pointer-coarse:after:-inset-x-1",
           )}
           aria-label={t("common:reset", { value0: ariaLabel })}
           title={t("common:theme_resetToDefault")}

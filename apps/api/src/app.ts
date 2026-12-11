@@ -2,6 +2,7 @@ import { createBillingService } from "./billing/service";
 import { decideRemoteBillingAccess } from "./billing/accessPolicy";
 import { createPolarBillingProvider } from "./billing/polar";
 import { createApnsSender } from "./liveActivities/apns";
+import { createAccountActivity, pruneAccountActivity } from "./accountActivity";
 import { createAccountDeletionService } from "./accountDeletion";
 import { createLiveActivityService } from "./liveActivities/service";
 import { createCloudflareClient } from "./remote/cloudflare";
@@ -16,6 +17,7 @@ import { createAvatarStorage } from "./avatarStorage";
 import type { ApiConfig } from "./config";
 import { createDb } from "./db";
 import { createIdentityAdapters } from "./identity";
+import type { PerfRecorder } from "./perf";
 import type { IdentityAdapters } from "./identity/interfaces";
 import { AVATAR_MAX_BYTES, createV1Routes } from "./routes/v1";
 
@@ -34,7 +36,11 @@ export const API_MAX_BODY_BYTES = 64 * 1024;
 
 export async function createApp(
   config: ApiConfig,
-  dependencies: { createTunnels?: typeof createTunnelCoordinator } = {},
+  dependencies: {
+    createTunnels?: typeof createTunnelCoordinator;
+    /** Opt-in instrumentation (SYNARA_API_PERF=1); absent means no overhead and no headers. */
+    perf?: PerfRecorder;
+  } = {},
 ): Promise<{
   app: Hono;
   identity: IdentityAdapters;
@@ -45,6 +51,7 @@ export async function createApp(
   flushBilling?: () => Promise<void>;
 }> {
   const { db, pool } = createDb(config.databaseUrl);
+  dependencies.perf?.instrumentPool(pool);
   const identity = await createIdentityAdapters(config, db);
   const avatarStorage = config.avatarStorage
     ? createAvatarStorage(config.avatarStorage)
@@ -60,7 +67,11 @@ export async function createApp(
     await pool.end();
     throw error;
   }
+  const accountActivity = config.accountActivityHmacKey
+    ? createAccountActivity(db, config.accountActivityHmacKey)
+    : undefined;
   const accountDeletion = createAccountDeletionService({
+    ...(accountActivity ? { accountActivity } : {}),
     ...(billing ? { billing } : {}),
     db,
     verifier: identity.verifier,
@@ -98,6 +109,7 @@ export async function createApp(
         })
       : undefined;
   const app = new Hono();
+  if (dependencies.perf) app.use("*", dependencies.perf.middleware);
 
   // Before the routes, so no handler ever parses an oversized body. 413 in
   // the documented error shape: `validation_failed` because the cure is the
@@ -127,6 +139,7 @@ export async function createApp(
     "/api/v1",
     createV1Routes({
       accountDeletion,
+      ...(accountActivity ? { accountActivity } : {}),
       ...(billing ? { billing } : {}),
       ...(config.polarBilling
         ? { webCheckoutOrigin: new URL(config.polarBilling.checkoutSuccessUrl).origin }
@@ -203,9 +216,22 @@ export async function createApp(
     flushLiveActivities: () => liveActivities?.flush() ?? Promise.resolve(),
     ...(billing ? { flushBilling: () => billing.flush() } : {}),
     cleanup: async () => {
-      await accountDeletion.flush();
-      await createPairingRendezvous(db, config.apiPublicUrl).cleanup();
-      await tunnels?.cleanup();
+      try {
+        await accountDeletion.flush();
+        await createPairingRendezvous(db, config.apiPublicUrl).cleanup();
+        // Before tunnel cleanup, so a host unlinked here retires its tunnel in the same pass.
+        const retired = await identity.hostKeys.retireStaleHosts();
+        if (retired.superseded > 0 || retired.abandoned > 0) {
+          console.log(
+            `[api] unlinked stale hosts: ${retired.superseded} superseded, ${retired.abandoned} abandoned`,
+          );
+        }
+        await tunnels?.cleanup();
+      } finally {
+        // Retention used to run with every push sweep; a failing sweep above
+        // must not stop it.
+        await Promise.all([liveActivities?.prune(), pruneAccountActivity(db)]);
+      }
     },
   };
 }

@@ -1,7 +1,8 @@
 // FILE: ThreadHoverCardContent.tsx
 // Purpose: Rich hover-card body shown when hovering a sidebar thread/chat row —
 //          the title with a relative time on the header line, then project,
-//          source folder, the remote computer, git branch, worktree identity, pull request,
+//          source folder, the remote computer, git branch, worktree identity, child threads,
+//          pull request,
 //          and the chat's current model rows when available, plus an excerpt of any unsent draft.
 // Layer: Sidebar UI component
 // Exports: ThreadHoverCardContent
@@ -14,7 +15,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { useThreadDraftPreviewText } from "~/composerDraftStore";
 import { useThreadFastModeNotice } from "~/hooks/useThreadFastModeNotice";
-import { GitBranchIcon, GlobeIcon, WorktreeIcon, FolderIcon } from "~/lib/icons";
+import { ChildThreadsIcon, GitBranchIcon, GlobeIcon, WorktreeIcon, FolderIcon } from "~/lib/icons";
 import type { ProjectAppearance } from "~/lib/projectAppearance";
 import type { providerModelsQueryOptions } from "~/lib/providerDiscoveryReactQuery";
 import { resolveThreadModelSummary } from "~/lib/threadModelSummary";
@@ -61,10 +62,12 @@ export type ThreadHoverCardContentProps = {
   status: ThreadStatusPill | null;
   /** Computer a remote chat runs on: the row's connection globe, repeated on the card. */
   hostName?: string | null;
+  /** Agent-created child threads, shown when the nesting setting is on. */
+  childThreadCount?: number;
 };
 
-const META_ROW_CLASS_NAME = `${SIDEBAR_HOVER_CARD_ROW_CLASS_NAME} text-foreground/80`;
-const META_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground/75";
+const META_ROW_CLASS_NAME = `${SIDEBAR_HOVER_CARD_ROW_CLASS_NAME} text-muted-foreground`;
+const META_ICON_CLASS_NAME = "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]";
 // Same sky globe the sidebar rows use to mark a chat on another computer.
 const REMOTE_GLOBE_CLASS_NAME = "size-3.5 shrink-0 text-sky-600 dark:text-sky-400";
 
@@ -115,11 +118,13 @@ function ModelRow({
       {model.fastMode ? (
         <FastModeBadgeIcon
           notice={fastModeNotice}
-          className="size-3.5 shrink-0 text-muted-foreground/75"
+          className="size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]"
         />
       ) : null}
       {model.statusLabel ? (
-        <span className="shrink-0 text-muted-foreground/70">{model.statusLabel}</span>
+        <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">
+          {model.statusLabel}
+        </span>
       ) : null}
     </span>
   );
@@ -141,6 +146,7 @@ export function ThreadHoverCardContent({
   modelCatalogQueryOptions,
   status,
   hostName = null,
+  childThreadCount = 0,
 }: ThreadHoverCardContentProps) {
   const { t } = useTranslation();
   const hasMeta =
@@ -151,7 +157,8 @@ export function ThreadHoverCardContent({
     Boolean(worktreeName) ||
     Boolean(pullRequest) ||
     Boolean(model) ||
-    Boolean(status);
+    Boolean(status) ||
+    childThreadCount > 0;
 
   return (
     <div
@@ -168,7 +175,7 @@ export function ThreadHoverCardContent({
           ) : null}
         </span>
         {timeLabel ? (
-          <span className="shrink-0 text-ui-xs tabular-nums text-muted-foreground/55">
+          <span className="shrink-0 text-ui-xs tabular-nums text-[var(--color-text-foreground-tertiary)]">
             {timeLabel}
           </span>
         ) : null}
@@ -193,7 +200,7 @@ export function ThreadHoverCardContent({
             <MetaRow
               icon={
                 projectCwd ? (
-                  <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground/75">
+                  <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]">
                     <ProjectSidebarIcon
                       cwd={projectCwd}
                       expanded={false}
@@ -229,6 +236,11 @@ export function ThreadHoverCardContent({
           {worktreeName ? (
             <MetaRow icon={<WorktreeIcon className={META_ICON_CLASS_NAME} aria-hidden />}>
               {worktreeName}
+            </MetaRow>
+          ) : null}
+          {childThreadCount > 0 ? (
+            <MetaRow icon={<ChildThreadsIcon className={META_ICON_CLASS_NAME} aria-hidden />}>
+              {t("workspace:childThreadCount", { count: childThreadCount })}
             </MetaRow>
           ) : null}
           {pullRequest ? <PullRequestRow pr={pullRequest} onOpen={onOpenPullRequest} /> : null}

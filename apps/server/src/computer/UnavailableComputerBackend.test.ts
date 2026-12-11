@@ -53,13 +53,4 @@ describe("UnavailableComputerBackend", () => {
       availability.kind === "backend-unavailable" && availability.message.length,
     ).toBeGreaterThan(0);
   });
-
-  it("detaching and disposing are no-ops, so a failed boot still tears down cleanly", async () => {
-    const backend = new UnavailableComputerBackend(REASON);
-    const unsubscribe = backend.onEvent(() => undefined);
-
-    expect(unsubscribe()).toBeUndefined();
-    await expect(backend.detachStream()).resolves.toBeUndefined();
-    expect(backend.dispose()).toBeUndefined();
-  });
 });

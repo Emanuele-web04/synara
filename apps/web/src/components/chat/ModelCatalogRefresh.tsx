@@ -8,11 +8,13 @@ import type { ProviderModelCatalog } from "../../hooks/useProviderModelCatalog";
 import { RefreshCwIcon } from "~/lib/icons";
 import { Button } from "../ui/button";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 export function ModelCatalogRefresh(props: {
   provider: ProviderKind;
   instanceId: ProviderInstanceId;
   onRefresh: ProviderModelCatalog["refreshModels"];
+  silent?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -27,17 +29,22 @@ export function ModelCatalogRefresh(props: {
       inFlight.current = true;
       const currentRequest = ++requestId.current;
       setPending(true);
-      try {
-        await onRefresh(provider, instanceId, mode);
-        if (requestId.current === currentRequest) setFailed(false);
-      } catch {
-        if (requestId.current === currentRequest) setFailed(true);
-      } finally {
-        if (requestId.current === currentRequest) {
-          inFlight.current = false;
-          setPending(false);
-        }
-      }
+      await settleAfter(
+        async () => {
+          try {
+            await onRefresh(provider, instanceId, mode);
+            if (requestId.current === currentRequest) setFailed(false);
+          } catch {
+            if (requestId.current === currentRequest) setFailed(true);
+          }
+        },
+        () => {
+          if (requestId.current === currentRequest) {
+            inFlight.current = false;
+            setPending(false);
+          }
+        },
+      );
     },
     [provider, instanceId, onRefresh],
   );
@@ -51,7 +58,7 @@ export function ModelCatalogRefresh(props: {
     };
   }, [provider, instanceId]);
 
-  if (!failed) return null;
+  if (!failed || props.silent) return null;
 
   return (
     <div className="flex items-center justify-end gap-2 border-t border-border px-2 py-1">

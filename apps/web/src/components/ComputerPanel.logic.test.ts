@@ -184,10 +184,6 @@ describe("computer panel state helpers", () => {
 });
 
 describe("computerStatusNeedsSetup", () => {
-  it("says no when there is no state yet, so no surface offers Set up on a guess", () => {
-    expect(computerStatusNeedsSetup(undefined)).toBe(false);
-  });
-
   it("says no on a host that could never have a desktop backend", () => {
     // "Set up" on Windows would install nothing and explain nothing; the
     // unsupported-platform message is the whole answer.

@@ -65,8 +65,8 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   );
   const analytics = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.2.3-beta.1",
+    channel: "remote",
+    appVersion: "1.2.3-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -119,8 +119,8 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   writeFileSync(currentOrphan, "private interrupted write");
   const restored = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.2.3-beta.1",
+    channel: "remote",
+    appVersion: "1.2.3-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -133,10 +133,10 @@ it("defaults off, reconstructs allowlisted events, and clears queued data on opt
   expect(body.events[0]).toMatchObject({
     v: 1,
     installId: secondInstallId,
-    channel: "beta",
+    channel: "remote",
     surface: "desktop",
     platform: "darwin",
-    appVersion: "1.2.3-beta.1",
+    appVersion: "1.2.3-remote.1",
     event: "turn.completed",
     outcome: "succeeded",
     inputTokens: 120,
@@ -309,6 +309,52 @@ it("rejects invalid enums and out-of-range counters before they enter the queue"
   analytics.dispose();
 });
 
+it("sends a turn failure category and HTTP status only for turns that ended badly", async () => {
+  const homeDir = makeRoot();
+  const fetcher = vi.fn(
+    async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }),
+  );
+  const analytics = createPrimaryAnalytics({
+    homeDir,
+    channel: "stable",
+    appVersion: "1.0.0",
+    platform: "darwin",
+    fetcher,
+  });
+  analytics.setEnabled(true);
+  // Unknown categories, out-of-range statuses, a status without a category, and a
+  // category on a successful turn never enter the queue.
+  analytics.track({ event: "turn.completed", outcome: "failed", failure: "invented" } as never);
+  analytics.track({
+    event: "turn.completed",
+    outcome: "failed",
+    failure: "edge_blocked",
+    httpStatus: 700,
+  });
+  analytics.track({ event: "turn.completed", outcome: "failed", httpStatus: 403 });
+  analytics.track({ event: "turn.completed", outcome: "succeeded", failure: "auth" });
+  analytics.track({ event: "chat.request", outcome: "failed", failure: "auth" });
+  await analytics.flush();
+  expect(fetcher).not.toHaveBeenCalled();
+  analytics.track({
+    event: "turn.completed",
+    outcome: "failed",
+    provider: "claude",
+    failure: "edge_blocked",
+    httpStatus: 403,
+  });
+  analytics.track({ event: "turn.completed", outcome: "cancelled", failure: "network" });
+  await analytics.flush();
+  const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as {
+    events: Array<Record<string, unknown>>;
+  };
+  expect(body.events).toHaveLength(2);
+  expect(body.events[0]).toMatchObject({ failure: "edge_blocked", httpStatus: 403 });
+  expect(body.events[1]).toMatchObject({ outcome: "cancelled", failure: "network" });
+  expect(body.events[1]).not.toHaveProperty("httpStatus");
+  analytics.dispose();
+});
+
 it("aborts an in-flight send immediately when consent is withdrawn", async () => {
   const homeDir = makeRoot();
   const request = { signal: null as AbortSignal | null };
@@ -382,8 +428,8 @@ it("drops malformed persisted event UUIDs before they can poison a send batch", 
   );
   const analytics = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.0.0-beta.1",
+    channel: "remote",
+    appVersion: "1.0.0-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -397,8 +443,8 @@ it("drops malformed persisted event UUIDs before they can poison a send batch", 
 
   const restored = createPrimaryAnalytics({
     homeDir,
-    channel: "beta",
-    appVersion: "1.0.0-beta.1",
+    channel: "remote",
+    appVersion: "1.0.0-remote.1",
     platform: "darwin",
     fetcher,
   });
@@ -418,8 +464,10 @@ it("keeps opt-out in memory after a persistence error and retries durable opt-ou
     channel: "stable",
     appVersion: "1.0.0",
     platform: "linux",
+    defaultEnabled: true,
     fetcher: vi.fn(async () => new Response(null, { status: 204 })),
   });
+  expect(analytics.getState()).toEqual({ enabled: true });
   analytics.setEnabled(true);
   analytics.track({ event: "app.open", outcome: "succeeded" });
 
@@ -436,6 +484,7 @@ it("keeps opt-out in memory after a persistence error and retries durable opt-ou
     channel: "stable",
     appVersion: "1.0.0",
     platform: "linux",
+    defaultEnabled: true,
   });
   expect(restored.getState()).toEqual({ enabled: false });
   expect(existsSync(join(analyticsDir, "install-id"))).toBe(false);
@@ -989,5 +1038,28 @@ it("emits the independent shared native UUID vectors from the real desktop sende
       surface: "desktop",
       platform: "darwin",
     });
+  }
+});
+
+it("keeps zero periodic timers active when analytics is disabled", async () => {
+  vi.useFakeTimers();
+  const homeDir = makeRoot();
+  const fetcher = vi.fn(
+    async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 204 }),
+  );
+  const analytics = createPrimaryAnalytics({
+    homeDir,
+    channel: "stable",
+    appVersion: "1.7.5",
+    platform: "darwin",
+    fetcher,
+  });
+  try {
+    analytics.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(analytics.getState()).toEqual({ enabled: false });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    analytics.dispose();
   }
 });

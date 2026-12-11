@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import { SidebarProvider } from "../ui/sidebar";
 import { RightDock } from "./RightDock";
 import type { RightDockThreadState } from "../../rightDockStore.logic";
 
@@ -40,8 +41,22 @@ const makeFilePane = (id: string) => ({
 
 function renderDock(content: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
-  return render(<QueryClientProvider client={client}>{content}</QueryClientProvider>);
+  // RightDock reads the app's left sidebar (ChatShell's provider) for the traffic-light gutter.
+  return render(
+    <QueryClientProvider client={client}>
+      <SidebarProvider>{content}</SidebarProvider>
+    </QueryClientProvider>,
+  );
 }
+
+const resize = async (delta: number) => {
+  const rail = page.getByRole("button", { name: "Resize Sidebar" });
+  await rail.dropTo(rail, {
+    sourcePosition: { x: 4, y: 300 },
+    targetPosition: { x: 4 - delta, y: 300 },
+    force: true,
+  });
+};
 
 it.each(["browser", "terminal"] as const)(
   "remembers the resized %s dock across thread switches, collapse and remount",
@@ -99,14 +114,6 @@ it.each(["browser", "terminal"] as const)(
           .querySelector<HTMLElement>("[data-slot='sidebar-container']")!
           .getBoundingClientRect().width,
       );
-    const resize = async (delta: number) => {
-      const rail = page.getByRole("button", { name: "Resize Sidebar" });
-      await rail.dropTo(rail, {
-        sourcePosition: { x: 4, y: 300 },
-        targetPosition: { x: 4 - delta, y: 300 },
-        force: true,
-      });
-    };
     try {
       await expect.poll(measure).toBe(500);
       await resize(100);
@@ -400,21 +407,22 @@ it("keeps each file tab mounted so switching tabs preserves its scroll position"
   await screen.unmount();
 });
 
+const pane = (id: string) => ({
+  id,
+  kind: "file" as const,
+  filePath: id + ".md",
+  threadId: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  pullRequestProjectId: null,
+  pullRequestRepository: null,
+  pullRequestNumber: null,
+  pullRequestInitialTab: null,
+});
+
 it("keeps the whole dock maximized across selecting, opening and closing documents", async () => {
   await page.viewport(1280, 800);
   const { useState } = await import("react");
-  const pane = (id: string) => ({
-    id,
-    kind: "file" as const,
-    filePath: id + ".md",
-    threadId: null,
-    diffTurnId: null,
-    diffFilePath: null,
-    pullRequestProjectId: null,
-    pullRequestRepository: null,
-    pullRequestNumber: null,
-    pullRequestInitialTab: null,
-  });
   function Harness() {
     const [state, setState] = useState<RightDockThreadState>({
       open: true,
@@ -599,52 +607,6 @@ it("restores host accessibility on resize, thread changes, collapse and final cl
   await screen.unmount();
   expect(covered.inert).toBe(false);
   expect(covered.style.visibility).toBe("");
-});
-
-it("offers maximize for every pane kind, not only documents", async () => {
-  await page.viewport(1280, 800);
-  const state: RightDockThreadState = {
-    open: true,
-    activePaneId: "terminal",
-    panes: [
-      {
-        id: "terminal",
-        kind: "terminal",
-        filePath: null,
-        threadId: null,
-        diffTurnId: null,
-        diffFilePath: null,
-        pullRequestProjectId: null,
-        pullRequestRepository: null,
-        pullRequestNumber: null,
-        pullRequestInitialTab: null,
-      },
-    ],
-  };
-  const screen = await renderDock(
-    <div style={{ display: "flex", width: 1000, height: 600 }}>
-      <div style={{ flex: 1 }}>Chat continues</div>
-      <RightDock
-        state={state}
-        minWidth={300}
-        defaultWidth="500px"
-        shouldAcceptWidth={() => true}
-        addMenuKinds={[]}
-        onClosePane={() => {}}
-        onCollapse={() => {}}
-        onOpenChange={() => {}}
-        onAddPane={() => {}}
-        renderPane={() => <div data-testid="terminal-pane">Terminal</div>}
-      />
-    </div>,
-  );
-  const pane = document.querySelector<HTMLElement>('[data-testid="terminal-pane"]')!;
-  const container = pane.closest<HTMLElement>('[data-slot="sidebar-container"]')!;
-  await screen.getByRole("button", { name: "Maximize panel", exact: true }).click();
-  await expect.poll(() => container.getBoundingClientRect().width).toBe(1000);
-  await screen.getByRole("button", { name: "Restore panel", exact: true }).click();
-  await expect.poll(() => container.getBoundingClientRect().width).toBeLessThan(1000);
-  await screen.unmount();
 });
 
 it("opens at half the shell by default and at the host's share when it asks for one", async () => {

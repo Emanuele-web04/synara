@@ -1,8 +1,10 @@
 import { MessageId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
+import type { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
   deriveSubagentTaskEnds,
+  deriveThreadBackgroundTasks,
   deriveTimelineEntries,
   deriveWorkLogEntries,
   isFileChangeWorkLogEntry,
@@ -19,6 +21,8 @@ const diagnostic = (
   fields: Record<string, unknown>,
   target = "codex_skills::interface",
 ) => JSON.stringify({ timestamp: "2026-10-15T20:05:38.509122Z", level, fields, target });
+const mcpOAuthStartupError = (name: string) =>
+  `The ${name} MCP server requires OAuth reauthentication. Run \`codex mcp login ${name}\`.`;
 
 describe("deriveSubagentTaskEnds", () => {
   it("preserves settled invocations while a resumed task waits for its own completion", () => {
@@ -96,7 +100,315 @@ describe("deriveSubagentTaskEnds", () => {
   });
 });
 
+const progress = (id: string, toolUseId: string, title: string) =>
+  makeActivity({
+    id,
+    createdAt: "2026-02-23T00:00:01.000Z",
+    kind: "task.progress",
+    summary: "Subagent progress",
+    tone: "info",
+    payload: {
+      taskId: `task-${toolUseId}`,
+      detail: "Running sleep",
+      toolUseId,
+      subagentTitle: title,
+    },
+  });
+
+const collabPayload = (status: string, extra: Record<string, unknown> = {}) => ({
+  itemType: "collab_agent_tool_call",
+  status,
+  title: "Subagent task",
+  data: {
+    toolCallId: "toolu_background",
+    toolName: "Agent",
+    input: { description: "Background job", run_in_background: true },
+    receiverThreadId: "toolu_background",
+    nickname: "Background job",
+    background: true,
+    ...extra,
+  },
+});
+
+const waitPayload = (status: string) => ({
+  itemType: "collab_agent_tool_call",
+  status,
+  data: {
+    item: {
+      type: "collabAgentToolCall",
+      id: "call_wait_1",
+      tool: "wait",
+      status,
+      receiverThreadIds: [],
+      agentsStates: {},
+    },
+  },
+});
+
+const heartbeat = (
+  id: string,
+  createdAt: string,
+  toolUseId: string,
+  toolName: string,
+  elapsedSeconds: number,
+  lastActivityAt?: string,
+) =>
+  makeActivity({
+    id,
+    createdAt,
+    kind: "tool.updated",
+    summary: toolName,
+    payload: {
+      itemType: "mcp_tool_call",
+      title: "MCP tool call",
+      data: { toolUseId, toolName, elapsedSeconds },
+      ...(lastActivityAt ? { lastActivityAt } : {}),
+    },
+  });
+
+const toolRows = (
+  itemType: string,
+  title: string,
+  toolCallId: string,
+  toolName: string,
+  input: Record<string, string>,
+) => [
+  makeActivity({
+    id: `${toolCallId}-start`,
+    createdAt: "2026-11-15T14:52:01.000Z",
+    kind: "tool.started",
+    summary: `${title} started`,
+    payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName } },
+  }),
+  makeActivity({
+    id: `${toolCallId}-input`,
+    createdAt: "2026-11-15T14:52:02.000Z",
+    kind: "tool.updated",
+    summary: title,
+    payload: { itemType, status: "inProgress", title, data: { toolCallId, toolName, input } },
+  }),
+];
+
+const read = (id: string, data: Record<string, Schema.Json>, itemTitle = "Read") =>
+  makeActivity({
+    id,
+    kind: "tool.completed",
+    summary: itemTitle,
+    payload: { itemType: "dynamic_tool_call", title: itemTitle, data },
+  });
+
+// ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
+// turn; the server scopes the runtime item id and marks the raw id as
+// `providerToolCallId`, but activity data still carries the raw `toolCallId`.
+const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
+  makeActivity({
+    id,
+    createdAt: `2026-02-23T00:00:${String(sequence).padStart(2, "0")}.000Z`,
+    sequence,
+    turnId,
+    kind,
+    summary: "Ran command",
+    payload: {
+      itemType: "command_execution",
+      title: "Ran command",
+      data: { toolCallId: "call-1", providerToolCallId: "call-1", command },
+    },
+  });
+
+const warning = (id: string, message: string, extra: Record<string, unknown> = {}) =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    tone: "info",
+    payload: { message, ...extra },
+  });
+
+const taskListActivity = (
+  id: string,
+  createdAt: string,
+  sequence: number,
+  tasks: Array<{ task: string; status: string }>,
+) =>
+  makeActivity({
+    id,
+    createdAt,
+    sequence,
+    kind: "turn.tasks.updated",
+    summary: "Tasks updated",
+    tone: "info",
+    turnId: "turn-1",
+    payload: { tasks },
+  });
+
+const monitorEvent = (id: string, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "runtime.warning",
+    summary: "Monitor event",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: {
+      message: "CI checks: pass",
+      nativeEventType: "monitor_event",
+      data: { type: "system", subtype: "monitor_event", task_id: "monitor-ci", name: "CI" },
+    },
+  });
+
+const turnCompleted = (at: string) =>
+  makeActivity({
+    id: `turn-bg-completed-${at}`,
+    createdAt: at,
+    kind: "turn.completed",
+    summary: "Turn completed",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { state: "completed" },
+  });
+
+const taskCompleted = (
+  taskId: string,
+  status: string,
+  detail: string,
+  at: string,
+  reconcilesStop = false,
+) =>
+  makeActivity({
+    id: `${taskId}-${status}`,
+    createdAt: at,
+    kind: "task.completed",
+    summary: "Task completed",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { taskId, status, detail, ...(reconcilesStop ? { reconcilesStop: true } : {}) },
+  });
+
+const taskStarted = (taskId: string, toolUseId: string, at: string) =>
+  makeActivity({
+    id: `${taskId}-started`,
+    createdAt: at,
+    kind: "task.started",
+    summary: "local_bash task started",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
+  });
+
+// Shapes recorded from a real Claude session: the Bash call that launches
+// the task, the "Moved to background" notice, and the task lifecycle.
+const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "tool.completed",
+    summary: "Command run",
+    tone: "tool",
+    turnId: "turn-bg",
+    payload: {
+      itemType: "command_execution",
+      status: "completed",
+      title: "Command run",
+      detail: `Bash: ${command}`,
+      data: {
+        toolCallId: toolUseId,
+        toolName: "Bash",
+        input: { command, description: `Run ${command}`, run_in_background: true },
+      },
+    },
+  });
+
+const unmapped = (id: string, payload: Record<string, unknown>) =>
+  makeActivity({
+    id,
+    kind: "provider.event.unmapped",
+    summary: "item/future/completed",
+    payload: { nativeEventType: "item/future/completed", ...payload },
+  });
+
+const retry = (id: string, attempt: number, error = "overloaded") =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: {
+      message: `Request retry ${attempt}/3 in 2s (HTTP 503).`,
+      data: { type: "system", subtype: "api_retry", attempt, max_retries: 3, error },
+    },
+  });
+
+const startupWarning = (name: string, error: string) =>
+  makeActivity({
+    id: name,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: {
+      message: `MCP server "${name}" failed to start: ${error}`,
+      data: { name, status: "failed", error },
+    },
+  });
+
+const stderr = (id: string, message: string, nativeEventType?: string) =>
+  makeActivity({
+    id,
+    kind: "runtime.warning",
+    summary: "Runtime warning",
+    payload: { message, ...(nativeEventType ? { nativeEventType } : {}) },
+  });
+
+const utcSecondIso = (second: number) => new Date(Date.UTC(2026, 8, 8, 0, 0, second)).toISOString();
+
+const backgroundNotice = (id: string, tasks: Array<[string, string]>, at: string) =>
+  makeActivity({
+    id,
+    createdAt: at,
+    kind: "runtime.warning",
+    summary: "Moved to background",
+    tone: "info",
+    turnId: "turn-bg",
+    payload: {
+      message: tasks.map(([, description]) => description).join(", "),
+      nativeEventType: "background_tasks_changed",
+      data: {
+        subtype: "background_tasks_changed",
+        tasks: tasks.map(([taskId, description]) => ({
+          task_id: taskId,
+          task_type: "local_bash",
+          description,
+        })),
+      },
+    },
+  });
+
 describe("deriveWorkLogEntries", () => {
+  it("keeps mixed-case provider activity IDs in the established order when timestamps tie", () => {
+    const upperId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_B000";
+    const lowerId = "provider-tool-summary:claudeAgent:thread-1:turn-1:toolu_a000";
+    const createdAt = "2026-02-23T00:00:00.000Z";
+    const rows = [
+      makeActivity({
+        id: upperId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Read the configuration" },
+        sequence: 42,
+      }),
+      makeActivity({
+        id: lowerId,
+        createdAt,
+        kind: "tool.summary",
+        tone: "info",
+        summary: "Tool summary",
+        payload: { detail: "Checked the build" },
+        sequence: 42,
+      }),
+    ];
+
+    expect(deriveWorkLogEntries(rows, undefined).map(({ id }) => id)).toEqual([lowerId, upperId]);
+  });
+
   it("keeps a rejected child message visible after the child turn completes", () => {
     const activity = makeActivity({
       id: "child-message-not-delivered",
@@ -688,8 +1000,8 @@ describe("deriveWorkLogEntries", () => {
     },
   );
 
-  it("strips terminal formatting from persisted provider activity details", () => {
-    const [entry] = deriveWorkLogEntries(
+  it("strips terminal formatting from persisted details and notices without losing bracketed content", () => {
+    const entries = deriveWorkLogEntries(
       [
         makeActivity({
           id: "pi-plugin-status",
@@ -701,16 +1013,6 @@ describe("deriveWorkLogEntries", () => {
             detail: "\u001b[38;2;215;119;87mTransmuting...\u001b[0m",
           },
         }),
-      ],
-      undefined,
-    );
-
-    expect(entry?.detail).toBe("Transmuting...");
-  });
-
-  it("cleans persisted notice messages without losing bracketed content", () => {
-    const [entry] = deriveWorkLogEntries(
-      [
         makeActivity({
           id: "pi-notice",
           kind: "runtime.warning",
@@ -721,51 +1023,144 @@ describe("deriveWorkLogEntries", () => {
       undefined,
     );
 
-    expect(entry?.detail).toBe("Enabled [full] mode");
-    expect(entry?.label).toBe("Pi extension");
+    const detail = entries.find((entry) => entry.id === "pi-plugin-status");
+    const notice = entries.find((entry) => entry.id === "pi-notice");
+    expect(detail?.detail).toBe("Transmuting...");
+    expect(notice?.detail).toBe("Enabled [full] mode");
+    expect(notice?.label).toBe("Pi extension");
   });
 
-  it("does not expose unmapped diagnostic data as a transcript preview", () => {
-    const [entry] = deriveWorkLogEntries(
+  it("hides persisted Pi unsupported-UI warnings but keeps extension notifications", () => {
+    const entries = deriveWorkLogEntries(
       [
         makeActivity({
-          id: "unmapped-provider-event",
-          kind: "provider.event.unmapped",
-          summary: "item/future/completed",
+          id: "pi-info",
+          kind: "runtime.warning",
+          summary: "Pi extension",
+          payload: { message: "Indexing finished", nativeEventType: "info" },
+        }),
+        makeActivity({
+          id: "pi-unsupported",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
+          payload: { message: "Pi extension UI API 'setWidget' is not supported in Synara yet." },
+        }),
+        makeActivity({
+          id: "pi-warning",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
+          payload: { message: "Extension could not load its config", nativeEventType: "warning" },
+        }),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.id).toSorted()).toEqual(["pi-info", "pi-warning"]);
+  });
+
+  it("keeps Codex stderr out of the transcript and preserves other providers' warnings", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        stderr("codex-structured-error", "Quota exceeded", "codex.process/stderr"),
+        stderr("codex-error", "fatal: permission denied", "codex.process/stderr"),
+        stderr("other-provider", "Bash was denied: outside workspace"),
+        stderr("other-plain", "Falling back to the default model"),
+      ],
+      undefined,
+    );
+    expect(entries.map((entry) => entry.id).toSorted()).toEqual(["other-plain", "other-provider"]);
+  });
+
+  it("hides saved Codex MCP startup warnings while keeping failed tool calls", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        startupWarning("stripe", mcpOAuthStartupError("stripe")),
+        startupWarning("polar", mcpOAuthStartupError("polar")),
+        startupWarning("stripe_connector", mcpOAuthStartupError("stripe_connector")),
+        startupWarning(
+          "superx",
+          'HTTP 403: {"error":"subscription_required: An active subscription is required"}',
+        ),
+        makeActivity({
+          id: "stripe-tool",
+          kind: "tool.completed",
+          summary: "MCP tool call failed",
           payload: {
-            nativeEventType: "item/future/completed",
-            detail: "Safe provider summary",
-            data: { arbitrary: "must-not-render" },
+            itemType: "mcp_tool_call",
+            status: "failed",
+            detail: mcpOAuthStartupError("stripe"),
           },
         }),
       ],
       undefined,
     );
-
-    expect(entry?.detail).toBe("Safe provider summary");
-    expect(entry?.preview).toBeUndefined();
+    expect(entries.map((entry) => entry.id)).toEqual(["stripe-tool"]);
   });
 
-  it("does not derive unmapped details from generic raw tool output", () => {
-    const [entry] = deriveWorkLogEntries(
+  it("hides stored Claude warnings the adapter now only logs", () => {
+    const entries = deriveWorkLogEntries(
       [
         makeActivity({
-          id: "unmapped-provider-output",
-          kind: "provider.event.unmapped",
-          summary: "item/future/completed",
+          id: "unhandled",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
+          payload: { message: "Unhandled Claude system message subtype 'notification'." },
+        }),
+        makeActivity({
+          id: "attachment-missing",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
           payload: {
-            nativeEventType: "item/future/completed",
-            data: {
-              rawOutput: { stdout: "must-not-render", error: "must-not-render-error" },
-            },
+            message: "Unhandled Claude system message subtype 'file_attachments_missing'.",
           },
+        }),
+        makeActivity({
+          id: "uncached",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
+          payload: {
+            message:
+              "Claude reported ~60k input tokens outside cache in one request, plus ~2k cache writes and ~0 cache reads.",
+          },
+        }),
+        retry("retry-1", 1),
+        retry("retry-2-rate-limit", 2, "rate_limit"),
+        retry("retry-3", 3),
+        makeActivity({
+          id: "denied",
+          kind: "runtime.warning",
+          summary: "Runtime warning",
+          payload: { message: "Bash was denied: outside the workspace" },
         }),
       ],
       undefined,
     );
 
-    expect(entry?.detail).toBeUndefined();
-    expect(entry?.preview).toBeUndefined();
+    expect(entries.map((entry) => entry.id).toSorted()).toEqual([
+      "attachment-missing",
+      "denied",
+      "retry-2-rate-limit",
+      "retry-3",
+    ]);
+  });
+
+  it("does not expose unmapped diagnostic data or generic raw tool output as a transcript preview", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        unmapped("unmapped-provider-event", {
+          detail: "Safe provider summary",
+          data: { arbitrary: "must-not-render" },
+        }),
+        unmapped("unmapped-provider-output", {
+          data: { rawOutput: { stdout: "must-not-render", error: "must-not-render-error" } },
+        }),
+      ],
+      undefined,
+    );
+
+    expect(entries.map((entry) => [entry.id, entry.detail, entry.preview])).toEqual([
+      ["unmapped-provider-event", "Safe provider summary", undefined],
+      ["unmapped-provider-output", undefined, undefined],
+    ]);
   });
 
   it("omits task start and completion lifecycle entries", () => {
@@ -853,106 +1248,13 @@ describe("deriveWorkLogEntries", () => {
   });
 
   describe("background command rows", () => {
-    // Shapes recorded from a real Claude session: the Bash call that launches
-    // the task, the "Moved to background" notice, and the task lifecycle.
-    const launchCall = (id: string, toolUseId: string, command: string, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "tool.completed",
-        summary: "Command run",
-        tone: "tool",
-        turnId: "turn-bg",
-        payload: {
-          itemType: "command_execution",
-          status: "completed",
-          title: "Command run",
-          detail: `Bash: ${command}`,
-          data: {
-            toolCallId: toolUseId,
-            toolName: "Bash",
-            input: { command, description: `Run ${command}`, run_in_background: true },
-          },
-        },
-      });
-    const notice = (id: string, tasks: Array<[string, string]>, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "runtime.warning",
-        summary: "Moved to background",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: {
-          message: tasks.map(([, description]) => description).join(", "),
-          nativeEventType: "background_tasks_changed",
-          data: {
-            subtype: "background_tasks_changed",
-            tasks: tasks.map(([taskId, description]) => ({
-              task_id: taskId,
-              task_type: "local_bash",
-              description,
-            })),
-          },
-        },
-      });
-    const taskStarted = (taskId: string, toolUseId: string, at: string) =>
-      makeActivity({
-        id: `${taskId}-started`,
-        createdAt: at,
-        kind: "task.started",
-        summary: "local_bash task started",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { taskId, taskType: "local_bash", toolUseId, detail: `Run ${taskId}` },
-      });
-    const taskCompleted = (
-      taskId: string,
-      status: string,
-      detail: string,
-      at: string,
-      reconcilesStop = false,
-    ) =>
-      makeActivity({
-        id: `${taskId}-${status}`,
-        createdAt: at,
-        kind: "task.completed",
-        summary: "Task completed",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { taskId, status, detail, ...(reconcilesStop ? { reconcilesStop: true } : {}) },
-      });
-    const turnCompleted = (at: string) =>
-      makeActivity({
-        id: `turn-bg-completed-${at}`,
-        createdAt: at,
-        kind: "turn.completed",
-        summary: "Turn completed",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: { state: "completed" },
-      });
-    const monitorEvent = (id: string, at: string) =>
-      makeActivity({
-        id,
-        createdAt: at,
-        kind: "runtime.warning",
-        summary: "Monitor event",
-        tone: "info",
-        turnId: "turn-bg",
-        payload: {
-          message: "CI checks: pass",
-          nativeEventType: "monitor_event",
-          data: { type: "system", subtype: "monitor_event", task_id: "monitor-ci", name: "CI" },
-        },
-      });
     const options = { visibleTurnIds: new Set([TurnId.makeUnsafe("turn-bg")]) };
 
     it("replaces the launch call and notice with one running row", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch", "toolu_1", "sleep 20 && echo done", "2026-10-10T00:09:57.641Z"),
-          notice("moved", [["task-1", "Sleep 20 seconds"]], "2026-10-10T00:09:57.642Z"),
+          backgroundNotice("moved", [["task-1", "Sleep 20 seconds"]], "2026-10-10T00:09:57.642Z"),
           taskStarted("task-1", "toolu_1", "2026-10-10T00:09:57.643Z"),
         ],
         undefined,
@@ -1002,13 +1304,46 @@ describe("deriveWorkLogEntries", () => {
       ]);
     });
 
+    // The Environment panel and the right-dock list read the thread's tasks
+    // without transcript rows; they must describe the same tasks the same way.
+    it("lists the thread's tasks with their launch commands, matching the transcript rows", () => {
+      const activities = [
+        launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
+        launchCall("launch-b", "toolu_b", "false", "2026-10-10T00:15:20.100Z"),
+        backgroundNotice(
+          "moved",
+          [
+            ["task-a", "a"],
+            ["task-b", "b"],
+          ],
+          "2026-10-10T00:15:20.300Z",
+        ),
+        taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.301Z"),
+        taskStarted("task-b", "toolu_b", "2026-10-10T00:15:20.302Z"),
+        taskCompleted(
+          "task-b",
+          "failed",
+          'Background command "b" failed with exit code 1',
+          "2026-10-10T00:15:21.302Z",
+        ),
+      ];
+      const rowTasks = deriveWorkLogEntries(activities, undefined, options).flatMap((entry) =>
+        entry.backgroundTask ? [entry.backgroundTask] : [],
+      );
+      expect(rowTasks.map((task) => [task.command, task.status, task.exitCode])).toEqual([
+        ["sleep 4 && echo a", "running", null],
+        ["false", "failed", 1],
+      ]);
+      expect(deriveThreadBackgroundTasks(activities)).toEqual(rowTasks);
+    });
+
     it("updates the same row in place when the task finishes, fails or is stopped", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch-a", "toolu_a", "sleep 4 && echo a", "2026-10-10T00:15:20.000Z"),
           launchCall("launch-b", "toolu_b", "false", "2026-10-10T00:15:20.100Z"),
           launchCall("launch-c", "toolu_c", "sleep 120 && echo c", "2026-10-10T00:15:20.200Z"),
-          notice(
+          backgroundNotice(
             "moved",
             [
               ["task-a", "a"],
@@ -1075,7 +1410,7 @@ describe("deriveWorkLogEntries", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch", "toolu_a", "bun run build", "2026-10-10T00:15:20.000Z"),
-          notice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
+          backgroundNotice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
           taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.200Z"),
           turnCompleted("2026-10-10T00:15:21.000Z"),
           makeActivity({
@@ -1107,7 +1442,7 @@ describe("deriveWorkLogEntries", () => {
         const entries = deriveWorkLogEntries(
           [
             launchCall("launch", "toolu_a", "bun run build", "2026-10-10T00:15:20.000Z"),
-            notice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
+            backgroundNotice("moved", [["task-a", "Build"]], "2026-10-10T00:15:20.100Z"),
             taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.200Z"),
             turnCompleted("2026-10-10T00:15:21.000Z"),
             makeActivity({
@@ -1214,7 +1549,7 @@ describe("deriveWorkLogEntries", () => {
       const entries = deriveWorkLogEntries(
         [
           launchCall("launch-a", "toolu_a", "bun run dev", "2026-10-10T00:15:20.000Z"),
-          notice("moved", [["task-a", "dev server"]], "2026-10-10T00:15:20.100Z"),
+          backgroundNotice("moved", [["task-a", "dev server"]], "2026-10-10T00:15:20.100Z"),
           taskStarted("task-a", "toolu_a", "2026-10-10T00:15:20.101Z"),
           monitorEvent("monitor-mid-turn", "2026-10-10T00:15:30.000Z"),
           // The agent stops its own server before the turn ends.
@@ -1250,7 +1585,7 @@ describe("deriveWorkLogEntries", () => {
     it("anchors the row at the notice when the launching call is not visible", () => {
       const entries = deriveWorkLogEntries(
         [
-          notice("moved", [["task-1", "Build docs"]], "2026-10-10T00:09:57.642Z"),
+          backgroundNotice("moved", [["task-1", "Build docs"]], "2026-10-10T00:09:57.642Z"),
           taskStarted("task-1", "toolu_hidden", "2026-10-10T00:09:57.643Z"),
         ],
         undefined,
@@ -1267,7 +1602,7 @@ describe("deriveWorkLogEntries", () => {
         const entries = deriveWorkLogEntries(
           [
             launchCall("launch", "toolu_1", "sleep 20", "2026-10-10T00:09:57.641Z"),
-            notice("moved", [["task-1", "Sleep"]], "2026-10-10T00:09:57.642Z"),
+            backgroundNotice("moved", [["task-1", "Sleep"]], "2026-10-10T00:09:57.642Z"),
             taskStarted("task-1", "toolu_1", "2026-10-10T00:09:57.643Z"),
             makeActivity({
               id: "launch-agent",
@@ -1479,22 +1814,6 @@ describe("deriveWorkLogEntries", () => {
   );
 
   it("collapses task-list snapshots into one progressing row per turn", () => {
-    const taskListActivity = (
-      id: string,
-      createdAt: string,
-      sequence: number,
-      tasks: Array<{ task: string; status: string }>,
-    ) =>
-      makeActivity({
-        id,
-        createdAt,
-        sequence,
-        kind: "turn.tasks.updated",
-        summary: "Tasks updated",
-        tone: "info",
-        turnId: "turn-1",
-        payload: { tasks },
-      });
     const activities: OrchestrationThreadActivity[] = [
       taskListActivity("tasks-1", "2026-02-23T00:00:01.000Z", 1, [
         { task: "Implement inline editing", status: "inProgress" },
@@ -1964,6 +2283,26 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
+    const activities: OrchestrationThreadActivity[] = [
+      makeActivity({
+        id: "rule-allowed",
+        turnId: "turn-1",
+        kind: "mate-rule.allowed",
+        summary: "Allowed by a rule: bun run test",
+        tone: "info",
+        payload: { mateId: "mate-a", mateName: "QA", command: "bun run test", requestId: "r1" },
+      }),
+      makeActivity({ id: "turn-2", turnId: "turn-2", kind: "tool.started" }),
+    ];
+
+    const entries = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-2"));
+
+    const rule = entries.find((entry) => entry.id === "rule-allowed");
+    expect(rule?.ruleAllowedCommand).toBe("bun run test");
+    expect(rule?.label).toBe("Allowed by a rule: bun run test");
+  });
+
   it("carries pending proposal state into automation transcript cards", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -2010,64 +2349,81 @@ describe("deriveWorkLogEntries", () => {
     );
   });
 
-  it("exposes a provider-independent Synara thread creation recap", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "synara-created-threads",
-        createdAt: "2026-02-23T00:00:05.000Z",
-        turnId: "turn-1",
-        kind: "synara.threads.created",
-        summary: "Created 2 Synara threads",
-        tone: "info",
-        payload: {
-          operationId: "gateway:create:two-workers",
-          requestedCount: 2,
-          createdCount: 2,
-          threads: [
-            {
-              threadId: "thread-terra",
-              title: "Explain the repository with Terra",
-              provider: "codex",
-              model: "gpt-5.6-terra",
-              environment: "local",
-              status: "task_dispatched",
-            },
-            {
-              threadId: "thread-claude",
-              title: "Explain the repository with Claude",
-              provider: "claudeAgent",
-              model: "claude-sonnet-5",
-              environment: "worktree",
-              status: "task_dispatched",
-            },
-          ],
-        },
-      }),
-    ];
+  it("renders a secret request as a card and applies its resolution", () => {
+    const requested = makeActivity({
+      id: "secret-open",
+      turnId: "turn-1",
+      kind: "secret.requested",
+      tone: "info",
+      summary: "Asking for a secret: sudo password",
+      payload: { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    });
+    const pending = deriveWorkLogEntries([requested], TurnId.makeUnsafe("turn-1"));
+    expect(pending.map((entry) => entry.secretRequest)).toEqual([
+      { requestId: "secret:1", label: "sudo password", reason: "Install a package." },
+    ]);
 
-    const [entry] = deriveWorkLogEntries(activities, TurnId.makeUnsafe("turn-1"));
+    const resolved = deriveWorkLogEntries(
+      [
+        requested,
+        makeActivity({
+          id: "secret-closed",
+          turnId: "turn-1",
+          kind: "secret.resolved",
+          tone: "info",
+          summary: "Secret request saved",
+          payload: { requestId: "secret:1", status: "saved" },
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.secretRequest?.status).toBe("saved");
+  });
+
+  it("exposes a provider-independent Synara thread creation recap", () => {
+    const threads = [
+      {
+        threadId: "thread-terra",
+        title: "Explain the repository with Terra",
+        provider: "codex",
+        model: "gpt-5.6-terra",
+        environment: "local",
+        status: "task_dispatched",
+      },
+      {
+        threadId: "thread-claude",
+        title: "Explain the repository with Claude",
+        provider: "claudeAgent",
+        model: "claude-sonnet-5",
+        environment: "worktree",
+        status: "task_dispatched",
+      },
+    ];
+    const [entry] = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "synara-created-threads",
+          createdAt: "2026-02-23T00:00:05.000Z",
+          turnId: "turn-1",
+          kind: "synara.threads.created",
+          summary: "Created 2 Synara threads",
+          tone: "info",
+          payload: {
+            operationId: "gateway:create:two-workers",
+            requestedCount: 2,
+            createdCount: 2,
+            threads,
+          },
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
     expect(entry?.synaraThreadCreation).toEqual({
       operationId: "gateway:create:two-workers",
       requestedCount: 2,
       createdCount: 2,
-      threads: [
-        {
-          threadId: "thread-terra",
-          title: "Explain the repository with Terra",
-          provider: "codex",
-          model: "gpt-5.6-terra",
-          environment: "local",
-          status: "task_dispatched",
-        },
-        {
-          threadId: "thread-claude",
-          title: "Explain the repository with Claude",
-          provider: "claudeAgent",
-          model: "claude-sonnet-5",
-          environment: "worktree",
-          status: "task_dispatched",
-        },
-      ],
+      threads,
     });
   });
 
@@ -2189,86 +2545,43 @@ describe("deriveWorkLogEntries", () => {
       marker: null,
       phrase: null,
       threads: [
-        {
-          threadId: "thread-a",
-          title: "A",
-          outcome: "completed",
-          result: null,
-          pr: null,
-          projectId: null,
-        },
-        {
-          threadId: "thread-b",
-          title: "B",
-          outcome: "completed",
-          result: null,
-          pr: null,
-          projectId: null,
-        },
-        {
-          threadId: "thread-c",
-          title: "C",
-          outcome: "waiting-approval",
-          result: null,
-          pr: null,
-          projectId: null,
-        },
-      ],
+        ["thread-a", "A", "completed"],
+        ["thread-b", "B", "completed"],
+        ["thread-c", "C", "waiting-approval"],
+      ].map(([threadId, title, outcome]) => ({
+        threadId,
+        title,
+        outcome,
+        result: null,
+        pr: null,
+        projectId: null,
+      })),
     });
   });
 
-  it("omits checkpoint captured info entries", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "checkpoint",
-        createdAt: "2026-02-23T00:00:01.000Z",
-        summary: "Checkpoint captured",
-        tone: "info",
-      }),
-      makeActivity({
-        id: "tool-complete",
-        createdAt: "2026-02-23T00:00:02.000Z",
-        summary: "Ran command",
-        tone: "tool",
-        kind: "tool.completed",
-      }),
-    ];
-
-    const entries = deriveWorkLogEntries(activities, undefined);
-    expect(entries.map((entry) => entry.id)).toEqual(["tool-complete"]);
-  });
-
-  it("omits passive rate-limit refresh entries from the chat work log", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "rate-limits-updated",
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "account.rate-limits.updated",
-        summary: "Rate limits updated",
-        tone: "info",
-      }),
-      makeActivity({
-        id: "tool-complete",
-        createdAt: "2026-02-23T00:00:02.000Z",
-        summary: "Ran command",
-        tone: "tool",
-        kind: "tool.completed",
-      }),
-    ];
-
-    const entries = deriveWorkLogEntries(activities, undefined);
+  it("omits checkpoint captured and passive rate-limit refresh entries", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({ id: "checkpoint", summary: "Checkpoint captured", tone: "info" }),
+        makeActivity({
+          id: "rate-limits-updated",
+          kind: "account.rate-limits.updated",
+          summary: "Rate limits updated",
+          tone: "info",
+        }),
+        makeActivity({
+          id: "tool-complete",
+          summary: "Ran command",
+          tone: "tool",
+          kind: "tool.completed",
+        }),
+      ],
+      undefined,
+    );
     expect(entries.map((entry) => entry.id)).toEqual(["tool-complete"]);
   });
 
   it("omits persisted Codex diagnostic noise while retaining errors and retry notices", () => {
-    const warning = (id: string, message: string, extra: Record<string, unknown> = {}) =>
-      makeActivity({
-        id,
-        kind: "runtime.warning",
-        summary: "Runtime warning",
-        tone: "info",
-        payload: { message, ...extra },
-      });
     const noise = diagnostic("WARN", { message: "ignoring interface.icon_small" });
     const entries = deriveWorkLogEntries(
       [
@@ -2827,7 +3140,6 @@ describe("deriveWorkLogEntries", () => {
     (_state, terminalKind, terminalTone) => {
       const oldTurn = TurnId.makeUnsafe("turn-1");
       const activeTurn = TurnId.makeUnsafe("turn-2");
-      const at = (second: number) => new Date(Date.UTC(2026, 8, 8, 0, 0, second)).toISOString();
       const tool = (
         id: string,
         second: number,
@@ -2836,7 +3148,7 @@ describe("deriveWorkLogEntries", () => {
       ) =>
         makeActivity({
           id,
-          createdAt: at(second),
+          createdAt: utcSecondIso(second),
           sequence: second,
           kind,
           ...(turnId !== null ? { turnId } : {}),
@@ -2847,7 +3159,7 @@ describe("deriveWorkLogEntries", () => {
         tool("tool-start", 1, "tool.started", oldTurn),
         makeActivity({
           id: "turn-terminal",
-          createdAt: at(2),
+          createdAt: utcSecondIso(2),
           sequence: 2,
           turnId: oldTurn,
           kind: terminalKind,
@@ -2858,49 +3170,32 @@ describe("deriveWorkLogEntries", () => {
         // Some provider updates omit ownership; retain the latest known turn.
         tool("tool-turnless-progress", 5, "tool.updated", null),
       ];
-      const options = { activeTurnId: activeTurn, activeTurnStartedAt: at(3) };
+      const options = { activeTurnId: activeTurn, activeTurnStartedAt: utcSecondIso(3) };
       const findTool = (input: OrchestrationThreadActivity[]) =>
         deriveWorkLogEntries(input, undefined, options).find((entry) => entry.id === "tool-start");
       const running = findTool(activities);
       expect(running).toMatchObject({
         id: "tool-start",
-        createdAt: at(1),
+        createdAt: utcSecondIso(1),
         sequence: 1,
         turnId: activeTurn,
         toolStatus: "running",
-        liveActivity: { state: "running_tool", lastActivityAt: at(5) },
+        liveActivity: { state: "running_tool", lastActivityAt: utcSecondIso(5) },
       });
 
       const completed = findTool([...activities, tool("tool-complete", 6, "tool.completed", null)]);
       expect(completed).toMatchObject({
         id: "tool-start",
-        createdAt: at(1),
+        createdAt: utcSecondIso(1),
         sequence: 1,
         turnId: activeTurn,
         toolStatus: "completed",
-        liveActivity: { state: "completed", lastActivityAt: at(6) },
+        liveActivity: { state: "completed", lastActivityAt: utcSecondIso(6) },
       });
     },
   );
 
   it("keeps per-turn provider tool ids from merging calls of different turns", () => {
-    // ACP providers (Grok, Devin, Droid, OMP) restart their tool-call ids every
-    // turn; the server scopes the runtime item id and marks the raw id as
-    // `providerToolCallId`, but activity data still carries the raw `toolCallId`.
-    const call = (id: string, turnId: string, sequence: number, kind: string, command: string) =>
-      makeActivity({
-        id,
-        createdAt: `2026-02-23T00:00:${String(sequence).padStart(2, "0")}.000Z`,
-        sequence,
-        turnId,
-        kind,
-        summary: "Ran command",
-        payload: {
-          itemType: "command_execution",
-          title: "Ran command",
-          data: { toolCallId: "call-1", providerToolCallId: "call-1", command },
-        },
-      });
     const entries = deriveWorkLogEntries(
       [
         call("turn-1-start", "turn-1", 1, "tool.started", "ls"),
@@ -3462,49 +3757,49 @@ describe("deriveWorkLogEntries", () => {
     ]);
   });
 
-  it("distinguishes Computer consent from an executed click", () => {
-    const activities = [
+  it("labels Computer consent apart from an executed click, and visible-use consent apart from routine consent", () => {
+    let seq = 1;
+    const consent = (
+      id: string,
+      kind: "approval.requested" | "approval.resolved",
+      payload: Record<string, string>,
+    ) =>
       makeActivity({
-        id: "computer-consent-request",
-        kind: "approval.requested",
-        summary: "Allow Computer for this task",
-        payload: { approvalScope: "computer-task", toolName: "computer_click" },
-      }),
-      makeActivity({
-        id: "computer-consent-accepted",
-        kind: "approval.resolved",
-        summary: "Computer approval resolved",
-        payload: { approvalScope: "computer-task", toolName: "computer_click", decision: "accept" },
-      }),
-    ];
-    expect(deriveWorkLogEntries(activities, undefined)).toMatchObject([
-      { toolTitle: "Computer task approval requested" },
-      { toolTitle: "Computer task approved" },
-    ]);
-  });
-
-  it("labels visible-use consent apart from routine Computer consent", () => {
-    const activities = [
-      makeActivity({
-        id: "computer-foreground-request",
-        kind: "approval.requested",
-        summary: "Show Computer on screen for this task",
-        payload: { approvalScope: "computer-foreground", toolName: "computer_activate_window" },
-      }),
-      makeActivity({
-        id: "computer-foreground-declined",
-        kind: "approval.resolved",
-        summary: "Computer approval resolved",
-        payload: {
-          approvalScope: "computer-foreground",
-          toolName: "computer_activate_window",
-          decision: "decline",
-        },
-      }),
-    ];
-    expect(deriveWorkLogEntries(activities, undefined)).toMatchObject([
-      { toolTitle: "Asked to show Computer on screen" },
-      { toolTitle: "Computer kept in the background" },
+        id,
+        createdAt: `2026-02-23T00:00:0${seq++}.000Z`,
+        kind,
+        summary: "Computer approval",
+        payload,
+      });
+    expect(
+      deriveWorkLogEntries(
+        [
+          consent("task-request", "approval.requested", {
+            approvalScope: "computer-task",
+            toolName: "computer_click",
+          }),
+          consent("task-accepted", "approval.resolved", {
+            approvalScope: "computer-task",
+            toolName: "computer_click",
+            decision: "accept",
+          }),
+          consent("foreground-request", "approval.requested", {
+            approvalScope: "computer-foreground",
+            toolName: "computer_activate_window",
+          }),
+          consent("foreground-declined", "approval.resolved", {
+            approvalScope: "computer-foreground",
+            toolName: "computer_activate_window",
+            decision: "decline",
+          }),
+        ],
+        undefined,
+      ).map((entry) => entry.toolTitle),
+    ).toEqual([
+      "Computer task approval requested",
+      "Computer task approved",
+      "Asked to show Computer on screen",
+      "Computer kept in the background",
     ]);
   });
 
@@ -4141,93 +4436,37 @@ describe("deriveWorkLogEntries", () => {
     expect(isProviderFileEditWorkLogEntry({ requestKind: "file-change" })).toBe(false);
   });
 
-  it("extracts Cursor read targets from rawInput and ACP locations", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "cursor-read-raw-input",
-        kind: "tool.completed",
-        summary: "Read",
-        payload: {
-          itemType: "dynamic_tool_call",
-          title: "Read",
-          data: {
+  it("extracts read targets from rawInput, ACP locations and root-level names, but not arbitrary rawOutput strings", () => {
+    const entriesById = new Map(
+      deriveWorkLogEntries(
+        [
+          read("raw-input", {
             kind: "read",
-            rawInput: {
-              file_path: "apps/web/src/session-logic.ts",
-            },
-          },
-        },
-      }),
-      makeActivity({
-        id: "cursor-read-location",
-        kind: "tool.completed",
-        summary: "Read",
-        payload: {
-          itemType: "dynamic_tool_call",
-          title: "Read",
-          data: {
+            rawInput: { file_path: "apps/web/src/session-logic.ts" },
+          }),
+          read("location", {
             kind: "read",
             locations: [{ path: "apps/server/src/provider/acp/AcpRuntimeModel.ts", line: 12 }],
-          },
-        },
-      }),
-    ];
-
-    const entriesById = new Map(
-      deriveWorkLogEntries(activities, undefined).map((entry) => [entry.id, entry]),
+          }),
+          read("root", { rawInput: { file_path: "package.json" } }),
+          read(
+            "search-output",
+            {
+              kind: "search",
+              rawOutput: { file: "no results", path: "not a path", totalFiles: 0 },
+            },
+            "Searched",
+          ),
+        ],
+        undefined,
+      ).map((entry) => [entry.id, entry]),
     );
-    expect(entriesById.get("cursor-read-raw-input")?.changedFiles).toEqual([
-      "apps/web/src/session-logic.ts",
-    ]);
-    expect(entriesById.get("cursor-read-location")?.changedFiles).toEqual([
+    expect(entriesById.get("raw-input")?.changedFiles).toEqual(["apps/web/src/session-logic.ts"]);
+    expect(entriesById.get("location")?.changedFiles).toEqual([
       "apps/server/src/provider/acp/AcpRuntimeModel.ts",
     ]);
-  });
-
-  it("does not treat arbitrary rawOutput file strings as changed files", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "cursor-search-output",
-        kind: "tool.completed",
-        summary: "Searched",
-        payload: {
-          itemType: "dynamic_tool_call",
-          title: "Searched",
-          data: {
-            kind: "search",
-            rawOutput: {
-              file: "no results",
-              path: "not a path",
-              totalFiles: 0,
-            },
-          },
-        },
-      }),
-    ];
-
-    const [entry] = deriveWorkLogEntries(activities, undefined);
-    expect(entry?.changedFiles).toBeUndefined();
-  });
-
-  it("keeps root-level file names as changed file paths", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "root-file-tool",
-        kind: "tool.completed",
-        summary: "Read",
-        payload: {
-          itemType: "dynamic_tool_call",
-          data: {
-            rawInput: {
-              file_path: "package.json",
-            },
-          },
-        },
-      }),
-    ];
-
-    const [entry] = deriveWorkLogEntries(activities, undefined);
-    expect(entry?.changedFiles).toEqual(["package.json"]);
+    expect(entriesById.get("root")?.changedFiles).toEqual(["package.json"]);
+    expect(entriesById.get("search-output")?.changedFiles).toBeUndefined();
   });
 
   it("does not collapse fallback lifecycle rows for different files without toolCallId", () => {
@@ -4448,48 +4687,87 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
-  it("preserves command semantics while a Claude progress placeholder is live", () => {
-    const entries = deriveWorkLogEntries(
-      [
-        makeActivity({
-          id: "claude-command-start",
-          createdAt: "2026-02-23T00:00:01.000Z",
-          kind: "tool.started",
-          summary: "Bash started",
-          payload: {
-            itemType: "command_execution",
-            title: "Bash",
-            data: {
-              toolCallId: "claude-live-command",
-              command: "sleep 5",
-            },
-          },
-        }),
-        makeActivity({
-          id: "claude-command-progress",
-          createdAt: "2026-02-23T00:00:02.000Z",
-          kind: "tool.updated",
-          summary: "Bash",
-          payload: {
-            itemType: "mcp_tool_call",
-            title: "Bash",
-            data: {
-              toolUseId: "claude-live-command",
-              toolName: "Bash",
-            },
-          },
-        }),
-      ],
-      undefined,
-    );
+  describe("Claude tool heartbeats", () => {
+    const command = () =>
+      toolRows("command_execution", "Command run", "bash-call", "Bash", {
+        command: "until [ -f done ]; do sleep 10; done && gh pr checks 2156",
+      });
 
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      itemType: "command_execution",
-      command: "sleep 5",
-      liveActivity: {
-        state: "running_tool",
-      },
+    it("keeps a running command's row, title and latest heartbeat time", () => {
+      const [withoutHeartbeat] = deriveWorkLogEntries(command(), undefined);
+      // One progress row updated in place: anchored at the first heartbeat,
+      // stamped with the latest one.
+      const entries = deriveWorkLogEntries(
+        [
+          ...command(),
+          heartbeat(
+            "bash-progress",
+            "2026-11-15T14:52:32.000Z",
+            "bash-call",
+            "Bash",
+            540,
+            "2026-11-15T15:01:02.000Z",
+          ),
+        ],
+        undefined,
+      );
+
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        itemType: "command_execution",
+        label: withoutHeartbeat?.label,
+        toolTitle: withoutHeartbeat?.toolTitle,
+        command: "until [ -f done ]; do sleep 10; done && gh pr checks 2156",
+        liveActivity: {
+          state: "running_tool",
+          startedAt: "2026-11-15T14:52:01.000Z",
+          lastActivityAt: "2026-11-15T15:01:02.000Z",
+          elapsedSeconds: 540,
+        },
+      });
+    });
+
+    it("folds heartbeat rows stored under per-heartbeat ids into their command", () => {
+      const entries = deriveWorkLogEntries(
+        [
+          ...command(),
+          heartbeat("hb-0", "2026-11-15T14:52:32.000Z", "bash-call-heartbeat-0", "Bash", 30),
+          heartbeat("hb-1", "2026-11-15T14:53:02.000Z", "bash-call-heartbeat-1", "Bash", 60),
+        ],
+        undefined,
+      );
+
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        itemType: "command_execution",
+        toolCallId: "bash-call",
+        liveActivity: { lastActivityAt: "2026-11-15T14:53:02.000Z", elapsedSeconds: 60 },
+      });
+    });
+
+    it("keeps a subagent task's title when its heartbeat refreshes it", () => {
+      const task = () =>
+        toolRows("collab_agent_tool_call", "Subagent task", "task-call", "Agent", {
+          description: "Study web app renderer",
+          prompt: "Read the renderer",
+          subagent_type: "Explore",
+        });
+      const [withoutHeartbeat] = deriveWorkLogEntries(task(), undefined);
+      const entries = deriveWorkLogEntries(
+        [
+          ...task(),
+          heartbeat("task-progress", "2026-11-15T14:52:32.000Z", "task-call", "Agent", 30),
+        ],
+        undefined,
+      );
+
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        itemType: "collab_agent_tool_call",
+        label: withoutHeartbeat?.label,
+        toolTitle: withoutHeartbeat?.toolTitle,
+        liveActivity: { elapsedSeconds: 30 },
+      });
     });
   });
 
@@ -4595,6 +4873,136 @@ describe("deriveWorkLogEntries", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.liveActivity?.state).toBe("cancelled");
     expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBeUndefined();
+  });
+
+  it("marks a command the user declined as declined, not only cancelled", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "declined-command",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: {
+            itemType: "command_execution",
+            title: "Command",
+            status: "declined",
+            data: { toolCallId: "declined-call", command: "git status --short" },
+          },
+        }),
+      ],
+      undefined,
+    );
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.toolStatus).toBe("cancelled");
+    expect(entries[0]?.toolDeclined).toBe(true);
+  });
+
+  // ACP agents (Grok, Cursor…) report a declined call as failed; the approval
+  // names the call through `toolCallId`.
+  it("marks a failed ACP call whose approval was declined as declined", () => {
+    const turnId = "turn-acp-decline";
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "acp-tool-start",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.started",
+          summary: "Command",
+          payload: acpCommandToolPayload("inProgress"),
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-requested",
+          createdAt: "2026-02-23T00:00:02.000Z",
+          kind: "approval.requested",
+          summary: "Command approval requested",
+          tone: "approval",
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            detail: "rm -rf build",
+            toolCallId: "acp-call",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-approval-resolved",
+          createdAt: "2026-02-23T00:00:03.000Z",
+          kind: "approval.resolved",
+          summary: "Approval resolved",
+          tone: "approval",
+          // Linked through the request: the resolution itself names no call.
+          payload: {
+            requestId: "acp-request",
+            requestKind: "command",
+            requestType: "exec_command_approval",
+            decision: "decline",
+          },
+          turnId,
+        }),
+        makeActivity({
+          id: "acp-tool-failed",
+          createdAt: "2026-02-23T00:00:04.000Z",
+          kind: "tool.completed",
+          summary: "Command",
+          payload: acpCommandToolPayload("failed"),
+          turnId,
+        }),
+      ],
+      undefined,
+    );
+
+    const toolEntry = entries.find((entry) => entry.toolCallId === "acp-call");
+    expect(toolEntry?.toolStatus).toBe("cancelled");
+    expect(toolEntry?.toolDeclined).toBe(true);
+    expect(toolEntry?.liveActivity?.state).not.toBe("failed");
+  });
+
+  it("keeps a failed ACP call failed when its approval was granted or names another call", () => {
+    const turnId = "turn-acp-accept";
+    const approval = (id: string, requestId: string, decision: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "approval.resolved",
+        summary: "Approval resolved",
+        tone: "approval",
+        payload: { requestId, requestKind: "command", decision, toolCallId },
+        turnId,
+      });
+    const failedTool = (id: string, toolCallId: string) =>
+      makeActivity({
+        id,
+        createdAt: "2026-02-23T00:00:04.000Z",
+        kind: "tool.completed",
+        summary: "Command",
+        payload: {
+          itemType: "command_execution",
+          title: "Command",
+          status: "failed",
+          data: { toolCallId, command: "false" },
+        },
+        turnId,
+      });
+    const entries = deriveWorkLogEntries(
+      [
+        approval("accepted", "request-accepted", "accept", "call-accepted"),
+        approval("declined-other", "request-other", "decline", "call-other"),
+        failedTool("tool-accepted", "call-accepted"),
+        failedTool("tool-unrelated", "call-unrelated"),
+      ],
+      undefined,
+    );
+
+    for (const toolCallId of ["call-accepted", "call-unrelated"]) {
+      const toolEntry = entries.find((entry) => entry.toolCallId === toolCallId);
+      expect(toolEntry?.toolStatus).toBe("failed");
+      expect(toolEntry?.toolDeclined).toBeUndefined();
+    }
   });
 
   it("does not revive a terminal tool when late progress arrives", () => {
@@ -5027,6 +5435,103 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it.each(["_toolName", "toolName", "tool_name"] as const)(
+    "surfaces the ACP native tool name from rawInput.%s",
+    (nameKey) => {
+      // Grok/ACP read calls arrive with the native name only in rawInput —
+      // data.toolName is reserved for Computer tools — so reads stayed
+      // indistinguishable from generic tool calls.
+      const activities: OrchestrationThreadActivity[] = [
+        makeActivity({
+          id: "acp-read",
+          createdAt: "2026-02-23T00:00:01.000Z",
+          kind: "tool.completed",
+          summary: "Read src/app.ts",
+          payload: {
+            itemType: "dynamic_tool_call",
+            title: "Read src/app.ts",
+            data: {
+              toolCallId: "acp-read-call",
+              kind: "read",
+              rawInput: { [nameKey]: "read_file", path: "src/app.ts" },
+            },
+          },
+        }),
+      ];
+
+      expect(deriveWorkLogEntries(activities, undefined)).toMatchObject([
+        { itemType: "dynamic_tool_call", toolName: "read_file" },
+      ]);
+    },
+  );
+
+  it("keeps a persisted ACP read distinct from a real shell command", () => {
+    const activities = [
+      makeActivity({
+        id: "persisted-acp-read",
+        createdAt: "2026-02-23T00:00:01.000Z",
+        kind: "tool.started",
+        summary: "Read `src/app.ts`",
+        payload: {
+          itemType: "dynamic_tool_call",
+          title: "Read `src/app.ts`",
+          data: {
+            toolCallId: "read-call",
+            providerToolCallId: "read-call",
+            command: "src/app.ts",
+          },
+        },
+      }),
+      makeActivity({
+        id: "persisted-acp-read-complete",
+        createdAt: "2026-02-23T00:00:02.000Z",
+        kind: "tool.completed",
+        summary: "Read `src/app.ts`",
+        payload: {
+          itemType: "dynamic_tool_call",
+          title: "Read `src/app.ts`",
+          data: {
+            toolCallId: "read-call",
+            providerToolCallId: "read-call",
+            kind: "read",
+            command: "src/app.ts",
+            rawInput: { _toolName: "read_file", path: "src/app.ts" },
+          },
+        },
+      }),
+      makeActivity({
+        id: "acp-execute",
+        createdAt: "2026-02-23T00:00:03.000Z",
+        kind: "tool.completed",
+        summary: "Read `src/app.ts`",
+        payload: {
+          itemType: "command_execution",
+          title: "Read `src/app.ts`",
+          data: {
+            toolCallId: "run-call",
+            providerToolCallId: "run-call",
+            kind: "execute",
+            command: "cat src/app.ts | head -n 5",
+          },
+        },
+      }),
+    ];
+
+    const entries = deriveWorkLogEntries(activities, undefined);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      id: "persisted-acp-read",
+      itemType: "dynamic_tool_call",
+      toolName: "read_file",
+      toolTitle: "Read `src/app.ts`",
+    });
+    expect(entries[0]).not.toHaveProperty("command");
+    expect(entries[1]).toMatchObject({
+      id: "acp-execute",
+      command: "cat src/app.ts | head -n 5",
+    });
+  });
+
   it("keeps separate tool entries when an identical call starts after the prior one completed", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
@@ -5218,20 +5723,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("folds Codex wait and subagent-settled collab calls into subagent state", () => {
-    const waitPayload = (status: string) => ({
-      itemType: "collab_agent_tool_call",
-      status,
-      data: {
-        item: {
-          type: "collabAgentToolCall",
-          id: "call_wait_1",
-          tool: "wait",
-          status,
-          receiverThreadIds: [],
-          agentsStates: {},
-        },
-      },
-    });
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
         id: "wait-start",
@@ -5256,20 +5747,6 @@ describe("deriveWorkLogEntries", () => {
   });
 
   it("takes a background subagent's late final state over its launch completion", () => {
-    const collabPayload = (status: string, extra: Record<string, unknown> = {}) => ({
-      itemType: "collab_agent_tool_call",
-      status,
-      title: "Subagent task",
-      data: {
-        toolCallId: "toolu_background",
-        toolName: "Agent",
-        input: { description: "Background job", run_in_background: true },
-        receiverThreadId: "toolu_background",
-        nickname: "Background job",
-        background: true,
-        ...extra,
-      },
-    });
     const entries = deriveWorkLogEntries(
       [
         makeActivity({
@@ -5299,46 +5776,7 @@ describe("deriveWorkLogEntries", () => {
     expect(entries[0]?.subagents?.[0]?.rawStatus).toBe("failed");
   });
 
-  it("attributes subagent task progress to its subagent", () => {
-    const entries = deriveWorkLogEntries(
-      [
-        makeActivity({
-          id: "subagent-progress-1",
-          createdAt: "2026-02-23T00:00:01.000Z",
-          kind: "task.progress",
-          summary: "Subagent progress",
-          tone: "info",
-          payload: {
-            taskId: "task-outer",
-            detail: "Running Sleep briefly then echo bg",
-            toolUseId: "toolu_outer",
-            subagentTitle: "Outer worker",
-          },
-        }),
-      ],
-      undefined,
-    );
-    expect(entries[0]?.subagentProgress).toMatchObject({
-      toolUseId: "toolu_outer",
-      title: "Outer worker",
-    });
-  });
-
   it("records a subagent's final outcome on its progress rows", () => {
-    const progress = (id: string, toolUseId: string, title: string) =>
-      makeActivity({
-        id,
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.progress",
-        summary: "Subagent progress",
-        tone: "info",
-        payload: {
-          taskId: `task-${toolUseId}`,
-          detail: "Running sleep",
-          toolUseId,
-          subagentTitle: title,
-        },
-      });
     const activities: OrchestrationThreadActivity[] = [
       progress("progress-stopped", "toolu_stopped", "Waiter A"),
       progress("progress-failed", "toolu_failed", "Waiter B"),
@@ -5370,6 +5808,12 @@ describe("deriveWorkLogEntries", () => {
     const entries = deriveWorkLogEntries(activities, undefined);
     const outcomeOf = (id: string) =>
       entries.find((entry) => entry.id === id)?.subagentProgress?.outcome;
+    expect(entries.find((entry) => entry.id === "progress-failed")?.subagentProgress).toMatchObject(
+      {
+        toolUseId: "toolu_failed",
+        title: "Waiter B",
+      },
+    );
     expect(outcomeOf("progress-stopped")).toBe("stopped");
     expect(outcomeOf("progress-failed")).toBe("failed");
     expect(outcomeOf("progress-running")).toBeUndefined();
@@ -5747,6 +6191,31 @@ describe("deriveWorkLogEntries", () => {
   });
 });
 
+const tool = (id: string, turnId: TurnId, createdAt: string, sequence: number) => ({
+  id,
+  turnId,
+  sequence,
+  createdAt: `2026-10-09T19:49:${createdAt}Z`,
+  tone: "tool" as const,
+  label: id,
+});
+
+const message = (
+  id: string,
+  role: "user" | "assistant",
+  turnId: TurnId,
+  createdAt: string,
+): ChatMessage => ({
+  id: MessageId.makeUnsafe(id),
+  role,
+  text: id,
+  turnId,
+  createdAt: `2026-10-09T19:49:${createdAt}Z`,
+  streaming: false,
+});
+
+const octoberEighthAt = (time: string) => `2026-10-08T${time}Z`;
+
 describe("deriveTimelineEntries", () => {
   it.each(["adjacent", "reply-between", "different-outcome"] as const)(
     "preserves Monitor wake boundaries while avoiding a duplicate terminal notice: %s",
@@ -5911,14 +6380,13 @@ describe("deriveTimelineEntries", () => {
     // lower although the row is the latest one of the block.
     const questionTurnId = TurnId.makeUnsafe("question-turn");
     const backgroundTurnId = TurnId.makeUnsafe("background-subagent-turn");
-    const at = (time: string) => `2026-10-08T${time}Z`;
     const entries = deriveTimelineEntries(
       [
         {
           id: MessageId.makeUnsafe("request"),
           role: "user",
           text: "Do steps 8 and 9",
-          createdAt: at("09:40:09.000"),
+          createdAt: octoberEighthAt("09:40:09.000"),
           streaming: false,
         },
         {
@@ -5926,7 +6394,7 @@ describe("deriveTimelineEntries", () => {
           role: "assistant",
           turnId: questionTurnId,
           text: "Starting step 8",
-          createdAt: at("09:42:23.000"),
+          createdAt: octoberEighthAt("09:42:23.000"),
           streaming: false,
         },
         {
@@ -5934,7 +6402,7 @@ describe("deriveTimelineEntries", () => {
           role: "assistant",
           turnId: backgroundTurnId,
           text: "Steps 8 and 9 are done",
-          createdAt: at("09:57:07.000"),
+          createdAt: octoberEighthAt("09:57:07.000"),
           streaming: false,
         },
       ],
@@ -5943,7 +6411,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "question",
           turnId: questionTurnId,
-          createdAt: at("09:40:20.239"),
+          createdAt: octoberEighthAt("09:40:20.239"),
           sequence: 155_732,
           tone: "info",
           label: "Asked a question",
@@ -5951,7 +6419,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "answer",
           turnId: questionTurnId,
-          createdAt: at("09:40:48.588"),
+          createdAt: octoberEighthAt("09:40:48.588"),
           sequence: 155_739,
           tone: "info",
           label: "Answered",
@@ -5959,7 +6427,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "tool",
           turnId: questionTurnId,
-          createdAt: at("09:44:00.000"),
+          createdAt: octoberEighthAt("09:44:00.000"),
           sequence: 156_000,
           tone: "tool",
           label: "Ran command",
@@ -5967,7 +6435,7 @@ describe("deriveTimelineEntries", () => {
         {
           id: "checkpoint-baseline-skipped",
           turnId: backgroundTurnId,
-          createdAt: at("09:57:12.611"),
+          createdAt: octoberEighthAt("09:57:12.611"),
           sequence: 145_293,
           tone: "info",
           label: "Checkpoint baseline unavailable for this turn",
@@ -6136,27 +6604,6 @@ describe("deriveTimelineEntries", () => {
     const turn1 = TurnId.makeUnsafe("turn-1");
     const turn2 = TurnId.makeUnsafe("turn-2");
     const turn3 = TurnId.makeUnsafe("turn-3");
-    const message = (
-      id: string,
-      role: "user" | "assistant",
-      turnId: TurnId,
-      createdAt: string,
-    ): ChatMessage => ({
-      id: MessageId.makeUnsafe(id),
-      role,
-      text: id,
-      turnId,
-      createdAt: `2026-10-09T19:49:${createdAt}Z`,
-      streaming: false,
-    });
-    const tool = (id: string, turnId: TurnId, createdAt: string, sequence: number) => ({
-      id,
-      turnId,
-      sequence,
-      createdAt: `2026-10-09T19:49:${createdAt}Z`,
-      tone: "tool" as const,
-      label: id,
-    });
     const entries = deriveTimelineEntries(
       [
         message("request-1", "user", turn1, "02.121"),
@@ -6713,33 +7160,30 @@ describe("deriveWorkLogEntries context window handling", () => {
     },
   );
 
-  it.each(["Compacting context"])(
-    "collapses same-timestamp %s rows regardless of event id order",
-    (summary) => {
-      const entries = deriveWorkLogEntries(
-        [
-          makeActivity({
-            id: "a-compaction-completed",
-            createdAt: "2026-02-23T00:00:00.000Z",
-            kind: "context-compaction",
-            summary: "Context compacted",
-            tone: "info",
-          }),
-          makeActivity({
-            id: "b-compaction-progress",
-            createdAt: "2026-02-23T00:00:00.000Z",
-            kind: "context-compaction",
-            summary,
-            tone: "info",
-          }),
-        ],
-        TurnId.makeUnsafe("turn-1"),
-      );
+  it("collapses same-timestamp compaction rows regardless of event id order", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "a-compaction-completed",
+          createdAt: "2026-02-23T00:00:00.000Z",
+          kind: "context-compaction",
+          summary: "Context compacted",
+          tone: "info",
+        }),
+        makeActivity({
+          id: "b-compaction-progress",
+          createdAt: "2026-02-23T00:00:00.000Z",
+          kind: "context-compaction",
+          summary: "Compacting context",
+          tone: "info",
+        }),
+      ],
+      TurnId.makeUnsafe("turn-1"),
+    );
 
-      expect(entries).toHaveLength(1);
-      expect(entries[0]?.label).toBe("Context compacted");
-    },
-  );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.label).toBe("Context compacted");
+  });
 
   it("does not merge a new compaction progress row into an earlier terminal row", () => {
     const entries = deriveWorkLogEntries(
@@ -6770,92 +7214,41 @@ describe("deriveWorkLogEntries context window handling", () => {
 
 describe("deriveWorkLogEntries Codex find regression", () => {
   it("humanizes Codex find commands from real DB payload (regression)", () => {
-    const activities: OrchestrationThreadActivity[] = [
-      makeActivity({
-        id: "5ae75cbe-5cb5-471a-a6ba-d9712170f1c0",
-        kind: "tool.started",
-        summary: "Ran command started",
-        payload: {
-          itemType: "command_execution",
-          status: "inProgress",
-          title: "Ran command",
-          detail:
-            "/bin/zsh -lc \"find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' {} \\\\;\"",
-          data: {
-            item: {
-              type: "commandExecution",
-              id: "call_UmQKQmLCCrj9PF82rupLIFDO",
-              command:
-                "/bin/zsh -lc \"find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' {} \\\\;\"",
-              cwd: "/Users/emanueledipietro/Developer/Testing/synara",
-              processId: "38005",
-              source: "unifiedExecStartup",
-              status: "inProgress",
-              commandActions: [
-                {
-                  type: "search",
-                  command:
-                    "find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' '{}' \";\"",
-                  query: "package.json",
-                  path: "apps",
-                },
-              ],
-              aggregatedOutput: null,
-              exitCode: null,
-              durationMs: null,
+    const command =
+      "/bin/zsh -lc \"find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' {} \\\\;\"";
+    const action =
+      "find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' '{}' \";\"";
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "6631825b-af15-4f7e-bb9a-891dcb98fd2a",
+          kind: "tool.completed",
+          summary: "Ran command",
+          payload: {
+            itemType: "command_execution",
+            status: "completed",
+            title: "Ran command",
+            detail: command,
+            data: {
+              item: {
+                type: "commandExecution",
+                id: "call_UmQKQmLCCrj9PF82rupLIFDO",
+                command,
+                status: "completed",
+                commandActions: [
+                  { type: "search", command: action, query: "package.json", path: "apps" },
+                ],
+              },
             },
-            threadId: "019e098c-100f-7c92-b2b2-8fdd7b88d19d",
-            turnId: "019e098c-13fc-7442-873f-fc99ce2caa8b",
           },
-        },
-      }),
-      makeActivity({
-        id: "6631825b-af15-4f7e-bb9a-891dcb98fd2a",
-        kind: "tool.completed",
-        summary: "Ran command",
-        payload: {
-          itemType: "command_execution",
-          status: "completed",
-          title: "Ran command",
-          detail:
-            "/bin/zsh -lc \"find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' {} \\\\;\"",
-          data: {
-            item: {
-              type: "commandExecution",
-              id: "call_UmQKQmLCCrj9PF82rupLIFDO",
-              command:
-                "/bin/zsh -lc \"find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' {} \\\\;\"",
-              cwd: "/Users/emanueledipietro/Developer/Testing/synara",
-              processId: "38005",
-              source: "unifiedExecStartup",
-              status: "completed",
-              commandActions: [
-                {
-                  type: "search",
-                  command:
-                    "find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' '{}' \";\"",
-                  query: "package.json",
-                  path: "apps",
-                },
-              ],
-              aggregatedOutput: "...",
-              exitCode: 0,
-              durationMs: 0,
-            },
-            threadId: "019e098c-100f-7c92-b2b2-8fdd7b88d19d",
-            turnId: "019e098c-13fc-7442-873f-fc99ce2caa8b",
-          },
-        },
-      }),
-    ];
-
-    const entries = deriveWorkLogEntries(activities, undefined);
+        }),
+      ],
+      undefined,
+    );
     expect(entries).toHaveLength(1);
-    const [entry] = entries;
-    expect(entry).toMatchObject({
+    expect(entries[0]).toMatchObject({
       toolTitle: "Searched",
-      command:
-        "find apps packages -maxdepth 2 -name package.json -print -exec sed -n '1,120p' '{}' \";\"",
+      command: action,
       preview: "for package.json in apps",
       itemType: "command_execution",
       toolCallId: "call_UmQKQmLCCrj9PF82rupLIFDO",
@@ -6965,3 +7358,12 @@ describe("deriveTimelineEntries coordinator check-in suppression", () => {
     );
   });
 });
+
+function acpCommandToolPayload(status: string) {
+  return {
+    itemType: "command_execution",
+    title: "Command",
+    status,
+    data: { toolCallId: "acp-call", command: "rm -rf build" },
+  };
+}

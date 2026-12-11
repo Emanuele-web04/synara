@@ -34,14 +34,28 @@ import {
   EnvironmentId,
   MAX_PINNED_PROJECTS,
   ProjectId,
+  REMOTE_THREAD_HANDOFF_CAPABILITY,
   ThreadId,
   type AutomationRun,
+  WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY,
+  WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY,
 } from "@synara/contracts";
 import { appHistory } from "../../appNavigation";
 import { useHandleNewChat } from "../../hooks/useHandleNewChat";
-import { useAppSettings } from "../../appSettings";
-import { ensureNativeApi } from "../../nativeApi";
+import { resolveNewChatDefault, useAppSettings } from "../../appSettings";
+import {
+  ensureNativeApi,
+  onNativeApiServerCapabilitiesChange,
+  readNativeApiServerCapability,
+} from "../../nativeApi";
+import { provisionGitHubProjectOnHost } from "../../lib/hosts/githubProjectCreation";
+import {
+  listHandoffModels,
+  listHandoffProviders,
+  refreshHandoffThread,
+} from "../../lib/hosts/remoteThreadHandoff";
 import { createOrRecoverProjectFromPath } from "../../lib/projectCreation";
+import { deleteProjectFromClient } from "../../lib/projectDelete";
 import { readExecutionContext } from "../../lib/hosts/executionContext";
 import { createWorkspaceResourceRequester } from "../../lib/hosts/workspaceResources";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
@@ -58,6 +72,7 @@ import { dispatchThreadRename } from "../../lib/threadRename";
 import { newCommandId } from "../../lib/utils";
 import { useStore } from "../../store";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { composerThreadDraftIsPending } from "../../composerDraftDomain";
 import { rawSocketUrl } from "../../wsTransport";
 import { readDesktopZoomFactor, subscribeDesktopZoomFactor } from "../../lib/desktopZoom";
 import { readDesktopWindowTranslucency } from "../../lib/desktopWindowTranslucency";
@@ -70,6 +85,7 @@ import {
   workspaceRoute,
   type WorkspaceFrameElement,
   type WorkspaceConnectionRecovery,
+  type WorkspaceMateNotice,
   type WorkspaceNavigation,
   type WorkspaceSidebarActions,
 } from "../../lib/hosts/workspaceFrame";
@@ -83,12 +99,80 @@ import {
   type WorkspaceSession,
 } from "../../lib/hosts/workspaceSessions";
 import { recoverBeforeLocalEscape } from "../../lib/hosts/executionSwitch";
+import { reconnectWorkspaceComputer } from "../../lib/hosts/workspaceReconnect";
 import { isHomeChatContainerProject } from "../../lib/chatProjects";
 import { isGroupContainerProject } from "../../lib/groupProjects";
 import { useWorkspacePathsStore } from "../../workspacePathsStore";
 import { useTerminalStateStore } from "../../terminalStateStore";
 import { useSidebar } from "../ui/sidebar";
 import { modelPickerShortcutRowIndex } from "../chat/ComposerModelPicker.logic";
+import { t } from "~/i18n";
+import { CHAT_RECAPS_ON, MATES_ON } from "~/betaFeatures";
+import {
+  markAllChatRecapsRead,
+  markChatRecapsRead,
+  replyToChat,
+} from "~/chatRecaps/chatRecapsStore";
+import { useFrameChatRecaps } from "~/chatRecaps/frameChatRecaps";
+import { useMateEditor } from "~/components/mates/editor/mateEditorStore";
+import { useFrameMateSummaries } from "~/mates/mateSummaries";
+import {
+  type MatesNotify,
+  askToRemoveMate,
+  setMatePinned,
+  setMateUnread,
+  stopMates,
+} from "~/mates/matesActions";
+import { mateById } from "~/mates/matesState.logic";
+import { useMatesStore } from "~/mates/matesStore";
+
+/**
+ * Sends a project pin change while it is marked pending. A failed write restores the
+ * local pin to the server's value and rethrows; the pending mark clears either way.
+ */
+async function persistProjectPin(
+  projectId: ProjectId,
+  isPinned: boolean,
+  pins: ReturnType<typeof usePinnedProjectsStore.getState>,
+  pending: Map<ProjectId, boolean>,
+): Promise<void> {
+  pending.set(projectId, isPinned);
+  try {
+    await ensureNativeApi().orchestration.dispatchCommand({
+      type: "project.meta.update",
+      commandId: newCommandId(),
+      projectId,
+      isPinned,
+    });
+  } catch (error) {
+    if (useStore.getState().projects.find((project) => project.id === projectId)?.isPinned === true)
+      pins.pinProject(projectId);
+    else pins.unpinProject(projectId);
+    throw error;
+  } finally {
+    pending.delete(projectId);
+  }
+}
+
+/** Runs a mate action here and hands its toasts back to the window that asked: this frame may
+ * be hidden behind another page. */
+async function collectMateNotices(
+  run: (notify: MatesNotify) => Promise<void>,
+): Promise<WorkspaceMateNotice[]> {
+  const notices: WorkspaceMateNotice[] = [];
+  await run((notice) => notices.push(notice));
+  return notices;
+}
+
+function hasUnsentProjectDraft(projectId: ProjectId): boolean {
+  const drafts = useComposerDraftStore.getState();
+  return Object.entries(drafts.draftThreadsByThreadId).some(([threadId, thread]) => {
+    const draft = drafts.draftsByThreadId[ThreadId.makeUnsafe(threadId)];
+    return (
+      thread.projectId === projectId && draft !== undefined && composerThreadDraftIsPending(draft)
+    );
+  });
+}
 
 function selection(
   href = appHistory.location.href,
@@ -119,7 +203,6 @@ function WorkspacePanel({
     select: (config) => config.keybindings,
   });
   const keybindingsRef = useRef(keybindingsQuery.data);
-  keybindingsRef.current = keybindingsQuery.data;
   const keybindingsListeners = useRef(new Set<() => void>());
   const keybindingsBridge = useMemo(
     () => ({
@@ -134,6 +217,7 @@ function WorkspacePanel({
     [],
   );
   useLayoutEffect(() => {
+    keybindingsRef.current = keybindingsQuery.data;
     for (const listener of keybindingsListeners.current) listener();
   }, [keybindingsQuery.data]);
   const sidebar = useSidebar();
@@ -222,6 +306,7 @@ function WorkspacePanel({
           sessions: readWorkspaceSessions,
           subscribe: subscribeWorkspaceSessions,
           newChat: newLocalChat,
+          reconnect: reconnectWorkspaceComputer,
           createProject: () => window.dispatchEvent(new Event(OPEN_CREATE_PROJECT_EVENT)),
           prepareAutomation: prepareWorkspaceAutomation,
           navigate: (path) => {
@@ -368,13 +453,16 @@ export function WorkspacePanels() {
     ...connectionsQueryOptions(),
     enabled: controller && account.data?.state === "signed-in",
   });
+  // A successful poll can advance frame retries even when React Query reuses the payload.
   useEffect(() => {
     if (controller && account.data && connections.data)
       restoreConnectedWorkspaces(connections.data, account.data);
-  }, [controller, account.data, connections.data]);
+  }, [controller, account.data, connections.data, connections.dataUpdatedAt]);
   const { handleNewChat } = useHandleNewChat();
   const localChatRef = useRef(handleNewChat);
-  localChatRef.current = handleNewChat;
+  useLayoutEffect(() => {
+    localChatRef.current = handleNewChat;
+  });
   const newLocalChat = useCallback(async () => {
     const result = await localChatRef.current();
     if (!result.ok) throw new Error(result.error);
@@ -388,7 +476,11 @@ export function WorkspacePanels() {
     const environmentId = session.host.executionScope.environmentId;
     return (
       <WorkspacePanel
-        key={JSON.stringify([session.host.hostId, session.host.executionScope])}
+        key={JSON.stringify([
+          session.host.hostId,
+          session.host.executionScope,
+          session.frameGeneration ?? 0,
+        ])}
         session={session}
         newLocalChat={newLocalChat}
         active={selected?.environmentId === environmentId}
@@ -398,10 +490,28 @@ export function WorkspacePanels() {
   });
 }
 
+const readGitHubProvisioningCapability = () =>
+  readNativeApiServerCapability(WS_GITHUB_PROJECT_PROVISIONING_CAPABILITY);
+const readServerGitHubProvisioningCapability = () => false;
+const readFolderCreationCapability = () =>
+  readNativeApiServerCapability(WS_FILESYSTEM_CREATE_FOLDER_CAPABILITY);
+
 /** Runs inside the host's own router, stores, query client, event router, and transport. */
 export function WorkspaceFrameNavigation() {
   const frame = readWorkspaceFrame();
+  const githubProvisioningAvailable = useSyncExternalStore(
+    onNativeApiServerCapabilitiesChange,
+    readGitHubProvisioningCapability,
+    readServerGitHubProvisioningCapability,
+  );
+  const folderCreationAvailable = useSyncExternalStore(
+    onNativeApiServerCapabilitiesChange,
+    readFolderCreationCapability,
+    readServerGitHubProvisioningCapability,
+  );
   const { data: automationData } = useAutomationList();
+  const mates = useFrameMateSummaries();
+  const chatRecaps = useFrameChatRecaps();
   const automations = useMemo(() => {
     const latestRuns = new Map<string, AutomationRun>();
     for (const run of automationData?.runs ?? []) {
@@ -472,7 +582,6 @@ export function WorkspaceFrameNavigation() {
     threadsHydrated: hydrated,
   });
   const threadActionsRef = useRef(threadActions);
-  threadActionsRef.current = threadActions;
   const projectPinPending = useRef(new Map<ProjectId, boolean>());
   const persistedProjectPins = usePinnedProjectsStore((store) => store.pinnedProjectIds);
   const pinnedProjectIds = useMemo(
@@ -493,16 +602,30 @@ export function WorkspaceFrameNavigation() {
         );
   }, [hydrated, projects]);
   const homeChatRef = useRef(handleNewChat);
-  homeChatRef.current = handleNewChat;
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   const newChatRef = useRef(newChat);
-  newChatRef.current = newChat;
   const projectAdditionLockRef = useRef(false);
   const [state, setState] = useState<WsTransportState>("connecting");
+  const [remoteThreadHandoff, setRemoteThreadHandoff] = useState(false);
   const stateRef = useRef(state);
-  stateRef.current = state;
+  // Latest values for the frame's bridge callbacks, published after each commit.
+  useLayoutEffect(() => {
+    threadActionsRef.current = threadActions;
+    homeChatRef.current = handleNewChat;
+    settingsRef.current = settings;
+    newChatRef.current = newChat;
+    stateRef.current = state;
+  });
   useEffect(() => addWsTransportStateListener(setState, { replayCurrent: true }), []);
+  useEffect(
+    () =>
+      onNativeApiServerCapabilitiesChange(
+        () =>
+          setRemoteThreadHandoff(readNativeApiServerCapability(REMOTE_THREAD_HANDOFF_CAPABILITY)),
+        { replayCurrent: true },
+      ),
+    [],
+  );
   useEffect(() => {
     if (!frame || !hydrated) return;
     const available = () =>
@@ -561,25 +684,7 @@ export function WorkspaceFrameNavigation() {
           if (isPinned && !pins.pinProject(projectId))
             throw new Error(`You can pin up to ${MAX_PINNED_PROJECTS} projects.`);
           if (!isPinned) pins.unpinProject(projectId);
-          projectPinPending.current.set(projectId, isPinned);
-          try {
-            await ensureNativeApi().orchestration.dispatchCommand({
-              type: "project.meta.update",
-              commandId: newCommandId(),
-              projectId,
-              isPinned,
-            });
-          } catch (error) {
-            if (
-              useStore.getState().projects.find((project) => project.id === projectId)?.isPinned ===
-              true
-            )
-              pins.pinProject(projectId);
-            else pins.unpinProject(projectId);
-            throw error;
-          } finally {
-            projectPinPending.current.delete(projectId);
-          }
+          await persistProjectPin(projectId, isPinned, pins, projectPinPending.current);
         },
       };
       return owner;
@@ -594,7 +699,72 @@ export function WorkspaceFrameNavigation() {
         throw new Error("This project is no longer available on this computer.");
       return actions();
     };
+    const mateOnThisComputer = (mateId: string) => {
+      if (!available())
+        throw new Error("This computer is no longer available. Reconnect before making changes.");
+      const mate = mateById(useMatesStore.getState().data, mateId);
+      if (!mate) throw new Error("This mate is no longer on this computer.");
+      return mate;
+    };
     const navigation: WorkspaceNavigation = {
+      handoffDestination: {
+        providers: async (projectId) => {
+          projectExists(projectId);
+          const providers = await listHandoffProviders();
+          projectExists(projectId);
+          return providers;
+        },
+        models: async (projectId, provider) => {
+          projectExists(projectId);
+          const project = useStore.getState().projects.find((item) => item.id === projectId)!;
+          const models = await listHandoffModels(project.cwd, provider);
+          projectExists(projectId);
+          return models;
+        },
+        hasThread: (projectId, threadId) =>
+          refreshHandoffThread(projectId, threadId, () => {
+            projectExists(projectId);
+          }),
+      },
+      ...(CHAT_RECAPS_ON
+        ? {
+            chatRecaps: {
+              markRead: async (threadIds) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markChatRecapsRead(threadIds);
+              },
+              markAllRead: async () => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await markAllChatRecapsRead();
+              },
+              reply: async (threadId, text) => {
+                if (!available())
+                  throw new Error("This computer is no longer available. Reconnect and try again.");
+                await replyToChat(threadId, text);
+              },
+            },
+          }
+        : {}),
+      ...(MATES_ON
+        ? {
+            mates: {
+              setPinned: (mateId, pinned) =>
+                collectMateNotices((notify) =>
+                  setMatePinned(mateOnThisComputer(mateId), pinned, notify),
+                ),
+              setUnread: (mateId, unread) =>
+                collectMateNotices((notify) =>
+                  setMateUnread(mateOnThisComputer(mateId), unread, notify),
+                ),
+              stop: (mateId) =>
+                collectMateNotices((notify) => stopMates(mateOnThisComputer(mateId), notify)),
+              edit: (mateId) => useMateEditor.getState().openEdit(mateOnThisComputer(mateId).id),
+              remove: (mateId) => askToRemoveMate(mateOnThisComputer(mateId)),
+            },
+          }
+        : {}),
       prepareAutomation: (draft) => {
         actions();
         return prepareWorkspaceAutomation(draft);
@@ -610,10 +780,49 @@ export function WorkspaceFrameNavigation() {
         renameProject: (projectId, name) => projectExists(projectId).renameProject(projectId, name),
         setProjectPinned: (projectId, isPinned) =>
           projectExists(projectId).setProjectPinned(projectId, isPinned),
+        removeEmptyProject: async (projectId) => {
+          if (!available())
+            throw new Error(
+              "This computer is no longer available. Reconnect before making changes.",
+            );
+          const store = useStore.getState();
+          if (
+            !store.projects.some(
+              (project) => project.id === projectId && project.kind === "project",
+            )
+          )
+            throw new Error("This project is no longer available on this computer.");
+          if (
+            Object.values(store.sidebarThreadSummaryById).some(
+              (thread) => thread.projectId === projectId,
+            ) ||
+            hasUnsentProjectDraft(projectId)
+          )
+            throw new Error("Only projects without chats or unsent drafts can be removed.");
+
+          // The owner server rechecks persisted chats, including any created
+          // while the confirmation was open. Never cascade thread deletion.
+          await deleteProjectFromClient({
+            api: ensureNativeApi().orchestration,
+            projectId,
+            removeDeletedProjectFromClientState: store.removeDeletedProjectFromClientState,
+          });
+          if (!hasUnsentProjectDraft(projectId)) {
+            useComposerDraftStore.getState().clearProjectDraftThreads(projectId);
+          }
+        },
       },
       navigate: (next) => {
         if (isWorkspacePath(next) && next !== appHistory.location.href) appHistory.replace(next);
       },
+      ...(folderCreationAvailable
+        ? ({
+            createFolder: (input) => {
+              if (!available()) throw new Error(t("workspace:createFolderComputerUnavailable"));
+              return ensureNativeApi().filesystem.createFolder(input);
+            },
+          } satisfies Pick<WorkspaceNavigation, "createFolder">)
+        : {}),
       browseFolders: (input) => ensureNativeApi().filesystem.browse(input),
       createProject: (input) =>
         runExclusiveProjectAddition(projectAdditionLockRef, async () => {
@@ -622,7 +831,7 @@ export function WorkspaceFrameNavigation() {
             api,
             ...input,
             spaceId: null,
-            defaultProvider: settingsRef.current.defaultProvider,
+            newChatDefault: resolveNewChatDefault(settingsRef.current),
             loadSnapshot: () => api.orchestration.getShellSnapshot(),
           });
           if (result.snapshot) useStore.getState().syncServerShellSnapshot(result.snapshot);
@@ -635,8 +844,24 @@ export function WorkspaceFrameNavigation() {
             throw new Error(
               "The project was added, but its chat could not be opened. Reopen it from the sidebar.",
             );
-          return `/${id}`;
+          return { projectId: result.projectId, path: `/${id}` };
         }),
+      ...(githubProvisioningAvailable
+        ? ({
+            cloneGitHubProject: (input, options) =>
+              runExclusiveProjectAddition(projectAdditionLockRef, () =>
+                provisionGitHubProjectOnHost({
+                  api: ensureNativeApi(),
+                  input,
+                  ...options,
+                  available,
+                  syncSnapshot: (snapshot) => useStore.getState().syncServerShellSnapshot(snapshot),
+                  openProject: (projectId, signal) =>
+                    navigation.openProject(projectId, { signal, deferNavigation: true }),
+                }),
+              ),
+          } satisfies Pick<WorkspaceNavigation, "cloneGitHubProject">)
+        : {}),
       newChat: async (projectId) => {
         if (!projectId) {
           const result = await homeChatRef.current();
@@ -656,7 +881,9 @@ export function WorkspaceFrameNavigation() {
         actions();
         openWorkspaceTerminal();
       },
-      openProject: async (projectId) => {
+      openProject: async (projectId, options) => {
+        options?.signal.throwIfAborted();
+        if (!available()) throw new Error(t("git:cloneConnectionChanged"));
         const store = useStore.getState();
         if (!store.projects.some((project) => project.id === projectId))
           throw new Error("This checkout is no longer available on this computer.");
@@ -666,7 +893,8 @@ export function WorkspaceFrameNavigation() {
             (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt),
           )[0];
         if (thread) return `/${thread.id}`;
-        const id = await newChatRef.current(ProjectId.makeUnsafe(projectId));
+        const id = await newChatRef.current(ProjectId.makeUnsafe(projectId), undefined, options);
+        options?.signal.throwIfAborted();
         if (!id) throw new Error("This project is not ready.");
         return `/${id}`;
       },
@@ -674,10 +902,12 @@ export function WorkspaceFrameNavigation() {
     };
     frame.ready(navigation);
     return () => frame.ready(null);
-  }, [frame, hydrated]);
+  }, [folderCreationAvailable, frame, githubProvisioningAvailable, hydrated]);
   useEffect(() => {
     if (!frame || !hydrated) return;
-    const threads = Object.values(shell ?? {})
+    const allThreads = Object.values(shell ?? {});
+    const projectsWithThreads = new Set(allThreads.map((thread) => thread.projectId));
+    const threads = allThreads
       .filter((thread) => !thread.archivedAt)
       // oxlint-disable-next-line no-map-spread -- Preserve the owner store's immutable summaries.
       .map((thread) => ({
@@ -698,17 +928,22 @@ export function WorkspaceFrameNavigation() {
     const activeProjectId = threadId
       ? (shell[threadId]?.projectId ?? drafts[threadId]?.projectId)
       : undefined;
+    const pinnedProjectIdSet = new Set(pinnedProjectIds);
     frame.publish({
       ...(automations ? { automations } : {}),
+      ...(mates ? { mates } : {}),
+      ...(chatRecaps ? { chatRecaps } : {}),
       projects: projects.map((project) => ({
         id: project.id,
         kind: project.kind,
         name: project.name,
         cwd: project.cwd,
+        defaultModelSelection: project.defaultModelSelection,
         ...(project.appearance !== undefined ? { appearance: project.appearance } : {}),
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
-        isPinned: pinnedProjectIds.includes(project.id),
+        isPinned: pinnedProjectIdSet.has(project.id),
+        hasThreads: projectsWithThreads.has(project.id),
         section: isHomeChatContainerProject(project, paths)
           ? "chats"
           : isGroupContainerProject(project, paths)
@@ -718,16 +953,20 @@ export function WorkspaceFrameNavigation() {
       ...(activeProjectId ? { activeProjectId } : {}),
       threads,
       path,
+      remoteThreadHandoff,
       state,
     });
   }, [
     automations,
+    mates,
+    chatRecaps,
     drafts,
     frame,
     hydrated,
     path,
     paths,
     projects,
+    remoteThreadHandoff,
     pinnedProjectIds,
     shell,
     state,

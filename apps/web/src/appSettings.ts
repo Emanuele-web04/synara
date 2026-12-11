@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Option, Schema, SchemaTransformation } from "effect";
 import {
   type AssistantDeliveryMode,
+  TurnIdleTimeout,
   CodexAccountConfig,
   DesktopAppIcon,
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -25,6 +26,8 @@ import {
   TrimmedNonEmptyString,
   ProviderKind,
   SidechatExpiry,
+  DEFAULT_THREAD_TITLE_MAX_WORDS,
+  ThreadTitleMaxWords,
   SourceControlWritingStyle,
   SourceControlCustomInstructions,
   type ProviderStartOptions,
@@ -43,9 +46,11 @@ import {
   APP_SNAP_SHORTCUT_MODIFIERS,
   DEFAULT_APP_SNAP_SHORTCUT,
 } from "@synara/shared/appSnapShortcut";
-import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { codexAccountInstanceId } from "@synara/shared/providerInstances";
 import { useLocalStorage } from "./hooks/useLocalStorage";
+import { getNavigatorPlatform, isMacPlatform } from "./lib/utils";
+import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
+import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
 import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
 import { EnvMode } from "./components/BranchToolbar.logic";
 import { normalizeCursorModelVariantBaseId } from "./cursorModelVariants";
@@ -121,6 +126,8 @@ export const MAX_CUSTOM_MODEL_LENGTH = 256;
 export const MIN_CHAT_FONT_SIZE_PX = 11;
 export const MAX_CHAT_FONT_SIZE_PX = 18;
 export const DEFAULT_CHAT_FONT_SIZE_PX = 13;
+export const MIN_EMPTY_CHAT_BACKDROP_INTENSITY = 10;
+const DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY = 100;
 export const MIN_TERMINAL_FONT_SIZE_PX = 10;
 export const MAX_TERMINAL_FONT_SIZE_PX = 22;
 export const DEFAULT_TERMINAL_FONT_SIZE_PX = 12;
@@ -153,6 +160,8 @@ export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
 export const DEFAULT_SIDEBAR_PROJECT_SORT_ORDER: SidebarProjectSortOrder = "manual";
 export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at"]);
 export const ComputerPreviewSize = Schema.Literals(["compact", "large"]);
+export const EmptyChatBackdropStyle = Schema.Literals(["temple", "gradient"]);
+export type EmptyChatBackdropStyle = typeof EmptyChatBackdropStyle.Type;
 export type ComputerPreviewSize = typeof ComputerPreviewSize.Type;
 export const DEFAULT_COMPUTER_PREVIEW_SIZE: ComputerPreviewSize = "compact";
 export const AgentCursorColorMode = Schema.Literals(["stock", "custom"]);
@@ -370,10 +379,32 @@ const PersistedHiddenModels = Schema.Array(
   ),
 );
 
+/** App icons this renderer offers; every build starts on "default". */
+export type RendererDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
+
+/**
+ * The retired Synara Beta app had its own "beta" icon. Settings saved there, or a
+ * native shell still reporting it, resolve to the default icon so "beta" is never
+ * sent back to the desktop.
+ */
+export function toRendererDesktopAppIcon(icon: DesktopAppIcon): RendererDesktopAppIcon {
+  return icon === "beta" ? "default" : icon;
+}
+
+const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
+  Schema.decodeTo(
+    Schema.Literals(["default", "icon", "dark"]),
+    SchemaTransformation.transform<RendererDesktopAppIcon, DesktopAppIcon>({
+      decode: toRendererDesktopAppIcon,
+      encode: (icon) => icon,
+    }),
+  ),
+);
+
 export const AppSettingsSchema = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
-  claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => false)),
+  claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => true)),
   // Server-backed first-run marker; see ServerSettings.onboardingCompletedAt.
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(withDefaults((): string | null => null)),
   claudeHomePath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
@@ -417,6 +448,13 @@ export const AppSettingsSchema = Schema.Struct({
   // open-thread tab strip.
   showOpenThreadTabs: Schema.Boolean.pipe(withDefaults(() => true)),
   showAsciiBackground: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Which empty-chat backdrop shows while `showAsciiBackground` is on.
+  emptyChatBackdropStyle: EmptyChatBackdropStyle.pipe(
+    withDefaults(() => "temple" as const satisfies EmptyChatBackdropStyle),
+  ),
+  emptyChatBackdropIntensity: Schema.Number.pipe(
+    withDefaults(() => DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY),
+  ),
   confirmThreadDelete: Schema.Boolean.pipe(withDefaults(() => true)),
   // Opt-in: archiving a task also releases its worktree when nothing else uses it.
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -450,8 +488,12 @@ export const AppSettingsSchema = Schema.Struct({
   ).pipe(withDefaults(() => ["authored", "reviewRequested"] as const)),
   // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
+  // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
+  inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
+  // Server-backed: the word cap for auto-generated thread titles.
+  threadTitleMaxWords: ThreadTitleMaxWords.pipe(withDefaults(() => DEFAULT_THREAD_TITLE_MAX_WORDS)),
   // Local-only UI preferences for hiding sidebar surfaces a user doesn't want.
   // `showChatsSection` controls the standalone "Chats" list in the sidebar footer
   // (rootless chats not tied to a project). `showGroupsSection` controls the
@@ -477,6 +519,9 @@ export const AppSettingsSchema = Schema.Struct({
   // (and the surfaces derived from it: Kanban, Activity, project picker). Runs stay
   // listed on the automation's page and findable via search either way.
   showAutomationRunThreads: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Nest threads an agent created from another thread (synara_create_thread) under that
+  // creator thread in the project sidebar tree.
+  nestAgentCreatedThreads: Schema.Boolean.pipe(withDefaults(() => false)),
   // Local-only UI preferences: which optional sections of the chat Environment panel are
   // shown. The git block (Changes/Worktree/branch/Commit and Push) is always visible; these
   // toggle the sections beneath it via the panel header's gear menu.
@@ -526,6 +571,15 @@ export const AppSettingsSchema = Schema.Struct({
   // Started threads: show reasoning effort as a stepped slider card in the composer's
   // model menu instead of radio rows. New chats keep the split model/effort pickers.
   composerEffortSlider: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Reasoning effort as rising bars beside the composer's model trigger; scrolling over
+  // them or clicking a bar changes it. Saved settings without the key read as on.
+  composerEffortBars: Schema.Boolean.pipe(withDefaults(() => true)),
+  // The effort's name ("High") beside the model. Settings › Chats offers bars, name or
+  // both; off only applies while the bars are shown, so the effort never disappears.
+  composerEffortLabel: Schema.Boolean.pipe(withDefaults(() => true)),
+  // After a turn settles, show one predicted next message as ghost text in the
+  // empty composer (Tab inserts it as a draft).
+  showComposerSuggestions: Schema.Boolean.pipe(withDefaults(() => true)),
   // Off hides the early "Approaching rate limit" banner. A reached limit still shows.
   showRateLimitWarnings: Schema.Boolean.pipe(withDefaults(() => true)),
   // Desktop on macOS: the message trail moves with the Mac's audio output,
@@ -539,13 +593,16 @@ export const AppSettingsSchema = Schema.Struct({
   autoOpenDevicePane: Schema.Boolean.pipe(withDefaults(() => true)),
   enableProviderUpdateChecks: Schema.Boolean.pipe(withDefaults(() => true)),
   keepAwakeMode: KeepAwakeMode.pipe(withDefaults(() => "off" as const satisfies KeepAwakeMode)),
+  turnIdleTimeout: TurnIdleTimeout.pipe(withDefaults(() => "default" as const)),
   lowerProviderProcessPriority: Schema.Boolean.pipe(withDefaults(() => true)),
   enableNativeFontSmoothing: Schema.Boolean.pipe(withDefaults(getDefaultNativeFontSmoothing)),
-  desktopAppIcon: DesktopAppIcon.pipe(withDefaults(() => "default" as const)),
+  desktopAppIcon: PersistedDesktopAppIcon.pipe(withDefaults(() => "default" as const)),
   // Local desktop preference: frameless custom title bar on Windows/Linux.
   // Electron `frame` is fixed at window creation, so the desktop main process also
   // persists this value and a relaunch is required for the live window to match.
   useCustomTitleBar: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Electron's rounded corners on that frameless window. Also fixed at window creation.
+  useRoundedWindowCorners: Schema.Boolean.pipe(withDefaults(() => true)),
   enableTaskCompletionToasts: Schema.Boolean.pipe(withDefaults(() => true)),
   enableSystemTaskCompletionNotifications: Schema.Boolean.pipe(withDefaults(() => true)),
   // Finished-work alerts wait for the agent's background subagents too, and a
@@ -612,8 +669,14 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => "repository" as const),
   ),
   sourceControlCustomInstructions: SourceControlCustomInstructions.pipe(withDefaults(() => "")),
+  // Server-backed: end the description of a pull request Synara creates with a
+  // "Created with Synara" link.
+  gitAttributionEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   uiFontFamily: Schema.String.check(Schema.isMaxLength(256)).pipe(withDefaults(() => "")),
   defaultProvider: PersistedProviderKind.pipe(withDefaults(() => "codex" as const)),
+  // Local-only: the account (provider instance) of `defaultProvider` that new chats
+  // start on. Empty follows the agent's default, including a legacy Codex selection.
+  defaultProviderInstanceId: Schema.String.pipe(withDefaults(() => "")),
   // Local-only UI preference: providers explicitly hidden from the composer picker.
   // The active/locked provider for a thread is always shown regardless, so users
   // never get stuck on a thread whose provider they later chose to hide.
@@ -629,15 +692,11 @@ export const AppSettingsSchema = Schema.Struct({
 });
 export type AppSettings = typeof AppSettingsSchema.Type;
 
-/**
- * First-launch icon default per desktop flavor. The schema keeps "default" so
- * persisted renderer state stays stable; the native side owns first-launch
- * defaulting via getAppIcon, and the Appearance reset uses this for its target.
- */
 export function defaultDesktopAppIconForFlavor(
   flavor: SynaraDesktopFlavor | "unknown",
-): DesktopAppIcon {
-  return flavor === "beta" ? "beta" : "default";
+  platform: string,
+): RendererDesktopAppIcon {
+  return flavor === "production" && isMacPlatform(platform) ? "dark" : "default";
 }
 
 /** The settings values and mutation used by a mounted settings panel.
@@ -830,23 +889,30 @@ export function normalizeCursorHexColor(value: string | null | undefined): strin
 }
 
 /**
- * The custom agent-cursor colors to push to the desktop cursor host, or null
- * for the stock monochrome cursor. Stock mode resolves to null no matter what
- * colors are stored, so switching back to stock never leaves a stale override
- * in the pushed payload. A channel with no valid color is omitted, not sent
- * empty, because the driver treats an omitted channel as stock.
+ * The agent-cursor colors to push to the desktop cursor host. The theme accent
+ * colors the body and the halo; custom mode can replace the body and the rim.
+ * Stock mode ignores stored custom colors, so switching back to stock never
+ * leaves a stale override in the pushed payload. A channel with no valid color
+ * is omitted, not sent empty, because the driver treats an omitted channel as
+ * stock; null is the driver's stock cursor.
  */
 export function resolveAgentCursorColors(
   settings: Pick<
     AppSettings,
     "agentCursorColorMode" | "agentCursorFillColor" | "agentCursorRimColor"
   >,
-): { fill?: string; rim?: string } | null {
-  if ((settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE) !== "custom") return null;
-  const fill = normalizeCursorHexColor(settings.agentCursorFillColor);
-  const rim = normalizeCursorHexColor(settings.agentCursorRimColor);
-  if (!fill && !rim) return null;
-  return { ...(fill ? { fill } : {}), ...(rim ? { rim } : {}) };
+  accent?: string,
+): { fill?: string; rim?: string; shadow?: string } | null {
+  const custom = (settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE) === "custom";
+  const shadow = normalizeCursorHexColor(accent);
+  const fill = (custom ? normalizeCursorHexColor(settings.agentCursorFillColor) : "") || shadow;
+  const rim = custom ? normalizeCursorHexColor(settings.agentCursorRimColor) : "";
+  if (!fill && !rim && !shadow) return null;
+  return {
+    ...(fill ? { fill } : {}),
+    ...(rim ? { rim } : {}),
+    ...(shadow ? { shadow } : {}),
+  };
 }
 
 export function normalizeTerminalFontFamily(value: string | null | undefined): string {
@@ -1100,10 +1166,11 @@ export function getProviderInstanceOptions(
     });
   }
 
+  const disabledProviders = new Set(settings.disabledProviders);
   return Array.from(optionsById.values())
     .map((option) => ({
       ...option,
-      enabled: option.enabled && !settings.disabledProviders?.includes(option.provider),
+      enabled: option.enabled && !disabledProviders.has(option.provider),
     }))
     .toSorted((left, right) => {
       const providerDelta =
@@ -1117,6 +1184,92 @@ export function getProviderInstanceOptions(
       }
       return left.label.localeCompare(right.label);
     });
+}
+
+export interface NewChatDefault {
+  readonly defaultProvider: ProviderKind;
+  /** Null means the agent's default account. */
+  readonly defaultProviderInstanceId: ProviderInstanceId | null;
+}
+
+export type NewChatDefaultSettings = Pick<
+  AppSettings,
+  | "codexAccounts"
+  | "codexHomePath"
+  | "defaultProvider"
+  | "defaultProviderInstanceId"
+  | "providerInstances"
+  | "selectedCodexAccountId"
+> &
+  Partial<Pick<AppSettings, "disabledProviders">>;
+
+// One shared object per (agent, account) pair, so equal defaults are the same
+// reference and memo dependencies on them survive unrelated settings writes.
+const newChatDefaultByKey = new Map<string, NewChatDefault>();
+const newChatDefaultBySettings = new WeakMap<NewChatDefaultSettings, NewChatDefault>();
+
+function internNewChatDefault(
+  defaultProvider: ProviderKind,
+  defaultProviderInstanceId: ProviderInstanceId | null,
+): NewChatDefault {
+  const key = `${defaultProvider}\u0000${defaultProviderInstanceId ?? ""}`;
+  let newChatDefault = newChatDefaultByKey.get(key);
+  if (!newChatDefault) {
+    newChatDefault = Object.freeze({ defaultProvider, defaultProviderInstanceId });
+    newChatDefaultByKey.set(key, newChatDefault);
+  }
+  return newChatDefault;
+}
+
+/**
+ * The agent and account new chats fall back to when nothing else picks one. The
+ * stored account is dropped when it no longer exists, is switched off, belongs to
+ * another agent, or its agent is disabled. Equal results are the same object.
+ */
+export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChatDefault {
+  const cached = newChatDefaultBySettings.get(settings);
+  if (cached) return cached;
+  const defaultProvider = settings.defaultProvider;
+  const storedInstanceId = settings.defaultProviderInstanceId?.trim();
+  const legacyInstanceId =
+    !storedInstanceId && defaultProvider === "codex"
+      ? resolveDefaultProviderInstanceId(settings, defaultProvider)
+      : null;
+  const requestedInstanceId =
+    storedInstanceId || (legacyInstanceId === defaultProvider ? null : legacyInstanceId);
+  let defaultProviderInstanceId: ProviderInstanceId | null = null;
+  if (requestedInstanceId && !settings.disabledProviders?.includes(defaultProvider)) {
+    const account = getProviderInstanceOptions(settings).find(
+      (option) => option.instanceId === requestedInstanceId,
+    );
+    if (account && account.enabled && account.provider === defaultProvider) {
+      defaultProviderInstanceId = account.instanceId;
+    }
+  }
+  const resolved = internNewChatDefault(defaultProvider, defaultProviderInstanceId);
+  newChatDefaultBySettings.set(settings, resolved);
+  return resolved;
+}
+
+/** A new-chat default pinned to `provider` on its default account, for explicit provider picks. */
+export function newChatDefaultForProvider(provider: ProviderKind): NewChatDefault {
+  return internNewChatDefault(provider, null);
+}
+
+/**
+ * The settings default account for a new chat on `provider`. It applies only when
+ * `provider` is the settings default agent and no project default chose the
+ * provider; otherwise the caller keeps its own (or the agent's default) account.
+ */
+export function newChatDefaultInstanceIdFor(
+  newChatDefault: NewChatDefault | null | undefined,
+  provider: ProviderKind | null | undefined,
+  projectDefaultProvider: ProviderKind | null | undefined,
+): ProviderInstanceId | null {
+  if (!newChatDefault || projectDefaultProvider || provider !== newChatDefault.defaultProvider) {
+    return null;
+  }
+  return newChatDefault.defaultProviderInstanceId;
 }
 
 export function getUnsupportedProviderInstanceOptions(
@@ -1510,6 +1663,15 @@ function normalizeAppSettings(settings: AppSettings): AppSettings {
     ompBinaryPath: normalizeProviderBinaryPathOverride("omp", settings.ompBinaryPath),
     uiDensity: normalizeUiDensityValue(settings.uiDensity),
     chatWidth: normalizeChatWidthModeValue(settings.chatWidth),
+    emptyChatBackdropIntensity: Number.isFinite(settings.emptyChatBackdropIntensity)
+      ? Math.min(
+          DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY,
+          Math.max(
+            MIN_EMPTY_CHAT_BACKDROP_INTENSITY,
+            Math.round(settings.emptyChatBackdropIntensity),
+          ),
+        )
+      : DEFAULT_EMPTY_CHAT_BACKDROP_INTENSITY,
     agentCursorFillColor: normalizeCursorHexColor(settings.agentCursorFillColor),
     agentCursorRimColor: normalizeCursorHexColor(settings.agentCursorRimColor),
     chatFontSizePx: normalizeChatFontSizePx(settings.chatFontSizePx),
@@ -1581,10 +1743,13 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     devinBinaryPath: settings.providers.devin.binaryPath,
     defaultThreadEnvMode: settings.defaultThreadEnvMode,
     githubInboxIncludeUpstreams: settings.githubInboxIncludeUpstreams,
+    inboxChatRecapsEnabled: settings.inboxChatRecapsEnabled,
     sidechatExpiry: settings.sidechatExpiry,
+    threadTitleMaxWords: settings.threadTitleMaxWords,
     enableAssistantStreaming: settings.enableAssistantStreaming,
     enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
     keepAwakeMode: settings.keepAwakeMode,
+    turnIdleTimeout: settings.turnIdleTimeout ?? "default",
     lowerProviderProcessPriority: settings.lowerProviderProcessPriority,
     antigravityBinaryPath: settings.providers.antigravity.binaryPath,
     grokBinaryPath: settings.providers.grok.binaryPath,
@@ -1614,6 +1779,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     textGenerationModel: settings.textGenerationModelSelection.model,
     sourceControlWritingStyle: settings.sourceControlWritingStyle,
     sourceControlCustomInstructions: settings.sourceControlCustomInstructions,
+    gitAttributionEnabled: settings.gitAttributionEnabled,
     onboardingCompletedAt: settings.onboardingCompletedAt ?? null,
   };
 }
@@ -1728,6 +1894,8 @@ export function appSettingsPatchToServerSettingsPatch(
   ) {
     serverPatch.keepAwakeMode = patch.keepAwakeMode;
   }
+  if (hasOwn(patch, "turnIdleTimeout"))
+    serverPatch.turnIdleTimeout = patch.turnIdleTimeout ?? "default";
   if (hasOwn(patch, "lowerProviderProcessPriority")) {
     serverPatch.lowerProviderProcessPriority = Boolean(patch.lowerProviderProcessPriority);
   }
@@ -1737,12 +1905,18 @@ export function appSettingsPatchToServerSettingsPatch(
   if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
     serverPatch.githubInboxIncludeUpstreams = Boolean(patch.githubInboxIncludeUpstreams);
   }
+  if (hasOwn(patch, "inboxChatRecapsEnabled")) {
+    serverPatch.inboxChatRecapsEnabled = Boolean(patch.inboxChatRecapsEnabled);
+  }
   if (
     patch.sidechatExpiry === "1h" ||
     patch.sidechatExpiry === "24h" ||
     patch.sidechatExpiry === "never"
   ) {
     serverPatch.sidechatExpiry = patch.sidechatExpiry;
+  }
+  if (patch.threadTitleMaxWords !== undefined) {
+    serverPatch.threadTitleMaxWords = patch.threadTitleMaxWords;
   }
   if (hasOwn(patch, "onboardingCompletedAt")) {
     serverPatch.onboardingCompletedAt = patch.onboardingCompletedAt ?? null;
@@ -1752,6 +1926,9 @@ export function appSettingsPatchToServerSettingsPatch(
   }
   if (patch.sourceControlCustomInstructions !== undefined) {
     serverPatch.sourceControlCustomInstructions = patch.sourceControlCustomInstructions;
+  }
+  if (hasOwn(patch, "gitAttributionEnabled")) {
+    serverPatch.gitAttributionEnabled = Boolean(patch.gitAttributionEnabled);
   }
   if (
     hasOwn(patch, "textGenerationModel") ||
@@ -2696,6 +2873,13 @@ function getResolvedDefaultAppSettings(): AppSettings {
   resolvedDefaultAppSettings ??= normalizeAppSettings({
     ...DEFAULT_APP_SETTINGS,
     ...serverSettingsToAppSettings(DEFAULT_SERVER_SETTINGS_VIEW),
+    desktopAppIcon: defaultDesktopAppIconForFlavor(
+      desktopFlavorFromProtocol(
+        typeof window === "undefined" ? undefined : window.location.protocol,
+        import.meta.env.DEV,
+      ),
+      getNavigatorPlatform(),
+    ),
   });
   return resolvedDefaultAppSettings;
 }
@@ -2723,6 +2907,12 @@ function resolveAppSettings(
   return settings;
 }
 
+let lastNormalizedLocalSettingsRef: AppSettings | null = null;
+let lastNormalizedMigrationCompleted: boolean | null = null;
+// Shared seed for every hook's mutation queue, so the ref initializer does not allocate
+// a throwaway promise on each render.
+const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
+
 export function useAppSettings() {
   const queryClient = useQueryClient();
   const serverSettingsQuery = useQuery(serverSettingsQueryOptions());
@@ -2732,7 +2922,7 @@ export function useAppSettings() {
     AppSettingsSchema,
   );
   const normalizedStoredSettingsRef = useRef(false);
-  const serverSettingsMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const serverSettingsMutationQueueRef = useRef<Promise<void>>(SETTLED_SERVER_SETTINGS_MUTATION);
   const pendingServerSettingsMigrationPatchRef = useRef<ServerUpdateSettingsInput | null>(null);
   const enqueueServerSettingsMutation = useCallback(
     <Result>(mutation: () => Promise<Result>): Promise<Result> => {
@@ -2757,18 +2947,31 @@ export function useAppSettings() {
       return;
     }
     normalizedStoredSettingsRef.current = true;
+    const migrationCompleted = hasCompletedServerSettingsMigration();
+    if (
+      lastNormalizedLocalSettingsRef === localSettings &&
+      lastNormalizedMigrationCompleted === migrationCompleted
+    ) {
+      return;
+    }
 
     setSettings((previous) => {
-      const migrationCompleted = hasCompletedServerSettingsMigration();
-      if (!migrationCompleted) {
+      const currentMigrationCompleted = hasCompletedServerSettingsMigration();
+      if (!currentMigrationCompleted) {
         pendingServerSettingsMigrationPatchRef.current =
           buildInitialServerSettingsMigrationPatch(previous);
       }
       // Legacy localStorage may be the only remaining plaintext source until
       // the server confirms migration; redact it immediately after that write.
-      return normalizeInitialStoredAppSettingsForServerMigration(previous, migrationCompleted);
+      const next = normalizeInitialStoredAppSettingsForServerMigration(
+        previous,
+        currentMigrationCompleted,
+      );
+      lastNormalizedLocalSettingsRef = next;
+      lastNormalizedMigrationCompleted = currentMigrationCompleted;
+      return next;
     });
-  }, [setSettings]);
+  }, [localSettings, setSettings]);
 
   useEffect(() => {
     if (
@@ -2917,6 +3120,7 @@ export function useAppSettings() {
     const { onboardingCompletedAt: _keepOnboardingCompletedAt, ...resettableDefaults } = defaults;
     setSettings((prev) => ({
       ...DEFAULT_APP_SETTINGS,
+      desktopAppIcon: resettableDefaults.desktopAppIcon,
       onboardingCompletedAt: prev.onboardingCompletedAt,
     }));
     await enqueueServerSettingsMutation(async () => {

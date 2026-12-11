@@ -748,6 +748,10 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       const claimed = yield* h.service.claimNext(h.projectId);
       yield* h.service.attachWorker({ workItemId: claimed!.id, workerThreadId: h.workerId });
       yield* h.service.setState({ workItemId: claimed!.id, state: "idle" });
+      const outdatedStop = yield* Effect.flip(
+        h.service.cancel({ workItemId: claimed!.id, queuedOnly: true }, { kind: "user" }),
+      );
+      assert.strictEqual(outdatedStop.code, "conflict");
       yield* h.service.cancel({ workItemId: claimed!.id }, { kind: "user" });
       const shell = {
         id: h.workerId,

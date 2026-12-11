@@ -10,6 +10,18 @@ Large, unfocused, or direction-changing PRs may still be closed quickly.
 
 PRs are automatically labeled with a `vouch:*` trust status and a `size:*` diff size based on changed lines.
 
+Size buckets are XXS (0–9), XS (10–49), S (50–199), M (200–599),
+L (600–999), XL (1,000–2,999), XXL (3,000–5,999), 3XL (6,000–11,999),
+4XL (12,000–24,999), 5XL (25,000–49,999), and 6XL (50,000+).
+Counts exclude lockfiles, generated output, media, evidence, and tests;
+test-only PRs use their test-line count. If GitHub truncates the file list,
+the workflow warns and leaves existing size labels unchanged for manual review.
+
+Conservative path rules in [.github/labeler.json](.github/labeler.json) also add
+`area:*` and `provider:*` labels. These are additive hints, not exhaustive ownership
+classification; labels assigned manually are preserved. `regression`, `performance`,
+and `accessibility` are assigned during triage.
+
 If you are an external contributor, expect `vouch:unvouched` until we explicitly add you to [.github/VOUCHED.td](.github/VOUCHED.td).
 
 ## What We Are Most Likely To Accept
@@ -62,20 +74,25 @@ That gives you a chance to check whether the direction fits before spending time
 
 `bun install` adds a pre-push launcher in Git's default hooks directory. It runs
 `.githooks/pre-push` from the current worktree when that file exists. The hook
-runs the same two checks as CI's fast static lane, which take about 15–20 seconds:
+(`scripts/pre-push-check.ts`) checks only the files the push changes, compared
+with what the remote already has (or the default branch, for a new branch):
 
-```bash
-bun run fmt:check
-```
+- formatting with `oxfmt --check`
+- lint errors with `oxlint --quiet`
+- types with `tsrs`, for the projects that own those files and the scripts that
+  import server or desktop sources. Changes to shared code (`packages/`,
+  `scripts/lib/`), root TypeScript config or the lockfile check every project.
+  Deleted files count for project selection.
 
-```bash
-bun run lint
-```
-
-They check the working tree, so uncommitted edits count too. Run `bun run fmt`
-to fix formatting. To skip the check once, push with `git push --no-verify`.
-Pushes that only delete branches skip it automatically, and so do machines where
-`bun` is not on `PATH`.
+`tsrs` keeps incremental build info under each workspace's
+`node_modules/.cache`, so a repeat check usually takes about a second; a first
+check of every project took about 7 seconds. It checks the working tree, so
+uncommitted edits to those files count too. Very large pushes format-check and
+lint the full tree to stay within platform argument limits. Run `bun run fmt`
+to fix formatting.
+CI still checks the whole tree and also runs the Effect language-service
+diagnostics, which are too slow for a hook. To skip the check once, push with
+`git push --no-verify`. Pushes that only delete branches skip it.
 
 The setup preserves existing hooks and skips installation when `core.hooksPath`
 is already configured, in CI, during `--ignore-scripts` installs, and in copies

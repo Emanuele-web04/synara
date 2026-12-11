@@ -45,6 +45,7 @@ import {
   useSettingsRestoreSignal,
 } from "./SettingControls";
 import { SettingsRow, SettingsSection, SettingsSelectPopup } from "./SettingsPanelPrimitives";
+import { BooleanSettingRow } from "./BooleanSettingRow";
 import { DebouncedSettingTextarea } from "./DebouncedSettingTextInput";
 import { useTranslation } from "~/i18n";
 
@@ -158,27 +159,26 @@ export function ModelsSettingsPanel({
       prefetchProviders: GIT_TEXT_GENERATION_PROVIDERS,
     });
   const providerInstanceOptions = useMemo(() => getProviderInstanceOptions(settings), [settings]);
-  const gitTextGenerationPickerOptions = useMemo(
-    () =>
-      providerInstanceOptions.flatMap((instance) =>
-        !settings.disabledProviders.includes(instance.provider) &&
-        (instance.enabled || instance.instanceId === currentGitTextGenerationInstanceId) &&
-        GIT_TEXT_GENERATION_PROVIDERS.includes(instance.provider as GitTextGenerationProvider)
-          ? (gitWritingCatalogOptionsByInstance[instance.instanceId] ?? []).map((option) => ({
-              key: `${instance.instanceId}:${instance.provider}:${option.slug}`,
-              value: `${instance.instanceId}:${instance.provider}:${option.slug}`,
-              instance,
-              option: { ...option, provider: instance.provider },
-            }))
-          : [],
-      ),
-    [
-      currentGitTextGenerationInstanceId,
-      gitWritingCatalogOptionsByInstance,
-      providerInstanceOptions,
-      settings.disabledProviders,
-    ],
-  );
+  const gitTextGenerationPickerOptions = useMemo(() => {
+    const disabledProviders = new Set(settings.disabledProviders);
+    return providerInstanceOptions.flatMap((instance) =>
+      !disabledProviders.has(instance.provider) &&
+      (instance.enabled || instance.instanceId === currentGitTextGenerationInstanceId) &&
+      GIT_TEXT_GENERATION_PROVIDERS.includes(instance.provider as GitTextGenerationProvider)
+        ? (gitWritingCatalogOptionsByInstance[instance.instanceId] ?? []).map((option) => ({
+            key: `${instance.instanceId}:${instance.provider}:${option.slug}`,
+            value: `${instance.instanceId}:${instance.provider}:${option.slug}`,
+            instance,
+            option: { ...option, provider: instance.provider },
+          }))
+        : [],
+    );
+  }, [
+    currentGitTextGenerationInstanceId,
+    gitWritingCatalogOptionsByInstance,
+    providerInstanceOptions,
+    settings.disabledProviders,
+  ]);
   const currentGitTextGenerationValue = `${currentGitTextGenerationInstanceId}:${currentGitTextGenerationProvider}:${currentGitTextGenerationModel}`;
   const isGitTextGenerationModelDirty = isGitTextGenerationSettingsDirty(settings, defaults);
   const selectedGitTextGenerationPickerOption = gitTextGenerationPickerOptions.find(
@@ -366,6 +366,17 @@ export function ModelsSettingsPanel({
             />
           </DisclosureRegion>
         </SettingsRow>
+        <BooleanSettingRow
+          settings={settings}
+          defaults={defaults}
+          updateSettings={updateSettings}
+          id="setting-synara-attribution"
+          settingKey="gitAttributionEnabled"
+          title="settings:addSynaraAttribution"
+          description="settings:addsCreatedWithSynaraToTheEndOfPullRequests"
+          resetLabel="settings:addSynaraAttribution2"
+          ariaLabel="settings:addSynaraAttributionToPullRequests"
+        />
         <SettingsRow
           id="setting-git-writing-model"
           title="settings:changed_gitWritingModel"
@@ -451,6 +462,7 @@ export function ModelsSettingsPanel({
                 </Select>
                 <Input
                   id="custom-model-slug"
+                  aria-labelledby="setting-saved-model-slugs-title"
                   size="sm"
                   variant="soft"
                   value={selectedCustomModelInput}

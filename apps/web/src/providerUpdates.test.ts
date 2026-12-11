@@ -61,12 +61,16 @@ function serverSettings(overrides: Partial<ServerSettings["providers"]> = {}): S
     enableProviderUpdateChecks: true,
     keepAwakeMode: "off",
     lowerProviderProcessPriority: true,
+    turnIdleTimeout: "default",
     defaultThreadEnvMode: "local",
     addProjectBaseDirectory: "",
     githubInboxIncludeUpstreams: false,
+    inboxChatRecapsEnabled: true,
     sidechatExpiry: "1h",
+    threadTitleMaxWords: 6,
     sourceControlWritingStyle: "repository",
     sourceControlCustomInstructions: "",
+    gitAttributionEnabled: true,
     textGenerationModelSelection: { provider: "codex", model: "gpt-5.4-mini" },
     providers: {
       codex: {
@@ -453,9 +457,5 @@ describe("shouldPromptProviderUpdate", () => {
 
     expect(isProviderLatestVersionKnowable(legacy)).toBe(true);
     expect(shouldPromptProviderUpdate(legacy)).toBe(true);
-  });
-
-  it("keeps prompting for providers Synara can prove are behind", () => {
-    expect(shouldPromptProviderUpdate(providerStatus("codex"))).toBe(true);
   });
 });

@@ -12,9 +12,8 @@ const platforms = [
   {
     id: "mac-x64",
     label: "macOS x64",
-    // Apple Silicon cross-builds Intel (the Intel runner took 15-20 minutes
-    // for arm64's ~10); release-platform.yml launches it on Intel to qualify.
-    runner: "macos-15",
+    // Build natively when GitHub's Apple Silicon runners have capacity limits.
+    runner: "macos-15-intel",
     platform: "mac",
     target: "dmg",
     arch: "x64",
@@ -52,7 +51,7 @@ export function resolveReleaseBuildScope(
   stage = "artifact",
   publish = false,
   cuaBenchmarkBaseline = "",
-  flavor: "production" | "beta" | "remote" = "production",
+  flavor: "production" | "remote" = "production",
   lane: "bridge" | "clean" = "clean",
 ) {
   if (!["artifact", "native", "icon", "js", "preflight"].includes(stage))
@@ -89,13 +88,13 @@ export function resolveReleaseBuildScope(
   )
     throw new Error("Cua benchmark requires one native macOS platform and a full baseline commit.");
   return {
-    matrix: {
-      include: stage === "native" ? selected.filter((entry) => entry.platform !== "win") : selected,
-    },
+    mac_matrix: { include: selected.filter((entry) => entry.platform === "mac") },
+    non_mac_matrix: { include: selected.filter((entry) => entry.platform !== "mac") },
+    package_non_mac: stage === "artifact" && selected.some((entry) => entry.platform !== "mac"),
     cua_matrix: { include: selected.filter((entry) => entry.platform !== "win") },
-    prepare_cua:
-      (stage === "native" || stage === "artifact") &&
-      selected.some((entry) => entry.platform !== "win"),
+    // Artifact runs provision on their own packaging runners. The separate
+    // matrix is only needed for build-only native validation and benchmarks.
+    prepare_cua: stage === "native",
     build_icon:
       stage === "icon" ||
       (stage === "artifact" && selected.some((entry) => entry.platform === "mac")),

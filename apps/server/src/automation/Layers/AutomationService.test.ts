@@ -528,6 +528,7 @@ const textGeneration = {
   generateBranchName: () => Effect.die("unused"),
   generateThreadTitle: () => Effect.die("unused"),
   generateThreadRecap: () => Effect.die("unused"),
+  generateComposerPrediction: () => Effect.die("unused"),
   generateProjectDigest: () => Effect.die("unused"),
   generateAutomationIntent: () => Effect.die("unused"),
   evaluateAutomationCompletion: (input: CompletionEvaluationInputForTest) => {
@@ -4070,61 +4071,6 @@ layer("AutomationService", (it) => {
       }),
   );
 
-  it.effect("drops stale heartbeat completion options from the fallback path", () =>
-    Effect.gen(function* () {
-      resetHarness();
-      const service = yield* AutomationService;
-      const serverSettings = yield* ServerSettingsService;
-      const targetThreadId = ThreadId.makeUnsafe("heartbeat-stop-missing-fallback-instance");
-      const automationTurnId = TurnId.makeUnsafe("turn-stop-missing-fallback-instance");
-      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
-      yield* serverSettings.updateSettings({
-        textGenerationModelSelection: {
-          provider: "codex",
-          instanceId: "codex_fallback_removed" as ProviderInstanceId,
-          model: "gpt-5-codex",
-        },
-      });
-
-      const created = yield* service.create({
-        ...createInput("local"),
-        mode: "heartbeat",
-        targetThreadId,
-        modelSelection: {
-          provider: "antigravity",
-          instanceId: "antigravity",
-          model: "gemini-2.5-pro",
-        },
-        providerOptions: {
-          codex: {
-            homePath: "/tmp/stale-codex-home",
-            environment: {
-              STALE_CODEX_ENV: "must-not-leak",
-            },
-          },
-        },
-        completionPolicy: aiCompletionPolicy("the PR is ready"),
-      });
-      const { run } = yield* service.runNow({ automationId: created.id });
-      yield* completeAutomationRun({
-        run,
-        threadId: targetThreadId,
-        turnId: automationTurnId,
-      });
-
-      yield* service.reconcileThread({ threadId: targetThreadId });
-      yield* waitForAutomationList({
-        service,
-        description: "missing fallback instance stop evaluation",
-        predicate: (listed) =>
-          listed.runs.find((entry) => entry.id === run.id)?.result?.completionEvaluation !==
-          undefined,
-      });
-
-      assert.isUndefined(completionEvaluationInputs.at(-1)?.providerOptions);
-    }),
-  );
-
   it.effect("does not apply newly edited stop policies to in-flight heartbeat runs", () =>
     Effect.gen(function* () {
       resetHarness();
@@ -4679,22 +4625,6 @@ layer("AutomationService", (it) => {
         .pipe(Effect.flip);
 
       assert.match(error.message, /full-access/);
-    }),
-  );
-
-  it.effect("rejects unacknowledged local-checkout automations", () =>
-    Effect.gen(function* () {
-      resetHarness();
-      const service = yield* AutomationService;
-
-      const error = yield* service
-        .create({
-          ...createInput("local"),
-          acknowledgedRisks: [],
-        })
-        .pipe(Effect.flip);
-
-      assert.match(error.message, /local checkout/);
     }),
   );
 

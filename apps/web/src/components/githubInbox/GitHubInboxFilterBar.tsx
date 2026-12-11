@@ -6,6 +6,7 @@
 // Layer: GitHub inbox presentation
 // Exports: GitHubInboxFilterBar
 
+import { COARSE_HIT_AREA_TALL_CLASS_NAME, FOCUS_RING_CLASS_NAME } from "~/touchTargetStyles";
 import type { GitHubInboxSort, ProjectId } from "@synara/contracts";
 import type { ReactNode } from "react";
 
@@ -138,7 +139,9 @@ function KindTabs({
                 : t("workspace:symbol2", { value0: t(tab.labelKey), value1: count })
             }
             className={cn(
-              "flex h-5 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "flex h-5 items-center gap-1 rounded-md px-1.5 text-ui-xs transition-colors",
+              FOCUS_RING_CLASS_NAME,
+              COARSE_HIT_AREA_TALL_CLASS_NAME,
               active
                 ? CHAT_SURFACE_CONTROL_ACTIVE_CLASS_NAME
                 : cn(
@@ -151,7 +154,7 @@ function KindTabs({
           >
             {t(tab.shortKey)}
             {count === undefined ? null : (
-              <span className="text-ui-xs font-normal tabular-nums text-muted-foreground/70">
+              <span className="text-ui-xs font-normal tabular-nums text-muted-foreground">
                 {count}
               </span>
             )}
@@ -234,10 +237,13 @@ export function GitHubInboxFilterBar({
 }) {
   const { t } = useTranslation();
 
-  const sortLabel = t(SORT_OPTIONS.find((option) => option.value === sort)!.labelKey);
+  const sortLabel = t(
+    (SORT_OPTIONS.find((option) => option.value === sort) ?? SORT_OPTIONS[0]!).labelKey,
+  );
   const involvement =
     INVOLVEMENT_OPTIONS.find((option) => option.value === filters.involvement) ??
     INVOLVEMENT_OPTIONS[0]!;
+  const selectedProjectIds = new Set(filters.projectIds);
   const toggleProject = (projectId: ProjectId) =>
     onProjectIdsChange(
       filters.projectIds.includes(projectId)
@@ -358,7 +364,7 @@ export function GitHubInboxFilterBar({
                   projectOptions.map((option) => (
                     <MenuCheckboxItem
                       key={option.id}
-                      checked={filters.projectIds.includes(option.id)}
+                      checked={selectedProjectIds.has(option.id)}
                       onCheckedChange={() => toggleProject(option.id)}
                     >
                       <span className="min-w-0 truncate">{option.name}</span>

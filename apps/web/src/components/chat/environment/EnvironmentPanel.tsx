@@ -65,7 +65,10 @@ import {
   type EnvironmentSidechatPanelItem,
 } from "./EnvironmentSidechatsSection";
 import { EnvironmentNotesSection } from "./EnvironmentNotesSection";
+import { EnvironmentBackgroundTasksSection } from "./EnvironmentBackgroundTasksSection";
+import { EnvironmentDelegatedThreadsSection } from "./EnvironmentDelegatedThreadsSection";
 import { EnvironmentSubagentsSection } from "./EnvironmentSubagentsSection";
+import { useThreadBackgroundTasks } from "../useThreadBackgroundTasks";
 import type { EnvironmentSubagentRoster } from "./EnvironmentSubagentsSection.logic";
 import { EnvironmentPinnedSection } from "./EnvironmentPinnedSection";
 import { EnvironmentProjectInstructionsSection } from "./EnvironmentProjectInstructionsSection";
@@ -86,6 +89,9 @@ import type { RateLimitStatus } from "~/lib/rateLimitStatus";
 // Mirrors the card footprint — w-72 (288px) plus the p-3 wrapper gutters — so insetting
 // the chat content by this amount clears the overlay while leaving the transcript's
 // scrollbar pinned to the viewport's far right.
+// Leave enough room for the transcript and composer beside the docked card.
+export const ENVIRONMENT_DOCKED_MIN_COLUMN_WIDTH_PX = 860;
+
 export const ENVIRONMENT_DOCKED_CONTENT_INSET_PX = 312;
 
 export interface EnvironmentPanelProps {
@@ -189,6 +195,8 @@ export interface EnvironmentPanelProps {
   onOpenAutomation: (definition: AutomationDefinition) => void;
   /** Open the repository URL in the in-app browser panel. */
   onOpenGithubRepository?: (url: string) => void;
+  /** Open a thread this chat created (the Threads section). */
+  onOpenThread?: ((threadId: ThreadId) => void) | undefined;
   /** Scroll the transcript to a pinned message. */
   onJumpToPinnedMessage: (messageId: MessageId) => void;
   /** Toggle a pinned message's done state (strikethrough; stays pinned). */
@@ -277,6 +285,7 @@ export function EnvironmentPanel({
   onToggleDiff,
   onOpenAutomation,
   onOpenGithubRepository,
+  onOpenThread,
   onJumpToPinnedMessage,
   onTogglePinnedMessageDone,
   onUnpinMessage,
@@ -301,6 +310,8 @@ export function EnvironmentPanel({
   const removeWorktreeMutation = useMutation(gitRemoveWorktreeMutationOptions({ queryClient }));
   const { settings } = useAppSettings();
   const openRightDockPane = useRightDockStore((store) => store.openPane);
+  // Derived only while the panel is open; a closed panel needs no task list.
+  const backgroundTasks = useThreadBackgroundTasks(open ? activeThreadId : null);
   const { additions, deletions, hasChanges } = diffTotals;
 
   // Disable the Changes row only when the diff cannot be opened *and* is not already open
@@ -343,7 +354,7 @@ export function EnvironmentPanel({
           onClick={() =>
             void navigate({
               to: "/settings",
-              search: { target: SETTINGS_TARGETS.environmentPanel },
+              search: { section: "layout", target: SETTINGS_TARGETS.environmentPanel },
             })
           }
         >
@@ -486,6 +497,27 @@ export function EnvironmentPanel({
                     : t("chat:anErrorOccurredWhileDeletingTheSideChat"),
               });
             });
+          }}
+        />
+      ) : null}
+
+      {/* Read only while the panel is open, like the background tasks below. */}
+      {open && activeThreadId && onOpenThread ? (
+        <EnvironmentDelegatedThreadsSection
+          creatorThreadId={activeThreadId}
+          onOpenThread={(threadId) => {
+            onOpenThread(threadId);
+            onClose();
+          }}
+        />
+      ) : null}
+
+      {activeThreadId ? (
+        <EnvironmentBackgroundTasksSection
+          tasks={backgroundTasks}
+          onOpenList={() => {
+            openRightDockPane(activeThreadId, { kind: "backgroundTasks" });
+            onClose();
           }}
         />
       ) : null}

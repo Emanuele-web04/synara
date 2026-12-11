@@ -102,6 +102,11 @@ function useSidebar() {
   return context;
 }
 
+/** Like {@link useSidebar}, but returns `null` outside a SidebarProvider instead of throwing. */
+function useOptionalSidebar(): SidebarContextProps | null {
+  return React.useContext(SidebarContext);
+}
+
 function SidebarProvider({
   defaultOpen: defaultOpenProp,
   open: openProp,
@@ -378,6 +383,10 @@ function Sidebar({
           <div
             className={cn(
               "relative z-0 flex h-full w-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
+              // Slid off-screen, the panel stays mounted: hiding it takes its controls out of
+              // the tab order and the accessibility tree. Visibility flips after the slide
+              // when closing and at once when opening; the rail outside stays reachable.
+              "transition-[visibility] duration-200 group-data-[collapsible=offcanvas]:invisible motion-reduce:transition-none",
               !transparentSurface && "bg-sidebar",
               innerClassName,
             )}
@@ -1167,6 +1176,7 @@ export {
   SidebarTrigger,
   SIDEBAR_OFFCANVAS_MOTION_CLASS,
   SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS,
+  useOptionalSidebar,
   useSidebar,
 };
 

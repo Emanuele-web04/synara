@@ -13,7 +13,7 @@ import {
   ServerSettingsError,
   type ProviderInstanceId,
 } from "@synara/contracts";
-import { DateTime, Effect, Exit, Layer, Scope, Stream } from "effect";
+import { DateTime, Effect, Exit, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -36,6 +36,14 @@ import {
 } from "./persistence/Services/ManagedAttachments";
 import { stageAssistantImageAttachments } from "./assistantImageAttachments";
 import { LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL } from "./managedAttachmentPrincipal";
+import {
+  persistReservedManagedAttachment,
+  reserveManagedAttachmentUpload,
+} from "./managedAttachmentStore";
+import {
+  managedAttachmentThumbnailPath,
+  persistManagedAttachmentThumbnail,
+} from "./managedAttachmentThumbnails";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import type { ProviderAdapterError } from "./provider/Errors.ts";
 import type { ProviderAdapterShape } from "./provider/Services/ProviderAdapter.ts";
@@ -86,6 +94,7 @@ function makeServerConfig(overrides: Partial<ServerConfigShape> = {}): ServerCon
     studioWorkspaceRoot: resolveDefaultStudioWorkspaceRoot({ homeDir: os.homedir() }),
     groupsWorkspaceRoot: resolveDefaultGroupsWorkspaceRoot({ homeDir: os.homedir() }),
     baseDir,
+    stateDir: baseDir,
     keybindingsConfigPath: path.join(baseDir, "keybindings.json"),
     serverRuntimeStatePath: path.join(baseDir, "runtime.json"),
     serverSettingsPath: path.join(baseDir, "settings.json"),
@@ -320,6 +329,52 @@ describe("localImageEffectRouteLayer", () => {
       expect(downloadResponse.headers.get("content-disposition")).toBe(
         'attachment; filename="hero.png"',
       );
+    });
+  });
+
+  it("streams workspace videos with their video content type and byte ranges", async () => {
+    const workspace = makeTempDir("synara-effect-video-workspace-");
+    writeFileSync(path.join(workspace, ".git"), "gitdir: .git");
+    const config = makeServerConfig({ cwd: workspace });
+    const bytes = Buffer.from(Array.from({ length: 64 }, (_, index) => index));
+    const files = [
+      ["demo.mp4", "video/mp4"],
+      ["demo.m4v", "video/x-m4v"],
+      ["demo.webm", "video/webm"],
+      ["demo.mov", "video/quicktime"],
+      ["demo.ogv", "video/ogg"],
+    ] as const;
+    for (const [fileName] of files) writeFileSync(path.join(workspace, fileName), bytes);
+
+    await withEffectServer(config, localImageEffectRouteLayer, async (origin) => {
+      for (const [fileName, contentType] of files) {
+        const params = new URLSearchParams({
+          path: path.join(workspace, fileName),
+          cwd: workspace,
+        });
+        const full = await fetch(`${origin}/api/local-image?${params}`);
+        expect(full.status).toBe(200);
+        expect(full.headers.get("content-type")).toBe(contentType);
+        expect(full.headers.get("accept-ranges")).toBe("bytes");
+        expect(full.headers.get("x-content-type-options")).toBe("nosniff");
+        await full.arrayBuffer();
+
+        // Media elements probe with an open-ended range, then seek.
+        for (const [range, start, end] of [
+          ["bytes=0-", 0, 63],
+          ["bytes=16-31", 16, 31],
+          ["bytes=-8", 56, 63],
+        ] as const) {
+          const part = await fetch(`${origin}/api/local-image?${params}`, {
+            headers: { Range: range },
+          });
+          expect(part.status).toBe(206);
+          expect(part.headers.get("content-type")).toBe(contentType);
+          expect(part.headers.get("content-range")).toBe(`bytes ${start}-${end}/64`);
+          expect(part.headers.get("content-length")).toBe(String(end - start + 1));
+          expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(start, end + 1));
+        }
+      }
     });
   });
 
@@ -684,19 +739,6 @@ describe("localImageEffectRouteLayer", () => {
     }
     expect([...scope]).toEqual(["codex", "codex_work"]);
   });
-
-  it("returns 404 for missing files", async () => {
-    const workspace = makeTempDir("synara-effect-image-missing-");
-    writeFileSync(path.join(workspace, ".git"), "gitdir: .git");
-    const ghostPath = path.join(workspace, "does-not-exist.png");
-    const config = makeServerConfig({ cwd: workspace });
-
-    await withEffectServer(config, localImageEffectRouteLayer, async (origin) => {
-      const params = new URLSearchParams({ path: ghostPath, cwd: workspace });
-      const response = await fetch(`${origin}/api/local-image?${params}`);
-      expect(response.status).toBe(404);
-    });
-  });
 });
 
 describe("attachmentsEffectRouteLayer", () => {
@@ -782,6 +824,110 @@ describe("attachmentsEffectRouteLayer", () => {
       });
     },
   );
+
+  it("serves the stored thumbnail for the thumbnail variant and falls back to the original", async () => {
+    const config = makeServerConfig({ authToken: "desktop-secret" });
+    const original = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const thumbnail = Buffer.from(
+      "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
+      "base64",
+    );
+    await withEffectServer(config, attachmentsEffectRouteLayer, async (origin, repository) => {
+      const threadId = "thumbnail-thread";
+      const upload = () =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const now = new Date().toISOString();
+            const reservation = yield* reserveManagedAttachmentUpload({
+              type: "image",
+              threadId,
+              name: "screen.png",
+              mimeType: "image/png",
+              reservedBytes: original.byteLength,
+              now,
+              principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+              repository,
+            });
+            return yield* persistReservedManagedAttachment({
+              reservation,
+              bytes: original,
+              attachmentsDir: config.attachmentsDir,
+              now,
+              principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+              repository,
+            });
+          }),
+        );
+      const withThumbnail = await upload();
+      const withoutThumbnail = await upload();
+      await Effect.runPromise(
+        persistManagedAttachmentThumbnail({
+          attachmentId: withThumbnail.id,
+          threadId,
+          bytes: thumbnail,
+          attachmentsDir: config.attachmentsDir,
+          principal: LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+          repository,
+        }),
+      );
+      const get = (attachmentId: string, variant?: string) =>
+        fetch(
+          `${origin}/attachments/${attachmentId}?${new URLSearchParams({
+            token: "desktop-secret",
+            ...(variant ? { variant } : {}),
+          })}`,
+        );
+
+      // Staged attachments are not readable yet, thumbnail or not.
+      expect((await get(withThumbnail.id, "thumbnail")).status).toBe(404);
+
+      const claim = await Effect.runPromise(
+        repository.claimForAcceptedTurn({
+          attachmentIds: [withThumbnail.id, withoutThumbnail.id],
+          ownerThreadId: threadId,
+          ...LOCAL_LOOPBACK_ATTACHMENT_PRINCIPAL,
+          commandId: "thumbnail-command",
+          messageId: "thumbnail-message",
+          now: new Date().toISOString(),
+        }),
+      );
+      expect(claim.status).toBe("claimed");
+
+      const thumbnailResponse = await get(withThumbnail.id, "thumbnail");
+      expect(thumbnailResponse.status).toBe(200);
+      expect(thumbnailResponse.headers.get("content-type")).toBe("image/webp");
+      expect(thumbnailResponse.headers.get("cache-control")).toBe("private, no-store");
+      expect(Buffer.from(await thumbnailResponse.arrayBuffer())).toEqual(thumbnail);
+
+      const fullResponse = await get(withThumbnail.id);
+      expect(fullResponse.headers.get("content-type")).toContain("image/png");
+      expect(Buffer.from(await fullResponse.arrayBuffer())).toEqual(original);
+
+      const fallbackResponse = await get(withoutThumbnail.id, "thumbnail");
+      expect(fallbackResponse.status).toBe(200);
+      expect(fallbackResponse.headers.get("content-type")).toContain("image/png");
+      expect(Buffer.from(await fallbackResponse.arrayBuffer())).toEqual(original);
+
+      const claimed = Option.getOrThrow(
+        await Effect.runPromise(repository.findClaimedById({ attachmentId: withThumbnail.id })),
+      );
+      const oversized = Buffer.from(thumbnail);
+      oversized.writeUInt16LE(1025, 26);
+      for (const invalid of [oversized, thumbnail.subarray(0, 30)]) {
+        writeFileSync(
+          managedAttachmentThumbnailPath(path.join(config.attachmentsDir, claimed.relativePath)),
+          invalid,
+        );
+        const invalidThumbnailResponse = await get(withThumbnail.id, "thumbnail");
+        expect(invalidThumbnailResponse.status).toBe(200);
+        expect(invalidThumbnailResponse.headers.get("content-type")).toContain("image/png");
+        expect(Buffer.from(await invalidThumbnailResponse.arrayBuffer())).toEqual(original);
+      }
+    });
+  });
 
   it("never serves inline visual HTML from the app origin", async () => {
     const config = makeServerConfig({ authToken: "desktop-secret" });

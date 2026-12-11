@@ -54,6 +54,11 @@ export class ServerListeningDetector {
     }
   }
 
+  // Resolves immediately when readiness is delivered out-of-band (for example via child IPC).
+  markReady(): void {
+    this.resolvePromise();
+  }
+
   fail(error: unknown): void {
     this.rejectPromise(error);
   }

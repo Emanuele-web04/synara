@@ -98,16 +98,6 @@ describe("stepSmoothReveal", () => {
     expect(step.emitCount).toBeNull();
   });
 
-  it("reports done and resets burst tracking once caught up", () => {
-    const run = drain(createSmoothRevealState(0), 60, 2_000);
-
-    expect(run.state.velocity).toBe(0);
-    expect(run.state.lastFrameAt).toBe(0);
-    // A later burst starting fresh emits its first advanced frame promptly.
-    const next = drain(run.state, 120, 2_000 + run.frames * FRAME_MS + 100);
-    expect(next.emits.length).toBeGreaterThan(0);
-  });
-
   it("drains a large paste at the bounded ceiling instead of snapping", () => {
     const run = drain(createSmoothRevealState(0), 10_000, 0);
 

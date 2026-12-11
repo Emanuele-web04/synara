@@ -21,12 +21,14 @@ import {
   buildAutomationIntentPrompt,
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
+  buildComposerPredictionPrompt,
   buildDiffSummaryPrompt,
   buildPrContentPrompt,
   buildProjectDigestPrompt,
   buildThreadRecapPrompt,
   buildThreadTitlePrompt,
   sanitizeCommitSubject,
+  sanitizeComposerPrediction,
   sanitizeDiffSummary,
   sanitizePrTitle,
   sanitizeThreadRecap,
@@ -39,6 +41,8 @@ import { buildClaudeInstanceProcessEnv } from "../../provider/claudeEnvironment.
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 const CLAUDE_SAFE_MODE_ENV_KEY = "CLAUDE_CODE_SAFE_MODE";
+const CLAUDE_AUXILIARY_SYSTEM_PROMPT =
+  "You are a concise structured-output generator. Follow the user prompt and return only valid JSON matching the requested schema.";
 
 const ClaudeOutputEnvelope = Schema.Struct({
   structured_output: Schema.Unknown,
@@ -213,6 +217,11 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
         "--model",
         resolveApiModelId(modelSelection),
         ...(effort ? ["--effort", effort] : []),
+        // Replace the full default coding-agent system prompt so auxiliary JSON
+        // calls (titles, branches, predictions) do not pay thousands of unused
+        // prompt tokens on every side-call.
+        "--system-prompt",
+        CLAUDE_AUXILIARY_SYSTEM_PROMPT,
         // Pure JSON generation over prompt text: no tools, so untrusted diff
         // or thread content cannot prompt-inject workspace reads or edits.
         "--tools",
@@ -429,6 +438,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     const { prompt, outputSchemaJson } = buildThreadTitlePrompt({
       message: input.message,
       ...(input.attachments ? { attachments: input.attachments } : {}),
+      ...(input.maxWords !== undefined ? { maxWords: input.maxWords } : {}),
     });
     const generated = yield* runClaudeJson({
       operation: "generateThreadTitle",
@@ -438,7 +448,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
       modelSelection,
       ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
     });
-    return { title: sanitizeGeneratedThreadTitle(generated.title) };
+    return { title: sanitizeGeneratedThreadTitle(generated.title, input.maxWords) };
   });
 
   const generateThreadRecap: TextGenerationShape["generateThreadRecap"] = Effect.fn(
@@ -464,6 +474,27 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     return {
       recap: sanitizeThreadRecap(generated.recap, input.previousRecap),
     } satisfies ThreadRecapGenerationResult;
+  });
+
+  const generateComposerPrediction: TextGenerationShape["generateComposerPrediction"] = Effect.fn(
+    "ClaudeTextGeneration.generateComposerPrediction",
+  )(function* (input) {
+    const modelSelection = yield* requireClaudeModelSelection(
+      "generateComposerPrediction",
+      input.modelSelection,
+    );
+    const { prompt, outputSchemaJson } = buildComposerPredictionPrompt({
+      conversation: input.conversation,
+    });
+    const generated = yield* runClaudeJson({
+      operation: "generateComposerPrediction",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      modelSelection,
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+    return { suggestion: sanitizeComposerPrediction(generated.suggestion) };
   });
 
   const generateProjectDigest: TextGenerationShape["generateProjectDigest"] = Effect.fn(
@@ -535,6 +566,7 @@ const makeClaudeTextGeneration = Effect.gen(function* () {
     generateBranchName,
     generateThreadTitle,
     generateThreadRecap,
+    generateComposerPrediction,
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,

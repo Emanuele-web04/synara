@@ -13,6 +13,7 @@ final class ComputerFrameTap {
     private let ownerPID: pid_t?
     private let socketPath: String
     private let queue = DispatchQueue(label: "dev.synara.computer-frame-tap")
+    private let encoder = DispatchQueue(label: "dev.synara.computer-frame-tap.encoder")
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let stateLock = NSLock()
     private var stream: WindowFrameStream?
@@ -29,6 +30,7 @@ final class ComputerFrameTap {
 
     func start() {
         queue.async { [self] in
+            guard !stopped else { return }
             guard let descriptor = connectToHost() else {
                 exit(EXIT_FAILURE)
             }
@@ -50,13 +52,17 @@ final class ComputerFrameTap {
         }
     }
 
+    func stop() {
+        finish(failure: nil)
+    }
+
     private func connectToHost() -> Int32? {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         let path = socketPath.utf8CString
         guard path.count <= MemoryLayout.size(ofValue: address.sun_path) else {
-            emitConnectFailure(code: "socket_path_too_long", message: "The frame socket path is too long.")
+            emitFailure(code: "socket_path_too_long", message: "The frame socket path is too long.")
             return nil
         }
         withUnsafeMutableBytes(of: &address.sun_path) { destination in
@@ -66,7 +72,7 @@ final class ComputerFrameTap {
         }
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else {
-            emitConnectFailure(code: "socket_unavailable", message: "Could not create the frame socket.")
+            emitFailure(code: "socket_unavailable", message: "Could not create the frame socket.")
             return nil
         }
         // The peer closing mid-write must end the tap, not raise SIGPIPE.
@@ -80,13 +86,13 @@ final class ComputerFrameTap {
         guard connected else {
             let reason = String(cString: strerror(errno))
             Darwin.close(descriptor)
-            emitConnectFailure(code: "socket_connect_failed", message: "Could not reach the host frame socket: \(reason)")
+            emitFailure(code: "socket_connect_failed", message: "Could not reach the host frame socket: \(reason)")
             return nil
         }
         return descriptor
     }
 
-    private func emitConnectFailure(code: String, message: String) {
+    private func emitFailure(code: String, message: String) {
         emitter.emitError(
             AppSnapFailure(code: code, message: message),
             capturedAt: appSnapTimestamp()
@@ -104,13 +110,12 @@ final class ComputerFrameTap {
         }
         encodeInFlight = true
         stateLock.unlock()
-        queue.async { [self] in
+        encoder.async { [self] in
             defer {
                 stateLock.lock()
                 encodeInFlight = false
                 stateLock.unlock()
             }
-            guard !stopped else { return }
             guard let jpeg = encodeJPEG(sample) else {
                 fail(AppSnapFailure(
                     code: "frame_encode_failed",
@@ -161,6 +166,10 @@ final class ComputerFrameTap {
     /// A tap has no degraded mode: any failure reports one protocol line and
     /// exits so the host records the task dead instead of retrying it.
     private func fail(_ failure: AppSnapFailure) {
+        finish(failure: failure)
+    }
+
+    private func finish(failure: AppSnapFailure?) {
         queue.async { [self] in
             stateLock.lock()
             guard !stopped else {
@@ -169,10 +178,30 @@ final class ComputerFrameTap {
             }
             stopped = true
             stateLock.unlock()
-            stream?.stop()
+            // A stalled reader may have a JPEG write blocked on the encoder queue.
+            if socketDescriptor >= 0 { Darwin.shutdown(socketDescriptor, SHUT_RDWR) }
+            func complete(_ error: AppSnapFailure?) -> Never {
+                if let error { emitFailure(code: error.code, message: error.message) }
+                exit(error == nil ? EXIT_SUCCESS : EXIT_FAILURE)
+            }
+            guard let active = stream else { complete(failure) }
             stream = nil
-            emitter.emitError(failure, capturedAt: appSnapTimestamp())
-            exit(EXIT_FAILURE)
+            // There may be no parent left to reap a wedged ScreenCaptureKit client.
+            queue.asyncAfter(deadline: .now() + 6) {
+                complete(AppSnapFailure(
+                    code: "capture_stop_timed_out",
+                    message: "ScreenCaptureKit did not confirm the end of the preview."
+                ))
+            }
+            active.stop { [self] result in
+                queue.async {
+                    if case let .failure(error) = result {
+                        complete(AppSnapFailure(code: "capture_stop_failed", message: error.localizedDescription))
+                    }
+                    // Report errors after capture stops; stdout may have closed with the host.
+                    complete(failure)
+                }
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 // FILE: release-update-policy.ts
 // Purpose: Resolves release identities and updater manifests while keeping
-// Stable, Beta and Remote feeds isolated from the historical compatibility line.
+// Stable and Remote feeds isolated from the historical compatibility line.
 
 import { createHash } from "node:crypto";
 import {
@@ -34,8 +34,11 @@ export interface ResolvedReleaseUpdatePolicy {
   readonly lane: ReleaseLane;
   readonly bridgeTag: string;
   readonly channel: string;
-  readonly desktopFlavor: "production" | "beta" | "remote";
+  readonly desktopFlavor: "production" | "remote";
 }
+
+export const RETIRED_BETA_RELEASE_ERROR =
+  "Synara Beta has been retired; beta release tags (vX.Y.Z-beta.N) can no longer be published.";
 
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const CHANNEL_PATTERN = /^[a-z0-9-]+$/;
@@ -99,6 +102,10 @@ export function resolveReleaseUpdatePolicy(
   const requested = parseVersion(version);
   const bridge = parseVersion(normalizedConfig.bridgeVersion);
 
+  // Existing beta tags stay in history, but no new Beta build may ship, and a
+  // beta tag must not fall through to the Stable lane either.
+  if (requested.prereleaseId?.toLowerCase() === "beta") throw new Error(RETIRED_BETA_RELEASE_ERROR);
+
   if (normalizedConfig.lane === "bridge" && version !== normalizedConfig.bridgeVersion) {
     throw new Error(
       `The compatibility lane may publish only v${normalizedConfig.bridgeVersion}, not v${version}.`,
@@ -111,10 +118,7 @@ export function resolveReleaseUpdatePolicy(
   }
 
   // Isolated prereleases resolve their package and updater channel together.
-  const prereleaseFlavor =
-    requested.prereleaseId === "beta" || requested.prereleaseId === "remote"
-      ? requested.prereleaseId
-      : undefined;
+  const prereleaseFlavor = requested.prereleaseId === "remote" ? "remote" : undefined;
 
   return {
     version,

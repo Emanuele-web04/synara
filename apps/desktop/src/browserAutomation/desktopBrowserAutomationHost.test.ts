@@ -132,7 +132,7 @@ const createManager = () => {
     threadId: THREAD_ID,
     version: 1,
     open: true,
-    activeTabId: TAB_ID,
+    activeTabId: TAB_ID as string | null,
     tabs: [
       {
         id: TAB_ID,
@@ -323,8 +323,20 @@ describe("DesktopBrowserAutomationHost", () => {
       name: "browser_run" as const,
       arguments: { code: "return null" },
     };
+    const withheld = await host.executeTool(request).catch((error: unknown) => error);
+    expect(withheld).toMatchObject({
+      browserError: {
+        code: "BrowserEvaluationFailed",
+        cause: { message: expect.stringContaining("failed outside the script") },
+      },
+    });
+    expect(JSON.stringify(withheld)).not.toContain("private-password");
+    vi.mocked(runBetterwright).mockRejectedValueOnce(new Error("Browser target is unavailable."));
     await expect(host.executeTool(request)).rejects.toMatchObject({
-      browserError: { code: "BrowserEvaluationFailed" },
+      browserError: {
+        code: "BrowserEvaluationFailed",
+        cause: { message: "Browser target is unavailable." },
+      },
     });
     vi.mocked(runBetterwright).mockResolvedValueOnce("x".repeat(262_145));
     await expect(
@@ -904,6 +916,31 @@ describe("DesktopBrowserAutomationHost", () => {
     expect(preparedDuringNavigation).toBe(0);
     expect(activeDuringNavigation).toBe(TAB_ID);
     expect(state.activeTabId).toBe(OPENED_TAB_ID);
+  });
+
+  it("rejects a hidden open without an existing tab as a usage error, not an unavailable host", async () => {
+    const { manager, raw } = createManager();
+    const emptyState = { ...raw.getState(), activeTabId: null, tabs: [] };
+    raw.getState.mockReturnValue(emptyState);
+    const host = new DesktopBrowserAutomationHost(manager);
+
+    await expect(
+      host.executeTool({
+        sessionId: "session-hidden-first-open",
+        provider: "claudeAgent",
+        threadId: THREAD_ID,
+        name: "browser_open",
+        arguments: { url: "http://localhost:5899/", show: false },
+      }),
+    ).rejects.toMatchObject({
+      browserError: {
+        code: "BrowserHiddenOpenWithoutTab",
+        retryable: false,
+        effectMayHaveCommitted: false,
+      },
+    });
+    expect(raw.prepareAutomationTab).not.toHaveBeenCalled();
+    expect(raw.getAutomationRuntime).not.toHaveBeenCalled();
   });
 
   it("reports an unavailable hidden runtime without creating a new tab", async () => {

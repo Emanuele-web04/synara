@@ -1,7 +1,8 @@
 // FILE: logic.ts
 // Purpose: Pure step, gate, and provider-classification rules for the first-run welcome tour.
 // Layer: Web domain helper (no React, no I/O)
-// Exports: ONBOARDING_STEPS, resolveOnboardingSteps, nextOnboardingStep, previousOnboardingStep,
+// Exports: ONBOARDING_STEPS, resolveOnboardingSteps, resolveOnboardingImportOffer,
+//          nextOnboardingStep, previousOnboardingStep,
 //          isOnboardingSetupStep, resolveOnboardingGate, resolveOnboardingCompletionToReconcile,
 //          resolveLocalOnboardingCompletion, classifyProviderSetup, summarizeProviderSetup,
 //          describeOnboardingAgentSummary, toggleSelection
@@ -12,6 +13,7 @@ import type { ProviderKind, ServerProviderStatus } from "@synara/contracts";
 export const ONBOARDING_STEPS = [
   "welcome",
   "agents",
+  "import",
   "tasks",
   "pocket",
   "account",
@@ -27,6 +29,8 @@ export interface OnboardingStepInputs {
   readonly offerAccount: boolean;
   /** Signed in right now: pairing needs an account. */
   readonly signedIn: boolean;
+  /** Codex or Claude Code projects can be brought in (see `resolveOnboardingImportOffer`). */
+  readonly offerImport: boolean;
 }
 
 /**
@@ -43,10 +47,26 @@ export function resolveOnboardingSteps(input: OnboardingStepInputs): readonly On
         return input.remoteAvailable && input.offerAccount;
       case "pair":
         return input.remoteAvailable && input.signedIn;
+      case "import":
+        return input.offerImport;
       default:
         return true;
     }
   });
+}
+
+export type OnboardingImportScan = "idle" | "scanning" | "found" | "empty" | "failed";
+
+/**
+ * The import step needs a connected Codex or Claude Code account. It stays in the tour
+ * while the background scan runs, and drops out silently when the scan finds nothing to
+ * bring in or fails.
+ */
+export function resolveOnboardingImportOffer(input: {
+  readonly importProviderConnected: boolean;
+  readonly scan: OnboardingImportScan;
+}): boolean {
+  return input.importProviderConnected && input.scan !== "empty" && input.scan !== "failed";
 }
 
 /** Position of `step` in the full order, so a step missing from `steps` still resolves. */
@@ -171,12 +191,17 @@ export type ProviderSetupState =
   | "connected"
   | "needs-sign-in"
   | "not-installed"
+  /** The CLI is on this machine but Synara could not use it; the status says why. */
+  | "unavailable"
   | "detecting"
   | "check-failed"
   | "disabled";
 
 export function classifyProviderSetup(input: {
-  readonly status: Pick<ServerProviderStatus, "available" | "authStatus"> | null | undefined;
+  readonly status:
+    | Pick<ServerProviderStatus, "available" | "authStatus" | "installed">
+    | null
+    | undefined;
   readonly disabled: boolean;
   readonly detecting?: boolean;
   readonly detectionFailed?: boolean;
@@ -184,7 +209,12 @@ export function classifyProviderSetup(input: {
   if (input.disabled) return "disabled";
   if (!input.status && input.detecting) return "detecting";
   if (!input.status && input.detectionFailed) return "check-failed";
-  if (!input.status || !input.status.available) return "not-installed";
+  if (!input.status) return "not-installed";
+  if (!input.status.available) {
+    // Only a CLI the server could not find is "not installed". Anything else that is
+    // unavailable is installed and broken, and pointing at a setup guide would mislead.
+    return input.status.installed === false ? "not-installed" : "unavailable";
+  }
   // Providers whose auth is not probed report "unknown"; treat a detected binary as
   // usable rather than nagging for a sign-in Synara cannot verify.
   return input.status.authStatus === "unauthenticated" ? "needs-sign-in" : "connected";
@@ -195,6 +225,7 @@ export interface ProviderSetupSummary {
   readonly connected: number;
   readonly needsSignIn: number;
   readonly notInstalled: number;
+  readonly unavailable: number;
   readonly detecting: number;
   readonly checkFailed: number;
 }
@@ -206,6 +237,7 @@ export function summarizeProviderSetup(
   let connected = 0;
   let needsSignIn = 0;
   let notInstalled = 0;
+  let unavailable = 0;
   let detecting = 0;
   let checkFailed = 0;
   for (const entry of states) {
@@ -213,10 +245,11 @@ export function summarizeProviderSetup(
     if (entry.state === "connected") connected += 1;
     if (entry.state === "needs-sign-in") needsSignIn += 1;
     if (entry.state === "not-installed") notInstalled += 1;
+    if (entry.state === "unavailable") unavailable += 1;
     if (entry.state === "detecting") detecting += 1;
     if (entry.state === "check-failed") checkFailed += 1;
   }
-  return { enabled, connected, needsSignIn, notInstalled, detecting, checkFailed };
+  return { enabled, connected, needsSignIn, notInstalled, unavailable, detecting, checkFailed };
 }
 
 export function describeOnboardingAgentSummary(summary: ProviderSetupSummary): string {

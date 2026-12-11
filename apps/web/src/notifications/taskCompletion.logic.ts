@@ -1,13 +1,20 @@
 // FILE: taskCompletion.logic.ts
 // Purpose: Detects new thread lifecycle notifications and builds alert copy.
 // Layer: Notification logic
-// Exports: lifecycle detection helpers and notification copy helpers
+// Exports: lifecycle detection helpers, notification copy helpers, summarizeAssistantText
 
+import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 import {
   defaultTerminalTitleForCliKind,
   type TerminalCliKind,
   type TerminalVisualState,
 } from "@synara/shared/terminalThreads";
+import {
+  markdownFirstLine,
+  markdownToPlainText,
+  truncatePlainText,
+  truncatePlainTextAtWord,
+} from "@synara/shared/markdownPlainText";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import { t } from "~/i18n";
 import type { Thread, ThreadSession } from "../types";
@@ -26,6 +33,8 @@ export interface CompletedThreadCandidate {
   turnId: NonNullable<Thread["latestTurn"]>["turnId"];
   completedAt: string;
   assistantSummary: string | null;
+  /** The reply's first prose line, without Markdown (a mate's done notification shows it). */
+  assistantFirstLine: string | null;
 }
 
 export interface ThreadAttentionCandidate {
@@ -111,399 +120,28 @@ function isRunningStatus(status: ThreadSessionStatus | null | undefined): boolea
 
 const NOTIFICATION_SUMMARY_MAX_LENGTH = 120;
 
-const PROTECTED_CODE_START = "\uE000";
-const PROTECTED_CODE_END = "\uE001";
-
-function markdownColumnWidth(value: string): number {
-  let columns = 0;
-  for (const character of value) {
-    columns = character === "\t" ? columns + (4 - (columns % 4)) : columns + 1;
-  }
-  return columns;
-}
-
-function findMarkdownContainerBoundary(
-  text: string,
-  contentStart: number,
-  quotePrefix: string,
-  quoteDepth: number,
-  listContinuationIndent: number,
-): number | null {
-  if (quoteDepth === 0 && listContinuationIndent === 0) {
-    return null;
-  }
-
-  const quotePattern = new RegExp(`^${quotePrefix}`);
-  let lineStart = contentStart;
-
-  while (lineStart < text.length) {
-    const nextNewline = text.indexOf("\n", lineStart);
-    const lineEnd = nextNewline === -1 ? text.length : nextNewline;
-    const line = text.slice(lineStart, lineEnd).replace(/\r$/, "");
-    const quoteMatch = quotePattern.exec(line);
-
-    if (quoteDepth > 0 && !quoteMatch) {
-      return lineStart;
-    }
-
-    const content = line.slice(quoteMatch?.[0].length ?? 0);
-    if (listContinuationIndent > 0 && content.trim().length > 0) {
-      const indentation = content.match(/^[ \t]*/)?.[0] ?? "";
-      if (markdownColumnWidth(indentation) < listContinuationIndent) {
-        return lineStart;
-      }
-    }
-
-    if (nextNewline === -1) {
-      break;
-    }
-    lineStart = nextNewline + 1;
-  }
-
-  return null;
-}
-
-function protectMarkdownFencedBlocks(text: string, protect: (content: string) => string): string {
-  const openingPattern =
-    /(^|\n)((?:[ \t]{0,3}(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))*[ \t]{0,3})(`{3,}|~{3,})([^\r\n]*)\r?\n/g;
-  let result = "";
-  let cursor = 0;
-  let openingMatch: RegExpExecArray | null;
-
-  while ((openingMatch = openingPattern.exec(text)) !== null) {
-    const linePrefix = openingMatch[1] ?? "";
-    const containerPrefix = openingMatch[2] ?? "";
-    const fence = openingMatch[3] ?? "";
-    const info = openingMatch[4] ?? "";
-    const fenceCharacter = fence[0];
-
-    // Backticks are not valid inside a backtick fence's info string. Treat
-    // such a line as prose so same-line multi-backtick code remains inline.
-    if (fenceCharacter === "`" && info.includes("`")) {
-      continue;
-    }
-
-    const quoteDepth = containerPrefix.match(/>/g)?.length ?? 0;
-    const quotePrefix = `(?:[ \\t]{0,3}>[ \\t]?){${quoteDepth}}`;
-    const prefixWithoutBlockquotes = containerPrefix.replace(/[ \t]{0,3}>[ \t]?/g, "");
-    const listContinuationIndent = /(?:[-+*]|\d{1,9}[.)])[ \t]+/.test(prefixWithoutBlockquotes)
-      ? markdownColumnWidth(prefixWithoutBlockquotes)
-      : 0;
-    const closingPattern = new RegExp(
-      `(^|\\n)${quotePrefix}([ \\t]*)${fenceCharacter}{${fence.length},}[ \\t]*\\r?(?=\\n|$)`,
-      "g",
-    );
-    closingPattern.lastIndex = openingPattern.lastIndex;
-    let closingMatch: RegExpExecArray | null = null;
-    let closingCandidate: RegExpExecArray | null;
-    const minimumClosingIndent = listContinuationIndent;
-    const maximumClosingIndent = listContinuationIndent + 3;
-
-    while ((closingCandidate = closingPattern.exec(text)) !== null) {
-      const closingColumns = markdownColumnWidth(closingCandidate[2] ?? "");
-      if (closingColumns >= minimumClosingIndent && closingColumns <= maximumClosingIndent) {
-        closingMatch = closingCandidate;
-        break;
-      }
-    }
-    const containerBoundary = findMarkdownContainerBoundary(
-      text,
-      openingPattern.lastIndex,
-      quotePrefix,
-      quoteDepth,
-      listContinuationIndent,
-    );
-    const boundaryPrecedesClosing =
-      containerBoundary !== null &&
-      (closingMatch === null || containerBoundary < closingMatch.index);
-    const effectiveClosingMatch = boundaryPrecedesClosing ? null : closingMatch;
-    const contentEnd = boundaryPrecedesClosing
-      ? containerBoundary
-      : (effectiveClosingMatch?.index ?? text.length);
-    const content = text
-      .slice(openingPattern.lastIndex, contentEnd)
-      .replace(new RegExp(`(^|\\n)${quotePrefix}`, "g"), "$1");
-
-    result += text.slice(cursor, openingMatch.index);
-    result += linePrefix;
-    result += protect(content);
-
-    if (!effectiveClosingMatch) {
-      cursor = contentEnd;
-      if (containerBoundary === null) {
-        break;
-      }
-      openingPattern.lastIndex = cursor;
-      continue;
-    }
-
-    cursor = closingPattern.lastIndex;
-    openingPattern.lastIndex = cursor;
-  }
-
-  return result + text.slice(cursor);
-}
-
-function protectMarkdownEscapes(text: string, protect: (content: string) => string): string {
-  return text.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, (_match, punctuation: string) =>
-    protect(punctuation),
-  );
-}
-
-function protectMarkdownInlineCode(text: string, protect: (content: string) => string): string {
-  const runs: Array<{ start: number; end: number; length: number }> = [];
-  let index = 0;
-
-  while (index < text.length) {
-    if (text[index] !== "`") {
-      index += 1;
-      continue;
-    }
-
-    const start = index;
-    while (text[index] === "`") {
-      index += 1;
-    }
-    runs.push({ start, end: index, length: index - start });
-  }
-
-  const nextMatchingRun = Array.from<number | undefined>({ length: runs.length });
-  const nextRunByLength = new Map<number, number>();
-
-  for (let runIndex = runs.length - 1; runIndex >= 0; runIndex -= 1) {
-    const run = runs[runIndex];
-    if (!run) {
-      continue;
-    }
-    nextMatchingRun[runIndex] = nextRunByLength.get(run.length);
-    nextRunByLength.set(run.length, runIndex);
-  }
-
-  let result = "";
-  let cursor = 0;
-  let runIndex = 0;
-
-  while (runIndex < runs.length) {
-    const openingRun = runs[runIndex];
-    const closingRunIndex = nextMatchingRun[runIndex];
-    if (!openingRun || closingRunIndex === undefined) {
-      runIndex += 1;
-      continue;
-    }
-    const closingRun = runs[closingRunIndex];
-    if (!closingRun) {
-      runIndex += 1;
-      continue;
-    }
-
-    result += text.slice(cursor, openingRun.start);
-    result += protect(text.slice(openingRun.end, closingRun.start));
-    cursor = closingRun.end;
-    runIndex = closingRunIndex + 1;
-  }
-
-  return result + text.slice(cursor);
-}
-
-function protectMarkdownCode(text: string): {
-  protectedText: string;
-  restore: (value: string) => string;
-} {
-  const segments: string[] = [];
-  const protect = (content: string): string => {
-    const token = `${PROTECTED_CODE_START}${segments.length}${PROTECTED_CODE_END}`;
-    segments.push(content);
-    return token;
-  };
-
-  const protectedBlocks = protectMarkdownFencedBlocks(text, protect);
-  const protectedEscapes = protectMarkdownEscapes(protectedBlocks, protect);
-  const protectedText = protectMarkdownInlineCode(protectedEscapes, protect);
-
-  return {
-    protectedText,
-    restore: (value) =>
-      value.replace(
-        new RegExp(`${PROTECTED_CODE_START}(\\d+)${PROTECTED_CODE_END}`, "g"),
-        (_match, index: string) => segments[Number(index)] ?? "",
-      ),
-  };
-}
-
-function buildMatchingMarkdownDelimiters(
-  text: string,
-  openDelimiter: "[" | "(",
-  closeDelimiter: "]" | ")",
-): ReadonlyMap<number, number> {
-  const openingIndexes: number[] = [];
-  const matches = new Map<number, number>();
-
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (character === "\\") {
-      index += 1;
-      continue;
-    }
-    if (character === openDelimiter) {
-      openingIndexes.push(index);
-      continue;
-    }
-    if (character === closeDelimiter) {
-      const openingIndex = openingIndexes.pop();
-      if (openingIndex !== undefined) {
-        matches.set(openingIndex, index);
-      }
-    }
-  }
-
-  return matches;
-}
-
-function normalizeMarkdownReferenceLabel(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-const MARKDOWN_REFERENCE_DEFINITION_PATTERN =
-  /^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(?:<[^<>\r\n]*>|[^\s<>]+)(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^)\r\n]*\)))?[ \t]*$/gm;
-
-function collectMarkdownReferenceLabels(text: string): ReadonlySet<string> {
-  const labels = new Set<string>();
-
-  for (const match of text.matchAll(MARKDOWN_REFERENCE_DEFINITION_PATTERN)) {
-    const label = match[1];
-    if (label) {
-      labels.add(normalizeMarkdownReferenceLabel(label));
-    }
-  }
-  return labels;
-}
-
-function removeMarkdownReferenceDefinitions(text: string): string {
-  return text.replace(MARKDOWN_REFERENCE_DEFINITION_PATTERN, "");
-}
-
-function stripMarkdownLinks(text: string, referenceLabels: ReadonlySet<string>): string {
-  const labelMatches = buildMatchingMarkdownDelimiters(text, "[", "]");
-  const destinationMatches = buildMatchingMarkdownDelimiters(text, "(", ")");
-  let result = "";
-  let index = 0;
-
-  while (index < text.length) {
-    const isImage = text[index] === "!" && text[index + 1] === "[";
-    const labelOpenIndex = isImage ? index + 1 : index;
-    if (text[labelOpenIndex] !== "[") {
-      result += text[index];
-      index += 1;
-      continue;
-    }
-
-    const labelCloseIndex = labelMatches.get(labelOpenIndex);
-    if (labelCloseIndex === undefined) {
-      result += text[index];
-      index += 1;
-      continue;
-    }
-
-    const destinationOpenIndex = labelCloseIndex + 1;
-    if (text[destinationOpenIndex] === "(") {
-      const destinationCloseIndex = destinationMatches.get(destinationOpenIndex);
-      if (destinationCloseIndex === undefined) {
-        result += text[index];
-        index += 1;
-        continue;
-      }
-
-      if (isImage) {
-        result += " ";
-      } else {
-        result += text.slice(labelOpenIndex + 1, labelCloseIndex);
-      }
-      index = destinationCloseIndex + 1;
-      continue;
-    }
-
-    const label = text.slice(labelOpenIndex + 1, labelCloseIndex);
-    if (text[destinationOpenIndex] === "[") {
-      const referenceCloseIndex = labelMatches.get(destinationOpenIndex);
-      if (referenceCloseIndex === undefined) {
-        result += text[index];
-        index += 1;
-        continue;
-      }
-      const explicitReference = text.slice(destinationOpenIndex + 1, referenceCloseIndex);
-      const reference = explicitReference.length > 0 ? explicitReference : label;
-      if (!referenceLabels.has(normalizeMarkdownReferenceLabel(reference))) {
-        result += text[index];
-        index += 1;
-        continue;
-      }
-
-      result += isImage ? " " : label;
-      index = referenceCloseIndex + 1;
-      continue;
-    }
-
-    if (!referenceLabels.has(normalizeMarkdownReferenceLabel(label))) {
-      result += text[index];
-      index += 1;
-      continue;
-    }
-
-    result += isImage ? " " : label;
-    index = labelCloseIndex + 1;
-  }
-
-  return result;
-}
-
 // Reduce rich assistant output to readable notification context. Toasts and OS
-// notifications should never expose Markdown syntax or turn into mini transcripts.
-function summarizeAssistantText(text: string): string | null {
-  const { protectedText, restore } = protectMarkdownCode(text);
-  const referenceLabels = collectMarkdownReferenceLabels(protectedText);
-  const withoutReferenceDefinitions = removeMarkdownReferenceDefinitions(protectedText);
-  const cleaned = stripMarkdownLinks(withoutReferenceDefinitions, referenceLabels)
-    .replace(/`+/g, "")
-    .replace(/^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)/gm, "")
-    .replace(/^[ \t]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, " · ")
-    .replace(/\*\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*\*/g, "$1")
-    .replace(
-      /(^|[^\p{L}\p{N}\p{M}_])__([^\s_\n](?:[^_\n]*[^\s_\n])?)__(?=$|[^\p{L}\p{N}\p{M}_])/gu,
-      "$1$2",
-    )
-    .replace(/~~([^\s~\n](?:[^~\n]*[^\s~\n])?)~~/g, "$1")
-    .replace(
-      /(^|[^\p{L}\p{N}\p{M}_])\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*(?=$|[^\p{L}\p{N}\p{M}_])/gu,
-      "$1$2",
-    )
-    .replace(
-      /(^|[^\p{L}\p{N}\p{M}_])_([^\s_\n](?:[^_\n]*[^\s_\n])?)_(?=$|[^\p{L}\p{N}\p{M}_])/gu,
-      "$1$2",
-    );
-  const trimmed = restore(cleaned).trim().replace(/\s+/g, " ");
-  if (trimmed.length === 0) {
-    return null;
-  }
-  return trimmed.length <= NOTIFICATION_SUMMARY_MAX_LENGTH
-    ? trimmed
-    : `${trimmed.slice(0, NOTIFICATION_SUMMARY_MAX_LENGTH - 1).trimEnd()}…`;
+// notifications (and SynMate's sidebar rows) should never expose Markdown syntax or turn into
+// mini transcripts.
+export function summarizeAssistantText(text: string): string | null {
+  const plainText = markdownToPlainText(text);
+  return plainText.length === 0
+    ? null
+    : truncatePlainText(plainText, NOTIFICATION_SUMMARY_MAX_LENGTH);
 }
 
-// Build a short body from the turn's *final* assistant message — the end-of-turn reply
-// that lands after the work/compaction, not the opening preamble. Prefer the canonical
+// The turn's *final* assistant message — the end-of-turn reply that lands after the
+// work/compaction, not the opening preamble. Prefer the canonical
 // `latestTurn.assistantMessageId`; if it's missing/empty, fall back to the last non-empty
 // assistant message of that turn so we still surface the latest reply.
-function summarizeLatestAssistantMessage(thread: Thread): string | null {
+function latestAssistantMessageText(thread: Thread): string | null {
   const latestTurnId = thread.latestTurn?.turnId ?? null;
   const finalAssistantMessageId = thread.latestTurn?.assistantMessageId ?? null;
 
   if (finalAssistantMessageId) {
     const finalMessage = thread.messages.find((message) => message.id === finalAssistantMessageId);
-    if (finalMessage) {
-      const summary = summarizeAssistantText(finalMessage.text);
-      if (summary) {
-        return summary;
-      }
+    if (finalMessage && markdownToPlainText(finalMessage.text).length > 0) {
+      return finalMessage.text;
     }
   }
 
@@ -516,12 +154,31 @@ function summarizeLatestAssistantMessage(thread: Thread): string | null {
     if (latestTurnId && message.turnId !== latestTurnId) {
       continue;
     }
-    const summary = summarizeAssistantText(message.text);
-    if (summary) {
-      return summary;
+    if (markdownToPlainText(message.text).length > 0) {
+      return message.text;
     }
   }
   return null;
+}
+
+/** A finished reply's opening line, as a notification shows it (a mate's done notification). */
+export function summarizeAssistantFirstLine(text: string): string | null {
+  const line = markdownFirstLine(text);
+  return line.length === 0 ? null : truncatePlainTextAtWord(line, NOTIFICATION_SUMMARY_MAX_LENGTH);
+}
+
+/**
+ * The opening line of `thread`'s reply in turn `turnId`, or null while that reply has no text
+ * here yet (or a later turn has started). A turn can settle a moment before its reply's text
+ * reaches the store; a mate's done notification reads it again once it lands.
+ */
+export function latestReplyFirstLine(
+  thread: Thread,
+  turnId: CompletedThreadCandidate["turnId"],
+): string | null {
+  if (thread.latestTurn?.turnId !== turnId) return null;
+  const text = latestAssistantMessageText(thread);
+  return text === null ? null : summarizeAssistantFirstLine(text);
 }
 
 function hadUnsettledTurn(thread: Thread | undefined): boolean {
@@ -532,6 +189,15 @@ function hadUnsettledTurn(thread: Thread | undefined): boolean {
     return true;
   }
   return !thread.latestTurn?.completedAt && isRunningStatus(thread.session?.status);
+}
+
+// Thread-wide background tasks still running: the server's count when it sends
+// one (local activity can be frozen for a thread whose detail is not live here).
+function outstandingBackgroundWork(thread: Thread): number {
+  return (
+    thread.pendingBackgroundTaskCount ??
+    countOutstandingBackgroundWork({ activities: thread.activities, session: thread.session })
+  );
 }
 
 function isCompletionNotificationSettled(thread: Thread | undefined): boolean {
@@ -571,14 +237,13 @@ export function collectCompletedThreadCandidates(
     if (!previousThread) {
       continue;
     }
-    // Every check below reads only these inputs, and with all three unchanged the
-    // previous-snapshot dedupe further down always skips the thread. This runs on
-    // every store flush for every loaded thread, so skip the per-thread activity
-    // folds instead of replaying them for threads that did not move.
+    // Skip activity folds for unchanged threads on every store flush. A shell
+    // count update can settle background work while the detail stays frozen.
     if (
       previousThread.latestTurn === thread.latestTurn &&
       previousThread.session === thread.session &&
-      previousThread.activities === thread.activities
+      previousThread.activities === thread.activities &&
+      previousThread.pendingBackgroundTaskCount === thread.pendingBackgroundTaskCount
     ) {
       continue;
     }
@@ -599,7 +264,11 @@ export function collectCompletedThreadCandidates(
     }
     // Background subagents can keep running after the turn settles; "Finished
     // working." would be premature while tracked background tasks are live.
+    // The server's thread-wide count wins when sent: local activity can be
+    // frozen for a thread whose detail is not live here, and a server 0 means
+    // nothing is outstanding in any turn.
     if (
+      thread.pendingBackgroundTaskCount !== 0 &&
       (derivePendingBackgroundWork({
         activities: thread.activities,
         latestTurn: thread.latestTurn,
@@ -608,10 +277,7 @@ export function collectCompletedThreadCandidates(
     ) {
       continue;
     }
-    if (
-      options.waitForSubagents &&
-      countOutstandingBackgroundWork({ activities: thread.activities, session: thread.session }) > 0
-    ) {
+    if (options.waitForSubagents && outstandingBackgroundWork(thread) > 0) {
       continue;
     }
     if (!previousThread.session && !previousThread.latestTurn?.completedAt) {
@@ -626,24 +292,27 @@ export function collectCompletedThreadCandidates(
       // A held completion can be released by the final task or session settling
       // without the parent entering another turn. Only dedupe a previously
       // settled snapshot if it was already eligible for the alert.
-      !(
-        options.waitForSubagents &&
-        countOutstandingBackgroundWork({
-          activities: previousThread.activities,
-          session: previousThread.session,
-        }) > 0
-      )
+      !(options.waitForSubagents && outstandingBackgroundWork(previousThread) > 0)
     ) {
       continue;
     }
 
+    const assistantText = latestAssistantMessageText(thread);
+    const assistantSummary = assistantText === null ? null : summarizeAssistantText(assistantText);
+    // A coordinator's background check-in that found nothing to report ("SILENT")
+    // never renders in its chat, so it must not notify either.
+    if (assistantSummary !== null && isSilentCoordinatorCheckinReply(assistantSummary)) {
+      continue;
+    }
     candidates.push({
       threadId: thread.id,
       projectId: thread.projectId,
       title: thread.title,
       turnId: latestTurn.turnId,
       completedAt,
-      assistantSummary: summarizeLatestAssistantMessage(thread),
+      assistantSummary,
+      assistantFirstLine:
+        assistantText === null ? null : summarizeAssistantFirstLine(assistantText),
     });
   }
 
@@ -911,6 +580,21 @@ export function buildTaskCompletionCopy(candidate: CompletedThreadCandidate): {
   return {
     title: threadLabel,
     body: candidate.assistantSummary || t("common:finishedWorking"),
+  };
+}
+
+/**
+ * A mate's finished turn (Mates, Beta): from the mate, reading as the start of its reply. Only
+ * the turn that closes its work notifies, so this is what the mate has to say at the end.
+ */
+export function buildMateCompletionCopy(
+  mate: { readonly name: string },
+  candidate: Pick<CompletedThreadCandidate, "assistantFirstLine" | "assistantSummary">,
+): { title: string; body: string } {
+  return {
+    title: mate.name,
+    // A reply with no prose line (only code, say) reads as the whole reply flattened.
+    body: candidate.assistantFirstLine ?? candidate.assistantSummary ?? t("common:finishedWorking"),
   };
 }
 

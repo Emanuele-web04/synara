@@ -23,10 +23,15 @@ import {
   isLegacyHomeChatContainerRow as isSharedLegacyHomeChatContainerRow,
   isOrdinaryProjectRow as isSharedOrdinaryProjectRow,
 } from "@synara/shared/projectContainers";
+import { isPendingInteractionAwaitingResponse } from "@synara/shared/pendingInteractions";
+import { findProjectFolderProblem } from "@synara/shared/projectFolders";
 import { normalizeWorkspaceRootForComparison } from "@synara/shared/threadWorkspace";
 import { Effect } from "effect";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
+
+// Delegation Stop uses the ordinary durable interrupt event with a turn-bound target.
+export const MATE_DELEGATION_STOP_COMMAND_PREFIX = "mates:exact-turn-stop:";
 
 function invariantError(commandType: string, detail: string): OrchestrationCommandInvariantError {
   return new OrchestrationCommandInvariantError({
@@ -54,6 +59,18 @@ export function threadHasInFlightTurn(thread: {
     session?.status === "running" ||
     thread.latestTurn?.state === "running"
   );
+}
+
+/**
+ * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
+ * would start on its own to follow that turn must not run. The field predates this
+ * use and keeps its usage-limit name.
+ */
+export function threadTurnWasStopped(
+  thread: { readonly usageLimitRecoveryCancelledTurnId?: TurnId | null | undefined },
+  turnId: string,
+): boolean {
+  return thread.usageLimitRecoveryCancelledTurnId === turnId;
 }
 
 export function checkpointRevertActiveTurnDetail(threadId: ThreadId): string {
@@ -321,6 +338,28 @@ export function requireProjectAbsent(input: {
   );
 }
 
+/**
+ * A project's folder set (primary plus extra folders) must stay distinct and un-nested, and
+ * only ordinary projects may span several folders. A single-folder set always passes.
+ */
+export function requireValidProjectFolders(input: {
+  readonly command: OrchestrationCommand;
+  readonly kind: ProjectKind;
+  readonly workspaceRoot: string;
+  readonly additionalFolders: ReadonlyArray<string>;
+}): Effect.Effect<void, OrchestrationCommandInvariantError> {
+  if (input.additionalFolders.length === 0) return Effect.void;
+  if (input.kind !== "project") {
+    return Effect.fail(
+      invariantError(input.command.type, "Only ordinary projects can have additional folders."),
+    );
+  }
+  const problem = findProjectFolderProblem([input.workspaceRoot, ...input.additionalFolders], {
+    platform: process.platform,
+  });
+  return problem === null ? Effect.void : Effect.fail(invariantError(input.command.type, problem));
+}
+
 export function requireProjectWorkspaceRootAvailable(input: {
   readonly readModel: OrchestrationReadModel;
   readonly command: OrchestrationCommand;
@@ -399,11 +438,7 @@ export function requireApprovalNotResponded(input: {
       (input.lifecycleGeneration === undefined ||
         entry.lifecycleGeneration === input.lifecycleGeneration),
   );
-  if (
-    interaction === undefined ||
-    interaction.status === "pending" ||
-    interaction.status === "retryable"
-  ) {
+  if (interaction === undefined || isPendingInteractionAwaitingResponse(interaction.status)) {
     return Effect.void;
   }
   return Effect.fail(

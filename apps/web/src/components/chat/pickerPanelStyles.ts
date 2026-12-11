@@ -23,7 +23,7 @@ export const PICKER_PANEL_PLAIN_SEARCH_HEADER_CLASS_NAME =
 
 /** Leading magnifier in the plain search row. */
 export const PICKER_PANEL_PLAIN_SEARCH_ICON_CLASS_NAME =
-  "size-3.5 shrink-0 text-muted-foreground/55";
+  "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]";
 
 /**
  * Transparent, borderless search field for the plain search row. Pair with the `unstyled`
@@ -31,13 +31,14 @@ export const PICKER_PANEL_PLAIN_SEARCH_ICON_CLASS_NAME =
  * horizontal padding because the magnifier already owns the left gutter.
  */
 export const PICKER_PANEL_PLAIN_SEARCH_INPUT_CLASS_NAME =
-  "flex min-h-8 w-full items-center bg-transparent shadow-none [&>[data-slot=input]]:px-0 [&>[data-slot=input]]:placeholder:text-muted-foreground/55";
+  "flex min-h-8 w-full items-center bg-transparent shadow-none [&>[data-slot=input]]:px-0 [&>[data-slot=input]]:placeholder:text-[var(--color-text-foreground-tertiary)]";
 
 /** Row height, padding, gap, and radius shared by plain option rows and footer action rows. */
 export const PICKER_PANEL_ROW_GEOMETRY_CLASS_NAME = `min-h-7 gap-2 px-1.5 py-0.5 sm:min-h-7 ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME}`;
 
 /** Leading icon (folder, plus, dismiss) inside a plain picker row. */
-export const PICKER_PANEL_ROW_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground/70";
+export const PICKER_PANEL_ROW_ICON_CLASS_NAME =
+  "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)]";
 
 /** Subtle fill marking the currently selected option row. */
 export const PICKER_PANEL_ROW_SELECTED_CLASS_NAME =
@@ -45,7 +46,7 @@ export const PICKER_PANEL_ROW_SELECTED_CLASS_NAME =
 
 /** Quiet section header above a plain picker list group. */
 export const PICKER_PANEL_GROUP_LABEL_CLASS_NAME =
-  "px-1.5 py-1 font-normal text-muted-foreground/60 text-ui-xs";
+  "px-1.5 py-1 font-normal text-muted-foreground text-ui-xs";
 
 /** Footer actions share the app UI size used by ComboboxItem (add project, reset to home). */
 export const PICKER_PANEL_ACTION_ROW_CLASS_NAME = `flex w-full items-center text-left text-ui ${PICKER_PANEL_ROW_GEOMETRY_CLASS_NAME} ${ELEVATED_HOVER_SURFACE_CLASS_NAME} hover:text-[var(--color-text-foreground)]`;

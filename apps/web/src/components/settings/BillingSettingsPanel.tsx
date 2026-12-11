@@ -12,6 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useAccount } from "~/hooks/useAccount";
 import { getFormatLocale, t } from "~/i18n";
+import { ACCOUNT_BILLING_ENABLED } from "~/lib/accountBillingFlag";
 import { accountBillingQueryOptions } from "~/lib/accountReactQuery";
 import {
   formatBillingPrice,
@@ -37,6 +38,7 @@ import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { SETTINGS_CARD_CLASS_NAME, SETTINGS_RADIUS_CLASS_NAME } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 type BillingPlan = AccountBillingStatus["plans"][number];
 
@@ -63,7 +65,11 @@ const ALTO_FEATURES: ReadonlyArray<{
     description: "Share the activity, models and streaks from your usage.",
   },
   { icon: DeviceMobileIcon, title: "Remote from iPhone and iPad", soon: true },
-  { icon: BotIcon, title: "Synara Bots", soon: true },
+  {
+    icon: BotIcon,
+    title: "Mates (Beta)",
+    description: "Your crew of coding mates that delegate work, run tasks and report back.",
+  },
 ];
 
 /** Deep-link target for "See plans" / plan links elsewhere in Settings. */
@@ -80,25 +86,36 @@ export function useOpenSynaraPlan() {
 }
 
 /**
- * The profile's only nod to billing: a quiet "Free plan" / "Alto" link to the plan
- * in Usage & limits. Hidden until the plan is known, so it never flashes a guess.
+ * The signed-in account's Synara plan for Settings › Profile. Null until the plan is
+ * known — and in builds without billing, where it is never asked for — so the profile
+ * never flashes a guess.
  */
-export function SynaraPlanLink() {
+export function useSynaraPlan(): { readonly granted: boolean; readonly open: () => void } | null {
   const { status } = useAccount();
-  const query = useQuery(accountBillingQueryOptions(status));
-  const openPlan = useOpenSynaraPlan();
-  if (status?.state !== "signed-in" || !query.data?.available) return null;
-  return (
-    <Button variant="ghost" size="sm" onClick={openPlan}>
-      {query.data.access === "granted" ? t("settings:altoProPlan") : "Free plan"}
-    </Button>
-  );
+  const signedIn = status?.state === "signed-in";
+  const query = useQuery({
+    ...accountBillingQueryOptions(status),
+    enabled: ACCOUNT_BILLING_ENABLED && signedIn,
+  });
+  const open = useOpenSynaraPlan();
+  if (!ACCOUNT_BILLING_ENABLED || !signedIn || query.data?.available !== true) return null;
+  return { granted: query.data.access === "granted", open };
 }
 
 export function BillingSettingsPanel() {
   const { status } = useAccount();
   const scope = accountStatusScope(status ?? { state: "signed-out" });
   return <BillingAccountPanel key={scope} status={status} scope={scope} />;
+}
+
+/** Rejects a billing redirect that left the vendor origin for the current environment. */
+function assertVerifiedBillingRedirect(
+  redirect: { readonly environment: AccountBillingStatus["environment"]; readonly url: string },
+  environment: AccountBillingStatus["environment"],
+): void {
+  if (redirect.environment !== environment || !isPolarBillingUrl(redirect.url, environment)) {
+    throw new Error("The billing link could not be verified.");
+  }
 }
 
 function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; scope: string }) {
@@ -123,45 +140,45 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
     if (pending || !signedIn || !billing?.available) return;
     setPending(true);
     setMessage(null);
-    try {
-      const redirect = await runAccountBillingOperation(scope, (account) =>
-        interval ? account.billingCheckout({ interval }) : account.billingPortal(),
-      );
-      if (!mounted.current) return;
-      if (
-        redirect.environment !== billing.environment ||
-        !isPolarBillingUrl(redirect.url, billing.environment)
-      ) {
-        throw new Error("The billing link could not be verified.");
-      }
-      await ensureNativeApi().shell.openExternal(redirect.url);
-      if (mounted.current) {
-        setMessage({
-          text: sandbox
-            ? "Test billing opened in your browser."
-            : "Billing opened in your browser.",
-          opened: true,
-        });
-      }
-    } catch (cause) {
-      trackReliabilityIssue("billing.redirect_failed");
-      if (mounted.current) {
-        const fallback = sandbox
-          ? t("settings:testBillingOpenFailed")
-          : t("settings:billingOpenFailed");
-        setMessage({
-          text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
-          opened: false,
-        });
-      }
-    } finally {
-      if (mounted.current) {
-        setPending(false);
-        void queryClient.invalidateQueries({
-          queryKey: accountBillingQueryOptions(status).queryKey,
-        });
-      }
-    }
+    await settleAfter(
+      async () => {
+        try {
+          const redirect = await runAccountBillingOperation(scope, (account) =>
+            interval ? account.billingCheckout({ interval }) : account.billingPortal(),
+          );
+          if (!mounted.current) return;
+          assertVerifiedBillingRedirect(redirect, billing.environment);
+          await ensureNativeApi().shell.openExternal(redirect.url);
+          if (mounted.current) {
+            setMessage({
+              text: sandbox
+                ? "Test billing opened in your browser."
+                : "Billing opened in your browser.",
+              opened: true,
+            });
+          }
+        } catch (cause) {
+          trackReliabilityIssue("billing.redirect_failed");
+          if (mounted.current) {
+            const fallback = sandbox
+              ? t("settings:testBillingOpenFailed")
+              : t("settings:billingOpenFailed");
+            setMessage({
+              text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
+              opened: false,
+            });
+          }
+        }
+      },
+      () => {
+        if (mounted.current) {
+          setPending(false);
+          void queryClient.invalidateQueries({
+            queryKey: accountBillingQueryOptions(status).queryKey,
+          });
+        }
+      },
+    );
   };
 
   return (

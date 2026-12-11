@@ -13,6 +13,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Textarea } from "../ui/textarea";
 import { UserInputQuestionForm } from "./UserInputQuestionForm";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 export function AsyncUserInputCard({
   messageId,
@@ -79,17 +80,22 @@ export function AsyncUserInputCard({
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    try {
-      await onRespond!(messageId, response);
-      setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t("chat:theAnswerCouldNotBeSubmittedTryAgain"),
-      );
-    } finally {
-      inFlight.current = false;
-      setSubmitting(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await onRespond!(messageId, response);
+          setSubmission({ answers: response, responseSequence: input.responseSequence ?? 0 });
+        } catch (cause) {
+          setError(
+            cause instanceof Error ? cause.message : t("chat:theAnswerCouldNotBeSubmittedTryAgain"),
+          );
+        }
+      },
+      () => {
+        inFlight.current = false;
+        setSubmitting(false);
+      },
+    );
   };
 
   return (
@@ -110,8 +116,10 @@ export function AsyncUserInputCard({
             <dl className="space-y-3 rounded-xl border border-border p-3.5 text-ui leading-snug">
               {questions.map((question, index) => (
                 <div key={question.id}>
-                  <dt className="font-medium">{question.question}</dt>
-                  <dd className="whitespace-pre-wrap text-muted-foreground">
+                  <dt className="font-medium" dir="auto">
+                    {question.question}
+                  </dt>
+                  <dd className="whitespace-pre-wrap text-muted-foreground" dir="auto">
                     {acceptedAnswers[index]}
                   </dd>
                 </div>
@@ -148,6 +156,7 @@ export function AsyncUserInputCard({
                 <div className="mt-3 space-y-2">
                   <Textarea
                     aria-label={t("chat:answer2", { value0: activeQuestion.question })}
+                    dir="auto"
                     value={progress.customAnswer}
                     disabled={disabled}
                     rows={2}

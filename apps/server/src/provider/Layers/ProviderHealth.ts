@@ -130,12 +130,8 @@ import {
   readEffectiveCodexAuthCredentialsStoreMode,
 } from "../../codexProcessEnv.ts";
 import { readGrokCachedLogin } from "../../providerUsage/providers/grok";
-import {
-  buildProviderProcessEnv,
-  MODEL_PROVIDER_API_KEY_ENV_MAPPINGS,
-  type ProviderProcessEnvDriver,
-} from "../providerProcessEnv.ts";
-import { defaultPiSdkAgentDir, makePiStoragePaths } from "../piStoragePaths.ts";
+import { buildProviderProcessEnv, type ProviderProcessEnvDriver } from "../providerProcessEnv.ts";
+import { PiNotInstalledError, resolvePiInstallation } from "../piSdkImports.ts";
 
 export { parseClaudeAuthStatusFromOutput } from "../claudeAuthStatus";
 export type { CommandResult } from "../providerCliOutput";
@@ -144,6 +140,7 @@ const DEFAULT_TIMEOUT_MS = 4_000;
 const CLAUDE_HEALTH_TIMEOUT_MS = 20_000;
 const OPENCODE_HEALTH_TIMEOUT_MS = 20_000;
 const PI_HEALTH_TIMEOUT_MS = 20_000;
+const DEVIN_HEALTH_TIMEOUT_MS = 20_000;
 const CODEX_AUTH_STATUS_ARGS = ["-c", "mcp_servers={}", "login", "status"] as const;
 const CODEX_PROVIDER = "codex" as const;
 const CLAUDE_AGENT_PROVIDER = "claudeAgent" as const;
@@ -157,7 +154,8 @@ const PI_PROVIDER = "pi" as const;
 const OMP_PROVIDER = "omp" as const;
 type ProviderStatuses = ReadonlyArray<ServerProviderStatus>;
 const DISABLED_PROVIDER_STATUS_MESSAGE = "Provider is disabled in Synara settings.";
-const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.0.12";
+// `agy acp`, which Synara drives Antigravity through, shipped in 1.5.0.
+const MINIMUM_ANTIGRAVITY_CLI_VERSION = "1.5.0";
 
 const PROVIDERS = [
   CODEX_PROVIDER,
@@ -908,6 +906,7 @@ function isAccountIsolatedProviderDriver(
   provider: ProviderChildKind,
 ): provider is Extract<ProviderProcessEnvDriver, ProviderChildKind> {
   return (
+    provider === "antigravity" ||
     provider === "cursor" ||
     provider === "grok" ||
     provider === "opencode" ||
@@ -1222,6 +1221,7 @@ export const makeCheckCodexProviderStatus = (
         driver: CODEX_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -1441,6 +1441,7 @@ export const makeCheckClaudeProviderStatus = (
         driver: CLAUDE_AGENT_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -1658,6 +1659,7 @@ export const makeCheckGrokProviderStatus = (
         driver: GROK_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -1757,6 +1759,7 @@ export const makeCheckDroidProviderStatus = (
         driver: DROID_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -1902,6 +1905,7 @@ export const makeCheckOpenCodeProviderStatus = (
         driver: OPENCODE_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -1961,197 +1965,47 @@ export const checkOpenCodeProviderStatus = makeCheckOpenCodeProviderStatus();
 
 // ── Pi health check ─────────────────────────────────────────────
 
-const PI_SDK_SETUP_FILE_NAMES = ["auth.json", "models.json"] as const;
-// Additional credential names supported by the installed Pi SDK; these are not
-// all plain API-key overrides, so do not add them to the runtime override mapping.
-const PI_SDK_AUTH_ENV_KEYS = [
-  "ANTHROPIC_AUTH_TOKEN",
-  "ANT_LING_API_KEY",
-  "QWEN_TOKEN_PLAN_API_KEY",
-  "QWEN_TOKEN_PLAN_CN_API_KEY",
-  "NVIDIA_API_KEY",
-  "RADIUS_API_KEY",
-  "TOGETHER_API_KEY",
-  "BASETEN_API_KEY",
-  "META_API_KEY",
-  "ZAI_CODING_CN_API_KEY",
-] as const;
-// Pi also supports cloud credentials that are not provider API keys.
-const PI_SDK_CLOUD_AUTH_ENV_KEYS = [
-  "AWS_PROFILE",
-  "AWS_BEARER_TOKEN_BEDROCK",
-  "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-  "AWS_CONTAINER_CREDENTIALS_FULL_URI",
-  "AWS_WEB_IDENTITY_TOKEN_FILE",
-] as const;
-
-function hasPiSdkSetup(
-  content: string,
-  fileName: (typeof PI_SDK_SETUP_FILE_NAMES)[number],
-): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    return false;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-  const data = parsed as Record<string, unknown>;
-  const entries = fileName === "auth.json" ? data : data.providers;
-  if (!entries || typeof entries !== "object" || Array.isArray(entries)) return false;
-  return Object.values(entries).some((entry: unknown) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-    const value = entry as Record<string, unknown>;
-    if (fileName === "models.json") {
-      return (
-        (typeof value.apiKey === "string" && value.apiKey.trim().length > 0) ||
-        typeof value.baseUrl === "string" ||
-        (Array.isArray(value.models) && value.models.length > 0)
-      );
-    }
-    return value.type === "oauth"
-      ? (typeof value.refresh === "string" && value.refresh.trim().length > 0) ||
-          (typeof value.access === "string" && value.access.trim().length > 0)
-      : value.type === "api_key" &&
-          ((typeof value.key === "string" && value.key.trim().length > 0) ||
-            (value.env !== null &&
-              typeof value.env === "object" &&
-              Object.keys(value.env).length > 0));
-  });
-}
-
-/**
- * Looks for evidence that Pi is set up for the bundled SDK even though the Pi
- * CLI is unavailable: a provider API key set on this Pi instance, or a
- * configured credentials/models file in the agent dir Pi sessions will use.
- * Files are inspected without executing configuration commands or importing the SDK.
- */
-const inspectPiSdkSetup = (input: {
-  readonly agentDir: string | undefined;
-  readonly environment: Readonly<Record<string, string>> | undefined;
-  readonly runtimeEnvironment: Readonly<NodeJS.ProcessEnv>;
-  readonly instanceId: string | undefined;
-  readonly paths: { readonly homeDir: string; readonly isolationRootDir: string } | undefined;
-}): Effect.Effect<
-  { readonly found: boolean; readonly agentDir: string },
-  never,
-  FileSystem.FileSystem
-> =>
-  Effect.gen(function* () {
-    const environment = input.environment;
-    const { agentDir } = makePiStoragePaths({
-      agentDir: input.agentDir,
-      environment,
-      instanceId: input.instanceId,
-      stateDir: input.paths?.isolationRootDir,
-      homeDir: input.paths?.homeDir ?? OS.homedir(),
-      sdkAgentDir: defaultPiSdkAgentDir(),
-    });
-    const runtimeEnv = input.runtimeEnvironment;
-    const defaultAccount =
-      environment === undefined && (!input.instanceId || input.instanceId === PI_PROVIDER);
-    if (
-      MODEL_PROVIDER_API_KEY_ENV_MAPPINGS.some(
-        ({ provider, envKeys }) =>
-          (defaultAccount || provider !== "azure-openai-responses") &&
-          envKeys.some((key) => nonEmptyTrimmed(runtimeEnv[key]) !== undefined),
-      ) ||
-      PI_SDK_AUTH_ENV_KEYS.some((key) => nonEmptyTrimmed(runtimeEnv[key]) !== undefined) ||
-      (defaultAccount &&
-        (PI_SDK_CLOUD_AUTH_ENV_KEYS.some((key) => nonEmptyTrimmed(runtimeEnv[key]) !== undefined) ||
-          (nonEmptyTrimmed(runtimeEnv.AWS_ACCESS_KEY_ID) !== undefined &&
-            nonEmptyTrimmed(runtimeEnv.AWS_SECRET_ACCESS_KEY) !== undefined)))
-    ) {
-      return { found: true, agentDir };
-    }
-    const fileSystem = yield* FileSystem.FileSystem;
-    if (
-      defaultAccount &&
-      (nonEmptyTrimmed(runtimeEnv.GOOGLE_CLOUD_PROJECT) ??
-        nonEmptyTrimmed(runtimeEnv.GCLOUD_PROJECT)) &&
-      nonEmptyTrimmed(runtimeEnv.GOOGLE_CLOUD_LOCATION)
-    ) {
-      const adcPath =
-        nonEmptyTrimmed(runtimeEnv.GOOGLE_APPLICATION_CREDENTIALS) ??
-        nodePath.join(
-          input.paths?.homeDir ?? OS.homedir(),
-          ".config/gcloud/application_default_credentials.json",
-        );
-      if (adcPath && (yield* fileSystem.exists(adcPath).pipe(Effect.orElseSucceed(() => false)))) {
-        return { found: true, agentDir };
-      }
-    }
-    for (const fileName of PI_SDK_SETUP_FILE_NAMES) {
-      const info = yield* fileSystem
-        .stat(nodePath.join(agentDir, fileName))
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (info?.type === "File" && Number(info.size) > 0) {
-        // The SDK creates auth.json as {}, even before any account is configured.
-        const content = yield* fileSystem
-          .readFileString(nodePath.join(agentDir, fileName))
-          .pipe(Effect.orElseSucceed(() => ""));
-        if (hasPiSdkSetup(content, fileName)) return { found: true, agentDir };
-      }
-    }
-    return { found: false, agentDir };
-  });
-
 export const checkPiProviderStatus = (
   agentDir?: string,
   binaryPath?: string,
   environment?: Readonly<Record<string, string>>,
   instanceId?: string,
   paths?: { readonly homeDir: string; readonly isolationRootDir: string },
-): Effect.Effect<
-  ServerProviderStatus,
-  never,
-  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
-> =>
+): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
-    const executable = nonEmptyTrimmed(binaryPath) ?? "pi";
     const probeEnvResult = tryMakeProviderProbeEnv(PI_PROVIDER, environment, instanceId, paths);
     if (!probeEnvResult.ok) {
       return providerHomePreparationFailure(PI_PROVIDER, checkedAt, probeEnvResult.cause);
     }
     const probeEnv = probeEnvResult.env;
-
-    const versionProbe = yield* probeProviderCliVersion(
-      runPiCommand(["--version"], executable, probeEnv),
-      PI_HEALTH_TIMEOUT_MS,
+    const installation = yield* Effect.result(
+      Effect.tryPromise({
+        try: () => resolvePiInstallation({ binaryPath, env: probeEnv }),
+        catch: (cause) => cause,
+      }),
     );
-
-    // Pi itself is SDK-backed in Synara, and health refreshes must not import the
-    // SDK (it initializes a native clipboard module). A CLI that is absent or
-    // fails only makes Pi unavailable when nothing shows an SDK-only setup;
-    // otherwise the probe stays advisory. A timeout stays advisory regardless so a
-    // slow CLI cannot flip Pi off.
-    if (
-      versionProbe.outcome === "missing" ||
-      versionProbe.outcome === "failure" ||
-      versionProbe.outcome === "nonzero"
-    ) {
-      const sdkSetup = yield* inspectPiSdkSetup({
-        agentDir,
-        environment,
-        runtimeEnvironment: probeEnv,
-        instanceId,
-        paths,
-      });
-      if (!sdkSetup.found) {
-        return {
-          provider: PI_PROVIDER,
-          instanceId: PI_PROVIDER,
-          driver: PI_PROVIDER,
-          status: "error" as const,
-          available: false,
-          authStatus: "unknown" as const,
-          checkedAt,
-          message: `Pi is not set up. Install the Pi CLI (\`pi\`) or add Pi credentials to ${sdkSetup.agentDir} to use the Pi provider.`,
-        } satisfies ServerProviderStatus;
-      }
+    if (Result.isFailure(installation)) {
+      return {
+        provider: PI_PROVIDER,
+        instanceId: PI_PROVIDER,
+        driver: PI_PROVIDER,
+        status: "error" as const,
+        available: false,
+        ...(installation.failure instanceof PiNotInstalledError ? { installed: false } : {}),
+        authStatus: "unknown" as const,
+        checkedAt,
+        message:
+          installation.failure instanceof Error
+            ? installation.failure.message
+            : "Could not locate the selected Pi CLI installation.",
+      } satisfies ServerProviderStatus;
     }
 
+    const versionProbe = yield* probeProviderCliVersion(
+      runPiCommand(["--version"], installation.success.binaryPath, probeEnv),
+      PI_HEALTH_TIMEOUT_MS,
+    );
     if (versionProbe.outcome === "missing" || versionProbe.outcome === "failure") {
       const error = versionProbe.cause;
       return {
@@ -2162,10 +2016,7 @@ export const checkPiProviderStatus = (
         available: true,
         authStatus: "unknown" as const,
         checkedAt,
-        message:
-          versionProbe.outcome === "missing"
-            ? "Pi SDK is bundled, but the Pi CLI (`pi`) is not on PATH, so Synara could not verify the installed CLI version."
-            : `Pi SDK is bundled, but the CLI health check failed: ${error instanceof Error ? error.message : String(error)}.`,
+        message: `Pi is installed, but the CLI health check failed: ${error instanceof Error ? error.message : String(error)}.`,
       } satisfies ServerProviderStatus;
     }
 
@@ -2179,7 +2030,7 @@ export const checkPiProviderStatus = (
         authStatus: "unknown" as const,
         checkedAt,
         message:
-          "Pi SDK is bundled, but the CLI health check timed out before Synara could verify the installed version.",
+          "Pi is installed, but the CLI health check timed out before Synara could verify the installed version.",
       } satisfies ServerProviderStatus;
     }
 
@@ -2195,8 +2046,8 @@ export const checkPiProviderStatus = (
         authStatus: "unknown" as const,
         checkedAt,
         message: detail
-          ? `Pi SDK is bundled, but the CLI health check failed. ${detail}`
-          : "Pi SDK is bundled, but the CLI health check failed.",
+          ? `Pi is installed, but the CLI health check failed. ${detail}`
+          : "Pi is installed, but the CLI health check failed.",
       } satisfies ServerProviderStatus;
     }
 
@@ -2250,6 +2101,7 @@ export const checkOmpProviderStatus = (
         driver: OMP_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -2310,12 +2162,17 @@ export const checkOmpProviderStatus = (
 export const checkAntigravityProviderStatus = (
   binaryPath?: string,
   environment?: Readonly<Record<string, string>>,
+  instanceId?: string,
+  paths?: { readonly homeDir: string; readonly isolationRootDir: string },
 ): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
     const executable = nonEmptyTrimmed(binaryPath) ?? "agy";
+    const prepared = tryMakeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment, instanceId, paths);
+    if (!prepared.ok)
+      return providerHomePreparationFailure(ANTIGRAVITY_PROVIDER, checkedAt, prepared.cause);
     const probeEnv = {
-      ...makeProviderProbeEnv(ANTIGRAVITY_PROVIDER, environment),
+      ...prepared.env,
       NO_BROWSER: "true",
       // Health probes are read-only. Prevent Antigravity from starting its
       // detached updater, which can flash a console on Windows when Synara
@@ -2333,6 +2190,7 @@ export const checkAntigravityProviderStatus = (
         driver: ANTIGRAVITY_PROVIDER,
         status: "error",
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown",
         checkedAt,
         message:
@@ -2406,16 +2264,29 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
+    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
+    // definitive unauthenticated answer instead of unknown, so the composer fallback and
+    // the send path do not treat a signed-out provider as usable.
+    const probeOutput =
+      Result.isSuccess(models) && Option.isSome(models.success)
+        ? `${models.success.value.stdout}
+${models.success.value.stderr}`
+        : "";
+    const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
+      probeOutput,
+    );
     return {
       provider: ANTIGRAVITY_PROVIDER,
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: true,
-      authStatus: "unknown",
+      available: !signedOut,
+      authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
-      message: "Antigravity CLI is installed, but Synara could not verify login by listing models.",
+      message: signedOut
+        ? "Antigravity CLI is installed but not signed in. Sign in to use it."
+        : "Antigravity CLI is installed, but Synara could not verify login by listing models.",
     } satisfies ServerProviderStatus;
   });
 
@@ -2449,6 +2320,7 @@ export const makeCheckCursorProviderStatus = (
         driver: CURSOR_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -2666,12 +2538,12 @@ export const makeCheckDevinProviderStatus = (
 ): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
-    const executable = resolveDevinBinaryPath(binaryPath);
     const env = makeProviderProbeEnv(DEVIN_PROVIDER, environment);
+    const executable = resolveDevinBinaryPath(binaryPath, { env });
 
     const versionProbe = yield* probeProviderCliVersion(
       runProviderCommand(executable, ["--version"], { env }),
-      DEFAULT_TIMEOUT_MS,
+      DEVIN_HEALTH_TIMEOUT_MS,
     );
 
     if (versionProbe.outcome === "missing" || versionProbe.outcome === "failure") {
@@ -2682,6 +2554,7 @@ export const makeCheckDevinProviderStatus = (
         driver: DEVIN_PROVIDER,
         status: "error" as const,
         available: false,
+        ...(versionProbe.outcome === "missing" ? { installed: false } : {}),
         authStatus: "unknown" as const,
         checkedAt,
         message:
@@ -3558,7 +3431,12 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           case "antigravity":
             return checkProviderInstanceWhenEnabled(
               instance,
-              checkAntigravityProviderStatus(binaryPath, instance.environment),
+              checkAntigravityProviderStatus(
+                binaryPath,
+                providerStartOptionsFromInstance(instance)?.antigravity?.environment,
+                instance.instanceId,
+                { homeDir: serverConfig.homeDir, isolationRootDir: serverConfig.stateDir },
+              ),
             );
           case "grok": {
             const grokOptions = providerStartOptionsFromInstance(instance)?.grok;

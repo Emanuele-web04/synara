@@ -51,7 +51,8 @@ export function TurnHeaderLine(
             {props.nowLabel ?? <LiveElapsedTimer startedAt={props.startedAt} />}
           </span>
         </div>
-        <div aria-hidden className="h-px w-full bg-border" />
+        {/* Only "Working for" closes with a hairline; a resumed turn's line stands alone. */}
+        {resumedBy ? null : <div aria-hidden className="h-px w-full bg-border" />}
       </div>
     );
   }
@@ -61,7 +62,10 @@ export function TurnHeaderLine(
     <span className="inline-flex min-w-0 items-center gap-1">
       <span>{formatTurnHeaderLabel(header, t)}</span>
       {disclosure ? (
-        <DisclosureChevron open={disclosure.open} className="text-muted-foreground/70" />
+        <DisclosureChevron
+          open={disclosure.open}
+          className="text-[var(--color-text-foreground-tertiary)]"
+        />
       ) : null}
     </span>
   );

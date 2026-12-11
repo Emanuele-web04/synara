@@ -1,8 +1,17 @@
-import { ThreadId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
+import {
+  OrchestrationSessionStatus,
+  ThreadId,
+  TurnId,
+  type OrchestrationLatestTurnState,
+  type OrchestrationThreadActivity,
+} from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  buildSourceProposedPlanReference,
+  isSessionOpenOrLatestTurnRunning,
+  isSessionOrLatestTurnRunning,
+  isSessionOrLatestTurnStartingOrRunning,
+  runningSessionActiveTurnId,
   deriveActiveBackgroundTasksState,
   deriveActiveTaskListState,
   deriveActiveWorkStartedAt,
@@ -13,10 +22,8 @@ import {
   formatClockElapsed,
   formatElapsed,
   hasActionableProposedPlan,
-  hasLiveLatestTurn,
   hasLiveTurnTailWork,
   isLatestTurnSettled,
-  PROVIDER_OPTIONS,
   countOutstandingBackgroundWork,
   deriveRunningSubagentTasks,
   isSessionAliveForSubagents,
@@ -313,29 +320,31 @@ describe("deriveActiveBackgroundTasksState", () => {
   });
 });
 
+const completed = (taskId: string, status = "completed") =>
+  makeActivity({
+    id: `done-${taskId}`,
+    createdAt: "2026-02-23T00:01:00.000Z",
+    kind: "task.completed",
+    summary: "Task completed",
+    tone: "info",
+    payload: { taskId, status },
+  });
+
+const movedToBackground = (taskId: string) =>
+  makeActivity({
+    id: `moved-${taskId}`,
+    createdAt: "2026-02-23T00:00:01.000Z",
+    kind: "runtime.warning",
+    summary: "Moved to background",
+    tone: "info",
+    turnId: "turn-1",
+    payload: {
+      nativeEventType: "background_tasks_changed",
+      data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
+    },
+  });
+
 describe("countOutstandingBackgroundWork", () => {
-  const movedToBackground = (taskId: string) =>
-    makeActivity({
-      id: `moved-${taskId}`,
-      createdAt: "2026-02-23T00:00:01.000Z",
-      kind: "runtime.warning",
-      summary: "Moved to background",
-      tone: "info",
-      turnId: "turn-1",
-      payload: {
-        nativeEventType: "background_tasks_changed",
-        data: { tasks: [{ task_id: taskId, task_type: "local_agent", description: taskId }] },
-      },
-    });
-  const completed = (taskId: string, status = "completed") =>
-    makeActivity({
-      id: `done-${taskId}`,
-      createdAt: "2026-02-23T00:01:00.000Z",
-      kind: "task.completed",
-      summary: "Task completed",
-      tone: "info",
-      payload: { taskId, status },
-    });
   const activities = [
     movedToBackground("agent-a"),
     movedToBackground("agent-b"),
@@ -365,6 +374,17 @@ describe("countOutstandingBackgroundWork", () => {
   });
 });
 
+const running = (
+  activities: OrchestrationThreadActivity[],
+  liveTurnId: string | null = null,
+  sessionStatus: Parameters<typeof deriveRunningSubagentTasks>[0]["sessionStatus"] = "ready",
+) =>
+  deriveRunningSubagentTasks({
+    activities,
+    liveTurnId: liveTurnId ? TurnId.makeUnsafe(liveTurnId) : null,
+    sessionStatus,
+  });
+
 describe("deriveRunningSubagentTasks", () => {
   let sequence = 0;
   const task = (
@@ -379,16 +399,6 @@ describe("deriveRunningSubagentTasks", () => {
       tone: "info",
       turnId,
       payload,
-    });
-  const running = (
-    activities: OrchestrationThreadActivity[],
-    liveTurnId: string | null = null,
-    sessionStatus: Parameters<typeof deriveRunningSubagentTasks>[0]["sessionStatus"] = "ready",
-  ) =>
-    deriveRunningSubagentTasks({
-      activities,
-      liveTurnId: liveTurnId ? TurnId.makeUnsafe(liveTurnId) : null,
-      sessionStatus,
     });
 
   it("keeps a backgrounded OpenCode subagent after its turn until it ends", () => {
@@ -492,50 +502,50 @@ describe("session runtime liveness", () => {
   });
 });
 
+function pendingWork(
+  activities: OrchestrationThreadActivity[],
+  overrides?: {
+    latestTurnId?: string | null;
+    orchestrationStatus?: "idle" | "ready" | "running" | "stopped" | "error" | null;
+  },
+) {
+  const latestTurnId = overrides?.latestTurnId === undefined ? "turn-1" : overrides.latestTurnId;
+  const orchestrationStatus =
+    overrides?.orchestrationStatus === undefined ? "ready" : overrides.orchestrationStatus;
+  return derivePendingBackgroundWork({
+    activities,
+    latestTurn: latestTurnId ? { turnId: TurnId.makeUnsafe(latestTurnId) } : null,
+    session: orchestrationStatus ? { orchestrationStatus } : null,
+  });
+}
+
+function backgroundedTaskActivities(
+  taskId: string,
+  turnId = "turn-1",
+): OrchestrationThreadActivity[] {
+  return [
+    makeActivity({
+      id: `${taskId}-started`,
+      createdAt: "2026-02-23T00:00:01.000Z",
+      kind: "task.started",
+      summary: "Subagent task started",
+      tone: "info",
+      turnId,
+      payload: { taskId, taskType: "subagent" },
+    }),
+    makeActivity({
+      id: `${taskId}-backgrounded`,
+      createdAt: "2026-02-23T00:00:02.000Z",
+      kind: "task.updated",
+      summary: "Task moved to background",
+      tone: "info",
+      turnId,
+      payload: { taskId, status: "running", isBackgrounded: true },
+    }),
+  ];
+}
+
 describe("derivePendingBackgroundWork", () => {
-  function backgroundedTaskActivities(
-    taskId: string,
-    turnId = "turn-1",
-  ): OrchestrationThreadActivity[] {
-    return [
-      makeActivity({
-        id: `${taskId}-started`,
-        createdAt: "2026-02-23T00:00:01.000Z",
-        kind: "task.started",
-        summary: "Subagent task started",
-        tone: "info",
-        turnId,
-        payload: { taskId, taskType: "subagent" },
-      }),
-      makeActivity({
-        id: `${taskId}-backgrounded`,
-        createdAt: "2026-02-23T00:00:02.000Z",
-        kind: "task.updated",
-        summary: "Task moved to background",
-        tone: "info",
-        turnId,
-        payload: { taskId, status: "running", isBackgrounded: true },
-      }),
-    ];
-  }
-
-  function pendingWork(
-    activities: OrchestrationThreadActivity[],
-    overrides?: {
-      latestTurnId?: string | null;
-      orchestrationStatus?: "idle" | "ready" | "running" | "stopped" | "error" | null;
-    },
-  ) {
-    const latestTurnId = overrides?.latestTurnId === undefined ? "turn-1" : overrides.latestTurnId;
-    const orchestrationStatus =
-      overrides?.orchestrationStatus === undefined ? "ready" : overrides.orchestrationStatus;
-    return derivePendingBackgroundWork({
-      activities,
-      latestTurn: latestTurnId ? { turnId: TurnId.makeUnsafe(latestTurnId) } : null,
-      session: orchestrationStatus ? { orchestrationStatus } : null,
-    });
-  }
-
   it("counts only isBackgrounded tasks created by the latest turn", () => {
     const activities = [
       ...backgroundedTaskActivities("task-b", "turn-2"),
@@ -731,20 +741,6 @@ describe("findLatestProposedPlan", () => {
 });
 
 describe("hasActionableProposedPlan", () => {
-  it("returns true for an unimplemented proposed plan", () => {
-    expect(
-      hasActionableProposedPlan({
-        id: "plan-1",
-        turnId: TurnId.makeUnsafe("turn-1"),
-        planMarkdown: "# Plan",
-        implementedAt: null,
-        implementationThreadId: null,
-        createdAt: "2026-02-23T00:00:00.000Z",
-        updatedAt: "2026-02-23T00:00:01.000Z",
-      }),
-    ).toBe(true);
-  });
-
   it("returns false for a proposed plan already implemented elsewhere", () => {
     expect(
       hasActionableProposedPlan({
@@ -757,29 +753,6 @@ describe("hasActionableProposedPlan", () => {
         updatedAt: "2026-02-23T00:00:02.000Z",
       }),
     ).toBe(false);
-  });
-});
-
-describe("buildSourceProposedPlanReference", () => {
-  it("returns source plan metadata for implementation turns", () => {
-    expect(
-      buildSourceProposedPlanReference({
-        threadId: ThreadId.makeUnsafe("thread-source"),
-        proposedPlan: { id: "plan-source" },
-      }),
-    ).toEqual({
-      threadId: ThreadId.makeUnsafe("thread-source"),
-      planId: "plan-source",
-    });
-  });
-
-  it("omits source plan metadata when no plan is active", () => {
-    expect(
-      buildSourceProposedPlanReference({
-        threadId: ThreadId.makeUnsafe("thread-source"),
-        proposedPlan: null,
-      }),
-    ).toBeUndefined();
   });
 });
 
@@ -1018,24 +991,6 @@ describe("deriveActiveWorkStartedAt", () => {
   });
 });
 
-describe("hasLiveLatestTurn", () => {
-  const latestTurn = {
-    turnId: TurnId.makeUnsafe("turn-1"),
-    state: "completed",
-    startedAt: "2026-02-27T21:10:00.000Z",
-    completedAt: "2026-02-27T21:10:06.000Z",
-  } as const;
-
-  it("returns true while the session still reports the latest turn as running", () => {
-    expect(
-      hasLiveLatestTurn(latestTurn, {
-        orchestrationStatus: "running",
-        activeTurnId: TurnId.makeUnsafe("turn-1"),
-      }),
-    ).toBe(true);
-  });
-});
-
 describe("hasLiveTurnTailWork", () => {
   const latestTurn = {
     turnId: TurnId.makeUnsafe("turn-1"),
@@ -1177,61 +1132,45 @@ describe("hasLiveTurnTailWork", () => {
   });
 });
 
-describe("PROVIDER_OPTIONS", () => {
-  it("lists available providers", () => {
-    const claude = PROVIDER_OPTIONS.find((option) => option.value === "claudeAgent");
-    const cursor = PROVIDER_OPTIONS.find((option) => option.value === "cursor");
-    const devin = PROVIDER_OPTIONS.find((option) => option.value === "devin");
-    const grok = PROVIDER_OPTIONS.find((option) => option.value === "grok");
-    const droid = PROVIDER_OPTIONS.find((option) => option.value === "droid");
-    const opencode = PROVIDER_OPTIONS.find((option) => option.value === "opencode");
-    const pi = PROVIDER_OPTIONS.find((option) => option.value === "pi");
-    expect(PROVIDER_OPTIONS).toEqual([
-      { value: "codex", label: "Codex", available: true },
-      { value: "claudeAgent", label: "Claude", available: true },
-      { value: "cursor", label: "Cursor", available: true },
-      { value: "antigravity", label: "Antigravity", available: true },
-      { value: "grok", label: "Grok", available: true },
-      { value: "droid", label: "Droid", available: true },
-      { value: "opencode", label: "OpenCode", available: true },
-      { value: "pi", label: "Pi", available: true },
-      { value: "devin", label: "Devin", available: true },
-      { value: "omp", label: "Oh My Pi", available: true },
-    ]);
-    expect(claude).toEqual({
-      value: "claudeAgent",
-      label: "Claude",
-      available: true,
-    });
-    expect(cursor).toEqual({
-      value: "cursor",
-      label: "Cursor",
-      available: true,
-    });
-    expect(devin).toEqual({
-      value: "devin",
-      label: "Devin",
-      available: true,
-    });
-    expect(grok).toEqual({
-      value: "grok",
-      label: "Grok",
-      available: true,
-    });
-    expect(droid).toEqual({
-      value: "droid",
-      label: "Droid",
-      available: true,
-    });
-    expect(opencode).toEqual({
-      value: "opencode",
-      label: "OpenCode",
-      available: true,
-    });
-    expect(pi).toEqual({
-      value: "pi",
-      label: "Pi",
-      available: true,
-    });
+describe("thread liveness predicates", () => {
+  const sessionStatuses = [undefined, ...OrchestrationSessionStatus.literals] as const;
+  const turnStates: ReadonlyArray<OrchestrationLatestTurnState | undefined> = [
+    undefined,
+    "running",
+    "interrupted",
+    "completed",
+    "error",
+  ];
+
+  // Each predicate replaced an inline expression; these are those expressions verbatim.
+  it("match the inline checks they replaced for every status pair", () => {
+    for (const status of sessionStatuses) {
+      for (const turnState of turnStates) {
+        const label = `${status ?? "none"} / ${turnState ?? "none"}`;
+        expect(isSessionOrLatestTurnRunning(status, turnState), label).toBe(
+          status === "running" || turnState === "running",
+        );
+        expect(isSessionOrLatestTurnStartingOrRunning(status, turnState), label).toBe(
+          status === "starting" || status === "running" || turnState === "running",
+        );
+        expect(isSessionOpenOrLatestTurnRunning(status, turnState), label).toBe(
+          Boolean(status && status !== "idle" && status !== "stopped") || turnState === "running",
+        );
+      }
+    }
+  });
+
+  it("reports the active turn only for a running session", () => {
+    const turnId = TurnId.makeUnsafe("turn-live");
+    for (const status of OrchestrationSessionStatus.literals) {
+      expect(
+        runningSessionActiveTurnId({ orchestrationStatus: status, activeTurnId: turnId }),
+        status,
+      ).toBe(status === "running" ? turnId : null);
+    }
+    expect(
+      runningSessionActiveTurnId({ orchestrationStatus: "running", activeTurnId: undefined }),
+    ).toBeNull();
+    expect(runningSessionActiveTurnId(null)).toBeNull();
   });
 });

@@ -16,12 +16,17 @@ import {
   type QueuedSteerGate,
   resolveQueuedSteerGateTransition,
 } from "../components/ChatView.logic";
-import { useComposerDraftStore, type QueuedComposerTurn } from "../composerDraftStore";
+import {
+  queuedComposerTurnHasPendingImages,
+  useComposerDraftStore,
+  type QueuedComposerTurn,
+} from "../composerDraftStore";
 import { derivePendingApprovals, derivePendingUserInputs, derivePhase } from "../session-logic";
 import { useStore, type AppState } from "../store";
 import { getThreadFromState } from "../threadDerivation";
 import type { SessionPhase, Thread } from "../types";
 import { addWsTransportStateListener, readLatestWsTransportState } from "../wsTransportEvents";
+import { useThreadDispatchStore } from "./chatDispatchStore";
 import { dispatchQueuedComposerTurnHeadless } from "./queuedComposerDispatch";
 import { deriveQueuedComposerPause } from "./queuedComposerPause";
 import { newMessageId } from "./utils";
@@ -88,7 +93,10 @@ type QueuedComposerDispatchFn = (input: {
 const claimedThreadIds = new Set<ThreadId>();
 const autoDispatchLocks = new Set<ThreadId>();
 const steerGatesByThreadId = new Map<ThreadId, QueuedSteerGate>();
-const awaitingTurnStartsByThreadId = new Map<ThreadId, LocalDispatchSnapshot>();
+const awaitingTurnStartsByThreadId = new Map<
+  ThreadId,
+  { snapshot: LocalDispatchSnapshot; fromChatView: boolean }
+>();
 
 interface QueuedComposerRetryState {
   readonly queuedTurnId: string;
@@ -202,9 +210,26 @@ export function claimQueuedComposerAutoDispatch(threadId: ThreadId): void {
   claimedThreadIds.add(threadId);
 }
 
+// Preserve the departing view's send before allowing the next queued turn.
 export function releaseQueuedComposerAutoDispatch(threadId: ThreadId): void {
   claimedThreadIds.delete(threadId);
+  const snapshot = useThreadDispatchStore.getState().threads[threadId]?.localDispatch;
+  if (snapshot && !awaitingTurnStartsByThreadId.has(threadId)) {
+    awaitingTurnStartsByThreadId.set(threadId, { snapshot, fromChatView: true });
+  }
   requestQueuedComposerDrainPass();
+}
+
+// A known-unsent worktree cancellation can release its queued successor early.
+export function cancelQueuedComposerWorktreeHandoff(
+  threadId: ThreadId,
+  messageId: MessageId,
+): void {
+  const waiting = awaitingTurnStartsByThreadId.get(threadId);
+  if (waiting?.fromChatView && waiting.snapshot.expectedUserMessageId === messageId) {
+    awaitingTurnStartsByThreadId.delete(threadId);
+    requestQueuedComposerDrainPass();
+  }
 }
 
 export function setQueuedComposerDrainAssistantDeliveryMode(nextMode: AssistantDeliveryMode): void {
@@ -241,12 +266,24 @@ export function startQueuedComposerDrainWatcher(options?: {
       resetRetriesForRelevantThreadChanges(current, previous);
       requestQueuedComposerDrainPass();
     });
+    const unsubscribeChatDispatch = useThreadDispatchStore.subscribe((current, previous) => {
+      for (const [threadId, waiting] of awaitingTurnStartsByThreadId) {
+        if (
+          waiting.fromChatView &&
+          current.threads[threadId]?.localDispatch !== previous.threads[threadId]?.localDispatch
+        ) {
+          requestQueuedComposerDrainPass();
+          break;
+        }
+      }
+    });
     const unsubscribeTransport = addWsTransportStateListener(() => {
       requestQueuedComposerDrainPass();
     });
     stopDrainSubscriptions = () => {
       unsubscribeDrafts();
       unsubscribeStore();
+      unsubscribeChatDispatch();
       unsubscribeTransport();
     };
     requestQueuedComposerDrainPass();
@@ -474,7 +511,22 @@ function readQueuedComposerAutoDispatchGates(threadId: ThreadId): QueuedComposer
 function advanceAwaitingTurnStarts(): number | null {
   let earliestExpiryMs: number | null = null;
   const now = nowMs();
-  for (const [threadId, localDispatch] of awaitingTurnStartsByThreadId) {
+  const chatDispatches = useThreadDispatchStore.getState().threads;
+  for (const [threadId, waiting] of awaitingTurnStartsByThreadId) {
+    if (waiting.fromChatView) {
+      const current = chatDispatches[threadId]?.localDispatch;
+      if (current) {
+        waiting.snapshot = current;
+      } else if (waiting.snapshot.worktreeSetup) {
+        // Clearing a composer marker does not confirm the provider turn has started.
+        waiting.snapshot = {
+          ...waiting.snapshot,
+          worktreeSetup: null,
+          startedAt: new Date(now).toISOString(),
+        };
+      }
+    }
+    const localDispatch = waiting.snapshot;
     const thread = getThreadFromState(useStore.getState(), threadId);
     const pendingApprovals = derivePendingApprovals(
       thread?.activities ?? [],
@@ -508,6 +560,10 @@ function advanceAwaitingTurnStarts(): number | null {
       awaitingTurnStartsByThreadId.delete(threadId);
       continue;
     }
+    // Setup is driven by lifecycle events and can legitimately outlast the deadline.
+    if (localDispatch.worktreeSetup) {
+      continue;
+    }
     const startedAtMs = Date.parse(localDispatch.startedAt);
     if (!Number.isFinite(startedAtMs)) {
       awaitingTurnStartsByThreadId.delete(threadId);
@@ -523,7 +579,8 @@ function advanceAwaitingTurnStarts(): number | null {
 function advanceSteerGates(): number | null {
   let earliestExpiryMs: number | null = null;
   const now = nowMs();
-  for (const [threadId, gate] of [...steerGatesByThreadId.entries()]) {
+  // The loop only deletes or overwrites the visited entry, which Map iteration allows.
+  for (const [threadId, gate] of steerGatesByThreadId) {
     const thread = getThreadFromState(useStore.getState(), threadId);
     const transition = resolveQueuedSteerGateTransition({
       gate,
@@ -620,7 +677,8 @@ function runQueuedComposerDrainPass(): void {
     }
     const draft = useComposerDraftStore.getState().draftsByThreadId[threadId];
     const nextQueuedTurn = draft?.queuedTurns[0];
-    if (!nextQueuedTurn) {
+    // A restored turn waits for its images; their arrival changes the queue and requests a pass.
+    if (!nextQueuedTurn || queuedComposerTurnHasPendingImages(nextQueuedTurn)) {
       continue;
     }
     const retryDelay = getQueuedComposerAutoDispatchRetryDelay(threadId, nextQueuedTurn.id);
@@ -662,8 +720,8 @@ function runQueuedComposerDrainPass(): void {
         if (succeeded || acceptedReview?.messageId === messageId) {
           retryStateByThreadId.delete(threadId);
           awaitingTurnStartsByThreadId.set(threadId, {
-            ...localDispatch,
-            expectedUserMessageId: acknowledgedMessageId,
+            snapshot: { ...localDispatch, expectedUserMessageId: acknowledgedMessageId },
+            fromChatView: false,
           });
           useComposerDraftStore.getState().removeQueuedTurn(threadId, nextQueuedTurn.id);
           return;

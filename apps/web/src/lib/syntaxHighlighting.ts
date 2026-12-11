@@ -3,15 +3,12 @@
 // Layer: Web UI utility
 // Depends on: @pierre/diffs shared highlighter and diff theme utilities.
 
-import {
-  getFiletypeFromFileName,
-  getSharedHighlighter,
-  type DiffsHighlighter,
-  type SupportedLanguages,
-} from "@pierre/diffs";
+import type { SyntaxHighlightRequest } from "./syntaxHighlight.worker";
+import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 
 import { basenameOfPath } from "../file-icons";
-import { fnv1a32, resolveDiffThemeName, type DiffThemeName } from "./diffRendering";
+import { resolveLanguageFromFileName } from "./fileLanguageMap";
+import { fnv1a32, resolveDiffThemeName, type DiffThemeName } from "./diffTheme";
 import { LRUCache } from "./lruCache";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
@@ -26,7 +23,7 @@ const highlightedCodeCache = new LRUCache<string>(
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
 export function getSyntaxLanguageForPath(pathValue: string): string {
-  return getFiletypeFromFileName(basenameOfPath(pathValue));
+  return resolveLanguageFromFileName(basenameOfPath(pathValue));
 }
 
 export function createSyntaxHighlightCacheKey(
@@ -61,17 +58,21 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
   const cached = highlighterPromiseCache.get(language);
   if (cached) return cached;
 
-  const promise = getSharedHighlighter({
-    themes: [resolveDiffThemeName("dark"), resolveDiffThemeName("light")],
-    langs: [language as SupportedLanguages],
-    preferredHighlighter: "shiki-js",
-  }).catch((err) => {
-    highlighterPromiseCache.delete(language);
-    if (language === "text") {
-      throw err;
-    }
-    return getSyntaxHighlighterPromise("text");
-  });
+  const promise = import("@pierre/diffs")
+    .then(({ getSharedHighlighter }) =>
+      getSharedHighlighter({
+        themes: [resolveDiffThemeName("dark"), resolveDiffThemeName("light")],
+        langs: [language as SupportedLanguages],
+        preferredHighlighter: "shiki-js",
+      }),
+    )
+    .catch((err) => {
+      highlighterPromiseCache.delete(language);
+      if (language === "text") {
+        throw err;
+      }
+      return getSyntaxHighlighterPromise("text");
+    });
   highlighterPromiseCache.set(language, promise);
   return promise;
 }
@@ -91,4 +92,104 @@ export function highlightCodeToHtmlWithFallback(
     );
     return highlighter.codeToHtml(code, { lang: "text", theme: themeName });
   }
+}
+
+interface HighlightJob {
+  readonly code: string;
+  readonly language: string;
+  readonly themeName: DiffThemeName;
+  readonly cacheKey: string;
+  readonly cacheResult: boolean;
+  readonly onHighlighted: (html: string) => void;
+}
+
+const queue = new Set<HighlightJob>();
+let worker: Worker | undefined;
+let active: HighlightJob | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+const sentLanguages = new Set<string>();
+const sentThemes = new Set<DiffThemeName>();
+
+function releaseWorker() {
+  sentLanguages.clear();
+  sentThemes.clear();
+  worker?.terminate();
+  worker = undefined;
+  clearTimeout(idleTimer);
+}
+
+async function drainQueue() {
+  if (active) return;
+  const job = queue.values().next().value;
+  if (!job) {
+    if (worker) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(releaseWorker, 15_000);
+    }
+    return;
+  }
+  clearTimeout(idleTimer);
+  active = job;
+  // Only dispatch the next block when the worker is free. If a streamed
+  // block changes while queued, its previous version never gets tokenized.
+  const finish = (html: string | null) => {
+    const deliver = queue.delete(job);
+    active = undefined;
+    try {
+      if (deliver && html !== null) {
+        if (job.cacheResult) cacheSyntaxHighlightedHtml(job.cacheKey, html, job.code);
+        job.onHighlighted(html);
+      }
+    } finally {
+      queueMicrotask(drainQueue);
+    }
+  };
+  const cached = getCachedSyntaxHighlightedHtml(job.cacheKey);
+  if (cached !== null) {
+    finish(cached);
+    return;
+  }
+  const fail = () => {
+    releaseWorker();
+    finish(null);
+  };
+  try {
+    const { resolveLanguages, resolveThemes } = await import("@pierre/diffs");
+    const [languages, themes] = await Promise.all([
+      sentLanguages.has(job.language)
+        ? []
+        : resolveLanguages([job.language as SupportedLanguages]).catch(() => []),
+      sentThemes.has(job.themeName) ? [] : resolveThemes([job.themeName]),
+    ]);
+    if (!queue.has(job)) {
+      finish(null);
+      return;
+    }
+    worker ??= new Worker(new URL("./syntaxHighlight.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = (event: MessageEvent<string | null>) => finish(event.data);
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.postMessage({
+      languages: languages.flatMap((entry) => entry.data),
+      themes,
+      code: job.code,
+      language: job.language,
+      themeName: job.themeName,
+    } satisfies SyntaxHighlightRequest);
+    sentLanguages.add(job.language);
+    sentThemes.add(job.themeName);
+  } catch {
+    fail();
+  }
+}
+
+export function scheduleSyntaxHighlight(job: HighlightJob): () => void {
+  queue.add(job);
+  queueMicrotask(drainQueue);
+  return () => {
+    queue.delete(job);
+  };
 }

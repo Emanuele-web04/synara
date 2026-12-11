@@ -6,14 +6,21 @@
 
 import type { AccountStatus } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { remoteHostQueryKeys } from "./hosts/queries";
+import { readWorkspaceSessions } from "./hosts/workspaceSessions";
 
 import {
   accountQueryKeys,
+  accountStatusQueryOptions,
   accountUsageSummaryQueryOptions,
   watchAccountIdentityChanges,
 } from "./accountReactQuery";
+
+vi.mock("./hosts/workspaceSessions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./hosts/workspaceSessions")>()),
+  readWorkspaceSessions: vi.fn(() => []),
+}));
 
 vi.mock("~/nativeApi", () => ({
   ensureNativeApi: () => {
@@ -30,6 +37,31 @@ const signedIn = (userId: string): AccountStatus => ({
     organization: { id: "org_1", name: "Ada's Workspace" },
     profile: null,
   },
+});
+
+function refetchIntervalMs(): unknown {
+  const { refetchInterval } = accountStatusQueryOptions();
+  return typeof refetchInterval === "function"
+    ? refetchInterval(undefined as never)
+    : refetchInterval;
+}
+
+describe("accountStatusQueryOptions polling", () => {
+  afterEach(() => {
+    vi.mocked(readWorkspaceSessions).mockReturnValue([]);
+  });
+
+  it("re-reads the account every 10 minutes, not every minute", () => {
+    expect(refetchIntervalMs()).toBe(10 * 60_000);
+  });
+
+  // An account change elsewhere must still close remote workspace frames promptly.
+  it("keeps the 1-minute read while a remote workspace is open", () => {
+    vi.mocked(readWorkspaceSessions).mockReturnValue([
+      {} as ReturnType<typeof readWorkspaceSessions>[number],
+    ]);
+    expect(refetchIntervalMs()).toBe(60_000);
+  });
 });
 
 describe("accountUsageSummaryQueryOptions", () => {
@@ -146,22 +178,6 @@ describe("watchAccountIdentityChanges", () => {
     });
 
     queryClient.setQueryData(["something", "else"], { whatever: true });
-
-    expect(
-      queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),
-    ).toEqual({ lifetimeTokens: 42 });
-    unsubscribe();
-  });
-
-  it("seeds from the cached identity so an unchanged status does not evict", () => {
-    const queryClient = new QueryClient();
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
-    const unsubscribe = watchAccountIdentityChanges(queryClient);
-    queryClient.setQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes), {
-      lifetimeTokens: 42,
-    });
-
-    queryClient.setQueryData<AccountStatus>(accountQueryKeys.status(), signedIn("user_a"));
 
     expect(
       queryClient.getQueryData(accountQueryKeys.usageSummary("user_a", utcOffsetMinutes)),

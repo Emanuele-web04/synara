@@ -95,7 +95,7 @@ export function SidebarCollapsibleSection({
       onClick={onToggle}
     >
       <span className={cn("min-w-0 truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>{label}</span>
-      <DisclosureChevron open={open} className="text-muted-foreground/58" />
+      <DisclosureChevron open={open} className="text-[var(--color-text-foreground-tertiary)]" />
     </button>
   );
   return (
@@ -130,7 +130,7 @@ export function SidebarShowMoreRow({
 
   if (!canShowMore && !canShowLess) return null;
   const buttonClassName = cn(
-    "h-7 cursor-pointer rounded-lg px-2.5 text-left text-ui text-muted-foreground/79 hover:text-foreground",
+    "h-7 cursor-pointer rounded-lg px-2.5 text-left text-ui text-muted-foreground hover:text-foreground",
     SIDEBAR_ROW_FOCUS_CLASS_NAME,
     className,
   );

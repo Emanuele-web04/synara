@@ -1,5 +1,5 @@
 // FILE: src/views/Usage.tsx
-// Purpose: Anonymous usage — how many installs run Beta, how much they use
+// Purpose: Anonymous usage — how many installs are active, how much they use
 // it, and which providers carry the turns. Aligned bar list for provider
 // share, exact tables for the audit path.
 
@@ -42,9 +42,12 @@ const PROVIDER_LABELS: Record<string, string> = {
   devin: "Devin",
 };
 
+let languageNames: Intl.DisplayNames | undefined;
+
 function localeName(code: string): string {
   try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+    languageNames ??= new Intl.DisplayNames(["en"], { type: "language" });
+    return languageNames.of(code) ?? code;
   } catch {
     return code;
   }
@@ -143,8 +146,8 @@ export function Usage({
         {error && <ErrorState error={error} onRetry={retry} />}
         <h1 className="heading-32">
           {empty
-            ? `No Beta installs were active in the ${range}.`
-            : `${data.activeInstalls} active installs used Beta in the ${range}.`}
+            ? `No installs were active in the ${range}.`
+            : `${data.activeInstalls} installs were active in the ${range}.`}
         </h1>
 
         <div className="stat-strip">

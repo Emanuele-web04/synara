@@ -52,6 +52,7 @@ import {
   type BrowserNavigationObservation,
 } from "./navigationTracker";
 import { runBetterwright } from "./betterwrightRuntime";
+import { describeBetterwrightFailure } from "./betterwrightFailure";
 import type { BrowserVault } from "./browserVault";
 import type { BrowserVaultCapture } from "./browserVaultCapture";
 
@@ -97,12 +98,6 @@ interface IdempotencyTombstone {
   readonly fingerprint: string;
   readonly expiresAt: number;
 }
-
-const boundedMapSet = <K, V>(map: Map<K, V>, key: K, value: V, maximum: number): void => {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > maximum) map.delete(map.keys().next().value as K);
-};
 
 const isToolName = (value: string): value is BrowserToolName =>
   (BROWSER_TOOL_NAMES as readonly string[]).includes(value);
@@ -1131,6 +1126,7 @@ export class DesktopBrowserAutomationHost {
               retryable: false,
               phase: "evaluate",
               effectMayHaveCommitted: true,
+              cause: describeBetterwrightFailure(error, "runtime").cause,
             });
           }
           const correlation = await this.reconcileWindowOpen(
@@ -1228,16 +1224,9 @@ export class DesktopBrowserAutomationHost {
     const show = input.show ?? true;
     const before = this.browserManager.getState({ threadId: affinity.threadId });
     const hiddenTabId = !show && (input.reuse ?? true) ? before.activeTabId : null;
-    if (!show) {
-      if (!hiddenTabId) {
-        browserHostError({
-          code: "BrowserHostUnavailable",
-          retryable: true,
-          phase: "runtime",
-          effectMayHaveCommitted: false,
-        });
-      }
-    }
+    // A hidden open never creates the first tab. Report that as a usage error,
+    // not as BrowserHostUnavailable, which agents read as "no in-app browser".
+    if (!show && !hiddenTabId) browserHostError({ code: "BrowserHiddenOpenWithoutTab" });
     throwIfAborted(signal);
     // A hidden open may only use the tab proven visible below, under both the
     // per-tab lock and the human-control guard. Preparing browser state here

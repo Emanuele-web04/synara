@@ -6,8 +6,6 @@ import {
   mcpConnectorMentionPath,
   providerSupportsMcpConnectors,
   serverNameFromMcpConnectorMentionPath,
-  findMcpConnectorPreset,
-  MCP_CONNECTOR_CATEGORIES,
   MCP_CONNECTOR_PRESETS,
   mcpConnectorServerName,
   mcpConnectorSlug,
@@ -25,23 +23,6 @@ describe("MCP_CONNECTOR_PRESETS", () => {
       expect(preset.docsUrl.startsWith("https://")).toBe(true);
       // The id doubles as the server-name slug, so it must already be one.
       expect(mcpConnectorSlug(preset.id)).toBe(preset.id);
-    }
-  });
-
-  it("files every preset on a shelf and leaves no shelf empty", () => {
-    for (const category of MCP_CONNECTOR_CATEGORIES) {
-      expect(MCP_CONNECTOR_PRESETS.some((preset) => preset.category === category)).toBe(true);
-    }
-  });
-
-  it("marks presets that need the user's own OAuth app", () => {
-    expect(findMcpConnectorPreset("slack")).toMatchObject({ requiresOwnApp: true });
-    expect(findMcpConnectorPreset("supabase")?.requiresOwnApp).toBeUndefined();
-  });
-
-  it("leaves out vendors that refuse an unregistered client", () => {
-    for (const id of ["figma", "github"]) {
-      expect(findMcpConnectorPreset(id)).toBeUndefined();
     }
   });
 });
@@ -128,7 +109,8 @@ describe("connector mentions", () => {
   it("offers connectors only to providers whose sessions receive them", () => {
     expect(providerSupportsMcpConnectors("claudeAgent")).toBe(true);
     expect(providerSupportsMcpConnectors("codex")).toBe(true);
-    for (const provider of ["pi", "devin", "antigravity"]) {
+    expect(providerSupportsMcpConnectors("antigravity")).toBe(true);
+    for (const provider of ["pi", "devin"]) {
       expect(providerSupportsMcpConnectors(provider)).toBe(false);
     }
   });

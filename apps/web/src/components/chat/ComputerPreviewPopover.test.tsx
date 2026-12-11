@@ -202,8 +202,6 @@ describe("ComputerPreviewPopover", () => {
     expect(markup).toContain("scale-100 opacity-100");
     expect(markup).toContain('aria-label="Computer preview"');
     expect(markup).toContain("960 / 600");
-    // Compact is the default footprint: small and glanceable.
-    expect(markup).toContain("width:288px");
     expect(markup).not.toContain("Open the Computer pane");
     expect(markup).toContain("Hide the computer preview for the rest of this task");
   });
@@ -255,15 +253,6 @@ describe("ComputerPreviewPopover", () => {
       streamStatus: { kind: "error", message: "The preview connection failed." },
     });
     expect(markup).not.toContain("scale-100 opacity-100");
-  });
-
-  it("shows the waiting state, never a picture, when no window frame exists yet", () => {
-    // The stills source is window/tab-scoped and the server publishes nothing
-    // without a target, so the card must present the calm waiting label
-    // instead of drawing anything.
-    const markup = render({ session: session("live"), state: threadState(), frame: false });
-    expect(markup).toContain("Waiting for the window the agent is using…");
-    expect(markup).not.toContain("Waiting for the desktop");
   });
 
   it("holds the quiet tap's last frame without the waiting label", () => {

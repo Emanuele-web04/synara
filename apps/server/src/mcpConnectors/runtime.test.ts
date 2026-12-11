@@ -101,11 +101,12 @@ function makeRuntime(
 }
 
 /** Drives the mocked SDK through one sign-in and returns the issued state. */
-function mockSignIn(tokens: Record<string, unknown>) {
+function mockSignIn(tokens: Record<string, unknown>, resourceMetadata?: { resource: string }) {
   mocks.auth.mockImplementation(async (provider, options) => {
     if (options.authorizationCode === undefined) {
       provider.saveDiscoveryState({
         authorizationServerUrl: "https://auth.example.com",
+        resourceMetadata,
         authorizationServerMetadata: { issuer: "https://auth.example.com" },
       });
       // The SDK registers a client only when none was provided.
@@ -126,14 +127,20 @@ function mockSignIn(tokens: Record<string, unknown>) {
   });
 }
 
-async function connectSupabase(harness: ReturnType<typeof makeRuntime>) {
+async function connectSupabase(
+  harness: ReturnType<typeof makeRuntime>,
+  resourceMetadata?: { resource: string },
+) {
   mocks.probe.mockResolvedValue({ kind: "oauth", resourceMetadataUrl: undefined, scope: "read" });
-  mockSignIn({
-    access_token: "access-1",
-    token_type: "bearer",
-    expires_in: 3600,
-    refresh_token: "refresh-1",
-  });
+  mockSignIn(
+    {
+      access_token: "access-1",
+      token_type: "bearer",
+      expires_in: 3600,
+      refresh_token: "refresh-1",
+    },
+    resourceMetadata,
+  );
   const started = await harness.runtime.connect({ presetId: "supabase" });
   const state = new URL(started.authorizationUrl!).searchParams.get("state")!;
   const outcome = await harness.runtime.completeAuthorization({
@@ -313,6 +320,14 @@ describe("McpConnectorRuntime.connect", () => {
     });
   });
 
+  it("stores a pathless resource indicator exactly as the SDK sent it", async () => {
+    const harness = makeRuntime();
+    await connectSupabase(harness, { resource: "https://mcp.example.com" });
+
+    const stored = JSON.parse(harness.saved()!).connectors[0];
+    expect(stored.oauth.resource).toBe("https://mcp.example.com");
+  });
+
   it("explains vendors that refuse to register Synara", async () => {
     const harness = makeRuntime();
     mocks.probe.mockResolvedValue({
@@ -423,6 +438,67 @@ describe("McpConnectorRuntime with the user's own OAuth app", () => {
   });
 });
 
+describe("McpConnectorRuntime paired proposal approvals", () => {
+  it.each([
+    {
+      connectorUrl: "https://mcp.example.com/fixture?tenant=test",
+      signInPage: "https://auth.example.com/authorize",
+      resource: "https://mcp.example.com/fixture?tenant=test",
+    },
+    {
+      connectorUrl: "http://127.0.0.1:4568/mcp",
+      signInPage: "http://127.0.0.1:4568/authorize",
+      resource: undefined,
+    },
+    {
+      connectorUrl: "https://mcp.example.com/fixture?tenant=test",
+      signInPage: "https://auth.example.com/authorize?tenant=test",
+      resource: undefined,
+    },
+    {
+      connectorUrl: "https://mcp.example.com/",
+      signInPage: "https://127.0.0.2:4568/authorize",
+      resource: undefined,
+    },
+  ])(
+    "leaves an incompatible sign-in proposal available to the owner",
+    async ({ connectorUrl, signInPage, resource }) => {
+      const { runtime } = makeRuntime();
+      mocks.probe.mockResolvedValue({ kind: "oauth" });
+      let issuedState = "";
+      mocks.auth.mockImplementation(async (provider) => {
+        issuedState = await provider.state();
+        const url = new URL(signInPage);
+        url.searchParams.set("state", issuedState);
+        if (resource) url.searchParams.set("resource", resource);
+        provider.redirectToAuthorization(url);
+        return "REDIRECT";
+      });
+      const proposal = await runtime.proposeAdd({ url: connectorUrl }, "thread-1");
+      const approval = { proposalId: proposal.proposalId, resolution: "accepted" as const };
+      await expect(runtime.resolveProposal(approval, { pairedDevice: true })).rejects.toMatchObject(
+        {
+          code: "mcp-connector-owner-approval-required",
+        },
+      );
+      expect(runtime.listProposals()[0]?.state).toBe("pending");
+      await expect(
+        runtime.completeAuthorization({
+          state: issuedState,
+          code: undefined,
+          error: "access_denied",
+          errorDescription: undefined,
+        }),
+      ).resolves.toMatchObject({ ok: false, title: "This sign-in link expired" });
+
+      const owner = await runtime.resolveProposal(approval);
+      expect(owner.proposal.state).toBe("accepted");
+      expect(new URL(owner.authorizationUrl!).origin).toBe(new URL(signInPage).origin);
+      expect(new URL(owner.authorizationUrl!).searchParams.get("resource")).toBe(resource ?? null);
+    },
+  );
+});
+
 describe("McpConnectorRuntime.completeAuthorization", () => {
   it("rejects an unknown or reused state", async () => {
     const harness = makeRuntime();
@@ -502,11 +578,12 @@ describe("McpConnectorRuntime.forward", () => {
     ]);
     expect(mocks.refreshAuthorization.mock.calls[0]?.[1]).toMatchObject({
       refreshToken: "refresh-1",
-      resource: new URL("https://mcp.example.com/mcp"),
+      resource: "https://mcp.example.com/mcp",
     });
     // The refresh response omitted the refresh token; the old one is kept.
     expect(JSON.parse(harness.saved()!).connectors[0].oauth.tokens).toMatchObject({
       access_token: "access-2",
+      issuer: "https://auth.example.com",
       refresh_token: "refresh-1",
     });
   });
@@ -955,5 +1032,56 @@ describe("McpConnectorRuntime persistence", () => {
     expect(
       (JSON.parse(encodeConnectorsDocument(document)) as { connectors: unknown[] }).connectors,
     ).toHaveLength(3);
+  });
+});
+
+describe("McpConnectorRuntime connects from a paired device", () => {
+  const url = "https://mcp.example.com/fixture?tenant=test";
+  const signInWithResource = (resource?: string) =>
+    mocks.auth.mockImplementation(async (provider) => {
+      const page = new URL("https://auth.example.com/authorize");
+      page.searchParams.set("state", await provider.state());
+      if (resource) page.searchParams.set("resource", resource);
+      provider.redirectToAuthorization(page);
+      return "REDIRECT";
+    });
+
+  it("signs in to a URL the device typed, path and query included", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource(url);
+    await expect(runtime.connect({ url }, { pairedDevice: true })).rejects.toMatchObject({
+      code: "mcp-connector-owner-approval-required",
+    });
+    const started = await runtime.connect(
+      { url },
+      { pairedDevice: true, urlFromPairedDevice: true },
+    );
+    expect(new URL(started.authorizationUrl!).searchParams.get("resource")).toBe(url);
+  });
+
+  it("reconnects by id on the saved URL, which a paired device never learns", async () => {
+    const { runtime } = makeRuntime();
+    mocks.probe.mockResolvedValue({ kind: "open" });
+    const { connector } = await runtime.connect({ url, name: "Fixture" });
+    mocks.probe.mockResolvedValue({ kind: "oauth" });
+    signInWithResource();
+
+    await expect(
+      runtime.reconnect(connector!.connectorId, {
+        pairedDevice: true,
+        urlFromPairedDevice: true,
+      }),
+    ).rejects.toMatchObject({ code: "mcp-connector-owner-approval-required" });
+    const owner = await runtime.reconnect(connector!.connectorId);
+    expect(owner.authorizationUrl).not.toBeNull();
+    expect(mocks.auth).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ serverUrl: url }),
+    );
+    expect(runtime.list()).toHaveLength(1);
+    await expect(runtime.reconnect("missing")).rejects.toThrow(
+      "This connector is no longer connected.",
+    );
   });
 });

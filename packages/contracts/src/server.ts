@@ -6,6 +6,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnId,
 } from "./baseSchemas";
 import { KeybindingCommand, KeybindingRule, ResolvedKeybindingsConfig } from "./keybindings";
 import { EditorId } from "./editor";
@@ -19,6 +20,7 @@ import { KeepAwakeMode, ServerSettingsPatch, ServerSettingsView } from "./settin
 import { ExecutionEnvironmentDescriptor } from "./environment";
 import { AutomationCompletionPolicy, AutomationMode, AutomationSchedule } from "./automation";
 
+export const SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS = 120_000;
 export const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BASE64_CHARS = 14_000_000;
 
@@ -108,6 +110,10 @@ const ServerProviderStatusWire = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   status: ServerProviderStatusState,
   available: Schema.Boolean,
+  // False only when the provider's CLI was not found at all. An unavailable provider
+  // without it is installed but could not be used, which is a different thing to tell
+  // the user than "not installed".
+  installed: Schema.optional(Schema.Boolean),
   availability: Schema.optional(Schema.Literals(["available", "unavailable"])),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   authStatus: ServerProviderAuthStatus,
@@ -156,6 +162,10 @@ const ServerProviderStatusSource = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   status: ServerProviderStatusState,
   available: Schema.Boolean,
+  // False only when the provider's CLI was not found at all. An unavailable provider
+  // without it is installed but could not be used, which is a different thing to tell
+  // the user than "not installed".
+  installed: Schema.optional(Schema.Boolean),
   availability: Schema.optional(Schema.Literals(["available", "unavailable"])),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   authStatus: ServerProviderAuthStatus,
@@ -217,6 +227,16 @@ export type ServerProviderUpdateState = NonNullable<ServerProviderStatus["update
 
 const ServerProviderStatuses = Schema.Array(ServerProviderStatus);
 
+/**
+ * Whether this host serves the design canvas: "granted" with a confirmed Synara Pro
+ * subscription (or a development opt-in), "locked" otherwise. The server decides and
+ * refuses every canvas RPC while locked; clients only choose what to show.
+ */
+export const ServerDesignCanvasAccess = Schema.Struct({
+  access: Schema.Literals(["granted", "locked"]),
+});
+export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
+
 export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   homeDir: Schema.optional(TrimmedNonEmptyString),
@@ -232,6 +252,8 @@ export const ServerConfig = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
   availableEditors: Schema.Array(EditorId),
+  /** Absent from servers older than the Pro gate; clients treat absence as locked. */
+  designCanvas: Schema.optional(ServerDesignCanvasAccess),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
@@ -351,6 +373,7 @@ export type ServerGetProviderUsageSnapshotResult = typeof ServerGetProviderUsage
 export const ServerListProviderUsageInput = Schema.Struct({
   forceRefresh: Schema.optional(Schema.Boolean),
   provider: Schema.optional(ProviderKind),
+  excludeProvider: Schema.optional(ProviderKind),
 });
 export type ServerListProviderUsageInput = typeof ServerListProviderUsageInput.Type;
 
@@ -491,6 +514,44 @@ export const ServerGenerateThreadRecapResult = Schema.Struct({
 });
 export type ServerGenerateThreadRecapResult = typeof ServerGenerateThreadRecapResult.Type;
 
+/** Longest composer suggestion the server returns; longer output is cut at a word boundary. */
+export const COMPOSER_PREDICTION_MAX_CHARS = 320;
+
+// Composer predictions: one predicted next user message for the thread's
+// settled latest turn. The client sends only ids; the server derives the
+// conversation, provider, and account from the read model. Without a suggestion,
+// `outcome` says whether asking again for the same turn can help.
+export const ServerGenerateComposerPredictionInput = Schema.Struct({
+  threadId: ThreadId.check(Schema.isMaxLength(256)),
+  expectedTurnId: TurnId.check(Schema.isMaxLength(256)),
+});
+export type ServerGenerateComposerPredictionInput =
+  typeof ServerGenerateComposerPredictionInput.Type;
+
+/**
+ * `suggested`: `suggestion` holds the prediction. `none`: the model answered with no
+ * suggestion for this turn. `unavailable`: the request stopped before provider generation.
+ * `generation-unavailable`: generation may have run without yielding a usable answer.
+ * Both unavailable results can be retried, with a smaller budget after provider work.
+ */
+export const ComposerPredictionOutcome = Schema.Literals([
+  "suggested",
+  "none",
+  "unavailable",
+  "generation-unavailable",
+]);
+export type ComposerPredictionOutcome = typeof ComposerPredictionOutcome.Type;
+
+export const ServerGenerateComposerPredictionResult = Schema.Struct({
+  suggestion: Schema.NullOr(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(COMPOSER_PREDICTION_MAX_CHARS)),
+  ),
+  /** Absent on servers that predate it, which return a bare `suggestion: null` for every miss. */
+  outcome: Schema.optional(ComposerPredictionOutcome),
+});
+export type ServerGenerateComposerPredictionResult =
+  typeof ServerGenerateComposerPredictionResult.Type;
+
 // Schema-validated automation intent extraction for composer-triggered creation.
 // The UI still owns confirmation/error copy; this result only describes what the model understood.
 export const ServerAutomationIntentMissingField = Schema.Literals([
@@ -581,6 +642,8 @@ export type ServerEditKeybindingsResult = typeof ServerEditKeybindingsResult.Typ
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviderStatuses,
+  /** Present when the update is a design canvas access change; clients refetch the config. */
+  designCanvas: Schema.optional(ServerDesignCanvasAccess),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 

@@ -22,6 +22,715 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "2.0.0",
+    date: "Dec 10",
+    features: [
+      {
+        id: "mates",
+        title: "Meet Mates, your team of AI collaborators",
+        description:
+          "Talk to SynMate, create specialist mates, and let them hand work to each other. Each mate has its own role, memory, chat, and customizable 3D mascot.",
+        details:
+          "Tasks run in their own worktrees, with progress, approvals, and a recap in your conversation. Mates are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "mates-control",
+        title: "Follow and control the work",
+        description:
+          "See hand-offs and task progress, choose whether a mate asks before starting, and stop individual work or all active mates.",
+        details:
+          "By default, up to three tasks run at once; you can choose 1–8 in Settings. Optional merge proof helps you review a pull request before you decide to merge.",
+      },
+      {
+        id: "inbox-recaps",
+        title: "Chat recaps in your Inbox",
+        description:
+          "Get a conversational recap when a chat finishes, and reply in the Inbox to keep the conversation moving.",
+        details: "Inbox chat recaps are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "provider-reliability",
+        title: "More reliable providers and voice",
+        description:
+          "Pi sessions can use configured MCP tools, Claude model aliases stay aligned with the model that runs, and long voice recordings are transcribed in clips.",
+        details:
+          "Configure the active-turn inactivity timeout under Settings → Providers → Performance, including an option to turn it off.",
+      },
+      {
+        id: "desktop-and-remote",
+        title: "A calmer start and more reliable pairing",
+        description:
+          "First launch has fewer interruptions, macOS uses the dark app icon by default, and imported databases can pair devices again.",
+        details:
+          "The separate Synara Beta app is retired and will no longer receive updates. Its local data stays in place and is not imported into Stable.",
+      },
+    ],
+  },
+  {
+    version: "1.8.1",
+    date: "Dec 7",
+    features: [
+      {
+        id: "desktop-updates",
+        title: "Desktop update checks work again",
+        description:
+          "Synara restores the desktop updater initialization that could prevent Check for Updates from working in versions 1.7.5 and 1.8.0.",
+        details:
+          "If you are stuck on an affected version, install 1.8.1 over your existing app from the official download page. Keep your Synara data and settings; do not delete the data directory.",
+      },
+      {
+        id: "remote-chat-handoff",
+        title: "Continue a chat on another computer",
+        description:
+          "Copy a settled conversation and its Git workspace to an existing project on a paired computer, then continue there in a separate worktree.",
+        details:
+          "The source and destination checkouts stay intact. Both hosts need a compatible connection and a shared Git ancestor; attachments, host-bound references and oversized histories cannot be transferred.",
+      },
+    ],
+  },
+  {
+    version: "1.8.0",
+    date: "Dec 7",
+    features: [
+      {
+        id: "idle-performance",
+        title: "Less work when Synara is idle",
+        description:
+          "In an isolated desktop benchmark, total idle CPU fell from 2.288% to 0.273–0.407% after background polling was reduced.",
+        details:
+          "In a separate 20-chat switching fixture, median renderer memory after settling fell 14% over three runs; results vary by workload.",
+      },
+      {
+        id: "faster-chat-switching",
+        title: "Faster returns to long conversations",
+        description:
+          "In a Chromium fixture with 1,000 completed activities, returning to a conversation took a median 39.0 ms instead of 46.8 ms across five trials.",
+        details:
+          "Synara reuses more timeline and thread state, preloads likely destinations, and moves syntax highlighting off the main thread.",
+      },
+      {
+        id: "images",
+        title: "More images, lighter transcripts",
+        description:
+          "Attach up to 20 files to a message. Draft and queued images survive reloads using local browser storage, while sent image tiles load smaller thumbnails.",
+        details:
+          "In one screenshot fixture, 20 originals totaled 64 MiB and their thumbnails 219 KiB. Expanding an image still loads the original; older images fall back when a thumbnail is unavailable.",
+      },
+      {
+        id: "claude-speed",
+        title: "A quicker start for Claude drafts",
+        description:
+          "Synara can prepare Claude while you type a new draft and avoids redundant fresh-session probes.",
+        details:
+          "With a local replay server and the real Claude CLI, median time from Enter to the first rendered token fell from 500 to 337 ms in the measured fixture. Some draft modes start cold.",
+      },
+      {
+        id: "secret-requests",
+        title: "Share a secret through a private request",
+        description:
+          "When an agent needs a password or token, a private card lets you save it securely or decline without putting the value in the conversation.",
+        details:
+          "Synara provides the agent with a temporary file path. The secret is not stored in transcript events; temporary files are swept after 24 hours.",
+      },
+      {
+        id: "agent-progress",
+        title: "See more of your agents’ work",
+        description:
+          "Running forked Claude Skills show their step count and latest command. OpenCode background tasks and Antigravity checklists, failures, and file diffs are clearer.",
+        details:
+          "Hub worker waves can start independent workers concurrently. In a simulated four-worker fixture, median dispatch time fell from 376.1 to 96.3 ms.",
+      },
+      {
+        id: "chat-controls",
+        title: "More control while you work",
+        description:
+          "Hide a pending question to read the conversation without cancelling it, open folder references in your file manager, and access Synara Design with /design.",
+        details:
+          "Composer predictions reveal the full suggestion with Tab, and each chat keeps its own draft when you switch.",
+      },
+      {
+        id: "providers-reliability",
+        title: "More reliable providers and Remote",
+        description:
+          "Claude can retry once after refreshing an expired login; OpenCode reports background tasks and recovers more safely from startup timeouts.",
+        details:
+          "Claude’s 400k auto-compact context is supported, Antigravity shares its model catalog by account, and Remote can compress compatible WebSocket traffic.",
+      },
+    ],
+  },
+  {
+    version: "1.7.5",
+    date: "Dec 3",
+    features: [
+      {
+        id: "smaller-desktop",
+        title: "A much smaller desktop app",
+        description:
+          "In comparable unsigned Apple Silicon builds, the installed app fell from 625.1 to 361.5 MiB (42% smaller), and the DMG from 284.4 to 167.7 MiB (41% smaller).",
+        details:
+          "The update ZIP also fell from 257.5 to 152.4 MiB (41% smaller). Synara packages fewer dependencies and uses the Claude Code CLI you already have installed.",
+      },
+      {
+        id: "faster-desktop-startup",
+        title: "Start typing sooner after launch",
+        description:
+          "In a warm-start Apple Silicon benchmark with 300 chats and 14,406 messages, median time until typing was accepted fell from 1.86 s to 1.07 s (43% less time).",
+        details:
+          "The transcript appeared at 0.96 s instead of 1.86 s in the same comparison. A separate warm run under lighter load reached 0.96 s to typing. On the first launch with empty caches, median time was 2.46 s versus 2.27 s as the new cache was created.",
+      },
+      {
+        id: "project-and-thread-import",
+        title: "Find and import Claude Code and Codex chats",
+        description:
+          "Browse importable projects by account, search for conversations, or paste a session ID or resume command to bring in one thread. Synara finds its project, and you can locate folders that have moved.",
+        details:
+          "Onboarding offers import when conversations are found. Synara keeps imported Codex copies in its own history, and importing the same conversation again opens the existing copy.",
+      },
+      {
+        id: "delegation-and-plans",
+        title: "Follow delegated chats and plans as they run",
+        description:
+          "Open delegated threads from the transcript, Environment panel, or composer, and jump straight to a child that needs review. The parent agent normally resumes when the group finishes.",
+        details:
+          "Task lists show every step inline, with pending, running, and completed states. Busy Hubs reserve capacity for thread transcripts.",
+      },
+      {
+        id: "html-and-gitlab",
+        title: "Preview local HTML and read GitLab issues",
+        description:
+          "Open a local HTML file in the desktop file viewer and switch from Source to a sandboxed Preview. Inbox can list and open issues from GitLab repositories when glab is installed and signed in.",
+        details:
+          "GitLab issue access is read-only. Worktrees created from a chat can show Copying dependencies on supported macOS setups when the lockfiles match.",
+      },
+      {
+        id: "computer-and-remote",
+        title: "More responsive device controls and remote recovery",
+        description:
+          "iOS Simulator touches can proceed while observations are settling. macOS Computer Use types into fields with less overhead and checks the result of more native operations.",
+        details:
+          "Supported paired clients can approve connectors and complete compatible sign-ins. Unreachable Remote hosts retry less aggressively, and transient Account API failures can recover.",
+      },
+      {
+        id: "chat-and-provider-polish",
+        title: "Finer chat controls and steadier provider sessions",
+        description:
+          "Search Settings → Archive by chat title or project. Set reasoning effort with the composer bars, adjust the empty-chat backdrop intensity, and show up to four usage accounts in the sidebar.",
+        details:
+          "This release also improves Antigravity account isolation and Design tool access, OpenCode model discovery, ACP startup on Windows, and Linux window controls and icons.",
+      },
+    ],
+  },
+  {
+    version: "1.7.0",
+    date: "Nov 29",
+    features: [
+      {
+        id: "lighter-multitasking",
+        title: "Less memory with multiple active chats",
+        description:
+          "In an Apple Silicon benchmark with 10 chats and 4 streaming, total resident memory fell from 2.25 GiB to 1.74 GiB (23%). With 5 chats and 3 streaming it fell from 1.89 GiB to 1.62 GiB (14%).",
+        details:
+          "Synara does less rendering for hidden terminals and chats, reuses diff workers, and parks older idle provider sessions. These measurements used a scripted provider fixture and report RAM use during streaming.",
+      },
+      {
+        id: "synara-design",
+        title: "Design alongside your agent with Synara Alto (Pro)",
+        description:
+          "Ask an agent to create or edit a design, then work on the same canvas beside your chat or in the full editor. Organize designs into pages and frames, edit layers, leave comments, and export to PNG or PDF.",
+      },
+      {
+        id: "responsive-ios-simulator",
+        title: "More responsive iOS Simulator controls",
+        description:
+          "Drags follow your pointer in the live Simulator pane, and the video stream can recover without restarting the encoder. Device actions that leave the screen unchanged avoid a redundant settle wait.",
+      },
+      {
+        id: "open-code-and-hub-subagents",
+        title: "OpenCode subagent threads and more reliable Hub updates",
+        description:
+          "OpenCode subagents open as child threads in Subagents. Hubs avoid premature interruption notices and duplicate batch summaries, and coordinators can pick up late Git worker reports from the Library.",
+      },
+      {
+        id: "projects-and-chat-controls",
+        title: "Easier project setup and more control over chats",
+        description:
+          "Create a folder in the project picker or clone from GitHub onto a connected computer. Assign shortcuts to jump to open chat tabs 1–9, cap generated titles at 3–8 words, and choose square corners with the custom title bar on Linux and Windows 11.",
+        details:
+          "New chat tabs use the project's defaults. The terminal opens directly and the split-view chat picker can filter by chat title or project.",
+      },
+      {
+        id: "browser-and-provider-reliability",
+        title: "Better browser and provider recovery",
+        description:
+          "Compatible browser sign-ins survive a clean desktop quit, and HTML visuals work in connected-computer chats inside the desktop app. This release also fixes stuck Claude background indicators, duplicate Antigravity answers, and Devin CLI detection in packaged builds.",
+      },
+    ],
+  },
+  {
+    version: "1.6.8",
+    date: "Nov 25",
+    features: [
+      {
+        id: "startup-search-and-download-size",
+        title: "Faster startup and search, with smaller downloads",
+        description:
+          "On Apple Silicon, median backend cold start with an existing database went from 505 ms to 379 ms, and content search across 10,321 files went from 489 ms to 367 ms.",
+        details:
+          "The packaging improvements introduced in 1.6.6 carry forward. From 1.6.5 to 1.6.7, the published Apple Silicon DMG fell from 338 MB to 271 MB and the Windows x64 installer from 266 MB to 219 MB. A separate local Apple Silicon build comparison measured 27% fewer bytes in the installed app.",
+      },
+      {
+        id: "remote-reconnect-and-pairing",
+        title: "Faster Remote reconnects and more reliable pairing",
+        description:
+          "In an emulated 80 ms network, median reconnect fell from 583 ms to 341 ms. A separate cellular relay fallback simulation went from 2.00 s to 0.74 s.",
+        details:
+          "Remote pairing now tolerates up to one minute of forward clock skew on the connecting device while still requiring a fresh proof and approval on the host.",
+      },
+      {
+        id: "claude-steering-and-import",
+        title: "Steer Claude while foreground work continues",
+        description:
+          "A live steering message can move a blocking command or subagent into the background so Claude can read your follow-up. Claude imports also preserve dates for messages that were originally queued.",
+        details:
+          "In one live test with a long-running command, Claude answered the steer in 9.4 s, down from about 60 s. A steer sent during an ongoing model request still waits for that request to finish.",
+      },
+      {
+        id: "empty-chat-backdrops-and-composer",
+        title: "New chat backdrops and a clearer composer",
+        description:
+          "Choose Temple, animated Gradient, or Off in Settings → Appearance → Empty chat background. A soft tray groups the composer with its controls. Reduced motion keeps the backdrop still.",
+      },
+      {
+        id: "live-tool-run-and-long-chat-activity",
+        title: "Inspect tools while they run",
+        description:
+          "Expand the current tool summary while the active call stays in the working indicator. In long chats, recent thread-created and delegated-task cards now stay visible in the activity window.",
+      },
+    ],
+  },
+  {
+    version: "1.6.7",
+    date: "Nov 25",
+    features: [
+      {
+        id: "windows-browser-cookie-import",
+        title: "Sign in directly in the Synara browser on Windows",
+        description:
+          "Windows builds remove the native browser cookie reader. Sign in directly to your sites in the Synara browser. Saved logins and existing browser sessions remain available.",
+      },
+      {
+        id: "startup-and-app-size-since-165",
+        title: "Faster startup and smaller downloads since 1.6.5",
+        description:
+          "1.6.7 carries forward the startup and packaging improvements introduced in 1.6.6.",
+        details:
+          "In a Chromium benchmark, startup used 61 HTTP requests instead of 315, and median splash dismissal on an emulated slow link fell from 1.58 s to 0.71 s. In a local Apple Silicon comparison, the DMG was 22% smaller and the installed app used 27% fewer bytes.",
+      },
+      {
+        id: "antigravity-question-answers",
+        title: "More reliable Antigravity questions",
+        description:
+          "Question cards show the choices Antigravity sends. Selected choices and custom answers are returned using the IDs Antigravity expects.",
+      },
+      {
+        id: "macos-backend-shutdown",
+        title: "Clean backend shutdown on macOS",
+        description:
+          "The updater connection releases the backend so it can exit after completing shutdown.",
+      },
+      {
+        id: "provider-usage-refresh",
+        title: "More reliable Codex and Grok usage refresh",
+        description:
+          "Overlapping usage requests on the same account share a refresh lock, reducing conflicts when a provider rotates a refresh token.",
+      },
+    ],
+  },
+  {
+    version: "1.6.6",
+    date: "Nov 24",
+    features: [
+      {
+        id: "smaller-desktop-download",
+        title: "A smaller desktop app",
+        description:
+          "Synara ships fewer duplicate dependencies and unused packaged assets, reducing download size and disk use.",
+        details:
+          "In a like-for-like local packaging comparison on Apple Silicon, the unsigned macOS installer was 22% smaller, the updater ZIP was 21% smaller, and the installed app used 27% fewer bytes.",
+      },
+      {
+        id: "faster-boot-and-streaming",
+        title: "Faster startup and lighter streaming",
+        description:
+          "Synara loads fewer assets up front and does less database work while responses stream.",
+        details:
+          "In headless Chromium with 83 seeded chats, cold startup went from 315 HTTP requests to 61 and transferred 22.5% less HTTP data. On an emulated slow link, the median time to dismiss the splash fell from 1.58 s to 0.71 s. In a separate two-chat SQLite benchmark, streaming persistence took 8% less time.",
+      },
+      {
+        id: "antigravity-workflows",
+        title: "More control in Antigravity",
+        description:
+          "Use projects with multiple folders, answer native questions and approve tool requests in chat, steer supported live turns, and see account quotas and reset times in Settings → Usage.",
+      },
+      {
+        id: "provider-session-reliability",
+        title: "More reliable Devin and Claude sessions",
+        description:
+          "Devin reuses its saved CLI sign-in and reconnects granted tools when reopening a chat. Windows process tracking improves Stop and restart. Claude Code honors the selected profile’s native Auto-compact setting.",
+      },
+      {
+        id: "stable-product-analytics",
+        title: "Product analytics on Stable",
+        description:
+          "Stable desktop shares product analytics by default and explains the data in a one-time notice. You can opt out in Settings → Privacy. Prompts, chats, files, project names, and identity are excluded.",
+      },
+    ],
+  },
+  {
+    version: "1.6.5",
+    date: "Nov 22",
+    features: [
+      {
+        id: "multilingual-chat-direction",
+        title: "Better reading order in multilingual chats",
+        description:
+          "Each transcript block follows its dominant writing direction. A Persian, Arabic, or Hebrew paragraph can start with an English product name and still read right to left. Code and table columns keep their original order.",
+      },
+      {
+        id: "opencode-reasoning-trace",
+        title: "Keep OpenCode reasoning in activity history",
+        description:
+          "When an OpenCode turn ends, its streamed reasoning is saved as a Reasoning trace in the activity log.",
+      },
+      {
+        id: "antigravity-planner-selection",
+        title: "Keep your Antigravity planner selection",
+        description:
+          "Synara honors the selected Orchestrator planner when resuming. If your chosen planner is unavailable, you can select one that the session offers.",
+      },
+    ],
+  },
+  {
+    version: "1.6.4",
+    date: "Nov 20",
+    features: [
+      {
+        id: "antigravity-connectors",
+        title: "Use connectors with Antigravity",
+        description:
+          "Antigravity can use Synara tools and connected services such as Notion and Linear. Chat shows live tool activity, reasoning, and questions in the same format as other providers.",
+        details:
+          "Requires Antigravity CLI 1.5.0 or newer. Start a new session to pick up newly connected services.",
+      },
+      {
+        id: "remote-thread-resume",
+        title: "Resume Remote chats with less data",
+        description:
+          "A cached chat can catch up on its own changes after unrelated activity on the desktop. Synara still reloads the full chat when it needs a fresh snapshot.",
+        details:
+          "In a loopback benchmark with 400 chats and 1,500 messages in the active chat, one sparse catch-up returned about 2 KB, down from 676 KB. Median time to apply the update in the iOS Simulator fell from 73 ms to 55 ms.",
+      },
+      {
+        id: "compact-chat-layout",
+        title: "Smoother sidebars and more room in chat",
+        description:
+          "The Environment panel floats when chat gets narrow, overlay cards stay within the chat column, and the composer keeps the model name visible longer.",
+        details:
+          "In a Chromium profile with four empty chat tabs, sidebar open and close each went from 14–16 React commits to 3.",
+      },
+      {
+        id: "codex-tool-summaries",
+        title: "Cleaner Codex tool summaries",
+        description:
+          "Reasoning stays with the surrounding tool run without adding to its tool count. MCP startup failures and app-server logs stay in diagnostics. Failed tool calls and turns remain visible in chat.",
+      },
+      {
+        id: "pull-request-attribution",
+        title: "Optional pull request attribution",
+        description:
+          "New pull requests created through Synara include a Created with Synara link by default. Turn it off in Settings → Models & writing → Add Synara attribution.",
+      },
+      {
+        id: "mac-worktree-setup",
+        title: "Restore macOS worktree setup",
+        description:
+          "New worktrees start without cloned dependencies. Use your project setup script or install dependencies in the new worktree.",
+      },
+    ],
+  },
+  {
+    version: "1.6.3",
+    date: "Nov 19",
+    features: [
+      {
+        id: "live-tool-activity",
+        title: "See what your agent is doing",
+        description:
+          "The chat's working indicator shows the current tool call or tells you when the agent needs approval or an answer. Completed tool runs fold into readable summaries.",
+      },
+      {
+        id: "long-chat-performance",
+        title: "Open long chats faster",
+        description:
+          "Chats begin loading when you press a sidebar row, and the transcript reuses parsed Markdown as you scroll back.",
+        details:
+          "In headless Chromium benchmarks with seeded conversations, median first-open time fell 16–20%. Scripting time on a repeat scroll fling fell 19–29% in the four cases that measured it.",
+      },
+      {
+        id: "mac-worktree-dependencies",
+        title: "Start macOS worktrees with dependencies",
+        description:
+          "New worktrees can inherit installed dependencies through APFS clones when the lockfiles match. Project setup scripts still run as configured.",
+        details:
+          "On the Synara checkout used for the benchmark, cloning 13 dependency directories took 1.9–3.2 seconds. A warm Bun install in a fresh worktree took 6.5 seconds.",
+      },
+      {
+        id: "codex-clarity",
+        title: "Clearer Codex speed and startup",
+        description:
+          "The model picker shows when Ultrafast is selected. OAuth notices for your own MCP servers stay in diagnostics, while tool failures and Synara connector warnings remain visible.",
+      },
+      {
+        id: "shell-and-runtime",
+        title: "Integrated Zsh and runtime fixes",
+        description:
+          "The terminal respects changes to ZDOTDIR during Zsh startup and keeps Synara's managed CLI available after shell setup. This release also updates Bun and Electron.",
+      },
+    ],
+  },
+  {
+    version: "1.6.2",
+    date: "Nov 17",
+    features: [
+      {
+        id: "local-video",
+        title: "Play local videos",
+        description:
+          "Play and seek local videos in file previews and inline in chat, with download and retry options when playback is unavailable.",
+      },
+      {
+        id: "codex-ultrafast",
+        title: "Choose Codex Ultrafast",
+        description:
+          "Choose Standard, Fast or Ultrafast for Codex models that offer those speeds on your account.",
+      },
+      {
+        id: "worktrees",
+        title: "Faster, more reliable worktrees",
+        description:
+          "Worktree creation no longer waits for unrelated Git and GitHub refreshes, and copying local changes preserves relative symlinks.",
+      },
+      {
+        id: "remote-and-iphone",
+        title: "Synara for iPhone is in beta",
+        description:
+          "Discover the iPhone beta from Synara and remove empty Remote projects without deleting their files.",
+      },
+      {
+        id: "reliability",
+        title: "More reliable agents and capture",
+        description:
+          "Pi chats use their dedicated workspace, OpenCode refreshes changed model configuration, and macOS capture stops more reliably after work ends.",
+      },
+    ],
+  },
+  {
+    version: "1.6.1",
+    date: "Nov 17",
+    features: [
+      {
+        id: "resume-task",
+        title: "Resume an interrupted task",
+        description:
+          "Resume eligible stopped or interrupted work directly from the empty composer, without adding a new message to the conversation.",
+      },
+      {
+        id: "provider-sign-in",
+        title: "A clearer way to connect agents",
+        description:
+          "Guided provider sign-in helps you open the login link, enter a code when needed, and see when an agent needs attention.",
+      },
+      {
+        id: "account-handoff",
+        title: "Continue a chat on another account",
+        description:
+          "Hand off a started conversation to another account of the same provider while keeping the conversation in the same thread.",
+      },
+      {
+        id: "usage-limits",
+        title: "See and recover from usage limits",
+        description:
+          "A usage-limit card shows reset information and available resume controls. Automatic recovery now arms more reliably when eligible.",
+      },
+      {
+        id: "activity-and-suggestions",
+        title: "Find work and follow up more easily",
+        description:
+          "Activity shows the latest reply and groups multiple pull requests. Composer suggestions retry more reliably and can be accepted with Right Arrow as well as Tab.",
+      },
+      {
+        id: "reliability",
+        title: "More reliable startup and queued work",
+        description:
+          "Desktop startup recovers from an unanswered browser network-guard call, queued messages keep their order when leaving a chat, and supported simulator actions can boot a stopped simulator.",
+      },
+    ],
+  },
+  {
+    version: "1.6.0",
+    date: "Nov 15",
+    features: [
+      {
+        id: "composer-suggestions",
+        title: "Pick up the conversation faster",
+        description:
+          "After a reply, Synara can suggest a follow-up in the empty composer. Press Tab to insert it as an editable draft; it is never sent automatically.",
+        details:
+          "Suggestions use the current chat's supported provider and can be turned off in Settings → Chat behavior → Show suggestions.",
+      },
+      {
+        id: "desktop-performance",
+        title: "A lighter, faster desktop",
+        description:
+          "Synara starts less work up front, uses less memory in some workloads, and can quit faster after launch.",
+        details:
+          "In source-build tests on one Mac, three streaming Claude threads used 27% less process-tree memory, and a later startup optimization reduced median relaunch-to-typing by 12.8%. Results depend on the workload; packaged apps, Windows and Linux were not measured.",
+      },
+      {
+        id: "chat-tables",
+        title: "Read and copy chat tables",
+        description:
+          "Tables keep short values and numbers together, scroll horizontally when needed, and offer a Copy table action for their Markdown.",
+      },
+      {
+        id: "pi-cli",
+        title: "Install Pi separately",
+        description:
+          "Pi now uses your installed Pi CLI instead of a bundled SDK. Install the CLI to use Pi in Synara.",
+      },
+      {
+        id: "reliability-polish",
+        title: "More reliable work and clearer chats",
+        description:
+          "Long-running Claude commands stay in one activity row, worktree creation can finish on slow disks, and right-to-left questions and composer placeholders display more naturally.",
+      },
+    ],
+  },
+  {
+    version: "1.5.4",
+    date: "Nov 14",
+    features: [
+      {
+        id: "multiple-pull-requests",
+        title: "Manage multiple pull requests in one chat",
+        description:
+          "Link, view and manage several pull requests from the same thread, including stacked work.",
+      },
+      {
+        id: "multi-folder-worktrees",
+        title: "Use worktrees with multi-folder projects",
+        description:
+          "Add or remove source folders in Edit project and start worktree chats in multi-folder projects.",
+        details:
+          "Only the primary folder is isolated in the worktree. Additional folders remain live and changes in them affect the original folders.",
+      },
+      {
+        id: "remote-reconnect",
+        title: "Reconnect to your computers more easily",
+        description:
+          "Remote computers reconnect automatically when possible, and the computer picker offers a reconnect action. Folder browsing also recovers more gracefully from errors.",
+      },
+      {
+        id: "background-tasks",
+        title: "Keep track of background work",
+        description:
+          "Background tasks now live in the Environment panel. Status stays more accurate, and replies resumed by completed tasks are easier to follow and copy.",
+      },
+      {
+        id: "safer-diffs",
+        title: "Keep incoming Git history out of turn changes",
+        description:
+          "Turn diffs and file Undo avoid treating qualifying merged or checked-out history as edits, while retaining actual changes and conflict resolutions.",
+      },
+      {
+        id: "skills-plans-reliability",
+        title: "More reliable skills and Claude plans",
+        description:
+          "Typed and shared skills reach Claude and Codex more reliably, and Claude turn plans appear again. Temporary Cloudflare blocks are distinguished from sign-in failures; Claude retries blocked turns automatically.",
+      },
+      {
+        id: "performance",
+        title: "Less waiting and background work",
+        description:
+          "Synara starts more promptly, opens large threads with less backend work and avoids warming unused providers. The new-chat background pauses after five seconds without input.",
+        details:
+          "In a Linux source-build test with 20 open threads across 12 projects, median process-tree memory fell from 3,009 MB to 766 MB. Results depend on installed providers and workload; packaged apps and other platforms were not measured.",
+      },
+      {
+        id: "chat-polish",
+        title: "Clearer chat details",
+        description:
+          "The project appears beside the chat title when tabs are off, and images sharing a paragraph with text get their own row.",
+      },
+    ],
+  },
+  {
+    version: "1.5.3",
+    date: "Nov 12",
+    features: [
+      {
+        id: "settings-accounts",
+        title: "Find settings and manage accounts more easily",
+        description:
+          "Settings are grouped by purpose, with a dedicated Accounts page for provider sign-ins and a choice of default account for new chats.",
+        details:
+          "Search accounts and edit their settings separately. Resetting the agents list keeps your accounts and sign-in folders.",
+      },
+      {
+        id: "subagent-work",
+        title: "Follow subagents alongside your chat",
+        description:
+          "Open a subagent next to its parent conversation, and follow related agent-created threads together in the sidebar and Activity.",
+        details:
+          "Running subagents remain visible after the parent finishes. The running-agents indicator opens the Subagents list.",
+      },
+      {
+        id: "calmer-chats",
+        title: "Clearer conversations",
+        description:
+          "Tool activity and provider warnings are less noisy, questions use a compact composer, and choosing a starred model keeps its picker open.",
+      },
+      {
+        id: "claude-usage",
+        title: "Avoid unnecessary Claude usage",
+        description:
+          "New installs ask before resuming a large, long-idle Claude session and offer to continue from a summary.",
+        details:
+          "Existing installations keep their preference. Claude is also guided to avoid unrequested subagents when parallel work does not clearly help.",
+      },
+      {
+        id: "account-reliability",
+        title: "More reliable sign-in and Remote work",
+        description:
+          "Temporary account refresh failures no longer force a sign-out. Sign-in and background account requests handle delays and retries more gracefully.",
+      },
+      {
+        id: "performance-recovery",
+        title: "Less background work, smoother recovery",
+        description:
+          "Idle account polling and usage synchronization do less work, while interrupted chats and Remote project placement recover more reliably.",
+        details:
+          "Account API changes also reduce database and service round trips; their availability depends on the deployed service.",
+      },
+      {
+        id: "browser-errors",
+        title: "More useful browser automation errors",
+        description:
+          "Supported browser script failures provide a safe, actionable cause and guidance without exposing arbitrary page text.",
+      },
+    ],
+  },
+  {
     version: "1.5.2",
     date: "Nov 11",
     features: [

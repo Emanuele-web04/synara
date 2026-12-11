@@ -5,7 +5,11 @@ import path from "node:path";
 import { DEFAULT_SERVER_SETTINGS } from "@synara/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resolveProjectImportSources } from "./projectImportSources";
+import {
+  displayProjectImportPath,
+  isScannableProjectImportSource,
+  resolveProjectImportSources,
+} from "./projectImportSources";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -55,5 +59,43 @@ describe("resolveProjectImportSources", () => {
 
     expect(work?.instanceId).toBe("codex_work");
     expect(work?.codexHomePath).toBe("/accounts/codex-work");
+  });
+
+  it("lists a disabled non-default account as unscannable and keeps a disabled default", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providers: {
+        ...DEFAULT_SERVER_SETTINGS.providers,
+        codex: { ...DEFAULT_SERVER_SETTINGS.providers.codex, enabled: false },
+      },
+      providerInstances: {
+        codex_off: { driver: "codex", enabled: false, config: {} },
+      },
+    };
+
+    const sources = resolveProjectImportSources(settings, ["codex"]);
+
+    expect(
+      sources.map((source) => [
+        source.instanceId,
+        source.enabled,
+        isScannableProjectImportSource(source),
+      ]),
+    ).toEqual([
+      ["codex", false, true],
+      ["codex_off", false, false],
+    ]);
+    expect(sources[1]?.displayName).toEqual(expect.any(String));
+  });
+
+  it("shows store paths under the home directory with ~", () => {
+    expect(displayProjectImportPath(path.join("/home/me", ".claude"), "/home/me")).toBe(
+      `~${path.sep}.claude`,
+    );
+    expect(displayProjectImportPath("/home/me", "/home/me")).toBe("~");
+    expect(displayProjectImportPath("/srv/claude", "/home/me")).toBe("/srv/claude");
+    expect(displayProjectImportPath("/home/meadow/.claude", "/home/me")).toBe(
+      "/home/meadow/.claude",
+    );
   });
 });
