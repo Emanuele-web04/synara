@@ -3434,9 +3434,9 @@ diffs-container {
 
 /* Electron: leading inset for sidebar toggle + route nav past the window controls at the
    top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
-   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom
-   for the traffic lights). */
-:root[data-runtime="electron"] .desktop-top-bar-traffic-light-gutter {
+   The native macOS controls are out of the content layout in fullscreen. Otherwise the
+   gutter is inverse-scaled on View zoom for the traffic lights. */
+:root[data-runtime="electron"]:not([data-macos-fullscreen]) .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }
 
@@ -3683,12 +3683,30 @@ diffs-container {
 
 /* Headers right of a collapsed panel clear the traffic lights from the rail's edge, not
    the window's (the strip over rail + panel keeps the full inset). */
-:root[data-runtime="electron"]
+:root[data-runtime="electron"]:not([data-macos-fullscreen])
   [data-sidebar-layout="rail"]
   .desktop-top-bar-traffic-light-gutter:not(.app-shell-top-strip) {
   padding-left: calc(
     var(--desktop-top-bar-traffic-light-gutter, 90px) - var(--app-rail-width)
   ) !important;
+}
+
+/* In native fullscreen, center the sidebar toggle (size-7, sm:size-6) over the
+   rail regardless of whether the strip or the route header provides its anchor. */
+:root[data-runtime="electron"][data-macos-fullscreen] [data-sidebar-leading-rail] {
+  --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.75rem) / 2);
+  @media (width >= 40rem) {
+    --fullscreen-leading-controls-x: calc((var(--app-rail-width) - 1.5rem) / 2);
+  }
+}
+
+/* In macOS fullscreen the collapsed header starts after the rail, but the leading
+   controls should still start at the window edge. Reclaim that part of the reserved
+   slot for the owning header only; split panes and mobile keep their normal layout. */
+:root[data-runtime="electron"][data-macos-fullscreen]
+  [data-sidebar-layout="rail"]
+  [data-sidebar-leading-slot][data-docked] {
+  margin-left: calc(-1 * var(--app-rail-width));
 }
 
 /* Continuous ("squircle") corners, opt-in with the `squircle` class (composer, user
