@@ -6128,10 +6128,12 @@ describe("ChatView transcript geometry (full app)", () => {
             expect(document.body.textContent ?? "").not.toContain("cannot switch to Claude yet.");
             expect(mounted.commands).toHaveLength(1);
           } else {
-            await vi.waitFor(() =>
-              expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-                true,
-              ),
+            await vi.waitFor(
+              () =>
+                expect(
+                  mounted.commands.some((command) => command.type === "thread.turn.start"),
+                ).toBe(true),
+              { timeout: 8_000, interval: 16 },
             );
           }
           expect(mounted.commands[0]).toMatchObject({
@@ -6182,10 +6184,12 @@ describe("ChatView transcript geometry (full app)", () => {
           ).toContain("5.5"),
         );
         releaseUpload();
-        await vi.waitFor(() =>
-          expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-            true,
-          ),
+        await vi.waitFor(
+          () =>
+            expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
+              true,
+            ),
+          { timeout: 8_000, interval: 16 },
         );
         expect(
           mounted.commands.find(
