@@ -3142,6 +3142,10 @@ export function makeDevinAdapter(
           );
 
           let ctx!: DevinSessionContext;
+          const isRetiring = () =>
+            ctx?.stopped === true ||
+            ctx?.transportFailed === true ||
+            ctx?.activePromptTimeoutMs !== undefined;
           const resumeSessionId = resume?.sessionId;
           const acpNativeLoggers = makeAcpNativeLoggers({
             nativeEventLogger,
@@ -3356,6 +3360,7 @@ export function makeDevinAdapter(
             yield* acp.handleRequestPermission((params) =>
               Effect.gen(function* () {
                 yield* logNative(input.threadId, "session/request_permission", params);
+                if (isRetiring()) return { outcome: { outcome: "cancelled" as const } };
 
                 const parsedRequest = parsePermissionRequest(params);
                 // Devin's request_permission toolCall arrives sparse (usually
@@ -3402,8 +3407,7 @@ export function makeDevinAdapter(
                 }
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
                 // Event delivery can keep the turn active after its ACP prompt has ended.
-                const activeRoot =
-                  ctx?.activePromptResolved || ctx?.transportFailed ? undefined : ctx;
+                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const requestInteractionMode = ownerAgentId
                   ? owner?.status === "running"
@@ -3466,6 +3470,7 @@ export function makeDevinAdapter(
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
                 const runtimeRequestId = RuntimeRequestId.makeUnsafe(requestId);
                 const decision = yield* Deferred.make<ProviderApprovalDecision>();
+                if (isRetiring()) return { outcome: { outcome: "cancelled" as const } };
                 pendingApprovals.set(requestId, {
                   decision,
                   ownerAgentId,
@@ -3546,7 +3551,7 @@ export function makeDevinAdapter(
               Effect.gen(function* () {
                 yield* logNative(input.threadId, "session/elicitation", params);
 
-                if (!isFormElicitationRequest(params)) {
+                if (isRetiring() || !isFormElicitationRequest(params)) {
                   return {
                     action: "decline",
                   } satisfies Acp.CreateElicitationResponse;
@@ -3558,13 +3563,14 @@ export function makeDevinAdapter(
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
                 if (ownerAgentId && owner?.status !== "running")
                   return { action: "decline" } satisfies Acp.CreateElicitationResponse;
-                const activeRoot =
-                  ctx?.activePromptResolved || ctx?.transportFailed ? undefined : ctx;
+                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const questions = elicitationQuestionsFromRequest(params);
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
                 const runtimeRequestId = RuntimeRequestId.makeUnsafe(requestId);
                 const answers = yield* Deferred.make<ProviderUserInputAnswers>();
+                if (isRetiring())
+                  return { action: "decline" } satisfies Acp.CreateElicitationResponse;
                 pendingUserInputs.set(requestId, { answers, ownerAgentId });
 
                 yield* offerRuntimeEvent(input.lifecycleGeneration, {

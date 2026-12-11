@@ -5093,6 +5093,98 @@ it("keeps a background child's launch permission policy after its parent settles
     ),
   );
 });
+
+it("declines late child approvals and elicitation when a Devin session times out", async () => {
+  const threadId = ThreadId.makeUnsafe("child-requests-after-timeout");
+  const handles = makePermissionRuntime();
+  const elicitation = Effect.runSync(
+    Deferred.make<Parameters<AcpSessionRuntimeShape["handleElicitation"]>[0]>(),
+  );
+  const publishing = Effect.runSync(Deferred.make<void>());
+  const release = Effect.runSync(Deferred.make<void>());
+  const originalPublish = vi.mocked(PubSub.publish).getMockImplementation()!;
+  const publish = vi.spyOn(PubSub, "publish").mockImplementation((pubsub, event) => {
+    const runtimeEvent = event as ProviderRuntimeEvent;
+    return runtimeEvent.threadId === threadId && runtimeEvent.type === "turn.completed"
+      ? Deferred.succeed(publishing, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(originalPublish(pubsub, event)),
+        )
+      : originalPublish(pubsub, event);
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const completed = yield* Deferred.make<void>();
+        const questionsOpened = yield* Queue.unbounded<void>();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => {
+            if (event.type === "turn.completed") return Deferred.succeed(completed, undefined);
+            if (event.type === "user-input.requested")
+              return Queue.offer(questionsOpened, undefined);
+            return Effect.void;
+          }),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* adapter.startSession({ provider: "devin", threadId, runtimeMode: "full-access" });
+        const ask = yield* Deferred.await(elicitation);
+        yield* adapter.sendTurn({ threadId, input: "launch", attachments: [] });
+        yield* handles.emitToolCall("launch", "inProgress", {
+          metadata: { "cognition.ai/subagent_started": { agentId: "child", isBackground: true } },
+        });
+        const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child" } };
+        const requestFromChild = () =>
+          Effect.all({
+            approval: handles.requestPermission(
+              makePermissionParams("child-tool", { _meta: childMeta }),
+            ),
+            answer: Effect.raceFirst(
+              ask({
+                mode: "form",
+                sessionId: "devin-test-session",
+                message: "Choose an option",
+                requestedSchema: { type: "object", properties: { choice: { type: "string" } } },
+                _meta: childMeta,
+              }),
+              Queue.take(questionsOpened).pipe(Effect.as("unexpected user-input event")),
+            ),
+          });
+        clock.mockReturnValue(Date.now() + 120);
+        yield* Deferred.await(publishing);
+        const whilePublishing = yield* requestFromChild();
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(completed);
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        const afterAdmission = yield* requestFromChild();
+        const declined = {
+          approval: { outcome: { outcome: "cancelled" } },
+          answer: { action: "decline" },
+        };
+        expect([whilePublishing, afterAdmission]).toEqual([declined, declined]);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            {
+              ...handles.runtime,
+              handleElicitation: (handler) =>
+                Deferred.succeed(elicitation, handler).pipe(Effect.asVoid),
+            },
+            handles.completeProcessedEvent,
+          ),
+        ),
+      ),
+    );
+  } finally {
+    clock.mockRestore();
+    publish.mockRestore();
+  }
+});
+
 it("cancels a stopped child's pending approval without cancelling its parent request", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);

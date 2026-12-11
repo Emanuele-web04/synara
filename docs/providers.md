@@ -402,16 +402,17 @@ by default under `~/.devin/plans`. Synara reads that specific path from the sess
 while it reads up to 512 KiB from the file, with a one-second time limit.
 If the file is missing, unchanged, or too slow, Synara checks the assistant reply for
 `<proposed_plan>` tags. After an ACP response or a user interruption, the next turn
-can start once the completion event is queued for delivery. If the ACP prompt fails,
-Synara retires that transport when it queues the failure, so the next turn can recover
-from the saved session cursor. Model changes apply live inside the running session,
-including Fusion pairings.
+can start once the completion event is queued for delivery. If the ACP prompt fails or
+times out from inactivity, Synara retires the transport when it queues the failure.
+The next turn can recover from the saved session cursor. Model changes, including
+Fusion pairings, apply live inside the running session.
 If `/compact` times out, Synara reports a failed compaction and closes the local
 transport. The next turn can reopen the session from its saved cursor.
 Steering sends the message into the active turn when the installed CLI advertises mid-turn
 prompt support.
-When Synara restarts an unresponsive Devin session, it keeps the provider instance,
-launch agent type, and last applied model selection for the resumed turn.
+Synara automatically continues an unresponsive turn only after its cancellation is
+queued for delivery. This restart keeps the provider instance, launch agent type, and
+last applied model selection.
 
 Provider instances can also select the execution target (local or `--cloud`), the process
 model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or
