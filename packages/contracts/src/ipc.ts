@@ -1131,7 +1131,10 @@ export interface DesktopBridge {
     pair: () => Promise<DesktopBrowserExtensionPairing>;
     revoke: (profileId: string) => Promise<boolean>;
   };
-  /** Present only when the desktop main process enables baked-in Beta diagnostics. */
+  /**
+   * Present only when the desktop main process enables Remote's baked-in
+   * diagnostics. The historical name is kept for the existing IPC surface.
+   */
   betaDiagnostics?: {
     rendererReady: () => void;
     reportError: (error: DesktopRendererError) => void;
