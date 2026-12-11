@@ -1,15 +1,16 @@
 // FILE: desktopServeCli.ts
 // Purpose: Detects and dispatches `synara serve` invocations from the desktop binary.
 // Layer: Desktop process startup helper
-// Depends on: Node child_process/path and shared desktop identity/runtime constants.
+// Depends on: Node path, the shared process runtime, and shared desktop identity/runtime constants.
 
-import * as ChildProcess from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import * as Path from "node:path";
 
 import { CUA_HOST_SOCKET_ENV } from "@synara/shared/cuaDriverProtocol";
 import { SYNARA_DESKTOP_BUNDLE_ID_ENV } from "@synara/shared/desktopIdentity";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import { MIGRATION_RUNTIME_SOURCE_DIGEST_ENV } from "@synara/shared/migrationRecovery";
+import { spawnProcess } from "@synara/shared/processRuntime";
 import {
   applyShellEnvironmentHydrationMarker,
   SHELL_ENVIRONMENT_HYDRATED_ENV_NAME,
@@ -330,10 +331,10 @@ export interface RunDesktopServeCliInput {
   readonly onErrorMessage?: (message: string) => void;
 }
 
-export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess.ChildProcess {
+export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess {
   const env = { ...input.env };
   setEnvKeyCaselessly(env, "SYNARA_DESKTOP_PARENT_STDIN", "1", process.platform);
-  const child = ChildProcess.spawn(
+  const child = spawnProcess(
     input.execPath,
     [...input.nodeArgs, input.backendEntry, ...input.serveArgs],
     {
@@ -341,7 +342,7 @@ export function runDesktopServeCli(input: RunDesktopServeCliInput): ChildProcess
       env,
       // EOF tears down the backend if the Electron owner quits or dies.
       stdio: ["pipe", "inherit", "inherit"],
-      detached: process.platform !== "win32",
+      ownProcessGroup: true,
     },
   );
 
