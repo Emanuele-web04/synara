@@ -126,11 +126,33 @@ export async function resolveProviderAuthenticationLaunch(input: {
     Buffer.from(input.instanceId).toString("hex"),
   );
   ensurePrivateDirectorySync(cwd);
-  const env = buildProviderChildEnvironment({
-    provider: instance.driver === "claudeAgent" ? "claude" : instance.driver,
-    baseEnv: buildProviderProfileProcessEnv(profile, input.baseEnv),
-  });
+  const env = {
+    ...buildProviderChildEnvironment({
+      provider: instance.driver === "claudeAgent" ? "claude" : instance.driver,
+      baseEnv: buildProviderProfileProcessEnv(profile, input.baseEnv),
+    }),
+    // Interactive agy starts a detached updater that can replace the executable mid-sign-in.
+    ...(instance.driver === "antigravity" ? { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } : {}),
+  };
   let args: readonly string[] = PROVIDER_AUTHENTICATION[instance.driver].args;
+  if (instance.driver === "antigravity") {
+    // `agy login` prints the Google link on one line, so the terminal opens it whole. The
+    // interactive start screen wraps it into separate rows, and a click opened only the first.
+    const help = await runProcess(profile.targetPath, ["--help"], {
+      env,
+      cwd,
+      timeoutMs: 5_000,
+      maxBufferBytes: 64 * 1024,
+      outputMode: "truncate",
+      allowNonZeroExit: true,
+    });
+    if (
+      help.timedOut ||
+      help.signal ||
+      !/^[ \t]+login(?:[ \t]|$)/m.test(`${help.stdout}\n${help.stderr}`)
+    )
+      args = [];
+  }
   if (instance.driver === "opencode") {
     const help = await runProcess(profile.targetPath, [...args, "--help"], {
       env,

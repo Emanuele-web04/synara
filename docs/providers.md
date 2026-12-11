@@ -878,7 +878,7 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Claude        | `claude auth login`             | Login method, browser/Apple/organization authorization      |
 | Cursor        | `cursor-agent login`            | Cursor browser authorization                                |
 | Devin         | `devin auth login`              | Devin/Windsurf/enterprise login selection and authorization |
-| Antigravity   | `agy`                           | Startup sign-in and any system credential-store consent     |
+| Antigravity   | `agy login`                     | Browser sign-in or pasted code, credential-store consent    |
 | Grok          | `grok login`                    | Browser or displayed authorization steps                    |
 | Factory Droid | `droid`                         | Startup prompts and browser/device pairing                  |
 | OpenCode      | `opencode auth login`           | Model provider selection and OAuth or API-key onboarding    |
@@ -888,6 +888,11 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
 must authenticate on that server; Synara reports this instead of changing a local account.
+
+For Antigravity, Synara runs `agy login` when `agy --help` lists it (Antigravity 1.5.17 and newer).
+It prints the Google sign-in link on one line, so the terminal opens it whole; older CLIs keep the
+interactive `agy` start screen. The sign-in terminal disables Antigravity's self-updater, as managed
+sessions and status checks already do, so the executable is not replaced during sign-in.
 
 For local OpenCode sign-in, Synara checks `auth login --help` and adds `--standalone` when supported.
 The private login server uses the selected account's home and XDG directories without connecting
