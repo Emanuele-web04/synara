@@ -71,6 +71,13 @@ jobs:
         with:
           ref: ${{ inputs.source_commit }}
 
+      # Spotlight indexes every file the job writes (node_modules, the stage,
+      # the app bundles): at the end of an Intel leg mds and its importers held
+      # the 4-core runner at a load average of 7 to 11. Nothing here searches.
+      - name: Turn off Spotlight indexing
+        if: inputs.platform == 'mac'
+        run: sudo mdutil -a -i off
+
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
@@ -136,22 +143,6 @@ jobs:
           echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
 
-      # The Swift helper reads only the checkout and Xcode, so it compiles
-      # beside the workspace install instead of inside the prepare phase (59 s
-      # there on the Intel leg). The prepare phase takes it only when the build
-      # script's own fingerprint and signature checks pass and compiles it
-      # itself otherwise (build-appsnap-helper.mjs), so a failure here is a
-      # warning, not a failed leg.
-      - name: Prebuild AppSnap helper
-        id: appsnap
-        if: inputs.platform == 'mac' && steps.checkpoint_lookup.outputs.artifact_id == ''
-        background: true
-        shell: bash
-        run: |
-          node apps/desktop/scripts/build-appsnap-helper.mjs --arch "${{ inputs.arch }}" --release \
-            --output "$RUNNER_TEMP/appsnap-prebuilt/synara-appsnap-helper" ||
-            echo "::warning::AppSnap helper prebuild failed; the prepare phase compiles it."
-
       # Source verifiers reuse shared runtime code even when packaging is restored.
       # Install locked dependencies without lifecycle scripts before reading a checkpoint.
       - name: Setup Bun
@@ -199,9 +190,6 @@ jobs:
       - name: Wait for Cua provisioning
         wait: cua
 
-      - name: Wait for the AppSnap helper prebuild
-        wait: appsnap
-
       # Stages everything the build reads besides the portable outputs, the
       # icon catalog and signing inputs (scripts/build-desktop-artifact.ts
       # --prepare-only: resources, Cua, native helpers, cloudflared and the
@@ -219,7 +207,6 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           SOURCE_TAG: ${{ inputs.source_tag }}
           LOCKFILE_SHA256: ${{ inputs.lockfile_sha256 }}
-          SYNARA_PREBUILT_APPSNAP_HELPER: ${{ runner.temp }}/appsnap-prebuilt/synara-appsnap-helper
         run: |
           set -euo pipefail
           args=(

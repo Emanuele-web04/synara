@@ -524,15 +524,27 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       if (admits(result, "true"))
         throw new Error(`${name} packaging admitted preflight=${result}.`);
   }
+  // Only the arm64 macOS leg builds its SSH runtime in the packaging job; the
+  // Intel leg sets the release time, so darwin-x64 has its own job.
   for (const platformValue of ["mac", "linux", "win"])
-    for (const build_server of ["true", "false", ""])
-      if (
-        evaluate(jobs.build_mac!.with?.build_ssh_runtime, {
-          needs: { preflight: { outputs: { build_server } } },
-          matrix: { platform: platformValue },
-        }) !== (build_server === "true" && platformValue === "mac")
-      )
-        throw new Error(`Incorrect SSH runtime admission for ${platformValue}.`);
+    for (const arch of ["arm64", "x64"])
+      for (const build_server of ["true", "false", ""])
+        if (
+          evaluate(jobs.build_mac!.with?.build_ssh_runtime, {
+            needs: { preflight: { outputs: { build_server } } },
+            matrix: { platform: platformValue, arch },
+          }) !== (build_server === "true" && platformValue === "mac" && arch === "arm64")
+        )
+          throw new Error(`Incorrect SSH runtime admission for ${platformValue} ${arch}.`);
+  const sshJobTargets = (
+    jobs.build_ssh_runtime as unknown as {
+      strategy: { matrix: { include: Array<Record<string, string>> } };
+    }
+  ).strategy.matrix.include
+    .map((leg) => `${leg.platform}-${leg.arch}`)
+    .toSorted();
+  if (JSON.stringify(sshJobTargets) !== JSON.stringify(["darwin-x64", "linux-arm64", "linux-x64"]))
+    throw new Error("Every SSH runtime outside the arm64 macOS leg needs a build_ssh_runtime leg.");
 
   // Without `needs` on their producers, packaging waits for this attempt's
   // artifacts itself and imports exactly the ID each wait resolved. The
