@@ -6257,11 +6257,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             ),
         );
         const persistInactiveSessions = Effect.gen(function* () {
-          const threadIds = yield* directory.listThreadIds();
-          yield* Effect.forEach(
-            threadIds.filter((threadId) => !activeSessionByThreadId.has(threadId)),
-            (threadId) => withBindingWriteLock(threadId, markThreadStopped(threadId, stoppedAt)),
-          );
+          const bindings = yield* directory.listBindings();
+          for (const { threadId, status, runtimePayload } of bindings) {
+            if (activeSessionByThreadId.has(threadId)) continue;
+            // Preserve lastSeenAt for historical sessions. A stale turn still needs clearing.
+            if (status === "stopped" && runtimeActiveTurnId(runtimePayload) === undefined) continue;
+            yield* withBindingWriteLock(threadId, markThreadStopped(threadId, stoppedAt));
+          }
         });
         const stopAdapters = Effect.forEach(
           activeSessionWrites,
