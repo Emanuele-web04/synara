@@ -473,7 +473,7 @@ jobs:
       source_tag: ${{ needs.preflight.outputs.source_tag }}
       lockfile_sha256: ${{ needs.preflight.outputs.lockfile_sha256 }}
       allow_unsigned_windows_publication: ${{ vars.SYNARA_ALLOW_UNSIGNED_WINDOWS_RELEASE == needs.preflight.outputs.version }}
-      build_ssh_runtime: ${{ needs.preflight.outputs.build_server == 'true' && matrix.platform == 'mac' }}
+      build_ssh_runtime: ${{ needs.preflight.outputs.build_server == 'true' && matrix.platform == 'mac' && matrix.arch == 'arm64' }}
     secrets: inherit
 
   build:
@@ -608,6 +608,9 @@ jobs:
         include:
           - { platform: linux, arch: x64, runner: ubuntu-24.04 }
           - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          # On the Intel packaging leg this build took 311 s and slowed packaging
+          # by about 75 s, so the leg that decides the release time stays clear.
+          - { platform: darwin, arch: x64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -720,8 +723,8 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      # Linux runtimes come from build_ssh_runtime, macOS runtimes from the
-      # macOS packaging legs; a missing or altered one fails publication.
+      # Linux and darwin-x64 runtimes come from build_ssh_runtime, darwin-arm64
+      # from its packaging leg; a missing or altered one fails publication.
       - name: Verify SSH runtimes
         if: needs.preflight.outputs.build_server == 'true'
         working-directory: release-assets
