@@ -5,6 +5,7 @@ import {
   saveRemoteInvitation,
 } from "./remotePairing/cli";
 import { shellQuote } from "@synara/shared/shell";
+import { closeLocalVoiceEngine } from "./localVoice";
 import { accountApiIssuer, accountStateDirectory, readAccountFile } from "./accountAuth";
 import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";

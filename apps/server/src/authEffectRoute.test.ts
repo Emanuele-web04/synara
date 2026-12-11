@@ -445,6 +445,7 @@ const VOICE_WAV_FIXTURE = Uint8Array.from(
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([
     { origin: "synara-remote://app", authorized: true, status: 500 },
+    { origin: "synara-remote://app", authorized: true, status: 400 },
     { origin: "synara-remote://app", authorized: false, status: 401 },
     { origin: "https://untrusted.example.test", authorized: true, status: 403 },
   ])(
