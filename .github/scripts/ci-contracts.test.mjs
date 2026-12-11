@@ -660,7 +660,8 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
   const viteConfig = read("../../apps/web/vite.config.ts");
   assert.ok(viteConfig.includes("createViteReactCompilerPlugin(buildSourcemap)"));
   const compilerAdapter = read("../../apps/web/scripts/react-compiler-vite.ts");
-  assert.ok(compilerAdapter.includes(".update(compilerCacheFingerprint("));
+  const compilerKey = read("../../apps/web/scripts/compiler-cache-key.ts");
+  assert.ok(compilerKey.includes(".update(compilerCacheFingerprint("));
   // Workers must compile with the plugin definition the main thread uses.
   const worker = read("../../apps/web/scripts/parallel-transform.worker.mjs");
   assert.ok(worker.includes('from "./react-compiler-plugin.mjs"'));
@@ -671,7 +672,7 @@ test("browser tests and Desktop CI use separate compiler cache namespaces", () =
     assert.ok(!pool.includes(relaxed), `the transform pool must not ${relaxed}`);
   assert.ok(compilerAdapter.includes('command === "build" && mode === "production"'));
   assert.ok(compilerAdapter.includes('process.env.VITEST === "true"'));
-  assert.ok(compilerAdapter.includes("transformCacheSalt(productionBuild, buildSourcemap)"));
+  assert.ok(compilerAdapter.includes("transformCacheSalt({ productionBuild, buildSourcemap })"));
   assert.ok(!workflow.includes("web-transform-fallback"));
   const browserSetup = jobs.browser.steps.find((step) => step.name === "Setup workspace").with;
   assert.equal(

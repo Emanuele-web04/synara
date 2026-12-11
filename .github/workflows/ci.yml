@@ -337,6 +337,14 @@ jobs:
           scope: "web"
           web-transform-cache: browser-${{ matrix.cache }}-${{ strategy.job-index }}
 
+      # Bun compiles ChatView and Sidebar into this cache while Chromium installs
+      # and Vite starts; the tests wait for those entries and reuse them.
+      - name: Pre-compile the slowest React Compiler modules
+        id: compiler-prewarm
+        if: steps.changes.outputs.code == 'true'
+        background: true
+        run: node apps/web/scripts/prewarm-transform-cache.ts
+
       - name: Wait for Chromium cache
         wait: chromium-cache
 
@@ -389,6 +397,9 @@ jobs:
               VITEST_BROWSER_CACHE_DIR: node_modules/.vite-ci-b
               VITEST_BROWSER_CHAT_SLICE: ${{ matrix.sliceB }}
             run: bun run --cwd apps/web test:browser:ci -- --project=${{ matrix.projectB }} --shard=${{ matrix.shardB }}
+
+      - name: Wait for the React Compiler pre-compile
+        wait: compiler-prewarm
 
       # Keeps this lane's compiled modules for main or this pull request's next run.
       - name: Save web transform cache

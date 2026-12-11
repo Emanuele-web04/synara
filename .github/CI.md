@@ -159,6 +159,35 @@ Core guard (`unit-core-compiler`) and the Desktop production build
 
 Setup logs `Restored compiler cache entries: N from main, M in total`.
 
+### ChatView and Sidebar pre-compile
+
+A lane whose archive lacks the current `ChatView.tsx` or `Sidebar.tsx` (any
+push that edits them) used to compile them inside a test process after the
+Chromium install and Vite startup. `apps/web/scripts/prewarm-transform-cache.ts`
+runs as a background step from setup to the transform cache save. Node
+computes each key as the lane's Vitest will and holds the entry's claim, so a
+test process waits for the entry instead of compiling. Bun compiles; nothing it
+compiled is published unless its entry for `BranchToolbar.tsx` is
+byte-identical to Node's. Only a module the lane's archive held an older
+compile of is pre-compiled. A killed child or parent leaves the module to the
+tests, which compile it as before.
+
+Mac, one ChatView case, every other module cached, ranges over repeated runs:
+
+| Run                                 | Wall (s) | ChatView in the test  |
+| ----------------------------------- | -------: | --------------------- |
+| Test compiles both                  |    47–51 | compiled in 33–36 s   |
+| Pre-compile started beside the test |    15–21 | waited 7–11 s, reused |
+| Pre-compile finished first          |      6–7 | reused                |
+| Bun child or parent killed at 5 s   |    48–69 | compiled (as before)  |
+
+Bun took 13.5 s against Node's 35.1 s for the canary and both modules, with
+byte-identical entries; peak 6.7 GB with its heap sized for 3 GB (16 GB
+without), Node 3.9 GB. Unmeasured on hosted Linux, where the test compile took
+60–80 s, including memory beside two Vitest processes and Chromium. Logs show
+`[prewarm] …: published` and `[transform-cache] …: waited N s for another
+process; reused its entry`.
+
 ### Hot-path compiler event cache
 
 `apps/web/src/test/compilerEventCache.ts` replays the Core guard's compiler
