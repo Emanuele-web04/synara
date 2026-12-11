@@ -6,7 +6,8 @@
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
 import { SpaceId } from "@synara/contracts";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 
 import { MATES_ON } from "../betaFeatures";
 import {
