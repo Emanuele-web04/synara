@@ -544,6 +544,10 @@
       "types": "./src/cloudflared.ts",
       "import": "./src/cloudflared.ts"
     },
+    "./remotePairing": {
+      "types": "./src/remotePairing.ts",
+      "import": "./src/remotePairing.ts"
+    },
     "./groupThreadState": {
       "types": "./src/groupThreadState.ts",
       "import": "./src/groupThreadState.ts"

@@ -132,13 +132,14 @@ raising a single limit would not establish support for unlimited connections.
 Run on the execution host, against its existing verified loopback server, using its configured home directory and Node 24. These commands use the same owner RPC and capability gate as Settings; they do not edit trust databases directly.
 
 ```sh
+synara --home-dir /path/to/isolated-home remote code
 synara --home-dir /path/to/isolated-home remote invite --output /private/path/invitation.json
 synara --home-dir /path/to/isolated-home remote list
 synara --home-dir /path/to/isolated-home remote approve --invite-id INVITE_ID --device-jkt EXACT_REQUESTING_JKT
 synara --home-dir /path/to/isolated-home remote reject --invite-id INVITE_ID
 ```
 
-The invitation file is created exclusively with mode `0600`; its secret is not printed. If a response is lost, inspect the host state before retrying. An existing invitation file is never overwritten. Where the loopback server requires a bootstrap token, use its existing `SYNARA_AUTH_TOKEN` environment configuration.
+`remote code` is the Settings **Connect a device** flow for a host without a screen: it creates the same single-use code, prints it with the root fingerprint, the `synara://connect` link and, on a terminal, a QR code for the phone, then waits until the device joins or needs approval. It refuses while an earlier request still waits for approval, because a new code would withdraw it. [docs/vps.md](vps.md) walks through a Linux server setup. The invitation file is created exclusively with mode `0600`; its secret is not printed. If a response is lost, inspect the host state before retrying. An existing invitation file is never overwritten. Where the loopback server requires a bootstrap token, use its existing `SYNARA_AUTH_TOKEN` environment configuration.
 
 ## Continue a settled conversation and Git workspace on another computer
 

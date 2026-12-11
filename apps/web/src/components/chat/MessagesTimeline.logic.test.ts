@@ -308,6 +308,37 @@ describe("computeStableMessagesTimelineRows", () => {
     },
   );
 
+  it("refreshes a Code Mode row when a nested MCP call changes status", () => {
+    const entry = {
+      id: "execute",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      label: "Execute",
+      tone: "tool" as const,
+      mcpServer: "linear",
+      nestedToolCalls: [{ tool: "linear.list_issues", status: "running" }],
+    };
+    const row: WorkTimelineRow = {
+      kind: "work",
+      id: "execute",
+      createdAt: entry.createdAt,
+      groupedEntries: [entry],
+    };
+    const first = computeStableMessagesTimelineRows([row], emptyStableRows());
+    const next: WorkTimelineRow = {
+      ...row,
+      groupedEntries: [
+        { ...entry, nestedToolCalls: [{ tool: "linear.list_issues", status: "completed" }] },
+      ],
+    };
+    expect(computeStableMessagesTimelineRows([next], first).result[0]).toBe(next);
+    const unchanged: WorkTimelineRow = {
+      ...next,
+      groupedEntries: [{ ...next.groupedEntries[0]! }],
+    };
+    const settled = computeStableMessagesTimelineRows([next], first);
+    expect(computeStableMessagesTimelineRows([unchanged], settled).result[0]).toBe(next);
+  });
+
   const runningLiveActivity = {
     state: "running_tool" as const,
     label: "Bash",
