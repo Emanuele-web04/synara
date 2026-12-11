@@ -71,6 +71,13 @@ jobs:
         with:
           ref: ${{ inputs.source_commit }}
 
+      # Spotlight indexes every file the job writes (node_modules, the stage,
+      # the app bundles): at the end of an Intel leg mds and its importers held
+      # the 4-core runner at a load average of 7 to 11. Nothing here searches.
+      - name: Turn off Spotlight indexing
+        if: inputs.platform == 'mac'
+        run: sudo mdutil -a -i off
+
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
@@ -602,6 +609,7 @@ jobs:
         shell: bash
         run: |
           uptime
-          ps -Ao pid,ppid,%cpu,%mem,etime,command -r | head -40
+          ps -Ao pid,ppid,%cpu,%mem,etime,command -r > "$RUNNER_TEMP/ps.txt"
+          head -25 "$RUNNER_TEMP/ps.txt"
           df -h "$RUNNER_TEMP" | tail -1
           du -sh "$RUNNER_TEMP" 2>/dev/null || true
