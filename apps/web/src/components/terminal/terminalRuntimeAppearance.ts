@@ -310,12 +310,30 @@ const THEME_SIGNATURE_VARS = [
   "--app-terminal-surface",
   "--color-token-terminal-foreground",
   "--color-text-foreground",
+  "--color-text-foreground-secondary",
+  "--color-text-foreground-tertiary",
   "--foreground",
   "--color-text-accent",
-  "--color-token-terminal-ansi-red",
-  "--color-token-terminal-ansi-green",
+  "--color-accent-blue",
+  "--color-accent-purple",
+  "--color-decoration-added",
+  "--color-decoration-deleted",
+  "--warning",
+  "--color-token-terminal-ansi-black",
   "--color-token-terminal-ansi-blue",
+  "--color-token-terminal-ansi-bright-black",
+  "--color-token-terminal-ansi-bright-blue",
+  "--color-token-terminal-ansi-bright-cyan",
+  "--color-token-terminal-ansi-bright-green",
+  "--color-token-terminal-ansi-bright-magenta",
+  "--color-token-terminal-ansi-bright-red",
+  "--color-token-terminal-ansi-bright-white",
+  "--color-token-terminal-ansi-bright-yellow",
+  "--color-token-terminal-ansi-cyan",
+  "--color-token-terminal-ansi-green",
   "--color-token-terminal-ansi-magenta",
+  "--color-token-terminal-ansi-red",
+  "--color-token-terminal-ansi-white",
   "--color-token-terminal-ansi-yellow",
   "--color-token-scrollbar-slider-background",
   "--color-token-scrollbar-slider-hover-background",
@@ -340,6 +358,10 @@ export function terminalThemeFromApp(): ITheme {
   if (cachedThemeResult && cachedThemeResult.key === cacheKey) {
     return cachedThemeResult.theme;
   }
+  // Complex color resolution depends on the whole custom-property environment
+  // (for example color-mix over --color-text-accent), not just the literal probe
+  // input. Do not let those results survive a theme signature change.
+  normalizedColorCache.clear();
 
   const fallbackTheme = isDark ? DARK_TERMINAL_THEME_FALLBACK : LIGHT_TERMINAL_THEME_FALLBACK;
   const foregroundFallback = fallbackTheme.foreground;

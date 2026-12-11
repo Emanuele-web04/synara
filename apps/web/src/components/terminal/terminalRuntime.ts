@@ -74,8 +74,8 @@ const MAX_IMMEDIATE_SNAPSHOT_RECOVERY_RETRIES = 3;
 const TERMINAL_TEXT_ENCODER = new TextEncoder();
 const TERMINAL_PARKING_CONTAINER_ID = "synara-terminal-parking";
 
-// Track active WebGL-backed terminals so hiding a compact bottom terminal can
-// keep its GPU context warm (instant reopen on Linux/Wayland/Mesa without
+// Track active WebGL-backed terminals so a hidden terminal can keep a bounded
+// warm GPU context pool (instant reopen on Linux/Wayland/Mesa without
 // context-creation stalls) while strictly staying under Chromium's context cap.
 const activeWebglEntries = new Set<TerminalRuntimeEntry>();
 
@@ -680,7 +680,7 @@ function disposeWebglAddon(entry: TerminalRuntimeEntry): void {
 function evictHiddenWebglContextsIfNeeded(): void {
   if (activeWebglEntries.size < MAX_WARM_WEBGL_CONTEXTS) return;
   for (const candidate of activeWebglEntries) {
-    if (!candidate.viewState.isVisible) {
+    if (!isEntryActivelyVisible(candidate)) {
       disposeWebglAddon(candidate);
       if (activeWebglEntries.size < MAX_WARM_WEBGL_CONTEXTS) {
         return;
@@ -696,7 +696,7 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
     suggestedRendererType === "dom" ||
     entry.webglAddon !== null ||
     entry.webglLoadFrame !== null ||
-    !entry.viewState.isVisible
+    !isEntryActivelyVisible(entry)
   ) {
     return;
   }
@@ -708,7 +708,7 @@ function maybeLoadWebglAddon(entry: TerminalRuntimeEntry): void {
       !ENABLE_TERMINAL_WEBGL ||
       suggestedRendererType === "dom" ||
       entry.webglAddon !== null ||
-      !entry.viewState.isVisible
+      !isEntryActivelyVisible(entry)
     ) {
       return;
     }
@@ -1518,9 +1518,9 @@ export function updateRuntimeViewState(
     } else if (!nextViewState.isVisible && wasVisible) {
       cancelScheduledVisualResize(entry);
       stopVisibilityRecovery(entry);
-      // Keep the WebGL context warm while under the global pool cap so toggling
-      // a compact bottom terminal off/on doesn't stall recreating GPU state on
-      // Linux/Mesa; contexts over the cap are evicted lazily on next open.
+      // Keep the WebGL context warm while under the global pool cap so hide/show
+      // doesn't stall recreating GPU state on Linux/Mesa; hidden contexts are
+      // evicted first when another terminal needs GPU capacity.
       if (activeWebglEntries.size > MAX_WARM_WEBGL_CONTEXTS) {
         disposeWebglAddon(entry);
       }

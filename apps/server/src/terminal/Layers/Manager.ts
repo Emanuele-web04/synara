@@ -2289,9 +2289,10 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     }
 
     this.subprocessPollInFlight = true;
-    // Capture the whole process tree once per cycle. POSIX uses one `ps`; Windows
-    // uses one persistent observer process. Every running terminal is then
-    // inspected synchronously against the same immutable snapshot.
+    // Capture the whole process tree once per cycle. Linux reads `/proc`, other
+    // POSIX hosts use one `ps`, and Windows uses one persistent observer process.
+    // Every running terminal is then inspected synchronously against the same
+    // immutable snapshot.
     const sharedChildrenMap = this.processSnapshotObserver
       ? await this.processSnapshotObserver.capture()
       : this.useDefaultSubprocessChecker && process.platform !== "win32"
