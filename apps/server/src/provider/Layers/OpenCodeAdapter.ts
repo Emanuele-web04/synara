@@ -28,6 +28,7 @@ import {
   type UserInputQuestion,
 } from "@synara/contracts";
 import { Cause, Deferred, Effect, Exit, Layer, Option, Queue, Ref, Scope, Stream } from "effect";
+import * as Semaphore from "effect/Semaphore";
 import type {
   AssistantMessage,
   OpencodeClient,
@@ -206,6 +207,18 @@ interface OpenCodeResumeCursor {
   readonly harnessPolicyDelivery?: OpenCodeHarnessPolicyDelivery;
 }
 
+interface OpenCodeNativeAbortTarget {
+  readonly client: OpencodeClient;
+  readonly openCodeSessionId: string;
+}
+
+interface OpenCodeNativeAbortState {
+  // Native sessions a shared or external server has not confirmed aborted.
+  // A later stop or restart retries them instead of replaying the old failure.
+  pending: ReadonlyArray<OpenCodeNativeAbortTarget>;
+  readonly retryLock: Semaphore.Semaphore;
+}
+
 interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   harnessPolicyDelivered?: boolean;
   pendingHarnessPolicyTurnId: TurnId | undefined;
@@ -294,7 +307,10 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
   activeAgent: string | undefined;
   activeVariant: string | undefined;
   readonly stopped: Ref.Ref<boolean>;
+  /** Local teardown result: event reader, session scope, and gateway lease. */
   readonly stopOutcome: Deferred.Deferred<void>;
+  /** Shared with child contexts so a later stop retries the whole tree. */
+  readonly nativeAbort: OpenCodeNativeAbortState;
   readonly eventsAbortController: AbortController;
   readonly eventsReady: Deferred.Deferred<void>;
   nativeTranscriptNeedsReconciliation: boolean;
@@ -1546,7 +1562,6 @@ const retireOpenCodeContext = (
   beforeRelease?: Effect.Effect<void>,
   options?: {
     readonly waitForCurrentRelease?: boolean;
-    readonly requiresNativeAbort?: boolean;
   },
 ) =>
   Effect.uninterruptibleMask((restore) =>
@@ -1561,19 +1576,13 @@ const retireOpenCodeContext = (
       }
       yield* restore(whileRetiring).pipe(
         // Cancellation of the provider request must still close the local scope.
-        Effect.onExit((abortExit) =>
+        Effect.onExit(() =>
           releaseOpenCodeSessionResources(context, beforeRelease).pipe(
-            Effect.onExit((releaseExit) => {
-              const failures = [
-                ...(options?.requiresNativeAbort && Exit.isFailure(abortExit)
-                  ? abortExit.cause.reasons
-                  : []),
-                ...(Exit.isFailure(releaseExit) ? releaseExit.cause.reasons : []),
-              ];
-              const outcome =
-                failures.length > 0 ? Exit.failCause(Cause.fromReasons(failures)) : Exit.void;
-              return Deferred.done(context.stopOutcome, outcome).pipe(Effect.asVoid);
-            }),
+            // Native abort failures stay out of this one-shot result: they are
+            // retried through `nativeAbort`, while a failed release cannot be.
+            Effect.onExit((releaseExit) =>
+              Deferred.done(context.stopOutcome, releaseExit).pipe(Effect.asVoid),
+            ),
           ),
         ),
       );
@@ -1581,45 +1590,113 @@ const retireOpenCodeContext = (
     }),
   );
 
+const failOnAnyOpenCodeExitFailure = <E>(
+  exits: ReadonlyArray<Exit.Exit<unknown, E>>,
+): Effect.Effect<void, E> => {
+  const failures = exits.flatMap((exit) => (Exit.isFailure(exit) ? exit.cause.reasons : []));
+  return failures.length > 0 ? Effect.failCause(Cause.fromReasons(failures)) : Effect.void;
+};
+
+const abortOpenCodeNativeSession = (target: OpenCodeNativeAbortTarget) =>
+  runOpenCodeSdk("session.abort", (signal) =>
+    target.client.session.abort({ sessionID: target.openCodeSessionId }, { signal }),
+  );
+
+// A shared or external process can keep running native work after its client
+// connection closes, so only the provider's acknowledgement retires a target.
+// Every unacknowledged target stays pending for the next stop or restart.
+const requireOpenCodeNativeAbortAcknowledgement = (
+  state: OpenCodeNativeAbortState,
+  targets: ReadonlyArray<OpenCodeNativeAbortTarget>,
+) =>
+  Effect.forEach(
+    targets,
+    (target) =>
+      abortOpenCodeNativeSession(target).pipe(
+        Effect.flatMap((result) => {
+          if (result.data === true) {
+            return Effect.sync(() => {
+              state.pending = state.pending.filter((pending) => pending !== target);
+            });
+          }
+          const cause = { data: result.data === false ? false : null };
+          return Effect.fail(
+            new OpenCodeRuntimeError({
+              operation: "session.abort",
+              detail: openCodeRuntimeErrorDetail(cause),
+              cause,
+            }),
+          );
+        }),
+        Effect.orDie,
+        Effect.exit,
+      ),
+    { concurrency: "unbounded" },
+  ).pipe(Effect.flatMap(failOnAnyOpenCodeExitFailure));
+
+const retryPendingOpenCodeNativeAborts = (state: OpenCodeNativeAbortState) =>
+  state.retryLock.withPermits(1)(
+    Effect.suspend(() => {
+      const pending = state.pending;
+      if (pending.length === 0) return Effect.succeed(false);
+      return requireOpenCodeNativeAbortAcknowledgement(state, pending).pipe(Effect.as(true));
+    }),
+  );
+
+/**
+ * Retires a context and its native sessions. Resolves `true` only when this
+ * call confirmed a native abort that an earlier stop could not.
+ */
 const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   context: OpenCodeSessionContext,
   beforeRelease?: Effect.Effect<void>,
 ) {
-  const abort = (target: OpenCodeSessionContext) =>
-    runOpenCodeSdk("session.abort", (signal) =>
-      target.client.session.abort({ sessionID: target.openCodeSessionId }, { signal }),
-    ).pipe(
-      Effect.flatMap((result) => {
-        if (context.ownsServerProcess || result.data === true) return Effect.void;
-        const cause = { data: result.data === false ? false : null };
-        return Effect.fail(
-          new OpenCodeRuntimeError({
-            operation: "session.abort",
-            detail: openCodeRuntimeErrorDetail(cause),
-            cause,
-          }),
-        );
+  const children: ReadonlyArray<OpenCodeNativeAbortTarget> = [...context.subagentSessions.values()];
+  if (context.ownsServerProcess) {
+    // Closing the private process scope stops its native work; abort is best effort.
+    const abort = (target: OpenCodeNativeAbortTarget) =>
+      abortOpenCodeNativeSession(target).pipe(Effect.ignore({ log: true }));
+    yield* retireOpenCodeContext(
+      context,
+      Effect.gen(function* () {
+        yield* Effect.forEach(children, abort, { concurrency: "unbounded", discard: true });
+        yield* abort(context);
       }),
-      context.ownsServerProcess ? Effect.ignore({ log: true }) : Effect.orDie,
-      Effect.exit,
+      beforeRelease,
     );
-  yield* retireOpenCodeContext(
-    context,
-    Effect.gen(function* () {
-      const childAborts = yield* Effect.forEach(context.subagentSessions.values(), abort, {
-        concurrency: "unbounded",
-      });
-      const rootAbort = yield* abort(context);
-      const failures = [...childAborts, rootAbort].flatMap((exit) =>
-        Exit.isFailure(exit) ? exit.cause.reasons : [],
-      );
-      if (failures.length > 0) return yield* Effect.failCause(Cause.fromReasons(failures));
-    }),
-    beforeRelease,
-    // A shared or external process can keep running native work after its
-    // client connection closes. Require the provider's abort acknowledgement.
-    { requiresNativeAbort: !context.ownsServerProcess },
+    return false;
+  }
+
+  const state = context.nativeAbort;
+  let retiredByThisCall = false;
+  const retired = yield* Effect.exit(
+    retireOpenCodeContext(
+      context,
+      Effect.suspend(() => {
+        retiredByThisCall = true;
+        state.pending = [...children, context];
+        return Effect.all(
+          [
+            Effect.exit(requireOpenCodeNativeAbortAcknowledgement(state, children)),
+            Effect.exit(requireOpenCodeNativeAbortAcknowledgement(state, [context])),
+          ],
+          { concurrency: 1 },
+        ).pipe(Effect.flatMap(failOnAnyOpenCodeExitFailure));
+      }),
+      beforeRelease,
+    ),
   );
+  if (Exit.isFailure(retired) && Cause.hasInterrupts(retired.cause)) {
+    return yield* Effect.failCause(retired.cause);
+  }
+  // The first stop reports its own abort failures. A later stop or restart
+  // retries them so one rejected abort cannot retain the thread forever. A
+  // failed local teardown is still reported, since nothing here can retry it.
+  const retried = retiredByThisCall
+    ? Exit.succeed(false)
+    : yield* Effect.exit(retryPendingOpenCodeNativeAborts(state));
+  yield* failOnAnyOpenCodeExitFailure([retired, retried]);
+  return Exit.isSuccess(retried) && retried.value;
 });
 
 export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
@@ -1708,7 +1785,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           // interaction that lives on the child's own thread, so retire those
           // children explicitly, as the unexpected-exit path does.
           yield* retireInteractionOwningChildren(context, "Session stopped.");
-          yield* stopOpenCodeContext(context, beforeRelease);
+          return yield* stopOpenCodeContext(context, beforeRelease);
         });
 
       const stopAllOpenCodeSessions = Effect.fn("stopAllOpenCodeSessions")(function* () {
@@ -4891,6 +4968,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   activeVariant: undefined,
                   stopped: yield* Ref.make(false),
                   stopOutcome: yield* Deferred.make<void>(),
+                  nativeAbort: { pending: [], retryLock: yield* Semaphore.make(1) },
                   sessionScope: started.sessionScope,
                   eventsAbortController: new AbortController(),
                   eventsReady: yield* Deferred.make<void>(),
@@ -5389,13 +5467,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           const context = sessions.get(threadId);
           if (!context) return;
           const wasStopped = yield* Ref.get(context.stopped);
-          yield* stopOpenCodeContextTree(
+          // A stop whose native abort failed retained the context without an
+          // exit event. The retry that confirms the abort reports the exit.
+          const confirmedRetainedAbort = yield* stopOpenCodeContextTree(
             context,
             settleAllOpenCodeBackgroundTasks(context, { status: "stopped" }),
           );
           if (sessions.get(threadId) !== context) return;
           sessions.delete(threadId);
-          if (!wasStopped) {
+          if (!wasStopped || confirmedRetainedAbort) {
             yield* emit(context, {
               ...buildEventBase({ threadId }),
               type: "session.exited",

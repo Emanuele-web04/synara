@@ -473,6 +473,25 @@ function startFullAccess(adapter: TestAdapter, threadId: ThreadId) {
   return adapter.startSession({ provider: "opencode", threadId, runtimeMode: "full-access" });
 }
 
+function startOnServer(
+  adapter: TestAdapter,
+  threadId: ThreadId,
+  serverKind: "external" | "shared",
+) {
+  return adapter.startSession({
+    provider: "opencode",
+    threadId,
+    runtimeMode: "full-access",
+    ...(serverKind === "external"
+      ? { providerOptions: { opencode: { serverUrl: "http://127.0.0.1:9998" } } }
+      : {}),
+  });
+}
+
+function isRetained(adapter: OpenCodeAdapterShape, threadId: ThreadId) {
+  return adapter.hasRetainedSession?.(threadId) ?? Effect.die("hasRetainedSession is required");
+}
+
 function retirementDefects(exit: Exit.Exit<unknown, unknown>): readonly unknown[] {
   return Exit.isFailure(exit)
     ? exit.cause.reasons.map((reason) => (Cause.isDieReason(reason) ? reason.defect : reason))
@@ -3048,7 +3067,12 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       );
 
       expect(Boolean(runtime.connectCalls[0]?.poolIsolationKey)).toBe(serverKind === "private");
-      expect(runtime.abortCalls).toEqual([{ sessionID: "opencode-session-1" }]);
+      // Layer shutdown retries the unconfirmed abort once more before reporting it.
+      expect(runtime.abortCalls).toEqual(
+        Array.from({ length: serverKind === "private" ? 1 : 2 }, () => ({
+          sessionID: "opencode-session-1",
+        })),
+      );
       expect(scopeCloseCount).toBe(1);
       expect(stopExit).toBeDefined();
       expect(Exit.isFailure(stopExit ?? Exit.void)).toBe(serverKind !== "private");
@@ -3070,6 +3094,151 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       }
     },
   );
+
+  const rejectedNativeAbort = { operation: "session.abort", detail: "Native abort was rejected" };
+
+  it.each(["external", "shared"] as const)(
+    "retries a rejected native abort on the next Stop on OpenCode %s servers",
+    async (serverKind) => {
+      const threadId = asThreadId(`thread-retry-native-abort-stop-${serverKind}`);
+      let rejectAbort = true;
+      let scopeCloseCount = 0;
+      const runtime = createMockOpenCodeRuntime({
+        abortBarrier: async () => {
+          if (rejectAbort) throw new Error("Native abort was rejected");
+        },
+        onScopeClose: () => {
+          scopeCloseCount += 1;
+        },
+      });
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const exitEvents = yield* adapter.streamEvents.pipe(
+            Stream.filter(
+              (event) => event.threadId === threadId && event.type === "session.exited",
+            ),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* startOnServer(adapter, threadId, serverKind);
+          yield* sendTestTurn(adapter, threadId, "Start work", "openai/gpt-5");
+
+          // Each attempt asks the provider again and reports its own failure.
+          for (const attempt of [1, 2]) {
+            const stopped = yield* Effect.exit(adapter.stopSession(threadId));
+            expect(Exit.isFailure(stopped)).toBe(true);
+            if (Exit.isFailure(stopped)) {
+              expect(Cause.squash(stopped.cause)).toMatchObject(rejectedNativeAbort);
+            }
+            expect(runtime.abortCalls).toHaveLength(attempt);
+            expect(yield* adapter.hasSession(threadId)).toBe(false);
+            expect(yield* isRetained(adapter, threadId)).toBe(true);
+          }
+
+          rejectAbort = false;
+          yield* adapter.stopSession(threadId);
+
+          expect(runtime.abortCalls).toEqual(
+            Array.from({ length: 3 }, () => ({ sessionID: "opencode-session-1" })),
+          );
+          expect(yield* isRetained(adapter, threadId)).toBe(false);
+          expect(Array.from(yield* Fiber.join(exitEvents))).toMatchObject([
+            { type: "session.exited", payload: { exitKind: "graceful" } },
+          ]);
+          // Local teardown ran once, on the first attempt.
+          expect(scopeCloseCount).toBe(1);
+        }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
+      );
+      // Layer shutdown has nothing left to retry.
+      expect(runtime.abortCalls).toHaveLength(3);
+    },
+  );
+
+  it.each(["external", "shared"] as const)(
+    "retries a rejected native abort before restarting on OpenCode %s servers",
+    async (serverKind) => {
+      const threadId = asThreadId(`thread-retry-native-abort-start-${serverKind}`);
+      let rejectAbort = true;
+      const runtime = createMockOpenCodeRuntime({
+        sessionCreateId: (index) => `opencode-session-${index + 1}`,
+        abortBarrier: async () => {
+          if (rejectAbort) throw new Error("Native abort was rejected");
+        },
+      });
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          yield* startOnServer(adapter, threadId, serverKind);
+          yield* sendTestTurn(adapter, threadId, "Start work", "openai/gpt-5");
+          expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
+
+          // The old native session may still be running, so a restart that
+          // cannot confirm the abort fails without opening a second session.
+          const blocked = yield* Effect.exit(startOnServer(adapter, threadId, serverKind));
+          expect(Exit.isFailure(blocked)).toBe(true);
+          if (Exit.isFailure(blocked)) {
+            expect(Cause.squash(blocked.cause)).toMatchObject(rejectedNativeAbort);
+          }
+          expect(runtime.connectCalls).toHaveLength(1);
+          expect(yield* isRetained(adapter, threadId)).toBe(true);
+
+          rejectAbort = false;
+          yield* startOnServer(adapter, threadId, serverKind);
+
+          expect(runtime.abortCalls).toEqual(
+            Array.from({ length: 3 }, () => ({ sessionID: "opencode-session-1" })),
+          );
+          expect(runtime.connectCalls).toHaveLength(2);
+          expect(yield* adapter.hasSession(threadId)).toBe(true);
+          expect((yield* adapter.listSessions()).map((session) => session.threadId)).toEqual([
+            threadId,
+          ]);
+        }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
+      );
+    },
+  );
+
+  it("lets a concurrent Stop confirm the abort when the first caller is interrupted on a shared server", async () => {
+    const abortEntered = Deferred.makeUnsafe<void>();
+    let scopeCloseCount = 0;
+    const runtime = createMockOpenCodeRuntime({
+      abortBarrier: async () => {
+        if (Effect.runSync(Deferred.isDone(abortEntered))) return;
+        Effect.runSync(Deferred.succeed(abortEntered, undefined));
+        return await new Promise<void>(() => {});
+      },
+      onScopeClose: () => {
+        scopeCloseCount += 1;
+      },
+    });
+    const threadId = asThreadId("thread-concurrent-stop-interrupted-shared");
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* startFullAccess(adapter, threadId);
+        const first = yield* Effect.forkChild(adapter.stopSession(threadId));
+        yield* Deferred.await(abortEntered);
+        const second = yield* Effect.forkChild(adapter.stopSession(threadId));
+
+        yield* Fiber.interrupt(first);
+        const interrupted = yield* Fiber.await(first);
+        expect(Exit.isFailure(interrupted)).toBe(true);
+        if (Exit.isFailure(interrupted))
+          expect(Cause.hasInterruptsOnly(interrupted.cause)).toBe(true);
+        // The interrupted abort is unconfirmed, so the waiting Stop asks again.
+        yield* Fiber.join(second);
+        expect(scopeCloseCount).toBe(1);
+        expect(runtime.abortCalls).toHaveLength(2);
+        expect(yield* isRetained(adapter, threadId)).toBe(false);
+      }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
+    );
+    expect(runtime.connectCalls[0]?.poolIsolationKey).toBeUndefined();
+  });
 
   it.each(["Stop all", "layer disposal"] as const)(
     "preserves every proof failure and closes healthy sessions during %s",
