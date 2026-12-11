@@ -2777,6 +2777,54 @@ describe("resolveQueuedSteerGateTransition", () => {
     expect(transition).toEqual({ kind: "clear" });
   });
 
+  it("keeps holding through the interrupt when the steer was sent before its turn started", () => {
+    // Armed with no turn yet: the idle phase is the wait for the first turn.
+    const preStart = { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: null };
+    const waiting = resolveQueuedSteerGateTransition({
+      gate: preStart,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now,
+    });
+    expect(waiting).toMatchObject({ kind: "hold", gate: { sawInterruptGap: false } });
+    if (waiting.kind !== "hold") throw new Error("expected hold");
+
+    const firstTurn = resolveQueuedSteerGateTransition({
+      gate: waiting.gate,
+      phase: "running",
+      sessionErrored: false,
+      activeTurnId: "turn-1",
+      now: now + 100,
+    });
+    expect(firstTurn).toEqual({
+      kind: "hold",
+      gate: { sawInterruptGap: false, gapStartedAt: null, armedActiveTurnId: "turn-1" },
+      expiresInMs: null,
+    });
+    if (firstTurn.kind !== "hold") throw new Error("expected hold");
+
+    const interruptGap = resolveQueuedSteerGateTransition({
+      gate: firstTurn.gate,
+      phase: "ready",
+      sessionErrored: false,
+      activeTurnId: null,
+      now: now + 200,
+    });
+    expect(interruptGap).toMatchObject({ kind: "hold", gate: { sawInterruptGap: true } });
+    if (interruptGap.kind !== "hold") throw new Error("expected hold");
+
+    expect(
+      resolveQueuedSteerGateTransition({
+        gate: interruptGap.gate,
+        phase: "running",
+        sessionErrored: false,
+        activeTurnId: "turn-2",
+        now: now + 300,
+      }),
+    ).toEqual({ kind: "clear" });
+  });
+
   it("clears on session error or disconnect so the queue cannot stall", () => {
     expect(
       resolveQueuedSteerGateTransition({
