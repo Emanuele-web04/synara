@@ -12,7 +12,10 @@ import { spawnProcess as spawnPlatformProcess } from "@synara/shared/processRunt
 
 import { buildProviderChildEnvironment } from "../providerChildEnvironment.ts";
 import { capHistoryBytes } from "../terminal/terminalHistory.ts";
-import { teardownChildProcessTree } from "./supervisedProcessTeardown.ts";
+import {
+  teardownChildProcessTree,
+  teardownProviderProcessTree,
+} from "./supervisedProcessTeardown.ts";
 
 const PROVIDER = "antigravity" as const;
 const MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
@@ -188,7 +191,15 @@ export async function runAntigravityHelperProcess(
             ? `Antigravity helper timed out after ${timeoutMs}ms: ${command} ${args.join(" ")}`
             : "Antigravity helper requested interactive input";
       // Wait for the supervised teardown before returning output or releasing the caller's cwd.
-      void teardownChildProcessTree(child).then(
+      // A cancelled quota read has no chat state to flush. Keep the full
+      // process-tree exit check, but don't spend the session grace period on it.
+      const teardown =
+        reason === "abort" && process.platform === "darwin"
+          ? teardownChildProcessTree(child, (input) =>
+              teardownProviderProcessTree({ ...input, termGraceMs: 150 }),
+            )
+          : teardownChildProcessTree(child);
+      void teardown.then(
         (result) =>
           finish(() => {
             if (result.signalErrors.length > 0) {
