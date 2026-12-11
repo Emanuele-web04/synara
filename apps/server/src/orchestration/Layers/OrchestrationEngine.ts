@@ -2259,12 +2259,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandType: ORCHESTRATION_WS_METHODS.repairState,
               detail: "Failed to rebuild local projections from the saved event history.",
             });
-          }).pipe(
-            // Replay can rewrite rows while every cursor lands back where it was,
-            // so a shell snapshot memoized before or during repair (or a partial
-            // replay a failed restore left behind) must not be served after it.
-            Effect.ensuring(projectionSnapshotQuery.invalidateShellSnapshotMemo?.() ?? Effect.void),
-          ),
+          }),
         );
       }),
     );
