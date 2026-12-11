@@ -127,8 +127,10 @@ open chat tab when available. On macOS, closing the window then hides it: the ap
 running chats stay active, and the Dock icon brings the window back. On Windows and Linux, closing
 the window quits after the same question. If no page can show the question, Synara skips it and
 quits; it never falls back to a native alert. The quit dialog lists work running on this desktop
-and offers to resume eligible turns on the next launch. Work on a remote computer keeps running,
-and chats you explicitly stopped stay stopped. On macOS and Linux, a SIGINT or SIGTERM from a
+and offers to resume eligible turns on the next launch. Background-only tasks are listed but do
+not resume automatically. Synara verifies the work against its local backend and asks again if
+new work appeared before you confirmed. Work on a remote computer keeps running, and chats you
+explicitly stopped stay stopped. On macOS and Linux, a SIGINT or SIGTERM from a
 terminal or a script, such as `bun run canary:stop`, shuts the app down without asking.
 
 After an unexpected server shutdown, Synara automatically continues ordinary chats that

@@ -507,8 +507,10 @@ export const readPendingQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
-    const claimed = yield* readQuitResumeRecord(quitResumeClaimPath(path));
-    return claimed.kind === "absent" ? yield* readQuitResumeRecord(path) : claimed;
+    const pending = yield* readQuitResumeRecord(path);
+    return pending.kind === "absent"
+      ? yield* readQuitResumeRecord(quitResumeClaimPath(path))
+      : pending;
   });
 
 /**
@@ -523,15 +525,17 @@ export const claimQuitResumeRecord = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const claimedPath = quitResumeClaimPath(path);
-    const previousClaim = yield* readQuitResumeRecord(claimedPath);
-    if (previousClaim.kind !== "absent") {
-      return { ...previousClaim, claimPath: claimedPath };
+    const pending = yield* readQuitResumeRecord(path);
+    if (pending.kind === "unavailable") return pending;
+    if (pending.kind === "absent") {
+      const previousClaim = yield* readQuitResumeRecord(claimedPath);
+      return previousClaim.kind === "absent"
+        ? previousClaim
+        : { ...previousClaim, claimPath: claimedPath };
     }
 
-    const exists = yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) {
-      return { kind: "absent" } as const;
-    }
+    // A file at the original path was written after the earlier claim. Move it
+    // over the claim atomically, even when it records a choice not to resume.
     const claimed = yield* fs.rename(path, claimedPath).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
@@ -542,7 +546,7 @@ export const claimQuitResumeRecord = (
       ),
     );
     if (!claimed) {
-      return { kind: "absent" } as const;
+      return { kind: "unavailable" } as const;
     }
     const read = yield* readQuitResumeRecord(claimedPath);
     return read.kind === "absent" ? read : { ...read, claimPath: claimedPath };

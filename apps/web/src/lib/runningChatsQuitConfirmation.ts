@@ -16,26 +16,20 @@ export interface RunningChatQuitCandidate {
 export interface RunningChatQuitSummary {
   readonly id: string;
   readonly title: string;
+  readonly backgroundOnly?: true;
 }
 
 export interface RunningChatsQuitCopy {
   readonly title: string;
   readonly description: string;
-  readonly resumeLabel: string;
+  readonly resumeLabel: string | null;
+  readonly backgroundWarning: string | null;
   readonly stayLabel: string;
   readonly quitLabel: string;
 }
 
 /** Bounded wait for the server to record the resume intent; quit must stay snappy. */
 export const QUIT_RESUME_PREPARE_TIMEOUT_MS = 1500;
-
-export interface RunningChatsQuitStoreSlice {
-  readonly sidebarThreadSummaryById: Readonly<Record<string, RunningChatQuitCandidate>>;
-  readonly threadSessionById?: Readonly<
-    Record<string, { readonly status?: string | null } | null | undefined>
-  >;
-  readonly threadShellById?: Readonly<Record<string, { readonly title?: string } | undefined>>;
-}
 
 function runningChatDisplayTitle(title: string | null | undefined): string {
   const trimmed = title?.trim();
@@ -68,29 +62,17 @@ export function listRunningChatsForQuit(
       continue;
     }
     seen.add(thread.id);
-    chats.push({ id: thread.id, title: runningChatDisplayTitle(thread.title) });
-  }
-  return chats.toSorted(compareRunningChatSummaries);
-}
-
-export function listRunningChatsFromDesktopStore(
-  state: RunningChatsQuitStoreSlice,
-): ReadonlyArray<RunningChatQuitSummary> {
-  const candidates: RunningChatQuitCandidate[] = Object.values(state.sidebarThreadSummaryById);
-  const listedIds = new Set(candidates.map((thread) => thread.id));
-
-  for (const [id, session] of Object.entries(state.threadSessionById ?? {})) {
-    if (listedIds.has(id)) {
-      continue;
-    }
-    candidates.push({
-      id,
-      title: state.threadShellById?.[id]?.title ?? "",
-      session,
+    const canResumeTurn =
+      thread.hasLiveTailWork === true ||
+      thread.session?.status === "running" ||
+      thread.session?.status === "starting";
+    chats.push({
+      id: thread.id,
+      title: runningChatDisplayTitle(thread.title),
+      ...(!canResumeTurn ? { backgroundOnly: true as const } : {}),
     });
   }
-
-  return listRunningChatsForQuit(candidates);
+  return chats.toSorted(compareRunningChatSummaries);
 }
 
 export function runningChatsQuitCopy(
@@ -98,6 +80,7 @@ export function runningChatsQuitCopy(
   appName = "Synara",
   translate: typeof t = t,
 ): RunningChatsQuitCopy {
+  const resumableCount = chats.filter((chat) => !chat.backgroundOnly).length;
   return {
     title:
       chats.length === 0
@@ -107,7 +90,10 @@ export function runningChatsQuitCopy(
       chats.length === 0
         ? translate("workspace:quit_idleDescription")
         : translate("workspace:quit_runningDescription", { appName }),
-    resumeLabel: translate("workspace:quit_resume", { count: chats.length }),
+    resumeLabel:
+      resumableCount > 0 ? translate("workspace:quit_resume", { count: resumableCount }) : null,
+    backgroundWarning:
+      resumableCount < chats.length ? translate("workspace:quit_backgroundWarning") : null,
     stayLabel: translate("common:form_cancel"),
     quitLabel: translate("workspace:quit_action"),
   };
@@ -123,10 +109,11 @@ export interface StopRunningChatsForQuitInput {
   readonly dispatchInterrupt: (threadId: string) => Promise<unknown> | unknown;
   /**
    * When set, ask the server to durably record the quit choice (it also
-   * interrupts them) and wait — bounded — for that ack. On failure or timeout
-   * fall back to plain interrupts so quit never hangs and never double-resumes.
+   * interrupts them) and wait for that acknowledgement. If resume was selected,
+   * a missing acknowledgement must not turn it into an explicit user Stop.
    */
   readonly record?: {
+    readonly resume?: boolean;
     readonly prepare: (threadIds: ReadonlyArray<string>) => Promise<unknown>;
     readonly timeoutMs?: number;
   };
@@ -145,13 +132,16 @@ export async function stopRunningChatsForQuit(
   }
   const threadIds = input.chats.map((chat) => chat.id);
 
-  if (input.record) {
+  const record = input.record;
+  if (record) {
     const recorded = await withBoundedWait(
-      () => input.record!.prepare(threadIds),
-      input.record.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
+      () => record.prepare(threadIds),
+      record.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
     );
-    if (recorded) {
-      return { quitRecorded: true };
+    if (recorded || record.resume) {
+      // Either the write already happened or restart recovery must decide. A
+      // user Stop here would defeat either path, including a late success.
+      return { quitRecorded: recorded };
     }
   }
 

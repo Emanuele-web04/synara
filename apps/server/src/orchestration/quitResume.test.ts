@@ -634,7 +634,32 @@ describe("quit resume record file", () => {
     expect(result.newerWhileClaimed).toEqual({ kind: "record", record: second });
     expect(result.next).toEqual({ kind: "record", record: second, claimPath });
     expect(result.concurrent.filter((entry) => entry.kind === "record")).toHaveLength(1);
-    expect(result.concurrent.filter((entry) => entry.kind === "absent")).toHaveLength(1);
+    expect(result.concurrent.some((entry) => entry.kind !== "record")).toBe(true);
+  });
+
+  it("supersedes a stale resume claim with a newer quit-without-resume record", async () => {
+    const older = makeRecord([{ threadId: "a", turnId: "a-turn" }]);
+    const newer = { ...older, recordId: "newer-stop", threads: [] };
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        yield* persistQuitResumeRecord({ path, record: older });
+        yield* claimQuitResumeRecord(path);
+        yield* persistQuitResumeRecord({ path, record: newer });
+        const pending = yield* readPendingQuitResumeRecord(path);
+        const claimed = yield* claimQuitResumeRecord(path);
+        const remaining = yield* readQuitResumeRecord(path);
+        return { path, pending, claimed, remaining };
+      }),
+    );
+    expect(result.pending).toEqual({ kind: "record", record: newer });
+    expect(result.claimed).toEqual({
+      kind: "record",
+      record: newer,
+      claimPath: `${result.path}.claimed`,
+    });
+    expect(result.remaining).toEqual({ kind: "absent" });
   });
 
   it("retains a claimed record after partial dispatch and clears it only after an idempotent retry", async () => {

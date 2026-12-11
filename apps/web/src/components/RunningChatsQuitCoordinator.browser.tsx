@@ -8,7 +8,7 @@ import {
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { stopRunningChatsForQuit } from "~/lib/runningChatsQuitConfirmation";
@@ -43,6 +43,25 @@ vi.mock("~/lib/hosts/connectionClients", async (original) => {
 const originalBridge = window.desktopBridge;
 const originalState = useStore.getState();
 const originalStoredSettings = window.localStorage.getItem(APP_SETTINGS_STORAGE_KEY);
+
+beforeEach(() => {
+  const request = vi.fn(async (method: string) => {
+    if (method !== ORCHESTRATION_WS_METHODS.getShellSnapshot) return {};
+    const state = useStore.getState();
+    if (!state.threadsHydrated) throw new Error("controller not ready");
+    return {
+      threads: Object.values(state.sidebarThreadSummaryById).map((thread) => ({
+        ...thread,
+        pendingBackgroundTaskCount: thread.pendingBackgroundWorkCount,
+        latestTurn: thread.hasLiveTailWork ? { state: "running" } : thread.latestTurn,
+      })),
+    };
+  });
+  vi.mocked(getConnectionClients).mockReturnValue({
+    controller: { request },
+    execution: { request: vi.fn() },
+  } as unknown as ReturnType<typeof getConnectionClients>);
+});
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -259,13 +278,16 @@ it("rechecks an initially unavailable local controller before allowing a remote-
     bridge.request("remote-retry");
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
     await page.getByRole("button", { name: "Quit", exact: true }).click();
+    await expect.element(page.getByText("Local job still running")).toBeVisible();
+    expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Quit", exact: true }).click();
 
     await expect
       .poll(() => bridge.reply.mock.lastCall?.[0])
       .toEqual({ requestId: "remote-retry", phase: "decision", allow: true });
-    expect(controllerRequest).toHaveBeenCalledTimes(3);
+    expect(controllerRequest).toHaveBeenCalledTimes(4);
     expect(controllerRequest).toHaveBeenNthCalledWith(
-      3,
+      4,
       ORCHESTRATION_WS_METHODS.prepareQuitResume,
       expect.objectContaining({ threadIds: [localThreadId] }),
     );
@@ -333,7 +355,7 @@ it("stays open when the desktop-owned local state is still unavailable at commit
   }
 });
 
-it("rechecks an unhydrated local store and stops work that appeared while the question was open", async () => {
+it("shows newly discovered local work before letting the user stop it", async () => {
   const bridge = installBridge();
   useStore.setState({
     sidebarThreadSummaryById: {},
@@ -348,6 +370,10 @@ it("rechecks an unhydrated local store and stops work that appeared while the qu
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
 
     storeOneRunningChat("Appeared during hydration");
+    bridge.repeat("local-hydrating");
+    await expect.element(page.getByText("Appeared during hydration")).toBeVisible();
+    expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
+    expect(bridge.reply.mock.calls.map(([reply]) => reply.phase)).toEqual(["ready", "ready"]);
     await page.getByRole("button", { name: "Quit", exact: true }).click();
 
     await expect
@@ -409,6 +435,54 @@ it("fails closed without prompting when questions are disabled but local state i
       .poll(() => bridge.reply.mock.lastCall?.[0])
       .toEqual({ requestId: "quiet-unknown", phase: "decision", allow: false });
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("uses the backend even when a hydrated renderer shows no local work", async () => {
+  const bridge = installBridge();
+  const { controllerRequest, executionRequest } = installRemoteQuitController(true);
+  vi.mocked(readExecutionContext).mockReturnValue(undefined);
+  useStore.setState({ sidebarThreadSummaryById: {}, threadsHydrated: true });
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("stale-local");
+    await expect.element(page.getByText("Local job still running")).toBeVisible();
+    expect(controllerRequest).toHaveBeenCalledTimes(1);
+    expect(executionRequest).not.toHaveBeenCalled();
+    expect(bridge.reply.mock.lastCall?.[0]).toEqual({
+      requestId: "stale-local",
+      phase: "ready",
+    });
+  } finally {
+    await screen.unmount();
+  }
+});
+
+it("does not offer to resume background-only work", async () => {
+  const bridge = installBridge();
+  const thread = makeReadModelThread({
+    id: ThreadId.makeUnsafe("background-only"),
+    title: "Background task",
+    session: null,
+  });
+  vi.mocked(getConnectionClients).mockReturnValue({
+    controller: {
+      request: vi.fn(async () => ({
+        threads: [{ ...thread, pendingBackgroundTaskCount: 1 }],
+      })),
+    },
+    execution: { request: vi.fn() },
+  } as unknown as ReturnType<typeof getConnectionClients>);
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("background-quit");
+    await expect.element(page.getByText("Background task")).toBeVisible();
+    await expect.element(page.getByText(/will not resume automatically/)).toBeVisible();
+    await expect
+      .element(page.getByRole("checkbox", { name: /resume chat/i }))
+      .not.toBeInTheDocument();
   } finally {
     await screen.unmount();
   }

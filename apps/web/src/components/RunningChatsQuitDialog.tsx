@@ -182,6 +182,7 @@ function RunningChatsQuitDialogContent({
           )}
         >
           {copy.description}
+          {copy.backgroundWarning ? ` ${copy.backgroundWarning}` : null}
         </AlertDialogPrimitive.Description>
         {chats.length > 0 ? (
           <ul className="m-0 mt-3 flex max-h-[40vh] list-none flex-col gap-2 overflow-y-auto p-0">
@@ -205,7 +206,7 @@ function RunningChatsQuitDialogContent({
         />
       </div>
       <div className={FOOTER_CLASS}>
-        {chats.length > 0 ? (
+        {copy.resumeLabel !== null ? (
           <QuitCheckbox
             id={resumeCheckboxId}
             checked={resume}

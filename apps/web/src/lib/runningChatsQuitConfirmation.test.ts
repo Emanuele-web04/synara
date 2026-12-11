@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   isRunningChatForQuit,
-  listRunningChatsFromDesktopStore,
+  listRunningChatsForQuit,
+  runningChatsQuitCopy,
   stopRunningChatsForQuit,
 } from "./runningChatsQuitConfirmation";
 
@@ -34,26 +35,18 @@ describe("running chats quit confirmation", () => {
     ).toBe(false);
   });
 
-  it("lists sidebar and session-only running chats without duplicates", () => {
-    const chats = listRunningChatsFromDesktopStore({
-      sidebarThreadSummaryById: {
-        a: { id: "a", title: "Sidebar running", session: { status: "running" } },
-        idle: { id: "idle", title: "Idle", session: { status: "ready" } },
-      },
-      threadSessionById: {
-        a: { status: "running" },
-        b: { status: "connecting" },
-        idle: { status: "ready" },
-      },
-      threadShellById: {
-        b: { title: "Session-only connecting" },
-      },
-    });
+  it("deduplicates active chats and distinguishes background-only tasks", () => {
+    const running = { id: "a", title: "Running", session: { status: "running" } };
+    const background = { id: "b", title: "Background", pendingBackgroundWorkCount: 1 };
+    const chats = listRunningChatsForQuit([running, running, background]);
 
     expect(chats).toEqual([
-      { id: "b", title: "Session-only connecting" },
-      { id: "a", title: "Sidebar running" },
+      { id: "b", title: "Background", backgroundOnly: true },
+      { id: "a", title: "Running" },
     ]);
+    expect(runningChatsQuitCopy(chats).resumeLabel).not.toBeNull();
+    expect(runningChatsQuitCopy(chats).backgroundWarning).not.toBeNull();
+    expect(runningChatsQuitCopy(chats.slice(0, 1)).resumeLabel).toBeNull();
   });
 
   it("interrupts running chats without waiting for them to settle", async () => {
@@ -152,7 +145,7 @@ describe("running chats quit confirmation", () => {
     expect(interrupted).toEqual(["a"]);
   });
 
-  it("does not dispatch again when a timed-out resume write completes late", async () => {
+  it("does not issue a user Stop when a resume write completes late", async () => {
     const interrupted: string[] = [];
     let finishPrepare!: () => void;
     const prepare = new Promise<void>((resolve) => {
@@ -166,17 +159,18 @@ describe("running chats quit confirmation", () => {
           interrupted.push(threadId);
         },
         record: {
+          resume: true,
           prepare: () => prepare,
           timeoutMs: 5,
         },
       }),
     ).resolves.toEqual({ quitRecorded: false });
 
-    expect(interrupted).toEqual(["a"]);
+    expect(interrupted).toEqual([]);
     finishPrepare();
     await prepare;
     await Promise.resolve();
-    expect(interrupted).toEqual(["a"]);
+    expect(interrupted).toEqual([]);
   });
 
   it("survives an interrupt dispatcher that throws synchronously", async () => {
