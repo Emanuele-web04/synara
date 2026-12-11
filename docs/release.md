@@ -14,23 +14,22 @@ version, release notes and lockfile are final.
   packaging. Every packaging leg starts after exact-source preflight, installs and
   prepares its Cua input while portable JavaScript builds, and then waits in-job
   for this attempt's `portable-build` artifact (see
-  [CI setup](../.github/CI.md#portable-build-wait-in-the-packaging-job)). The
+  [CI setup](../.github/CI.md#portable-build-and-icon-waits)). The
   macOS legs also wait in-job for this attempt's `mac-icon-catalog` instead of
   needing the icon jobs (see
-  [CI setup](../.github/CI.md#macos-legs-start-at-preflight-december-11)).
+  [CI setup](../.github/CI.md#portable-build-and-icon-waits)).
   Native packaging runs independently of `quality`, `web_tests` and
   `server_tests`. Both GitHub and npm publication depend directly on successful
   `quality`, `web_tests`, all `server_tests` shards, `build_portable`, the icon
   jobs (an exact restore with the compile skipped, or a miss and a successful
-  compile) and native artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
-  and omit these full-suite gates.
+  compile) and native artifact jobs.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
   On macOS and Linux, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
   stages Cua, the native helpers, cloudflared and the production install while
   the job still waits for the portable build and the icon catalog; packaging
   then continues from that stage with `--stage-dir DIR` (see
-  [CI setup](../.github/CI.md#desktop-stage-prepared-during-the-input-waits-december-11)).
+  [CI setup](../.github/CI.md#desktop-stage-prepared-during-the-waits)).
   The prepare phase receives no signing input. Local builds keep using one
   invocation.
 - Builds five artifacts in parallel:
@@ -39,7 +38,7 @@ version, release notes and lockfile are final.
     Mach-O in the app must carry the `x86_64` slice. Like every other leg, the
     packaging job runs the startup smoke on the app it built and uploads the
     artifact only after it passes (see
-    [CI setup](../.github/CI.md#intel-qualification-in-the-packaging-job)).
+    [CI setup](../.github/CI.md#startup-smoke-in-the-packaging-job)).
     A cross-built x64 app would need a separate job on Intel hardware again:
     under Rosetta 2 the app took 135 seconds to over 180 seconds to start.
   - Linux `x64` AppImage
@@ -67,7 +66,7 @@ version, release notes and lockfile are final.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
-- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. The Linux runtimes have their own jobs; each macOS runtime is built inside the matching macOS packaging leg from the server tarball that leg packs from the verified portable outputs, while Apple notarizes the app (see [CI setup](../.github/CI.md#macos-ssh-runtimes-in-the-packaging-legs-december-11)). Publication fails unless all four runtimes are present and match their `.sha256`. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
+- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. The Linux runtimes have their own jobs; each macOS runtime is built inside the matching macOS packaging leg from the server tarball that leg packs from the verified portable outputs, while Apple notarizes the app (see [CI setup](../.github/CI.md#ssh-runtimes)). Publication fails unless all four runtimes are present and match their `.sha256`. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets
@@ -226,7 +225,7 @@ automatically promoted into a later tag run.
 Build-only mode produces workflow artifacts and local updater metadata without
 creating a tag, GitHub Release, npm publication, or version-bump commit, or changing
 public updater feeds. Finalize the candidate version and lockfile first, then use
-the smallest platform and stage that can answer the diagnostic question.
+the smallest platform that can answer the diagnostic question.
 
 1. Push the release-candidate branch so GitHub Actions can check it out.
 2. Start the workflow in build-only mode:
@@ -243,55 +242,15 @@ The public updater repository lookup runs only when publication is enabled;
 build-only validation does not need that GitHub API check.
 
 For one-platform qualification, add `-f platform=mac-arm64`, `mac-x64`,
-`linux-x64`, `linux-arm64`, or `win-x64`. `-f stage=artifact` (the default) still
-runs quality gates, packaging, provenance checks, and isolated startup smoke for
-that platform. `linux-arm64` builds on `ubuntu-24.04-arm`.
-
-For a narrower diagnosis:
-
-```bash
-gh workflow run release.yml --ref BRANCH -f version=X.Y.Z -f publish_release=false -f platform=linux-x64 -f stage=native
-gh workflow run release.yml --ref BRANCH -f version=X.Y.Z -f publish_release=false -f platform=mac-arm64 -f stage=icon
-gh workflow run release.yml --ref BRANCH -f version=X.Y.Z -f publish_release=false -f stage=js
-gh workflow run release.yml --ref BRANCH -f version=X.Y.Z -f publish_release=false -f stage=preflight
-```
-
-`stage=preflight` runs only the quality gates (lint, typecheck and every test
-package, with the server suite in three shards) on Ubuntu runners. Use it to
-measure or debug the gates without native builds, packaging or publication.
-
-For a paired cold Cua build comparison, add `-f cua_benchmark_baseline=FULL_COMMIT`
-to a single-Mac `stage=native` invocation. The baseline must use the same Cua
-source/version/native revision/compiler. This experiment bypasses artifact caches,
-builds baseline then candidate on the same runner with separate empty Cargo/target
-directories, and uploads Cargo timing reports, native linkage and isolated daemon
-probe results. It checks that only the baseline emits the unused SDK dynamic
-library. No app packaging or publication runs; the native job is capped at 25 minutes.
-Validate both archived inputs locally before considering a CI dispatch:
-
-```bash
-node scripts/benchmark-cua-build.ts FULL_COMMIT /tmp/cua-benchmark-inputs --prepare-only
-```
-
-This preparation check includes the license, patch checksum and instrumentation
-for both snapshots and performs no native compilation or network operation.
-The [first paired attempt](release-build-optimization.md#sdk-only-follow-up-attempt)
-failed before reaching the candidate and does not establish an SDK build speedup.
-
-`native` verifies the pinned Cua artifact/source path only; `icon` compiles the
-macOS catalog only, on macOS 26 and never from the cache; `js` builds and records
-portable outputs only. These stages
-do not qualify an installer or provider runtime. Publication rejects any scope
-other than `platform=all, stage=artifact` and still requires every desktop gate.
+`linux-x64`, `linux-arm64`, or `win-x64`. A one-platform run still runs the
+quality gates, packaging, provenance checks, and isolated startup smoke for that
+platform. `linux-arm64` builds on `ubuntu-24.04-arm`. Publication rejects any
+scope other than `platform=all` and still requires every desktop gate.
 Server tarball preparation starts after exact-source preflight and portable
 JavaScript, independently of quality checks and server tests. GitHub publication
 still waits for the tarball, every desktop job and both test gates.
 
-### Release build caches and measurements
-
-See [build optimization evidence](release-build-optimization.md) for the measured
-baseline, signed Intel CI comparison, local measurements, remaining validation,
-and timing interpretation.
+### Release build caches
 
 `.github/workflows/cua-release-cache.yml` builds a credential-free Cua cache on
 relevant changes to `main` and daily, with a default-branch guard, for every
@@ -340,8 +299,7 @@ imports the artifact its own `build_portable` uploads, or the earlier one when a
 partial rerun did not repeat that job. A helper cache miss affects only its platform.
 macOS-only symbol stripping code is included in the macOS Cua key. Packaging
 fetches only the release commit, and signing credentials are passed only to the
-packaging step. The build-only native and paired benchmark stages retain their
-dedicated Cua jobs. The paired benchmark needs full history for its baseline.
+packaging step.
 
 Packaging can run while quality and server tests are still in progress. This
 can spend native compute on a candidate whose tests later fail. Both GitHub and
