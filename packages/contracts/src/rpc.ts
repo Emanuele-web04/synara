@@ -733,15 +733,6 @@ export const WsOrchestrationPrepareQuitResumeRpc = Rpc.make(
   },
 );
 
-export const WsOrchestrationCancelQuitResumeRpc = Rpc.make(
-  ORCHESTRATION_WS_METHODS.cancelQuitResume,
-  {
-    payload: OrchestrationRpcSchemas.cancelQuitResume.input,
-    success: OrchestrationRpcSchemas.cancelQuitResume.output,
-    error: WsRpcError,
-  },
-);
-
 export const WsOrchestrationSubscribeShellRpc = Rpc.make(ORCHESTRATION_WS_METHODS.subscribeShell, {
   payload: OrchestrationRpcSchemas.subscribeShell.input,
   success: OrchestrationShellStreamItem,
@@ -2667,7 +2658,6 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationListProviderDeliveryBlockersRpc
   | typeof WsOrchestrationReconcileProviderDeliveryRpc
   | typeof WsOrchestrationPrepareQuitResumeRpc
-  | typeof WsOrchestrationCancelQuitResumeRpc
   | typeof WsOrchestrationSubscribeShellRpc
   | typeof WsOrchestrationUnsubscribeShellRpc
   | typeof WsOrchestrationSubscribeThreadRpc
@@ -2906,7 +2896,6 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationListProviderDeliveryBlockersRpc,
   WsOrchestrationReconcileProviderDeliveryRpc,
   WsOrchestrationPrepareQuitResumeRpc,
-  WsOrchestrationCancelQuitResumeRpc,
   WsOrchestrationSubscribeShellRpc,
   WsOrchestrationUnsubscribeShellRpc,
   WsOrchestrationSubscribeThreadRpc,

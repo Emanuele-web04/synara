@@ -75,10 +75,8 @@ import {
   type GitRunStackedActionResult,
   type GitHubProjectProvisionProgressEvent,
   type ModelSelection,
-  type OrchestrationCancelQuitResumeInput,
   type OrchestrationCommand,
   type OrchestrationEvent,
-  type OrchestrationPrepareQuitResumeInput,
   type ProjectDevServerEvent,
   type ProviderPrewarmDraft,
   type ProviderStartOptions,
@@ -241,10 +239,7 @@ import {
 import { makeRemoteThreadHandoffHandlers } from "./orchestration/remoteThreadHandoff";
 import { OrchestrationCommandReceiptRepository } from "./persistence/Services/OrchestrationCommandReceipts";
 import { sanitizeOrchestrationEventProviderOptions } from "./orchestration/providerOptionsSecurity";
-import {
-  makeQuitResumeCoordinator,
-  type QuitResumeRecordableThread,
-} from "./orchestration/quitResume";
+import { prepareQuitResume } from "./orchestration/quitResume";
 import { makeImportThreadHandler } from "./orchestration/importThreadRoute";
 import { makeProjectImportHandlers } from "./orchestration/projectImportRoute";
 import { makeProjectImportRepository } from "./persistence/projectImportRepository";
@@ -273,7 +268,7 @@ import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
 import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
 import { ServerLifecycleEvents } from "./serverLifecycleEvents";
-import { ServerRuntimeStartup, type ServerRuntimeStartupShape } from "./serverRuntimeStartup";
+import { ServerRuntimeStartup } from "./serverRuntimeStartup";
 import { KeepAwakeService } from "./keepAwake";
 import { ServerSettingsService } from "./serverSettings";
 import { isLoopbackHost } from "./startupAccess";
@@ -609,41 +604,6 @@ function isShellRelevantEvent(event: OrchestrationEvent): boolean {
     event.type === "thread.deleted" ||
     (event.aggregateKind === "thread" && shouldPublishThreadShellForEvent(event))
   );
-}
-
-export function makeQuitResumeRpcHandlers(input: {
-  readonly recordPath: string;
-  readonly enqueueCommand: ServerRuntimeStartupShape["enqueueCommand"];
-  readonly getReadModel: () => Effect.Effect<{
-    readonly threads: ReadonlyArray<QuitResumeRecordableThread>;
-  }>;
-  readonly dispatch: (command: OrchestrationCommand) => Effect.Effect<unknown, unknown>;
-}) {
-  const quitResume = makeQuitResumeCoordinator({ recordPath: input.recordPath });
-  // Both methods change the host's quit record. The host owner may be using a
-  // LAN-bound server, and startup must finish claiming the previous record first.
-  const run = <A, E, R>(make: () => Effect.Effect<A, E, R>, fallback: string) =>
-    requireWsOwnerSession.pipe(
-      Effect.andThen(() =>
-        input
-          .enqueueCommand(make())
-          .pipe(Effect.mapError((cause) => toWsRpcError(cause, fallback))),
-      ),
-    );
-  return {
-    [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (request: OrchestrationPrepareQuitResumeInput) =>
-      run(
-        () =>
-          quitResume.prepareQuitResume({
-            request,
-            getReadModel: input.getReadModel,
-            dispatch: input.dispatch,
-          }),
-        "Failed to prepare chats for resume after quit",
-      ),
-    [ORCHESTRATION_WS_METHODS.cancelQuitResume]: (request: OrchestrationCancelQuitResumeInput) =>
-      run(() => quitResume.cancelQuitResume(request), "Failed to cancel chat resume after quit"),
-  };
 }
 
 const makeWsRpcHandlersLayer = () =>
@@ -2046,12 +2006,20 @@ const makeWsRpcHandlersLayer = () =>
             }),
             "Failed to load provider delivery blockers",
           ),
-        ...makeQuitResumeRpcHandlers({
-          recordPath: config.quitResumeStatePath,
-          enqueueCommand: runtimeStartup.enqueueCommand,
-          getReadModel: orchestrationEngine.getReadModel,
-          dispatch: dispatchOrchestrationCommand,
-        }),
+        [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (input) =>
+          rpcEffect(
+            // Gated as a whole (not just its dispatches) so the record can never be
+            // written while startup is still claiming the previous quit's record.
+            runtimeStartup.enqueueCommand(
+              prepareQuitResume({
+                request: input,
+                recordPath: config.quitResumeStatePath,
+                getReadModel: orchestrationEngine.getReadModel,
+                dispatch: dispatchOrchestrationCommand,
+              }),
+            ),
+            "Failed to prepare chats for resume after quit",
+          ),
         [ORCHESTRATION_WS_METHODS.reconcileProviderDelivery]: (input) =>
           rpcEffect(
             Effect.gen(function* () {

@@ -11,10 +11,6 @@
  * renderer replies `allow`, it survives the renderer and the backend being torn
  * down mid-flight; a failed write fails the RPC and the renderer falls back to a
  * plain interrupt-and-quit.
- * If that acknowledgment may have been lost, `orchestration.cancelQuitResume`
- * fences the confirmation and writes an empty quit record before plain Quit.
- * Startup treats the empty record as an explicit quit without any chats to
- * resume, even if provider teardown could not finish before the process exited.
  *
  * A quit can still be cancelled after the record exists (renderer crash, desktop
  * refusing to quit). If this process is still alive `QUIT_RESUME_ABANDON_AFTER_MS`
@@ -35,12 +31,15 @@
  * slip a stale continuation through. No record → one `exists` check and nothing
  * else.
  *
+ * Accepted residual windows (all require a second quit or a new turn to land
+ * within microseconds of the first): a turn that replaces the recorded one inside
+ * the prepare RPC is interrupted and not resumed; a second quit prepared exactly
+ * when the first one's abandon sweep fires loses its record.
+ *
  * @module quitResume
  */
 import type {
   OrchestrationCommand,
-  OrchestrationCancelQuitResumeInput,
-  OrchestrationCancelQuitResumeResult,
   OrchestrationPrepareQuitResumeInput,
   OrchestrationPrepareQuitResumeResult,
   OrchestrationProject,
@@ -52,7 +51,6 @@ import {
   IsoDateTime,
   QUIT_RESUME_MAX_PROMPT_CHARS,
   QUIT_RESUME_MAX_THREADS,
-  QuitResumeConfirmationId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnId,
@@ -107,8 +105,6 @@ export const QuitResumeRecord = Schema.Struct({
   version: Schema.Literal(1),
   /** Unique per quit; command/message ids derive from it so replays dedup and quits never collide. */
   recordId: TrimmedNonEmptyString,
-  confirmationId: Schema.optionalKey(QuitResumeConfirmationId),
-  canceled: Schema.optionalKey(Schema.Literal(true)),
   recordedAt: IsoDateTime,
   continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(QUIT_RESUME_MAX_PROMPT_CHARS)),
   threads: Schema.Array(
@@ -220,9 +216,6 @@ export function buildQuitResumeRecord(input: {
   return {
     version: 1,
     recordId: input.recordId,
-    ...(input.request.confirmationId === undefined
-      ? {}
-      : { confirmationId: input.request.confirmationId }),
     recordedAt: input.now,
     continuationPrompt: input.request.continuationPrompt,
     threads,
@@ -377,7 +370,6 @@ export function planQuitResumeTurns(input: {
   readonly threads: ReadonlyArray<QuitResumeThread>;
   readonly projects: ReadonlyArray<QuitResumeProject>;
 }): QuitResumePlan {
-  if (input.record.canceled) return { commands: [], skipped: [] };
   const threadsById = new Map(input.threads.map((thread) => [thread.id, thread] as const));
   const liveProjectIds = new Set(
     input.projects.filter((project) => project.deletedAt === null).map((project) => project.id),
@@ -600,8 +592,17 @@ const clearQuitResumeRecordIfOwned = (path: string, recordId: string) =>
     return true;
   });
 
-interface PrepareQuitResumeDependencies {
+/**
+ * RPC body: record first (failure fails the call so the renderer can fall back to
+ * a plain interrupt) and immediately arm the abandon sweep — if this process is
+ * still running `QUIT_RESUME_ABANDON_AFTER_MS` later, the quit was cancelled and
+ * the record is dropped. Then interrupt every recorded thread. Interrupt failures
+ * are logged, not surfaced — the record is already durable and the restart
+ * reconciliation heals any turn the interrupt did not reach.
+ */
+export const prepareQuitResume = (input: {
   readonly request: OrchestrationPrepareQuitResumeInput;
+  readonly recordPath: string;
   readonly getReadModel: () => Effect.Effect<
     { readonly threads: ReadonlyArray<QuitResumeRecordableThread> },
     never
@@ -630,51 +631,21 @@ interface PrepareQuitResumeDependencies {
       threadIds: record.threads.map((entry) => entry.threadId),
     });
 
-/** Read before a mutation. I/O and decode failures cannot establish absence. */
-const readQuitResumeRecordForMutation = (path: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    if (!(yield* fs.exists(path))) return undefined;
-    return yield* fs.readFileString(path).pipe(Effect.flatMap(decodeQuitResumeRecord));
-  });
-
-const quitConfirmationCanceled = () => new Error("This quit confirmation was canceled.");
-
-/** Owns record mutations for the lifetime of the server's RPC handlers. */
-export function makeQuitResumeCoordinator(input: {
-  readonly recordPath: string;
-  readonly abandonAfter?: Duration.Input;
-}) {
-  const { recordPath } = input;
-  const changes = Semaphore.makeUnsafe(1);
-  const canceledConfirmations = new Set<string>();
-
-  const persistRecord = (record: QuitResumeRecord) =>
-    persistQuitResumeRecord({ path: recordPath, record }).pipe(
-      Effect.andThen(
-        sleepUnref(input.abandonAfter ?? Duration.millis(QUIT_RESUME_ABANDON_AFTER_MS)).pipe(
-          Effect.andThen(
-            changes.withPermit(clearQuitResumeRecordIfOwned(recordPath, record.recordId)),
-          ),
-          Effect.flatMap((cleared) =>
-            cleared
-              ? Effect.logWarning("quit did not complete; dropped the quit-resume record", {
-                  recordId: record.recordId,
-                })
-              : Effect.void,
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("quit-resume abandon sweep failed", {
+    yield* sleepUnref(input.abandonAfter ?? Duration.millis(QUIT_RESUME_ABANDON_AFTER_MS)).pipe(
+      Effect.andThen(clearQuitResumeRecordIfOwned(input.recordPath, record.recordId)),
+      Effect.flatMap((cleared) =>
+        cleared
+          ? Effect.logWarning("quit did not complete; dropped the quit-resume record", {
               recordId: record.recordId,
-              cause,
-            }),
-          ),
-          // The sweep must survive loss of this RPC, even after the write committed.
-          Effect.interruptible,
-          Effect.forkDetach,
-        ),
+            })
+          : Effect.void,
       ),
-      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logWarning("quit-resume abandon sweep failed", { recordId: record.recordId, cause }),
+      ),
+      // Detached on purpose: the sweep must outlive this request. If the process
+      // exits first (the normal quit), the fiber simply dies with it.
+      Effect.forkDetach,
     );
 
     // The durable write is the RPC acknowledgement contract. Interrupts are
@@ -704,82 +675,11 @@ export function makeQuitResumeCoordinator(input: {
       { discard: true, concurrency: "unbounded" },
     ).pipe(Effect.forkDetach);
 
-      if (persisted) {
-        yield* Effect.logInfo("recorded running chats for resume after quit", {
-          recordId: record.recordId,
-          threadIds: record.threads.map((entry) => entry.threadId),
-        });
-        // Durability is the RPC acknowledgment. The shutdown pipeline also stops
-        // any provider work still live when these best-effort interrupts run.
-        yield* Effect.forEach(
-          record.threads,
-          (entry) =>
-            Effect.suspend(() =>
-              wasCanceled()
-                ? Effect.void
-                : dispatch(
-                    buildQuitInterruptCommand({
-                      threadId: entry.threadId,
-                      turnId: entry.turnId,
-                      recordId: record.recordId,
-                      recordedAt: record.recordedAt,
-                    }),
-                  ).pipe(
-                    Effect.catchCause((cause) =>
-                      Effect.logWarning("failed to interrupt chat for quit", {
-                        threadId: entry.threadId,
-                        cause,
-                      }),
-                    ),
-                  ),
-            ),
-          { discard: true, concurrency: "unbounded" },
-        ).pipe(Effect.forkDetach);
-      }
-
-      return {
-        recordedThreadIds: record.threads.map((entry) => entry.threadId),
-        recordedAt: record.recordedAt,
-      };
-    });
-
-  const cancelQuitResume = ({
-    confirmationId,
-  }: OrchestrationCancelQuitResumeInput): Effect.Effect<
-    OrchestrationCancelQuitResumeResult,
-    unknown,
-    FileSystem.FileSystem
-  > =>
-    changes.withPermit(
-      Effect.gen(function* () {
-        // Keep this fence even if the current file belongs to another request or
-        // a late preparation is still waiting for its snapshot.
-        canceledConfirmations.add(confirmationId);
-        const current = yield* readQuitResumeRecordForMutation(recordPath);
-        if (current && current.confirmationId !== confirmationId) {
-          return yield* Effect.fail(
-            new Error("A different quit confirmation owns the resume record."),
-          );
-        }
-        if (!current?.canceled) {
-          // Startup considers even an empty record explicit quit intent, so it
-          // cannot interpret unfinished plain-Quit stops as a provider crash.
-          yield* persistRecord({
-            version: 1,
-            recordId: randomUUID(),
-            confirmationId,
-            canceled: true,
-            recordedAt: new Date().toISOString(),
-            continuationPrompt: "Quit without resuming chats.",
-            threads: [],
-          });
-        }
-        return { canceled: true } as const;
-      }).pipe(Effect.uninterruptible),
-    );
-
-  return { prepareQuitResume, cancelQuitResume };
-}
+    return {
+      recordedThreadIds: record.threads.map((entry) => entry.threadId),
+      recordedAt: record.recordedAt,
+    };
+  });
 
 /**
  * Boot-time claim. Must run before commands are admitted so no quit prepared by
@@ -833,7 +733,7 @@ export const resumeQuitInterruptedChats = (
   claimed: QuitResumeRecordRead,
 ): Effect.Effect<void, never, OrchestrationEngineService | FileSystem.FileSystem> =>
   Effect.gen(function* () {
-    if (claimed.kind !== "record" || claimed.record.canceled) {
+    if (claimed.kind !== "record") {
       return;
     }
     const record = claimed.record;

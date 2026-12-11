@@ -31,7 +31,6 @@ import {
   WS_PROTOCOL_MIN_REVISION,
   WS_PROJECT_FILE_WATCH_CAPABILITY,
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
-  WS_QUIT_RESUME_CANCEL_CAPABILITY,
   WS_PROJECT_IMPORT_LOOKUP_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
@@ -1641,16 +1640,6 @@ export class WsTransport {
         ) {
           throw new WsTransportRpcError({
             message: "Update the Synara host to search its importable conversations.",
-          });
-        }
-
-        if (
-          method === ORCHESTRATION_WS_METHODS.cancelQuitResume &&
-          !this.compatibility?.capabilities.includes(WS_QUIT_RESUME_CANCEL_CAPABILITY)
-        ) {
-          // Older hosts cannot decode this method and would fail every pending RPC.
-          throw new WsTransportRpcError({
-            message: "This server cannot cancel chat resume after quit.",
           });
         }
 

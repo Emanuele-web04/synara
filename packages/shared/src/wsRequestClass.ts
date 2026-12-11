@@ -24,7 +24,6 @@ const CONTROL_METHODS = new Set<string>([
   ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers,
   ORCHESTRATION_WS_METHODS.reconcileProviderDelivery,
   ORCHESTRATION_WS_METHODS.prepareQuitResume,
-  ORCHESTRATION_WS_METHODS.cancelQuitResume,
   WS_METHODS.terminalWrite,
   WS_METHODS.terminalAckOutput,
   WS_METHODS.terminalResize,

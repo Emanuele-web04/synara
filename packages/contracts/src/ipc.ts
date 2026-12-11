@@ -472,8 +472,6 @@ import type {
   OrchestrationListProviderDeliveryBlockersResult,
   OrchestrationReconcileProviderDeliveryInput,
   OrchestrationReconcileProviderDeliveryResult,
-  OrchestrationCancelQuitResumeInput,
-  OrchestrationCancelQuitResumeResult,
   OrchestrationPrepareQuitResumeInput,
   OrchestrationPrepareQuitResumeResult,
   OrchestrationGetTurnDiffInput,
@@ -1640,9 +1638,6 @@ export interface NativeApi {
     prepareQuitResume: (
       input: OrchestrationPrepareQuitResumeInput,
     ) => Promise<OrchestrationPrepareQuitResumeResult>;
-    cancelQuitResume: (
-      input: OrchestrationCancelQuitResumeInput,
-    ) => Promise<OrchestrationCancelQuitResumeResult>;
     subscribeShell: () => Promise<void>;
     unsubscribeShell: () => Promise<void>;
     subscribeThread: (input: OrchestrationSubscribeThreadInput) => Promise<void>;

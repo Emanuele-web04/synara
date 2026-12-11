@@ -1,103 +1,22 @@
 import { assert, it } from "@effect/vitest";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_WS_METHODS, ThreadId, type ServerProviderStatus } from "@synara/contracts";
-import { Cause, Effect, FileSystem } from "effect";
+import type { ServerProviderStatus } from "@synara/contracts";
+import { Effect } from "effect";
 import { vi } from "vitest";
 
 import { AuthError } from "./auth/Services/ServerAuth";
 import { RemoteSessionRegistry } from "./remoteSessions/sessionRegistry";
-import { makeServerRuntimeStartup } from "./serverRuntimeStartup";
-import {
-  CurrentWsSessionRole,
-  provideWsConnectionSession,
-  type WsSessionRole,
-} from "./wsConnectionSessions";
+import { CurrentWsSessionRole } from "./wsConnectionSessions";
 import { projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   authenticateRpcWebSocketUpgrade,
   authorizeDeviceFrameWebSocketUpgrade,
   canManageExternalMcp,
-  makeQuitResumeRpcHandlers,
 } from "./wsRpc";
 
 it("reserves external MCP management for owner sessions", () => {
   assert.isTrue(canManageExternalMcp("owner"));
   assert.isFalse(canManageExternalMcp("client"));
 });
-
-const quitResumeRequest = {
-  threadIds: [ThreadId.makeUnsafe("local-chat")],
-  continuationPrompt: "Continue the chat.",
-};
-
-const makeQuitResumeAuthFixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "synara-quit-rpc-auth-" });
-  const recordPath = `${directory}/quit-resume.json`;
-  const startup = yield* makeServerRuntimeStartup;
-  yield* startup.markCommandReady;
-  const getReadModel = vi.fn(() => Effect.succeed({ threads: [] }));
-  const dispatch = vi.fn(() => Effect.void);
-  const handlers = makeQuitResumeRpcHandlers({
-    recordPath,
-    enqueueCommand: startup.enqueueCommand,
-    getReadModel,
-    dispatch,
-  });
-  const forRole = <A, E, R>(role: WsSessionRole, effect: Effect.Effect<A, E, R>) =>
-    provideWsConnectionSession(effect, {
-      role,
-      attachmentPrincipal: { ownerKind: "session", ownerId: `quit-fixture-${role}` },
-    });
-  return {
-    prepare: handlers[ORCHESTRATION_WS_METHODS.prepareQuitResume],
-    cancel: handlers[ORCHESTRATION_WS_METHODS.cancelQuitResume],
-    forRole,
-    getReadModel,
-    dispatch,
-    readRecord: fs.readFileString(recordPath),
-  };
-});
-
-it.effect.each(["prepare", "cancel"] as const)(
-  "denies paired quit resume %s before reading the snapshot or changing the owner's record",
-  (operation) =>
-    Effect.gen(function* () {
-      const { prepare, cancel, forRole, getReadModel, dispatch, readRecord } =
-        yield* makeQuitResumeAuthFixture;
-      const confirmationId = "owner-quit";
-      yield* forRole("owner", prepare({ ...quitResumeRequest, confirmationId }));
-      const before = yield* readRecord;
-      getReadModel.mockClear();
-      const attempt = forRole(
-        "client",
-        operation === "prepare"
-          ? prepare(quitResumeRequest).pipe(Effect.asVoid)
-          : cancel({ confirmationId }).pipe(Effect.asVoid),
-      );
-      const denied = yield* Effect.exit(attempt);
-      assert.deepEqual(yield* readRecord, before);
-      assert.equal(getReadModel.mock.calls.length, 0);
-      assert.equal(dispatch.mock.calls.length, 0);
-      assert.equal(denied._tag, "Failure");
-      if (denied._tag === "Failure")
-        assert.match(Cause.pretty(denied.cause), /Owner authorization/);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect("keeps the owner quit resume RPCs compatible with legacy prepare requests", () =>
-  Effect.gen(function* () {
-    const { prepare, cancel, forRole, readRecord } = yield* makeQuitResumeAuthFixture;
-    const legacy = yield* forRole("owner", prepare(quitResumeRequest));
-    assert.deepEqual(legacy.recordedThreadIds, []);
-    assert.notProperty(JSON.parse(yield* readRecord), "confirmationId");
-
-    const confirmationId = "owner-quit";
-    yield* forRole("owner", prepare({ ...quitResumeRequest, confirmationId }));
-    assert.deepEqual(yield* forRole("owner", cancel({ confirmationId })), { canceled: true });
-    assert.propertyVal(JSON.parse(yield* readRecord), "canceled", true);
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
 
 it.effect("reserves provider account labels for owner sessions", () =>
   Effect.gen(function* () {

@@ -26,20 +26,6 @@ import {
 import { newCommandId } from "~/lib/utils";
 
 import { RunningChatsQuitDialog, type RunningChatsQuitDecision } from "./RunningChatsQuitDialog";
-import { toastManager } from "./ui/toast";
-
-type QuitOrchestration = Pick<
-  NativeApi["orchestration"],
-  "dispatchCommand" | "prepareQuitResume" | "cancelQuitResume"
->;
-
-function showQuitInterruptFailure() {
-  toastManager.add({
-    type: "error",
-    title: t("workspace:toast_failedToStopRun"),
-    description: t("common:pleaseTryAgain"),
-  });
-}
 
 const LOCAL_QUIT_SNAPSHOT_TIMEOUT_MS = 750;
 type QuitOrchestration = Pick<NativeApi["orchestration"], "dispatchCommand" | "prepareQuitResume">;
@@ -88,7 +74,8 @@ export function RunningChatsQuitCoordinator() {
   }, [settings]);
 
   const [chats, setChats] = useState<ReadonlyArray<RunningChatQuitSummary> | null>(null);
-  // Keep the confirmation open while the server records the requested stops.
+  // True while the resume record is being written: the dialog stays up (inert) so the
+  // user does not see a bare window for the bounded wait before the desktop hides it.
   const [quitting, setQuitting] = useState(false);
   const [quietQuit, setQuietQuit] = useState(false);
   const pendingRequestIdRef = useRef<string | null>(null);
