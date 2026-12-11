@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   isRunningChatForQuit,
-  listRunningChatsFromDesktopStore,
+  listRunningChatsForQuit,
+  runningChatsQuitCopy,
   stopRunningChatsForQuit,
 } from "./runningChatsQuitConfirmation";
 
@@ -17,26 +18,35 @@ describe("running chats quit confirmation", () => {
     expect(isRunningChatForQuit({ session: null })).toBe(false);
   });
 
-  it("lists sidebar and session-only running chats without duplicates", () => {
-    const chats = listRunningChatsFromDesktopStore({
-      sidebarThreadSummaryById: {
-        a: { id: "a", title: "Sidebar running", session: { status: "running" } },
-        idle: { id: "idle", title: "Idle", session: { status: "ready" } },
-      },
-      threadSessionById: {
-        a: { status: "running" },
-        b: { status: "connecting" },
-        idle: { status: "ready" },
-      },
-      threadShellById: {
-        b: { title: "Session-only connecting" },
-      },
-    });
+  it("counts a settled chat that still owns background work as in progress", () => {
+    expect(
+      isRunningChatForQuit({
+        pendingBackgroundWorkCount: 1,
+        hasLiveTailWork: false,
+        session: { status: "ready" },
+      }),
+    ).toBe(true);
+    expect(
+      isRunningChatForQuit({
+        pendingBackgroundWorkCount: 0,
+        hasLiveTailWork: false,
+        session: { status: "ready" },
+      }),
+    ).toBe(false);
+  });
+
+  it("deduplicates active chats and distinguishes background-only tasks", () => {
+    const running = { id: "a", title: "Running", session: { status: "running" } };
+    const background = { id: "b", title: "Background", pendingBackgroundWorkCount: 1 };
+    const chats = listRunningChatsForQuit([running, running, background]);
 
     expect(chats).toEqual([
-      { id: "b", title: "Session-only connecting" },
-      { id: "a", title: "Sidebar running" },
+      { id: "b", title: "Background", backgroundOnly: true },
+      { id: "a", title: "Running" },
     ]);
+    expect(runningChatsQuitCopy(chats).resumeLabel).not.toBeNull();
+    expect(runningChatsQuitCopy(chats).backgroundWarning).not.toBeNull();
+    expect(runningChatsQuitCopy(chats.slice(0, 1)).resumeLabel).toBeNull();
   });
 
   it("interrupts running chats without waiting for them to settle", async () => {
@@ -69,10 +79,10 @@ describe("running chats quit confirmation", () => {
           throw new Error("rpc failed");
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
   });
 
-  it("lets the server record and interrupt when resume is requested", async () => {
+  it("lets the server record the quit and own the interrupts", async () => {
     const prepared: ReadonlyArray<string>[] = [];
     const interrupted: string[] = [];
 
@@ -82,13 +92,13 @@ describe("running chats quit confirmation", () => {
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);
         },
-        resume: {
+        record: {
           prepare: async (threadIds) => {
             prepared.push(threadIds);
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: true });
+    ).resolves.toEqual({ quitRecorded: true });
 
     expect(prepared).toEqual([["a", "b"]]);
     expect(interrupted).toEqual([]);
@@ -103,13 +113,13 @@ describe("running chats quit confirmation", () => {
         dispatchInterrupt: (threadId) => {
           interrupted.push(threadId);
         },
-        resume: {
+        record: {
           prepare: async () => {
             throw new Error("rpc failed");
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
 
     expect(interrupted).toEqual(["a"]);
   });
@@ -125,14 +135,42 @@ describe("running chats quit confirmation", () => {
           // A hanging interrupt (unresponsive server) must not hold the quit.
           return new Promise(() => {});
         },
-        resume: {
+        record: {
           prepare: () => new Promise(() => {}),
           timeoutMs: 5,
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
 
     expect(interrupted).toEqual(["a"]);
+  });
+
+  it("does not issue a user Stop when a resume write completes late", async () => {
+    const interrupted: string[] = [];
+    let finishPrepare!: () => void;
+    const prepare = new Promise<void>((resolve) => {
+      finishPrepare = resolve;
+    });
+
+    await expect(
+      stopRunningChatsForQuit({
+        chats: [{ id: "a" }],
+        dispatchInterrupt: (threadId) => {
+          interrupted.push(threadId);
+        },
+        record: {
+          resume: true,
+          prepare: () => prepare,
+          timeoutMs: 5,
+        },
+      }),
+    ).resolves.toEqual({ quitRecorded: false });
+
+    expect(interrupted).toEqual([]);
+    finishPrepare();
+    await prepare;
+    await Promise.resolve();
+    expect(interrupted).toEqual([]);
   });
 
   it("survives an interrupt dispatcher that throws synchronously", async () => {
@@ -143,7 +181,7 @@ describe("running chats quit confirmation", () => {
           throw new Error("sync failure");
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
   });
 
   it("skips recording entirely when there is nothing running", async () => {
@@ -152,13 +190,13 @@ describe("running chats quit confirmation", () => {
       stopRunningChatsForQuit({
         chats: [],
         dispatchInterrupt: () => {},
-        resume: {
+        record: {
           prepare: async () => {
             prepared = true;
           },
         },
       }),
-    ).resolves.toEqual({ resumeRecorded: false });
+    ).resolves.toEqual({ quitRecorded: false });
     expect(prepared).toBe(false);
   });
 });
