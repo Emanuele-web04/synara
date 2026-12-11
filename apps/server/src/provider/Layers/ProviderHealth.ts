@@ -3027,7 +3027,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         PubSub.unbounded<ReadonlyArray<ServerProviderStatus>>(),
         PubSub.shutdown,
       );
-      const refreshScope = yield* Scope.make("sequential");
+      // A settings watcher can be joining the probe it shares with a request.
+      // Interrupt the waiters and the probe together, then join all of them.
+      const refreshScope = yield* Scope.make("parallel");
       yield* Effect.addFinalizer(() => Scope.close(refreshScope, Exit.void));
 
       // Provider health is part of the server layer graph, which is acquired
