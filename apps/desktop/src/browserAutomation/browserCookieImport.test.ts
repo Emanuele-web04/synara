@@ -309,6 +309,24 @@ describe("human-only cookie import", () => {
     expect(rememberSessionImport).toHaveBeenCalledWith(["example.test"]);
   });
 
+  it("reports the import owner watchdog as timed out", async () => {
+    vi.useFakeTimers();
+    try {
+      const { importer } = fixture();
+      mocks.sync.mockImplementation(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+        throw new Error("synthetic-aborted-sync");
+      });
+      await expect(importer.import(input)).resolves.toMatchObject({
+        ok: false,
+        code: "timed_out",
+      });
+      expect(mocks.closeConnection).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [
       { cookieReaderCode: "source_extraction_failed", cookiePermissionDenied: true },
