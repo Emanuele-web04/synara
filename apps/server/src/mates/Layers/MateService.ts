@@ -45,6 +45,7 @@ import {
   type MateCardOutcome,
   type MateCardPullRequest,
   type MateCardTask,
+  type MatesMergeInput,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
@@ -1809,15 +1810,19 @@ const make = Effect.gen(function* () {
         toThreadId: target.threadId,
         messageId: `${MATE_DELEGATION_MESSAGE_PREFIX}${id}`,
         // The brief names the project and branch the asker picked, so the target works there.
-        brief: briefWithPlacement(input.brief.trim(), {
-          projectName:
-            requestedProjectId === null
-              ? null
-              : ((yield* snapshotQuery
-                  .getProjectShellsByIds([requestedProjectId])
-                  .pipe(Effect.orElseSucceed(() => [])))[0]?.title ?? null),
-          baseRef,
-        }).slice(0, MATE_BRIEF_MAX_LENGTH),
+        brief: briefWithPlacement(
+          input.brief.trim(),
+          {
+            projectName:
+              requestedProjectId === null
+                ? null
+                : ((yield* snapshotQuery
+                    .getProjectShellsByIds([requestedProjectId])
+                    .pipe(Effect.orElseSucceed(() => [])))[0]?.title ?? null),
+            baseRef,
+          },
+          MATE_BRIEF_MAX_LENGTH,
+        ),
         sourceMessages: caller.sourceMessages,
         humanRooted: caller.humanRooted,
         state: target.autonomy === "ask" ? "awaiting-start" : "sent",
@@ -2443,7 +2448,12 @@ const make = Effect.gen(function* () {
       if (settings.mergeProofEnabled) {
         if (!pr.headSha)
           return refused("Synara did not see the pull request's head. Look at the proof first.");
-        const result = yield* merge({ threadId: pr.threadId, headSha: pr.headSha });
+        const repositorySlug = repositoryFromPrUrl(pr.url);
+        if (!repositorySlug) return refused("This is not a GitHub pull request.");
+        const result = yield* mergeWithProof(
+          { threadId: pr.threadId, headSha: pr.headSha },
+          { repository: repositorySlug, number: pr.number, baseBranch: pr.baseBranch },
+        );
         return result.outcome === "refused"
           ? refused(result.message ?? "The proof is not green.")
           : ({ kind: result.outcome } satisfies MateCardOutcome);
@@ -3633,10 +3643,39 @@ const make = Effect.gen(function* () {
       Effect.map(({ proof }) => proof),
     );
 
-  const merge: MateServiceShape["merge"] = (input) =>
+  /**
+   * The merge proof's merge. `expected` pins it to the pull request a merge card asked about:
+   * a task relinked to another pull request (or retargeted) since is refused, never merged.
+   */
+  const mergeWithProof = (
+    input: MatesMergeInput,
+    expected?: {
+      readonly repository: string;
+      readonly number: number;
+      readonly baseBranch: string;
+    },
+  ) =>
     Effect.gen(function* () {
       yield* requireEnabled;
       const { service, input: prInput, detail, proof } = yield* computeProof(input.threadId);
+      if (
+        expected &&
+        (prInput.number !== expected.number ||
+          prInput.repository.toLowerCase() !== expected.repository.toLowerCase())
+      ) {
+        return {
+          outcome: "refused" as const,
+          message: `The task's pull request is now #${prInput.number}, not #${expected.number}. Look at it first.`,
+          proof,
+        };
+      }
+      if (expected && detail.baseBranch !== expected.baseBranch) {
+        return {
+          outcome: "refused" as const,
+          message: `The pull request now targets ${detail.baseBranch}, not ${expected.baseBranch}. Look at it first.`,
+          proof,
+        };
+      }
       if (!proof.ready) {
         return {
           outcome: "refused" as const,
@@ -3667,6 +3706,8 @@ const make = Effect.gen(function* () {
         proof: after,
       };
     });
+
+  const merge: MateServiceShape["merge"] = (input) => mergeWithProof(input);
 
   const updateBranch: MateServiceShape["updateBranch"] = (input) =>
     Effect.gen(function* () {

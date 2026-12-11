@@ -3146,6 +3146,54 @@ it.effect("Yes with the merge proof on keeps its rule: no merge until the proof 
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect("Yes with the merge proof on refuses a task relinked to another pull request", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* shipAndAsk(world);
+    const mates = yield* MateService;
+    yield* mates.updateSettings({ mergeProofEnabled: true });
+    // PR #12 closed and #13 opened for the same branch and head.
+    world.shells.set(TASK_THREAD, {
+      ...world.shells.get(TASK_THREAD)!,
+      lastKnownPr: { ...TASK_PR, number: 13, url: "https://github.com/o/r/pull/13" },
+    });
+    world.github.detail = prDetail("abc123", { number: 13, url: "https://github.com/o/r/pull/13" });
+    const result = yield* mates.cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: MERGE_CARD_ID,
+      optionId: "merge",
+    });
+    assert.deepStrictEqual(result.outcome, {
+      kind: "refused",
+      message: "The task's pull request is now #13, not #12. Look at it first.",
+    });
+    assert.lengthOf(world.github.prActions, 0);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect(
+  "Yes with the merge proof on refuses a pull request retargeted since the question",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* shipAndAsk(world);
+      const mates = yield* MateService;
+      yield* mates.updateSettings({ mergeProofEnabled: true });
+      world.github.detail = prDetail("abc123", { baseBranch: "release" });
+      const result = yield* mates.cardAction({
+        threadId: FRONTEND.threadId,
+        cardId: MERGE_CARD_ID,
+        optionId: "merge",
+      });
+      assert.deepStrictEqual(result.outcome, {
+        kind: "refused",
+        message: "The pull request now targets release, not main. Look at it first.",
+      });
+      assert.lengthOf(world.github.prActions, 0);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
 it.effect("Yes with the merge proof on merges a green proof of the same head", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
