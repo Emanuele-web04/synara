@@ -182,6 +182,7 @@ export const cursorUsageFetcher: ProviderUsageFetcher = {
         url: USAGE_URL,
         allowedOrigins: [new URL(USAGE_URL).origin],
         method: "POST",
+        readOnly: true,
         headers: cursorHeaders(auth.accessToken),
         body: {},
       });
@@ -205,6 +206,7 @@ export const cursorUsageFetcher: ProviderUsageFetcher = {
           url: CREDITS_URL,
           allowedOrigins: [new URL(CREDITS_URL).origin],
           method: "POST",
+          readOnly: true,
           headers: cursorHeaders(auth.accessToken),
           body: {},
         });

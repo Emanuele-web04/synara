@@ -39,6 +39,8 @@ export async function fetchJson(input: {
   url: string;
   allowedOrigins: ReadonlyArray<string>;
   method?: "GET" | "POST";
+  /** Some providers use POST for read-only RPCs. Never opt in a token refresh. */
+  readOnly?: boolean;
   headers?: Record<string, string>;
   body?: unknown;
   /** How to encode `body`: JSON (default) or application/x-www-form-urlencoded (OAuth endpoints). */
@@ -72,7 +74,7 @@ export async function fetchJson(input: {
     url: input.url,
     method,
     headers: input.headers,
-    ...(method === "GET" ? { signal: usageReadController.signal } : {}),
+    ...(method === "GET" || input.readOnly ? { signal: usageReadController.signal } : {}),
     ...(encodedBody === undefined ? {} : { body: encodedBody }),
   });
 
