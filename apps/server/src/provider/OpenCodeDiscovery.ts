@@ -13,6 +13,7 @@ import type { Agent, OpencodeClient } from "@opencode-ai/sdk/v2";
 
 import { type OpenCodeCliModelDescriptor, type OpenCodeRuntimeError } from "./opencodeRuntime.ts";
 import {
+  compareOpenCodeEfforts,
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
   parseOpenCodeVariants,
@@ -191,9 +192,7 @@ function resolveOpenCodeModelReasoningSupport(
       trimNonEmptyString(model.options?.reasoning_effort) ??
       trimNonEmptyString(model.options?.effort);
     return {
-      descriptors: descriptors.toSorted(
-        (a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER),
-      ),
+      descriptors: descriptors.toSorted(compareOpenCodeEfforts),
       defaultReasoningEffort: resolveOpenCodeVariantDefault(descriptors, rawDefaultEffort),
     };
   }

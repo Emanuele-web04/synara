@@ -86,7 +86,7 @@ export function parseOpenCodeReasoningOptions(
 
 /**
  * Picks a default descriptor value by provider family. Used when the CLI does
- * not name a default; it prefers an inner effort, then the dispatched key.
+ * not name a default; prefer the native level over aliases with the same effort.
  */
 export function inferOpenCodeDefaultReasoningEffort(
   providerId: string,
@@ -97,9 +97,8 @@ export function inferOpenCodeDefaultReasoningEffort(
   }
   const findEffort = (value: string): string | undefined =>
     descriptors.find(
-      (descriptor) =>
-        descriptor.effort === value || (descriptor.kind !== "preset" && descriptor.value === value),
-    )?.value;
+      (d) => d.value === value && d.kind !== "preset" && (!d.effort || d.effort === value),
+    )?.value ?? descriptors.find((d) => d.effort === value)?.value;
 
   const normalizedProviderId = providerId.trim().toLowerCase();
   if (normalizedProviderId === "anthropic" || normalizedProviderId.startsWith("google")) {
@@ -144,6 +143,17 @@ export function parseOpenCodeVariants(
     });
   }
   return descriptors;
+}
+
+// The picker uses the first option at each rank for its slider.
+export function compareOpenCodeEfforts(
+  a: OpenCodeReasoningDescriptor,
+  b: OpenCodeReasoningDescriptor,
+) {
+  const rank = (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER);
+  if (rank || a.rank === undefined) return rank;
+  const alias = (d: OpenCodeReasoningDescriptor) => d.effort !== undefined && d.effort !== d.value;
+  return Number(alias(a)) - Number(alias(b));
 }
 
 export function resolveOpenCodeVariantDefault(
