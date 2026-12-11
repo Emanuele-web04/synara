@@ -98,7 +98,11 @@ async function backupPaths(dbPath: string): Promise<Array<string>> {
 
 async function openBackupFixture(backupPath: string): Promise<DatabaseSync> {
   const inspectionPath = `${backupPath}.inspection`;
-  await fs.writeFile(inspectionPath, gunzipSync(await fs.readFile(backupPath)), { flag: "wx" });
+  // macOS publishes a copied snapshot uncompressed; every other path is gzip.
+  const stored = await fs.readFile(backupPath);
+  await fs.writeFile(inspectionPath, backupPath.endsWith(".gz") ? gunzipSync(stored) : stored, {
+    flag: "wx",
+  });
   return new DatabaseSync(inspectionPath, { readOnly: true });
 }
 
