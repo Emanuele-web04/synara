@@ -11,6 +11,11 @@ import { ModelSelection, ProviderStartOptions } from "./orchestration";
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
 
+// Filesystem paths must keep their exact bytes: a name like `notes ` ends with a
+// significant space, so trimming it would make the server act on a different file.
+// Only the `cwd` wrapper is trimmed; the paths inside it are not.
+const GitFilePathSchema = Schema.String.check(Schema.isNonEmpty());
+
 // Domain Types
 
 export const GitStackedAction = Schema.Literals([
@@ -57,13 +62,47 @@ export type GitPullRequestMergeability = typeof GitPullRequestMergeability.Type;
 const GitPreparePullRequestThreadMode = Schema.Literals(["local", "worktree"]);
 const GitHandoffThreadMode = Schema.Literals(["local", "worktree"]);
 
+/**
+ * Local-only merge hint for the history branch list. `merged` means the branch tip is an
+ * ancestor of the default branch; `rebase-merged` means every commit is patch-equivalent
+ * to a commit there (a rebase or cherry-pick); `squash-merged` means merging the branch
+ * into the default would add nothing, because its changes already sit there (a squash
+ * merge); `unmerged` means none of these. Omitted unless the caller asked.
+ */
+export const GitBranchMergeState = Schema.Literals([
+  "merged",
+  "rebase-merged",
+  "squash-merged",
+  "unmerged",
+  "unknown",
+]);
+export type GitBranchMergeState = typeof GitBranchMergeState.Type;
+
 export const GitBranch = Schema.Struct({
   name: TrimmedNonEmptyStringSchema,
   isRemote: Schema.optional(Schema.Boolean),
   remoteName: Schema.optional(TrimmedNonEmptyStringSchema),
+  /**
+   * Local branch only: the remote its configured upstream tracks, when it has one.
+   * The branch menu pushes a branch to its upstream remote instead of guessing.
+   */
+  upstreamRemote: Schema.optional(TrimmedNonEmptyStringSchema),
   current: Schema.Boolean,
   isDefault: Schema.Boolean,
   worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  /**
+   * ISO-8601 committer date of the branch tip's commit. Omitted when unknown, and a branch
+   * without any commit has none. Display only, for the history pane.
+   */
+  lastCommitAt: Schema.optional(Schema.String),
+  /** Set only when `listBranches` was asked for merge hints. */
+  mergeState: Schema.optional(GitBranchMergeState),
+  /**
+   * Squash-merged branches only: the commit on the default branch that first carried the
+   * branch's content. The history graph draws a dashed hint from the branch tip to it,
+   * because a squash merge leaves no ancestry edge of its own.
+   */
+  mergeTargetSha: Schema.optional(Schema.String),
 });
 export type GitBranch = typeof GitBranch.Type;
 
@@ -74,6 +113,37 @@ export const GitRecentCommit = Schema.Struct({
   committedAt: Schema.String,
 });
 export type GitRecentCommit = typeof GitRecentCommit.Type;
+
+// Decoration attached to a commit row. `head` marks the checked-out commit itself
+// (detached or attached); `branch`/`remote`/`tag` carry the short ref name so the
+// history view can render colored badges without a second refs read.
+export const GitCommitRefKind = Schema.Literals(["head", "branch", "remote", "tag"]);
+export type GitCommitRefKind = typeof GitCommitRefKind.Type;
+
+export const GitCommitRef = Schema.Struct({
+  name: TrimmedNonEmptyStringSchema,
+  kind: GitCommitRefKind,
+  /**
+   * True only for the local branch HEAD points at. Recorded by the parser so the
+   * UI never has to infer "checked out" from decoration ordering.
+   */
+  checkedOut: Schema.Boolean,
+});
+export type GitCommitRef = typeof GitCommitRef.Type;
+
+export const GitHistoryCommit = Schema.Struct({
+  sha: TrimmedNonEmptyStringSchema,
+  shortSha: TrimmedNonEmptyStringSchema,
+  // Parent object ids in `%P` order. The first parent is the branch-advancing
+  // parent; extra parents make this a merge commit.
+  parents: Schema.Array(TrimmedNonEmptyStringSchema),
+  subject: Schema.String,
+  authorName: Schema.String,
+  authorEmail: Schema.String,
+  committedAt: Schema.String,
+  refs: Schema.Array(GitCommitRef),
+});
+export type GitHistoryCommit = typeof GitHistoryCommit.Type;
 
 const GitWorktree = Schema.Struct({
   path: TrimmedNonEmptyStringSchema,
@@ -177,6 +247,11 @@ export const GitPullInput = Schema.Struct({
 });
 export type GitPullInput = typeof GitPullInput.Type;
 
+export const GitFetchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+});
+export type GitFetchInput = typeof GitFetchInput.Type;
+
 export const GIT_READ_FILE_AT_REV_MAX_BYTES = 1_000_000;
 const GIT_READ_FILE_AT_REV_PATH_MAX_LENGTH = 2048;
 
@@ -254,6 +329,11 @@ export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const GitListBranchesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
+  /**
+   * Add local merge hints (`mergeState`). This runs `git cherry` and, for a branch that
+   * still looks unmerged, a local merge check, so only the history pane asks for it.
+   */
+  includeMergeState: Schema.optional(Schema.Boolean),
 });
 export type GitListBranchesInput = typeof GitListBranchesInput.Type;
 
@@ -269,6 +349,184 @@ export const GitListRecentCommitsInput = Schema.Struct({
   ).pipe(Schema.withConstructorDefault(() => Option.some(DEFAULT_GIT_RECENT_COMMIT_LIMIT))),
 });
 export type GitListRecentCommitsInput = typeof GitListRecentCommitsInput.Type;
+
+export const DEFAULT_GIT_COMMIT_HISTORY_LIMIT = 100;
+// The history view pages `git log`; cap one page so a client cannot ask for an
+// unbounded walk on a large monorepo.
+export const MAX_GIT_COMMIT_HISTORY_LIMIT = 200;
+// The graph walks only the refs the user selected, so every lane belongs to a chosen
+// branch and resolves. The pane's lane budget (8) is far below this; the server cap
+// exists so a client cannot build an unbounded `git log` command line.
+export const MAX_GIT_COMMIT_HISTORY_REFS = 32;
+
+export const GitListCommitHistoryInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(MAX_GIT_COMMIT_HISTORY_LIMIT)),
+  ).pipe(Schema.withConstructorDefault(() => Option.some(DEFAULT_GIT_COMMIT_HISTORY_LIMIT))),
+  // Offset into the same order the server walks, used for paging. Zero means the
+  // first page; the UI only ever advances by `limit`.
+  skip: Schema.optional(NonNegativeInt).pipe(Schema.withConstructorDefault(() => Option.some(0))),
+  // Restrict the walk to one revision (a branch, remote branch, tag, or commit).
+  // Missing means every ref, matching how a commit graph is usually browsed.
+  ref: Schema.optional(GitRevisionArgumentSchema),
+  // The selected set of revisions to walk together, in preference to `ref` and the
+  // all-refs walk. Each entry obeys the same revision rules as `ref`; the list must
+  // hold at least one entry and no more than MAX_GIT_COMMIT_HISTORY_REFS.
+  refs: Schema.optional(
+    Schema.Array(GitRevisionArgumentSchema).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_GIT_COMMIT_HISTORY_REFS),
+    ),
+  ),
+  // All-refs walks include `refs/remotes/*` unless this is false, which is the
+  // "Show remote branches" switch in the history toolbar.
+  includeRemoteBranches: Schema.optional(Schema.Boolean),
+});
+export type GitListCommitHistoryInput = typeof GitListCommitHistoryInput.Type;
+
+export const GitListCommitHistoryResult = Schema.Struct({
+  commits: Schema.Array(GitHistoryCommit),
+  hasMore: Schema.Boolean,
+});
+export type GitListCommitHistoryResult = typeof GitListCommitHistoryResult.Type;
+
+export const GitReadCommitDiffInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  sha: GitRevisionArgumentSchema,
+});
+export type GitReadCommitDiffInput = typeof GitReadCommitDiffInput.Type;
+
+export const GitReadCommitDiffResult = Schema.Struct({
+  // The resolved commit, including decorations, so a deep-linked or reloaded
+  // detail view does not depend on the list page that happened to load it.
+  commit: GitHistoryCommit,
+  // Full commit message; `commit.subject` is its first line.
+  message: Schema.String,
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+});
+export type GitReadCommitDiffResult = typeof GitReadCommitDiffResult.Type;
+
+export const GitCheckoutCommitInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  sha: GitRevisionArgumentSchema,
+});
+export type GitCheckoutCommitInput = typeof GitCheckoutCommitInput.Type;
+
+export const GitCherryPickCommitInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  sha: GitRevisionArgumentSchema,
+});
+export type GitCherryPickCommitInput = typeof GitCherryPickCommitInput.Type;
+
+export const GitRevertCommitInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  sha: GitRevisionArgumentSchema,
+});
+export type GitRevertCommitInput = typeof GitRevertCommitInput.Type;
+
+// Cherry-pick and revert create a new commit; returning its id and subject lets
+// the UI confirm what landed without re-reading the log.
+export const GitCommitActionResult = Schema.Struct({
+  commitSha: TrimmedNonEmptyStringSchema,
+  subject: Schema.String,
+});
+export type GitCommitActionResult = typeof GitCommitActionResult.Type;
+
+// Branch-level remote and history actions offered from the Git Graph ref menu.
+// Each resolves to a single git command run under the repository mutation lock.
+
+export const GitPushBranchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // The local branch to push. Flag-like values are rejected so nothing is read as an option.
+  branch: GitRevisionArgumentSchema,
+  // The remote the client resolved (upstream remote, else origin, else the only remote).
+  // Required so the confirmed command is exactly what runs.
+  remote: GitRevisionArgumentSchema,
+  // Push with `-u`. The client offers it when the branch has no upstream.
+  setUpstream: Schema.optional(Schema.Boolean),
+  // `--force-with-lease`: overwrite the remote ref only while its tracking ref is unchanged.
+  forceWithLease: Schema.optional(Schema.Boolean),
+});
+export type GitPushBranchInput = typeof GitPushBranchInput.Type;
+
+export const GitPullBranchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  remote: GitRevisionArgumentSchema,
+  // The upstream branch name to pull from `remote`.
+  branch: GitRevisionArgumentSchema,
+  // `--rebase` instead of the default merge.
+  rebase: Schema.optional(Schema.Boolean),
+});
+export type GitPullBranchInput = typeof GitPullBranchInput.Type;
+
+// The three merge options are mutually constrained by git: `--squash` cannot combine
+// with `--no-ff` or `--no-commit`, so a client disables those while squash is set.
+export const GitMergeBranchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // The ref to merge into the current branch.
+  ref: GitRevisionArgumentSchema,
+  noFastForward: Schema.optional(Schema.Boolean),
+  squash: Schema.optional(Schema.Boolean),
+  noCommit: Schema.optional(Schema.Boolean),
+});
+export type GitMergeBranchInput = typeof GitMergeBranchInput.Type;
+
+export const GitRebaseBranchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // The ref the current branch is rebased onto.
+  ref: GitRevisionArgumentSchema,
+  // Runs `rebase -i --autosquash` with a no-op sequence editor, absorbing
+  // `fixup!`/`squash!` commits without opening a real editor.
+  autosquash: Schema.optional(Schema.Boolean),
+});
+export type GitRebaseBranchInput = typeof GitRebaseBranchInput.Type;
+
+// Fire-and-forget ref mutations; callers refetch status and history afterwards.
+export const GitBranchActionResult = Schema.Struct({ ok: Schema.Boolean });
+export type GitBranchActionResult = typeof GitBranchActionResult.Type;
+
+export const GitDeleteBranchRefInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  branch: TrimmedNonEmptyStringSchema,
+  // Force deletion allows an unmerged branch; the UI only asks for it after the
+  // plain delete fails.
+  force: Schema.optional(Schema.Boolean),
+  deleteRemote: Schema.optional(Schema.Boolean),
+});
+export type GitDeleteBranchRefInput = typeof GitDeleteBranchRefInput.Type;
+
+export const GitDeleteTagRefInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  name: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(255)),
+  deleteRemote: Schema.optional(Schema.Boolean),
+});
+export type GitDeleteTagRefInput = typeof GitDeleteTagRefInput.Type;
+
+// The remote a deletion reached, or null when only the local ref was removed.
+export const GitDeleteRefResult = Schema.Struct({
+  remoteName: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  /**
+   * True when a plain branch delete was refused because the branch has commits not
+   * merged into HEAD; nothing was deleted. The client confirms the consequence and
+   * retries with `force: true`.
+   */
+  requiresForce: Schema.optional(Schema.Boolean),
+});
+export type GitDeleteRefResult = typeof GitDeleteRefResult.Type;
+
+export const GitCreateTagInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  sha: GitRevisionArgumentSchema,
+  name: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(255)),
+  // Present means an annotated tag; missing means a lightweight tag.
+  message: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
+});
+export type GitCreateTagInput = typeof GitCreateTagInput.Type;
+
+export const GitCreateTagResult = Schema.Struct({ ok: Schema.Boolean });
+export type GitCreateTagResult = typeof GitCreateTagResult.Type;
 
 export const GitCreateWorktreeInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
@@ -354,8 +612,27 @@ export const GitCreateBranchInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   branch: TrimmedNonEmptyStringSchema,
   publish: Schema.optional(Schema.Boolean),
+  // Revision the new branch starts at; missing means the current HEAD.
+  startPoint: Schema.optional(GitRevisionArgumentSchema),
+  // When true the new branch is checked out immediately; missing keeps the current
+  // checkout on its HEAD and only creates the ref.
+  checkout: Schema.optional(Schema.Boolean),
 });
 export type GitCreateBranchInput = typeof GitCreateBranchInput.Type;
+
+export const GitCheckoutRemoteBranchInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // Remote-tracking ref as shown in the graph, e.g. "origin/main".
+  remoteBranch: TrimmedNonEmptyStringSchema,
+});
+export type GitCheckoutRemoteBranchInput = typeof GitCheckoutRemoteBranchInput.Type;
+
+export const GitCheckoutRemoteBranchResult = Schema.Struct({
+  branch: TrimmedNonEmptyStringSchema,
+  created: Schema.Boolean,
+  updated: Schema.Boolean,
+});
+export type GitCheckoutRemoteBranchResult = typeof GitCheckoutRemoteBranchResult.Type;
 
 export const GitCheckoutInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
@@ -380,6 +657,34 @@ export const GitStashInfoInput = Schema.Struct({
 });
 export type GitStashInfoInput = typeof GitStashInfoInput.Type;
 
+// Creates a stash from the Git Graph working-tree rows. `unstaged` stashes the
+// working-tree changes and leaves the index in place; `staged` stashes only the index,
+// and `includeUnstaged` extends that to the whole working tree.
+export const GitStashCreateInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  // Required so the stash is identifiable in `git stash list`; shown in the dialog.
+  message: TrimmedNonEmptyStringSchema,
+  scope: Schema.Literals(["staged", "unstaged"]),
+  // Staged scope only: also stash the unstaged and untracked changes.
+  includeUnstaged: Schema.optional(Schema.Boolean),
+  // Unstaged scope only: also stash the staged changes instead of leaving the index.
+  includeStaged: Schema.optional(Schema.Boolean),
+});
+export type GitStashCreateInput = typeof GitStashCreateInput.Type;
+
+export const GitStashListInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+});
+export type GitStashListInput = typeof GitStashListInput.Type;
+
+export const GitStashApplyInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+  stashRef: TrimmedNonEmptyStringSchema,
+  // `pop` drops the entry after a clean apply; `apply` always keeps it.
+  mode: Schema.Literals(["apply", "pop"]),
+});
+export type GitStashApplyInput = typeof GitStashApplyInput.Type;
+
 export const GitRemoveIndexLockInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
 });
@@ -392,15 +697,22 @@ export type GitInitInput = typeof GitInitInput.Type;
 
 export const GitStageFilesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
-  paths: Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
+  paths: Schema.Array(GitFilePathSchema).check(Schema.isMinLength(1)),
 });
 export type GitStageFilesInput = typeof GitStageFilesInput.Type;
 
 export const GitUnstageFilesInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
-  paths: Schema.Array(TrimmedNonEmptyStringSchema).check(Schema.isMinLength(1)),
+  paths: Schema.Array(GitFilePathSchema).check(Schema.isMinLength(1)),
 });
 export type GitUnstageFilesInput = typeof GitUnstageFilesInput.Type;
+
+/**
+ * Discard all working-tree and index changes for the given paths: tracked files go back
+ * to HEAD, and paths that only exist in the index or the working tree are removed.
+ */
+export const GitDiscardFilesInput = GitStageFilesInput;
+export type GitDiscardFilesInput = typeof GitDiscardFilesInput.Type;
 
 // RPC Results
 
@@ -529,10 +841,15 @@ export type GitStageFilesResult = typeof GitStageFilesResult.Type;
 export const GitUnstageFilesResult = GitStageFilesResult;
 export type GitUnstageFilesResult = GitStageFilesResult;
 
+export const GitDiscardFilesResult = GitStageFilesResult;
+export type GitDiscardFilesResult = GitStageFilesResult;
+
 export const GitListBranchesResult = Schema.Struct({
   branches: Schema.Array(GitBranch),
   isRepo: Schema.Boolean,
   hasOriginRemote: Schema.Boolean,
+  /** Every configured remote; the branch menu falls back to the only one when there is no origin. */
+  remoteNames: Schema.optional(Schema.Array(TrimmedNonEmptyStringSchema)),
 });
 export type GitListBranchesResult = typeof GitListBranchesResult.Type;
 
@@ -591,6 +908,36 @@ export const GitStashInfoResult = Schema.Struct({
   files: Schema.Array(TrimmedNonEmptyStringSchema),
 });
 export type GitStashInfoResult = typeof GitStashInfoResult.Type;
+
+export const GitStashCreateResult = Schema.Struct({
+  message: TrimmedNonEmptyStringSchema,
+});
+export type GitStashCreateResult = typeof GitStashCreateResult.Type;
+
+export const GitStashEntry = Schema.Struct({
+  /** Reflog selector, e.g. `stash@{0}`; the stable handle every action takes. */
+  stashRef: TrimmedNonEmptyStringSchema,
+  /** `git stash list` subject, e.g. `On main: wip`. */
+  message: TrimmedNonEmptyStringSchema,
+  /** Commit id of the stash entry. */
+  sha: TrimmedNonEmptyStringSchema,
+  /** Committer date, ISO-8601, for ordering and the row tooltip. */
+  createdAt: TrimmedNonEmptyStringSchema,
+});
+export type GitStashEntry = typeof GitStashEntry.Type;
+
+export const GitStashListResult = Schema.Struct({
+  stashes: Schema.Array(GitStashEntry),
+});
+export type GitStashListResult = typeof GitStashListResult.Type;
+
+// `conflicted` is a success: the stash was applied but left merge conflicts in the
+// working tree, and the entry is kept so the user can resolve them and drop it.
+export const GitStashApplyResult = Schema.Struct({
+  status: Schema.Literals(["applied", "conflicted"]),
+  detail: Schema.optional(Schema.String),
+});
+export type GitStashApplyResult = typeof GitStashApplyResult.Type;
 
 export const GitResolvePullRequestResult = Schema.Struct({
   pullRequest: GitResolvedPullRequest,
@@ -661,6 +1008,11 @@ export const GitPullResult = Schema.Struct({
   upstreamBranch: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
 });
 export type GitPullResult = typeof GitPullResult.Type;
+
+export const GitFetchResult = Schema.Struct({
+  remote: TrimmedNonEmptyStringSchema,
+});
+export type GitFetchResult = typeof GitFetchResult.Type;
 
 export const GitSummarizeDiffResult = Schema.Struct({
   summary: TrimmedNonEmptyStringSchema,

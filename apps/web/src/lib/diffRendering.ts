@@ -275,6 +275,155 @@ export type RenderablePatch =
 
 const PATCH_FILE_BOUNDARY_PATTERN = /^diff --git /gm;
 
+const GIT_QUOTED_ESCAPE_BYTES: Record<string, number> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+};
+
+/**
+ * Decode a C-style git quoted path such as `"a/caf\303\251.txt"`. The parser leaves
+ * the quotes and octal escapes in place, and the discard request needs the real
+ * file name bytes.
+ */
+function decodeGitQuotedPath(value: string): string | undefined {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return undefined;
+  const body = value.slice(1, -1);
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]!;
+    if (char !== "\\") {
+      bytes.push(...encoder.encode(char));
+      continue;
+    }
+    const escaped = body[index + 1];
+    if (escaped === undefined) return undefined;
+    index += 1;
+    const escapeByte = GIT_QUOTED_ESCAPE_BYTES[escaped];
+    if (escapeByte !== undefined) {
+      bytes.push(escapeByte);
+      continue;
+    }
+    if (escaped >= "0" && escaped <= "7") {
+      let octal = escaped;
+      while (octal.length < 3) {
+        const next = body[index + 1];
+        if (next === undefined || next < "0" || next > "7") break;
+        octal += next;
+        index += 1;
+      }
+      bytes.push(Number.parseInt(octal, 8));
+      continue;
+    }
+    return undefined;
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+function readHeaderPath(value: string, prefix?: "a/" | "b/"): string | undefined {
+  // Git appends a TAB after a path that contains a space, so the TAB marks the
+  // end of the name when the header is unquoted.
+  const tabIndex = value.indexOf("\t");
+  const raw = tabIndex === -1 ? value : value.slice(0, tabIndex);
+  if (raw === "/dev/null") return undefined;
+  const decoded = raw.startsWith('"') ? decodeGitQuotedPath(raw) : raw;
+  if (decoded === undefined) return undefined;
+  if (prefix === undefined) return decoded;
+  return decoded.startsWith(prefix) ? decoded.slice(prefix.length) : decoded;
+}
+
+/**
+ * Read both sides of a `diff --git` header. It is the only place a mode-only or
+ * binary change carries its path: git emits no `---` / `+++` lines when there is
+ * no content hunk, and the parser then reports the path with its trailing space
+ * trimmed.
+ */
+function readDiffHeaderPaths(line: string): {
+  oldPath: string | undefined;
+  newPath: string | undefined;
+} {
+  const rest = line.slice("diff --git ".length);
+  // Quoted form: `diff --git "a/old" "b/new"`. Each half is C-quoted on its own.
+  const quotedSeparator = rest.startsWith('"') ? rest.indexOf('" "') : -1;
+  if (quotedSeparator !== -1) {
+    return {
+      oldPath: readHeaderPath(rest.slice(0, quotedSeparator + 1), "a/"),
+      newPath: readHeaderPath(rest.slice(quotedSeparator + 2), "b/"),
+    };
+  }
+  // Unquoted form: split at the space before the new side's `b/` prefix. A real
+  // path can itself contain ` b/` (`x b/y`), so try every occurrence and take
+  // the first split whose two sides name the same path, which is the shape
+  // mode-only, binary and empty changes emit.
+  for (
+    let separator = rest.indexOf(" b/");
+    separator !== -1;
+    separator = rest.indexOf(" b/", separator + 1)
+  ) {
+    const oldPath = readHeaderPath(rest.slice(0, separator), "a/");
+    const newPath = readHeaderPath(rest.slice(separator + 1), "b/");
+    if (oldPath !== undefined && oldPath === newPath) return { oldPath, newPath };
+  }
+  return { oldPath: undefined, newPath: undefined };
+}
+
+/**
+ * `parsePatchFiles` trims the path it reads from an unquoted `---` / `+++` header,
+ * which drops a significant trailing space from a real file name (`notes `), and it
+ * leaves git's C-style quoting in place. Recover the exact bytes from the raw
+ * segment instead.
+ */
+function recoverSegmentPaths(segment: string): {
+  oldPath: string | undefined;
+  newPath: string | undefined;
+} {
+  let oldPath: string | undefined;
+  let newPath: string | undefined;
+  let renameFrom: string | undefined;
+  let renameTo: string | undefined;
+  let diffHeader: string | undefined;
+  for (const line of segment.split("\n")) {
+    // Header lines only: a removed line such as `--- drop legacy index` inside a
+    // hunk must not be mistaken for a file header.
+    if (line.startsWith("@@")) break;
+    if (line.startsWith("diff --git ")) diffHeader ??= line;
+    else if (line.startsWith("--- ")) oldPath ??= readHeaderPath(line.slice(4), "a/");
+    else if (line.startsWith("+++ ")) newPath ??= readHeaderPath(line.slice(4), "b/");
+    else if (line.startsWith("rename from ")) renameFrom ??= readHeaderPath(line.slice(12));
+    else if (line.startsWith("rename to ")) renameTo ??= readHeaderPath(line.slice(10));
+  }
+  if (oldPath === undefined && newPath === undefined && diffHeader !== undefined) {
+    const recovered = readDiffHeaderPaths(diffHeader);
+    // Mode-only and binary changes name the same path on both sides; a different
+    // split means the header is ambiguous, so keep the parser's name instead of
+    // inventing a path.
+    if (recovered.oldPath !== undefined && recovered.oldPath === recovered.newPath) {
+      oldPath = recovered.oldPath;
+      newPath = recovered.newPath;
+    }
+  }
+  return { oldPath: oldPath ?? renameFrom, newPath: newPath ?? renameTo };
+}
+
+function applyRecoveredPaths(file: FileDiffMetadata, segment: string): FileDiffMetadata {
+  const { oldPath, newPath } = recoverSegmentPaths(segment);
+  const name = file.type === "deleted" ? (oldPath ?? newPath) : (newPath ?? oldPath);
+  if (name === undefined) return file;
+  // `prevName` is only meaningful for a rename; the parser also fills it for added
+  // files, where it is `/dev/null` and must stay untouched.
+  const prevName =
+    file.prevName === undefined ? undefined : oldPath === undefined ? file.prevName : oldPath;
+  if (name === file.name && prevName === file.prevName) return file;
+  return { ...file, name, ...(prevName === undefined ? {} : { prevName }) };
+}
+
 export function splitPatchIntoFileSegments(patch: string): string[] {
   const boundaries: number[] = [];
   for (const match of patch.matchAll(PATCH_FILE_BOUNDARY_PATTERN)) {
@@ -298,15 +447,21 @@ export function getRenderablePatch(
   cacheScope = "diff-panel",
 ): RenderablePatch | null {
   if (!patch) return null;
-  const normalizedPatch = patch.trim();
-  if (normalizedPatch.length === 0) return null;
+  // Keep the patch's final line intact: git leaves a significant trailing space
+  // on an unquoted `rename to b ` line, which trimming would drop. Only leading
+  // blank lines are noise, so remove those and leave the rest untouched.
+  const normalizedPatch = patch.replace(/^(?:\s*\n)+/, "");
+  if (normalizedPatch.trim().length === 0) return null;
 
   try {
-    const files = splitPatchIntoFileSegments(normalizedPatch).flatMap((segment) =>
-      parsePatchFiles(segment, buildPatchCacheKey(segment, cacheScope)).flatMap(
+    const files = splitPatchIntoFileSegments(normalizedPatch).flatMap((segment) => {
+      const parsedFiles = parsePatchFiles(segment, buildPatchCacheKey(segment, cacheScope)).flatMap(
         (parsedPatch) => parsedPatch.files,
-      ),
-    );
+      );
+      if (parsedFiles.length !== 1) return parsedFiles;
+      const [file] = parsedFiles;
+      return file ? [applyRecoveredPaths(file, segment)] : parsedFiles;
+    });
     if (files.length > 0) {
       return { kind: "files", files };
     }
@@ -325,20 +480,18 @@ export function getRenderablePatch(
   }
 }
 
-// Resolve the working-tree-relative path for a parsed file diff, stripping the
-// conventional `a/` / `b/` patch prefixes so callers can match git status paths.
+// Resolve the working-tree-relative path for a parsed file diff. The parser has
+// already removed git's own `a/` / `b/` prefixes, so the name is used as-is:
+// stripping again would eat a real top-level `a/` or `b/` folder.
 export function resolveFileDiffPath(fileDiff: FileDiffMetadata): string {
-  const raw = fileDiff.name ?? fileDiff.prevName ?? "";
-  if (raw.startsWith("a/") || raw.startsWith("b/")) {
-    return raw.slice(2);
-  }
-  return raw;
+  return fileDiff.name ?? fileDiff.prevName ?? "";
 }
 
 // Resolve the pre-change path for a parsed file diff (the old side of a
-// rename/move), stripping the conventional `a/` patch prefix. Returns null for
-// files that were not renamed or moved: the parser also fills `prevName` for
-// added files, where it is `/dev/null` or a copy of the new name.
+// rename/move) exactly as the parser reports it; see `resolveFileDiffPath` for
+// why no prefix stripping happens here. Returns null for files that were not
+// renamed or moved: the parser also fills `prevName` for added files, where it
+// is `/dev/null` or a copy of the new name.
 export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | null {
   if (
     fileDiff.prevName === undefined ||
@@ -346,11 +499,7 @@ export function resolveFileDiffPrevPath(fileDiff: FileDiffMetadata): string | nu
   ) {
     return null;
   }
-  const raw = fileDiff.prevName;
-  if (raw.startsWith("a/") || raw.startsWith("b/")) {
-    return raw.slice(2);
-  }
-  return raw;
+  return fileDiff.prevName;
 }
 
 // Resolve every index path a parsed file diff touches. A staged rename/move is

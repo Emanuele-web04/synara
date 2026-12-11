@@ -10,6 +10,7 @@ import { type ReactNode } from "react";
 
 import {
   resolveFileDiffPath,
+  resolveFileDiffPrevPath,
   splitRepoRelativePath,
   summarizeFileDiffStats,
 } from "~/lib/diffRendering";
@@ -17,10 +18,6 @@ import { cn } from "~/lib/utils";
 import { DiffStat } from "./DiffStatLabel";
 import { FileEntryIcon } from "./FileEntryIcon";
 import { useTranslation } from "~/i18n";
-
-function stripPatchPathPrefix(path: string): string {
-  return path.startsWith("a/") || path.startsWith("b/") ? path.slice(2) : path;
-}
 
 export const FileDiffHeader = function FileDiffHeader(props: {
   fileDiff: FileDiffMetadata;
@@ -32,14 +29,8 @@ export const FileDiffHeader = function FileDiffHeader(props: {
 
   const filePath = resolveFileDiffPath(props.fileDiff);
   const { dir, name } = splitRepoRelativePath(filePath);
-  const changeType = props.fileDiff.type;
-  const isRename = changeType === "rename-pure" || changeType === "rename-changed";
-  const prevLeaf =
-    isRename && props.fileDiff.prevName
-      ? splitRepoRelativePath(stripPatchPathPrefix(props.fileDiff.prevName)).name
-      : null;
-  const prevPath =
-    isRename && props.fileDiff.prevName ? stripPatchPathPrefix(props.fileDiff.prevName) : null;
+  const prevPath = resolveFileDiffPrevPath(props.fileDiff);
+  const prevLeaf = prevPath ? splitRepoRelativePath(prevPath).name : null;
   const stat = summarizeFileDiffStats([props.fileDiff]);
 
   return (

@@ -735,6 +735,7 @@ export function createWsNativeApi(): NativeApi {
     git: {
       githubRepository: (input) => executionRequest(WS_METHODS.gitGithubRepository, input),
       pull: (input) => executionRequest(WS_METHODS.gitPull, input),
+      fetch: (input) => executionRequest(WS_METHODS.gitFetch, input, { timeoutMs: null }),
       status: (input) => executionRequest(WS_METHODS.gitStatus, input),
       readWorkingTreeDiff: (input) => executionRequest(WS_METHODS.gitReadWorkingTreeDiff, input),
       readFileAtRev: (input) => executionRequest(WS_METHODS.gitReadFileAtRev, input),
@@ -750,6 +751,27 @@ export function createWsNativeApi(): NativeApi {
         }),
       listBranches: (input) => executionRequest(WS_METHODS.gitListBranches, input),
       listRecentCommits: (input) => executionRequest(WS_METHODS.gitListRecentCommits, input),
+      listCommitHistory: (input) => executionRequest(WS_METHODS.gitListCommitHistory, input),
+      readCommitDiff: (input) => executionRequest(WS_METHODS.gitReadCommitDiff, input),
+      checkoutCommit: (input) =>
+        executionRequest(WS_METHODS.gitCheckoutCommit, input, { timeoutMs: null }),
+      checkoutRemoteBranch: (input) =>
+        executionRequest(WS_METHODS.gitCheckoutRemoteBranch, input, { timeoutMs: null }),
+      cherryPickCommit: (input) =>
+        executionRequest(WS_METHODS.gitCherryPickCommit, input, { timeoutMs: null }),
+      revertCommit: (input) =>
+        executionRequest(WS_METHODS.gitRevertCommit, input, { timeoutMs: null }),
+      createTag: (input) => executionRequest(WS_METHODS.gitCreateTag, input),
+      deleteBranchRef: (input) =>
+        executionRequest(WS_METHODS.gitDeleteBranchRef, input, { timeoutMs: null }),
+      deleteTagRef: (input) =>
+        executionRequest(WS_METHODS.gitDeleteTagRef, input, { timeoutMs: null }),
+      pushBranch: (input) => executionRequest(WS_METHODS.gitPushBranch, input, { timeoutMs: null }),
+      pullBranch: (input) => executionRequest(WS_METHODS.gitPullBranch, input, { timeoutMs: null }),
+      mergeBranch: (input) =>
+        executionRequest(WS_METHODS.gitMergeBranch, input, { timeoutMs: null }),
+      rebaseBranch: (input) =>
+        executionRequest(WS_METHODS.gitRebaseBranch, input, { timeoutMs: null }),
       createWorktree: (input) => executionRequest(WS_METHODS.gitCreateWorktree, input),
       // Worktree materialization scales with checkout size; progress events
       // keep the UI honest while the stream runs, so no fixed timeout.
@@ -763,10 +785,15 @@ export function createWsNativeApi(): NativeApi {
       stashAndCheckout: (input) => executionRequest(WS_METHODS.gitStashAndCheckout, input),
       stashDrop: (input) => executionRequest(WS_METHODS.gitStashDrop, input),
       stashInfo: (input) => executionRequest(WS_METHODS.gitStashInfo, input),
+      stashCreate: (input) =>
+        executionRequest(WS_METHODS.gitStashCreate, input, { timeoutMs: null }),
+      stashList: (input) => executionRequest(WS_METHODS.gitStashList, input),
+      stashApply: (input) => executionRequest(WS_METHODS.gitStashApply, input, { timeoutMs: null }),
       removeIndexLock: (input) => executionRequest(WS_METHODS.gitRemoveIndexLock, input),
       init: (input) => executionRequest(WS_METHODS.gitInit, input),
       stageFiles: (input) => executionRequest(WS_METHODS.gitStageFiles, input),
       unstageFiles: (input) => executionRequest(WS_METHODS.gitUnstageFiles, input),
+      discardFiles: (input) => executionRequest(WS_METHODS.gitDiscardFiles, input),
       handoffThread: (input) => executionRequest(WS_METHODS.gitHandoffThread, input),
       resolvePullRequest: (input) => executionRequest(WS_METHODS.gitResolvePullRequest, input),
       pullRequestSnapshot: (input) => executionRequest(WS_METHODS.gitPullRequestSnapshot, input),

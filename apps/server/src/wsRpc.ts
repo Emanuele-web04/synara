@@ -2738,6 +2738,69 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(git.listBranches(input), "Failed to list branches"),
         [WS_METHODS.gitListRecentCommits]: (input) =>
           rpcEffect(git.listRecentCommits(input), "Failed to list recent commits"),
+        [WS_METHODS.gitListCommitHistory]: (input) =>
+          rpcEffect(git.listCommitHistory(input), "Failed to list commit history"),
+        [WS_METHODS.gitReadCommitDiff]: (input) =>
+          rpcEffect(git.readCommitDiff(input), "Failed to read commit"),
+        [WS_METHODS.gitCheckoutCommit]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.checkoutCommit(input)),
+            ).pipe(Effect.asVoid),
+            "Failed to checkout commit",
+          ),
+        [WS_METHODS.gitCherryPickCommit]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.cherryPickCommit(input)),
+            ),
+            "Failed to cherry-pick commit",
+          ),
+        [WS_METHODS.gitRevertCommit]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.revertCommit(input))),
+            "Failed to revert commit",
+          ),
+        [WS_METHODS.gitDeleteBranchRef]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.deleteBranchRef(input)),
+            ),
+            "Failed to delete branch",
+          ),
+        [WS_METHODS.gitDeleteTagRef]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.deleteTagRef(input))),
+            "Failed to delete tag",
+          ),
+        [WS_METHODS.gitCreateTag]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.createTag(input))),
+            "Failed to create tag",
+          ),
+        [WS_METHODS.gitPushBranch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.pushBranch(input))),
+            "Failed to push branch",
+          ),
+        [WS_METHODS.gitPullBranch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.pullBranch(input))),
+            "Failed to pull branch",
+          ),
+        [WS_METHODS.gitMergeBranch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.mergeBranch(input))),
+            "Failed to merge branch",
+          ),
+        [WS_METHODS.gitRebaseBranch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.rebaseBranch(input))),
+            "Failed to rebase branch",
+          ),
         // The created worktree is the result; its status/PR refresh runs in the background.
         [WS_METHODS.gitCreateWorktree]: (input) =>
           rpcEffect(
@@ -2802,6 +2865,22 @@ const makeWsRpcHandlersLayer = () =>
             refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.createBranch(input))),
             "Failed to create branch",
           ),
+        [WS_METHODS.gitCheckoutRemoteBranch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, Effect.scoped(git.checkoutRemoteBranch(input))),
+            ),
+            "Failed to check out remote branch",
+          ),
+        [WS_METHODS.gitFetch]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.fetchPrimaryRemote(input.cwd)),
+            ),
+            "Failed to fetch remote",
+          ),
         [WS_METHODS.gitCheckout]: (input) =>
           rpcEffect(
             refreshGitStatusAfter(
@@ -2825,6 +2904,18 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.gitStashInfo]: (input) =>
           rpcEffect(git.stashInfo(input), "Failed to read stash"),
+        [WS_METHODS.gitStashCreate]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.stashCreate(input))),
+            "Failed to create stash",
+          ),
+        [WS_METHODS.gitStashList]: (input) =>
+          rpcEffect(git.stashList(input), "Failed to list stashes"),
+        [WS_METHODS.gitStashApply]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(input.cwd, git.withMutation(input.cwd, git.stashApply(input))),
+            "Failed to apply stash",
+          ),
         [WS_METHODS.gitRemoveIndexLock]: (input) =>
           rpcEffect(
             git.withMutation(input.cwd, git.removeIndexLock(input)),
@@ -2850,6 +2941,14 @@ const makeWsRpcHandlersLayer = () =>
               git.withMutation(input.cwd, git.unstageFiles(input.cwd, input.paths)),
             ).pipe(Effect.as({ ok: true })),
             "Failed to unstage files",
+          ),
+        [WS_METHODS.gitDiscardFiles]: (input) =>
+          rpcEffect(
+            refreshGitStatusAfter(
+              input.cwd,
+              git.withMutation(input.cwd, git.discardFiles(input.cwd, input.paths)),
+            ).pipe(Effect.as({ ok: true })),
+            "Failed to discard files",
           ),
         [WS_METHODS.gitHandoffThread]: (input) =>
           rpcEffect(

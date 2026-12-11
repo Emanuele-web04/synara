@@ -145,3 +145,72 @@ export function formatDayAwareTimestamp(
         ).format(date);
   return `${dayLabel} ${time}`;
 }
+
+function padTwoDigits(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export interface CalendarDay {
+  /** Local `YYYY-MM-DD`, for grouping entries that fall on the same day. */
+  readonly key: string;
+  /** Whole local days before `now`: 0 today, 1 yesterday; negative in the future. */
+  readonly daysAgo: number;
+  /** Weekday and short date, with the year once it differs from `now`'s. */
+  readonly label: string;
+}
+
+/**
+ * The local calendar day an instant falls on, for list headers that group by day. The
+ * caller names "today" and "yesterday" itself, so this stays free of translated copy.
+ */
+export function calendarDayOf(
+  isoDate: string,
+  now: Date = new Date(),
+  locale = getFormatLocale(),
+): CalendarDay {
+  const date = new Date(isoDate);
+  return {
+    key: `${date.getFullYear()}-${padTwoDigits(date.getMonth() + 1)}-${padTwoDigits(date.getDate())}`,
+    daysAgo: calendarDaysBetween(date, now),
+    label: getDayLabelFormatter(
+      {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+        ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+      },
+      locale,
+    ).format(date),
+  };
+}
+
+/**
+ * Compact timestamp for history rows: the clock time today, the weekday for the
+ * last week, and a short date after that. A narrow list column has no room for
+ * both, and past days are identified by their day, not their hour.
+ */
+export function formatHistoryTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  now: Date = new Date(),
+  locale = getFormatLocale(),
+): string {
+  const date = new Date(isoDate);
+  if (isSameCalendarDay(date, now)) {
+    return getTimestampFormatter(timestampFormat, false, false, locale).format(date);
+  }
+
+  const daysAgo = calendarDaysBetween(date, now);
+  if (daysAgo > 0 && daysAgo < 7) {
+    return getDayLabelFormatter({ weekday: "short" }, locale).format(date);
+  }
+
+  return getDayLabelFormatter(
+    {
+      month: "short",
+      day: "numeric",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    },
+    locale,
+  ).format(date);
+}

@@ -128,6 +128,241 @@ const singleFileParser = (cacheKey: string) => (patch: string) => {
   return renderable.files[0]!;
 };
 
+describe("resolveFileDiffPath", () => {
+  const parseSingleFile = singleFileParser("file-path:test");
+
+  it("returns a normal file name as the parser reports it", () => {
+    const file = parseSingleFile(FILE_A_PATCH);
+
+    expect(resolveFileDiffPath(file)).toBe("a.ts");
+  });
+
+  it("returns a plain file name without stripping a folder that starts with b", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/b/notes.txt b/b/notes.txt",
+        "index 1111111..2222222 100644",
+        "--- a/b/notes.txt",
+        "+++ b/b/notes.txt",
+        "@@ -1,1 +1,1 @@",
+        "-old",
+        "+new",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("b/notes.txt");
+  });
+
+  it("returns a file in a real top-level a/ folder unchanged", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/a/notes.txt b/a/notes.txt",
+        "index 1111111..2222222 100644",
+        "--- a/a/notes.txt",
+        "+++ b/a/notes.txt",
+        "@@ -1,1 +1,1 @@",
+        "-old",
+        "+new",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("a/notes.txt");
+  });
+
+  it("resolves both sides of a rename inside a real b/ folder", () => {
+    const file = parseSingleFile(
+      [
+        "diff --git a/b/old.txt b/b/new.txt",
+        "similarity index 100%",
+        "rename from b/old.txt",
+        "rename to b/new.txt",
+        "",
+      ].join("\n"),
+    );
+
+    expect(resolveFileDiffPath(file)).toBe("b/new.txt");
+    expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt");
+  });
+});
+
+describe("getRenderablePatch exact header paths", () => {
+  it("recovers a trailing space the parser trims from an untracked file header", () => {
+    const patch = [
+      "diff --git a/notes  b/notes ",
+      "new file mode 100644",
+      "index 0000000..c1b0730",
+      "--- /dev/null",
+      "+++ b/notes \t",
+      "@@ -0,0 +1 @@",
+      "+x",
+      "\\ No newline at end of file",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:new");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("notes ");
+  });
+
+  it("recovers both sides of a rename inside a real b/ folder", () => {
+    const patch = [
+      "diff --git a/b/old.txt  b/b/new.txt ",
+      "similarity index 80%",
+      "rename from b/old.txt ",
+      "rename to b/new.txt ",
+      "index 1111111..2222222 100644",
+      "--- a/b/old.txt \t",
+      "+++ b/b/new.txt \t",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:rename");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("b/new.txt ");
+    expect(resolveFileDiffPrevPath(file)).toBe("b/old.txt ");
+  });
+
+  it("keeps the last line's trailing space on a pure rename", () => {
+    // `git mv a "b "` emits an unquoted `rename to b ` line, and git adds no
+    // content hunk for a pure rename, so it is the patch's final line.
+    const patch = [
+      "diff --git a/a b/b ",
+      "similarity index 100%",
+      "rename from a",
+      "rename to b ",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:rename-trailing");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("b ");
+    expect(resolveFileDiffPrevPath(file)).toBe("a");
+  });
+
+  // Mode-only and binary changes have no content hunk, so git emits no
+  // `---` / `+++` lines; the `diff --git` header is the only path source.
+  it("recovers a mode-only change's path from the diff header", () => {
+    const patch = ["diff --git a/mode  b/mode ", "old mode 100644", "new mode 100755"].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:mode-only");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("mode ");
+  });
+
+  it("recovers a binary change's path from the diff header", () => {
+    const patch = [
+      "diff --git a/bin  b/bin ",
+      "index 0f49c4a..28bdb9b 100644",
+      "Binary files a/bin  and b/bin  differ",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:binary");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("bin ");
+  });
+
+  it("keeps a header path that itself contains a b/ segment", () => {
+    // `x b/y` makes the header hold three ` b/` occurrences; only the split at
+    // the middle one names the same path on both sides.
+    const patch = ["diff --git a/x b/y b/x b/y", "old mode 100644", "new mode 100755"].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:b-segment");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("x b/y");
+  });
+
+  it("recovers an empty new file's trailing space from its header lines", () => {
+    // The empty file stays first so the `---` / `+++` TAB terminator survives whole-patch trim.
+    const patch = [
+      "diff --git a/empty  b/empty ",
+      "new file mode 100644",
+      "index 0000000..e69de29",
+      "--- a/empty \t",
+      "+++ b/empty \t",
+      "diff --git a/z.ts b/z.ts",
+      "index 1111111..2222222 100644",
+      "--- a/z.ts",
+      "+++ b/z.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "exact-path:empty-new");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files.map((file) => resolveFileDiffPath(file))).toEqual(["empty ", "z.ts"]);
+  });
+});
+
+describe("quoted non-ASCII header paths", () => {
+  it("decodes a modified file name from a quoted header", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"',
+      "index 5626abf..f719efd 100644",
+      '--- "a/caf\\303\\251.txt"',
+      '+++ "b/caf\\303\\251.txt"',
+      "@@ -1 +1 @@",
+      "-one",
+      "+two",
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "quoted-path:modified");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    expect(resolveFileDiffPath(renderable.files[0]!)).toBe("café.txt");
+  });
+
+  it("decodes both sides of a pure rename from quoted headers", () => {
+    const patch = [
+      'diff --git "a/caf\\303\\251.txt" "b/caf\\303\\2512.txt"',
+      "similarity index 100%",
+      'rename from "caf\\303\\251.txt"',
+      'rename to "caf\\303\\2512.txt"',
+    ].join("\n");
+
+    const renderable = getRenderablePatch(patch, "quoted-path:rename");
+    expect(renderable?.kind).toBe("files");
+    if (renderable?.kind !== "files") return;
+
+    expect(renderable.files).toHaveLength(1);
+    const [file] = renderable.files;
+    expect(file).toBeDefined();
+    if (!file) return;
+    expect(resolveFileDiffPath(file)).toBe("café2.txt");
+    expect(resolveFileDiffPrevPath(file)).toBe("café.txt");
+  });
+});
+
 describe("resolveFileDiffPrevPath", () => {
   const parseSingleFile = singleFileParser("prev-path:test");
 

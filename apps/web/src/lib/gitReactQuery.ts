@@ -1,4 +1,7 @@
-import { DEFAULT_GIT_RECENT_COMMIT_LIMIT } from "@synara/contracts";
+import {
+  DEFAULT_GIT_COMMIT_HISTORY_LIMIT,
+  DEFAULT_GIT_RECENT_COMMIT_LIMIT,
+} from "@synara/contracts";
 import type {
   GitHandoffThreadInput,
   GitReadWorkingTreeDiffInput,
@@ -9,7 +12,12 @@ import type {
   ProviderStartOptions,
   ThreadId,
 } from "@synara/contracts";
-import { mutationOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  mutationOptions,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { ensureNativeApi } from "../nativeApi";
 import { createActivityRefreshThrottle } from "./activityRefreshThrottle";
 import { EXPENSIVE_READ_RETRY_OPTIONS, isRpcCapacityExceededError } from "./expensiveReadRetry";
@@ -42,11 +50,23 @@ export const gitQueryKeys = {
   pullRequests: ["git", "pull-request"] as const,
   githubRepository: (cwd: string | null) => ["git", "github-repository", cwd] as const,
   status: (cwd: string | null) => ["git", "status", cwd] as const,
-  branches: (cwd: string | null) => ["git", "branches", cwd] as const,
+  branches: (cwd: string | null, includeMergeState = false) =>
+    includeMergeState
+      ? (["git", "branches", cwd, "merge-state"] as const)
+      : (["git", "branches", cwd] as const),
   recentCommits: (cwd: string | null, limit: number) =>
     ["git", "recent-commits", cwd, limit] as const,
+  commitHistory: (
+    cwd: string | null,
+    ref: string | null,
+    refs: readonly string[] | null,
+    limit: number,
+    includeRemote = true,
+  ) => ["git", "commit-history", cwd, ref, refs, limit, includeRemote] as const,
+  commitDiff: (cwd: string | null, sha: string | null) => ["git", "commit-diff", cwd, sha] as const,
   pullRequest: (cwd: string | null) => ["git", "pull-request", cwd] as const,
   workingTreeDiffs: (cwd: string | null) => ["git", "working-tree-diff", cwd] as const,
+  stashes: (cwd: string | null) => ["git", "stash", cwd] as const,
   workingTreeDiff: (
     cwd: string | null,
     scope: GitReadWorkingTreeDiffInput["scope"] = "workingTree",
@@ -101,11 +121,29 @@ export const gitMutationKeys = {
   checkout: (cwd: string | null) => ["git", "mutation", "checkout", cwd] as const,
   runStackedAction: (cwd: string | null) => ["git", "mutation", "run-stacked-action", cwd] as const,
   pull: (cwd: string | null) => ["git", "mutation", "pull", cwd] as const,
+  fetch: (cwd: string | null) => ["git", "mutation", "fetch", cwd] as const,
   preparePullRequestThread: (cwd: string | null) =>
     ["git", "mutation", "prepare-pull-request-thread", cwd] as const,
   handoffThread: (cwd: string | null) => ["git", "mutation", "handoff-thread", cwd] as const,
   stageFiles: (cwd: string | null) => ["git", "mutation", "stage-files", cwd] as const,
   unstageFiles: (cwd: string | null) => ["git", "mutation", "unstage-files", cwd] as const,
+  discardFiles: (cwd: string | null) => ["git", "mutation", "discard-files", cwd] as const,
+  checkoutCommit: (cwd: string | null) => ["git", "mutation", "checkout-commit", cwd] as const,
+  checkoutRemoteBranch: (cwd: string | null) =>
+    ["git", "mutation", "checkout-remote-branch", cwd] as const,
+  createBranch: (cwd: string | null) => ["git", "mutation", "create-branch", cwd] as const,
+  cherryPickCommit: (cwd: string | null) => ["git", "mutation", "cherry-pick-commit", cwd] as const,
+  revertCommit: (cwd: string | null) => ["git", "mutation", "revert-commit", cwd] as const,
+  createTag: (cwd: string | null) => ["git", "mutation", "create-tag", cwd] as const,
+  deleteBranchRef: (cwd: string | null) => ["git", "mutation", "delete-branch-ref", cwd] as const,
+  deleteTagRef: (cwd: string | null) => ["git", "mutation", "delete-tag-ref", cwd] as const,
+  pushBranch: (cwd: string | null) => ["git", "mutation", "push-branch", cwd] as const,
+  pullBranch: (cwd: string | null) => ["git", "mutation", "pull-branch", cwd] as const,
+  mergeBranch: (cwd: string | null) => ["git", "mutation", "merge-branch", cwd] as const,
+  rebaseBranch: (cwd: string | null) => ["git", "mutation", "rebase-branch", cwd] as const,
+  stashCreate: (cwd: string | null) => ["git", "mutation", "stash-create", cwd] as const,
+  stashApply: (cwd: string | null) => ["git", "mutation", "stash-apply", cwd] as const,
+  stashDrop: (cwd: string | null) => ["git", "mutation", "stash-drop", cwd] as const,
 };
 
 type GitRefreshDepth = "availability" | "active-details";
@@ -119,6 +157,8 @@ interface ActiveGitRefresh {
   depth: GitRefreshDepth;
   /** Read when each phase starts, so a queued "local" refresh can be upgraded to "all". */
   includeRemote: boolean;
+  /** Read when the availability phase starts; upgraded by later mutation-driven calls. */
+  refetchHistory: boolean;
   started: boolean;
   /** Resolves after the availability phase (repository/status/branches). */
   availability: Promise<void>;
@@ -128,6 +168,48 @@ interface ActiveGitRefresh {
 
 const activeGitRefreshes = new WeakMap<QueryClient, Map<string, ActiveGitRefresh>>();
 const gitRefreshQueueTails = new WeakMap<QueryClient, Promise<void>>();
+/**
+ * Last availability state that can move a ref, per cwd. Commit history is the most
+ * expensive family to re-read, so an activity-driven refresh only re-walks it when
+ * one of these values changed since the previous refresh.
+ */
+const lastHistorySnapshots = new WeakMap<QueryClient, Map<string, string>>();
+
+interface GitHistorySnapshotInput {
+  branch: string | null;
+  hasUpstream: boolean;
+  upstreamBranch: string | null;
+  aheadCount: number;
+  behindCount: number;
+}
+
+function readHistorySnapshot(queryClient: QueryClient, cwd: string): string {
+  const status = queryClient.getQueryData<GitHistorySnapshotInput>(gitQueryKeys.status(cwd));
+  if (!status) return "unknown";
+  return [
+    status.branch ?? "",
+    status.hasUpstream ? "1" : "0",
+    status.upstreamBranch ?? "",
+    String(status.aheadCount),
+    String(status.behindCount),
+  ].join("\u0000");
+}
+
+function commitHistoryMightHaveMoved(
+  queryClient: QueryClient,
+  cwd: string,
+  refetchHistory: boolean,
+): boolean {
+  const snapshot = readHistorySnapshot(queryClient, cwd);
+  let snapshots = lastHistorySnapshots.get(queryClient);
+  if (!snapshots) {
+    snapshots = new Map();
+    lastHistorySnapshots.set(queryClient, snapshots);
+  }
+  const previous = snapshots.get(cwd);
+  snapshots.set(cwd, snapshot);
+  return refetchHistory || previous === undefined || previous !== snapshot;
+}
 
 function enqueueGitRefresh(queryClient: QueryClient, refresh: () => Promise<void>): Promise<void> {
   const previous = gitRefreshQueueTails.get(queryClient) ?? Promise.resolve();
@@ -185,6 +267,7 @@ async function refreshGitAvailability(
   queryClient: QueryClient,
   cwd: string,
   includeRemote: boolean,
+  refetchHistory: boolean,
 ): Promise<void> {
   await Promise.all([
     includeRemote
@@ -201,11 +284,14 @@ async function refreshGitAvailability(
     }),
     queryClient.invalidateQueries({
       queryKey: gitQueryKeys.branches(cwd),
-      exact: true,
       refetchType: "none",
     }),
     queryClient.invalidateQueries({
       queryKey: ["git", "recent-commits", cwd] as const,
+      refetchType: "none",
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["git", "commit-history", cwd] as const,
       refetchType: "none",
     }),
   ]);
@@ -214,12 +300,28 @@ async function refreshGitAvailability(
       ? refetchFreshGitQueries(queryClient, gitQueryKeys.githubRepository(cwd))
       : undefined,
     refetchFreshGitQueries(queryClient, gitQueryKeys.status(cwd)),
-    refetchFreshGitQueries(queryClient, gitQueryKeys.branches(cwd)),
+    ...queryClient
+      .getQueryCache()
+      .findAll({ queryKey: gitQueryKeys.branches(cwd), type: "active" })
+      .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
     ...queryClient
       .getQueryCache()
       .findAll({ queryKey: ["git", "recent-commits", cwd] as const, type: "active" })
       .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
   ]);
+
+  // History pages are keyed by ref and paging is offset-based, so a new commit shifts
+  // later pages: when the walk might have moved, every active page set is re-read
+  // (refetching only page 0 would leave the flattened list inconsistent). A mutation or
+  // branch action always re-reads; agent tool activity only re-reads when the branch,
+  // its upstream, or ahead/behind counts actually changed, which a file edit does not.
+  if (!commitHistoryMightHaveMoved(queryClient, cwd, refetchHistory)) return;
+  await Promise.all(
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["git", "commit-history", cwd] as const, type: "active" })
+      .map((query) => refetchFreshGitQueries(queryClient, query.queryKey)),
+  );
 }
 
 function activeGitDetailQueries(queryClient: QueryClient, cwd: string, includeRemote = true) {
@@ -229,6 +331,7 @@ function activeGitDetailQueries(queryClient: QueryClient, cwd: string, includeRe
       queryKey: gitQueryKeys.workingTreeDiffs(cwd),
       type: "active",
     }),
+    ...queryCache.findAll({ queryKey: gitQueryKeys.stashes(cwd), type: "active" }),
     ...(includeRemote
       ? queryCache.findAll({ queryKey: gitQueryKeys.pullRequest(cwd), type: "active" })
       : []),
@@ -259,6 +362,10 @@ async function refreshActiveGitDetails(
       queryKey: gitQueryKeys.workingTreeDiffs(cwd),
       refetchType: "none",
     }),
+    queryClient.invalidateQueries({
+      queryKey: gitQueryKeys.stashes(cwd),
+      refetchType: "none",
+    }),
     includeRemote
       ? queryClient.invalidateQueries({
           queryKey: gitQueryKeys.pullRequest(cwd),
@@ -273,6 +380,12 @@ async function refreshActiveGitDetails(
     }),
     queryClient.invalidateQueries({
       queryKey: ["git", "file-at-rev", cwd] as const,
+      refetchType: "none",
+    }),
+    // Marked stale but not eagerly refetched: a commit object's patch never changes,
+    // and an open detail pane re-reads it when it remounts on the next selection.
+    queryClient.invalidateQueries({
+      queryKey: ["git", "commit-diff", cwd] as const,
       refetchType: "none",
     }),
   ]);
@@ -359,24 +472,27 @@ export function refreshGitQueriesForCwd(
   cwd: string,
   depth: GitRefreshDepth = "active-details",
   scope: GitRefreshScope = "all",
+  refetchHistory = false,
 ): Promise<void> {
   const existing = activeGitRefreshes.get(queryClient)?.get(cwd);
   if (existing && !existing.started) {
     if (depth === "active-details") existing.depth = "active-details";
     if (scope === "all") existing.includeRemote = true;
+    if (refetchHistory) existing.refetchHistory = true;
     return depth === "availability" ? existing.availability : existing.promise;
   }
 
   const entry: ActiveGitRefresh = {
     depth,
     includeRemote: scope === "all",
+    refetchHistory,
     started: false,
     availability: Promise.resolve(),
     promise: Promise.resolve(),
   };
   entry.availability = enqueueGitRefresh(queryClient, () => {
     entry.started = true;
-    return refreshGitAvailability(queryClient, cwd, entry.includeRemote);
+    return refreshGitAvailability(queryClient, cwd, entry.includeRemote, entry.refetchHistory);
   });
   // Read entry.depth only after availability settles so a pre-start upgrade to
   // "active-details" is honored even when the original request was availability-only.
@@ -401,6 +517,8 @@ function cachedGitCwds(queryClient: QueryClient): string[] {
     "status",
     "branches",
     "recent-commits",
+    "commit-history",
+    "commit-diff",
     "working-tree-diff",
     "pull-request",
   ]);
@@ -427,14 +545,20 @@ export function invalidateGitQueries(
   return Promise.all(
     cachedGitCwds(queryClient)
       .filter((cwd) => !excludedCwds.has(cwd))
-      .map((cwd) => refreshGitQueriesForCwd(queryClient, cwd)),
+      .map((cwd) => refreshGitQueriesForCwd(queryClient, cwd, "active-details", "all", true)),
   );
 }
 
 // Scope live file-change invalidations so unrelated project/worktree git caches stay warm.
+// Callers are mutation-driven (a user action or an applied agent change), so history is
+// re-read even when the availability snapshot looks unchanged.
 export function invalidateGitQueriesForCwds(queryClient: QueryClient, cwds: Iterable<string>) {
   const uniqueCwds = [...new Set([...cwds].filter((cwd) => cwd.length > 0))];
-  return Promise.all(uniqueCwds.map((cwd) => refreshGitQueriesForCwd(queryClient, cwd)));
+  return Promise.all(
+    uniqueCwds.map((cwd) =>
+      refreshGitQueriesForCwd(queryClient, cwd, "active-details", "all", true),
+    ),
+  );
 }
 
 /**
@@ -543,13 +667,89 @@ export function gitRecentCommitsQueryOptions(input: {
   });
 }
 
-export function gitBranchesQueryOptions(cwd: string | null) {
+export function gitCommitHistoryQueryOptions(input: {
+  cwd: string | null;
+  ref: string | null;
+  /** Selected refs the graph walks together; takes precedence over `ref` when non-empty. */
+  refs?: readonly string[] | null;
+  limit?: number;
+  /** False drops `refs/remotes/*` from the all-refs walk (the toolbar switch). */
+  includeRemoteBranches?: boolean;
+  enabled?: boolean;
+}) {
+  const limit = input.limit ?? DEFAULT_GIT_COMMIT_HISTORY_LIMIT;
+  const includeRemoteBranches = input.includeRemoteBranches ?? true;
+  // Sort the selection so the same set always maps to one cache key, whatever order
+  // the chips were toggled in; `git log` walks a starting set independently of order.
+  const refs = input.refs && input.refs.length > 0 ? input.refs.toSorted() : null;
+  return infiniteQueryOptions({
+    queryKey: gitQueryKeys.commitHistory(input.cwd, input.ref, refs, limit, includeRemoteBranches),
+    queryFn: async ({ pageParam }) => {
+      const api = ensureNativeApi();
+      if (!input.cwd) throw new Error("Commit history is unavailable.");
+      return api.git.listCommitHistory({
+        cwd: input.cwd,
+        limit,
+        skip: pageParam,
+        includeRemoteBranches,
+        ...(refs ? { refs } : {}),
+        ...(input.ref ? { ref: input.ref } : {}),
+      });
+    },
+    initialPageParam: 0,
+    // Derive the next offset from the commits actually received, not the page index:
+    // a truncated server page returns fewer records than `limit` while still reporting
+    // `hasMore`, so `allPages.length * limit` would skip past commits.
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.hasMore
+        ? allPages.reduce((total, page) => total + page.commits.length, 0)
+        : undefined,
+    enabled: (input.enabled ?? true) && input.cwd !== null,
+    // A selection change starts a new walk under a new cache key. Keeping the previous pages
+    // rendered while the new one loads stops the list from collapsing for a moment, which
+    // would throw the reader's scroll position back to the newest commit.
+    placeholderData: (previous) => previous,
+    // History only moves when this client commits, fetches, or an agent does; the
+    // git invalidation pipeline covers those, so no polling is needed here.
+    staleTime: GIT_BRANCHES_STALE_TIME_MS,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    ...GIT_EXPENSIVE_READ_RETRY_OPTIONS,
+  });
+}
+
+export function gitCommitDiffQueryOptions(input: {
+  cwd: string | null;
+  sha: string | null;
+  enabled?: boolean;
+}) {
   return queryOptions({
-    queryKey: gitQueryKeys.branches(cwd),
+    queryKey: gitQueryKeys.commitDiff(input.cwd, input.sha),
+    queryFn: async () => {
+      const api = ensureNativeApi();
+      if (!input.cwd || !input.sha) throw new Error("Commit is unavailable.");
+      return api.git.readCommitDiff({ cwd: input.cwd, sha: input.sha });
+    },
+    enabled: (input.enabled ?? true) && input.cwd !== null && input.sha !== null,
+    // A commit object never changes, so its patch is safe to cache for the session.
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    ...GIT_EXPENSIVE_READ_RETRY_OPTIONS,
+  });
+}
+
+export function gitBranchesQueryOptions(
+  cwd: string | null,
+  options?: { readonly includeMergeState?: boolean },
+) {
+  const includeMergeState = options?.includeMergeState === true;
+  return queryOptions({
+    queryKey: gitQueryKeys.branches(cwd, includeMergeState),
     queryFn: async () => {
       const api = ensureNativeApi();
       if (!cwd) throw new Error("Git branches are unavailable.");
-      return api.git.listBranches({ cwd });
+      return api.git.listBranches(includeMergeState ? { cwd, includeMergeState: true } : { cwd });
     },
     enabled: cwd !== null,
     staleTime: GIT_BRANCHES_STALE_TIME_MS,
@@ -663,6 +863,27 @@ export function gitWorkingTreeDiffStatsQueryOptions(input: {
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     ...GIT_EXPENSIVE_READ_RETRY_OPTIONS,
+  });
+}
+
+export function gitStashListQueryOptions(input: {
+  cwd: string | null;
+  enabled?: boolean;
+  refetchInterval?: number | false;
+}) {
+  const refetchInterval = input.refetchInterval;
+  return queryOptions({
+    queryKey: gitQueryKeys.stashes(input.cwd),
+    queryFn: async () => {
+      const api = ensureNativeApi();
+      if (!input.cwd) throw new Error("The stash list is unavailable.");
+      return api.git.stashList({ cwd: input.cwd });
+    },
+    enabled: (input.enabled ?? true) && input.cwd !== null,
+    staleTime: GIT_WORKING_TREE_DIFF_STALE_TIME_MS,
+    ...(refetchInterval !== undefined ? { refetchInterval } : {}),
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 }
 
@@ -810,6 +1031,30 @@ function makeGitMutationOptions<TArgs, TResult>(config: {
   });
 }
 
+// Every path mutation (stage, unstage, discard) shares the same shape: reject an
+// empty selection before the call, then invalidate the cwd. Only the key, the
+// message, and the one API call differ.
+function makeGitPathsMutationOptions(config: {
+  cwd: string | null;
+  queryClient: QueryClient;
+  mutationKey: readonly unknown[];
+  unavailableMessage: string;
+  emptySelectionMessage: string;
+  run: (api: NativeApi, cwd: string, paths: readonly string[]) => Promise<{ ok: boolean }>;
+}) {
+  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+    cwd: config.cwd,
+    queryClient: config.queryClient,
+    mutationKey: config.mutationKey,
+    unavailableMessage: config.unavailableMessage,
+    invalidate: "cwd",
+    run: (api, cwd, paths) => {
+      if (paths.length === 0) throw new Error(config.emptySelectionMessage);
+      return config.run(api, cwd, paths);
+    },
+  });
+}
+
 export function gitInitMutationOptions(input: { cwd: string | null; queryClient: QueryClient }) {
   return makeGitMutationOptions<void, void>({
     cwd: input.cwd,
@@ -825,16 +1070,13 @@ export function gitStageFilesMutationOptions(input: {
   cwd: string | null;
   queryClient: QueryClient;
 }) {
-  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+  return makeGitPathsMutationOptions({
     cwd: input.cwd,
     queryClient: input.queryClient,
     mutationKey: gitMutationKeys.stageFiles(input.cwd),
     unavailableMessage: "Staging is unavailable.",
-    invalidate: "cwd",
-    run: (api, cwd, paths) => {
-      if (paths.length === 0) throw new Error("No files selected to stage.");
-      return api.git.stageFiles({ cwd, paths: [...paths] });
-    },
+    emptySelectionMessage: "No files selected to stage.",
+    run: (api, cwd, paths) => api.git.stageFiles({ cwd, paths: [...paths] }),
   });
 }
 
@@ -842,16 +1084,27 @@ export function gitUnstageFilesMutationOptions(input: {
   cwd: string | null;
   queryClient: QueryClient;
 }) {
-  return makeGitMutationOptions<readonly string[], { ok: boolean }>({
+  return makeGitPathsMutationOptions({
     cwd: input.cwd,
     queryClient: input.queryClient,
     mutationKey: gitMutationKeys.unstageFiles(input.cwd),
     unavailableMessage: "Unstaging is unavailable.",
-    invalidate: "cwd",
-    run: (api, cwd, paths) => {
-      if (paths.length === 0) throw new Error("No files selected to unstage.");
-      return api.git.unstageFiles({ cwd, paths: [...paths] });
-    },
+    emptySelectionMessage: "No files selected to unstage.",
+    run: (api, cwd, paths) => api.git.unstageFiles({ cwd, paths: [...paths] }),
+  });
+}
+
+export function gitDiscardFilesMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitPathsMutationOptions({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.discardFiles(input.cwd),
+    unavailableMessage: "Discarding changes is unavailable.",
+    emptySelectionMessage: "No files selected to discard.",
+    run: (api, cwd, paths) => api.git.discardFiles({ cwd, paths: [...paths] }),
   });
 }
 
@@ -930,6 +1183,18 @@ export function gitPullMutationOptions(input: { cwd: string | null; queryClient:
     invalidate: "cwd",
     awaitInvalidation: false,
     run: (api, cwd) => api.git.pull({ cwd }),
+  });
+}
+
+export function gitFetchMutationOptions(input: { cwd: string | null; queryClient: QueryClient }) {
+  return makeGitMutationOptions<void, Awaited<ReturnType<NativeApi["git"]["fetch"]>>>({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.fetch(input.cwd),
+    unavailableMessage: "Git fetch is unavailable.",
+    invalidate: "cwd",
+    awaitInvalidation: false,
+    run: (api, cwd) => api.git.fetch({ cwd }),
   });
 }
 
@@ -1031,5 +1296,300 @@ export function gitHandoffThreadMutationOptions(input: {
     mutationKey: gitMutationKeys.handoffThread(input.cwd),
     unavailableMessage: "Git handoff is unavailable.",
     run: (api, cwd, request) => api.git.handoffThread({ cwd, ...request }),
+  });
+}
+
+export function gitCheckoutCommitMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<{ sha: string }, void>({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.checkoutCommit(input.cwd),
+    unavailableMessage: "Checking out a commit is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { sha }) => api.git.checkoutCommit({ cwd, sha }),
+  });
+}
+
+export function gitCreateBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { branch: string; publish?: boolean; startPoint?: string; checkout?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["createBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.createBranch(input.cwd),
+    unavailableMessage: "Creating a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { branch, publish, startPoint, checkout }) =>
+      api.git.createBranch({
+        cwd,
+        branch,
+        ...(publish !== undefined ? { publish } : {}),
+        ...(startPoint !== undefined ? { startPoint } : {}),
+        ...(checkout !== undefined ? { checkout } : {}),
+      }),
+  });
+}
+
+export function gitCherryPickCommitMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { sha: string },
+    Awaited<ReturnType<NativeApi["git"]["cherryPickCommit"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.cherryPickCommit(input.cwd),
+    unavailableMessage: "Cherry-pick is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { sha }) => api.git.cherryPickCommit({ cwd, sha }),
+  });
+}
+
+export function gitRevertCommitMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { sha: string },
+    Awaited<ReturnType<NativeApi["git"]["revertCommit"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.revertCommit(input.cwd),
+    unavailableMessage: "Revert is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { sha }) => api.git.revertCommit({ cwd, sha }),
+  });
+}
+
+export function gitCreateTagMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { sha: string; name: string; message?: string },
+    Awaited<ReturnType<NativeApi["git"]["createTag"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.createTag(input.cwd),
+    unavailableMessage: "Creating a tag is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { sha, name, message }) =>
+      api.git.createTag({ cwd, sha, name, ...(message ? { message } : {}) }),
+  });
+}
+
+export function gitDeleteBranchRefMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { branch: string; force?: boolean; deleteRemote?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["deleteBranchRef"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.deleteBranchRef(input.cwd),
+    unavailableMessage: "Deleting a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { branch, force, deleteRemote }) =>
+      api.git.deleteBranchRef({
+        cwd,
+        branch,
+        ...(force !== undefined ? { force } : {}),
+        ...(deleteRemote !== undefined ? { deleteRemote } : {}),
+      }),
+  });
+}
+
+export function gitDeleteTagRefMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { name: string; deleteRemote?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["deleteTagRef"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.deleteTagRef(input.cwd),
+    unavailableMessage: "Deleting a tag is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { name, deleteRemote }) =>
+      api.git.deleteTagRef({ cwd, name, ...(deleteRemote !== undefined ? { deleteRemote } : {}) }),
+  });
+}
+
+export function gitCheckoutRemoteBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { remoteBranch: string },
+    Awaited<ReturnType<NativeApi["git"]["checkoutRemoteBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.checkoutRemoteBranch(input.cwd),
+    unavailableMessage: "Checking out a remote branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { remoteBranch }) => api.git.checkoutRemoteBranch({ cwd, remoteBranch }),
+  });
+}
+
+export function gitPushBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { branch: string; remote: string; setUpstream?: boolean; forceWithLease?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["pushBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.pushBranch(input.cwd),
+    unavailableMessage: "Pushing a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { branch, remote, setUpstream, forceWithLease }) =>
+      api.git.pushBranch({
+        cwd,
+        branch,
+        remote,
+        ...(setUpstream !== undefined ? { setUpstream } : {}),
+        ...(forceWithLease !== undefined ? { forceWithLease } : {}),
+      }),
+  });
+}
+
+export function gitPullBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { remote: string; branch: string; rebase?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["pullBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.pullBranch(input.cwd),
+    unavailableMessage: "Pulling a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { remote, branch, rebase }) =>
+      api.git.pullBranch({ cwd, remote, branch, ...(rebase !== undefined ? { rebase } : {}) }),
+  });
+}
+
+export function gitMergeBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { ref: string; noFastForward?: boolean; squash?: boolean; noCommit?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["mergeBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.mergeBranch(input.cwd),
+    unavailableMessage: "Merging a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { ref, noFastForward, squash, noCommit }) =>
+      api.git.mergeBranch({
+        cwd,
+        ref,
+        ...(noFastForward !== undefined ? { noFastForward } : {}),
+        ...(squash !== undefined ? { squash } : {}),
+        ...(noCommit !== undefined ? { noCommit } : {}),
+      }),
+  });
+}
+
+export function gitRebaseBranchMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { ref: string; autosquash?: boolean },
+    Awaited<ReturnType<NativeApi["git"]["rebaseBranch"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.rebaseBranch(input.cwd),
+    unavailableMessage: "Rebasing a branch is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { ref, autosquash }) =>
+      api.git.rebaseBranch({ cwd, ref, ...(autosquash !== undefined ? { autosquash } : {}) }),
+  });
+}
+
+export function gitStashCreateMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    {
+      message: string;
+      scope: "staged" | "unstaged";
+      includeUnstaged?: boolean;
+      includeStaged?: boolean;
+    },
+    Awaited<ReturnType<NativeApi["git"]["stashCreate"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.stashCreate(input.cwd),
+    unavailableMessage: "Creating a stash is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { message, scope, includeUnstaged, includeStaged }) =>
+      api.git.stashCreate({
+        cwd,
+        message,
+        scope,
+        ...(includeUnstaged !== undefined ? { includeUnstaged } : {}),
+        ...(includeStaged !== undefined ? { includeStaged } : {}),
+      }),
+  });
+}
+
+export function gitStashApplyMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { stashRef: string; mode: "apply" | "pop" },
+    Awaited<ReturnType<NativeApi["git"]["stashApply"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.stashApply(input.cwd),
+    unavailableMessage: "Applying a stash is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { stashRef, mode }) => api.git.stashApply({ cwd, stashRef, mode }),
+  });
+}
+
+export function gitStashDropMutationOptions(input: {
+  cwd: string | null;
+  queryClient: QueryClient;
+}) {
+  return makeGitMutationOptions<
+    { stashRef: string },
+    Awaited<ReturnType<NativeApi["git"]["stashDrop"]>>
+  >({
+    cwd: input.cwd,
+    queryClient: input.queryClient,
+    mutationKey: gitMutationKeys.stashDrop(input.cwd),
+    unavailableMessage: "Dropping a stash is unavailable.",
+    invalidate: "cwd",
+    run: (api, cwd, { stashRef }) => api.git.stashDrop({ cwd, stashRef }),
   });
 }

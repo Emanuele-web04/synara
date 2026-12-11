@@ -51,6 +51,35 @@
   --color-status-open: var(--status-open);
   --color-status-merged: var(--status-merged);
   --color-status-neutral: var(--status-neutral);
+  /* Git graph lanes: saturated, mid-lightness hues that stay legible on both
+     surfaces. The generic status tokens above are too muted for lane lines. */
+  --color-git-lane-1: #3b82f6;
+  --color-git-lane-2: #f59e0b;
+  --color-git-lane-3: #10b981;
+  --color-git-lane-4: #a855f7;
+  --color-git-lane-5: #ef4444;
+  --color-git-lane-6: #06b6d4;
+  --color-git-lane-7: #84cc16;
+  --color-git-lane-8: #ec4899;
+  --color-git-lane-9: #14b8a6;
+  --color-git-lane-10: #8b5cf6;
+  /* A 24-branch budget needs 24 distinct hues in a 12-hue open ring: each of the first
+     twelve repeats one step around the wheel (30 degrees off), so no two branches share a
+     colour while a full selection stays inside the palette. */
+  --color-git-lane-11: #1d4ed8;
+  --color-git-lane-12: #d97706;
+  --color-git-lane-13: #047857;
+  --color-git-lane-14: #7e22ce;
+  --color-git-lane-15: #dc2626;
+  --color-git-lane-16: #0e7490;
+  --color-git-lane-17: #4d7c0f;
+  --color-git-lane-18: #be185d;
+  --color-git-lane-19: #0f766e;
+  --color-git-lane-20: #6d28d9;
+  --color-git-lane-21: #2563eb;
+  --color-git-lane-22: #b45309;
+  --color-git-lane-23: #059669;
+  --color-git-lane-24: #9333ea;
   --color-info-foreground: var(--info-foreground);
   --color-info: var(--info);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -3306,6 +3335,11 @@ diffs-container {
 .diff-render-file [data-diff-file-header],
 .diff-render-file [data-file-info] {
   cursor: pointer;
+  /* The sticky header must paint over the diff gutter's change markers: those
+     markers are positioned, so without a stacking order the green line from a
+     scrolled row showed above the header band. */
+  z-index: 3;
+  background: var(--app-code-viewer-sticky-surface, var(--color-background-surface));
 }
 
 .diff-render-file__image-preview {
