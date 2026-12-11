@@ -206,7 +206,8 @@ function openCodeRuntimePoolTestLayer(
           state.killUrls.push(url);
           observeTeardown?.(url);
         }
-        return { escalated: false, signalErrors: [] };
+        // A pool close tears down a running root, so its snapshot came first.
+        return { escalated: false, signalErrors: [], capturedBeforeRootExit: true };
       },
     }).pipe(Layer.provide(mockPooledOpenCodeServerSpawnerLayer({ ...state, processUrls }))),
     TestClock.layer(),
@@ -1540,6 +1541,9 @@ describe("OpenCodeRuntime local server pool", () => {
             .pipe(Effect.provideService(Scope.Scope, thirdScope));
           expect(third.url).toBe("http://127.0.0.1:59001");
           expect(state.spawnUrls).toEqual(["http://127.0.0.1:59000", "http://127.0.0.1:59001"]);
+          // The same key now maps to a new entry; the retired one keeps its proof.
+          expect(yield* third.poolEntryState!).toBe("serving");
+          expect(yield* first.poolEntryState!).toBe("stopped");
           yield* Scope.close(thirdScope, Exit.void);
         }),
       ).pipe(Effect.provide(openCodeRuntimePoolTestLayer(state))),
@@ -1696,7 +1700,7 @@ describe("OpenCodeRuntime local server pool", () => {
         Effect.gen(function* () {
           const runtime = yield* OpenCodeRuntime;
           const firstScope = yield* Scope.make();
-          yield* runtime
+          const first = yield* runtime
             .connectToOpenCodeServer({
               binaryPath: "opencode",
               cwd: "/repo",
@@ -1708,6 +1712,7 @@ describe("OpenCodeRuntime local server pool", () => {
           // stopped, so it must still drop the entry instead of keeping a dead one.
           yield* Deferred.succeed(serverExit, ChildProcessSpawner.ExitCode(0));
           yield* Effect.forEach([1, 2, 3], () => Effect.yieldNow, { discard: true });
+          expect(yield* first.poolEntryState!).toBe("stop-unproven");
 
           const secondScope = yield* Scope.make();
           const second = yield* runtime
@@ -1739,6 +1744,64 @@ describe("OpenCodeRuntime local server pool", () => {
     expect(warning).toContain("ps failed: timed out");
     expect(warning).not.toContain(unprovenUrl);
   });
+
+  it.each([
+    ["snapshot taken after the root exited", false, "root-stopped"],
+    ["snapshot taken while the root ran", true, "stopped"],
+  ] as const)(
+    "reports a pool entry the exit watcher retired with a %s",
+    async (_case, capturedBeforeRootExit, expectedState) => {
+      const state = { spawnUrls: [] as Array<string>, killUrls: [] as Array<string> };
+      const processUrls = new Map<number, string>();
+      const serverExit = Deferred.makeUnsafe<ChildProcessSpawner.ExitCode>();
+      const layer = Layer.merge(
+        makeOpenCodeRuntimeLive({
+          netService: {
+            canListenOnHost: () => Effect.succeed(true),
+            isPortAvailableOnLoopback: () => Effect.succeed(true),
+            reserveLoopbackPort: () => Effect.succeed(59_000),
+            findAvailablePort: () => Effect.succeed(59_000),
+          },
+          fetchImpl: legacyProbeResponse,
+          teardownProcessTree: async ({ rootPid }) => {
+            const url = processUrls.get(rootPid);
+            if (url) state.killUrls.push(url);
+            return { escalated: false, signalErrors: [], capturedBeforeRootExit };
+          },
+        }).pipe(
+          Layer.provide(
+            mockPooledOpenCodeServerSpawnerLayer({
+              ...state,
+              processUrls,
+              serverExits: [Deferred.await(serverExit)],
+            }),
+          ),
+        ),
+        TestClock.layer(),
+      );
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* OpenCodeRuntime;
+            const scope = yield* Scope.make();
+            const connection = yield* runtime
+              .connectToOpenCodeServer({ binaryPath: "opencode", cwd: "/repo" })
+              .pipe(Effect.provideService(Scope.Scope, scope));
+            expect(yield* connection.poolEntryState!).toBe("serving");
+
+            yield* Deferred.succeed(serverExit, ChildProcessSpawner.ExitCode(0));
+            yield* Effect.forEach([1, 2, 3], () => Effect.yieldNow, { discard: true });
+
+            // Only a snapshot taken before the root exited proves the whole tree.
+            expect(yield* connection.poolEntryState!).toBe(expectedState);
+            expect(state.killUrls).toEqual(["http://127.0.0.1:59000"]);
+            yield* Scope.close(scope, Exit.void);
+          }),
+        ).pipe(Effect.provide(layer)),
+      );
+    },
+  );
 
   it("retains failed exit proofs after retiring the rest of the server pool", async () => {
     const state = { spawnUrls: [] as Array<string>, killUrls: [] as Array<string> };
