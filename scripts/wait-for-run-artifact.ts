@@ -56,4 +56,15 @@ const artifactId = await waitForRunArtifact({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log: console.log,
 });
+// GitHub's artifact listing is eventually consistent: a download issued in the
+// second after the first sighting once listed the run without this artifact and
+// failed its leg. The ID is handed on only once a later listing still shows it.
+for (let attempt = 1; ; attempt += 1) {
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  const listed = await api.listArtifacts();
+  if (listed.kind === "ok" && listed.value.some((artifact) => artifact.id === artifactId)) break;
+  if (attempt === 20)
+    throw new Error(`${artifactName} artifact ${artifactId} was listed once and not again.`);
+  console.log(`[${artifactName}-wait] artifact ${artifactId} is not listed consistently yet`);
+}
 appendFileSync(githubOutput, serializeReleaseGithubOutput({ artifact_id: String(artifactId) }));

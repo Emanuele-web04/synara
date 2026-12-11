@@ -24,6 +24,7 @@ import {
   setDockOpenInState,
   setSidechatPaneThreadInState,
   toggleSingletonPaneInState,
+  toggleTerminalPaneInState,
   updatePaneInState,
 } from "./rightDockStore.logic";
 
@@ -39,6 +40,7 @@ interface RightDockStore {
     threadId: RightDockHostId,
     input: Omit<OpenPaneInput, "paneId"> & { paneId?: string },
   ) => void;
+  toggleTerminalPane: (threadId: RightDockHostId) => void;
   closePane: (threadId: RightDockHostId, paneId: string) => void;
   movePane: (threadId: RightDockHostId, paneId: string, overPaneId: string) => void;
   setActivePane: (threadId: RightDockHostId, paneId: string) => void;
@@ -101,6 +103,10 @@ export const useRightDockStore = create<RightDockStore>()(
       toggleSingletonPane: (threadId, input) =>
         commit(set, get, threadId, (state) =>
           toggleSingletonPaneInState(state, { ...input, paneId: input.paneId ?? randomUUID() }),
+        ),
+      toggleTerminalPane: (threadId) =>
+        commit(set, get, threadId, (state) =>
+          toggleTerminalPaneInState(state, { paneId: randomUUID() }),
         ),
       closePane: (threadId, paneId) =>
         commit(set, get, threadId, (state) => closePaneInState(state, paneId)),

@@ -57,6 +57,7 @@ import {
   buildBranchNamePrompt,
   buildAutomationIntentPrompt,
   buildAutomationCompletionEvaluationPrompt,
+  buildMemoryNotesExtractionPrompt,
   buildCommitMessagePrompt,
   buildComposerPredictionPrompt,
   buildDiffSummaryPrompt,
@@ -1037,6 +1038,20 @@ const makeCodexTextGeneration = Effect.gen(function* () {
     });
   };
 
+  const extractMemoryNotes: TextGenerationShape["extractMemoryNotes"] = (input) => {
+    const { prompt, outputSchemaJson } = buildMemoryNotesExtractionPrompt(input);
+    return runCodexJson({
+      operation: "extractMemoryNotes",
+      cwd: input.cwd,
+      prompt,
+      outputSchemaJson,
+      ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+      ...(input.providerOptions ? { providerOptions: input.providerOptions } : {}),
+    });
+  };
+
   return {
     generateCommitMessage,
     generatePrContent,
@@ -1048,6 +1063,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
     generateProjectDigest,
     generateAutomationIntent,
     evaluateAutomationCompletion,
+    extractMemoryNotes,
   } satisfies TextGenerationShape;
 });
 

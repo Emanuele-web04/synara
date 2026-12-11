@@ -21,6 +21,8 @@ Task cards beneath your request show queued, starting, working, waiting, complet
 
 New Hubs allow **3 parallel threads**. In Hub settings → **General → Parallel threads**, choose 1–8. Excess tasks wait in a persistent queue. Repository workers default to isolated worktrees; general work and non-Git folders use a local workspace. Pausing or archiving the Hub prevents new queue starts.
 
+To share a checkout, ask the coordinator to use the **local** environment for each task in the same linked repository. Workers keep separate chats and use the branch currently checked out there. For a write → review → fix sequence, ask the coordinator to start each worker after the previous one finishes so they see the same changes without editing at the same time.
+
 The Hubs panel groups threads by whether they need you, are working, are ready for review, are idle, or are resolved. It also collects their pull requests, automations, and shared context. The server tracks delegated workers and reports completion, errors, and requests for input. It never approves a worker's pending request for you. If recovery needs your help, use **Retry**, **Stop worker**, or **Open thread**.
 
 ## Shared instructions and memory

@@ -94,8 +94,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--hb-avatar-md);
+  height: var(--hb-avatar-md);
   flex-shrink: 0;
   border-radius: var(--hb-radius-md);
   background: var(--hb-card-hover);
@@ -175,7 +175,7 @@
   box-sizing: border-box;
   padding: 6px 0;
   border: 0;
-  border-bottom: 1px solid var(--hb-border-strong);
+  border-bottom: var(--hb-hairline) solid var(--hb-border-strong);
   border-radius: 0;
   background: transparent;
   color: var(--foreground);
@@ -226,7 +226,7 @@
   display: flex;
   align-items: center;
   gap: var(--hb-gap-sm);
-  min-height: 52px;
+  min-height: var(--hb-row);
   padding: 0;
   border: 0;
   background: transparent;

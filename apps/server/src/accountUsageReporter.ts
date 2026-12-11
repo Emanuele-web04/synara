@@ -852,6 +852,12 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
   let rerunAfterFlight = false;
+  // Whether the running flush ignores the failure backoff, and the flushNow
+  // callers waiting for a bypassing flush queued behind an ordinary one.
+  let inFlightBypassesBackoff = false;
+  let bypassAfterFlight:
+    | { readonly promise: Promise<void>; readonly resolve: () => void }
+    | undefined;
   let failureStreak = 0;
   let cachedEnvironmentId: string | undefined;
   // Pacing state: when the running flush's local work started, and how long
@@ -1075,11 +1081,43 @@ export function createAccountUsageReporter(deps: AccountUsageReporterDeps): Acco
 
   function runFlush(options: { readonly bypassBackoff: boolean }): Promise<void> {
     if (inFlight) {
-      rerunAfterFlight = true;
-      return inFlight;
+      if (!options.bypassBackoff || inFlightBypassesBackoff) {
+        rerunAfterFlight = true;
+        return inFlight;
+      }
+      // flushNow while an ordinary flush runs: the backoff may make that flush
+      // skip, so run a backoff-bypassing flush right after it and settle the
+      // caller only once that one has finished.
+      if (!bypassAfterFlight) {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => {
+          resolve = done;
+        });
+        bypassAfterFlight = { promise, resolve };
+      }
+      return bypassAfterFlight.promise;
     }
+    inFlightBypassesBackoff = options.bypassBackoff;
     inFlight = flush(options).finally(() => {
       inFlight = undefined;
+      inFlightBypassesBackoff = false;
+      const bypass = bypassAfterFlight;
+      bypassAfterFlight = undefined;
+      if (bypass) {
+        if (stopped) {
+          bypass.resolve();
+          return;
+        }
+        // The bypass flush recomputes from the watermark, so it also covers
+        // whatever this flush would have rescheduled for.
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        rerunAfterFlight = false;
+        void runFlush({ bypassBackoff: true }).then(bypass.resolve, bypass.resolve);
+        return;
+      }
       // A timer armed while this flush ran was timed before its cost was
       // known; re-arm it so the pacing gap applies.
       if (timer) {

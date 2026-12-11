@@ -922,6 +922,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
       providerHandoff ||
       monitorNotification ||
       workEntry.toolDetails ||
+      (workEntry.nestedToolCalls?.length ?? 0) > 0 ||
       (workEntry.liveActivity && !canOpenReadFile),
     );
   const openReadFile = readFilePath
@@ -972,6 +973,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
                   key={`${workEntry.id}:${changedFilePath}`}
                   details={workEntry.toolDetails}
                   activity={workEntry.liveActivity}
+                  nestedToolCalls={workEntry.nestedToolCalls}
                   compact={compact}
                   tooltip={<span className="whitespace-pre-wrap">{changedFilePath}</span>}
                   summaryClassName={editedRowClassName}
@@ -1069,6 +1071,7 @@ export const TimelineWorkEntryRow = memo(function TimelineWorkEntryRow(props: {
               <ToolDetailsDisclosure
                 details={workEntry.toolDetails}
                 activity={workEntry.liveActivity}
+                nestedToolCalls={workEntry.nestedToolCalls}
                 detailContent={
                   monitorNotification ? (
                     <div className="space-y-1 text-ui-sm">
@@ -1388,6 +1391,7 @@ function ToolDetailsDisclosure(props: {
   dataFileChangeRow?: boolean | undefined;
   details?: TimelineWorkEntry["toolDetails"] | undefined;
   activity?: TimelineWorkEntry["liveActivity"] | undefined;
+  nestedToolCalls?: TimelineWorkEntry["nestedToolCalls"] | undefined;
   detailContent?: ReactNode;
   summaryClassName?: string | undefined;
   timestampFormat: TimestampFormat;
@@ -1475,6 +1479,7 @@ function ToolDetailsDisclosure(props: {
               <ToolCallDetailsContent
                 details={props.details}
                 activity={props.activity}
+                nestedToolCalls={props.nestedToolCalls}
                 timestampFormat={props.timestampFormat}
               />
             )}

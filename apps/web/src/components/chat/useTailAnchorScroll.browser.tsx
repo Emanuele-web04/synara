@@ -42,7 +42,7 @@ function DelayedLayout({
       >
         <div data-testid="delayed-content" style={{ height: 300 }} />
         <div data-message-id={ANCHOR_ID} style={{ height: 20 }} />
-        <div style={{ height: 180 }} />
+        <div data-testid="tail-content" style={{ height: 180 }} />
       </div>
     </div>
   );
@@ -81,6 +81,51 @@ it("holds a steer while newly received content is still waiting for layout", asy
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect(onFinished).toHaveBeenCalledTimes(1);
+  } finally {
+    flushSync(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
+it("counts mid-frame overflow corrections as one frame toward the tail hand-off", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "requestAnimationFrame", "cancelAnimationFrame"] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onFinished = vi.fn();
+  try {
+    flushSync(() =>
+      root.render(
+        <DelayedLayout contentRevision={0} messageRevision={0} onFinished={onFinished} />,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(400);
+    const viewport = host.querySelector<HTMLElement>('[data-testid="viewport"]')!;
+    const anchor = host.querySelector<HTMLElement>(`[data-message-id="${ANCHOR_ID}"]`)!;
+    const tail = host.querySelector<HTMLElement>('[data-testid="tail-content"]')!;
+    const offset = () => anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    expect(Math.abs(offset())).toBeLessThanOrEqual(1);
+    expect(onFinished).not.toHaveBeenCalled();
+
+    // Several transient mid-layout measurements inside one frame: each style
+    // mutation runs a correction, but no animation frame passes between them.
+    for (const height of [400, 401, 402]) {
+      tail.style.height = `${height}px`;
+      await Promise.resolve();
+    }
+    expect(onFinished).not.toHaveBeenCalled();
+    tail.style.height = "180px";
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(16);
+    expect(onFinished).not.toHaveBeenCalled();
+    expect(Math.abs(offset())).toBeLessThanOrEqual(1);
+
+    // A response that keeps overflowing across frames still hands off to the tail.
+    tail.style.height = "400px";
+    await vi.advanceTimersByTimeAsync(16 * 4);
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(viewport.scrollTop).toBe(viewport.scrollHeight - viewport.clientHeight);
   } finally {
     flushSync(() => root.unmount());
     host.remove();

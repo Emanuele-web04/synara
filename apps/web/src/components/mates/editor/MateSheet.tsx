@@ -322,7 +322,13 @@ function MateSheet({
       <CapsuleButton kind="ghost" compact disabled={busy} onClick={onClose}>
         {t("common:form_cancel")}
       </CapsuleButton>
-      <CapsuleButton kind="primary" compact disabled={busy || !canSave} onClick={() => void save()}>
+      <CapsuleButton
+        kind="primary"
+        compact
+        loading={saving}
+        disabled={busy || !canSave}
+        onClick={() => void save()}
+      >
         {crewMode
           ? t("matesEditor:createCrew", { count: crew.length })
           : creating

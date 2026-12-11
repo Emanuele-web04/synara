@@ -5,7 +5,8 @@
 //          answering and what it is doing (one step in plain words), the turn still at work (its
 //          replies stay open), the turns a stop ended, and when each activity happened (by its
 //          entry id: a SynMate card's time).
-//          An automation check-in runs quietly: its SILENT reply never shows, so no typing row.
+//          An automation check-in runs quietly (its SILENT reply never shows) until it does
+//          something: then its typing row and step show like any turn's.
 //          Sending, stopping and the queue are Synara's composer's (ChatView).
 // Layer: SynMate thread hooks
 // Exports: MateThread, useMateThread, useMateAnswering
@@ -19,21 +20,21 @@ import { createThreadSelector } from "~/storeSelectors";
 import {
   answeredApprovalsOf,
   buildMateThreadRows,
-  checkinTurnRunning,
-  latestStep,
-  replyStreaming,
-  workingAfterReply,
+  mateTyping,
   type MateThreadRow,
 } from "~/mates/mateThread.logic";
 import { delegationBrief } from "~/mates/matesState.logic";
 import { useMatesStore } from "~/mates/matesStore";
 import { retainThreadDetailSubscription } from "~/threadDetailSubscriptionRetention";
-import { deriveTimelineEntries, deriveWorkLogEntries } from "~/workLog";
+import type { ChatMessage } from "~/types";
+import { deriveTimelineEntries, deriveWorkLogEntries, type WorkLogEntry } from "~/workLog";
 
 import { deriveTurnTimingByTurnId } from "../../chat/MessagesTimeline.logic";
 
 const EMPTY_TASKS: readonly HubWorkItem[] = [];
 const EMPTY_TURN_IDS: ReadonlySet<TurnId> = new Set();
+const EMPTY_WORK: WorkLogEntry[] = [];
+const EMPTY_MESSAGES: readonly ChatMessage[] = [];
 
 /** A session that runs a turn, or is starting one. */
 const isRunningPhase = (phase: ReturnType<typeof derivePhase>) =>
@@ -62,16 +63,25 @@ export function useMateThread(mate: Mate) {
   }, [allTasks, threadId]);
 
   const activeTurnId = thread?.session?.activeTurnId ?? null;
-  const entries = useMemo(() => {
-    if (!thread) return [];
-    const work = deriveWorkLogEntries(thread.activities, thread.latestTurn?.turnId, {
-      activeTurnId,
-      latestTurnState: thread.latestTurn?.state ?? null,
-    });
-    return deriveTimelineEntries(thread.messages, thread.proposedPlans, work, {
-      suppressCoordinatorCheckins: true,
-    });
-  }, [activeTurnId, thread]);
+  const work = useMemo(
+    () =>
+      thread
+        ? deriveWorkLogEntries(thread.activities, thread.latestTurn?.turnId, {
+            activeTurnId,
+            latestTurnState: thread.latestTurn?.state ?? null,
+          })
+        : EMPTY_WORK,
+    [activeTurnId, thread],
+  );
+  const entries = useMemo(
+    () =>
+      thread
+        ? deriveTimelineEntries(thread.messages, thread.proposedPlans, work, {
+            suppressCoordinatorCheckins: true,
+          })
+        : [],
+    [thread, work],
+  );
   const entryAt = useMemo(() => {
     const times = new Map<string, string>();
     for (const entry of entries) {
@@ -93,17 +103,17 @@ export function useMateThread(mate: Mate) {
   );
 
   const running = isRunningPhase(derivePhase(thread?.session ?? null));
-  const checkin = running && checkinTurnRunning(thread?.messages ?? [], activeTurnId);
-  // A hand-off's step names the mate it asks.
-  const step =
-    running && !checkin
-      ? latestStep(entries, activeTurnId, {
-          mate: (mateId) => mates.find((candidate) => candidate.id === mateId)?.name ?? null,
-        })
-      : null;
-  // Dots while it answers, also under words it already said when it went on working after them.
-  const answering =
-    running && !checkin && (!replyStreaming(rows) || workingAfterReply(entries, activeTurnId));
+  // Dots while it answers (a check-in once it does something), with its step: a hand-off's step
+  // names the mate it asks.
+  const { answering, step } = mateTyping({
+    running,
+    activeTurnId,
+    messages: thread?.messages ?? EMPTY_MESSAGES,
+    entries,
+    work,
+    rows,
+    names: { mate: (mateId) => mates.find((candidate) => candidate.id === mateId)?.name ?? null },
+  });
   // The turns a stop ended: their last reply says so.
   const stoppedTurnIds = useMemo(() => {
     if (!thread) return EMPTY_TURN_IDS;

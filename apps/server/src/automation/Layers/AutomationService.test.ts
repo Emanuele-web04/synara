@@ -25,6 +25,20 @@ import { Duration, Effect, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { afterEach, vi } from "vitest";
 
+/** Watch gates need Mates on the host: granted unless a test turns them off. */
+const matesHost = vi.hoisted(() => ({ enabled: true }));
+vi.mock("../../mates/matesGate.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../mates/matesGate.ts")>();
+  return {
+    ...actual,
+    isServerMatesEnabled: () => matesHost.enabled,
+    requiresServerAlto: () => false,
+  };
+});
+afterEach(() => {
+  matesHost.enabled = true;
+});
+
 import * as groupsBetaGate from "../../projectAgent/groupsBetaGate.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -46,6 +60,7 @@ import { ProjectionTurnRepository } from "../../persistence/Services/ProjectionT
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { automationProposalActivityId } from "../proposalActivity.ts";
 import { AutomationService, type AutomationServiceShape } from "../Services/AutomationService.ts";
+import type { WatchGateEvaluator } from "../watchGateProbes.ts";
 import {
   AutomationServiceLive,
   resolveAutomationCompletionTextGenerationInputForSettings,
@@ -2040,6 +2055,384 @@ layer("AutomationService", (it) => {
         listed.definitions.find((definition) => definition.id === automationId)?.nextRunAt,
         "2026-06-16T10:05:00.000Z",
       );
+    }),
+  );
+
+  it.effect("wakes a gated heartbeat only when its watch gate changes", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const watchGate = { type: "url" as const, url: "https://status.example.com/" };
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate,
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      const seen: Array<string> = [];
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = (definition, gate) =>
+        Effect.sync(() => {
+          seen.push(`${definition.id}:${gate.type}`);
+          return { ok: true as const, value: { status, body: "abc" } };
+        });
+      // The layer's database is shared, so other tests' due definitions may run here too.
+      const tick = (at: string) =>
+        service
+          .runDueOnce({
+            now: at,
+            limit: 50,
+            leaseOwnerId: "test-scheduler",
+            evaluateWatchGate,
+          })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      const baseline = yield* tick("2026-06-16T10:00:00.000Z");
+      const unchanged = yield* tick("2026-06-16T10:05:00.000Z");
+      const afterQuietTicks = yield* repository.getDefinitionById({ id: automationId });
+      status = "503";
+      const changed = yield* tick("2026-06-16T10:10:00.000Z");
+
+      assert.deepStrictEqual(seen, [
+        `${automationId}:url`,
+        `${automationId}:url`,
+        `${automationId}:url`,
+      ]);
+      assert.strictEqual(baseline.length, 0);
+      assert.strictEqual(unchanged.length, 0);
+      const quiet = Option.getOrUndefined(afterQuietTicks);
+      assert.deepStrictEqual(quiet?.watchGateState?.value, { status: "200", body: "abc" });
+      assert.strictEqual(quiet?.nextRunAt, "2026-06-16T10:10:00.000Z");
+      assert.strictEqual(quiet?.iterationCount, 0);
+      assert.strictEqual(changed.length, 1);
+      const turnStart = dispatchedCommands.find(
+        (command) =>
+          command.type === "thread.turn.start" &&
+          command.commandId === changed[0]?.run.turnStartCommandId,
+      );
+      if (turnStart?.type !== "thread.turn.start") assert.fail("Expected the woken turn.");
+      assert.include(turnStart.message.text, "woke you because it changed");
+      assert.include(turnStart.message.text, "status: 200 → 503");
+      const stored = Option.getOrUndefined(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      assert.deepStrictEqual(stored?.watchGateState?.value, { status: "503", body: "abc" });
+      assert.strictEqual(stored?.watchGateState?.wakesOnDay, 1);
+      // Archived, so later scheduler passes in this shared database never see it.
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("records a changed gate value only with the run that delivers it", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-claim");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-claim-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://claim.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let status = "200";
+      let stopAfterNextChange = false;
+      const evaluateWatchGate: WatchGateEvaluator = (definition) =>
+        Effect.sync(() => {
+          if (definition.id === automationId && stopAfterNextChange && status !== "200") {
+            stopAfterNextChange = false;
+            // The tick stops after the gate saw the change and before its run is claimed.
+            threadShellLookupHook = () => {
+              threadShellLookupHook = null;
+              return Effect.fail(new Error("server stopped")) as unknown as Effect.Effect<void>;
+            };
+          }
+          return { ok: true as const, value: { status, body: "abc" } };
+        });
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      stopAfterNextChange = true;
+      const interrupted = yield* tick("2026-06-16T10:05:00.000Z");
+      const afterInterrupt = Option.getOrUndefined(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      const recovered = yield* tick("2026-06-16T10:06:00.000Z");
+
+      assert.strictEqual(interrupted.length, 0);
+      assert.deepStrictEqual(afterInterrupt?.watchGateState?.value, { status: "200", body: "abc" });
+      assert.strictEqual(afterInterrupt?.watchGateState?.wakesOnDay, 0);
+      assert.strictEqual(recovered.length, 1);
+      const turnStart = dispatchedCommands.find(
+        (command) =>
+          command.type === "thread.turn.start" &&
+          command.commandId === recovered[0]?.run.turnStartCommandId,
+      );
+      if (turnStart?.type !== "thread.turn.start") assert.fail("Expected the woken turn.");
+      assert.include(turnStart.message.text, "status: 200 → 503");
+      const stored = Option.getOrUndefined(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      assert.deepStrictEqual(stored?.watchGateState?.value, { status: "503", body: "abc" });
+      assert.strictEqual(stored?.watchGateState?.wakesOnDay, 1);
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("never wakes a stored watch gate on a host without Mates", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-no-mates");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-no-mates-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://no-mates.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let probes = 0;
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = (definition) =>
+        Effect.sync(() => {
+          if (definition.id === automationId) probes += 1;
+          return { ok: true as const, value: { status, body: "abc" } };
+        });
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      matesHost.enabled = false;
+      const withoutMates = yield* tick("2026-06-16T10:05:00.000Z");
+      const stored = Option.getOrUndefined(
+        yield* repository.getDefinitionById({ id: automationId }),
+      );
+      const runs = yield* repository.listRunsForDefinition({ automationId, limit: 10 });
+
+      assert.strictEqual(probes, 1);
+      assert.strictEqual(withoutMates.length, 0);
+      assert.strictEqual(runs.length, 0);
+      assert.strictEqual(stored?.nextRunAt, "2026-06-16T10:10:00.000Z");
+      assert.deepStrictEqual(stored?.watchGateState?.value, { status: "200", body: "abc" });
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("skips a deferred gated run once the host lost watch-gate access", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-deferred");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-deferred-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://deferred.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = () =>
+        Effect.sync(() => ({ ok: true as const, value: { status, body: "abc" } }));
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+      const turnStarts = () =>
+        dispatchedCommands.filter(
+          (command) => command.type === "thread.turn.start" && command.threadId === targetThreadId,
+        ).length;
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      const woke = yield* tick("2026-06-16T10:05:00.000Z");
+      assert.strictEqual(woke.length, 1);
+      // The next change finds the target busy with that run: it is deferred.
+      status = "500";
+      const deferred = (yield* tick("2026-06-16T10:10:00.000Z"))[0]?.run;
+      assert.isNotNull(deferred?.deferredUntil ?? null);
+      const startsBefore = turnStarts();
+
+      matesHost.enabled = false;
+      yield* tick(deferred!.deferredUntil!);
+      const after = Option.getOrUndefined(yield* repository.getRunById({ id: deferred!.id }));
+
+      assert.strictEqual(turnStarts(), startsBefore);
+      assert.strictEqual(after?.status, "skipped");
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("keeps a deferred gated run past the defer window until its target is free", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const repository = yield* AutomationRepository;
+      const automationId = AutomationId.makeUnsafe("automation-watch-gate-long-busy");
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-long-busy-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      yield* repository.createDefinition({
+        id: automationId,
+        input: {
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          heartbeatCooldownSeconds: 0,
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate: { type: "url", url: "https://long-busy.example.com/" },
+        },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      let status = "200";
+      const evaluateWatchGate: WatchGateEvaluator = () =>
+        Effect.sync(() => ({ ok: true as const, value: { status, body: "abc" } }));
+      const tick = (at: string) =>
+        service
+          .runDueOnce({ now: at, limit: 50, leaseOwnerId: "test-scheduler", evaluateWatchGate })
+          .pipe(
+            Effect.map((results) =>
+              results.filter((result) => result.run.automationId === automationId),
+            ),
+          );
+
+      yield* tick("2026-06-16T10:00:00.000Z");
+      status = "503";
+      yield* tick("2026-06-16T10:05:00.000Z");
+      // The next change finds the target still busy with that run: it is deferred.
+      status = "500";
+      const deferred = (yield* tick("2026-06-16T10:10:00.000Z"))[0]?.run;
+      assert.isNotNull(deferred?.deferredUntil ?? null);
+
+      // Still busy past the 10-minute window: the change waits instead of being dropped.
+      yield* tick("2026-06-16T10:25:00.000Z");
+      const after = Option.getOrUndefined(yield* repository.getRunById({ id: deferred!.id }));
+      assert.strictEqual(after?.status, "pending");
+      assert.isTrue(Date.parse(after!.deferredUntil!) > Date.parse("2026-06-16T10:25:00.000Z"));
+      yield* service.delete({ id: automationId });
+    }),
+  );
+
+  it.effect("refuses to set a watch gate on a host without Mates", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      matesHost.enabled = false;
+      const service = yield* AutomationService;
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-refused-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const watchGate = { type: "branch-head" as const, branch: "main" };
+      const heartbeat = {
+        ...createInput("local"),
+        mode: "heartbeat" as const,
+        targetThreadId,
+        schedule: { type: "interval" as const, everySeconds: 300 },
+      };
+
+      const created = yield* service.create({ ...heartbeat, watchGate }).pipe(Effect.flip);
+      const ungated = yield* service.create(heartbeat);
+      const updated = yield* service.update({ id: ungated.id, watchGate }).pipe(Effect.flip);
+      const cleared = yield* service.update({ id: ungated.id, watchGate: null });
+
+      assert.match(created.message, /only available to Mates/);
+      assert.match(updated.message, /only available to Mates/);
+      assert.strictEqual(cleared.watchGate ?? null, null);
+      yield* service.delete({ id: ungated.id });
+    }),
+  );
+
+  it.effect("rejects a watch gate outside a repeating heartbeat", () =>
+    Effect.gen(function* () {
+      resetHarness();
+      const service = yield* AutomationService;
+      const targetThreadId = ThreadId.makeUnsafe("watch-gate-invalid-thread");
+      threadShell = Option.some(makeThreadShell({ id: targetThreadId }));
+      const watchGate = { type: "branch-head" as const, branch: "main" };
+
+      const standalone = yield* service
+        .create({
+          ...createInput("local"),
+          schedule: { type: "interval", everySeconds: 300 },
+          watchGate,
+        })
+        .pipe(Effect.flip);
+      const oneShot = yield* service
+        .create({
+          ...createInput("local"),
+          mode: "heartbeat",
+          targetThreadId,
+          schedule: { type: "once", runAt: "2099-01-01T00:00:00.000Z" },
+          watchGate,
+        })
+        .pipe(Effect.flip);
+      const created = yield* service.create({
+        ...createInput("local"),
+        mode: "heartbeat",
+        targetThreadId,
+        schedule: { type: "interval", everySeconds: 300 },
+      });
+      const gated = yield* service.update({ id: created.id, watchGate });
+      const ungated = yield* service.update({ id: created.id, watchGate: null });
+
+      assert.match(standalone.message, /heartbeat/);
+      assert.match(oneShot.message, /repeating schedule/);
+      assert.deepStrictEqual(gated.watchGate, watchGate);
+      assert.strictEqual(ungated.watchGate ?? null, null);
+      yield* service.delete({ id: created.id });
     }),
   );
 

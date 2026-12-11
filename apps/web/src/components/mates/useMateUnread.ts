@@ -17,7 +17,7 @@ import { useMatesStore } from "~/mates/matesStore";
 /** Whether `mate` shows as unread. */
 export function useMateUnread(mate: Mate): boolean {
   const messageState = useMatesStore((store) => store.data.messageState);
-  const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate.threadId));
+  const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate));
   return messageState && isMateUnread(mate, lastReplyAt);
 }
 
@@ -29,7 +29,7 @@ function windowAttended(): boolean {
 /** Keeps `mate`'s read mark current while its chat is open (the caller is keyed by mate). */
 export function useMarkMateReadWhileOpen(mate: Mate): void {
   const messageState = useMatesStore((store) => store.data.messageState);
-  const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate.threadId));
+  const lastReplyAt = useStore((state) => latestMateReplyAt(state, mate));
 
   // A mate never read here gets its first mark too, so later replies can count as unread.
   const check = useEffectEvent((opening: boolean) => {

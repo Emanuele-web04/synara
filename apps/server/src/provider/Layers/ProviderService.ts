@@ -172,8 +172,8 @@ export interface ProviderServiceLiveOptions {
   ) => Effect.Effect<boolean, ProviderValidationError>;
 }
 
-const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 10 * 60 * 1000;
-const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 2;
+const DEFAULT_PROVIDER_RUNTIME_IDLE_STOP_MS = 90 * 1000;
+const DEFAULT_MAX_IDLE_PROVIDER_RUNTIMES = 1;
 // A runtime is idle-ready from startup until its first turn is sent, which for
 // a batch of delegated threads can be a few seconds. Evicting it in that window
 // restarts it, and a restart racing the first turn can kill that turn.

@@ -47,6 +47,7 @@ import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import {
   collectTailTurnIds,
+  failedTailTurnHintFor,
   resolveTailUserMessageEditTarget,
 } from "@synara/shared/conversationEdit";
 import { Effect } from "effect";
@@ -3246,6 +3247,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         messageId: command.messageId,
         activeTurnId:
           thread.session?.status === "running" ? (thread.session.activeTurnId ?? null) : null,
+        failedTailTurn: failedTailTurnHintFor(thread.latestTurn),
       });
       if (!editTarget.editable) {
         return yield* new OrchestrationCommandInvariantError({

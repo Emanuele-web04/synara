@@ -1,5 +1,8 @@
 import { MessageId, ThreadId, type ProviderKind } from "@synara/contracts";
-import { resolveTailUserMessageEditTarget } from "@synara/shared/conversationEdit";
+import {
+  failedTailTurnHintFor,
+  resolveTailUserMessageEditTarget,
+} from "@synara/shared/conversationEdit";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { deriveAssociatedWorktreeMetadata } from "@synara/shared/threadWorkspace";
 import { useNavigate } from "@tanstack/react-router";
@@ -393,6 +396,7 @@ export function useChatTurnFollowUps({
         messages: activeThread.messages,
         messageId,
         activeTurnId: runningSessionActiveTurnId(activeThread.session),
+        failedTailTurn: failedTailTurnHintFor(activeThread.latestTurn),
       });
       if (!editTarget.editable) {
         setThreadError(activeThread.id, "Only the latest rollbackable user message can be edited.");

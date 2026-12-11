@@ -1163,16 +1163,6 @@ const prepareDesktopStage = Effect.fn("prepareDesktopStage")(function* (
     );
   }
   if (options.platform === "mac") {
-    // Release CI compiles the helper beside the workspace install. The build
-    // script below reuses these bytes only if its fingerprint and signature
-    // checks pass, and compiles the helper here otherwise.
-    const prebuiltHelper = process.env.SYNARA_PREBUILT_APPSNAP_HELPER;
-    if (prebuiltHelper && (yield* fs.exists(`${prebuiltHelper}.build.json`))) {
-      const stagedHelper = path.join(stageAppDir, MAC_APPSNAP_HELPER_STAGE_PATH);
-      yield* fs.makeDirectory(path.dirname(stagedHelper), { recursive: true });
-      yield* fs.copyFile(prebuiltHelper, stagedHelper);
-      yield* fs.copyFile(`${prebuiltHelper}.build.json`, `${stagedHelper}.build.json`);
-    }
     yield* timedBuildStage(
       "appsnap-helper",
       stageMacNativeBuild(
