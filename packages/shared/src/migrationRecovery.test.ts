@@ -10,11 +10,14 @@ import {
   migrationBackupProvenancePath,
   migrationRecoveryMarkerPath,
   migrationRuntimeSourceDigest,
+  parseMigrationBackupSpaceStartupBlock,
   parseMigrationDivergenceConsentChallenge,
   parseMigrationRecoveryResumeState,
   parseMigrationSchemaTooNewStartupBlock,
+  serializeMigrationBackupSpaceStartupBlock,
   serializeMigrationDivergenceConsentChallenge,
   serializeMigrationSchemaTooNewStartupBlock,
+  type MigrationBackupSpaceStartupBlock,
   type MigrationDivergenceConsentChallenge,
   type MigrationSchemaTooNewStartupBlock,
 } from "./migrationRecovery";
@@ -161,6 +164,51 @@ describe("migration divergence consent challenge", () => {
         }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("migration backup space startup block", () => {
+  const block: MigrationBackupSpaceStartupBlock = {
+    version: 1,
+    requiredBytes: 137_363_456,
+    availableBytes: 38_236_160,
+    backupDirectory: "/data/My Synara, but only/state.sqlite.backups",
+  };
+
+  it("round-trips through a single machine-readable output line", () => {
+    const output = `Not enough free disk space.\n${serializeMigrationBackupSpaceStartupBlock(block)}\n    at assertBackupSpaceAvailable`;
+
+    expect(parseMigrationBackupSpaceStartupBlock(output)).toEqual(block);
+  });
+
+  it.each([
+    ["no record", "Error: address already in use"],
+    ["a record that is not JSON", "SYNARA_MIGRATION_BACKUP_SPACE={not-json}"],
+    ["a record in the middle of a line", `x ${serializeMigrationBackupSpaceStartupBlock(block)}`],
+    [
+      "an unknown version",
+      serializeMigrationBackupSpaceStartupBlock({ ...block, version: 2 as 1 }),
+    ],
+    [
+      "a negative size",
+      serializeMigrationBackupSpaceStartupBlock({ ...block, availableBytes: -1 }),
+    ],
+    [
+      "a missing directory",
+      serializeMigrationBackupSpaceStartupBlock({ ...block, backupDirectory: "" }),
+    ],
+  ])("ignores %s", (_case, output) => {
+    expect(parseMigrationBackupSpaceStartupBlock(output)).toBeNull();
+  });
+
+  it("uses the final record when an earlier attempt logged its own", () => {
+    const earlier = serializeMigrationBackupSpaceStartupBlock({ ...block, requiredBytes: 1 });
+
+    expect(
+      parseMigrationBackupSpaceStartupBlock(
+        `${earlier}\n${serializeMigrationBackupSpaceStartupBlock(block)}\n`,
+      ),
+    ).toEqual(block);
   });
 });
 

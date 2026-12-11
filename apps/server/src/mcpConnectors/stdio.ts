@@ -36,6 +36,8 @@ interface StdioSession {
   touched: number;
   active: number;
   stopping: boolean;
+  /** The teardown in progress, shared by concurrent closes (sweep, disconnect, DELETE). */
+  closing?: Promise<void> | undefined;
   readonly requests: Map<string, AbortController>;
 }
 
@@ -158,7 +160,14 @@ export class StdioConnectorSessions {
       }
     }
     const session = request.sessionId ? this.sessions.get(request.sessionId) : undefined;
-    if (!session || session.owner !== owner || session.connectorId !== connectorId)
+    // A stopping session stays in the map until its client has closed; it is
+    // already gone for new traffic.
+    if (
+      !session ||
+      session.stopping ||
+      session.owner !== owner ||
+      session.connectorId !== connectorId
+    )
       return jsonRpcErrorResult(body, "The local MCP session expired. Start a new chat.", 404);
     session.touched = Date.now();
     if (message.id === undefined) {
@@ -268,9 +277,19 @@ export class StdioConnectorSessions {
     };
   }
 
-  private async close(id: string): Promise<void> {
+  private close(id: string): Promise<void> {
     const session = this.sessions.get(id);
-    if (!session) return;
+    if (!session) return Promise.resolve();
+    // Concurrent closes of one session share a single teardown. A failed
+    // teardown is forgotten so a later sweep or disconnect can retry it.
+    session.closing ??= this.closeSession(id, session).catch((error: unknown) => {
+      session.closing = undefined;
+      throw error;
+    });
+    return session.closing;
+  }
+
+  private async closeSession(id: string, session: StdioSession): Promise<void> {
     session.stopping = true;
     for (const controller of session.requests.values()) controller.abort();
     await session.transport.close();

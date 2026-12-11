@@ -1607,7 +1607,9 @@ const makeAcpSessionRuntime = (
           yield* Ref.update(pendingSessionStateRef, (map) =>
             appendPendingNotification(map, sessionId, notification),
           );
-          return;
+          // Same TOCTOU as the no-active-session branch above: the gate may have
+          // opened and drained the buffer after the read, so recheck and drain.
+          return yield* drainPendingForActiveSession();
         }
 
         if (!(yield* isCurrentSessionEpoch(getSessionEpoch, sessionId, epoch))) return;

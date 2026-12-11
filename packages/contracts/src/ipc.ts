@@ -852,6 +852,12 @@ export interface DesktopNotificationInput {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: ThreadId;
+  /**
+   * The sender's picture as a `data:image/png;base64,` URL (a mate's mascot). It replaces the
+   * app's notification icon on Windows and Linux; macOS shows it as the notification's image
+   * attachment, next to the app icon.
+   */
+  icon?: string;
 }
 
 export interface DesktopWindowState {
@@ -1094,6 +1100,7 @@ export const DesktopDiagnosticIssue = Schema.Struct({
     "startup.migration-runtime-identity-mismatch",
     "startup.migration-schema-too-new",
     "startup.migration-startup-block-invalid",
+    "startup.migration-backup-space",
   ]),
   reason: Schema.optional(
     Schema.Literals([

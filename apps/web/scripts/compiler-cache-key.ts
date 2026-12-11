@@ -19,6 +19,8 @@ const inputFiles = [
   "apps/web/scripts/transform-cache.ts",
   "apps/web/scripts/parallel-transform.ts",
   "apps/web/scripts/parallel-transform.worker.mjs",
+  // It writes entries under the same keys, so editing it must not reuse them.
+  "apps/web/scripts/prewarm-transform-cache.ts",
 ];
 
 export function compilerCacheFingerprint(root = repository) {
@@ -35,6 +37,33 @@ export function compilerCacheFingerprint(root = repository) {
       .update("\0");
   }
   hash.update(normalizeBunLockfile(readFileSync(join(root, "bun.lock"), "utf8")));
+  return hash.digest("hex");
+}
+
+/**
+ * The salt of every React Compiler transform cache entry. The Vite plugin
+ * (react-compiler-vite.ts) and the CI pre-warm (prewarm-transform-cache.ts)
+ * both call this, each with the environment of the process that compiles.
+ */
+export function transformCacheSalt(options: {
+  readonly productionBuild: boolean;
+  readonly buildSourcemap: boolean | "hidden";
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly root?: string;
+}): string {
+  const env = options.env ?? process.env;
+  const hash = createHash("sha256").update(compilerCacheFingerprint(options.root)).update("\0");
+  hash.update(`${env.BABEL_ENV ?? ""}\0${env.NODE_ENV ?? ""}\0`);
+  if (options.productionBuild) {
+    hash.update(
+      JSON.stringify([
+        "desktop-production",
+        options.buildSourcemap,
+        env.BROWSERSLIST,
+        env.BROWSERSLIST_ENV,
+      ]),
+    );
+  }
   return hash.digest("hex");
 }
 

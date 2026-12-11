@@ -22,6 +22,51 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "2.0.0",
+    date: "Dec 10",
+    features: [
+      {
+        id: "mates",
+        title: "Meet Mates, your team of AI collaborators",
+        description:
+          "Talk to SynMate, create specialist mates, and let them hand work to each other. Each mate has its own role, memory, chat, and customizable 3D mascot.",
+        details:
+          "Tasks run in their own worktrees, with progress, approvals, and a recap in your conversation. Mates are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "mates-control",
+        title: "Follow and control the work",
+        description:
+          "See hand-offs and task progress, choose whether a mate asks before starting, and stop individual work or all active mates.",
+        details:
+          "By default, up to three tasks run at once; you can choose 1–8 in Settings. Optional merge proof helps you review a pull request before you decide to merge.",
+      },
+      {
+        id: "inbox-recaps",
+        title: "Chat recaps in your Inbox",
+        description:
+          "Get a conversational recap when a chat finishes, and reply in the Inbox to keep the conversation moving.",
+        details: "Inbox chat recaps are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "provider-reliability",
+        title: "More reliable providers and voice",
+        description:
+          "Pi sessions can use configured MCP tools, Claude model aliases stay aligned with the model that runs, and long voice recordings are transcribed in clips.",
+        details:
+          "Configure the active-turn inactivity timeout under Settings → Providers → Performance, including an option to turn it off.",
+      },
+      {
+        id: "desktop-and-remote",
+        title: "A calmer start and more reliable pairing",
+        description:
+          "First launch has fewer interruptions, macOS uses the dark app icon by default, and imported databases can pair devices again.",
+        details:
+          "The separate Synara Beta app is retired and will no longer receive updates. Its local data stays in place and is not imported into Stable.",
+      },
+    ],
+  },
+  {
     version: "1.8.1",
     date: "Dec 7",
     features: [

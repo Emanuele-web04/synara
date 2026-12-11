@@ -88,7 +88,7 @@ describe("Pi OpenCode catalog", () => {
     const fetch = publicFetch();
     await refreshPiOpenCodeCatalog(modelRuntime, importTestPiPackage, { request: fetch });
     const registry = new ModelRegistry(modelRuntime);
-    const discovered = getPiDiscoverableModels(registry).filter(
+    const discovered = (await getPiDiscoverableModels(modelRuntime)).filter(
       (model) => model.provider === "opencode",
     );
     expect(discovered).toEqual(fixtures);
@@ -204,7 +204,7 @@ describe("Pi OpenCode catalog", () => {
     expect(services.resourceLoader.getExtensions().runtime.pendingProviderRegistrations).toEqual(
       [],
     );
-    const models = getPiDiscoverableModels(new ModelRegistry(services.modelRuntime));
+    const models = await getPiDiscoverableModels(services.modelRuntime);
     expect(models.filter((model) => model.provider === "opencode")).toEqual([
       expect.objectContaining({ id: "extension-model", baseUrl: "https://extension.example/v1" }),
     ]);

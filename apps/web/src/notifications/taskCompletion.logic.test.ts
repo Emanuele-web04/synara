@@ -9,12 +9,14 @@ import {
   type OrchestrationPendingInteraction,
 } from "@synara/contracts";
 import {
+  buildMateCompletionCopy,
   buildTaskCompletionCopy,
   collectCompletedThreadCandidates,
   collectInputNeededThreadCandidates,
   collectSnoozeReminderCandidates,
   completedThreadNotificationKey,
   isNotificationRuntimeFreshTimestamp,
+  readTurnReply,
   shouldAttemptSystemTaskNotification,
   shouldShowThreadNotificationToast,
 } from "./taskCompletion.logic";
@@ -291,6 +293,7 @@ describe("collectCompletedThreadCandidates", () => {
         turnId: TurnId.makeUnsafe("turn-1"),
         completedAt: "2026-04-05T10:00:05.000Z",
         assistantSummary: "Finished the task and everything looks good.",
+        assistantFirstLine: "Finished the task and everything looks good.",
       },
     ]);
   });
@@ -660,6 +663,7 @@ describe("collectCompletedThreadCandidates", () => {
         turnId: TurnId.makeUnsafe("turn-1"),
         completedAt: "2026-04-05T10:00:05.000Z",
         assistantSummary: "Done and verified.",
+        assistantFirstLine: "Done and verified.",
       },
     ]);
   });
@@ -783,6 +787,7 @@ describe("collectCompletedThreadCandidates", () => {
         turnId: TurnId.makeUnsafe("turn-1"),
         completedAt: "2026-04-05T10:00:05.000Z",
         assistantSummary: "First block is done.",
+        assistantFirstLine: "First block is done.",
       },
     ]);
   });
@@ -910,6 +915,127 @@ describe("shouldShowThreadNotificationToast", () => {
         visibleThreadIds: new Set([ThreadId.makeUnsafe("thread-1")]),
       }),
     ).toBe(true);
+  });
+});
+
+describe("buildMateCompletionCopy", () => {
+  function mateCandidate(assistantText: string) {
+    const previous = [makeThread({})];
+    const next = [
+      makeThread({
+        session: {
+          provider: "codex",
+          status: "ready",
+          orchestrationStatus: "ready",
+          createdAt: "2026-04-05T10:00:00.000Z",
+          updatedAt: "2026-04-05T10:00:06.000Z",
+        },
+        latestTurn: {
+          turnId: TurnId.makeUnsafe("turn-1"),
+          state: "completed",
+          requestedAt: "2026-04-05T10:00:00.000Z",
+          startedAt: "2026-04-05T10:00:00.000Z",
+          completedAt: "2026-04-05T10:00:06.000Z",
+          assistantMessageId: MessageId.makeUnsafe("msg-final"),
+          sourceProposedPlan: undefined,
+        },
+        messages: [
+          {
+            id: MessageId.makeUnsafe("msg-final"),
+            role: "assistant",
+            text: assistantText,
+            createdAt: "2026-04-05T10:00:05.500Z",
+            completedAt: "2026-04-05T10:00:06.000Z",
+            turnId: TurnId.makeUnsafe("turn-1"),
+            streaming: false,
+          },
+        ],
+      }),
+    ];
+    const candidate = collectCompletedThreadCandidates(previous, next)[0];
+    if (!candidate) throw new Error("Expected a completed thread candidate");
+    return candidate;
+  }
+
+  it("comes from the mate, with the first line of its last reply without Markdown", () => {
+    const candidate = mateCandidate(
+      "## **Done** — the [release](https://x.dev) is out\n\n- built\n- signed",
+    );
+    expect(buildMateCompletionCopy({ name: "Nova" }, candidate)).toEqual({
+      title: "Nova",
+      body: "Done — the release is out",
+    });
+  });
+
+  it("shortens a long first line at a sentence or word, not mid-word", () => {
+    const candidate = mateCandidate(
+      `I finished the migration and every check passes. ${"Then I went through each screen again to be sure. ".repeat(3)}`,
+    );
+    expect(buildMateCompletionCopy({ name: "Nova" }, candidate).body).toBe(
+      "I finished the migration and every check passes. Then I went through each screen again to be sure.",
+    );
+  });
+
+  it("reads a reply with no prose line as the whole reply", () => {
+    const candidate = mateCandidate("```\nonly code\n```");
+    expect(candidate.assistantFirstLine).toBeNull();
+    expect(buildMateCompletionCopy({ name: "Nova" }, candidate).body).toBe("only code");
+  });
+});
+
+describe("readTurnReply", () => {
+  const turn = (turnId: string) => ({
+    turnId: TurnId.makeUnsafe(turnId),
+    state: "completed" as const,
+    requestedAt: "2026-04-05T10:00:00.000Z",
+    startedAt: "2026-04-05T10:00:00.000Z",
+    completedAt: "2026-04-05T10:00:06.000Z",
+    assistantMessageId: MessageId.makeUnsafe("msg-final"),
+    sourceProposedPlan: undefined,
+  });
+  const reply = (text: string) => ({
+    id: MessageId.makeUnsafe("msg-final"),
+    role: "assistant" as const,
+    text,
+    createdAt: "2026-04-05T10:00:05.500Z",
+    completedAt: "2026-04-05T10:00:06.000Z",
+    turnId: TurnId.makeUnsafe("turn-1"),
+    streaming: false,
+  });
+
+  it("reads the reply once its text is here", () => {
+    const thread = makeThread({ latestTurn: turn("turn-1"), messages: [reply("**Done.**\nMore")] });
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({
+      kind: "arrived",
+      assistantFirstLine: "Done.",
+      assistantSummary: "Done. More",
+    });
+  });
+
+  it("has no first line for a reply with no prose, but keeps its summary", () => {
+    const thread = makeThread({
+      latestTurn: turn("turn-1"),
+      messages: [reply("```\nbun test\n```")],
+    });
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({
+      kind: "arrived",
+      assistantFirstLine: null,
+      assistantSummary: "bun test",
+    });
+  });
+
+  it("is pending while the settled turn's reply has not arrived", () => {
+    const thread = makeThread({ latestTurn: turn("turn-1"), messages: [] });
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "pending" });
+  });
+
+  it("is superseded once a later turn has started, so its alert stays quiet", () => {
+    const thread = makeThread({ latestTurn: turn("turn-2"), messages: [reply("Done.")] });
+    expect(readTurnReply(thread, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "superseded" });
+  });
+
+  it("is superseded once the chat is gone", () => {
+    expect(readTurnReply(undefined, TurnId.makeUnsafe("turn-1"))).toEqual({ kind: "superseded" });
   });
 });
 

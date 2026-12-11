@@ -118,9 +118,13 @@ export function ChartTooltip(props: {
   );
 }
 
-/** Provider legend; each entry hides or shows that provider's series in the charts. */
+/**
+ * Provider legend; each entry hides or shows that provider's series in the charts.
+ * Providers without a series (`unpriced`: tokens with no API price) are listed after them.
+ */
 export function ChartLegend(props: {
   providers: ReadonlyArray<UsageAnalyticsProvider>;
+  unpriced?: ReadonlyArray<UsageAnalyticsProvider>;
   hidden: ReadonlySet<UsageAnalyticsProvider>;
   onToggle: (provider: UsageAnalyticsProvider) => void;
 }) {
@@ -150,6 +154,18 @@ export function ChartLegend(props: {
           </button>
         );
       })}
+      {props.unpriced?.map((provider) => (
+        <span
+          key={provider}
+          className="flex h-6 items-center gap-1.5 px-1.5 text-ui-sm text-muted-foreground"
+        >
+          <span
+            className="size-2 rounded-full opacity-40"
+            style={{ background: PROVIDER_SERIES_COLOR[provider] }}
+          />
+          {providerLabel(provider)} · no price
+        </span>
+      ))}
     </div>
   );
 }
