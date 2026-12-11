@@ -7,14 +7,13 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
 
-# Lanes list the pull request's files to detect docs-only changes.
 permissions:
   contents: read
-  pull-requests: read
 
 # Stale runs cancelled by a newer push show the gate red, not grey. Main never cancels.
 concurrency:
@@ -40,8 +39,7 @@ jobs:
     env:
       CI_JOB_BUDGET_SECONDS: "75"
     steps:
-      - &checkout
-        name: Checkout
+      - name: Checkout
         uses: actions/checkout@v6
 
       # The budget clock starts after checkout: a clone that stalls on GitHub's
@@ -107,8 +105,6 @@ jobs:
       - &detect-changes
         name: Detect code changes
         id: changes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/detect-code-changes.mjs
 
       # The single saver for the shared full Linux node_modules key: every other
@@ -185,7 +181,12 @@ jobs:
             scope: "server"
             budget: 210
     steps:
-      - *checkout
+      # Compare the checked-out merge with its actual first parent locally.
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
       - *job-clock
       - *detect-changes
 

@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,28 +193,66 @@ test("docs-only detection keeps code in docs-like trees on the code path", () =>
   assert.equal(hasCodeChanges(["README.md", "apps/web/src/a.ts"]), true);
   assert.equal(hasCodeChanges([]), true);
 });
-test("change lists that are unavailable or may be truncated run every lane", async () => {
-  const pull = { eventName: "pull_request", event: { pull_request: { number: 7 } } };
-  const page = (count, filename) => Array.from({ length: count }, () => ({ filename }));
-  assert.deepEqual(
-    await changedPaths({
-      ...pull,
-      request: async (_api, path) =>
-        path.endsWith("page=1")
-          ? page(100, "a.md")
-          : [{ filename: "b.md", previous_filename: "b.ts" }],
-    }),
-    [...page(100, "a.md").map((file) => file.filename), "b.md", "b.ts"],
-  );
-  assert.equal(await changedPaths({ ...pull, request: async () => page(100, "a.md") }), null);
-  const push = (event, files) =>
-    changedPaths({ eventName: "push", event, request: async () => ({ files }) });
-  assert.deepEqual(await push({ before: "abc", after: "def" }, page(1, "a.md")), ["a.md"]);
-  assert.equal(await push({ before: "abc", after: "def" }, page(300, "a.md")), null);
-  assert.equal(await push({ before: "0000000", after: "def" }, page(1, "a.md")), null);
-  assert.equal(await push({ before: "abc", after: "def", forced: true }, page(1, "a.md")), null);
-  for (const eventName of ["merge_group", "workflow_dispatch", "schedule"])
-    assert.equal(await changedPaths({ eventName, event: {}, request: async () => [] }), null);
+test("only an exact local parent diff can declare docs-only changes", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "synara-ci-diff-"));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  try {
+    git("init", "--quiet");
+    git("config", "user.name", "CI fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    writeFileSync(join(cwd, "source.ts"), "export {};");
+    git("add", ".");
+    const commit = (...parents) =>
+      git(
+        "commit-tree",
+        git("write-tree"),
+        ...parents.flatMap((id) => ["-p", id]),
+        "-m",
+        "fixture",
+      );
+    const base = commit();
+    writeFileSync(join(cwd, "note.md"), "docs");
+    git("add", ".");
+    const head = commit(base);
+    const merge = commit(base, head);
+    git("update-ref", "HEAD", merge);
+    const pull = (sha) =>
+      changedPaths({
+        cwd,
+        eventName: "pull_request",
+        event: {
+          pull_request: { base: { sha: base }, head: { sha } },
+        },
+      });
+    assert.deepEqual(pull(head), ["note.md"]);
+    assert.equal(pull(base), null);
+    const push = (before, after, forced = false) =>
+      changedPaths({ cwd, eventName: "push", event: { before, after, forced } });
+    assert.deepEqual(push(base, merge), ["note.md"]);
+    assert.equal(push(head, merge), null);
+    assert.equal(push(base, head), null);
+    assert.equal(push(base, merge, true), null);
+    assert.equal(push("0".repeat(40), merge), null);
+    // Hide a deletion behind a rename into docs. It must still invoke all checks.
+    git("mv", "source.ts", "source.md");
+    const renamed = commit(base);
+    git("update-ref", "HEAD", commit(base, renamed));
+    assert.equal(hasCodeChanges(pull(renamed)), true);
+    for (const eventName of ["merge_group", "workflow_dispatch", "schedule"])
+      assert.equal(changedPaths({ eventName, event: {}, cwd }), null);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+test("merge groups always run the full suite and change detection needs no API token", () => {
+  const config = yaml.parse(workflow);
+  assert.ok(Object.hasOwn(config.on, "merge_group"));
+  assert.deepEqual(config.permissions, { contents: "read" });
+  for (const name of heavyJobs) {
+    const { steps } = jobs[name];
+    assert.equal(steps[0].with["fetch-depth"], name === "static-typecheck" ? 0 : 2);
+    assert.equal(steps[2].env, undefined);
+  }
 });
 test("required check and independent static lane stay intact", () => {
   // Branch protection requires the aggregate by this display name.

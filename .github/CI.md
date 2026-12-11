@@ -11,8 +11,12 @@ aggregates: it fails unless every lane succeeded and all lanes reported the same
 docs-only decision. No lane waits on another. Each heavy lane runs
 `.github/scripts/detect-code-changes.mjs` after checkout and skips its work on a
 docs-only change (Markdown/MDX, root `docs/`, marketing content, images under
-`.github/`). An API error, a possibly truncated file list, a forced or first push
-and any other event run every lane.
+`.github/`). Each job compares the checked-out commit with its first parent.
+The merge parents must match the PR's base and head. A push must match its
+before and after commits. Missing history, a mismatched parent, a forced or
+first push, a Git error, an empty diff and every merge group run every lane.
+This removes up to 17 independent change-list API requests per run. Enabling
+the merge queue on GitHub is a separate repository setting.
 
 | Job                               | Work                                                                                                               | Scope     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------- |
