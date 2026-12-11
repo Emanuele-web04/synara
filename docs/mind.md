@@ -6,7 +6,7 @@ Each project holds up to 500 memories of at most 500 characters. Recall returns 
 
 Confirmation reinforces weight and slows decay; only pinning prevents decay. A lazy sweep removes at most 100 eligible old, weak memories per project per run. Eligibility is rechecked inside the deletion transaction, preserving concurrent pins and confirmations. Cleanup failure cannot turn an already committed mutation into a failed response.
 
-Writes, operation receipts, and audit records commit together. Audit and revision rows retain hashes and operation metadata, not historical memory text. Durable Mind tables stay independent of projections so a projection rebuild preserves memory, profiles, and each project's settings. Mind uses migrations 153–158 after Parallel Runs at 152. Upgrades preserve saved memories, profiles, and project settings. Agent access starts off for projects without a saved setting.
+Writes, operation receipts, and audit records commit together. Audit and revision rows retain hashes and operation metadata, not historical memory text. Durable Mind tables stay independent of projections so a projection rebuild preserves memory, profiles, and each project's settings. Mind uses migrations 158–163 after Parallel Runs at 157. Upgrades preserve saved memories, profiles, and project settings. Agent access starts off for projects without a saved setting.
 
 The sidebar and rail expose Mind with shared list-cache counts. Search is full-text over memory text, not project names. Both the global list and search return bounded pages with the true total count. Storage failures remain errors rather than empty search results.
 

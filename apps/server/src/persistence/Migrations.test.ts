@@ -216,7 +216,7 @@ layer("reconcileMigrationLineage", (it) => {
         executed.map(([id]) => id),
         [
           136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-          154, 155, 156,
+          154, 155, 156, 157, 158, 159, 160, 161, 162, 163,
         ],
       );
       assert.deepStrictEqual(yield* read(), before);
@@ -807,6 +807,13 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
+        [158, "Mind"],
+        [159, "MindRuntimeIntegrity"],
+        [160, "MindTextRevisions"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -915,6 +922,13 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 154, name: "AutomationWatchGate" },
           { migration_id: 155, name: "MateMemoryCapture" },
           { migration_id: 156, name: "ShellSnapshotRevision" },
+          { migration_id: 157, name: "ParallelRuns" },
+          { migration_id: 158, name: "Mind" },
+          { migration_id: 159, name: "MindRuntimeIntegrity" },
+          { migration_id: 160, name: "MindTextRevisions" },
+          { migration_id: 161, name: "MindProfiles" },
+          { migration_id: 162, name: "MindProjectionDecoupling" },
+          { migration_id: 163, name: "MindProjectSettings" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1103,6 +1117,13 @@ agentGatewayRetentionLegacyLayer(
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
+          [158, "Mind"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1254,6 +1275,13 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
+        [158, "Mind"],
+        [159, "MindRuntimeIntegrity"],
+        [160, "MindTextRevisions"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1346,6 +1374,13 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
+          [158, "Mind"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
         ],
       );
 
@@ -1492,6 +1527,13 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
+        [158, "Mind"],
+        [159, "MindRuntimeIntegrity"],
+        [160, "MindTextRevisions"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1580,6 +1622,13 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
+          [158, "Mind"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`
@@ -2089,13 +2138,18 @@ mindMigrationLayer("Mind migration", (it) => {
           [149, "SynMateMessageState"],
           [150, "SynMateApprovalRules"],
           [151, "InboxChatRecaps"],
-          [152, "ParallelRuns"],
-          [153, "Mind"],
-          [154, "MindRuntimeIntegrity"],
-          [155, "MindTextRevisions"],
-          [156, "MindProfiles"],
-          [157, "MindProjectionDecoupling"],
-          [158, "MindProjectSettings"],
+          [152, "ImportedScopedAuth"],
+          [153, "ArchivedAntigravityUsageIdentity"],
+          [154, "AutomationWatchGate"],
+          [155, "MateMemoryCapture"],
+          [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
+          [158, "Mind"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
         ]);
 
         yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('m1', 'p1', 'delete me', 'semantic', 'hash', 0.6, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
@@ -2125,7 +2179,7 @@ mindRuntimeIntegrityLayer("Mind runtime integrity migration", (it) => {
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 153 });
+        yield* runMigrations({ toMigrationInclusive: 158 });
         yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('p1', 'One', '/one', '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
         yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at, source_thread_id, source_provider) VALUES ('agent', 'p1', 'agent memory', 'semantic', 'agent-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'thread-1', 'codex')`;
         yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at, source_thread_id) VALUES ('partial', 'p1', 'partial memory', 'semantic', 'partial-hash', 0.5, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', 'thread-2')`;
@@ -2133,11 +2187,11 @@ mindRuntimeIntegrityLayer("Mind runtime integrity migration", (it) => {
 
         const executed = yield* runMigrations();
         assert.deepStrictEqual(executed, [
-          [154, "MindRuntimeIntegrity"],
-          [155, "MindTextRevisions"],
-          [156, "MindProfiles"],
-          [157, "MindProjectionDecoupling"],
-          [158, "MindProjectSettings"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
         ]);
         const rows = yield* sql<{
           readonly id: string;
@@ -2211,13 +2265,13 @@ mindTextRevisionsLayer("Mind text revisions migration", (it) => {
   it.effect("adds the text revision table and reruns idempotently", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 154 });
+      yield* runMigrations({ toMigrationInclusive: 159 });
       const executed = yield* runMigrations();
       assert.deepStrictEqual(executed, [
-        [155, "MindTextRevisions"],
-        [156, "MindProfiles"],
-        [157, "MindProjectionDecoupling"],
-        [158, "MindProjectSettings"],
+        [160, "MindTextRevisions"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       const columns = yield* sql<{ readonly name: string }>`
@@ -2255,12 +2309,12 @@ mindProfileLayer("Mind profiles migration", (it) => {
   it.effect("adds the profile tables and reruns idempotently", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 155 });
+      yield* runMigrations({ toMigrationInclusive: 160 });
       const executed = yield* runMigrations();
       assert.deepStrictEqual(executed, [
-        [156, "MindProfiles"],
-        [157, "MindProjectionDecoupling"],
-        [158, "MindProjectSettings"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       // Profiles are decoupled from the projection: deleting the project row
@@ -2291,11 +2345,11 @@ mindProjectSettingsLayer("Mind project settings migration", (it) => {
   it.effect("preserves existing data and leaves projects disabled by default", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 157 });
+      yield* runMigrations({ toMigrationInclusive: 162 });
       yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('legacy-memory', 'legacy-project', 'saved memory', 'semantic', 'hash', 0.6, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
       yield* sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at) VALUES ('legacy-project', 'saved profile', 1, '2026-09-01T00:00:00.000Z')`;
 
-      assert.deepStrictEqual(yield* runMigrations(), [[158, "MindProjectSettings"]]);
+      assert.deepStrictEqual(yield* runMigrations(), [[163, "MindProjectSettings"]]);
       assert.deepStrictEqual(yield* sql`SELECT * FROM mind_project_settings`, []);
       assert.deepStrictEqual(yield* sql`SELECT text FROM mind_memories`, [
         { text: "saved memory" },
@@ -2334,7 +2388,7 @@ mindDecouplingLayer("Mind projection decoupling migration", (it) => {
   it.effect("rebuilds cascade-coupled tables from earlier heads, preserving rows", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 155 });
+      yield* runMigrations({ toMigrationInclusive: 160 });
 
       // Simulate a database migrated by an earlier head of this branch, where
       // both tables still reference projection_projects ON DELETE CASCADE.
@@ -2359,9 +2413,9 @@ mindDecouplingLayer("Mind projection decoupling migration", (it) => {
 
       const executed = yield* runMigrations();
       assert.deepStrictEqual(executed, [
-        [156, "MindProfiles"],
-        [157, "MindProjectionDecoupling"],
-        [158, "MindProjectSettings"],
+        [161, "MindProfiles"],
+        [162, "MindProjectionDecoupling"],
+        [163, "MindProjectSettings"],
       ]);
 
       const profileFks = yield* sql<{ readonly referenced: string }>`

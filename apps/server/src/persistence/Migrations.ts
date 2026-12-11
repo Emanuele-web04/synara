@@ -179,6 +179,13 @@ import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts"
 import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
+import Migration0157 from "./Migrations/157_ParallelRuns.ts";
+import Migration0158 from "./Migrations/158_Mind.ts";
+import Migration0159 from "./Migrations/159_MindRuntimeIntegrity.ts";
+import Migration0160 from "./Migrations/160_MindTextRevisions.ts";
+import Migration0161 from "./Migrations/161_MindProfiles.ts";
+import Migration0162 from "./Migrations/162_MindProjectionDecoupling.ts";
+import Migration0163 from "./Migrations/163_MindProjectSettings.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -351,6 +358,14 @@ export const migrationEntries = [
   [154, "AutomationWatchGate", Migration0154],
   [155, "MateMemoryCapture", Migration0155],
   [156, "ShellSnapshotRevision", Migration0156],
+  // Mind follows the shared Parallel Runs migration with no gaps below its high-water mark.
+  [157, "ParallelRuns", Migration0157],
+  [158, "Mind", Migration0158],
+  [159, "MindRuntimeIntegrity", Migration0159],
+  [160, "MindTextRevisions", Migration0160],
+  [161, "MindProfiles", Migration0161],
+  [162, "MindProjectionDecoupling", Migration0162],
+  [163, "MindProjectSettings", Migration0163],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -490,35 +505,26 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     currentId: 69,
     historicalSlotRequiresRerun: false,
   },
-  {
-    // The Parallel Runs draft used 135 before main released the turn activity index.
-    historicalId: 135,
+  ...[135, 148, 152, 153].map((historicalId) => ({
+    historicalId,
     historicalName: "ParallelRuns",
-    currentId: 152,
+    currentId: 157,
     historicalSlotRequiresRerun: true,
-  },
-  {
-    // The next Parallel Runs draft used 148 before SynMate occupied that slot.
-    historicalId: 148,
-    historicalName: "ParallelRuns",
-    currentId: 152,
-    historicalSlotRequiresRerun: true,
-  },
+  })),
 ];
 
 export type MigrationLineageAliasRepair =
   | { readonly kind: "rename"; readonly migrationId: number; readonly name: string }
   | { readonly kind: "remove"; readonly migrationId: number };
 
-const publishedMindDraftPrefix = migrationEntries.filter(([id]) => id <= 147);
-const publishedMindDraftTail = [
-  [148, "ParallelRuns"],
-  [149, "Mind"],
-  [150, "MindRuntimeIntegrity"],
-  [151, "MindTextRevisions"],
-  [152, "MindProfiles"],
-  [153, "MindProjectionDecoupling"],
-  [154, "MindProjectSettings"],
+const mindDraftNames = [
+  "ParallelRuns",
+  "Mind",
+  "MindRuntimeIntegrity",
+  "MindTextRevisions",
+  "MindProfiles",
+  "MindProjectionDecoupling",
+  "MindProjectSettings",
 ] as const;
 
 /**
@@ -533,17 +539,20 @@ export const planMigrationLineageAliasRepairs = (
   recordedNamesById: ReadonlyMap<number, string>,
   originalNamesById: ReadonlyMap<number, string>,
 ): readonly MigrationLineageAliasRepair[] => {
-  // Only the complete published draft ran all seven idempotent migrations.
-  // Match the original tracker so legacy repairs cannot mask a mixed prefix.
-  if (
-    originalNamesById.size === publishedMindDraftPrefix.length + publishedMindDraftTail.length &&
-    publishedMindDraftPrefix.every(([id, name]) => originalNamesById.get(id) === name) &&
-    publishedMindDraftTail.every(
-      ([id, name]) =>
-        originalNamesById.get(id) === name && canonicalMigrationNamesById.get(id + 4) === name,
-    )
-  ) {
-    return publishedMindDraftTail.map(([migrationId]) => ({ kind: "remove", migrationId }));
+  // Only repair complete drafts with an exact canonical prefix.
+  for (const start of [148, 152, 153]) {
+    const prefix = migrationEntries.filter(([id]) => id < start);
+    if (
+      originalNamesById.size === prefix.length + mindDraftNames.length &&
+      prefix.every(([id, name]) => originalNamesById.get(id) === name) &&
+      mindDraftNames.every(
+        (name, index) =>
+          originalNamesById.get(start + index) === name &&
+          canonicalMigrationNamesById.get(157 + index) === name,
+      )
+    ) {
+      return mindDraftNames.map((_, index) => ({ kind: "remove", migrationId: start + index }));
+    }
   }
 
   const applicable = MIGRATION_LINEAGE_ALIASES.filter(
