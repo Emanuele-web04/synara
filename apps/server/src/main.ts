@@ -1,4 +1,8 @@
-import { requestLocalRemoteAccess, saveRemoteInvitation } from "./remotePairing/cli";
+import {
+  requestLocalRemoteAccess,
+  requestLocalThreadHandoff,
+  saveRemoteInvitation,
+} from "./remotePairing/cli";
 import { accountApiIssuer, accountStateDirectory, readAccountFile } from "./accountAuth";
 import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";
@@ -20,6 +24,7 @@ import {
  * @module CliConfig
  */
 import OS from "node:os";
+import { randomUUID } from "node:crypto";
 import {
   Config,
   Data,
@@ -34,7 +39,7 @@ import {
 } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { Command, Flag } from "effect/unstable/cli";
-import type { ServerSettings } from "@synara/contracts";
+import { RemoteThreadHandoffInput, type ServerSettings } from "@synara/contracts";
 import { NetService } from "@synara/shared/Net";
 import {
   MIGRATION_DIVERGENCE_CONSENT_ENV,
@@ -59,14 +64,11 @@ import {
   type ServerConfigShape,
 } from "./config";
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_REMOTE_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
 } from "@synara/shared/desktopIdentity";
-import { runBetaImportIfRequested } from "./betaImport";
 import { startBetaUsageSnapshotJob } from "./betaUsageSnapshot";
 import { startHostUsageSnapshotJob } from "./hostUsageSnapshot";
-import { LATEST_MIGRATION_ID } from "./persistence/Migrations";
 import { fixPath, resolveBaseDir } from "./os-jank";
 import { Open } from "./open";
 import { ServerAuth } from "./auth/Services/ServerAuth";
@@ -340,28 +342,6 @@ const ServerConfigLive = (input: CliInput) =>
       const baseDir = yield* resolveBaseDir(configuredHome);
       const userHomeDir = OS.homedir();
       const derivedPaths = yield* deriveServerPaths(baseDir, devUrl);
-      // A "Copy my data to Beta" request from a stable install lands as a
-      // marker in this home; it must be consumed before the private state
-      // directory (and its database) is created or repaired.
-      // Only Synara Beta consumes the marker, so a stray file in any other
-      // home can never replace that install's database.
-      if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_BETA_BUNDLE_ID) {
-        const importResult = yield* Effect.tryPromise({
-          try: () =>
-            runBetaImportIfRequested({
-              betaHomeDir: baseDir,
-              stateDir: derivedPaths.stateDir,
-              latestMigrationId: LATEST_MIGRATION_ID,
-            }),
-          catch: (cause) =>
-            new StartupError({ message: "Failed to complete the stable→beta data import", cause }),
-        });
-        if (importResult.consumed) {
-          yield* Effect.logInfo("stable→beta data import finished").pipe(
-            Effect.annotateLogs({ ok: importResult.ok, error: importResult.error ?? null }),
-          );
-        }
-      }
       yield* Effect.try({
         try: () => preparePrivateServerPaths(derivedPaths),
         catch: (cause) =>
@@ -713,10 +693,9 @@ const makeServerProgram = (input: CliInput) =>
       );
     }
     yield* startHostUsageSnapshotJob(config.baseDir);
-    // Beta and Remote: anonymous 24h health counts for diagnostics. The desktop
+    // Remote only: anonymous 24h health counts for diagnostics. The desktop
     // relays them only while sharing is on; failures never break startup.
-    const desktopBundleId = process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV];
-    if (desktopBundleId === SYNARA_BETA_BUNDLE_ID || desktopBundleId === SYNARA_REMOTE_BUNDLE_ID) {
+    if (process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV] === SYNARA_REMOTE_BUNDLE_ID) {
       yield* startBetaUsageSnapshotJob(config.baseDir);
     }
     // Optional Claude OAuth keepalive. Disabled by default because it touches
@@ -1199,6 +1178,69 @@ const remoteRejectCommand = Command.make(
       process.stdout.write("Invitation cancelled.\n");
     }),
 );
+const remoteHandoffCommand = Command.make(
+  "handoff",
+  {
+    sourceEnvironment: Flag.string("source-environment"),
+    sourceThread: Flag.string("source-thread"),
+    destinationEnvironment: Flag.string("destination-environment"),
+    destinationProject: Flag.string("destination-project"),
+    operationId: Flag.string("operation-id").pipe(Flag.optional),
+    conversationOnly: Flag.boolean("conversation-only").pipe(Flag.withDefault(false)),
+    provider: Flag.string("provider").pipe(Flag.optional),
+    model: Flag.string("model").pipe(Flag.optional),
+    instance: Flag.string("instance").pipe(Flag.optional),
+  },
+  (flags) =>
+    Effect.gen(function* () {
+      const parent = yield* baseServerCommand;
+      const provider = Option.getOrUndefined(flags.provider);
+      const model = Option.getOrUndefined(flags.model);
+      const instanceId = Option.getOrUndefined(flags.instance);
+      if (Boolean(provider) !== Boolean(model) || (instanceId && !provider)) {
+        return yield* new StartupError({
+          message: "Pass --provider and --model together. --instance requires both.",
+        });
+      }
+      const operationId = Option.getOrElse(flags.operationId, randomUUID);
+      const request = yield* Schema.decodeUnknownEffect(RemoteThreadHandoffInput)({
+        operationId,
+        mode: flags.conversationOnly ? "conversation" : "workspace",
+        source: { environmentId: flags.sourceEnvironment, threadId: flags.sourceThread },
+        destination: {
+          environmentId: flags.destinationEnvironment,
+          projectId: flags.destinationProject,
+          ...(provider && model
+            ? { model: { provider, model, ...(instanceId ? { instanceId } : {}) } }
+            : {}),
+        },
+      }).pipe(
+        Effect.mapError(
+          (cause) => new StartupError({ message: "Invalid handoff arguments.", cause }),
+        ),
+      );
+      process.stderr.write(
+        `Handoff operation ID: ${operationId}\nReuse --operation-id with the same arguments if no confirmation arrives.\n`,
+      );
+      const result = yield* Effect.tryPromise({
+        try: () =>
+          requestLocalThreadHandoff(
+            resolveExternalMcpBaseDir(Option.getOrUndefined(parent.synaraHome)),
+            request,
+          ),
+        catch: (cause) =>
+          new StartupError({
+            message: cause instanceof Error ? cause.message : "Conversation handoff failed.",
+          }),
+      });
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    }),
+).pipe(
+  Command.withDescription(
+    "Continue a settled conversation and its Git workspace on another connected computer.",
+  ),
+);
+
 const remoteCommand = Command.make("remote").pipe(
   Command.withDescription(
     "Manage owner-approved remote access on this computer (qualified Node 24 builds only).",
@@ -1208,6 +1250,7 @@ const remoteCommand = Command.make("remote").pipe(
     remoteInviteCommand,
     remoteApproveCommand,
     remoteRejectCommand,
+    remoteHandoffCommand,
   ]),
 );
 

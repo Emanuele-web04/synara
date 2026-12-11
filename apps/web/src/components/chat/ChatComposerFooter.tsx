@@ -16,6 +16,7 @@ import type { SessionPhase } from "../../types";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuTrigger } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "./ComposerPickerMenuPopup";
+import { ComposerStopButton } from "./ComposerStopButton";
 import { ComposerVoiceButton } from "./ComposerVoiceButton";
 import { ComposerVoiceRecorderBar } from "./ComposerVoiceRecorderBar";
 import {
@@ -71,6 +72,9 @@ interface ChatComposerFooterProps {
     /** Set while the latest turn was interrupted: an empty composer's send button
      *  becomes Resume (filled play) and continues that task. */
     onResume?: (() => void) | undefined;
+    /** A mate's chat: while a turn runs, words in the composer turn Stop back into Send (they
+     *  steer the turn), so one round button sends or stops. */
+    sendsWhileRunning?: boolean | undefined;
   };
 }
 
@@ -120,10 +124,11 @@ export function ChatComposerFooter({
   const row = (layoutProp ?? "block") === "row";
   const voiceActive = voice.recording || voice.transcribing;
   const showStop =
-    submission.phase === "running" ||
-    submission.connecting ||
-    submission.recoveryStopAvailable === true ||
-    submission.usageLimitStopAvailable === true;
+    (submission.phase === "running" ||
+      submission.connecting ||
+      submission.recoveryStopAvailable === true ||
+      submission.usageLimitStopAvailable === true) &&
+    !(submission.sendsWhileRunning === true && submission.hasContent);
   const showResume = submission.onResume !== undefined && !submission.hasContent;
   const stopLeftAtRef = useRef<number | null>(null);
   const previousShowStopRef = useRef(showStop);
@@ -319,11 +324,7 @@ export function ChatComposerFooter({
                 send button); two identical stop squares side by side would be
                 ambiguous. Stop generation returns once the voice note is done. */}
             {!voice.recording && !voice.transcribing ? (
-              <Button
-                type="button"
-                variant="prominent"
-                size="icon-xs"
-                className={COMPOSER_ACTION_CIRCLE_CLASS_NAME}
+              <ComposerStopButton
                 onClick={submission.onInterrupt}
                 aria-label={
                   submission.usageLimitStopAvailable
@@ -337,9 +338,7 @@ export function ChatComposerFooter({
                       ? t("chat:stopRuntimeBeforeUnblock")
                       : t("chat:stopGeneration_title")
                 }
-              >
-                <span aria-hidden="true" className="block size-2 rounded-[1px] bg-current" />
-              </Button>
+              />
             ) : null}
           </>
         ) : !submission.hasPendingUserInputs && !voice.recording && !voice.transcribing ? (

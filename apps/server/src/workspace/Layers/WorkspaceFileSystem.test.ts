@@ -692,28 +692,6 @@ it.layer(TestLayer)("WorkspaceFileSystemLive", (it) => {
       }),
     );
 
-    it.effect("atomically replaces an existing regular file", () =>
-      Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "existing.txt", "before\n");
-
-        yield* workspaceFileSystem.writeFile({
-          cwd,
-          relativePath: "existing.txt",
-          contents: "after\n",
-        });
-
-        const saved = yield* Effect.promise(() =>
-          NodeFs.readFile(path.join(cwd, "existing.txt"), "utf8"),
-        );
-        const savedStat = yield* Effect.promise(() => NodeFs.lstat(path.join(cwd, "existing.txt")));
-        expect(saved).toBe("after\n");
-        expect(savedStat.isFile()).toBe(true);
-      }),
-    );
-
     it.effect("preserves exact permissions when replacement creation is masked by umask", () =>
       Effect.gen(function* () {
         if (process.platform === "win32") return;

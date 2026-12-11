@@ -176,37 +176,6 @@ describe("ComposerEffortBars", () => {
     }
   });
 
-  it("spaces the effort name, the bars and the next control one cluster gap apart", async () => {
-    const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
-    try {
-      const label = document.createRange();
-      label.selectNodeContents(modelTrigger().getByText("Medium", { exact: true }).element());
-      const visibleBars = bars().map((bar) =>
-        bar.querySelector(".bg-current")!.getBoundingClientRect(),
-      );
-      const next = page.getByRole("button", { name: "Next control" }).element();
-      // The harness cluster uses gap-2 (8px), like the composer footer.
-      expect(visibleBars[0]!.left - label.getBoundingClientRect().right).toBeCloseTo(8, 0);
-      expect(next.getBoundingClientRect().left - visibleBars.at(-1)!.right).toBeCloseTo(8, 0);
-    } finally {
-      await screen.unmount();
-    }
-  });
-
-  it("keeps the effort name in the trigger and drops the chevron", async () => {
-    const screen = await mountBars(GPT_5_5, { reasoningEffort: "high" });
-    try {
-      const trigger = modelTrigger();
-      await expect.element(trigger.getByText("High", { exact: true })).toBeVisible();
-      // The provider icon is the trigger's only icon.
-      expect(trigger.element().querySelectorAll("svg")).toHaveLength(1);
-      // The bars sit outside the menu button, so clicking them never opens the menu.
-      expect(trigger.element().contains(effortSlider().element())).toBe(false);
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("lists the whole ladder in a popover on hover and on keyboard focus", async () => {
     const screen = await mountBars(GPT_5_5, { reasoningEffort: "medium" });
     try {

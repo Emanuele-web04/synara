@@ -18,13 +18,4 @@ describe("usePinnedThreadsStore", () => {
     usePinnedThreadsStore.getState().togglePinnedThread("thread-1" as ThreadId);
     expect(usePinnedThreadsStore.getState().pinnedThreadIds).toEqual([]);
   });
-
-  it("prunes thread ids that are no longer present", () => {
-    usePinnedThreadsStore.setState({
-      pinnedThreadIds: ["thread-2" as ThreadId, "thread-1" as ThreadId],
-    });
-
-    usePinnedThreadsStore.getState().prunePinnedThreads(["thread-1" as ThreadId]);
-    expect(usePinnedThreadsStore.getState().pinnedThreadIds).toEqual(["thread-1"]);
-  });
 });

@@ -10,6 +10,7 @@ import {
   WorkspaceFrameNavigation,
   useWorkspaceSidebarControls,
 } from "../components/hosts/WorkspacePanels";
+import { RemoteThreadHandoffProvider } from "../components/hosts/RemoteThreadHandoffDialog";
 import { ThreadId, type ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -90,6 +91,7 @@ import {
 import type { SidebarResizableOptions } from "~/components/ui/sidebar";
 import { cn, getNavigatorPlatform } from "~/lib/utils";
 import { t } from "~/i18n";
+import { useMateProjectIds, withoutMateHubs } from "~/mates/mateHubs";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
@@ -310,9 +312,15 @@ function ChatRouteGlobalShortcuts() {
       ),
     [activeSpaceId, projects, workspacePaths],
   );
+  // Mates are Hubs too, but a new Hub chat never lands in one.
+  const mateProjectIds = useMateProjectIds();
   const groupProjects = useMemo(
-    () => projects.filter((project) => isGroupContainerProject(project, workspacePaths)),
-    [projects, workspacePaths],
+    () =>
+      withoutMateHubs(
+        projects.filter((project) => isGroupContainerProject(project, workspacePaths)),
+        mateProjectIds,
+      ),
+    [mateProjectIds, projects, workspacePaths],
   );
   const currentProjectId = resolveCurrentProjectTargetId(
     activeSpaceProjects,
@@ -702,7 +710,9 @@ function ChatRouteLayout() {
       transparentSurface
       resizable={THREAD_SIDEBAR_RESIZABLE}
     >
-      <ThreadSidebar />
+      <RemoteThreadHandoffProvider>
+        <ThreadSidebar />
+      </RemoteThreadHandoffProvider>
     </Sidebar>
   );
 

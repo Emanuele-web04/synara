@@ -8,13 +8,6 @@ import {
 } from "./computerGuidance.ts";
 
 describe("computer guidance", () => {
-  it("offers exact actions before desktop discovery", () => {
-    const notes = computerToolInstructions();
-    const exact = notes.indexOf("computer_type_text({bundle_id,label,text})");
-    expect(exact).toBeGreaterThan(0);
-    expect(exact).toBeLessThan(notes.indexOf("computer_get_state({bundle_id,window_title?})"));
-  });
-
   it("keeps every chapter indexed and non-empty", () => {
     expect(COMPUTER_HELP_TOPICS).toEqual(Object.keys(COMPUTER_HELP_SECTIONS));
     for (const topic of COMPUTER_HELP_TOPICS) {

@@ -6,7 +6,7 @@ The transport now uses managed Cloudflare tunnels; see [operations](cloudflare-r
 
 A window shows projects and chats from the local computer and its connected hosts together. Opening a chat selects its owning environment; it does not switch or reload the whole application. Account, host directory and connection management always use the local controller. Projects, provider sessions, filesystem, Git and terminals remain owned by their execution host. Each remote workspace uses a persistent, same-origin application frame with its own verified execution context, RPC clients, stores, query cache, resume cursors and router. The outer sidebar receives project/thread navigation summaries; it never substitutes the active host in an in-flight operation. Frames load only the bundled application, never repository HTML. The local workspace stays available when a remote workspace cannot start or reconnect. Scoped editor recovery survives explicit disconnection. “Export editor drafts” also retrieves remote recoveries for the currently verified account when the window is local. It never writes those paths on the controller.
 
-Remote v2 requires Node 24, including Electron's Node runtime. Local Bun development still works; Bun cannot enable v2. Stable rejects remote connections. Beta/Canary enable the locally qualified transport; a headless development server requires `SYNARA_REMOTE_CONNECTIONS=1`. Importing Stable state into Beta suspends remote activation and preserves the destination identity. Account profile sync and host secrets sync remain disabled on both client and server.
+Remote v2 requires Node 24, including Electron's Node runtime. Local Bun development still works; Bun cannot enable v2. Stable rejects remote connections. Remote, Canary and other non-Stable desktop builds enable the locally qualified transport; a headless development server requires `SYNARA_REMOTE_CONNECTIONS=1`. Account profile sync and host secrets sync remain disabled on both client and server.
 
 The outer binary WebSocket carries TLS 1.3. Direct, SSH-forward and Cloudflare use the same authenticated TLS tunnel. The inner RPC WebSocket and typed HTTP resources use a host-specific P-256 root and SAN, never a public-CA fallback or plaintext downgrade. Roots last ten years; server leaves last ninety days and renew thirty days before expiry. Missing or replaced roots require explicit repair and pairing. Keys stay in the installation's private secret store; no system trust-store installation is needed.
 
@@ -140,6 +140,52 @@ synara --home-dir /path/to/isolated-home remote reject --invite-id INVITE_ID
 
 The invitation file is created exclusively with mode `0600`; its secret is not printed. If a response is lost, inspect the host state before retrying. An existing invitation file is never overwritten. Where the loopback server requires a bootstrap token, use its existing `SYNARA_AUTH_TOKEN` environment configuration.
 
+## Continue a settled conversation and Git workspace on another computer
+
+Open the settled chat's menu, choose **Continue on another computer**, and select an existing
+destination project. The controller needs a verified connection to each computer involved.
+Choose **Open destination chat** after the destination confirms the transfer.
+
+The owner CLI performs the same operation through the controller's configured home directory.
+Use the environment IDs from
+`synara_list_connections` and the project and chat IDs from `synara_list_projects` and
+`synara_list_threads` scoped to those environments. The CLI reports the new chat's environment,
+project and thread IDs.
+
+```sh
+synara --home-dir /path/to/controller-home remote handoff \
+  --source-environment SOURCE_ENVIRONMENT_ID \
+  --source-thread SOURCE_THREAD_ID \
+  --destination-environment DESTINATION_ENVIRONMENT_ID \
+  --destination-project DESTINATION_PROJECT_ID
+```
+
+The destination uses its project's configured model. Pass `--provider PROVIDER --model MODEL`
+when choosing an explicit destination model, and add `--instance INSTANCE_ID` for a configured
+non-default provider instance. Both runtimes must support conversation handoff. The source and
+destination can each be the controller or a connected computer, and must be different.
+
+The source chat and checkout stay in place. Synara installs the source commits and the staged,
+unstaged, and nonignored untracked changes in a new isolated worktree on the destination. It
+preserves file bytes, executable bits, deletions, and the staging boundary. The destination's
+primary checkout remains intact even when it has separate local changes. The destination offers
+up to 64 recent commits so the source can identify a common Git ancestor. Git packs can be up to
+32 MiB, with up to 50,000 paths and 512 MiB of file content per snapshot tree. Symlinks,
+submodules, unresolved conflicts, and sparse or partial checkouts can block a transfer.
+Ignored untracked files stay on their owner.
+
+The copied conversation retains its supported text history. Its next prompt starts a fresh
+approval-required provider session with bounded prior context. Finish the current turn and
+resolve pending interactions before copying. Attachments, host-bound browser/terminal/file
+selections, provider-history imports and transcripts over 1,000 messages or 512 KiB are refused.
+Pass `--conversation-only` if you want to copy the transcript without creating a worktree.
+
+The CLI prints a UUID before sending. If confirmation is lost, repeat the same command with
+`--operation-id UUID`. The chat dialog keeps the operation ID while you retry. Interrupted
+workspace transfers can resume from the destination's staged bytes. A committed receipt can
+return the original result even after the source changes or disappears. Keep the same controller,
+pairing and arguments when retrying.
+
 ## Linked projects
 
 “Linked projects” in the host menu opens a controller-origin catalog. Its storage key includes the verified controller EnvironmentId and account authority/user/organization. Opening the catalog records a project-only snapshot of its owning environment; its other entries remain cached metadata. The combined sidebar receives live summaries from every connected workspace. The optional grouping catalog retains its separate snapshot-based behavior.
@@ -196,7 +242,8 @@ capabilities remain denied. Frames stay mounted while another host's chat is vis
 removes remote summaries and frames even if recovery storage is unavailable.
 
 The combined sidebar supports opening existing chats and creating chats in a selected remote
-project. Cross-host split panes and moving an existing chat between computers are not implemented.
+project. The chat menu and owner CLI can copy a settled conversation and Git workspace to
+another computer.
 A frame retains one environment's UI and caches, so memory use grows with connected workspaces;
 large host counts and file-backed Electron behavior need separate qualification.
 

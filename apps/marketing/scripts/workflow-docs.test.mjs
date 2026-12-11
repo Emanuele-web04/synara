@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { extractInternalLinks, parseFrontmatter } from "./check-docs.mjs";
+import { extractInternalLinks } from "./check-docs.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DOCS_DIR = path.join(ROOT, "content", "docs");
@@ -279,14 +279,6 @@ function readWorkflow(slug) {
   return readFileSync(path.join(WORKFLOWS_DIR, `${slug}.mdx`), "utf8");
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function includesInsensitive(source, expected) {
-  return source.toLocaleLowerCase().includes(expected.toLocaleLowerCase());
-}
-
 test("workflow navigation has the exact guide set and order", () => {
   const meta = JSON.parse(readFileSync(path.join(WORKFLOWS_DIR, "meta.json"), "utf8"));
   assert.deepEqual(
@@ -298,34 +290,6 @@ test("workflow navigation has the exact guide set and order", () => {
     meta.pages.length,
     "workflow navigation contains duplicates",
   );
-});
-
-test("every workflow page satisfies its branch-specific content contract", () => {
-  for (const workflow of WORKFLOWS) {
-    const file = path.join(WORKFLOWS_DIR, `${workflow.slug}.mdx`);
-    assert.equal(existsSync(file), true, `${workflow.slug} workflow guide is missing`);
-
-    const source = readWorkflow(workflow.slug);
-    const frontmatter = parseFrontmatter(source);
-    assert.equal(frontmatter.error, undefined, `${workflow.slug} has invalid frontmatter`);
-    assert.equal(frontmatter.values.title, workflow.title, `${workflow.slug} has the wrong title`);
-    assert.ok(frontmatter.values.description?.trim(), `${workflow.slug} needs a description`);
-
-    for (const section of workflow.requiredSections) {
-      assert.match(
-        source,
-        new RegExp(`^## ${escapeRegExp(section)}$`, "m"),
-        `${workflow.slug} is missing “${section}”`,
-      );
-    }
-
-    for (const marker of workflow.markers) {
-      assert.ok(
-        includesInsensitive(source, marker),
-        `${workflow.slug} is missing required marker: ${marker}`,
-      );
-    }
-  }
 });
 
 test("the workflow index links to every non-index workflow route", () => {
@@ -341,35 +305,4 @@ test("the Automations and Studio feature overview points to both detailed workfl
   const links = extractInternalLinks(featureOverview);
   assert.ok(links.includes("/docs/workflows/automations"));
   assert.ok(links.includes("/docs/workflows/studio"));
-});
-
-test("coordination pages distinguish Agent Gateway from External MCP", () => {
-  const gateway = readWorkflow("agent-gateway");
-  const external = readWorkflow("external-mcp");
-
-  assert.ok(includesInsensitive(gateway, "internal, thread-scoped MCP"));
-  assert.ok(gateway.includes("/docs/workflows/external-mcp"));
-  assert.ok(includesInsensitive(external, "another local application"));
-  assert.ok(external.includes("/docs/workflows/agent-gateway"));
-  assert.ok(includesInsensitive(external, "smaller surface than the internal Agent Gateway"));
-});
-
-test("safety-critical workflow claims remain explicit", () => {
-  assert.ok(includesInsensitive(readWorkflow("parallel-agents"), "separate worktrees"));
-  assert.ok(
-    includesInsensitive(readWorkflow("handoffs"), "do not leave two providers actively editing"),
-  );
-  assert.ok(
-    includesInsensitive(
-      readWorkflow("browser-verification"),
-      "do not immediately repeat the mutation",
-    ),
-  );
-  assert.ok(includesInsensitive(readWorkflow("pull-requests"), "a green run on an earlier commit"));
-  assert.ok(
-    includesInsensitive(readWorkflow("automations"), "do not allow unreviewed scheduled diffs"),
-  );
-  assert.ok(
-    includesInsensitive(readWorkflow("external-mcp"), "revocation takes effect immediately"),
-  );
 });

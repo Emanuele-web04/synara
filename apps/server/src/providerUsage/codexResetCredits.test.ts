@@ -4,9 +4,10 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   canUseCodexResetCredit,
+  codexResetCreditsForAccount,
   consumeCodexResetCredit,
-  fetchCodexResetCredits,
   parseCodexResetCredits,
+  readCodexAccountUsage,
 } from "./codexResetCredits";
 
 const { spawn, signal } = vi.hoisted(() => ({ spawn: vi.fn(), signal: vi.fn() }));
@@ -16,7 +17,6 @@ const input = {
   binaryPath: "codex.cmd",
   cwd: "/isolated",
   env: {},
-  expectedAccountId: "account-a",
 };
 const attempt = {
   ...input,
@@ -32,15 +32,18 @@ const usage = (usedPercent = 95, accountId = "account-a") => ({
     credits: [{ id: "credit-a", status: "available", expiresAt: null, grantedAt: 1_787_357_419 }],
   },
 });
+const chatgptAccount = { account: { type: "chatgpt" }, userId: null, requiresOpenaiAuth: true };
 type Message = { id: number; method: string; params?: Record<string, unknown> };
 function fakeServer(
   reply: (message: Message) => unknown = (message) => ({
     result:
-      message.method === "account/rateLimits/read"
-        ? usage()
-        : message.method === "account/rateLimitResetCredit/consume"
-          ? { outcome: "reset" }
-          : {},
+      message.method === "account/read"
+        ? chatgptAccount
+        : message.method === "account/rateLimits/read"
+          ? usage()
+          : message.method === "account/rateLimitResetCredit/consume"
+            ? { outcome: "reset" }
+            : {},
   }),
 ) {
   const calls: Message[] = [];
@@ -129,12 +132,11 @@ describe("reset-credit parsing and eligibility", () => {
 });
 
 describe("isolated app-server reset flow", () => {
-  it("enriches only the same account through the shared process boundary", async () => {
+  it("reads the account and its usage through the shared process boundary", async () => {
     const { calls } = fakeServer();
-    expect(await fetchCodexResetCredits(input)).toMatchObject({
-      availableCount: 1,
-      accountId: "account-a",
-      canUse: true,
+    expect(await readCodexAccountUsage(input)).toEqual({
+      account: chatgptAccount,
+      rateLimits: usage(),
     });
     expect(spawn).toHaveBeenCalledWith(
       "codex.cmd",
@@ -144,18 +146,35 @@ describe("isolated app-server reset flow", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "initialize",
       "initialized",
+      "account/read",
       "account/rateLimits/read",
     ]);
+    expect(calls.find((call) => call.method === "account/read")?.params).toEqual({});
     expect(signal).toHaveBeenCalledWith(expect.anything(), "SIGTERM");
   });
-  it("does not mix credits from another account or an unidentified OAuth source", async () => {
-    fakeServer(() => ({ result: usage(95, "account-b") }));
-    expect(await fetchCodexResetCredits(input)).toBeUndefined();
-    spawn.mockClear();
-    expect(
-      await fetchCodexResetCredits({ ...input, expectedAccountId: undefined }),
-    ).toBeUndefined();
-    expect(spawn).not.toHaveBeenCalled();
+  it("skips the usage read when the CLI is signed out or uses an API key", async () => {
+    for (const account of [null, { type: "apiKey" }]) {
+      const reply = { account, userId: null, requiresOpenaiAuth: true };
+      const { calls } = fakeServer(() => ({ result: reply }));
+      expect(await readCodexAccountUsage(input)).toEqual({
+        account: reply,
+        rateLimits: undefined,
+      });
+      expect(calls.map((call) => call.method)).not.toContain("account/rateLimits/read");
+    }
+  });
+  it("rejects when the CLI fails so the caller can report an error", async () => {
+    fakeServer(() => ({ error: { code: -1, message: "boom" } }));
+    await expect(readCodexAccountUsage(input)).rejects.toThrow("rejected");
+  });
+  it("attaches reset credits only to the same identified account", () => {
+    expect(codexResetCreditsForAccount(usage(), "account-a")).toMatchObject({
+      availableCount: 1,
+      accountId: "account-a",
+      canUse: true,
+    });
+    expect(codexResetCreditsForAccount(usage(95, "account-b"), "account-a")).toBeUndefined();
+    expect(codexResetCreditsForAccount(usage(), undefined)).toBeUndefined();
   });
   it.each(["reset", "nothingToReset"])(
     "recognizes %s after fresh usage and preserves the caller's key",
@@ -217,7 +236,7 @@ describe("isolated app-server reset flow", () => {
   });
   it("never acknowledges interactive requests as successful", async () => {
     const { child, calls } = fakeServer();
-    const result = fetchCodexResetCredits(input);
+    const result = readCodexAccountUsage(input);
     child.stdout.write(JSON.stringify({ id: 99, method: "item/tool/requestUserInput" }) + "\n");
     await result;
     expect(calls).toContainEqual({

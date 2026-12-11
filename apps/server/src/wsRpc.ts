@@ -1,3 +1,11 @@
+import { MateService, MateServiceError, type MateServiceShape } from "./mates/Services/MateService";
+import {
+  CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+  ChatRecapService,
+  ChatRecapServiceError,
+  type ChatRecapServiceShape,
+} from "./chatRecaps/Services/ChatRecapService";
+import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
@@ -44,6 +52,7 @@ import {
   DEVICE_WS_METHODS,
   ORCHESTRATION_WS_METHODS,
   ORCHESTRATION_STREAM_OVERFLOW_CODE,
+  REMOTE_THREAD_HANDOFF_COMMAND_PREFIX,
   ThreadId,
   WS_BOOTSTRAP_METHOD,
   WS_BOOTSTRAP_PATH,
@@ -54,6 +63,8 @@ import {
   WsCompatibilityError,
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
+  WsMatesRpcGroup,
+  WsInboxRecapsRpcGroup,
   WsFeatureRpcGroup,
   WsProjectAgentRpcGroup,
   WsRpcError,
@@ -67,6 +78,7 @@ import {
   type OrchestrationCommand,
   type OrchestrationEvent,
   type ProjectDevServerEvent,
+  type ProviderPrewarmDraft,
   type ProviderStartOptions,
   type OrchestrationShellStreamEvent,
   type OrchestrationShellStreamItem,
@@ -88,6 +100,7 @@ import {
   Option,
   Path,
   Queue,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -223,6 +236,8 @@ import {
   makeDispatchCommandNormalizer,
   withoutRemoteResumeComputerGrant,
 } from "./orchestration/dispatchCommandNormalization";
+import { makeRemoteThreadHandoffHandlers } from "./orchestration/remoteThreadHandoff";
+import { OrchestrationCommandReceiptRepository } from "./persistence/Services/OrchestrationCommandReceipts";
 import { sanitizeOrchestrationEventProviderOptions } from "./orchestration/providerOptionsSecurity";
 import { prepareQuitResume } from "./orchestration/quitResume";
 import { makeImportThreadHandler } from "./orchestration/importThreadRoute";
@@ -234,6 +249,7 @@ import { SidechatExpiryReactor } from "./orchestration/Services/SidechatExpiryRe
 import { ProjectionStateIncompleteError } from "./persistence/Errors";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery";
 import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
+import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
 import { ProviderDiscoveryService } from "./provider/Services/ProviderDiscoveryService";
 import { discoverSkillsCatalog, synaraSkillsDir } from "./provider/skillsCatalog";
 import { recoverUnregisteredGitHubCheckout } from "./project/githubProjectRegistration";
@@ -247,6 +263,7 @@ import { RecapStatsQuery } from "./recapStats";
 import { UsageAnalyticsQuery } from "./usageAnalyticsStats";
 import { ThreadSearchQuery } from "./threadSearch";
 import { redactSensitiveProcessArgs } from "./processArgumentRedaction";
+import { SecretRequestError, secretRequestGate } from "./secrets/SecretRequestGate.ts";
 import { ServerEnvironment } from "./environment/Services/ServerEnvironment";
 import { ExternalMcpService } from "./externalMcp/Services/ExternalMcpService";
 import { McpConnectors } from "./mcpConnectors/Services/McpConnectors";
@@ -342,7 +359,8 @@ const MAX_DIAGNOSTIC_ARGS_CHARS = 500;
 // Covers subscribe-vs-projection races on freshly created threads; a thread
 // that truly does not exist still fails, just this much later.
 const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS = 5_000;
-const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_POLL_MS = 100;
+const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS = 100;
+const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS = 1_000;
 
 // Optional device, computer, and project-agent link groups are served on the
 // same socket: one connection, one admission middleware, one exhaustive
@@ -350,6 +368,8 @@ const THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_POLL_MS = 100;
 const AdmittedWsFeatureRpcGroup = WsFeatureRpcGroup.merge(WsDeviceRpcGroup)
   .merge(WsComputerRpcGroup)
   .merge(WsProjectAgentRpcGroup)
+  .merge(WsMatesRpcGroup)
+  .merge(WsInboxRecapsRpcGroup)
   .middleware(WsRequestAdmissionMiddleware);
 
 // Relative subdirectories scaffolded under a freshly created chat container workspace root.
@@ -452,6 +472,35 @@ export function toWsRpcError(cause: unknown, fallbackMessage: string) {
     return new WsRpcError({
       message: cause.message,
       code: "ORCHESTRATION_COMMAND_REJECTED",
+      retryable: false,
+      cause,
+    });
+  }
+  // Mates and chat recaps gates: hosts without them refuse with FEATURE_UNAVAILABLE; Stable
+  // without Alto refuses with SUBSCRIPTION_REQUIRED. Both are non-retryable terminal admission codes.
+  if (cause instanceof MateServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (cause instanceof ChatRecapServiceError && cause.code === "unavailable") {
+    return new WsRpcError({
+      message: cause.message,
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      cause,
+    });
+  }
+  if (
+    (cause instanceof MateServiceError || cause instanceof ChatRecapServiceError) &&
+    cause.code === "subscription-required"
+  ) {
+    return new WsRpcError({
+      message: cause.message,
+      code: "SUBSCRIPTION_REQUIRED",
       retryable: false,
       cause,
     });
@@ -565,6 +614,24 @@ const makeWsRpcHandlersLayer = () =>
       const todoService = yield* TodoService;
       const projectAgentService = yield* ProjectAgentService;
       const projectAgentRepository = yield* ProjectAgentRepository;
+      // Mates (Beta). Optional so hosts and tests built without it answer "unavailable".
+      const mateService = Option.getOrUndefined(yield* Effect.serviceOption(MateService));
+      const withMates = <A>(use: (mates: MateServiceShape) => Effect.Effect<A, unknown>) =>
+        mateService
+          ? use(mateService)
+          : Effect.fail(
+              new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+            );
+      // Inbox chat recaps. Optional for the same reason; the service refuses Stable without Alto.
+      const chatRecapService = Option.getOrUndefined(yield* Effect.serviceOption(ChatRecapService));
+      const chatRecapsUnavailable = () =>
+        new ChatRecapServiceError({
+          message: CHAT_RECAPS_UNAVAILABLE_MESSAGE,
+          code: "unavailable",
+        });
+      const withChatRecaps = <A>(
+        use: (recaps: ChatRecapServiceShape) => Effect.Effect<A, unknown>,
+      ) => (chatRecapService ? use(chatRecapService) : Effect.fail(chatRecapsUnavailable()));
       const config = yield* ServerConfig;
       // Lazily load the editor language service chunk on first editorIntelligence RPC (~16 ms saved on boot).
       let editorLanguagesDisposed = false;
@@ -619,11 +686,6 @@ const makeWsRpcHandlersLayer = () =>
       const usageAnalyticsQuery = yield* UsageAnalyticsQuery;
       const threadSearchQuery = yield* ThreadSearchQuery;
       const projectionReadModelQuery = yield* ProjectionSnapshotQuery;
-
-      const providerAdapterRegistry = yield* ProviderAdapterRegistry;
-      const providerDiscoveryService = yield* ProviderDiscoveryService;
-      const providerHealth = yield* ProviderHealth;
-      const providerService = yield* ProviderService;
       const lifecycleEvents = yield* ServerLifecycleEvents;
       const runtimeStartup = yield* ServerRuntimeStartup;
       const serverEnvironment = yield* ServerEnvironment;
@@ -659,6 +721,39 @@ const makeWsRpcHandlersLayer = () =>
       );
       const agentGateway = Option.getOrUndefined(yield* Effect.serviceOption(AgentGateway));
       const serverSettings = yield* ServerSettingsService;
+      // A draft is prewarmed only while the server has no thread for it; a chat
+      // that exists starts through its own binding.
+      const prewarmDraftThread = (threadId: ThreadId, draft: ProviderPrewarmDraft | null) =>
+        Effect.gen(function* () {
+          if (draft === null) {
+            yield* providerService.releaseDraftPrewarm?.(threadId) ?? Effect.void;
+            return false;
+          }
+          if (!providerService.prewarmDraftSession) return false;
+          const [thread, project, settings] = yield* Effect.all([
+            projectionReadModelQuery.getThreadShellById(threadId),
+            projectionReadModelQuery.getProjectShellById(draft.projectId),
+            serverSettings.getSettings,
+          ]);
+          const startInput = Option.isSome(thread)
+            ? undefined
+            : draftSessionStartInput({
+                threadId,
+                draft,
+                settings,
+                project: Option.getOrUndefined(project),
+              });
+          if (startInput === undefined) {
+            yield* providerService.releaseDraftPrewarm?.(threadId) ?? Effect.void;
+            return false;
+          }
+          return yield* providerService.prewarmDraftSession(threadId, startInput);
+        });
+
+      const providerAdapterRegistry = yield* ProviderAdapterRegistry;
+      const providerDiscoveryService = yield* ProviderDiscoveryService;
+      const providerHealth = yield* ProviderHealth;
+      const providerService = yield* ProviderService;
       const keepAwake = yield* KeepAwakeService;
       const terminalManager = yield* TerminalManager;
       const textGeneration = yield* TextGeneration;
@@ -826,15 +921,38 @@ const makeWsRpcHandlersLayer = () =>
       // no event that commits during the wait is lost.
       const loadThreadDetailSnapshotWithBootstrapWait = (threadId: ThreadId) =>
         Effect.gen(function* () {
+          const immediate = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
+          if (Option.isSome(immediate)) {
+            return immediate;
+          }
           const deadline = Date.now() + THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_TIMEOUT_MS;
+          const wake = yield* Queue.sliding<void>(1);
+          const domainEventSubscription = orchestrationEngine.subscribeDomainEvents;
+          if (domainEventSubscription) {
+            const domainEvents = yield* domainEventSubscription;
+            yield* domainEvents.pipe(
+              Stream.filter((event) => isThreadDetailEventFor(event, threadId)),
+              Stream.runForEach(() => Effect.sync(() => Queue.offerUnsafe(wake, undefined))),
+              Effect.forkScoped,
+            );
+          }
+          let pollDelayMs = THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_INITIAL_POLL_MS;
           while (true) {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) {
+              return Option.none<OrchestrationThreadDetailSnapshot>();
+            }
+            yield* Effect.sleep(Math.min(pollDelayMs, remainingMs)).pipe(
+              Effect.raceFirst(Queue.take(wake)),
+              Effect.asVoid,
+            );
             const detail = yield* projectionReadModelQuery.getThreadDetailSnapshotById(threadId);
             if (Option.isSome(detail) || Date.now() >= deadline) {
               return detail;
             }
-            yield* Effect.sleep(THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_POLL_MS);
+            pollDelayMs = Math.min(THREAD_DETAIL_SNAPSHOT_BOOTSTRAP_MAX_POLL_MS, pollDelayMs * 2);
           }
-        });
+        }).pipe(Effect.scoped);
 
       const isGlobalGitHubCliError = (error: unknown): error is GitHubCliError =>
         error instanceof GitHubCliError &&
@@ -1415,6 +1533,32 @@ const makeWsRpcHandlersLayer = () =>
         readBinding: readRemoteAccountBinding,
         remoteEntitlement: () => accountSession.remoteEntitlement(),
       });
+      const threadHandoff = makeRemoteThreadHandoffHandlers({
+        environment: serverEnvironment,
+        registry: hostConnectionRegistry,
+        projection: projectionReadModelQuery,
+        receipts: yield* OrchestrationCommandReceiptRepository,
+        discovery: providerDiscoveryService,
+        settings: serverSettings,
+        fileSystem,
+        git,
+        stateDir: config.stateDir,
+        worktreesDir: config.worktreesDir,
+        awaitReady: runtimeStartup.awaitCommandReady,
+        readAccountBinding: readRemoteAccountBinding,
+        isPairedHost: async (environmentId, hostId) => {
+          if (sshHosts.isSshHost(hostId)) {
+            return (await sshHosts.listPaired()).some(
+              (pairing) => pairing.hostId === hostId && pairing.environmentId === environmentId,
+            );
+          }
+          const binding = await readRemoteAccountBinding();
+          if (!binding) return false;
+          const row = await Effect.runPromise(hostTrust.get(binding, environmentId));
+          return Boolean(row?.pairedAt && row.hostId === hostId);
+        },
+        dispatch: dispatchOrchestrationCommand,
+      });
       const hostConnections = makeHostConnectionsPort({
         accountSession,
         registry: hostConnectionRegistry,
@@ -1483,6 +1627,16 @@ const makeWsRpcHandlersLayer = () =>
       if (!remoteConnectionsUnavailableReason(config.stateDir)) {
         const stopConnections = superviseHostConnections(hostConnections, hostConnectionRegistry);
         yield* Effect.addFinalizer(() => Effect.sync(stopConnections));
+        yield* runtimeStartup.awaitCommandReady.pipe(
+          Effect.andThen(
+            threadHandoff.reapWorkspace.pipe(
+              Effect.ignore,
+              Effect.repeat(Schedule.spaced("10 minutes")),
+            ),
+          ),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
       }
       const hostsRpcHandlers = makeHostsRpcHandlers({
         remoteAccess: makeRemoteAccessManagement({
@@ -1509,8 +1663,8 @@ const makeWsRpcHandlersLayer = () =>
         });
       const whenTasksEnabled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         tasksEnabled ? effect : Effect.fail(tasksUnavailableError());
-      // Beta only, like the gateway tool that publishes them: a Stable server
-      // serves no visual documents even if one is somehow on disk.
+      // Gated like the gateway tool that publishes them: a server with the
+      // feature off serves no visual documents even if one is somehow on disk.
       const inlineVisualsEnabled = isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE);
 
       const toProjectProvisionRpcError = (cause: unknown) =>
@@ -1631,6 +1785,14 @@ const makeWsRpcHandlersLayer = () =>
       });
 
       return AdmittedWsFeatureRpcGroup.of({
+        [WS_METHODS.remoteThreadHandoff]: (request) =>
+          rpcEffect(threadHandoff.handoff(request), "Conversation handoff failed."),
+        [WS_METHODS.remoteThreadHandoffExport]: (request) =>
+          rpcEffect(threadHandoff.exportToPeer(request), "Conversation handoff export failed."),
+        [WS_METHODS.remoteThreadHandoffReceive]: (request) =>
+          rpcEffect(threadHandoff.receiveFromPeer(request), "Conversation handoff import failed."),
+        [WS_METHODS.remoteThreadHandoffWorkspace]: (request) =>
+          rpcEffect(threadHandoff.workspaceFromPeer(request), "Workspace handoff failed."),
         [WS_METHODS.agentGatewayCall]: (call) =>
           rpcEffect(
             Effect.gen(function* () {
@@ -1647,6 +1809,10 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.settleTurnDispatch]: ({ command }) =>
           rpcEffect(
             Effect.gen(function* () {
+              if (command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX))
+                return yield* new WsRpcError({
+                  message: "This command ID is reserved by the server.",
+                });
               const { command: normalizedCommand } = yield* normalizeDispatchCommand({ command });
               const attachmentPrincipal = yield* CurrentManagedAttachmentPrincipal;
               return yield* runtimeStartup
@@ -1668,6 +1834,16 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command) =>
           rpcEffect(
             Effect.gen(function* () {
+              // Only the authenticated receiver may assign cross-computer provenance or receipts.
+              if (
+                command.commandId.startsWith(REMOTE_THREAD_HANDOFF_COMMAND_PREFIX) ||
+                (command.type === "thread.meta.update" &&
+                  command.handoff?.sourceEnvironmentId !== undefined)
+              )
+                return yield* new WsRpcError({
+                  message:
+                    "Cross-computer handoff metadata and command IDs are reserved by the server.",
+                });
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&
@@ -3179,9 +3355,11 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(providerService.compactThread(input), "Failed to compact thread"),
         [WS_METHODS.providerPrewarmThread]: (input) =>
           rpcEffect(
-            (providerService.prewarmSession?.(input) ?? Effect.succeed(false)).pipe(
-              Effect.map((started) => ({ started })),
-            ),
+            (input.draft === undefined
+              ? (providerService.prewarmSession?.({ threadId: input.threadId }) ??
+                Effect.succeed(false))
+              : prewarmDraftThread(input.threadId, input.draft)
+            ).pipe(Effect.map((started) => ({ started }))),
             "Failed to prewarm the thread's provider",
           ),
         [WS_METHODS.providerListCommands]: (input) =>
@@ -3623,6 +3801,157 @@ const makeWsRpcHandlersLayer = () =>
               .streamEvents(input)
               .pipe(Stream.mapError((cause) => toWsRpcError(cause, "Project event stream failed"))),
           ),
+        [WS_METHODS.matesList]: () =>
+          rpcEffect(
+            withMates((mates) => mates.snapshot()),
+            "Failed to load mates",
+          ),
+        [WS_METHODS.matesEnsureMain]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.ensureMain(input)),
+            "Failed to set up Mates",
+          ),
+        [WS_METHODS.matesCreate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.create(input)),
+            "Failed to create the mate",
+          ),
+        [WS_METHODS.matesUpdate]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.update(input)),
+            "Failed to update the mate",
+          ),
+        // A mate is a Hub: removing it deletes that Hub, which only the owner session may do
+        // (as `projectAgentDeleteGroup`).
+        [WS_METHODS.matesRemove]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.remove(input)),
+                "Failed to remove the mate",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateSettings]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateSettings(input)),
+            "Failed to save Mates settings",
+          ),
+        [WS_METHODS.matesCardAction]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cardAction(input)),
+            "Failed to answer the card",
+          ),
+        [WS_METHODS.matesSuggest]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.suggest(input)),
+            "Failed to suggest mates",
+          ),
+        [WS_METHODS.matesCancelDelegation]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.cancelDelegation(input)),
+            "Failed to stop the delegation",
+          ),
+        [WS_METHODS.matesMergeProof]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.mergeProof(input)),
+            "Failed to check the merge proof",
+          ),
+        // Merging is the user's decision: only the owner session may press Merge.
+        [WS_METHODS.matesMerge]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.merge(input)),
+                "Failed to merge",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesUpdateBranch]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.updateBranch(input)),
+            "Failed to update the branch",
+          ),
+        [WS_METHODS.matesApplyLocal]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.applyLocal(input)),
+            "Failed to apply the task locally",
+          ),
+        [WS_METHODS.matesStopAll]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.stopAll(input)),
+            "Failed to stop the mates",
+          ),
+        [WS_METHODS.matesReact]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.react(input)),
+            "Failed to save the reaction",
+          ),
+        [WS_METHODS.matesMarkRead]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.markRead(input)),
+            "Failed to update the read mark",
+          ),
+        // A rule approves commands without asking: only the owner session may make one. Removing
+        // one only takes a permission back, so any session the mates answer may.
+        [WS_METHODS.matesAddRule]: (input) =>
+          requireWsOwnerSession.pipe(
+            Effect.andThen(
+              rpcEffect(
+                withMates((mates) => mates.addRule(input)),
+                "Failed to add the rule",
+              ),
+            ),
+          ),
+        [WS_METHODS.matesRemoveRule]: (input) =>
+          rpcEffect(
+            withMates((mates) => mates.removeRule(input)),
+            "Failed to remove the rule",
+          ),
+        [WS_METHODS.subscribeMatesEvents]: (_, { clientId }) =>
+          mateService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "mates.events" },
+                mateService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Mates event stream failed")),
+                  ),
+              )
+            : Stream.fail(
+                toWsRpcError(
+                  new MateServiceError({ message: MATES_UNAVAILABLE_MESSAGE, code: "unavailable" }),
+                  MATES_UNAVAILABLE_MESSAGE,
+                ),
+              ),
+        [WS_METHODS.inboxRecapsList]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.list(input)),
+            "Failed to list the chat recaps",
+          ),
+        [WS_METHODS.inboxRecapsMarkRead]: (input) =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markRead(input)),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.inboxRecapsMarkAllRead]: () =>
+          rpcEffect(
+            withChatRecaps((recaps) => recaps.markAllRead()),
+            "Failed to mark the recaps read",
+          ),
+        [WS_METHODS.subscribeInboxRecapsEvents]: (_, { clientId }) =>
+          chatRecapService
+            ? streamAdmission.guard(
+                clientId,
+                { key: "inbox.recaps.events" },
+                chatRecapService
+                  .streamEvents()
+                  .pipe(
+                    Stream.mapError((cause) => toWsRpcError(cause, "Chat recap stream failed")),
+                  ),
+              )
+            : Stream.fail(toWsRpcError(chatRecapsUnavailable(), CHAT_RECAPS_UNAVAILABLE_MESSAGE)),
         [WS_METHODS.subscribeAutomationEvents]: (_, { clientId }) =>
           streamAdmission.guard(
             clientId,
@@ -3653,6 +3982,18 @@ const makeWsRpcHandlersLayer = () =>
           whenTasksEnabled(rpcEffect(todoService.update(input), "Failed to update task")),
         [WS_METHODS.todoDelete]: (input) =>
           whenTasksEnabled(rpcEffect(todoService.delete(input), "Failed to delete task")),
+        // The host operation consumes the value without publishing it as activity.
+        [WS_METHODS.secretRequestAnswer]: (input) =>
+          Effect.tryPromise({
+            try: (signal) => secretRequestGate.answer(input, signal),
+            catch: (cause) =>
+              new WsRpcError({
+                message:
+                  cause instanceof SecretRequestError
+                    ? cause.message
+                    : "Could not deliver the secret.",
+              }),
+          }),
         [WS_METHODS.subscribeTodoEvents]: (_, { clientId }) =>
           tasksEnabled
             ? streamAdmission.guard(

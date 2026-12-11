@@ -26,7 +26,10 @@ import {
   resolveProviderInstance,
 } from "@synara/shared/providerInstances";
 
-import { COMPOSER_PREDICTION_CONTEXT_BUDGET } from "../git/textGenerationShared.ts";
+import {
+  COMPOSER_PREDICTION_CONTEXT_BUDGET,
+  isStandaloneGreeting,
+} from "../git/textGenerationShared.ts";
 import {
   hasDedicatedTextGenerationProvider,
   resolveTextGenerationInputForSelection,
@@ -79,7 +82,10 @@ export function isComposerPredictionTurnCurrent(
   return resolveComposerPredictionTurnBlocker(thread, expectedTurnId) === null;
 }
 
-type ComposerPredictionMessage = Pick<OrchestrationMessage, "id" | "role" | "text" | "streaming">;
+type ComposerPredictionMessage = Pick<
+  OrchestrationMessage,
+  "id" | "role" | "text" | "streaming" | "attachments"
+>;
 
 interface ComposerPredictionExchange {
   readonly requests: string[];
@@ -90,6 +96,20 @@ const OMITTED_MARKER = "[...]";
 const USER_LABEL = "User: ";
 const ASSISTANT_LABEL = "Assistant: ";
 const MESSAGE_SEPARATOR = "\n\n";
+const TRIVIAL_GREETING_MAX_REPLY_CHARS = 200;
+
+function isTrivialGreetingOnlyExchange(
+  exchanges: ReadonlyArray<ComposerPredictionExchange>,
+): boolean {
+  if (exchanges.length !== 1) return false;
+  const only = exchanges[0];
+  if (!only || only.requests.length !== 1 || only.reply === null) return false;
+  return (
+    isStandaloneGreeting(only.requests[0] ?? "") &&
+    only.reply.length < TRIVIAL_GREETING_MAX_REPLY_CHARS &&
+    !only.reply.includes("```")
+  );
+}
 
 function keepTail(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -141,8 +161,9 @@ export function buildComposerPredictionConversation(input: {
     return null;
   }
 
+  const messagesThroughReply = input.messages.slice(0, finalIndex + 1);
   const exchanges: ComposerPredictionExchange[] = [];
-  for (const message of input.messages.slice(0, finalIndex + 1)) {
+  for (const message of messagesThroughReply) {
     const text = message.text.trim();
     if (message.streaming || text.length === 0) continue;
     const current = exchanges.at(-1);
@@ -156,6 +177,14 @@ export function buildComposerPredictionConversation(input: {
   }
   const latest = exchanges.at(-1);
   if (!latest || latest.reply === null) return null;
+  // An attachment can make a short greeting a substantive request. Keep
+  // its follow-up eligible without adding attachment metadata to the prompt.
+  if (
+    isTrivialGreetingOnlyExchange(exchanges) &&
+    !messagesThroughReply.some((message) => message.attachments?.length)
+  ) {
+    return null;
+  }
 
   // The latest request (newest message first) gets its own share of the budget.
   const requestLines: string[] = [];
