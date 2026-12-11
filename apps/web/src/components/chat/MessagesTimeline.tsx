@@ -1697,8 +1697,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         )}
         {row.turnHeader && (hasCollapsedWork || showsHeaderWithoutWork) && !conversationOnly && (
           <div
-            // Below the hairline the answer's first line sits as far from it as the
-            // "Worked for" label does above it; the answer's leading adds the rest.
+            // With the answer's leading, its first line sits 20px below the hairline,
+            // the same gap the footer keeps below its last line.
             className={hasCollapsedWork && !row.turnHeader.resumedBy?.length ? "mb-3.5" : "mb-3"}
           >
             {hasCollapsedWork ? (
@@ -1712,7 +1712,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <TurnHeaderLine
                   kind="settled"
                   header={row.turnHeader}
-                  hairline={!row.turnHeader.resumedBy?.length}
                   fontSize={chatTypographyStyle.fontSize}
                   disclosure={{
                     open: isCollapsedWorkExpanded,
@@ -3058,7 +3057,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   // its own icon inset — (2em button − 1.125em glyph) / 2 — so the first
                   // glyph, not the invisible hit area, aligns with the message text.
                   <div
-                    className="mt-0.5 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
+                    className="mt-2.5 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
                     style={chatMessageFooterStyle}
                   >
                     {assistantCopyState.visible ? (
