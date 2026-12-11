@@ -601,15 +601,3 @@ jobs:
           retention-days: 30
           overwrite: true
           if-no-files-found: error
-
-      # TEMPORARY (measurement only, removed before merge): what the runner is
-      # busy with when the job's steps are done.
-      - name: Report runner load at job end
-        if: always() && inputs.platform == 'mac'
-        shell: bash
-        run: |
-          uptime
-          ps -Ao pid,ppid,%cpu,%mem,etime,command -r > "$RUNNER_TEMP/ps.txt"
-          head -25 "$RUNNER_TEMP/ps.txt"
-          df -h "$RUNNER_TEMP" | tail -1
-          du -sh "$RUNNER_TEMP" 2>/dev/null || true
