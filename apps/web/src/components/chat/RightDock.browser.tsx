@@ -718,10 +718,11 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
   await nextFrame();
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointermove", targetX + 1, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointerup", targetX + 1, y));
+  // Release only after the drag has taken the neighbour's slot, which slides it out of the
+  // way. React renders these moves later than a frame on a busy runner, and releasing
+  // first drops the tab back where it started.
+  await expect.poll(() => dockTabs()[1]!.getBoundingClientRect().left).toBeLessThan(to.left - 1);
+  document.dispatchEvent(mousePointerEvent("pointerup", targetX, y));
   await expect.poll(dockTabLabels).toEqual(["c.md", "b.md"]);
   await expect.element(screen.getByText("Document b.md", { exact: true })).toBeVisible();
   await screen.unmount();

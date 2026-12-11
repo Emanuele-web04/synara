@@ -1,6 +1,6 @@
 // FILE: shell.ts
 // Purpose: Shared helpers for probing login-shell environment values safely.
-// Exports: shell candidate resolution plus PATH/environment capture utilities.
+// Exports: shell candidate resolution plus PATH/environment capture utilities, shellQuote.
 
 import * as OS from "node:os";
 import { execFileSync } from "node:child_process";
@@ -12,6 +12,11 @@ type ExecFileSyncLike = (
   args: ReadonlyArray<string>,
   options: { encoding: "utf8"; timeout: number; windowsHide?: boolean },
 ) => string;
+
+/** One POSIX shell word: single-quoted, with embedded single quotes escaped. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
 
 function trimNonEmpty(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();

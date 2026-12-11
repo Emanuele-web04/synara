@@ -39,6 +39,7 @@ import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive as OrchestrationProjectionSnapshotQueryBase } from "./ProjectionSnapshotQuery.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import {
   OrchestrationProjectionPipeline,
   type OrchestrationProjectionPipelineShape,
@@ -179,7 +180,7 @@ async function createOrchestrationSystem(pipeline?: OrchestrationProjectionPipel
         ? Layer.succeed(OrchestrationProjectionPipeline, pipeline)
         : OrchestrationProjectionPipelineLive,
     ),
-    Layer.provide(OrchestrationProjectionSnapshotQueryLive),
+    Layer.provideMerge(OrchestrationProjectionSnapshotQueryLive),
     Layer.provideMerge(OrchestrationEventStoreLive),
     Layer.provideMerge(OrchestrationCommandReceiptRepositoryLive),
     Layer.provideMerge(ProviderRuntimeEventRepositoryLive),
@@ -205,9 +206,11 @@ async function createOrchestrationSystem(pipeline?: OrchestrationProjectionPipel
   const projectionPipeline = await runtime.runPromise(
     Effect.service(OrchestrationProjectionPipeline),
   );
+  const snapshotQuery = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
   return {
     engine,
     sql,
+    snapshotQuery,
     receiptRepository,
     runtimeRepository,
     eventStore,
@@ -3697,6 +3700,127 @@ describe("OrchestrationEngine", () => {
       expect(await system.run(cursors)).toEqual(before);
       Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
       await expect(system.run(engine.repairState())).resolves.toBeDefined();
+    } finally {
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
+    }
+  });
+
+  it("serves the repaired shell snapshot, not the one memoized before repair", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, snapshotQuery, sql } = system;
+    try {
+      const projectId = asProjectId("repair-shell-memo-project");
+      const threadId = ThreadId.makeUnsafe("repair-shell-memo-thread");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("repair-shell-memo-project"),
+          projectId,
+          title: "Repair memo",
+          workspaceRoot: "/tmp/repair-shell-memo",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("repair-shell-memo-thread"),
+          threadId,
+          projectId,
+          title: "Journal title",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now(),
+        }),
+      );
+      // Settle every projector cursor at the journal head, where repair leaves them.
+      await system.run(system.projectionPipeline.bootstrap);
+      // Drift the projection away from the journal without moving any cursor or
+      // timestamp, the state repair exists to correct.
+      await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
+        WHERE thread_id = ${threadId}`);
+      const cursorsBefore = await system.run(
+        sql`SELECT * FROM projection_state ORDER BY projector`,
+      );
+      const drifted = await system.run(snapshotQuery.getShellSnapshot());
+      expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
+
+      await system.run(engine.repairState());
+
+      // Replay lands every cursor back where it was, so only the invalidation
+      // keeps the memoized drift from being served.
+      expect(await system.run(sql`SELECT * FROM projection_state ORDER BY projector`)).toEqual(
+        cursorsBefore,
+      );
+      const repaired = await system.run(snapshotQuery.getShellSnapshot());
+      expect(repaired.threads.map((thread) => thread.title)).toEqual(["Journal title"]);
+    } finally {
+      await system.dispose();
+    }
+  });
+
+  it("never serves the pre-repair shell snapshot to a reader while repair finishes", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, snapshotQuery, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
+    try {
+      const projectId = asProjectId("repair-window-project");
+      const threadId = ThreadId.makeUnsafe("repair-window-thread");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("repair-window-project"),
+          projectId,
+          title: "Repair window",
+          workspaceRoot: "/tmp/repair-window",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("repair-window-thread"),
+          threadId,
+          projectId,
+          title: "Journal title",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(projectionPipeline.bootstrap);
+      await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
+        WHERE thread_id = ${threadId}`);
+      const drifted = await system.run(snapshotQuery.getShellSnapshot());
+      expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
+
+      // A reader (say a reconnecting subscribeShell) arrives after replay has landed
+      // every cursor back where it was, before repair verifies its fence and ends.
+      const readsDuringRepair: Array<ReadonlyArray<string>> = [];
+      Object.assign(projectionPipeline, {
+        bootstrap: originalBootstrap.pipe(
+          Effect.andThen(snapshotQuery.getShellSnapshot()),
+          Effect.tap((snapshot) =>
+            Effect.sync(() => readsDuringRepair.push(snapshot.threads.map((t) => t.title))),
+          ),
+          Effect.asVoid,
+        ),
+      });
+      await system.run(engine.repairState());
+
+      expect(readsDuringRepair).toEqual([["Journal title"]]);
+      const repaired = await system.run(snapshotQuery.getShellSnapshot());
+      expect(repaired.threads.map((thread) => thread.title)).toEqual(["Journal title"]);
+      expect(await system.run(snapshotQuery.getShellSnapshot())).toBe(repaired);
     } finally {
       Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
       await system.dispose();

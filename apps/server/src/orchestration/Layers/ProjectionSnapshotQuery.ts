@@ -49,8 +49,9 @@ import {
   ModelSelection,
   type ServerSettings,
 } from "@synara/contracts";
-import { Effect, Layer, Option, Schema, Struct } from "effect";
+import { Effect, Layer, Option, Ref, Schema, Struct } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import type { SqlError } from "effect/unstable/sql/SqlError";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 
 import {
@@ -590,6 +591,95 @@ export const REQUIRED_SNAPSHOT_PROJECTORS = [
   ORCHESTRATION_PROJECTOR_NAMES.hot,
   ORCHESTRATION_PROJECTOR_NAMES.threadShellSummaries,
 ] as const;
+
+/**
+ * The two shell payload shapes a caller can ask for. They differ in content
+ * (latest reply previews), so each keeps its own memo slot.
+ */
+type ShellSnapshotMemoVariant = "plain" | "preview";
+
+interface ShellSnapshotMemoEntry {
+  readonly key: string;
+  readonly snapshot: OrchestrationShellSnapshot;
+}
+
+interface ShellSnapshotMemoState {
+  /** Bumped by every invalidation; an entry is kept and served only under its own. */
+  readonly generation: number;
+  /** Open `withShellSnapshotMemoSuspended` scopes; nothing is served or kept while > 0. */
+  readonly suspensions: number;
+  readonly slots: Readonly<Record<ShellSnapshotMemoVariant, ShellSnapshotMemoEntry | null>>;
+}
+
+/** Entries may be kept or served only outside repair and under the generation they were loaded in. */
+const isServableShellSnapshotMemo = (state: ShellSnapshotMemoState, generation: number) =>
+  state.suspensions === 0 && state.generation === generation;
+
+/**
+ * The `projection_thread_sessions` columns written outside the sessions projector:
+ * `touchLastActivity` (ProviderRuntimeIngestion) clamps the activity pair forward without
+ * moving a projection cursor. A trigger (migration 156) bumps `shell_snapshot_revision`
+ * in the statement that changes either column, whoever the writer is, and the revision
+ * reads that counter.
+ */
+export const SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS = [
+  "last_activity_at",
+  "last_progress_at",
+] as const;
+
+/**
+ * Session columns the revision leaves to the cursor vector: the sessions projector is
+ * their only runtime writer (or the shell never reads them). Every column of the table
+ * is in exactly one of these two lists (a test enforces it, and that the trigger watches
+ * the first), so a migration that adds one, or a writer that starts stamping one outside
+ * the projector, has to pick a list.
+ */
+export const SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS = [
+  "thread_id",
+  "status",
+  "provider_name",
+  "provider_instance_id",
+  "supports_native_turn_steering",
+  "runtime_mode",
+  "active_turn_id",
+  "last_error",
+  "updated_at",
+  "provider_session_id",
+  "provider_thread_id",
+] as const;
+
+/**
+ * The triggers that bump `shell_snapshot_revision` (migration 156). A migration that
+ * rebuilds their table drops them with it, so the layer checks they exist and keeps no
+ * memo without them.
+ */
+export const SHELL_SNAPSHOT_REVISION_TRIGGERS = [
+  "trg_shell_snapshot_revision_session_activity",
+  "trg_shell_snapshot_revision_import_origin_insert",
+  "trg_shell_snapshot_revision_import_origin_update",
+  "trg_shell_snapshot_revision_import_origin_delete",
+] as const;
+
+/**
+ * The shell snapshot memo's revision: one statement, deterministic text, a fixed size
+ * whatever the number of threads. It reads the cursor vector (one row per projector),
+ * three counts and the `shell_snapshot_revision` counter, and never reads messages,
+ * turns, sessions or import origins row by row. `getShellSnapshot` documents why each
+ * term is there and why nothing else needs to be.
+ */
+export const SHELL_SNAPSHOT_REVISION_SQL = `
+  SELECT
+    COALESCE((
+      SELECT group_concat(projector || ':' || last_applied_sequence || ':' || updated_at, ';')
+      FROM (SELECT projector, last_applied_sequence, updated_at
+            FROM projection_state ORDER BY projector)
+    ), '')
+    || ';' || (SELECT COUNT(*) FROM projection_spaces)
+    || ';' || (SELECT COUNT(*) FROM projection_projects)
+    || ';' || (SELECT COUNT(*) FROM projection_threads)
+    || ';' || COALESCE((SELECT revision FROM shell_snapshot_revision WHERE id = 1), '-')
+      AS "revision"
+`;
 
 function maxIso(left: string | null, right: string): string {
   if (left === null) {
@@ -1188,6 +1278,27 @@ function computeSnapshotSequence(
   }
 
   return Effect.succeed(Number.isFinite(minSequence) ? minSequence : 0);
+}
+
+/**
+ * `verifyEmptyThreads` proves an empty shell by reading the journal, which the
+ * shell snapshot revision deliberately does not cover. With a live thread the
+ * answer is the constant `false`, so the proof is layered onto a memoized payload
+ * for those callers instead of forcing a rebuild; only a shell without live
+ * threads (cheap to assemble anyway) takes the unmemoized path.
+ */
+function withEmptyThreadProof(snapshot: OrchestrationShellSnapshot): OrchestrationShellSnapshot {
+  return snapshot.emptyThreadShellVerified === false
+    ? snapshot
+    : { ...snapshot, emptyThreadShellVerified: false };
+}
+
+function withoutEmptyThreadProof(snapshot: OrchestrationShellSnapshot): OrchestrationShellSnapshot {
+  if (snapshot.emptyThreadShellVerified === undefined) {
+    return snapshot;
+  }
+  const { emptyThreadShellVerified: _proof, ...rest } = snapshot;
+  return rest;
 }
 
 const makeProjectionSnapshotQuery = Effect.gen(function* () {
@@ -3674,7 +3785,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       Effect.map(collectLatestReplyPreviews),
     );
 
-  const getShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
+  const toShellSnapshotError = (
+    error: ProjectionRepositoryError | SqlError,
+  ): ProjectionRepositoryError =>
+    isPersistenceError(error)
+      ? (error as ProjectionRepositoryError)
+      : toPersistenceSqlError("ProjectionSnapshotQuery.getShellSnapshot:query")(error);
+
+  const loadShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
     sql
       .withTransaction(
         Effect.gen(function* () {
@@ -3818,13 +3936,187 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       .pipe(
         // Every space, project, thread, session, turn, and modelSelection row was
         // schema-validated on read above, avoiding a redundant full-graph re-decode.
-        Effect.mapError((error) => {
-          if (isPersistenceError(error)) {
-            return error;
-          }
-          return toPersistenceSqlError("ProjectionSnapshotQuery.getShellSnapshot:query")(error);
-        }),
+        Effect.mapError(toShellSnapshotError),
       );
+
+  // Shell snapshots are retained per process, one per payload shape, keyed on a
+  // projection revision.
+  //
+  // Assembling the shell decodes every shell row, and every reconnect
+  // (subscribeShell) and sidebar refresh pays it again on the server's only loop.
+  // The payload is a pure function of the shell tables plus the settings that
+  // decode stored model selections, so a call at an unchanged projection revision
+  // is answered with the same bytes. The payload also folds in the cursor vector
+  // (snapshotSequence, updatedAt), so it changes with every projected event: the
+  // memo serves between events, and while a thread streams every call misses. The
+  // revision is therefore a fixed-size read (one row per projector, three counts
+  // and one counter), read in the same transaction as the rows it describes, so a
+  // miss costs one cheap read on top of the load and an entry always corresponds
+  // to the key it is kept under.
+  //
+  // There is no time-based expiry that a write could hide behind. Every input of
+  // loadShellSnapshot is covered (ProjectionSnapshotQuery.shellWriters.test.ts
+  // fails when code outside the projection pipeline, its repositories, the purge,
+  // the import repository, repair or migrations writes one of the shell's tables):
+  // - projection_spaces, projection_projects, projection_threads, projection_turns,
+  //   projection_thread_activities (background task counts) and, for previews,
+  //   projection_thread_messages are written at runtime only by projectors, which
+  //   advance their projection_state cursor in the same transaction as the rows.
+  //   That includes the pull request link columns: their backfill is migration 144,
+  //   which runs before this layer is built. The key carries the whole cursor
+  //   vector, and live cursors only move forward, so every projector write yields a
+  //   key that was never seen before;
+  // - outside the projectors, the thread purge (profileStatsArchive) deletes a
+  //   thread's turns, messages, activities and session in the transaction that
+  //   deletes its thread row, which changes the projection_threads count (the space
+  //   and project counts guard deletes the same way), and CheckpointReactor's
+  //   markStartedWithoutGitWorkspace writes a turn column the shell never reads. So
+  //   turns and messages need no term of their own; a MAX over either has no
+  //   usable index and scanned the whole table on every call;
+  // - projection_thread_sessions is written by its projector and by the purge, plus
+  //   touchLastActivity, which clamps the activity pair without moving a cursor.
+  //   A trigger bumps shell_snapshot_revision in the statement that changes the
+  //   pair (SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS), so the key reads one counter
+  //   instead of every session row. Tool marks live in
+  //   projection_thread_active_tools, which the shell does not read;
+  // - project import origins are written by the import repository outside the
+  //   projectors (replacing one origin and completing another can keep the same
+  //   count), so triggers bump the same counter on every insert, update and delete;
+  // - the server settings revision, because stored model selections are decoded
+  //   against current settings. An entry is kept only when it is unchanged across
+  //   the load;
+  // - a generation that every invalidation bumps. Projection repair deletes cursors
+  //   and replays the journal over the existing rows, so the cursor vector can come
+  //   back to its old value while the rows it describes have changed. The engine
+  //   runs repair inside withShellSnapshotMemoSuspended, which invalidates when
+  //   repair starts and when it ends and neither serves nor keeps an entry between.
+  //   The generation, the suspension count and the entries share one Ref, so an
+  //   entry is kept, and served, only under the generation it was loaded in.
+  // Never memoize inside a caller's transaction, whose writes can still roll back,
+  // and keep no memo at all when the counter's triggers are missing (a migration
+  // that rebuilds their table drops them).
+  const shellSnapshotMemoAvailable = yield* sql<{ readonly count: number }>`
+    SELECT COUNT(*) AS "count" FROM sqlite_master
+    WHERE type = 'trigger' AND name IN ${sql.in(SHELL_SNAPSHOT_REVISION_TRIGGERS)}
+  `.pipe(
+    Effect.map((rows) => Number(rows[0]?.count ?? 0) === SHELL_SNAPSHOT_REVISION_TRIGGERS.length),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!shellSnapshotMemoAvailable) {
+    yield* Effect.logWarning(
+      "shell snapshot memo disabled: the shell_snapshot_revision triggers are missing",
+    );
+  }
+
+  const emptyShellSnapshotMemoSlots: ShellSnapshotMemoState["slots"] = {
+    plain: null,
+    preview: null,
+  };
+  const shellSnapshotMemoRef = yield* Ref.make<ShellSnapshotMemoState>({
+    generation: 0,
+    suspensions: 0,
+    slots: emptyShellSnapshotMemoSlots,
+  });
+
+  const invalidatedShellSnapshotMemo = (
+    state: ShellSnapshotMemoState,
+    suspensionDelta: number,
+  ): ShellSnapshotMemoState => ({
+    generation: state.generation + 1,
+    suspensions: state.suspensions + suspensionDelta,
+    slots: emptyShellSnapshotMemoSlots,
+  });
+
+  const invalidateShellSnapshotMemo: NonNullable<
+    ProjectionSnapshotQueryShape["invalidateShellSnapshotMemo"]
+  > = () => Ref.update(shellSnapshotMemoRef, (state) => invalidatedShellSnapshotMemo(state, 0));
+
+  const withShellSnapshotMemoSuspended: NonNullable<
+    ProjectionSnapshotQueryShape["withShellSnapshotMemoSuspended"]
+  > = (effect) =>
+    Effect.acquireUseRelease(
+      Ref.update(shellSnapshotMemoRef, (state) => invalidatedShellSnapshotMemo(state, 1)),
+      () => effect,
+      () => Ref.update(shellSnapshotMemoRef, (state) => invalidatedShellSnapshotMemo(state, -1)),
+    );
+
+  const readShellSnapshotSettingsRevision = serverSettings.getSnapshot.pipe(
+    Effect.map((settings) => settings.revision),
+  );
+
+  // Read inside the load's transaction. A failure only costs the memo: the load
+  // that follows surfaces any real database failure.
+  const readShellSnapshotMemoKey = (generation: number, settingsRevision: number) =>
+    sql.unsafe<{ revision: string | null }>(SHELL_SNAPSHOT_REVISION_SQL).pipe(
+      Effect.map((rows) => `${generation}:${settingsRevision}:${rows[0]?.revision ?? ""}`),
+      Effect.option,
+    );
+
+  const getShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = (options) =>
+    Effect.gen(function* () {
+      if (!shellSnapshotMemoAvailable) {
+        return yield* loadShellSnapshot(options);
+      }
+      // Inside a caller's transaction the reads see its uncommitted writes, which
+      // can still roll back and leave a cursor value a later event reuses.
+      if (Option.isSome(yield* Effect.serviceOption(SqlClient.TransactionConnection))) {
+        return yield* loadShellSnapshot(options);
+      }
+      // Read before the key: an invalidation that lands during the load changes it.
+      const { generation, suspensions } = yield* Ref.get(shellSnapshotMemoRef);
+      if (suspensions > 0) {
+        return yield* loadShellSnapshot(options);
+      }
+      const settingsRevision = yield* Effect.option(readShellSnapshotSettingsRevision);
+      if (Option.isNone(settingsRevision)) {
+        return yield* loadShellSnapshot(options);
+      }
+      const verifiesEmptyThreads = options?.verifyEmptyThreads === true;
+      const variant: ShellSnapshotMemoVariant =
+        options?.includeLatestReplyPreview === true ? "preview" : "plain";
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const key = yield* readShellSnapshotMemoKey(generation, settingsRevision.value);
+            // Recheck the generation on the hit: repair may have started (or ended)
+            // since it was read, and only the current one may be served.
+            const state = yield* Ref.get(shellSnapshotMemoRef);
+            const memoized = state.slots[variant];
+            if (
+              Option.isSome(key) &&
+              memoized !== null &&
+              memoized.key === key.value &&
+              isServableShellSnapshotMemo(state, generation)
+            ) {
+              return verifiesEmptyThreads
+                ? withEmptyThreadProof(memoized.snapshot)
+                : memoized.snapshot;
+            }
+            const snapshot = yield* loadShellSnapshot(options);
+            // Nothing to retain for a shell without live threads: it assembles in well
+            // under a millisecond, and its empty-shell proofs read state the revision
+            // does not cover.
+            if (Option.isNone(key) || snapshot.threads.length === 0) {
+              return snapshot;
+            }
+            const settingsRevisionAfter = yield* Effect.option(readShellSnapshotSettingsRevision);
+            if (
+              Option.isNone(settingsRevisionAfter) ||
+              settingsRevisionAfter.value !== settingsRevision.value
+            ) {
+              return snapshot;
+            }
+            const entry = { key: key.value, snapshot: withoutEmptyThreadProof(snapshot) };
+            yield* Ref.update(shellSnapshotMemoRef, (current) =>
+              isServableShellSnapshotMemo(current, generation)
+                ? { ...current, slots: { ...current.slots, [variant]: entry } }
+                : current,
+            );
+            return snapshot;
+          }),
+        )
+        .pipe(Effect.mapError(toShellSnapshotError));
+    });
 
   const listStaleInFlightThreadIds: ProjectionSnapshotQueryShape["listStaleInFlightThreadIds"] = (
     input,
@@ -4939,6 +5231,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getCommandReadModel,
     getSnapshot,
     getShellSnapshot,
+    invalidateShellSnapshotMemo,
+    withShellSnapshotMemoSuspended,
     getCounts,
     getSnapshotSequence,
     listStaleInFlightThreadIds,

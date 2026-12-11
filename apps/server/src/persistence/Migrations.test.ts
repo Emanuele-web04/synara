@@ -216,7 +216,7 @@ layer("reconcileMigrationLineage", (it) => {
         executed.map(([id]) => id),
         [
           136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-          154, 155,
+          154, 155, 156,
         ],
       );
       assert.deepStrictEqual(yield* read(), before);
@@ -806,6 +806,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [153, "ArchivedAntigravityUsageIdentity"],
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
+        [156, "ShellSnapshotRevision"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -913,6 +914,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 153, name: "ArchivedAntigravityUsageIdentity" },
           { migration_id: 154, name: "AutomationWatchGate" },
           { migration_id: 155, name: "MateMemoryCapture" },
+          { migration_id: 156, name: "ShellSnapshotRevision" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1100,6 +1102,7 @@ agentGatewayRetentionLegacyLayer(
           [153, "ArchivedAntigravityUsageIdentity"],
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
+          [156, "ShellSnapshotRevision"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1250,6 +1253,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [153, "ArchivedAntigravityUsageIdentity"],
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
+        [156, "ShellSnapshotRevision"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1341,6 +1345,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [153, "ArchivedAntigravityUsageIdentity"],
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
+          [156, "ShellSnapshotRevision"],
         ],
       );
 
@@ -1486,6 +1491,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [153, "ArchivedAntigravityUsageIdentity"],
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
+        [156, "ShellSnapshotRevision"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1573,6 +1579,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [153, "ArchivedAntigravityUsageIdentity"],
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
+          [156, "ShellSnapshotRevision"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

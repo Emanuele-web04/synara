@@ -3046,6 +3046,22 @@ function workLogLiveActivitiesEqual(
   );
 }
 
+function workLogNestedToolCallsEqual(
+  a: WorkLogEntry["nestedToolCalls"],
+  b: WorkLogEntry["nestedToolCalls"],
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((call, index) => {
+    const other = b[index]!;
+    return (
+      call.tool === other.tool &&
+      call.status === other.status &&
+      (call.input === other.input || JSON.stringify(call.input) === JSON.stringify(other.input))
+    );
+  });
+}
+
 function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
   return (
     a.id === b.id &&
@@ -3066,6 +3082,8 @@ function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
     a.toolName === b.toolName &&
     a.toolCallId === b.toolCallId &&
     a.toolStatus === b.toolStatus &&
+    a.mcpServer === b.mcpServer &&
+    workLogNestedToolCallsEqual(a.nestedToolCalls, b.nestedToolCalls) &&
     stringArraysEqual(a.changedFiles, b.changedFiles) &&
     workLogSubagentActionsEqual(a.subagentAction, b.subagentAction) &&
     workLogSubagentsEqual(a.subagents, b.subagents) &&
