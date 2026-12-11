@@ -227,8 +227,8 @@ export interface MateServiceShape {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<void, never>;
   /**
-   * Pushes each finished task's branch and opens its pull request (once per task), then asks
-   * "Merge PR #N into <base>?" in the owning mate's chat.
+   * Asks "Push <branch> and open a pull request?" in the owning mate's chat for each finished
+   * task (once per task); Yes pushes and opens it, then the chat asks "Merge PR #N into <base>?".
    */
   readonly shipFinishedTasks: () => Effect.Effect<void, never>;
   /** Starts the recap turn a mate owes for its own tasks that ended while it stayed silent. */

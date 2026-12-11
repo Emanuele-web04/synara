@@ -290,6 +290,8 @@ export const MateCardKind = Schema.Literals([
   "mate-proposal",
   "delegation-start",
   "git-init",
+  /** "Push <branch> and open a pull request?" once a mate's task finishes with commits. */
+  "ship-pr",
   /** "Merge PR #N into <base>?" once a finished task's pull request is open. */
   "merge-pr",
 ]);
@@ -318,6 +320,16 @@ export const MateCardPullRequest = Schema.Struct({
 });
 export type MateCardPullRequest = typeof MateCardPullRequest.Type;
 
+/** The finished task a `ship-pr` card asks about: nothing is pushed until the user says Yes. */
+export const MateCardTask = Schema.Struct({
+  /** The task's Hub work id. */
+  id: TrimmedNonEmptyString,
+  /** The task's thread, which the pull request will be linked to. */
+  threadId: ThreadId,
+  branch: TrimmedNonEmptyString,
+});
+export type MateCardTask = typeof MateCardTask.Type;
+
 /** What an answer did beyond being recorded: a `merge-pr` card's merge, or why it did not. */
 export const MateCardOutcome = Schema.Struct({
   kind: Schema.Literals(["merged", "enqueued", "refused"]),
@@ -338,6 +350,7 @@ export const MateCard = Schema.Struct({
   delegationId: Schema.optional(TrimmedNonEmptyString),
   projectPath: Schema.optional(TrimmedNonEmptyString),
   pullRequest: Schema.optional(MateCardPullRequest),
+  task: Schema.optional(MateCardTask),
   createdAt: IsoDateTime,
 });
 export type MateCard = typeof MateCard.Type;

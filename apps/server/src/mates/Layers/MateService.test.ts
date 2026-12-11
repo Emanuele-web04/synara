@@ -2772,9 +2772,10 @@ it.effect(
   },
 );
 
-// ── Finished tasks: Synara pushes, opens the PR, and asks to merge it ──
+// ── Finished tasks: Synara asks to push and open the PR, then asks to merge it ──
 
 const TASK_THREAD = ThreadId.makeUnsafe("worker-work-a");
+const SHIP_CARD_ID = `mates:card:ship:${TASK_THREAD}`;
 const MERGE_CARD_ID = `mates:card:merge:${TASK_THREAD}:12`;
 const TASK_PR = {
   number: 12,
@@ -2830,33 +2831,112 @@ const finishedTask = (world: World) =>
     });
   });
 
-/** The merge question Synara posted in Frontend's chat, and its answer, as activities. */
-const mergeCards = (world: World) =>
+/** A card Synara posted in Frontend's chat, as activities. */
+const postedCards = (world: World, cardId: string) =>
   world.dispatched.flatMap((command) =>
     command.type === "thread.activity.append" &&
     command.threadId === FRONTEND.threadId &&
-    (command.activity.payload as { id?: string; cardId?: string }).id === MERGE_CARD_ID
+    (command.activity.payload as { id?: string; cardId?: string }).id === cardId
       ? [Schema.decodeUnknownSync(MateCard)(command.activity.payload)]
       : [],
   );
-const cardAnswers = (world: World) =>
+/** The push question and the merge question Synara posted in Frontend's chat. */
+const shipCards = (world: World) => postedCards(world, SHIP_CARD_ID);
+const mergeCards = (world: World) => postedCards(world, MERGE_CARD_ID);
+/** The answers to one card (the merge question unless named). */
+const cardAnswers = (world: World, cardId = MERGE_CARD_ID) =>
   world.dispatched.flatMap((command) =>
     command.type === "thread.activity.append" &&
-    command.activity.kind === MATE_CARD_RESOLVED_ACTIVITY_KIND
+    command.activity.kind === MATE_CARD_RESOLVED_ACTIVITY_KIND &&
+    (command.activity.payload as { cardId?: string }).cardId === cardId
       ? [command.activity.payload as Record<string, unknown>]
       : [],
   );
 
-/** Ships the finished task and lets the projection link its PR, as the engine would. */
+/** Yes on the push question. */
+const approveShip = Effect.gen(function* () {
+  return yield* (yield* MateService).cardAction({
+    threadId: FRONTEND.threadId,
+    cardId: SHIP_CARD_ID,
+    optionId: "ship",
+  });
+});
+
+/** Asks, ships on Yes and lets the projection link its PR, as the engine would. */
 const shipAndAsk = (world: World, head = "abc123") =>
   Effect.gen(function* () {
     yield* finishedTask(world);
     world.github.detail = prDetail(head);
     yield* (yield* MateService).shipFinishedTasks();
+    yield* approveShip;
     world.shells.set(TASK_THREAD, { ...world.shells.get(TASK_THREAD)!, lastKnownPr: TASK_PR });
   });
 
-it.effect("pushes a finished task and opens its PR once, then asks to merge it once", () => {
+it.effect("asks before pushing a finished task and pushes nothing without a Yes", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    const mates = yield* MateService;
+    yield* mates.shipFinishedTasks();
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(mergeCards(world), 0);
+    const cards = shipCards(world);
+    assert.lengthOf(cards, 1);
+    assert.strictEqual(cards[0]!.kind, "ship-pr");
+    assert.strictEqual(cards[0]!.title, "Push fix-picker and open a pull request?");
+    assert.deepStrictEqual(
+      cards[0]!.options.map((option) => option.label),
+      ["Yes, open PR", "Not now"],
+    );
+    assert.deepStrictEqual(cards[0]!.task, {
+      id: "work-a",
+      threadId: TASK_THREAD,
+      branch: "fix-picker",
+    });
+    assert.include(
+      yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
+      "no PR (waiting for the user's OK to push it and open a PR)",
+    );
+
+    // Not now pushes nothing, and later sweeps do not ask again.
+    const result = yield* mates.cardAction({
+      threadId: FRONTEND.threadId,
+      cardId: SHIP_CARD_ID,
+      optionId: "not-now",
+    });
+    assert.isUndefined(result.outcome);
+    yield* mates.shipFinishedTasks();
+    assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(shipCards(world), 1);
+    assert.include(
+      yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
+      "no PR (the user chose not to push it yet)",
+    );
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("Yes on the push question refuses a worktree that changed and leaves it open", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* finishedTask(world);
+    const mates = yield* MateService;
+    yield* mates.shipFinishedTasks();
+    world.github.status = { ...world.github.status, hasWorkingTreeChanges: true };
+    const refused = yield* Effect.flip(approveShip);
+    assert.strictEqual(refused.code, "conflict");
+    assert.match(refused.message, /uncommitted changes/u);
+    assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(cardAnswers(world, SHIP_CARD_ID), 0);
+    // Fixed, the same card can be answered again.
+    world.github.status = { ...world.github.status, hasWorkingTreeChanges: false };
+    world.github.detail = prDetail("abc123");
+    yield* approveShip;
+    assert.lengthOf(world.github.stackedActions, 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("pushes a finished task and opens its PR once on Yes, then asks to merge it once", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
     yield* shipAndAsk(world);
@@ -2891,11 +2971,15 @@ it.effect("pushes a finished task and opens its PR once, then asks to merge it o
       "PR #12 open",
     );
 
-    // Later sweeps neither push again nor ask again.
+    // Later sweeps neither push again nor ask again, and the push question is answered.
     yield* mates.shipFinishedTasks();
     yield* mates.shipFinishedTasks();
     assert.lengthOf(world.github.stackedActions, 1);
     assert.lengthOf(mergeCards(world), 1);
+    assert.lengthOf(shipCards(world), 1);
+    const again = yield* Effect.flip(approveShip);
+    assert.strictEqual(again.code, "conflict");
+    assert.lengthOf(world.github.stackedActions, 1);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
@@ -2907,6 +2991,7 @@ it.effect("never pushes the default branch or a dirty worktree, and tells the ma
     world.github.status = { ...world.github.status, hasWorkingTreeChanges: true };
     yield* mates.shipFinishedTasks();
     assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(shipCards(world), 0);
     assert.lengthOf(mergeCards(world), 0);
     assert.include(
       yield* mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" }),
@@ -2925,7 +3010,9 @@ it.effect("ships through a remote not named origin", () => {
     yield* finishedTask(world);
     world.github.status = { ...world.github.status, hasOriginRemote: false };
     world.github.remotes = ["upstream"];
+    world.github.detail = prDetail("abc123");
     yield* (yield* MateService).shipFinishedTasks();
+    yield* approveShip;
     assert.lengthOf(world.github.stackedActions, 1);
   }).pipe(Effect.provide(makeLayer(world)));
 });
@@ -2938,6 +3025,7 @@ it.effect("skips a worktree with no remote at all", () => {
     world.github.remotes = [];
     yield* (yield* MateService).shipFinishedTasks();
     assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(shipCards(world), 0);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
@@ -2948,6 +3036,7 @@ it.effect("never pushes a task's default branch", () => {
     world.github.status = { ...world.github.status, isDefaultBranch: true };
     yield* (yield* MateService).shipFinishedTasks();
     assert.lengthOf(world.github.stackedActions, 0);
+    assert.lengthOf(shipCards(world), 0);
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
@@ -2963,6 +3052,7 @@ it.effect(
       });
       yield* (yield* MateService).shipFinishedTasks();
       assert.lengthOf(world.github.stackedActions, 0);
+      assert.lengthOf(shipCards(world), 0);
       assert.lengthOf(mergeCards(world), 0);
     }).pipe(Effect.provide(makeLayer(world)));
   },

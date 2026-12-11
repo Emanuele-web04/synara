@@ -208,7 +208,7 @@ export interface ObservedTask {
   readonly branch: string | null;
   readonly lastTurnState: string | null;
   readonly lastError: string | null;
-  /** Why Synara did not push the branch or open its pull request, when it tried and could not. */
+  /** Why the task has no pull request yet: waiting for the user's OK, declined, or a failure. */
   readonly prNote?: string | null | undefined;
   /** The thread's pending usage-limit resume, when it is paused on a provider limit. */
   readonly usageLimit?: {

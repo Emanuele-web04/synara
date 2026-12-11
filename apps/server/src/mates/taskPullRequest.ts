@@ -1,27 +1,30 @@
 // FILE: taskPullRequest.ts
-// Purpose: HoloBot's end of a task, as pure decisions: whether Synara pushes a finished task's
-//          branch and opens its pull request (once, never the default branch, never onto another
-//          branch's upstream), the "Merge PR #N into <base>?" card it then posts in the owning
-//          mate's chat, and what Yes may do with the pull request as GitHub reports it when the
-//          merge proof is off (the head the card asked about, and a mergeable pull request).
+// Purpose: HoloBot's end of a task, as pure decisions: whether a finished task's branch may be
+//          pushed and get a pull request (never the default branch, never onto another branch's
+//          upstream), the "Push <branch> and open a pull request?" card that asks the user first
+//          (nothing is pushed without their Yes), the "Merge PR #N into <base>?" card that follows
+//          in the owning mate's chat, and what Yes may do with the pull request as GitHub reports
+//          it when the merge proof is off (the head the card asked about, a mergeable PR).
 // Layer: Pure domain logic (no I/O)
-// Exports: SHIP_WINDOW_MS, MERGE_CARD_OPTION_ID, MERGE_CARD_DISMISS_ID, withinShipWindow,
-//          shipCandidate,
-//          shipReadiness, pullRequestTextFor, mergeCardId, mergeCardFor, mergeCardDue,
-//          decideDirectMerge
+// Exports: SHIP_WINDOW_MS, SHIP_CARD_OPTION_ID, MERGE_CARD_OPTION_ID, MERGE_CARD_DISMISS_ID,
+//          withinShipWindow, shipCandidate, shipReadiness, pullRequestTextFor, shipCardId,
+//          shipCardFor, mergeCardId, mergeCardFor, mergeCardDue, decideDirectMerge
 
-import type {
-  HubWorkState,
-  MateCard,
-  OrchestrationThreadPullRequest,
-  ProjectId,
-  PullRequestDetail,
-  PullRequestMergeMethod,
-  ThreadId,
+import {
+  MATE_CARD_TITLE_MAX_LENGTH,
+  type HubWorkState,
+  type MateCard,
+  type OrchestrationThreadPullRequest,
+  type ProjectId,
+  type PullRequestDetail,
+  type PullRequestMergeMethod,
+  type ThreadId,
 } from "@synara/contracts";
 
-/** A task that settled longer ago than this is history: Synara no longer ships it or asks. */
+/** A task that settled longer ago than this is history: Synara no longer asks about it. */
 export const SHIP_WINDOW_MS = 60 * 60_000;
+/** Yes on a ship card; its "not-now" is the merge card's dismiss id. */
+export const SHIP_CARD_OPTION_ID = "ship";
 /** The answers of a merge card. "not-now" is one of the service's dismiss ids. */
 export const MERGE_CARD_OPTION_ID = "merge";
 export const MERGE_CARD_DISMISS_ID = "not-now";
@@ -48,12 +51,14 @@ export type ShipCandidate =
 
 /**
  * Whether a task is worth reading the git state of: settled without failing, recent, with a
- * worktree branch and no pull request yet, and no turn running in its chat.
+ * worktree branch and no pull request yet, and no turn running in its chat. A task the user
+ * approved on its ship card is no longer held to the window: they asked for it.
  */
 export function shipCandidate(input: {
   readonly state: HubWorkState;
   readonly updatedAt: string;
   readonly nowMs: number;
+  readonly approved?: boolean;
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly hasPullRequest: boolean;
@@ -65,7 +70,10 @@ export function shipCandidate(input: {
     return { ship: false, reason: "not settled", retry: true };
   }
   const settledAt = Date.parse(input.updatedAt);
-  if (!Number.isFinite(settledAt) || input.nowMs - settledAt > SHIP_WINDOW_MS) {
+  if (
+    !input.approved &&
+    (!Number.isFinite(settledAt) || input.nowMs - settledAt > SHIP_WINDOW_MS)
+  ) {
     return { ship: false, reason: "settled too long ago", retry: false };
   }
   if (input.hasPullRequest) return { ship: false, reason: "has a pull request", retry: false };
@@ -169,6 +177,38 @@ export function pullRequestTextFor(input: {
   return {
     title: input.taskTitle.trim().slice(0, 300),
     body: `${clipped || "The task filed no result."}\n\nOpened by Synara when ${input.mateName}'s task finished.`,
+  };
+}
+
+/** One ship card per task thread. */
+export function shipCardId(taskThreadId: string): string {
+  return `mates:card:ship:${taskThreadId}`;
+}
+
+/**
+ * "Push fix-picker and open a pull request?" with Yes, open PR and Not now. Synara pushes the
+ * branch and opens the pull request only on Yes; the merge card follows.
+ */
+export function shipCardFor(input: {
+  readonly taskId: string;
+  readonly taskThreadId: ThreadId;
+  readonly mateId: ProjectId;
+  readonly branch: string;
+  readonly taskTitle: string;
+  readonly createdAt: string;
+}): MateCard {
+  return {
+    id: shipCardId(input.taskThreadId),
+    kind: "ship-pr",
+    mateId: input.mateId,
+    title: `Push ${input.branch} and open a pull request?`.slice(0, MATE_CARD_TITLE_MAX_LENGTH),
+    body: input.taskTitle.trim().slice(0, 300),
+    options: [
+      { id: SHIP_CARD_OPTION_ID, label: "Yes, open PR", tone: "primary" },
+      { id: MERGE_CARD_DISMISS_ID, label: "Not now", tone: "dismiss" },
+    ],
+    task: { id: input.taskId, threadId: input.taskThreadId, branch: input.branch },
+    createdAt: input.createdAt,
   };
 }
 

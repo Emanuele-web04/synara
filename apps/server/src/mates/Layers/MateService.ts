@@ -44,6 +44,7 @@ import {
   type Mate,
   type MateCardOutcome,
   type MateCardPullRequest,
+  type MateCardTask,
   type MateCardResolution,
   type MateDelegation,
   type MateDelegationNotice,
@@ -152,7 +153,10 @@ import {
   mergeCardFor,
   mergeCardId,
   pullRequestTextFor,
+  SHIP_CARD_OPTION_ID,
   shipCandidate,
+  shipCardFor,
+  shipCardId,
   shipReadiness,
   withinShipWindow,
 } from "../taskPullRequest.ts";
@@ -2176,21 +2180,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // ── Finished tasks: Synara pushes, opens the PR, and asks to merge it (HoloBot's end) ──
+  // ── Finished tasks: Synara asks to push and open the PR, then asks to merge it ──
 
-  /** Task threads Synara already tried to push and open a pull request for (once per task). */
+  /** Task threads Synara already checked and asked about (once per task). */
   const shipTried = new Set<string>();
-  /** Merge cards already posted (or found posted), so a sweep reads each card's thread once. */
+  /** Ship and merge cards already posted (or found posted), so a sweep reads each thread once. */
   const mergeCardsPosted = new Set<string>();
 
   /**
-   * Pushes a finished task's branch and opens its pull request with the existing Git action,
-   * linked to the task's thread. Returns the pull request it opened; null when it did not. Why it
-   * did not, when the mate should know, lands in the task's observed facts.
+   * Whether a finished task's worktree may be pushed and get its pull request now, as git and
+   * the GitHub CLI report it. Why not, when the mate should know, lands in its observed facts.
    */
-  const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+  const shipGitReady = (mate: Mate, shell: OrchestrationThreadShell) =>
     Effect.gen(function* () {
-      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
+      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return false;
       const cwd = shell.worktreePath;
       const details = yield* git.statusDetails(cwd);
       // Any configured remote will do (`upstream`, a fork): the push resolves a non-origin one
@@ -2233,8 +2236,21 @@ const make = Effect.gen(function* () {
           threadId: shell.id,
           reason: readiness.reason,
         });
-        return null;
+        return false;
       }
+      return true;
+    });
+
+  /**
+   * Pushes a finished task's branch and opens its pull request with the existing Git action,
+   * linked to the task's thread. Runs only on Yes on the task's ship card. Returns the pull
+   * request it opened; null when it did not, with why in the task's observed facts.
+   */
+  const shipTask = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+    Effect.gen(function* () {
+      if (Option.isNone(gitManager) || !shell.worktreePath || !shell.branch) return null;
+      if (!(yield* shipGitReady(mate, shell))) return null;
+      const cwd = shell.worktreePath;
       const text = pullRequestTextFor({
         taskTitle: item.title,
         result: yield* taskOutcome(item),
@@ -2281,6 +2297,44 @@ const make = Effect.gen(function* () {
           error: String(error),
         }).pipe(Effect.as(null));
       }),
+    );
+
+  /**
+   * Posts "Push <branch> and open a pull request?" in the owning mate's chat, once per task.
+   * Nothing leaves the machine until the user answers Yes.
+   */
+  const postShipCard = (mate: Mate, item: HubWorkRecord, shell: OrchestrationThreadShell) =>
+    Effect.gen(function* () {
+      if (!shell.branch) return;
+      const cardId = shipCardId(shell.id);
+      if (mergeCardsPosted.has(cardId)) return;
+      const posted = yield* findCard(mate.threadId, cardId).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          error.code === "not-found" ? Effect.succeed(false) : Effect.fail(error),
+        ),
+      );
+      if (!posted) {
+        const card = shipCardFor({
+          taskId: item.id,
+          taskThreadId: shell.id,
+          mateId: mate.id,
+          branch: shell.branch,
+          taskTitle: item.title,
+          createdAt: isoNow(),
+        });
+        yield* postCard({ threadId: mate.threadId, card, summary: card.title });
+        shipNotes.set(shell.id, "waiting for the user's OK to push it and open a PR");
+      }
+      mergeCardsPosted.add(cardId);
+    }).pipe(
+      Effect.catch((error: unknown) =>
+        Effect.logWarning("mates.ship_card.failed", {
+          mateId: mate.id,
+          threadId: shell.id,
+          error: String(error),
+        }),
+      ),
     );
 
   /** Posts "Merge PR #N into <base>?" in the owning mate's chat, once per task pull request. */
@@ -2347,7 +2401,7 @@ const make = Effect.gen(function* () {
           if (!withinShipWindow({ state: item.state, updatedAt: item.updatedAt, nowMs })) continue;
           const shell = yield* workerShell(item);
           if (!shell) continue;
-          let pr = shell.lastKnownPr ?? null;
+          const pr = shell.lastKnownPr ?? null;
           const candidate = shipCandidate({
             state: item.state,
             updatedAt: item.updatedAt,
@@ -2362,7 +2416,7 @@ const make = Effect.gen(function* () {
           });
           if (candidate.ship && !shipTried.has(shell.id)) {
             shipTried.add(shell.id);
-            pr = (yield* shipTask(mate, item, shell)) ?? pr;
+            if (yield* shipGitReady(mate, shell)) yield* postShipCard(mate, item, shell);
           }
           if (
             mergeCardDue({ state: item.state, updatedAt: item.updatedAt, nowMs, pr }) &&
@@ -3036,8 +3090,56 @@ const make = Effect.gen(function* () {
       });
     });
 
-  /** Merge cards whose Yes is running now. */
+  /** Ship and merge cards whose Yes is running now. */
   const mergingCards = new Set<string>();
+
+  /**
+   * Yes on a ship card: checks the task again as it stands now, pushes its branch, opens its
+   * pull request and asks to merge it. Fails (leaving the card open) when it cannot.
+   */
+  const shipFromCard = (mateId: ProjectId, task: MateCardTask) =>
+    Effect.gen(function* () {
+      const mate = yield* requireMate(mateId);
+      const item = yield* workItemOrNull(task.id);
+      if (!item || item.workerThreadId !== task.threadId) {
+        return yield* Effect.fail(fail("The task was not found.", "not-found"));
+      }
+      const shell = yield* requireTaskShell(task.threadId);
+      if (shell.branch !== task.branch) {
+        return yield* Effect.fail(
+          fail(`The task is no longer on ${task.branch}. Look at it first.`, "conflict"),
+        );
+      }
+      const existing = shell.lastKnownPr ?? null;
+      if (existing) {
+        return yield* Effect.fail(
+          fail(`The task already has pull request #${existing.number}.`, "conflict"),
+        );
+      }
+      const candidate = shipCandidate({
+        state: item.state,
+        updatedAt: item.updatedAt,
+        nowMs: Date.now(),
+        approved: true,
+        worktreePath: shell.worktreePath,
+        branch: shell.branch,
+        hasPullRequest: false,
+        turnRunning:
+          (shell.session?.activeTurnId ?? null) !== null || shell.latestTurn?.state === "running",
+        lastTurnCompleted: shell.latestTurn?.state === "completed",
+      });
+      if (!candidate.ship) {
+        return yield* Effect.fail(fail(`Synara did not push it: ${candidate.reason}.`, "conflict"));
+      }
+      const pr = yield* shipTask(mate, item, shell);
+      if (!pr) {
+        const why = shipNotes.get(shell.id);
+        return yield* Effect.fail(
+          fail(why ? `Synara did not push it: ${why}.` : "Synara did not push it.", "conflict"),
+        );
+      }
+      yield* postMergeCard(mate, shell.id, shell.projectId, pr);
+    });
 
   const cardAction: MateServiceShape["cardAction"] = (input) =>
     Effect.gen(function* () {
@@ -3104,6 +3206,23 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(toServiceError("Could not make the first commit.")));
             yield* registerProject(card.projectPath);
           }
+          break;
+        }
+        case "ship-pr": {
+          if (!card.task) break;
+          if (option.id !== SHIP_CARD_OPTION_ID) {
+            shipNotes.set(card.task.threadId, "the user chose not to push it yet");
+            break;
+          }
+          // One push per card: a second Yes while the first runs is refused, not repeated.
+          if (mergingCards.has(card.id)) {
+            return yield* Effect.fail(fail("This card is being answered.", "conflict"));
+          }
+          mergingCards.add(card.id);
+          // A failed push leaves the card open, so the user can fix the cause and answer again.
+          yield* shipFromCard(card.mateId, card.task).pipe(
+            Effect.onError(() => Effect.sync(() => mergingCards.delete(card.id))),
+          );
           break;
         }
         case "merge-pr": {

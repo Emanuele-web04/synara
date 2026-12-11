@@ -10,6 +10,8 @@ import {
   pullRequestTextFor,
   SHIP_WINDOW_MS,
   shipCandidate,
+  shipCardFor,
+  shipCardId,
   shipReadiness,
   type ShipGitState,
 } from "./taskPullRequest.ts";
@@ -62,6 +64,37 @@ describe("shipCandidate", () => {
       ship: false,
       retry: false,
     });
+  });
+
+  it("holds an approved task to every rule but the window", () => {
+    const stale = { ...base, updatedAt: ago(SHIP_WINDOW_MS + 1_000), approved: true };
+    expect(shipCandidate(stale)).toEqual({ ship: true });
+    expect(shipCandidate({ ...stale, hasPullRequest: true })).toMatchObject({ ship: false });
+    expect(shipCandidate({ ...stale, lastTurnCompleted: false })).toMatchObject({ ship: false });
+    expect(shipCandidate({ ...stale, state: "failed" })).toMatchObject({ ship: false });
+  });
+});
+
+describe("ship card", () => {
+  it("asks to push the branch and open a pull request, and decodes", () => {
+    const card = shipCardFor({
+      taskId: "work-a",
+      taskThreadId: ThreadId.makeUnsafe("worker-a"),
+      mateId: ProjectId.makeUnsafe("mate-frontend"),
+      branch: "fix-picker",
+      taskTitle: "Fix the picker",
+      createdAt: ago(0),
+    });
+    expect(card.id).toBe(shipCardId("worker-a"));
+    expect(card.kind).toBe("ship-pr");
+    expect(card.title).toBe("Push fix-picker and open a pull request?");
+    expect(card.body).toBe("Fix the picker");
+    expect(card.options.map((option) => [option.id, option.label, option.tone])).toEqual([
+      ["ship", "Yes, open PR", "primary"],
+      ["not-now", "Not now", "dismiss"],
+    ]);
+    expect(card.task).toEqual({ id: "work-a", threadId: "worker-a", branch: "fix-picker" });
+    expect(Option.isSome(Schema.decodeUnknownOption(MateCard)(card))).toBe(true);
   });
 });
 
