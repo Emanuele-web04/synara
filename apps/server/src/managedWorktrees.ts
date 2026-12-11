@@ -801,13 +801,16 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
     const proofs = new Map<string, ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>();
     const canonicalByRecordedPath = yield* canonicalizeThreadWorktreePaths(input.threads);
     const ownersByPath = indexWorktreeOwners(input.threads, canonicalByRecordedPath);
-    const removalCandidates = [
-      ...classifyManagedWorktreeRemovalCandidates({
-        inventory,
-        threads: input.threads,
-        canonicalByRecordedPath,
-      }),
-    ];
+    // A deleted sibling cannot reclaim an archived owner's checkout. Leave it
+    // eligible for the exact-merge check instead.
+    const removalCandidates = classifyManagedWorktreeRemovalCandidates({
+      inventory,
+      threads: input.threads,
+      canonicalByRecordedPath,
+    }).filter(
+      ({ reason, entry }) =>
+        reason !== "deleted" || ownersByPath.get(entry.path)?.every(isDeletedManagedWorktreeThread),
+    );
     const scopedCandidates = input.onlyDeletedThreadId
       ? removalCandidates.filter(
           (candidate) =>

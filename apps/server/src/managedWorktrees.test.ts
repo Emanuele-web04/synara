@@ -358,6 +358,105 @@ describe("managed worktrees", () => {
       expect(snapshots).toHaveLength(1);
   });
 
+  it("prunes a real squash-merged checkout with a deleted sibling only for its exact head", async () => {
+    const root = await makeTemporaryRoot("synara-native-merged-cleanup-");
+    const repo = path.join(root, "repo");
+    const home = path.join(root, "home");
+    const worktreesDir = path.join(home, "worktrees");
+    const snapshotsDir = path.join(home, "worktree-snapshots");
+    await fs.mkdir(repo);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
+    git("init", "-b", "main");
+    git("config", "user.name", "Synara Fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    git("config", "commit.gpgsign", "false");
+    git("config", "core.hooksPath", path.join(root, "no-hooks"));
+    git("commit", "--allow-empty", "-m", "Start fixture");
+    const runtime = ManagedRuntime.make(
+      GitCoreLive.pipe(
+        Layer.provide(ServerConfig.layerTest(repo, home)),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    try {
+      const core = await runtime.runPromise(Effect.service(GitCore));
+      const branch = "synara/1a2b3c4d";
+      const { worktree } = await runtime.runPromise(
+        core.createWorktree({ cwd: repo, branch: "HEAD", newBranch: branch, path: null }),
+      );
+      await fs.writeFile(path.join(worktree.path, "fixture.txt"), "squashed\n");
+      git("-C", worktree.path, "add", "fixture.txt");
+      git("-C", worktree.path, "commit", "-m", "Add fixture");
+      const head = git("rev-parse", branch).trim();
+      git("merge", "--squash", branch);
+      git("commit", "-m", "Squash fixture");
+      const main = git("rev-parse", "main").trim();
+      expect(() => git("merge-base", "--is-ancestor", head, main)).toThrow();
+      const url = "https://github.com/example/repo/pull/1";
+      const sweep = (mergedHead: string) =>
+        runtime.runPromise(
+          pruneArchivedManagedWorktrees({
+            worktreesDir,
+            snapshotsDir,
+            git: core,
+            threads: [
+              {
+                id: "deleted-sibling",
+                archivedAt: null,
+                deletedAt: "2026-10-09T00:00:00Z",
+                busy: false,
+                worktreePath: worktree.path,
+              },
+              {
+                id: "archived",
+                archivedAt: "2026-10-10T00:00:00Z",
+                worktreePath: worktree.path,
+                busy: false,
+                lastKnownPr: {
+                  number: 1,
+                  title: "Fixture",
+                  url,
+                  headBranch: branch,
+                  baseBranch: "main",
+                  state: "merged",
+                },
+              },
+            ],
+            mergeCleanup: {
+              enabled: Effect.succeed(true),
+              withOwnership: (effect) => withWorktreeRemoval(home, effect),
+              isPathProtected: () => Effect.succeed(false),
+              isProtected: () => Effect.succeed(false),
+              github: {
+                getPullRequestWithChecks: () =>
+                  Effect.succeed({
+                    summary: {
+                      number: 1,
+                      title: "Fixture",
+                      url,
+                      headRefName: branch,
+                      baseRefName: "main",
+                      state: "merged",
+                    },
+                    headSha: mergedHead,
+                    checks: [],
+                  }),
+              },
+            },
+          }),
+        );
+
+      expect(await sweep(main)).toHaveLength(1);
+      expect(await fs.readFile(path.join(worktree.path, "fixture.txt"), "utf8")).toBe("squashed\n");
+      expect(await sweep(head)).toEqual([]);
+      await expect(fs.stat(worktree.path)).rejects.toHaveProperty("code", "ENOENT");
+      expect(git("rev-parse", branch).trim()).toBe(head);
+      expect(await fs.readdir(snapshotsDir)).toHaveLength(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("discovers linked worktrees and reports their primary checkout", async () => {
     const { root, paths } = await makeManagedRoot(2);
     const git = {
