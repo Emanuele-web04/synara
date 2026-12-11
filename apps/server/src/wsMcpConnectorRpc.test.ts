@@ -1,8 +1,9 @@
 // FILE: wsMcpConnectorRpc.test.ts
-// Purpose: Who may read and resolve connector proposals and relay a sign-in redirect:
+// Purpose: Who may read, resolve and manage connectors and relay a sign-in redirect:
 //          the owner keeps full records on a loopback-only instance; a paired device gets
-//          origins only, needs a loopback redirect URL, may approve HTTP connectors and
-//          dismiss anything, and never accepts a stdio connector.
+//          origins only, needs a loopback redirect URL, may approve, add, reconnect and
+//          remove HTTP connectors and dismiss anything, and never adds or removes a stdio
+//          connector.
 import {
   type McpConnector,
   MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
@@ -76,7 +77,7 @@ const proposals: Record<string, McpConnectorProposal> = {
 const AUTHORIZATION_URL = "https://auth.example.com/authorize?state=abc";
 
 const REDIRECT_NOT_LOOPBACK_MESSAGE =
-  "Connector sign-in on this server returns to a network address, not loopback. Approve it on the computer running Synara.";
+  "Connector sign-in on this server returns to a network address, not loopback. Manage connectors on the computer running Synara.";
 
 /** `bindHost` is the server's `--host`; the redirect URL follows the gateway endpoint. */
 function setup(
@@ -94,9 +95,20 @@ function setup(
     });
   });
   const completeAuthorization = vi.fn(() => Effect.succeed({ ok: true as const, name: "Example" }));
+  // An open server connects at once; a saved connector signs in again.
+  const connect = vi.fn((_input: unknown, _options?: unknown) =>
+    Effect.succeed({ authorizationUrl: null, connector: httpConnector }),
+  );
+  const reconnect = vi.fn((_connectorId: string, _options?: unknown) =>
+    Effect.succeed({ authorizationUrl: AUTHORIZATION_URL, connector: null }),
+  );
+  const disconnect = vi.fn((_connectorId: string) => Effect.succeed(true));
   const connectors = {
     enabled: options.enabled ?? true,
-    list: () => Effect.succeed([]),
+    list: () => Effect.succeed([httpConnector, stdioConnector]),
+    connect,
+    reconnect,
+    disconnect,
     listProposals: () => Effect.succeed(Object.values(proposals)),
     resolveProposal,
     completeAuthorization,
@@ -111,7 +123,7 @@ function setup(
     toRpcError: (cause, fallbackMessage) =>
       Schema.is(WsRpcError)(cause) ? cause : new WsRpcError({ message: fallbackMessage }),
   });
-  return { handlers, resolveProposal, completeAuthorization };
+  return { handlers, resolveProposal, completeAuthorization, connect, reconnect, disconnect };
 }
 
 const as = <A, E>(role: WsSessionRole, effect: Effect.Effect<A, E, never>) =>
@@ -343,4 +355,132 @@ it("keeps listing proposals for the owner", async () => {
   expect(await as("owner", handlers[WS_METHODS.serverListMcpConnectorProposals]())).toEqual(
     Object.values(proposals),
   );
+});
+
+describe("connector management", () => {
+  const MANAGE_ON_HOST_MESSAGE = "Connectors can be managed only on the computer running Synara.";
+
+  it("lets a paired device add a URL it typed and see the new connector's origin only", async () => {
+    const { handlers, connect } = setup();
+    const input = { url: "https://mcp.example.com/sk-live-123/mcp?token=abc", name: "Example" };
+    const result = await as("client", handlers[WS_METHODS.serverConnectMcpConnector](input));
+    expect(connect).toHaveBeenCalledWith(input, { pairedDevice: true, urlFromPairedDevice: true });
+    expect(result).toEqual({
+      authorizationUrl: null,
+      connector: { ...httpConnector, url: "https://mcp.example.com" },
+    });
+  });
+
+  it("keeps a catalog connector's sign-in link checked like any host URL", async () => {
+    const { handlers, connect } = setup();
+    await as("client", handlers[WS_METHODS.serverConnectMcpConnector]({ presetId: "linear" }));
+    expect(connect).toHaveBeenCalledWith(
+      { presetId: "linear" },
+      { pairedDevice: true, urlFromPairedDevice: false },
+    );
+  });
+
+  it("reconnects a paired device by id, on the URL this computer saved", async () => {
+    const { handlers, connect, reconnect } = setup();
+    const result = await as(
+      "client",
+      handlers[WS_METHODS.serverConnectMcpConnector]({ connectorId: "proposal_http" }),
+    );
+    expect(reconnect).toHaveBeenCalledWith("proposal_http", { pairedDevice: true });
+    expect(connect).not.toHaveBeenCalled();
+    expect(result).toEqual({ authorizationUrl: AUTHORIZATION_URL, connector: null });
+  });
+
+  it("refuses a paired device adding a stdio connector before anything runs", async () => {
+    const { handlers, connect } = setup();
+    const error = await failureAs(
+      "client",
+      handlers[WS_METHODS.serverConnectMcpConnector]({
+        name: "Local tools",
+        command: "/usr/bin/env",
+        args: ["node", "server.js"],
+      }),
+    );
+    expect(error.code).toBe(MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("lets a paired device remove an HTTP connector but not a stdio one", async () => {
+    const { handlers, disconnect } = setup();
+    expect(
+      await as(
+        "client",
+        handlers[WS_METHODS.serverDisconnectMcpConnector]({ connectorId: "proposal_http" }),
+      ),
+    ).toEqual({ disconnected: true });
+    const error = await failureAs(
+      "client",
+      handlers[WS_METHODS.serverDisconnectMcpConnector]({ connectorId: "proposal_stdio" }),
+    );
+    expect(error.code).toBe(MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(disconnect).toHaveBeenCalledWith("proposal_http");
+  });
+
+  it("answers a paired device whenever sign-in returns to loopback, whatever the bind", async () => {
+    for (const bindHost of [undefined, "0.0.0.0"]) {
+      const { handlers } = setup({ loopbackOnly: false, bindHost });
+      const { redirectUrl } = await as("client", handlers[WS_METHODS.serverGetMcpConnectorSetup]());
+      expect(new URL(redirectUrl).hostname).toBe("127.0.0.1");
+    }
+  });
+
+  it("refuses a paired device every change when the sign-in redirect goes to a LAN host", async () => {
+    const { handlers, connect, reconnect, disconnect } = setup({
+      loopbackOnly: false,
+      bindHost: "192.168.1.50",
+    });
+    const errors = await Promise.all([
+      failureAs("client", handlers[WS_METHODS.serverGetMcpConnectorSetup]()),
+      failureAs(
+        "client",
+        handlers[WS_METHODS.serverConnectMcpConnector]({ url: "https://mcp.example.com/" }),
+      ),
+      failureAs(
+        "client",
+        handlers[WS_METHODS.serverConnectMcpConnector]({ connectorId: "proposal_http" }),
+      ),
+      failureAs(
+        "client",
+        handlers[WS_METHODS.serverDisconnectMcpConnector]({ connectorId: "proposal_http" }),
+      ),
+    ]);
+    expect(errors.map((error) => error.message)).toEqual(
+      Array(4).fill(REDIRECT_NOT_LOOPBACK_MESSAGE),
+    );
+    expect(connect).not.toHaveBeenCalled();
+    expect(reconnect).not.toHaveBeenCalled();
+    expect(disconnect).not.toHaveBeenCalled();
+  });
+
+  it("keeps the owner's full records on a loopback-only instance only", async () => {
+    const { handlers, connect } = setup();
+    const input = { url: "https://mcp.example.com/sk-live-123/mcp?token=abc" };
+    expect(await as("owner", handlers[WS_METHODS.serverConnectMcpConnector](input))).toEqual({
+      authorizationUrl: null,
+      connector: httpConnector,
+    });
+    expect(connect).toHaveBeenCalledWith(input, {
+      pairedDevice: false,
+      urlFromPairedDevice: false,
+    });
+
+    const remote = setup({ loopbackOnly: false });
+    const errors = await Promise.all([
+      failureAs("owner", remote.handlers[WS_METHODS.serverConnectMcpConnector](input)),
+      failureAs("owner", remote.handlers[WS_METHODS.serverGetMcpConnectorSetup]()),
+      failureAs(
+        "owner",
+        remote.handlers[WS_METHODS.serverDisconnectMcpConnector]({ connectorId: "proposal_http" }),
+      ),
+    ]);
+    expect(errors.map((error) => error.message)).toEqual(Array(3).fill(MANAGE_ON_HOST_MESSAGE));
+    expect(remote.connect).not.toHaveBeenCalled();
+    expect(remote.disconnect).not.toHaveBeenCalled();
+  });
 });

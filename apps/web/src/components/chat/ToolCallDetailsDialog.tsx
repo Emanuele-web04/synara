@@ -9,7 +9,7 @@ import { createMarkdownCodeFence, formatShellTranscript } from "~/lib/toolCallDe
 import { cn } from "~/lib/utils";
 import type { TimestampFormat } from "../../appSettings";
 import type { WorkLogToolDetails, WorkLogToolOutputDetails } from "../../lib/toolCallDetails";
-import type { WorkLogLiveActivity } from "../../workLog";
+import type { WorkLogLiveActivity, WorkLogNestedToolCall } from "../../workLog";
 import {
   formatLiveActivityElapsed,
   formatLiveActivityProgress,
@@ -29,15 +29,17 @@ const TOOL_DETAILS_MARKDOWN_CLASS_NAME = "text-ui leading-relaxed";
 export function ToolCallDetailsContent({
   details,
   activity,
+  nestedToolCalls,
   timestampFormat,
 }: {
   details: WorkLogToolDetails | undefined;
   activity?: WorkLogLiveActivity | undefined;
+  nestedToolCalls?: ReadonlyArray<WorkLogNestedToolCall> | undefined;
   timestampFormat: TimestampFormat;
 }) {
   const { t } = useTranslation();
 
-  if (!details && !activity) {
+  if (!details && !activity && (nestedToolCalls?.length ?? 0) === 0) {
     return (
       <div className="rounded-lg border border-[color:var(--color-border)] bg-foreground/2 px-3 py-2 text-ui leading-snug text-muted-foreground">
         {t("chat:toolCallDetails_noPayload")}
@@ -49,6 +51,26 @@ export function ToolCallDetailsContent({
     <>
       {activity ? (
         <LiveActivityMetadata activity={activity} timestampFormat={timestampFormat} />
+      ) : null}
+
+      {nestedToolCalls && nestedToolCalls.length > 0 ? (
+        <ToolDetailSection title={t("chat:toolCallDetails_toolCalls")}>
+          <ul className="space-y-1">
+            {nestedToolCalls.map((call, index) => (
+              <li
+                key={`${call.tool}:${index}`}
+                className="flex min-w-0 items-baseline justify-between gap-2 rounded-md border border-[color:var(--color-border)] bg-foreground/2 px-2 py-1"
+              >
+                <span className="min-w-0 break-words font-chat-code text-chat-code text-foreground">
+                  {call.tool}
+                </span>
+                {call.status ? (
+                  <span className="shrink-0 text-ui-xs text-muted-foreground">{call.status}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </ToolDetailSection>
       ) : null}
 
       {details?.command ? (

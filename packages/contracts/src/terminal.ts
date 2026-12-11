@@ -109,6 +109,8 @@ export const TerminalSessionSnapshot = Schema.Struct({
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
   history: Schema.String,
   replayPreamble: Schema.optional(Schema.String.check(Schema.isMaxLength(4_096))),
+  // Sign-in terminals only: the CLI prints its sign-in link without opening it, so the client does.
+  clientOpensSignInLink: Schema.optional(Schema.Boolean),
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),
   updatedAt: Schema.String,

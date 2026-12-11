@@ -472,4 +472,79 @@ layer("ProjectionThreadMessageRepository", (it) => {
       );
     }),
   );
+
+  it.effect(
+    "reads when the assistant last spoke, past silent check-ins and streaming replies",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* ProjectionThreadMessageRepository;
+        const threadId = ThreadId.makeUnsafe("thread-last-spoke");
+        let sequence = 0;
+        const write = (input: {
+          readonly messageId: string;
+          readonly role: "user" | "assistant";
+          readonly text: string;
+          readonly createdAt: string;
+          readonly isStreaming?: boolean;
+        }) =>
+          repository.upsert({
+            messageId: MessageId.makeUnsafe(input.messageId),
+            threadId,
+            turnId: null,
+            role: input.role,
+            text: input.text,
+            isStreaming: input.isStreaming ?? false,
+            source: "native",
+            sequence: (sequence += 1),
+            createdAt: input.createdAt,
+            updatedAt: input.createdAt,
+          });
+
+        assert.strictEqual(yield* repository.getLatestSpokenAssistantMessageAt({ threadId }), null);
+        yield* write({
+          messageId: "reply",
+          role: "assistant",
+          text: "PR #12 is ready.",
+          createdAt: "2026-12-01T10:00:00.000Z",
+        });
+        yield* write({
+          messageId: "wake",
+          role: "user",
+          text: "Check in.",
+          createdAt: "2026-12-01T11:00:00.000Z",
+        });
+        for (const [index, text] of ["SILENT", " silent… ", "SILENT.!\n", "", "   "].entries()) {
+          yield* write({
+            messageId: `quiet-${index}`,
+            role: "assistant",
+            text,
+            createdAt: `2026-12-01T12:0${index}:00.000Z`,
+          });
+        }
+        yield* write({
+          messageId: "streaming",
+          role: "assistant",
+          text: "Looking",
+          isStreaming: true,
+          createdAt: "2026-12-01T13:00:00.000Z",
+        });
+
+        assert.strictEqual(
+          yield* repository.getLatestSpokenAssistantMessageAt({ threadId }),
+          "2026-12-01T10:00:00.000Z",
+        );
+
+        // A reply that merely mentions the sentinel is still the mate speaking.
+        yield* write({
+          messageId: "speaks",
+          role: "assistant",
+          text: "SILENT mode is off now.",
+          createdAt: "2026-12-01T14:00:00.000Z",
+        });
+        assert.strictEqual(
+          yield* repository.getLatestSpokenAssistantMessageAt({ threadId }),
+          "2026-12-01T14:00:00.000Z",
+        );
+      }),
+  );
 });

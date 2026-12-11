@@ -28,6 +28,7 @@ const servers: http.Server[] = [];
 const policies: Array<Awaited<ReturnType<typeof startRemoteBillingPolicy>>> = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const policy of policies.splice(0)) await policy.stop();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
@@ -343,12 +344,18 @@ it("polls only while remote connections are open and refreshes an idle policy be
   const release = registry.registerLegacyConnection(() => {});
   await vi.waitFor(() => expect(f.requests.length).toBeGreaterThanOrEqual(4), { timeout: 3_000 });
   release?.();
-  await sleep(150);
+  // Settle a poll that may have started just before the socket closed, so its
+  // request is counted here rather than landing during the quiet window below.
+  await policy.refresh();
   const afterSocket = f.requests.length;
   await sleep(350);
   expect(f.requests).toHaveLength(afterSocket);
 
   // An authenticated snapshot carries the same flag; while snapshots flow no public read is needed.
+  // The last public read is already older than the interval, so without the snapshot ensureFresh
+  // would fetch. Hold the monotonic clock still so the snapshot's durable write (fsync) cannot
+  // age it past the 100ms interval on a slow runner before admission decides.
+  const frozenClock = vi.spyOn(performance, "now").mockReturnValue(performance.now());
   let snapshots = 0;
   registry.registerAdmissionGuard({
     available: () => false,
@@ -373,6 +380,7 @@ it("polls only while remote connections are open and refreshes an idle policy be
   }
   expect(snapshots).toBe(1);
   expect(f.requests).toHaveLength(afterSocket);
+  frozenClock.mockRestore();
   registry.registerAdmissionGuard({ available: () => false });
   const afterLease = afterSocket;
   await sleep(150);

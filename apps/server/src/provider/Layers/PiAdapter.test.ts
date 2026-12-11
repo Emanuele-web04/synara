@@ -645,6 +645,126 @@ describe("getPiDiscoverableModels", () => {
     ).toBeNull();
   });
 
+  it("discovers a native provider's models even when a concurrent refresh supersedes the snapshot", async () => {
+    const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-native-auth-race-"));
+    let releaseDiscoveryAuth!: () => void;
+    const discoveryAuthGate = new Promise<void>((resolve) => {
+      releaseDiscoveryAuth = resolve;
+    });
+    let releaseSupersedingAuth!: () => void;
+    const supersedingAuthGate = new Promise<void>((resolve) => {
+      releaseSupersedingAuth = resolve;
+    });
+    let markDiscoveryEntered!: () => void;
+    const discoveryEntered = new Promise<void>((resolve) => {
+      markDiscoveryEntered = resolve;
+    });
+    let markSupersedingEntered!: () => void;
+    const supersedingEntered = new Promise<void>((resolve) => {
+      markSupersedingEntered = resolve;
+    });
+    let markInitialRefreshEntered!: () => void;
+    const initialRefreshEntered = new Promise<void>((resolve) => {
+      markInitialRefreshEntered = resolve;
+    });
+    let providerConfigured = false;
+    let supersedingRefreshStarted = false;
+    let supersedingRefresh: Promise<unknown> | undefined;
+    const lateModel = {
+      provider: "late-native",
+      id: "late-model",
+      name: "Late Model",
+      api: "openai-completions",
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128_000,
+      maxTokens: 4_096,
+    } as Model<Api>;
+
+    try {
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(agentDir, "auth.json"),
+        modelsPath: path.join(agentDir, "models.json"),
+        allowModelNetwork: false,
+      });
+      runtime.registerNativeProvider({
+        id: "late-native",
+        name: "Late Native",
+        auth: {
+          apiKey: {
+            name: "Late Native",
+            resolve: async ({ signal }) => {
+              if (!providerConfigured) {
+                markInitialRefreshEntered();
+                return undefined;
+              }
+              if (supersedingRefreshStarted) {
+                markSupersedingEntered();
+                await supersedingAuthGate;
+              } else {
+                markDiscoveryEntered();
+                await discoveryAuthGate;
+              }
+              signal.throwIfAborted();
+              return { auth: { apiKey: "late-key" }, source: "late native test" };
+            },
+          },
+        },
+        getModels: () => [lateModel],
+        stream: () => {
+          throw new Error("unused in discovery test");
+        },
+        streamSimple: () => {
+          throw new Error("unused in discovery test");
+        },
+      });
+      // Drain the background refresh fired by registerNativeProvider while the
+      // provider is still unconfigured so the snapshot starts empty and quiet.
+      await initialRefreshEntered;
+      await runtime.refresh({ allowNetwork: false });
+      providerConfigured = true;
+
+      const discovery = getPiDiscoverableModels(runtime);
+      await discoveryEntered;
+
+      // Start a second availability refresh while discovery is in flight so
+      // ModelRuntime's snapshot sequence advances before discovery settles.
+      supersedingRefreshStarted = true;
+      supersedingRefresh = runtime.refresh({ allowNetwork: false });
+      await supersedingEntered;
+
+      releaseDiscoveryAuth();
+      const models = await discovery;
+      expect(
+        models.some((model) => model.provider === "late-native" && model.id === "late-model"),
+      ).toBe(true);
+    } finally {
+      releaseDiscoveryAuth();
+      releaseSupersedingAuth();
+      await supersedingRefresh?.catch(() => {});
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  it("propagates abort signals to Pi model availability discovery", async () => {
+    const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-abort-discovery-"));
+    try {
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(agentDir, "auth.json"),
+        modelsPath: path.join(agentDir, "models.json"),
+        allowModelNetwork: false,
+      });
+      const controller = new AbortController();
+      controller.abort(new Error("discovery cancelled"));
+      await expect(getPiDiscoverableModels(runtime, controller.signal)).rejects.toThrow(
+        "discovery cancelled",
+      );
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
   it("isolates extension providers between sessions that share an agent directory", async () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-runtime-isolation-"));
 
@@ -936,7 +1056,7 @@ describe("getPiDiscoverableModels", () => {
           allowModelNetwork: false,
         });
         const registry = new ModelRegistry(runtime);
-        const model = getPiDiscoverableModels(registry).find(
+        const model = (await getPiDiscoverableModels(runtime)).find(
           (candidate) => candidate.provider === provider && candidate.id === id,
         );
 
@@ -1121,7 +1241,7 @@ describe("getPiDiscoverableModels", () => {
         contextWindow: 8192,
         maxTokens: 1024,
       });
-      expect(getPiDiscoverableModels(registry)).toContainEqual(selected);
+      expect(await getPiDiscoverableModels(runtime)).toContainEqual(selected);
       const requests: Array<{ url: string; headers: Headers; body: string }> = [];
       const fetch = (async (
         input: Parameters<typeof globalThis.fetch>[0],
@@ -1203,14 +1323,14 @@ describe("getPiDiscoverableModels", () => {
         "pi_personal",
       );
       const registry = new ModelRegistry(runtime);
-      const model = getPiDiscoverableModels(registry).find(
+      const model = (await getPiDiscoverableModels(runtime)).find(
         (candidate) => candidate.provider === "openai" && candidate.id === "gpt-5.4",
       );
       expect(model).toBeDefined();
       if (!model) throw new Error("ChatGPT-authenticated OpenAI model was not discovered.");
       expect(findModelInRegistry(registry, "openai/gpt-5.4")).toEqual(model);
       expect(
-        getPiDiscoverableModels(new ModelRegistry(otherRuntime)).some(
+        (await getPiDiscoverableModels(otherRuntime)).some(
           (candidate) => candidate.provider === "openai",
         ),
       ).toBe(false);
@@ -1313,9 +1433,8 @@ describe("getPiDiscoverableModels", () => {
         modelsPath,
         allowModelNetwork: false,
       });
-      const registry = new ModelRegistry(modelRuntime);
 
-      const models = getPiDiscoverableModels(registry);
+      const models = await getPiDiscoverableModels(modelRuntime);
 
       expect(models.some((model) => model.provider === "local" && model.id === "glm-5.2")).toBe(
         true,
@@ -1374,7 +1493,7 @@ describe("getPiDiscoverableModels", () => {
           .filter((model) => model.provider === "anthropic")
           .map((model) => model.id),
       ).toEqual(["claude-opus-4-7"]);
-      const models = getPiDiscoverableModels(registry);
+      const models = await getPiDiscoverableModels(modelRuntime);
 
       expect(
         models.some((model) => model.provider === "anthropic" && model.id === "claude-fable-5"),

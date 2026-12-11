@@ -283,7 +283,7 @@ test("Merge proof warns about files outside the mate's folders and still merges 
 
       const card = browser.locator(".proof-card");
       await expect(card).toBeVisible({ timeout: 60_000 });
-      await expect(card).toContainText("Merge it?");
+      await expect(card).toContainText(/Merge PR #\d+ into \S+\?/);
       await expect(card).toContainText("Ready to merge");
       await expect(card).toContainText("Checks green on the latest commit");
       // The file outside `src` is flagged as a warning, never as a failure, and only that file.

@@ -202,8 +202,13 @@ export function hasNativeThreadHandoffMessages(thread: Pick<Thread, "messages">)
   );
 }
 
-export function canCreateThreadHandoff(input: {
-  readonly thread: Pick<Thread, "handoff" | "messages" | "session">;
+/**
+ * Whether a thread is idle enough to change provider: no turn starting or running, nothing
+ * busy on this client, and nothing waiting on the user. A mate's chat changes engine on this
+ * alone (it keeps its one chat, so there is no handoff copy to check).
+ */
+export function canSwitchThreadProviderNow(input: {
+  readonly thread: Pick<Thread, "session">;
   readonly isBusy?: boolean;
   readonly hasPendingApprovals?: boolean;
   readonly hasPendingUserInput?: boolean;
@@ -212,7 +217,16 @@ export function canCreateThreadHandoff(input: {
     return false;
   }
   const sessionStatus = input.thread.session?.orchestrationStatus;
-  if (sessionStatus === "starting" || sessionStatus === "running") {
+  return sessionStatus !== "starting" && sessionStatus !== "running";
+}
+
+export function canCreateThreadHandoff(input: {
+  readonly thread: Pick<Thread, "handoff" | "messages" | "session">;
+  readonly isBusy?: boolean;
+  readonly hasPendingApprovals?: boolean;
+  readonly hasPendingUserInput?: boolean;
+}): boolean {
+  if (!canSwitchThreadProviderNow(input)) {
     return false;
   }
   const importedMessages = buildThreadHandoffImportedMessages(input.thread);

@@ -104,6 +104,75 @@ layer("AutomationRepository", (it) => {
     }),
   );
 
+  it.effect("stores a watch gate's state apart from edits and resets it with the gate", () =>
+    Effect.gen(function* () {
+      const repository = yield* AutomationRepository;
+      yield* runMigrations();
+      const gate = { type: "branch-head" as const, branch: "main" };
+      const state = {
+        value: { head: "abc123" },
+        checkedAt: "2026-06-16T10:05:00.000Z",
+        lastChange: null,
+        wakeDay: "2026-06-16",
+        wakesOnDay: 0,
+        consecutiveErrors: 0,
+        lastError: null,
+      };
+      const plain = yield* repository.createDefinition({
+        id: AutomationId.makeUnsafe("automation-ungated"),
+        input: createInputForProject("project-watch-gate"),
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      const created = yield* repository.createDefinition({
+        id: AutomationId.makeUnsafe("automation-watch-gate"),
+        input: { ...createInputForProject("project-watch-gate"), watchGate: gate },
+        now: "2026-06-16T10:00:00.000Z",
+      });
+      const load = () =>
+        repository
+          .getDefinitionById({ id: created.id })
+          .pipe(Effect.map((definition) => Option.getOrThrow(definition)));
+
+      yield* repository.setWatchGateState({ id: created.id, gate, state });
+      const recorded = yield* load();
+      // A check written for a gate the definition no longer has is dropped.
+      yield* repository.setWatchGateState({
+        id: created.id,
+        gate: { type: "branch-head", branch: "other" },
+        state: { ...state, value: { head: "fff" } },
+      });
+      const afterStale = yield* load();
+      const renamed = yield* repository.saveDefinition({
+        definition: { ...recorded, name: "Renamed", updatedAt: "2026-06-16T10:06:00.000Z" },
+        expectedUpdatedAt: recorded.updatedAt,
+      });
+      const afterRename = yield* load();
+      yield* repository.saveDefinition({
+        definition: {
+          ...afterRename,
+          watchGate: { type: "branch-head", branch: "release" },
+          updatedAt: "2026-06-16T10:07:00.000Z",
+        },
+        expectedUpdatedAt: afterRename.updatedAt,
+      });
+      const afterGateChange = yield* load();
+      const reloadedPlain = Option.getOrThrow(
+        yield* repository.getDefinitionById({ id: plain.id }),
+      );
+
+      assert.isFalse("watchGate" in reloadedPlain);
+      assert.deepStrictEqual(created.watchGate, gate);
+      assert.strictEqual(created.watchGateState, null);
+      assert.deepStrictEqual(recorded.watchGateState, state);
+      assert.strictEqual(recorded.updatedAt, created.updatedAt);
+      assert.deepStrictEqual(afterStale.watchGateState, state);
+      assert.isTrue(Option.isSome(renamed));
+      assert.deepStrictEqual(afterRename.watchGateState, state);
+      assert.deepStrictEqual(afterGateChange.watchGate, { type: "branch-head", branch: "release" });
+      assert.strictEqual(afterGateChange.watchGateState, null);
+    }),
+  );
+
   it.effect("rejects a scheduled claim after its selected definition is paused", () =>
     Effect.gen(function* () {
       const repository = yield* AutomationRepository;

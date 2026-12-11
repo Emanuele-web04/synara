@@ -15,6 +15,7 @@ import { BrowserAutomationHostLive } from "./browserAutomation/Layers/BrowserAut
 import { AutomationRunReactorLive } from "./automation/Layers/AutomationRunReactor";
 import { AutomationSchedulerLive } from "./automation/Layers/AutomationScheduler";
 import { AutomationServiceLive } from "./automation/Layers/AutomationService";
+import { AutomationWatchGatesLive } from "./automation/Layers/AutomationWatchGates";
 import { CheckpointDiffQueryLive } from "./checkpointing/Layers/CheckpointDiffQuery";
 import { CheckpointStoreLive } from "./checkpointing/Layers/CheckpointStore";
 import { CheckpointReactorLive } from "./orchestration/Layers/CheckpointReactor";
@@ -204,7 +205,6 @@ export function makeServerRuntimeServicesLayer(
     ProviderRuntimeIngestionLive,
     ExternalMcpGatewayLive,
     ProjectAgentServiceLive,
-    AutomationSchedulerLive,
     AutomationRunReactorLive,
   ).pipe(Layer.provideMerge(tier2));
 
@@ -219,12 +219,17 @@ export function makeServerRuntimeServicesLayer(
     ProjectAgentReactorLive,
     MateReactorLive,
     AgentGatewayLive,
+    // Watch gates read pull requests (tier 3).
+    AutomationWatchGatesLive,
   ).pipe(Layer.provideMerge(tier3WithMates));
 
   // Tier 5: Top-level orchestration reactors depending on ProviderCommandReactor & ProviderRuntimeIngestion.
-  return Layer.mergeAll(OrchestrationReactorLive, UsageLimitRecoveryReactorLive).pipe(
-    Layer.provideMerge(tier4),
-  );
+  // The automation scheduler hands each due pass the watch gate checker (tier 4).
+  return Layer.mergeAll(
+    OrchestrationReactorLive,
+    UsageLimitRecoveryReactorLive,
+    AutomationSchedulerLive,
+  ).pipe(Layer.provideMerge(tier4));
 }
 
 /**

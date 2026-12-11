@@ -14,9 +14,13 @@
   --hb-card-hover: color-mix(in srgb, var(--foreground) 7%, var(--background));
   /* A quiet fill on a card: a wash of ink, no ring. */
   --hb-btn-wash: color-mix(in srgb, var(--foreground) 6%, transparent);
-  /* Bubbles: Synara's chat (the user message's surface); the mate's is a tint over whatever is
-     behind (a glass window included), so it always reads. */
-  --hb-user-bubble: var(--app-user-message-background);
+  --hb-btn-wash-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
+  /* The same for a refusal: a wash of red. */
+  --hb-danger-wash: color-mix(in srgb, var(--destructive) 10%, transparent);
+  --hb-danger-wash-hover: color-mix(in srgb, var(--destructive) 16%, transparent);
+  /* Bubbles: tints over whatever is behind (a glass window included), so they always read; the
+     user's (SynMate's chat, untinted) a lighter grey than the mate's. */
+  --hb-user-bubble: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-on-user-bubble: var(--foreground);
   --hb-mate-bubble: color-mix(in srgb, var(--foreground) 8%, transparent);
   /* Borders: Synara's 1px border color; the stronger one for controls and panels. */
@@ -24,26 +28,20 @@
   --hb-border: var(--border);
   --hb-border-strong: color-mix(in srgb, var(--foreground) 16%, transparent);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 82%, var(--background));
-  --hb-chosen-border: color-mix(in srgb, var(--foreground) 45%, transparent);
 
-  /* Tones: chips, dots and the proof checklist (fill, text). Synara's `*-foreground` colors
+  /* Tones: dots, tinted words and the proof checklist. Synara's `*-foreground` colors
      are the text ON a filled badge, so the tinted text mixes the tone with the foreground,
      enough of it that amber text stays readable on a light surface (about 5:1).
      Work in progress keeps HoloBot's blue (Synara's project blue), apart from amber waiting. */
-  --hb-tone-muted-fill: color-mix(in srgb, var(--muted-foreground) 14%, transparent);
   --hb-tone-active-fill: color-mix(in srgb, var(--project-blue) 16%, transparent);
   --hb-tone-active-text: color-mix(in srgb, var(--project-blue) 80%, var(--foreground));
-  --hb-tone-attention-fill: color-mix(in srgb, var(--warning) 16%, transparent);
   --hb-tone-attention-text: color-mix(in srgb, var(--warning) 62%, var(--foreground));
-  --hb-tone-good-fill: color-mix(in srgb, var(--success) 14%, transparent);
   --hb-tone-good-text: color-mix(in srgb, var(--success) 78%, var(--foreground));
-  --hb-tone-bad-fill: color-mix(in srgb, var(--destructive) 13%, transparent);
   --hb-tone-bad-text: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
 
   /* Spacing */
   --hb-gutter: 16px;
   --hb-gutter-lg: 24px;
-  --hb-gutter-xl: 32px;
   --hb-gap: 12px;
   --hb-gap-sm: 6px;
   --hb-gap-xs: 2px;
@@ -53,9 +51,6 @@
   --hb-bubble-pad: calc(0.625rem + 1px);
   --hb-bubble-pad-x: calc(0.875rem + 1px);
 
-  /* Icons drawn by the kit's own CSS (ui icons size themselves). */
-  --hb-icon-sm: 14px;
-
   /* Controls and bars */
   --hb-control: 32px;
   --hb-control-sm: 28px;
@@ -64,10 +59,15 @@
   --hb-badge: 18px;
   --hb-dot: 8px;
   --hb-dot-sm: 6px;
+  /* A lettered answer's box, and the line beside it. */
+  --hb-mark: 22px;
+  /* A tall row of a form (an engine row, Add instructions). */
+  --hb-row: 52px;
 
   /* Mascots */
   --hb-avatar-tile: 62px;
   --hb-avatar-row: 44px;
+  --hb-avatar-md: 40px;
   --hb-avatar-pill: 22px;
   --hb-avatar-card: 18px;
 
@@ -92,10 +92,15 @@
   --hb-edge-blur: 6px;
 
   /* States */
-  --hb-disabled-opacity: 0.35;
+  /* As ui/button's disabled, so a disabled row and a disabled button read the same. */
+  --hb-disabled-opacity: 0.64;
 
   /* Motion: one UI ease-out; a hover arrives in 150ms and leaves in 120ms, a press in 90ms. */
   --hb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* What arrives in the thread: quick out, soft landing. */
+  --hb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --hb-arrive: 260ms;
+  --hb-arrive-quick: 220ms;
   --hb-in: 150ms;
   --hb-out: 120ms;
   --hb-press: 90ms;
@@ -109,6 +114,7 @@
     0 12px 32px color-mix(in srgb, var(--color-black) 12%, transparent),
     0 0 0 0.5px color-mix(in srgb, var(--color-black) 6%, transparent);
   --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 6%, transparent);
+  --hb-z-raised: 1;
   --hb-z-strip: 2;
 
   font-family: var(--font-ui-family);
@@ -121,38 +127,33 @@
   --hb-card-hover: color-mix(in srgb, var(--foreground) 10%, var(--background));
   --hb-border-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
   --hb-soft-text: color-mix(in srgb, var(--foreground) 80%, var(--background));
-  --hb-chosen-border: color-mix(in srgb, var(--foreground) 40%, transparent);
   --hb-scrim: color-mix(in srgb, var(--color-black) 45%, transparent);
   --hb-shadow-dialog: 0 24px 64px color-mix(in srgb, var(--color-black) 55%, transparent);
   --hb-shadow-menu: 0 12px 32px color-mix(in srgb, var(--color-black) 50%, transparent);
   --hb-shadow-float: 0 4px 16px color-mix(in srgb, var(--color-black) 35%, transparent);
 }
 
-/* Tones: one mapping for every `data-tone` (chips, dots, a hand-off's state): its fill, its
-   text, and a dot's color (amber waiting stays the warning color itself). */
+/* Tones: one mapping for every `data-tone` (dots, a hand-off's state): its text, and a dot's
+   color (amber waiting stays the warning color itself). */
 .hb [data-tone="muted"] {
-  --hb-tone-fill: var(--hb-tone-muted-fill);
   --hb-tone-text: var(--muted-foreground);
 }
 .hb [data-tone="active"] {
-  --hb-tone-fill: var(--hb-tone-active-fill);
   --hb-tone-text: var(--hb-tone-active-text);
 }
 .hb [data-tone="attention"] {
-  --hb-tone-fill: var(--hb-tone-attention-fill);
   --hb-tone-text: var(--hb-tone-attention-text);
   --hb-tone-dot: var(--warning);
 }
 .hb [data-tone="good"] {
-  --hb-tone-fill: var(--hb-tone-good-fill);
   --hb-tone-text: var(--hb-tone-good-text);
 }
 .hb [data-tone="bad"] {
-  --hb-tone-fill: var(--hb-tone-bad-fill);
   --hb-tone-text: var(--hb-tone-bad-text);
 }
 
-/* Mascots: sized by the slot they sit in. */
+/* Mascots: sized by the slot they sit in. A face also renders outside `.hb` (Settings → Mates
+   lists them with MateFace), where the kit's tokens are unset, so each size keeps its fallback. */
 .hb-mascot {
   flex-shrink: 0;
   display: block;
@@ -179,7 +180,7 @@
    and paper with dark eyes on a dark one. */
 .hb-mate {
   position: relative;
-  --hb-mate-eye: #f6f3ee;
+  --hb-mate-eye: var(--hb-paper);
 }
 .hb-mate__body,
 .hb-mate__bob {
@@ -207,15 +208,16 @@
   display: none;
 }
 :root {
+  /* The mascots' two inks: warm paper and near-black. */
+  --hb-paper: #f6f3ee;
+  --hb-ink: #17151d;
   --mates-accent: #2b2a30;
-  --mates-accent-ink: #f6f3ee;
 }
 .dark {
-  --mates-accent: #f6f3ee;
-  --mates-accent-ink: #17151d;
+  --mates-accent: var(--hb-paper);
 }
 .dark .hb-mate--mates {
-  --hb-mate-eye: #17151d;
+  --hb-mate-eye: var(--hb-ink);
 }
 .dark .hb-mate--mates .hb-mate__img--ink {
   display: none;
@@ -388,36 +390,7 @@
   }
 }
 
-/* Chips, the count badge and status dots, in their `data-tone`. */
-.hb-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--hb-gap-sm);
-  max-width: 100%;
-  height: 24px;
-  box-sizing: border-box;
-  padding: 0 var(--hb-chip-pad);
-  border-radius: var(--hb-pill);
-  background: var(--hb-tone-fill);
-  color: var(--hb-tone-text);
-  font-size: var(--app-font-size-ui-xs);
-  font-weight: var(--hb-weight-medium);
-  /* A line box as tall as the text's cap-to-baseline, so the label sits in the middle. */
-  line-height: normal;
-  white-space: nowrap;
-}
-.hb-chip__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.hb-chip__dot {
-  flex-shrink: 0;
-  width: var(--hb-gap-sm);
-  height: var(--hb-gap-sm);
-  border-radius: var(--hb-pill);
-  background: currentColor;
-}
+/* The count badge and status dots, in their `data-tone`. */
 .hb-dot {
   display: inline-block;
   flex-shrink: 0;
@@ -447,7 +420,7 @@
 /* Panes: a column filling its height, a hairline on the side it borders. */
 .hb-pane {
   position: relative;
-  z-index: 1;
+  z-index: var(--hb-z-raised);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -519,7 +492,7 @@
   outline: none;
 }
 .hb-menu__section {
-  padding: var(--hb-gap-sm) 10px var(--hb-gap-xs);
+  padding: var(--hb-gap-sm) var(--hb-chip-pad) var(--hb-gap-xs);
   font-size: var(--app-font-size-ui-xs);
   font-weight: var(--hb-weight-medium);
   color: var(--muted-foreground);
@@ -529,7 +502,7 @@
   align-items: center;
   gap: var(--hb-gap);
   min-height: var(--hb-control-sm);
-  padding: 0 10px;
+  padding: 0 var(--hb-chip-pad);
   border: 0;
   border-radius: var(--radius-md);
   background: none;
@@ -581,16 +554,20 @@
 .hb .mate-sheet__color:focus-visible,
 .hb .mate-sheet__swatch:focus-visible,
 .hb .bubble__more:focus-visible,
+.hb .bubble__quote:focus-visible,
 .hb .choice__link:focus-visible,
+.hb .earlier__toggle:focus-visible,
 .hb .from-line:focus-visible,
 .hb .message-image:focus-visible,
+.hb button.mention:focus-visible,
+.hb .new-mate__add:focus-visible,
 .hb .new-mate__computer:focus-visible,
+.hb .sidebar__more-unreads:focus-visible,
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
 .hb .thread-pill:focus-visible,
 .hb button.choice__row:focus-visible,
-.hb button.report-reply__who:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -599,7 +576,7 @@
 .hb button.choice__row:focus-visible {
   outline-offset: -2px;
 }
-.hb button.report-reply__who:focus-visible,
+.hb button.mention:focus-visible,
 .hb button.reaction--yours:focus-visible {
   outline-offset: 1px;
 }
@@ -609,7 +586,7 @@
 .hb .proof-card__meta a:focus-visible,
 .hb .task-bar__pr:focus-visible,
 .hb .task-card__head:focus-visible,
-.hb button.report-reply__who:focus-visible {
+.hb button.mention:focus-visible {
   border-radius: var(--radius-md);
 }
 

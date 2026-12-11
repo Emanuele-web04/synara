@@ -303,20 +303,32 @@ export class EditorDebugStore {
     }
   }
   async stop() {
-    ++this.generation;
+    if (!this.state.sessionId || !["running", "paused"].includes(this.state.phase)) return;
+    const generation = ++this.generation;
     ++this.frameGeneration;
     clearTimeout(this.pollTimer);
-    if (!this.state.sessionId) return;
-    this.update({ busy: true });
+    this.update({ busy: true, error: null });
     try {
       await this.command({ action: "disconnect" });
-      this.targetStates.clear();
-      this.update({ phase: "ended", frameId: null, frames: [], scopes: [], connectionId: null });
     } catch (error) {
+      if (generation !== this.generation) return;
       this.report(error);
-    } finally {
       this.update({ busy: false });
+      // The request or its acknowledgement may have been lost. Keep Stop available
+      // and use the server's next snapshot to reconcile the session.
+      void this.poll(generation);
+      return;
     }
+    if (generation !== this.generation) return;
+    this.targetStates.clear();
+    this.update({
+      phase: "ended",
+      frameId: null,
+      frames: [],
+      scopes: [],
+      connectionId: null,
+      busy: false,
+    });
   }
   dismiss() {
     if (["running", "paused", "starting"].includes(this.state.phase)) return;

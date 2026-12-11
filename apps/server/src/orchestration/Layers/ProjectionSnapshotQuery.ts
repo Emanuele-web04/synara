@@ -315,6 +315,7 @@ const ProjectionLatestTurnDbRowSchema = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  pendingMessageId: Schema.optional(Schema.NullOr(MessageId)),
   assistantMessageId: Schema.NullOr(MessageId),
   sourceProposedPlanThreadId: Schema.NullOr(ThreadId),
   sourceProposedPlanId: Schema.NullOr(OrchestrationProposedPlanId),
@@ -680,6 +681,7 @@ function toProjectedLatestTurn(row: ProjectionLatestTurnDbRow): OrchestrationLat
     requestedAt: row.requestedAt,
     startedAt: row.startedAt,
     completedAt: row.completedAt,
+    pendingMessageId: row.pendingMessageId ?? null,
     assistantMessageId: row.assistantMessageId,
     ...(row.sourceProposedPlanThreadId !== null && row.sourceProposedPlanId !== null
       ? {
@@ -1979,6 +1981,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           latest.requested_at AS "requestedAt",
           latest.started_at AS "startedAt",
           latest.completed_at AS "completedAt",
+          latest.pending_message_id AS "pendingMessageId",
           latest.assistant_message_id AS "assistantMessageId",
           latest.source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           latest.source_proposed_plan_id AS "sourceProposedPlanId",
@@ -3019,6 +3022,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           requested_at AS "requestedAt",
           started_at AS "startedAt",
           completed_at AS "completedAt",
+          pending_message_id AS "pendingMessageId",
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
@@ -3075,6 +3079,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           requested_at AS "requestedAt",
           started_at AS "startedAt",
           completed_at AS "completedAt",
+          pending_message_id AS "pendingMessageId",
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
@@ -3085,6 +3090,19 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         LIMIT 1
       `,
   });
+
+  const getLatestTurnByThreadId: ProjectionSnapshotQueryShape["getLatestTurnByThreadId"] = (
+    threadId,
+  ) =>
+    getLatestTurnRowByThread({ threadId }).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.getLatestTurnByThreadId:query",
+          "ProjectionSnapshotQuery.getLatestTurnByThreadId:decodeRow",
+        ),
+      ),
+      Effect.map((row) => Option.getOrNull(Option.map(row, toProjectedLatestTurn))),
+    );
 
   const getThreadCheckpointContextThreadRow = SqlSchema.findOneOption({
     Request: ThreadIdLookupInput,
@@ -4935,6 +4953,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getFirstActiveThreadIdByProjectId,
     getThreadCheckpointContext,
     getThreadTurnDiffContext,
+    getLatestTurnByThreadId,
     listGeneratedImageActivitiesByTurn,
     listTaskLifecycleActivitiesByThreads,
     getFullThreadDiffContext,

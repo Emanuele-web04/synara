@@ -221,13 +221,13 @@
 .hb .sidebar__more-unreads {
   position: sticky;
   bottom: var(--hb-gap);
-  z-index: 1;
+  z-index: var(--hb-z-raised);
   display: inline-flex;
   align-self: center;
   align-items: center;
   gap: var(--hb-gap-xs);
-  margin-top: calc(-1 * (var(--hb-gap) + 28px));
-  height: 28px;
+  margin-top: calc(-1 * (var(--hb-gap) + var(--hb-control-sm)));
+  height: var(--hb-control-sm);
   padding: 0 var(--hb-gap) 0 var(--hb-gap-sm);
   border: 0;
   border-radius: var(--hb-pill);
