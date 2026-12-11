@@ -3,16 +3,12 @@
 // Layer: Settings view
 // Exports: DictationSettingsSection
 
-import {
-  DEFAULT_SERVER_SETTINGS,
-  VOICE_ENGINE_MODES,
-  type ServerVoiceModelStatus,
-  type VoiceSettings,
-} from "@synara/contracts";
+import { DEFAULT_SERVER_SETTINGS, VOICE_ENGINE_MODES, type VoiceSettings } from "@synara/contracts";
 import {
   HEX_MODEL_CATALOG,
   languageDisplayName,
-  type HexModelInfo,
+  findHexModel,
+  recommendHexModel,
 } from "@synara/hex-stt/modelCatalog";
 import { formatVocabularyText, parseVocabularyText } from "@synara/hex-stt/vocabulary";
 import { useEffect, useState } from "react";
@@ -67,16 +63,6 @@ function formatBytes(bytes: number | null): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-function modelFor(
-  models: readonly ServerVoiceModelStatus[],
-  catalog: readonly HexModelInfo[],
-): readonly (ServerVoiceModelStatus & { readonly catalog: HexModelInfo })[] {
-  return catalog.flatMap((entry) => {
-    const live = models.find((model) => model.id === entry.id);
-    return live ? [{ ...live, catalog: entry }] : [];
-  });
-}
-
 /** Vocabulary is edited as text and saved as parsed entries on blur. */
 function VocabularyEditor({
   voice,
@@ -109,13 +95,10 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
   const { status, startDownload, cancelDownload, isStartingDownload } =
     useLocalVoiceDictation(true);
   const percent = localVoiceDownloadPercent(status);
-  const models = status ? modelFor(status.models, HEX_MODEL_CATALOG) : [];
-  const selectedModelId = status?.selected.model ?? voice.model;
-  const selected =
-    models.find((model) => model.id === selectedModelId)?.catalog ??
-    HEX_MODEL_CATALOG.find((model) => model.id === selectedModelId) ??
-    null;
-  const installed = models.find((model) => model.id === selectedModelId)?.installed ?? false;
+  const selectedModelId = voice.model.trim() || recommendHexModel(voice.language).id;
+  const selected = findHexModel(selectedModelId);
+  const liveModel = status?.models.find((model) => model.id === selectedModelId);
+  const installed = liveModel?.installed ?? false;
   const downloading = status?.download.state === "downloading";
   const busy =
     downloading || status?.download.state === "verifying" || status?.download.state === "loading";
@@ -235,7 +218,7 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
           <div className="flex items-center gap-2">
             <SettingsSelectControl
               value={selectedModelId}
-              disabled={status?.available === false}
+              disabled={!status?.available || busy || isStartingDownload}
               onValueChange={(value) => {
                 const next = HEX_MODEL_CATALOG.find((model) => model.id === value);
                 if (next) {
@@ -245,8 +228,13 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
               ariaLabel={t("settings:dictationModel")}
               valueContent={selected?.name ?? t("settings:dictationModelDefault")}
             >
-              {HEX_MODEL_CATALOG.map((model: HexModelInfo) => (
-                <SelectItem hideIndicator key={model.id} value={model.id}>
+              {HEX_MODEL_CATALOG.map((model) => (
+                <SelectItem
+                  hideIndicator
+                  key={model.id}
+                  value={model.id}
+                  disabled={!status?.models.some((entry) => entry.id === model.id)}
+                >
                   {`${model.name} · ${formatBytes(model.downloadBytes)}`}
                 </SelectItem>
               ))}
@@ -259,7 +247,7 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
               <Button
                 size="sm"
                 variant={installed ? "ghost" : "default"}
-                disabled={status?.available === false || isStartingDownload}
+                disabled={!status?.available || !liveModel || !selected || isStartingDownload}
                 onClick={() => startDownload(selectedModelId)}
               >
                 {installed
