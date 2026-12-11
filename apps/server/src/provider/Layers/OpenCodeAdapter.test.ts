@@ -207,7 +207,7 @@ function createMockOpenCodeRuntime(options?: {
   readonly abortAcknowledged?: boolean;
   readonly onScopeClose?: () => void;
   /** Managed connections only: the pool entry state the adapter reads. */
-  readonly poolEntryState?: () => OpenCodePoolEntryState;
+  readonly poolEntryState?: (connectIndex: number) => OpenCodePoolEntryState;
 }) {
   const abortCalls: Array<{ sessionID: string }> = [];
   const cliModelCalls: Array<Parameters<OpenCodeRuntimeShape["listOpenCodeCliModels"]>[0]> = [];
@@ -386,13 +386,15 @@ function createMockOpenCodeRuntime(options?: {
           yield* Scope.addFinalizer(scope, options.scopeCloseBarrier);
         }
         if (options?.connectBarrier) yield* options.connectBarrier;
+        const connectIndex = connectCalls.length - 1;
+        const poolEntryState = options?.poolEntryState;
         return {
           url: input.serverUrl ?? "http://127.0.0.1:4099",
           exitCode: options?.serverExit ?? null,
           external: Boolean(input.serverUrl),
           ...(options?.serverPassword ? { serverPassword: options.serverPassword } : {}),
-          ...(options?.poolEntryState && !input.serverUrl
-            ? { poolEntryState: Effect.sync(options.poolEntryState) }
+          ...(poolEntryState && !input.serverUrl
+            ? { poolEntryState: Effect.sync(() => poolEntryState(connectIndex)) }
             : {}),
         };
       }),
@@ -3395,7 +3397,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     });
     const timedOut = {
       operation: "session.abort",
-      detail: "The provider did not answer the abort within 20 ms.",
+      detail: "The provider did not answer the abort before the stop deadline.",
     };
 
     await Effect.runPromise(
@@ -3421,6 +3423,139 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
       ),
     );
     expect(runtime.abortCalls).toHaveLength(3);
+  });
+
+  it.each([
+    ["localhost", "http://localhost:9998"],
+    ["IPv6 loopback with a trailing slash", "http://[::1]:9998/"],
+    ["upper-case host and trailing slash", "HTTP://127.0.0.1:9998/"],
+  ] as const)(
+    "treats the same external server spelled as %s as reachable",
+    async (_spelling, restartUrl) => {
+      const threadId = asThreadId("thread-native-abort-url-spelling");
+      const runtime = createMockOpenCodeRuntime({
+        abortBarrier: async () => {
+          throw new Error("connect ECONNREFUSED 127.0.0.1:9998");
+        },
+      });
+      const startExternal = (adapter: TestAdapter, serverUrl: string) =>
+        adapter.startSession({
+          provider: "opencode",
+          threadId,
+          runtimeMode: "full-access",
+          providerOptions: { opencode: { serverUrl } },
+        });
+
+      const layerExit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          yield* startExternal(adapter, "http://127.0.0.1:9998");
+          const stopped = yield* Effect.exit(adapter.stopSession(threadId));
+          // The transport error names the address; the reported detail does not.
+          expect(Exit.isFailure(stopped)).toBe(true);
+          if (Exit.isFailure(stopped)) {
+            expect(Cause.squash(stopped.cause)).toMatchObject({
+              operation: "session.abort",
+              detail: "connect ECONNREFUSED <server>",
+            });
+          }
+
+          const blocked = yield* Effect.exit(startExternal(adapter, restartUrl));
+          expect(Exit.isFailure(blocked)).toBe(true);
+          expect(runtime.connectCalls).toHaveLength(1);
+        }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
+      );
+      // Only shutdown's still-unconfirmed abort fails the layer.
+      expect(retirementDefects(layerExit)).toEqual([
+        expect.objectContaining({ operation: "session.abort" }),
+      ]);
+    },
+  );
+
+  it("clears a left-behind session from Stop all once its pool entry proves the root exited", async () => {
+    const threadId = asThreadId("thread-native-abort-left-behind-stopped");
+    let firstEntry: OpenCodePoolEntryState = "serving";
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: (index) => `opencode-session-${index + 1}`,
+      poolEntryState: (connectIndex) => (connectIndex === 0 ? firstEntry : "serving"),
+      abortBarrier: async ({ sessionID }) => {
+        if (sessionID === "opencode-session-1") throw new Error("Native abort was rejected");
+      },
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* startOnServer(adapter, threadId, "shared");
+        expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
+        firstEntry = "stop-unproven";
+        yield* startOnServer(adapter, threadId, "shared");
+        const leftBehindAborts = runtime.abortCalls.length;
+
+        // The server root exited after all; its native sessions went with it.
+        firstEntry = "root-stopped";
+        yield* adapter.stopAll();
+        expect(
+          runtime.abortCalls
+            .slice(leftBehindAborts)
+            .filter((call) => call.sessionID === "opencode-session-1"),
+        ).toEqual([]);
+      }).pipe(Effect.provide(makeAdapterTestLayer({ runtime: runtime.runtime }))),
+    );
+    // Layer shutdown finds nothing left behind either.
+    expect(
+      runtime.abortCalls.filter((call) => call.sessionID === "opencode-session-1"),
+    ).toHaveLength(2);
+  });
+
+  it("bounds Stop all by one abort timeout across live and left-behind sessions", async () => {
+    const threadId = asThreadId("thread-native-abort-stop-all-deadline");
+    const timeoutMs = 400;
+    let abortMode: "reject" | "hang" = "reject";
+    let firstEntry: OpenCodePoolEntryState = "serving";
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: (index) => `opencode-session-${index + 1}`,
+      poolEntryState: (connectIndex) => (connectIndex === 0 ? firstEntry : "serving"),
+      abortBarrier: () =>
+        abortMode === "hang"
+          ? new Promise<void>(() => {})
+          : Promise.reject(new Error("Native abort was rejected")),
+    });
+
+    let elapsedMs = Number.POSITIVE_INFINITY;
+    const layerExit = await Effect.runPromiseExit(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        yield* startOnServer(adapter, threadId, "shared");
+        expect(Exit.isFailure(yield* Effect.exit(adapter.stopSession(threadId)))).toBe(true);
+        firstEntry = "stop-unproven";
+        // Leaves opencode-session-1 behind and starts opencode-session-2.
+        yield* startOnServer(adapter, threadId, "shared");
+
+        abortMode = "hang";
+        const startedAt = Date.now();
+        const stopped = yield* Effect.exit(adapter.stopAll());
+        elapsedMs = Date.now() - startedAt;
+        // Both timed out and stay unconfirmed; neither is reported as stopped.
+        expect(retirementDefects(stopped)).toEqual([
+          expect.objectContaining({ detail: expect.stringContaining("stop deadline") }),
+          expect.objectContaining({ detail: expect.stringContaining("stop deadline") }),
+        ]);
+        abortMode = "reject";
+      }).pipe(
+        Effect.provide(
+          makeAdapterTestLayer({ runtime: runtime.runtime, nativeAbortTimeoutMs: timeoutMs }),
+        ),
+      ),
+    );
+
+    // Shutdown retries both and still reports them unconfirmed.
+    expect(retirementDefects(layerExit)).toEqual(
+      [rejectedNativeAbort, rejectedNativeAbort].map((failure) => expect.objectContaining(failure)),
+    );
+    // Sequential phases would take two timeouts.
+    expect(elapsedMs).toBeGreaterThanOrEqual(timeoutMs - 20);
+    expect(elapsedMs).toBeLessThan(timeoutMs * 1.75);
   });
 
   it("reports the exit when Stop all confirms a retained abort", async () => {
