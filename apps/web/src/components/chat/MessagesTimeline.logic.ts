@@ -1865,7 +1865,7 @@ function finishTimelineRows(
 
   if (input.conversationOnly !== true) {
     const detail = input.transcriptDetail ?? DEFAULT_TRANSCRIPT_DETAIL;
-    if (detail === "messages") hideNonActionableWorkRows(nextRows);
+    if (detail === "messages") hideNonActionableWorkRows(nextRows, collapseFrom);
     const carriedTailTerminal = options.carriedTailTerminalAssistantMessageId ?? null;
     const terminalIdsForFold = carriedTailTerminal
       ? new Set([...options.terminalAssistantMessageIds, carriedTailTerminal])
@@ -2832,9 +2832,10 @@ function isActionableWorkEntry(entry: WorkLogEntry): boolean {
   );
 }
 
-function hideNonActionableWorkRows(rows: MessagesTimelineRow[]): void {
-  let kept = 0;
-  for (const row of rows) {
+function hideNonActionableWorkRows(rows: MessagesTimelineRow[], start: number): void {
+  let kept = start;
+  for (let index = start; index < rows.length; index++) {
+    const row = rows[index]!;
     if (row.kind === "work") {
       row.groupedEntries = row.groupedEntries.filter(isActionableWorkEntry);
       if (row.groupedEntries.length === 0) continue;
