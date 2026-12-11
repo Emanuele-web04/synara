@@ -513,6 +513,12 @@ turn active for recovery to retry.
 Rollback commits a cut at a user-turn boundary with provider file restoration disabled because
 Synara owns workspace checkpoints.
 
+## Resuming Claude conversations
+
+When a saved Claude session ID has no transcript in the selected account's local store,
+Synara starts a fresh native session and uses its retained thread history to supply context
+for the pending prompt. The usual transcript bootstrap limits apply.
+
 ## Claude Monitor notifications
 
 Claude Monitor can wake a session with output batches that the SDK does not forward.
