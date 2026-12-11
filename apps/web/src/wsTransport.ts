@@ -235,7 +235,14 @@ interface RequestAbortScope {
   readonly cleanup: () => void;
 }
 
-export function makeRequestAbortScope(options?: WsRequestOptions): RequestAbortScope {
+/**
+ * `deadlineStart` holds the deadline back until it settles. External aborts still
+ * apply while it is pending.
+ */
+export function makeRequestAbortScope(
+  options?: WsRequestOptions,
+  deadlineStart?: Promise<unknown> | null,
+): RequestAbortScope {
   const timeoutMs = options?.timeoutMs;
   if (timeoutMs !== undefined && timeoutMs !== null) {
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
@@ -262,11 +269,17 @@ export function makeRequestAbortScope(options?: WsRequestOptions): RequestAbortS
   } else {
     externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   }
-  const timeoutId = globalThis.setTimeout(() => {
-    if (controller.signal.aborted) return;
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timeoutId: ReturnType<typeof globalThis.setTimeout> | undefined;
+  const startDeadline = () => {
+    if (cleanedUp || controller.signal.aborted) return;
+    timeoutId = globalThis.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  };
+  if (deadlineStart) void deadlineStart.then(startDeadline, startDeadline);
+  else startDeadline();
 
   return {
     signal: controller.signal,
@@ -1302,6 +1315,7 @@ export class WsTransport {
   private reconnectFailures = 0;
   private remoteRetryNotBefore = 0;
   private readonly backendReady: Promise<void> | null;
+  private backendStarting = false;
   private remoteRecoveryVersion = 0;
   private remoteConnectionPause: {
     readonly error: unknown;
@@ -1412,6 +1426,12 @@ export class WsTransport {
       url === undefined
         ? (window.desktopBridge?.whenBackendReady?.().catch(() => undefined) ?? null)
         : null;
+    if (this.backendReady) {
+      this.backendStarting = true;
+      void this.backendReady.then(() => {
+        this.backendStarting = false;
+      });
+    }
     this.clientPromise = this.createSession().clientPromise;
     void this.clientPromise.catch((error) => {
       if (this.disposed || isTerminalConnectionFailure(error)) return;
@@ -1489,7 +1509,13 @@ export class WsTransport {
     if (this.disposed) throw new Error("Transport disposed");
     const requestOptions: WsRequestOptions =
       options?.timeoutMs === undefined ? { ...options, timeoutMs: REQUEST_TIMEOUT_MS } : options;
-    const abortScope = makeRequestAbortScope(requestOptions);
+    // A request deadline measures the server. A database backup before an upgrade
+    // can hold the desktop backend's startup for minutes, so the deadline starts
+    // once that backend is ready; its supervisor ends the wait if it exits.
+    const abortScope = makeRequestAbortScope(
+      requestOptions,
+      this.backendStarting ? this.backendReady : null,
+    );
     let uncertainTurn: Extract<ClientOrchestrationCommand, { type: "thread.turn.start" }> | null =
       null;
     let queuedRequestClass: WsRequestClass | null = null;
