@@ -3199,6 +3199,11 @@ export class WsTransport {
       shell.items.length > 0 &&
       thread?.claimed &&
       thread.items.length === 0 &&
+      // A restored local draft has no server detail snapshot to wait for.
+      !(
+        shell.items[0]?.kind === "snapshot" &&
+        shell.items[0].snapshot.threads?.some((row) => row.id === thread.threadId) === false
+      ) &&
       !force
     ) {
       if (this.prefetchCoalesceTimer == null) {
