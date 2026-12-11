@@ -247,6 +247,16 @@ async function readCheckpointedBunStore<A>(
   }
 }
 
+async function devinStoreExists(dbPath: string): Promise<boolean> {
+  try {
+    await fs.stat(dbPath);
+    return true;
+  } catch (error) {
+    // Anything but a missing file still goes through the store's own diagnosis.
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
 async function withStore<A>(dbPath: string, run: (database: ReadonlyDatabase) => A): Promise<A> {
   try {
     return readStore(await openReadOnlyDatabase(dbPath), run);
@@ -275,11 +285,16 @@ async function withStore<A>(dbPath: string, run: (database: ReadonlyDatabase) =>
   }
 }
 
-/** Importable sessions, newest first, with the bound applied after filtering. */
+/**
+ * Importable sessions, newest first, with the bound applied after filtering.
+ * A machine without a Devin store has nothing to import, like Codex and Claude
+ * without theirs, rather than an error to show everyone who does not use Devin.
+ */
 export async function listDevinSessions(input: {
   dbPath: string;
   limit: number;
 }): Promise<ReadonlyArray<DevinSessionRow>> {
+  if (!(await devinStoreExists(input.dbPath))) return [];
   return withStore(input.dbPath, (database) =>
     statement(
       database,

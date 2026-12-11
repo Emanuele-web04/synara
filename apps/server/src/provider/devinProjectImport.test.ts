@@ -139,12 +139,12 @@ describe("discoverDevinProjects", () => {
     expect(catalog.sessions[0]?.archived).toBe(false);
   });
 
-  it("refuses to guess when the store is missing", async () => {
-    await expect(
-      discoverDevinProjects({
-        dbPath: path.join(os.tmpdir(), "devin-missing-store", "sessions.db"),
-      }),
-    ).rejects.toThrow(/No Devin session store on this machine/u);
+  it("lists nothing, without an error, on a machine that has never run Devin", async () => {
+    const dbPath = path.join(os.tmpdir(), "devin-missing-store", "sessions.db");
+    const catalog = await discoverDevinProjects({ dbPath });
+
+    expect(catalog.projects).toEqual([]);
+    expect(catalog.sessions).toEqual([]);
   });
 
   it("reports an unsupported store layout instead of importing nothing silently", async () => {
