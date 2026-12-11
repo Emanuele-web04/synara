@@ -16975,6 +16975,10 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("reopens the terminal with its shortcut after returning to chat", async () => {
+    localStorage.setItem(
+      "synara:app-settings:v1",
+      JSON.stringify({ compactBottomTerminal: false }),
+    );
     await using mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: addThreadToSnapshot(
