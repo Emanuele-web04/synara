@@ -22,7 +22,7 @@ final class GrantCoach: NSObject {
         super.init()
     }
     private var headline: String {
-        "Turn on \(appName) in the permission list."
+        "Turn on \(appName) in the list."
     }
     private var hint: String {
         "Not listed? Press Add and choose \(appName)."
@@ -146,7 +146,7 @@ final class GrantCoach: NSObject {
         hintView.frame = NSRect(x: pad + arrow + 8, y: pad, width: width - pad * 2 - arrow - 8, height: row)
         hintView.toolTip = "Not listed? Press Add at the bottom of the list and choose \(appName)."
         card.addSubview(hintView)
-        panel.setAccessibilityLabel("Turn on \(appName) in the permission list")
+        panel.setAccessibilityLabel(headline)
         self.panel = panel
     }
     private func follow() {
