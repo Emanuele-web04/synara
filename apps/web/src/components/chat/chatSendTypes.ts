@@ -73,6 +73,8 @@ export type StandaloneSlashCommandResult = boolean | { readonly prompt: string }
 export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
+  /** A turn this composer sent has not started yet; see resolveFollowUpDispatchMode. */
+  isAwaitingTurnStart: boolean;
   /**
    * A mate's chat (SynMate): a message sent while a turn runs always steers it, never queues,
    * whatever the follow-up setting or the modifier key says.
