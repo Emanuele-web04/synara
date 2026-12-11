@@ -156,16 +156,22 @@ export function makeAgentGatewayMcpTransport(input: {
       ...tool.definition,
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     };
-  // What one caller may see: tools it holds the capability for, minus
-  // discovery-only tools and tools the host is not entitled to right now.
-  const listableDefinitions = (
-    context: Omit<ToolContext, "jsonRpcRequestId">,
-  ): Array<ToolEntry["definition"]> =>
-    filterToolsByCapability(input.tools, context.callerCapabilities)
-      .filter((tool) => input.agentCodeMode === true || tool.discoveryOnly !== true)
-      .filter((tool) => tool.unavailable?.() == null)
-      .map(servedDefinition);
-  const findTools = (
+  // Both discovery methods honor caller visibility and current host entitlements.
+  // Code mode additionally sees discovery-only tools so the REPL can search and
+  // call the full catalog.
+  const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
+    Effect.filter(
+      filterToolsByCapability(input.tools, context.callerCapabilities).filter(
+        (tool) =>
+          (input.agentCodeMode === true || tool.discoveryOnly !== true) &&
+          tool.unavailable?.() == null,
+      ),
+      (tool) =>
+        tool.advertisedTo
+          ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
+          : Effect.succeed(true),
+    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+  const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,
   ) {
@@ -261,7 +267,8 @@ export function makeAgentGatewayMcpTransport(input: {
             tools: input.agentCodeMode
               ? CODE_MODE_TOOL_DEFINITIONS
               : [
-                  ...listableDefinitions(context),
+                  ...(yield* listableDefinitions(context)),
+                  // Clients that drop large tools get the find-and-call fallback.
                   ...(advertisesToolFallback(context.callerProvider)
                     ? TOOL_FALLBACK_DEFINITIONS
                     : []),

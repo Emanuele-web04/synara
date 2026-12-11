@@ -56,6 +56,8 @@ import {
   type AutomationStreamEvent,
   type TodoStreamEvent,
   type CodeModeStreamEvent,
+  type MateStreamEvent,
+  type ChatRecapStreamEvent,
   type GitActionProgressEvent,
   type GitCreateDetachedWorktreeResult,
   type GitRunStackedActionResult,

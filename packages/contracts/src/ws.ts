@@ -644,6 +644,33 @@ export const WS_METHODS = {
   codeModeResume: "codeMode.resume",
   codeModeApprove: "codeMode.approve",
   subscribeCodeModeEvents: "codeMode.subscribe",
+
+  // Mates (Beta): mates built on Hubs. See packages/contracts/src/mates.ts.
+  matesList: "mates.list",
+  matesEnsureMain: "mates.ensureMain",
+  matesCreate: "mates.create",
+  matesUpdate: "mates.update",
+  matesRemove: "mates.remove",
+  matesUpdateSettings: "mates.updateSettings",
+  matesCardAction: "mates.cardAction",
+  matesSuggest: "mates.suggest",
+  matesCancelDelegation: "mates.cancelDelegation",
+  matesMergeProof: "mates.mergeProof",
+  matesMerge: "mates.merge",
+  matesUpdateBranch: "mates.updateBranch",
+  matesApplyLocal: "mates.applyLocal",
+  matesStopAll: "mates.stopAll",
+  matesReact: "mates.react",
+  matesMarkRead: "mates.markRead",
+  matesAddRule: "mates.addRule",
+  matesRemoveRule: "mates.removeRule",
+  subscribeMatesEvents: "mates.subscribe",
+
+  // Inbox chat recaps (Beta). See packages/contracts/src/chatRecaps.ts.
+  inboxRecapsList: "inbox.recaps.list",
+  inboxRecapsMarkRead: "inbox.recaps.markRead",
+  inboxRecapsMarkAllRead: "inbox.recaps.markAllRead",
+  subscribeInboxRecapsEvents: "inbox.recaps.subscribe",
 } as const;
 
 // ── Push Event Channels ──────────────────────────────────────────────
