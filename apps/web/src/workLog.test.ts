@@ -3569,6 +3569,92 @@ describe("deriveWorkLogEntries", () => {
     ]);
   });
 
+  it("names the MCP calls a Code Mode execute script ran", () => {
+    const activity = makeActivity({
+      id: "code-mode-execute",
+      createdAt: "2026-12-11T09:00:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        detail: "page body",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode",
+          callID: "call-code-mode",
+          input: { code: "await tools.searxng.web_url_read({ url: 'https://example.com' })" },
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                {
+                  tool: "searxng.web_url_read",
+                  status: "completed",
+                  input: { url: "https://example.com" },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-execute",
+        toolName: "execute",
+        toolTitle: "Searxng: Web Url Read",
+        mcpServer: "searxng",
+        nestedToolCalls: [
+          {
+            tool: "searxng.web_url_read",
+            status: "completed",
+            input: { url: "https://example.com" },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("lists the distinct MCP calls when one execute script ran several", () => {
+    const activity = makeActivity({
+      id: "code-mode-mixed",
+      createdAt: "2026-12-11T09:01:00.000Z",
+      kind: "tool.completed",
+      summary: "execute",
+      payload: {
+        itemType: "dynamic_tool_call",
+        status: "completed",
+        title: "execute",
+        data: {
+          tool: "execute",
+          toolName: "execute",
+          toolCallId: "call-code-mode-mixed",
+          state: {
+            status: "completed",
+            metadata: {
+              toolCalls: [
+                { tool: "searxng.web_url_read", status: "completed" },
+                { tool: "gitea-mcp.issue_create", status: "completed" },
+                { tool: "searxng.web_url_read", status: "completed" },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    expect(deriveWorkLogEntries([activity], undefined)).toMatchObject([
+      {
+        id: "code-mode-mixed",
+        toolTitle: "Searxng: Web Url Read, Gitea MCP: Issue Create",
+      },
+    ]);
+  });
+
   it("renders contextual Computer titles from current and historical argument envelopes", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
