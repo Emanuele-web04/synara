@@ -34,9 +34,13 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+// Lists OpenCode's standalone flag and Antigravity's login subcommand (1.5.17+).
+const CURRENT_HELP =
+  "FLAGS\n  --standalone  Run with a private server\n\nSUBCOMMANDS\n  login  Sign in\n";
+
 function fixture(
   provider: ProviderKind,
-  options?: { standalone?: boolean; helpExitCode?: number },
+  options?: { standalone?: boolean; helpExitCode?: number; help?: string },
 ) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "synara-login-")));
   roots.push(root);
@@ -53,7 +57,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const env = process.env;
 if (process.argv.includes('--help')) {
-  console.log(${JSON.stringify(options?.standalone === false ? "USAGE\n  auth login" : "FLAGS\n  --standalone  Run with a private server\n")});
+  console.log(${JSON.stringify(options?.help ?? (options?.standalone === false ? "USAGE\n  auth login" : CURRENT_HELP))});
   process.exit(${options?.helpExitCode ?? 0});
 }
 const home = env.CODEX_HOME || env.CLAUDE_CONFIG_DIR || env.CURSOR_CONFIG_DIR || env.GROK_HOME || env.PI_CODING_AGENT_DIR || env.HOME;
@@ -100,7 +104,7 @@ it.skipIf(process.platform === "win32").each([
   ["claudeAgent", ["auth", "login"]],
   ["cursor", ["login"]],
   ["devin", ["auth", "login"]],
-  ["antigravity", []],
+  ["antigravity", ["login"]],
   ["grok", ["login"]],
   ["droid", []],
   ["opencode", ["auth", "login", "--standalone"]],
@@ -126,6 +130,7 @@ it.skipIf(process.platform === "win32").each([
       expect(options[provider]?.environment.XDG_DATA_HOME).toBe(launch.env.XDG_DATA_HOME);
       if (provider === "antigravity") {
         expect(launch.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+        expect(launch.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
         expect(options[provider]?.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
       }
       if (provider === "droid") expect(options[provider]?.environment.FACTORY_API_KEY).toBe("");
@@ -215,6 +220,39 @@ it.skipIf(process.platform === "win32")(
       fixture("opencode", { standalone: false }),
     );
     expect(launch.args).toEqual(["auth", "login"]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps the interactive Antigravity sign-in when the CLI has no login subcommand",
+  async () => {
+    const launch = await resolveProviderAuthenticationLaunch(
+      fixture("antigravity", {
+        help: "Usage of agy:\n  --model  Model\n\nAvailable subcommands:\n  acp  Start the ACP server\n",
+      }),
+    );
+    expect(launch.args).toEqual([]);
+    expect(launch.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "disables the Antigravity updater even when the account configures it",
+  async () => {
+    const input = fixture("antigravity");
+    const instance = input.settings.providerInstances[input.instanceId]!;
+    input.settings = {
+      ...input.settings,
+      providerInstances: {
+        [input.instanceId]: {
+          ...instance,
+          environment: [{ name: "AGY_CLI_DISABLE_AUTO_UPDATE", value: "false" }],
+        },
+      },
+    };
+    const launch = await resolveProviderAuthenticationLaunch(input);
+    expect(launch.args).toEqual(["login"]);
+    expect(launch.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
   },
 );
 
