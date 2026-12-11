@@ -64,7 +64,7 @@ export function QuestionCard({
   if (!paged && !question.multiSelect && question.options.length === 2 && !describes) {
     return (
       <>
-        <div className="choice choice--pair" onKeyDown={onKeyDown}>
+        <div className="squircle choice choice--pair" onKeyDown={onKeyDown}>
           {head}
           <Pair buttons={rows} disabled={sending} onPick={choose} />
         </div>
@@ -75,7 +75,7 @@ export function QuestionCard({
   const footer = paged || question.multiSelect;
   return (
     <>
-      <div className="choice" onKeyDown={onKeyDown}>
+      <div className="squircle choice" onKeyDown={onKeyDown}>
         {head}
         {question.multiSelect ? <p className="choice__hint">{t("mates:chooseAll")}</p> : null}
         <ChoiceRows rows={rows} open disabled={sending} label={question.question} onPick={choose} />

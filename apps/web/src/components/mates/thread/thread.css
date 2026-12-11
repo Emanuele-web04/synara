@@ -694,7 +694,8 @@
   padding: var(--hb-gap) calc(var(--hb-gap) + 2px);
   box-sizing: border-box;
   border: var(--hb-hairline) solid var(--hb-card-border);
-  /* As round as a bubble that wraps, so the cards read as messages too. */
+  /* As round as a bubble that wraps, so the cards read as messages too; each card also takes
+     the bubble's `squircle` class, so the curve matches and not just the radius. */
   border-radius: var(--radius-user-message-multiline);
   background: var(--hb-card);
 }

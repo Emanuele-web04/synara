@@ -108,7 +108,7 @@ function Checklist({ proof }: { readonly proof: MateMergeProof }) {
 function ProofSkeleton() {
   const { t } = useTranslation();
   return (
-    <div className="choice proof-card proof-card--loading" aria-busy role="status">
+    <div className="squircle choice proof-card proof-card--loading" aria-busy role="status">
       <span className="sr-only">{t("mates:proofLoading")}</span>
       <Skeleton className="h-3.5 w-2/5 rounded-full" aria-hidden />
       <Skeleton className="h-2.5 w-[72%] rounded-full" aria-hidden />
@@ -189,7 +189,7 @@ export function ProofCard({
   if (state.kind === "none") return null;
   if (state.kind === "error") {
     return (
-      <div className="choice proof-card proof-card--error">
+      <div className="squircle choice proof-card proof-card--error">
         <Alert variant="error" size="sm">
           <CircleAlertIcon />
           <AlertDescription>{t("mates:proofUnavailable")}</AlertDescription>
@@ -247,7 +247,9 @@ export function ProofCard({
   };
 
   return (
-    <div className={open ? "choice proof-card" : "choice proof-card choice--done"}>
+    <div
+      className={open ? "squircle choice proof-card" : "squircle choice proof-card choice--done"}
+    >
       <ChoiceHead
         title={
           proof.state === "merged"

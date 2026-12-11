@@ -156,7 +156,7 @@ export function TaskCard({ task, mate }: { readonly task: HubWorkItem; readonly 
     });
   const liveCount = live.count !== null && live.count > 0 ? liveStepWords(live.count) : null;
   return (
-    <article className="task-card">
+    <article className="squircle task-card">
       <button
         type="button"
         className="task-card__head"

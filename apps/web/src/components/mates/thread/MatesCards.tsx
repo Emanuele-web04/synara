@@ -91,7 +91,7 @@ function MateChoiceCard({
   const onKeyDown = letterKeysFor(rows, open && pending === null, pick);
   return (
     <div
-      className={open ? (pair ? "choice choice--pair" : "choice") : "choice choice--done"}
+      className={`squircle ${open ? (pair ? "choice choice--pair" : "choice") : "choice choice--done"}`}
       onKeyDown={open ? onKeyDown : undefined}
     >
       <ChoiceHead title={<InlineText text={text.title} />}>
@@ -183,7 +183,7 @@ function MateCreatedCard({ draft }: { readonly draft: MateDraft }) {
       ? { id: ProjectId.makeUnsafe(draft.name), kind: "mate" as const, mascot: draft.mascot }
       : null);
   return (
-    <article className="choice mate-created">
+    <article className="squircle choice mate-created">
       <div className="mate-created__head">
         <MateFace mate={face} size={CREATED_FACE} still />
         <span className="mate-created__text">
