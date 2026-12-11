@@ -11,6 +11,7 @@ import { spawnProcess } from "@synara/shared/processRuntime";
 
 import { CodexJsonlFramer, CodexJsonlWriter } from "../codexAppServerTransport";
 import { signalOwnedChildProcess } from "../platform/processTreeController";
+import { providerUsageReadSignal } from "./http";
 import { asRecord, asString, isoFromUnixMillis, isoFromUnixSeconds } from "./parse";
 
 const APP_SERVER_TIMEOUT_MS = 20_000;
@@ -98,7 +99,9 @@ export function canUseCodexResetCredit(json: unknown): boolean | undefined {
 async function withAppServer<T>(
   input: CodexResetCreditProbeInput,
   run: (request: Request) => Promise<T>,
+  startupSignal?: AbortSignal,
 ): Promise<T> {
+  startupSignal?.throwIfAborted();
   const child = spawnProcess(input.binaryPath?.trim() || "codex", ["app-server"], {
     cwd: input.cwd,
     env: input.env,
@@ -165,6 +168,10 @@ async function withAppServer<T>(
       fail(cause);
     }
   });
+  // Only abandon startup. Once an account read starts, the CLI may be
+  // rotating credentials. An explicit reset never receives this signal.
+  const cancelStartup = () => fail(new Error("Codex usage startup cancelled."));
+  startupSignal?.addEventListener("abort", cancelStartup, { once: true });
   const timer = setTimeout(
     () => fail(new Error("Codex reset-credit request timed out. Retry the same attempt.")),
     APP_SERVER_TIMEOUT_MS,
@@ -178,10 +185,13 @@ async function withAppServer<T>(
           capabilities: { experimentalApi: true },
         });
         await writer.write({ method: "initialized" });
+        startupSignal?.removeEventListener("abort", cancelStartup);
+        startupSignal?.throwIfAborted();
         return run(request);
       })(),
     ]);
   } finally {
+    startupSignal?.removeEventListener("abort", cancelStartup);
     stopped = true;
     clearTimeout(timer);
     const closed = new Error("Codex reset-credit probe closed.");
@@ -224,14 +234,18 @@ export interface CodexAccountUsage {
 export async function readCodexAccountUsage(
   input: CodexResetCreditProbeInput,
 ): Promise<CodexAccountUsage> {
-  return withAppServer(input, async (request) => {
-    const account = await request("account/read", {});
-    const accountRecord = asRecord(asRecord(account)?.account);
-    if (!accountRecord || accountRecord.type !== "chatgpt") {
-      return { account, rateLimits: undefined };
-    }
-    return { account, rateLimits: await request("account/rateLimits/read", {}) };
-  });
+  return withAppServer(
+    input,
+    async (request) => {
+      const account = await request("account/read", {});
+      const accountRecord = asRecord(asRecord(account)?.account);
+      if (!accountRecord || accountRecord.type !== "chatgpt") {
+        return { account, rateLimits: undefined };
+      }
+      return { account, rateLimits: await request("account/rateLimits/read", {}) };
+    },
+    providerUsageReadSignal(),
+  );
 }
 
 /** Reset credits belong to one account; never attach them to a snapshot for another account. */
