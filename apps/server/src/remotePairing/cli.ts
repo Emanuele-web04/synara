@@ -192,7 +192,18 @@ function terminalQr(link: string): string {
 }
 
 /**
- * `synara remote code`: the Settings "Add" flow for a host without a screen.
+ * The device picks its own label when it redeems the code, so strip control
+ * characters before it reaches the owner's terminal: escape sequences could
+ * fake output, erase the approval prompt, or set the clipboard.
+ */
+export function terminalSafeLabel(label: string): string {
+  // oxlint-disable-next-line no-control-regex
+  const visible = label.replace(/[\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  return visible.length > 0 ? visible : "A device";
+}
+
+/**
+ * `synara remote code`: the Settings "Connect a device" flow for a host without a screen.
  * Creates a single-use code through the owner RPC, prints it with its link,
  * fingerprint and (on a terminal) a QR code, then waits until a device joins.
  */
@@ -217,7 +228,8 @@ export async function runRemotePairingCode(input: {
         "A device already used a pairing code and is waiting for your approval. A new code would withdraw that request.",
         "Approve each request only if you recognize the device, or reject it:",
         ...waiting.map(
-          (entry) => `${entry.pendingDevice.label}\n${approvalCommands(commandPrefix, entry)}`,
+          (entry) =>
+            `${terminalSafeLabel(entry.pendingDevice.label)}\n${approvalCommands(commandPrefix, entry)}`,
         ),
       ].join("\n"),
     );
@@ -270,7 +282,9 @@ export async function runRemotePairingCode(input: {
     const entry = state.invitations.find((candidate) => candidate.inviteId === code.inviteId);
     if (!entry || entry.revoked) throw new Error(`The pairing code was withdrawn. ${again}`);
     if (entry.approved) {
-      write(`\n${entry.pendingDevice?.label ?? "A device"} is now connected to this host.\n`);
+      write(
+        `\n${entry.pendingDevice ? terminalSafeLabel(entry.pendingDevice.label) : "A device"} is now connected to this host.\n`,
+      );
       return;
     }
     if (Date.parse(entry.expiresAt) <= Date.now())
@@ -289,7 +303,7 @@ export async function runRemotePairingCode(input: {
       write(
         [
           "",
-          `${approval.pendingDevice.label} used the code and needs your approval.`,
+          `${terminalSafeLabel(approval.pendingDevice.label)} used the code and needs your approval.`,
           `Its key: ${approval.pendingDevice.deviceJkt}`,
           "Approve it only if you recognize it. From another shell on this host:",
           approvalCommands(commandPrefix, approval),

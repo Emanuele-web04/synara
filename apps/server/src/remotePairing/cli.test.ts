@@ -17,7 +17,7 @@ import {
   EXTERNAL_MCP_RUNTIME_CHALLENGE_HEADER,
 } from "../externalMcp/runtimeProof";
 import { controllerProtocol } from "../hostConnections/dialer";
-import { requestLocalRemoteAccess, runRemotePairingCode } from "./cli";
+import { requestLocalRemoteAccess, runRemotePairingCode, terminalSafeLabel } from "./cli";
 
 it.each([true, false])(
   "negotiates with a separately identified owner process only after its runtime proof (valid=%s)",
@@ -220,5 +220,14 @@ describe("runRemotePairingCode", () => {
     const settled = expect(done).rejects.toThrow(message);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     await settled;
+  });
+});
+
+describe("terminalSafeLabel", () => {
+  it("strips terminal control sequences from a device-chosen label", () => {
+    expect(terminalSafeLabel("Emma's iPhone")).toBe("Emma's iPhone");
+    expect(terminalSafeLabel("\u001b[2K\u001b[1AiPhone\u0007")).toBe("[2K[1AiPhone");
+    expect(terminalSafeLabel("\u001b]52;c;ZXZpbA==\u0007")).toBe("]52;c;ZXZpbA==");
+    expect(terminalSafeLabel("\u009b\u0000\n")).toBe("A device");
   });
 });
