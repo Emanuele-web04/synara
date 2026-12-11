@@ -2434,10 +2434,12 @@ async function mountChatView(options: {
       initialEntries: [initialEntry],
     }),
   );
-  // Warm Vite's lazy route modules before timing the chat mount and hydration.
+  // Warm Vite's lazy route modules before timing the chat mount and hydration. The split
+  // surface is lazy too; a cold transform of it would count against a split test's mount wait.
   await Promise.all([
     router.loadRouteChunk(router.routesById["/_chat"]),
     router.loadRouteChunk(router.routesById["/_chat/$threadId"]),
+    import("./chat/SplitChatSurface"),
   ]);
 
   const host = createFullscreenTestHost();
