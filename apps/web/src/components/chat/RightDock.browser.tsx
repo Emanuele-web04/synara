@@ -13,7 +13,6 @@ const dockTabs = () => [
 ];
 const dockTabLabels = () =>
   dockTabs().map((tab) => tab.querySelector("button:not([aria-label])")!.textContent);
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const mousePointerEvent = (type: string, x: number, y: number) =>
   new PointerEvent(type, {
     bubbles: true,
@@ -709,19 +708,21 @@ it("shows its panes as content tabs that close, keep their width, and reorder", 
   expect(dockTabs()[0]!.getBoundingClientRect().width).toBeCloseTo(widthBeforeClose, 0);
 
   // Dragging a tab onto its neighbour swaps them; the pane on screen stays the active one.
-  const source = dockTabs()[0]!.querySelector("button:not([aria-label])")!;
+  const [draggedTab, neighbor] = dockTabs();
+  const source = draggedTab!.querySelector("button:not([aria-label])")!;
   const from = source.getBoundingClientRect();
-  const to = dockTabs()[1]!.getBoundingClientRect();
+  const to = neighbor!.getBoundingClientRect();
   const y = from.top + from.height / 2;
-  const targetX = to.left + to.width / 2;
-  source.dispatchEvent(mousePointerEvent("pointerdown", from.left + from.width / 2, y));
-  document.dispatchEvent(mousePointerEvent("pointermove", from.left + from.width / 2 + 8, y));
-  await nextFrame();
+  const startX = from.left + from.width / 2;
+  const targetX = to.left + to.width / 2 + 1;
+  source.dispatchEvent(mousePointerEvent("pointerdown", startX, y));
+  document.dispatchEvent(mousePointerEvent("pointermove", startX + 8, y));
+  await expect.poll(() => draggedTab!.style.zIndex).toBe("1");
   document.dispatchEvent(mousePointerEvent("pointermove", targetX, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointermove", targetX + 1, y));
-  await nextFrame();
-  document.dispatchEvent(mousePointerEvent("pointerup", targetX + 1, y));
+  await expect
+    .poll(() => new DOMMatrixReadOnly(neighbor!.style.transform || undefined).m41)
+    .toBeLessThan(0);
+  document.dispatchEvent(mousePointerEvent("pointerup", targetX, y));
   await expect.poll(dockTabLabels).toEqual(["c.md", "b.md"]);
   await expect.element(screen.getByText("Document b.md", { exact: true })).toBeVisible();
   await screen.unmount();
