@@ -54,7 +54,7 @@ import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
-import { FeatureTourDialog } from "../components/FeatureTourDialog";
+import { useFeatureTourStore } from "../featureTour/store";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
 import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
@@ -475,7 +475,7 @@ function RootRouteView() {
                   on request from Settings; feature launches do not pop sheets.
                   Remote notices come only from the published announcement feed. */}
               <SafariAccessOnboarding />
-              <FeatureTourDialog />
+              <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
               <ProductAnalyticsAnnouncement />
               <RemoteAnnouncementDialog />
@@ -1060,6 +1060,24 @@ function GlobalOnboardingDialog() {
         onOpenChange={onboarding.onOpenChange}
         onComplete={onboarding.complete}
       />
+    </Suspense>
+  );
+}
+
+const FeatureTourDialog = lazy(() =>
+  import("../components/FeatureTourDialog").then((module) => ({
+    default: module.FeatureTourDialog,
+  })),
+);
+
+function GlobalFeatureTourDialog() {
+  const replay = useFeatureTourStore((state) => state.replay);
+  const [hasOpened, setHasOpened] = useState(false);
+  if (replay && !hasOpened) setHasOpened(true);
+  if (!hasOpened) return null;
+  return (
+    <Suspense fallback={null}>
+      <FeatureTourDialog />
     </Suspense>
   );
 }
