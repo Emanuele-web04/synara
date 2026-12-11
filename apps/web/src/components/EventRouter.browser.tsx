@@ -84,6 +84,11 @@ import {
   resetThreadDetailResumeCursorsForTests,
   setThreadDetailResumeCursor,
 } from "../threadDetailResumeCursors";
+import {
+  MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS,
+  resetRetainedThreadDetailSubscriptionsForTests,
+  retainThreadDetailSubscription,
+} from "../threadDetailSubscriptionRetention";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { createWsNativeApi, resetWsNativeApiForTest } from "../wsNativeApi";
 import { registerTerminalRuntimeCleanup } from "../lib/terminalStateCleanup";
@@ -2561,6 +2566,60 @@ describe("EventRouter scoped orchestration sync", () => {
       expect(observedMessageStates).toEqual([{ text: "Working done.", streaming: false }]);
     } finally {
       unsubscribe();
+      await mounted.cleanup();
+    }
+  });
+
+  it("drops an evicted background lease without refetching its snapshot", async () => {
+    const backgroundThreadId = ThreadId.makeUnsafe("thread-evicted-background");
+    fixture.snapshot = {
+      ...fixture.snapshot,
+      threads: [
+        ...fixture.snapshot.threads,
+        {
+          ...fixture.snapshot.threads[0]!,
+          id: backgroundThreadId,
+          title: "Background thread",
+          session: null,
+          latestTurn: null,
+        },
+      ],
+    };
+    const mounted = await mountApp();
+    const releases: Array<() => void> = [];
+
+    try {
+      const releaseBackground = retainThreadDetailSubscription(backgroundThreadId);
+      await vi.waitFor(
+        () => {
+          expect(subscribeThreadRequestCountById.get(backgroundThreadId)).toBe(1);
+          expect(
+            useStore.getState().messageIdsByThreadId?.[backgroundThreadId]?.length,
+          ).toBeGreaterThan(0);
+        },
+        { timeout: 4_000, interval: 16 },
+      );
+
+      // Held fillers push the idle background entry past the cache capacity.
+      releaseBackground();
+      for (let index = 0; index <= MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS; index += 1) {
+        releases.push(
+          retainThreadDetailSubscription(ThreadId.makeUnsafe(`thread-retention-filler-${index}`)),
+        );
+      }
+      await vi.waitFor(
+        () => {
+          expect(useStore.getState().messageIdsByThreadId?.[backgroundThreadId] ?? []).toEqual([]);
+        },
+        { timeout: 4_000, interval: 16 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+
+      expect(subscribeThreadRequestCountById.get(backgroundThreadId)).toBe(1);
+      expect(useStore.getState().messageIdsByThreadId?.[backgroundThreadId] ?? []).toEqual([]);
+    } finally {
+      for (const release of releases) release();
+      resetRetainedThreadDetailSubscriptionsForTests();
       await mounted.cleanup();
     }
   });

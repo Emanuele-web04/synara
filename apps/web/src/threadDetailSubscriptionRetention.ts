@@ -5,20 +5,17 @@
 
 import { WS_STREAM_LIMITS, type ThreadId } from "@synara/contracts";
 import { useSyncExternalStore } from "react";
-import {
-  isSessionOpenOrLatestTurnRunning,
-  isSessionOrLatestTurnStartingOrRunning,
-} from "./session-logic";
+import { isSessionOrLatestTurnStartingOrRunning } from "./session-logic";
 import { useStore } from "./store";
 import type { AppState } from "./storeState";
 
-const THREAD_DETAIL_RETENTION_EVICTION_MS = 15 * 60 * 1000;
+export const THREAD_DETAIL_RETENTION_EVICTION_MS = 90 * 1000;
 // This is a client-side memory cache, not a stream budget: concurrent server
 // subscriptions stay capped at `WS_STREAM_LIMITS.threadPerClient` by
 // `resolveThreadDetailSubscriptionLeaseIds`, so a larger cache never widens
-// admission. Keep it large enough for sidebar prewarm + split-view + active
-// subagents while bounding idle background thread detail retention.
-export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 12;
+// admission. Keep it large enough for split-view + recent thread switches +
+// active subagents while tightly bounding idle background thread detail retention.
+export const MAX_CACHED_THREAD_DETAIL_SUBSCRIPTIONS = 6;
 
 // Count alone cannot bound memory: the audit measured a mounted 5,000-message thread at
 // ~1.09 KB per message (store + rows + DOM), so twelve of them hold ~65 MB while twelve
@@ -151,13 +148,14 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
       sidebarThread.hasPendingApprovals ||
       sidebarThread.hasPendingUserInput ||
       sidebarThread.hasActionableProposedPlan ||
-      sidebarThread.hasLiveTailWork
+      sidebarThread.hasLiveTailWork ||
+      (sidebarThread.pendingBackgroundWorkCount ?? 0) > 0
     ) {
       return true;
     }
 
     if (
-      isSessionOpenOrLatestTurnRunning(
+      isSessionOrLatestTurnStartingOrRunning(
         sidebarThread.session?.orchestrationStatus,
         sidebarThread.latestTurn?.state,
       )
@@ -185,8 +183,10 @@ function isThreadDetailEvictionUnsafe(threadId: ThreadId): boolean {
   const session = state.threadSessionById?.[threadId];
   const turnState = state.threadTurnStateById?.[threadId];
   return (
-    isSessionOpenOrLatestTurnRunning(session?.orchestrationStatus, turnState?.latestTurn?.state) ||
-    turnState?.pendingSourceProposedPlan !== undefined
+    isSessionOrLatestTurnStartingOrRunning(
+      session?.orchestrationStatus,
+      turnState?.latestTurn?.state,
+    ) || turnState?.pendingSourceProposedPlan !== undefined
   );
 }
 
