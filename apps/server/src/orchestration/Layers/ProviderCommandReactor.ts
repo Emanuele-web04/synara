@@ -5704,10 +5704,17 @@ const make = Effect.gen(function* () {
       // settled "steer" as a normal queued turn — the native steer path
       // would skip the turn-start checkpoint.
       const activation = computerActivationMetadata(event.payload);
+      // Only an explicit /computer-use request needs Computer tools before the
+      // model reads the steer. The chat-mode default is ambient: it rides the
+      // live turn and the next turn boundary installs the catalog, the same
+      // deferral ordinary chat gets while the session is busy. Interrupting for
+      // it would stop every steer into a thread started without Computer, such
+      // as one created by another agent.
       const requiresComputerProfile =
         hasLiveTurn &&
         event.payload.dispatchMode === "steer" &&
         activation.enableComputerControl &&
+        activation.computerControlMode === "request" &&
         (Option.isNone(computerService) ||
           computerService.value.manager.canActivateControl(
             event.payload.threadId,
