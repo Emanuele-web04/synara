@@ -1,6 +1,7 @@
 // FILE: matePreview.logic.ts
 // Purpose: What a mate's sidebar row says under its name (HoloBot's mateRow): the last word of its
-//          thread when the thread is loaded (no check-in, SILENT reply or report wake-up; a
+//          thread when the thread is loaded (no automation prompt, SILENT reply, even one still
+//          streaming in, or report wake-up; a
 //          hand-off it received reads as its brief, never the internal prompt) as plain text,
 //          and when it was said; the time the row shows beside its name.
 // Layer: Web domain logic (pure)
@@ -9,16 +10,14 @@
 import {
   MATE_DELEGATION_MESSAGE_PREFIX,
   MATE_REPORT_MESSAGE_PREFIX,
+  type Mate,
   type ThreadId,
 } from "@synara/contracts";
-import {
-  isCoordinatorCheckinUserMessage,
-  isSilentCoordinatorCheckinReply,
-} from "@synara/shared/coordinatorCheckin";
+import { isAutomationDispatchedUserMessage } from "@synara/shared/coordinatorCheckin";
 
 import { summarizeAssistantText } from "../notifications/taskCompletion.logic";
 import type { AppState } from "../storeState";
-import { delegationBriefFromPrompt } from "./mateThread.logic";
+import { delegationBriefFromPrompt, isQuietReply } from "./mateThread.logic";
 import { latestMateReplyAt } from "./mateUnread.logic";
 
 export interface MatePreview {
@@ -42,8 +41,8 @@ export function latestMatePreview(
     const message = byId[ids[index]!];
     if (!message || message.role === "system") continue;
     if (message.id.startsWith(MATE_REPORT_MESSAGE_PREFIX)) continue;
-    if (isCoordinatorCheckinUserMessage(message)) continue;
-    if (message.role === "assistant" && isSilentCoordinatorCheckinReply(message.text)) continue;
+    if (isAutomationDispatchedUserMessage(message)) continue;
+    if (message.role === "assistant" && isQuietReply(message)) continue;
     const words = message.id.startsWith(MATE_DELEGATION_MESSAGE_PREFIX)
       ? (briefOf?.(message.id.slice(MATE_DELEGATION_MESSAGE_PREFIX.length)) ??
         delegationBriefFromPrompt(message.text))
@@ -59,13 +58,12 @@ export function latestMatePreview(
 
 /**
  * When the row's thread last moved: the preview's message when the thread is loaded (the line
- * the row shows), else the mate's latest reply from its turn state or sidebar summary; null when
- * neither is known.
+ * the row shows), else when the mate last spoke (`latestMateReplyAt`); null when neither is known.
  */
 export function latestMateActivityAt(
   state: AppState,
-  threadId: ThreadId,
+  mate: Pick<Mate, "threadId" | "lastSpokeAt">,
   briefOf?: (delegationId: string) => string | null,
 ): string | null {
-  return latestMatePreview(state, threadId, briefOf)?.at ?? latestMateReplyAt(state, threadId);
+  return latestMatePreview(state, mate.threadId, briefOf)?.at ?? latestMateReplyAt(state, mate);
 }

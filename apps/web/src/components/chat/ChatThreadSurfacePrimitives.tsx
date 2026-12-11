@@ -141,6 +141,7 @@ export function DeferredChatView(props: {
   panelState: SplitViewPanePanelState;
   onToggleDiff: () => void;
   onToggleRightDock?: () => void;
+  onToggleDockTerminal?: () => void;
   onToggleBrowser: () => void;
   onToggleDevice?: () => void;
   onOpenBrowserUrl: (url: string) => void;
@@ -160,6 +161,7 @@ export function DeferredChatView(props: {
   composerPlaceholder?: string;
   composerStatusTarget?: HTMLElement | null;
   composerReply?: ComponentProps<typeof ChatView>["composerReply"];
+  mateEngine?: ComponentProps<typeof ChatView>["mateEngine"];
   onMounted?: () => void;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
@@ -200,6 +202,7 @@ export function DeferredChatView(props: {
       panelState={props.panelState}
       onToggleDiffPanel={props.onToggleDiff}
       {...(props.onToggleRightDock ? { onToggleRightDock: props.onToggleRightDock } : {})}
+      {...(props.onToggleDockTerminal ? { onToggleDockTerminal: props.onToggleDockTerminal } : {})}
       onToggleBrowserPanel={props.onToggleBrowser}
       {...(props.onToggleDevice ? { onToggleDevicePanel: props.onToggleDevice } : {})}
       onOpenBrowserUrl={props.onOpenBrowserUrl}
@@ -219,6 +222,7 @@ export function DeferredChatView(props: {
         ? { composerStatusTarget: props.composerStatusTarget }
         : {})}
       {...(props.composerReply ? { composerReply: props.composerReply } : {})}
+      {...(props.mateEngine ? { mateEngine: props.mateEngine } : {})}
     />
   );
 }

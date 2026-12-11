@@ -1,7 +1,8 @@
 // FILE: threadModelSelectionSync.ts
 // Purpose: Keeps a started chat's composer model, effort and speed in step with the
 //          selection stored on the thread: the user's picks are stored right away,
-//          and a change made on another client (the phone) shows in the composer.
+//          and a change made on another client (the phone) shows in the composer. A
+//          sync made `acrossProviders` (a mate's engine) stores a change of provider too.
 // Layer: Chat composer logic
 // Exports: createThreadModelSelectionSync, threadModelSelectionToPersist
 
@@ -27,19 +28,21 @@ export interface ThreadModelSelectionView {
 /**
  * The composer's selection to store on the thread, or null when there is nothing
  * to store. A pick of another provider is a handoff that only a send performs,
- * so it stays pending in the composer exactly as before.
+ * so it stays pending in the composer exactly as before; `acrossProviders` stores
+ * it too (the server moves the chat onto it at its next turn).
  */
 export function threadModelSelectionToPersist(input: {
   serverModelSelection: ModelSelection | null | undefined;
   composerModelSelection: ModelSelection;
+  acrossProviders?: boolean;
 }): ModelSelection | null {
   const { serverModelSelection, composerModelSelection } = input;
+  if (!serverModelSelection) return null;
   if (
-    !serverModelSelection ||
     modelSelectionStorageKey(serverModelSelection) !==
-      modelSelectionStorageKey(composerModelSelection)
+    modelSelectionStorageKey(composerModelSelection)
   ) {
-    return null;
+    return input.acrossProviders === true ? composerModelSelection : null;
   }
   return modelSelectionsEqual(serverModelSelection, composerModelSelection)
     ? null
@@ -78,6 +81,8 @@ export interface ThreadModelSelectionSync {
 }
 
 export function createThreadModelSelectionSync(deps: {
+  /** A change of provider is stored too, not left for a send's handoff (a mate's engine). */
+  acrossProviders?: boolean;
   persist: (threadId: ThreadId, modelSelection: ModelSelection) => Promise<unknown>;
   showSelection: (threadId: ThreadId, modelSelection: ModelSelection) => void;
   reportFailure: (error: unknown) => void;
@@ -135,7 +140,12 @@ export function createThreadModelSelectionSync(deps: {
       state.stopWaitingForSend = stopWaiting;
       return;
     }
-    const modelSelection = state.view ? threadModelSelectionToPersist(state.view) : null;
+    const modelSelection = state.view
+      ? threadModelSelectionToPersist({
+          ...state.view,
+          acrossProviders: deps.acrossProviders === true,
+        })
+      : null;
     if (!modelSelection) {
       settle(threadId);
       return;

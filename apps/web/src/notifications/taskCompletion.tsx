@@ -5,7 +5,7 @@ import { canvasDockHostId } from "~/rightDockStore.logic";
 // Exports: TaskCompletionNotifications and browser permission helpers
 
 import { ThreadId, type Mate } from "@synara/contracts";
-import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useMemo, useEffect, useRef, useState } from "react";
 import { toastManager } from "../components/ui/toast";
 import { resolveVisibleToastThreadIds } from "../components/ui/toastRouteVisibility";
@@ -45,14 +45,16 @@ import {
 } from "./taskCompletion.logic";
 import { claimSnoozeReminder } from "./snoozeReminderReceipts";
 import {
-  mateHasOpenWork,
+  mateCompletionNotice,
   matesNewlyWaiting,
+  matesSpokeWithoutTurn,
   mateWaitReason,
   isMateOnScreen,
   matesPageForThread,
   type MateWaitReason,
 } from "../mates/matesNotifications.logic";
-import { mateById, mateByThreadId } from "../mates/matesState.logic";
+import { mateById, matesPageThreadIdsAt } from "../mates/matesState.logic";
+import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
 import { mateNotificationIcon } from "../components/mates/kit/mascotNotificationIcon";
 import { useMatesStore } from "../mates/matesStore";
 import { t } from "~/i18n";
@@ -105,11 +107,6 @@ interface ThreadNotificationCopy {
 
 /** Who a system notification comes from when it is not the app: a mate, shown by its mascot. */
 type NotificationSender = Pick<Mate, "mascot">;
-
-/** Mates (Beta): the mate whose chat `threadId` is; mate chats notify and open as the mate. */
-function matesMateForThread(threadId: string) {
-  return MATES_ON ? mateByThreadId(useMatesStore.getState().data, threadId) : null;
-}
 
 /** Mates (Beta): the line a mate that starts waiting on the user notifies with. */
 function mateWaitText(reason: MateWaitReason): string {
@@ -271,18 +268,14 @@ export function TaskCompletionNotifications() {
   );
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   const terminalStateByThreadId = useTerminalStateStore((store) => store.terminalStateByThreadId);
+  // Mates (Beta): the Mates page shows a mate's chat and a task without a `$threadId` route.
+  const matesPageThreadIds = useMatesPageThreadIds();
   const visibleThreadIds = resolveVisibleToastThreadIds({
     activeThreadId,
     splitView,
     rightDockRendered: routeSearch.view !== "editor",
     rightDockState,
-  });
-  // Mates (Beta): the mate chat on screen ("" is SynMate's), null off the Mates page.
-  const matesPageMate = useRouterState({
-    select: (state) =>
-      MATES_ON && state.location.pathname === "/mates"
-        ? ((state.location.search as { readonly mate?: string }).mate ?? "")
-        : null,
+    pageThreadIds: matesPageThreadIds,
   });
   const matesMates = useMatesStore((store) => store.data.mates);
   const router = useRouter();
@@ -295,6 +288,8 @@ export function TaskCompletionNotifications() {
   const notifiedCompletionKeysRef = useRef(new Set<string>());
   const notifiedSnoozeKeysRef = useRef(new Set<string>());
   const previousMateStatusRef = useRef<ReadonlyMap<string, Mate["status"]> | null>(null);
+  const previousMateSpokeRef = useRef<ReadonlyMap<string, string | null> | null>(null);
+  const notifiedMateSpokeKeysRef = useRef(new Set<string>());
 
   useEffect(() => {
     const onMenuAction = window.desktopBridge?.onMenuAction;
@@ -380,11 +375,7 @@ export function TaskCompletionNotifications() {
         enabled: settings.enableSystemTaskCompletionNotifications,
         isWindowForeground: isWindowForeground(),
       });
-      const { location } = router.state;
-      const pageMate =
-        location.pathname === "/mates"
-          ? ((location.search as { readonly mate?: string }).mate ?? "")
-          : null;
+      const pageThreadIds = matesPageThreadIdsAt(data, router.state.location);
       for (const { id } of entered) {
         const mate = mateById(data, id);
         if (!mate || mate.status !== "waiting") continue;
@@ -397,11 +388,59 @@ export function TaskCompletionNotifications() {
         // A task's request opens next to the mate's chat, in the task pane.
         const threadId =
           reason.kind === "task" && reason.threadId ? reason.threadId : mate.threadId;
-        if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageMate)) {
+        if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageThreadIds)) {
           showThreadToast(copy, threadId, "warning", navigate);
         }
         if (systemEnabled) {
           void showSystemThreadNotification(copy, threadId, navigate, mate);
+        }
+      }
+    }, MATE_WAIT_SETTLE_MS);
+  }, [
+    navigate,
+    router,
+    settings.enableSystemTaskCompletionNotifications,
+    settings.enableTaskCompletionToasts,
+    matesMates,
+  ]);
+
+  // Mates (Beta): Synara's own recap, written when a mate's recap turns stayed silent, has no
+  // turn whose completion could notify; the mate's `lastSpokeAt` moving past its chat's last
+  // turn is the signal. Checked after a settle, so a turn's reply racing its turn's shell update
+  // never reads as turnless.
+  useEffect(() => {
+    if (!MATES_ON) return;
+    const previous = previousMateSpokeRef.current;
+    previousMateSpokeRef.current = new Map(
+      matesMates.map((mate) => [mate.id, mate.lastSpokeAt ?? null]),
+    );
+    if (!previous) return;
+    window.setTimeout(() => {
+      const data = useMatesStore.getState().data;
+      const spoke = matesSpokeWithoutTurn(
+        previous,
+        data.mates,
+        (threadId) => useStore.getState().threadTurnStateById?.[threadId]?.latestTurn,
+      );
+      if (spoke.length === 0) return;
+      const systemEnabled = shouldAttemptSystemTaskNotification({
+        enabled: settings.enableSystemTaskCompletionNotifications,
+        isWindowForeground: isWindowForeground(),
+      });
+      const pageThreadIds = matesPageThreadIdsAt(data, router.state.location);
+      for (const mate of spoke) {
+        const key = `${mate.id}:${mate.lastSpokeAt}`;
+        if (notifiedMateSpokeKeysRef.current.has(key)) continue;
+        notifiedMateSpokeKeysRef.current.add(key);
+        const copy = buildMateCompletionCopy(mate, {
+          assistantFirstLine: null,
+          assistantSummary: null,
+        });
+        if (settings.enableTaskCompletionToasts && !isMateOnScreen(mate, pageThreadIds)) {
+          showThreadToast(copy, mate.threadId, "success", navigate);
+        }
+        if (systemEnabled) {
+          void showSystemThreadNotification(copy, mate.threadId, navigate, mate);
         }
       }
     }, MATE_WAIT_SETTLE_MS);
@@ -465,19 +504,24 @@ export function TaskCompletionNotifications() {
       enabled: settings.enableSystemTaskCompletionNotifications,
       isWindowForeground: isWindowForeground(),
     });
-    const shouldToast = (threadId: Thread["id"]) => {
-      const mate = matesMateForThread(threadId);
-      return mate
-        ? !isMateOnScreen(mate, matesPageMate)
-        : shouldShowThreadNotificationToast({ threadId, visibleThreadIds });
-    };
+    // The Mates page's chat and task count as on screen like a chat route's thread.
+    const shouldToast = (threadId: Thread["id"]) =>
+      shouldShowThreadNotificationToast({ threadId, visibleThreadIds });
 
     for (const completion of completions) {
       notifiedCompletionKeysRef.current.add(completedThreadNotificationKey(completion));
-      // A mate's turn that handed work out or started a task stays quiet: the report or recap
-      // that follows once the work settles is the one that notifies.
-      const mate = matesMateForThread(completion.threadId);
-      if (mate && mateHasOpenWork(useMatesStore.getState().data, mate)) continue;
+      // Mates (Beta): a mate's task never notifies on its own (its mate speaks for it), and a
+      // mate's turn that handed work out or started a task stays quiet: the report or recap that
+      // follows once that work settles is the one that notifies. A mate's chat notifies as it.
+      const notice = MATES_ON
+        ? mateCompletionNotice(
+            useMatesStore.getState().data,
+            completion.threadId,
+            completion.turnId,
+          )
+        : ({ kind: "thread" } as const);
+      if (notice.kind === "quiet") continue;
+      const mate = notice.kind === "mate" ? notice.mate : null;
       const toast = settings.enableTaskCompletionToasts && shouldToast(completion.threadId);
       const deliver = (copy: ThreadNotificationCopy) => {
         if (toast) {
@@ -500,11 +544,15 @@ export function TaskCompletionNotifications() {
         // A later turn started meanwhile (a queued follow-up, say): it notifies when it settles.
         if (reply.kind === "superseded") return;
         // The mate may have handed work out or started a task since: that work's report notifies.
-        const current = matesMateForThread(completion.threadId);
-        if (!current || mateHasOpenWork(useMatesStore.getState().data, current)) return;
+        const current = mateCompletionNotice(
+          useMatesStore.getState().data,
+          completion.threadId,
+          completion.turnId,
+        );
+        if (current.kind !== "mate") return;
         deliver(
           buildMateCompletionCopy(
-            current,
+            current.mate,
             reply.kind === "arrived" ? reply : { assistantFirstLine: null, assistantSummary: null },
           ),
         );
@@ -567,7 +615,6 @@ export function TaskCompletionNotifications() {
     runtimeStartedAtMs,
     terminalStateByThreadId,
     snoozedThreadIds,
-    matesPageMate,
     threads,
     threadsHydrated,
     visibleThreadIds,
