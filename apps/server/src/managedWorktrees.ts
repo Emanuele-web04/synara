@@ -129,6 +129,7 @@ function mergedWorktreeCandidate(input: {
   readonly ownersByPath: ReadonlyMap<string, ReadonlyArray<ManagedWorktreeThreadRef>>;
   readonly git: GitCoreShape;
   readonly policy: ManagedWorktreeMergeCleanup;
+  readonly proofs: Map<string, ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>;
 }): Effect.Effect<ManagedWorktreeRemovalCandidate | null, Error> {
   return Effect.gen(function* () {
     const owners = input.ownersByPath.get(input.entry.path) ?? [];
@@ -139,8 +140,7 @@ function mergedWorktreeCandidate(input: {
     if (
       liveOwners.length === 0 ||
       liveOwners.some(
-        (thread) =>
-          !isArchivedOnlyManagedWorktreeThread(thread) || thread.busy || !thread.lastKnownPr,
+        (thread) => !isArchivedOnlyManagedWorktreeThread(thread) || !thread.lastKnownPr,
       )
     )
       return null;
@@ -155,10 +155,17 @@ function mergedWorktreeCandidate(input: {
     if (!/^[a-f0-9]{40,64}$/u.test(head)) return null;
     for (const owner of liveOwners) {
       if (yield* input.policy.isProtected(owner.id)) return null;
-      const pr = yield* input.policy.github.getPullRequestWithChecks({
-        cwd: input.entry.workspaceRoot,
-        reference: owner.lastKnownPr!.url,
-      });
+      const cwd = input.entry.workspaceRoot;
+      const reference = owner.lastKnownPr!.url;
+      const key = JSON.stringify([cwd, reference]);
+      let proof = input.proofs.get(key);
+      if (!proof) {
+        proof = yield* Effect.cached(
+          input.policy.github.getPullRequestWithChecks({ cwd, reference }),
+        );
+        input.proofs.set(key, proof);
+      }
+      const pr = yield* proof;
       // Equality also proves squash/rebase merges without accepting follow-up commits.
       if (
         pr.summary.state !== "merged" ||
@@ -790,33 +797,8 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
     const { entries: inventory, unverifiedPaths } = yield* readManagedWorktreeInventory(input);
     // Merge proofs are immutable for this sweep. Recheck ownership, protection,
     // dirty state and HEAD around snapshotting without repeating GitHub requests.
-    const proofs = new Map<
-      string,
-      ReturnType<ManagedWorktreeMergeCleanup["github"]["getPullRequestWithChecks"]>
-    >();
-    const mergeCleanup = input.mergeCleanup
-      ? {
-          ...input.mergeCleanup,
-          github: {
-            getPullRequestWithChecks: (
-              request: Parameters<
-                ManagedWorktreeMergeCleanup["github"]["getPullRequestWithChecks"]
-              >[0],
-            ) =>
-              Effect.gen(function* () {
-                const key = JSON.stringify([request.cwd, request.reference]);
-                let proof = proofs.get(key);
-                if (!proof) {
-                  proof = yield* Effect.cached(
-                    input.mergeCleanup!.github.getPullRequestWithChecks(request),
-                  );
-                  proofs.set(key, proof);
-                }
-                return yield* proof;
-              }),
-          },
-        }
-      : undefined;
+    const mergeCleanup = input.mergeCleanup;
+    const proofs = new Map<string, ReturnType<GitHubCliShape["getPullRequestWithChecks"]>>();
     const canonicalByRecordedPath = yield* canonicalizeThreadWorktreePaths(input.threads);
     const ownersByPath = indexWorktreeOwners(input.threads, canonicalByRecordedPath);
     const removalCandidates = [
@@ -840,6 +822,7 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
           ownersByPath,
           git: input.git,
           policy: mergeCleanup,
+          proofs,
         });
         if (candidate) removalCandidates.push(candidate);
       }
@@ -892,6 +875,7 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
             ownersByPath,
             git: input.git,
             policy: mergeCleanup,
+            proofs,
           });
           if (fresh === null || fresh.expectedHead !== candidate.expectedHead)
             return "keep" as const;
