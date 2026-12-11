@@ -123,6 +123,35 @@ jobs:
         with:
           arch: ${{ inputs.arch }}
 
+      - name: Select macOS native toolchain
+        if: inputs.platform == 'mac' && steps.checkpoint_lookup.outputs.artifact_id == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The pinned apple-metal bridge requires the macOS 15 SDK.
+          # Icon Composer compiles separately on xcode-27 to avoid AssetRuntime
+          # framework crashes on the older native-build host.
+          native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer
+          test -d "$native_developer_dir"
+          echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
+
+      # The Swift helper reads only the checkout and Xcode, so it compiles
+      # beside the workspace install instead of inside the prepare phase (59 s
+      # there on the Intel leg). The prepare phase takes it only when the build
+      # script's own fingerprint and signature checks pass and compiles it
+      # itself otherwise (build-appsnap-helper.mjs), so a failure here is a
+      # warning, not a failed leg.
+      - name: Prebuild AppSnap helper
+        id: appsnap
+        if: inputs.platform == 'mac' && steps.checkpoint_lookup.outputs.artifact_id == ''
+        background: true
+        shell: bash
+        run: |
+          node apps/desktop/scripts/build-appsnap-helper.mjs --arch "${{ inputs.arch }}" --release \
+            --output "$RUNNER_TEMP/appsnap-prebuilt/synara-appsnap-helper" ||
+            echo "::warning::AppSnap helper prebuild failed; the prepare phase compiles it."
+
       # Source verifiers reuse shared runtime code even when packaging is restored.
       # Install locked dependencies without lifecycle scripts before reading a checkpoint.
       - name: Setup Bun
@@ -163,25 +192,15 @@ jobs:
             --expected-windows-publisher "$EXPECTED_WINDOWS_PUBLISHER" \
             --expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"
 
-      - name: Select macOS native toolchain
-        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The pinned apple-metal bridge requires the macOS 15 SDK.
-          # Icon Composer compiles separately on xcode-27 to avoid AssetRuntime
-          # framework crashes on the older native-build host.
-          native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer
-          test -d "$native_developer_dir"
-          echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
-
       - name: Report runner capacity
         if: steps.restore_checkpoint.outcome != 'success'
         run: node scripts/report-build-runner.ts
 
       - name: Wait for Cua provisioning
         wait: cua
+
+      - name: Wait for the AppSnap helper prebuild
+        wait: appsnap
 
       # Stages everything the build reads besides the portable outputs, the
       # icon catalog and signing inputs (scripts/build-desktop-artifact.ts
@@ -200,6 +219,7 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           SOURCE_TAG: ${{ inputs.source_tag }}
           LOCKFILE_SHA256: ${{ inputs.lockfile_sha256 }}
+          SYNARA_PREBUILT_APPSNAP_HELPER: ${{ runner.temp }}/appsnap-prebuilt/synara-appsnap-helper
         run: |
           set -euo pipefail
           args=(

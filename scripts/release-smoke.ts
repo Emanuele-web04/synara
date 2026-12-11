@@ -825,7 +825,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     .toSorted();
   if (
     JSON.stringify(backgroundSteps) !==
-      JSON.stringify(["cua", "prepare_stage", "ssh_runtime", "ssh_runtime_upload"]) ||
+      JSON.stringify(["appsnap", "cua", "prepare_stage", "ssh_runtime", "ssh_runtime_upload"]) ||
     nativeSteps.some((step) => step.wait !== undefined && typeof step.wait !== "string") ||
     prepare.background !== true ||
     prepare.if !== `inputs.platform != 'win' && ${checkpointGuard}` ||
