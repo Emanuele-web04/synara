@@ -844,7 +844,7 @@ export function createAccountSession(
   }
 
   async function signedInStatus(me: AccountMe): Promise<AccountStatus> {
-    const current = await readAccountCredentials(credentialDir);
+    const current = await readAccountCredentials(credentialDir, { throwOnReadError: true });
     if (!current || current.userId !== me.id || current.organizationId !== me.organization.id)
       return SIGNED_OUT;
     return { state: "signed-in", me, accountAuthority: accountApiIssuer(current.accountUrl) };
