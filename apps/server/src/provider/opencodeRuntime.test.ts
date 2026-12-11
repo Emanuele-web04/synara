@@ -1526,10 +1526,13 @@ describe("OpenCodeRuntime local server pool", () => {
           yield* Scope.close(firstScope, Exit.void);
           yield* advanceOpenCodePoolIdleClock;
           expect(state.killUrls).toEqual([]);
+          expect(yield* first.poolEntryState!).toBe("serving");
 
           yield* Scope.close(secondScope, Exit.void);
           yield* advanceOpenCodePoolIdleClock;
           expect(state.killUrls).toEqual(["http://127.0.0.1:59000"]);
+          // The idle close proved the tree exited; released callers can see it.
+          expect(yield* first.poolEntryState!).toBe("stopped");
 
           const thirdScope = yield* Scope.make();
           const third = yield* runtime
@@ -1615,7 +1618,7 @@ describe("OpenCodeRuntime local server pool", () => {
         Effect.gen(function* () {
           const runtime = yield* OpenCodeRuntime;
           const firstScope = yield* Scope.make();
-          yield* runtime
+          const first = yield* runtime
             .connectToOpenCodeServer({
               binaryPath: "opencode",
               cwd: "/repo",
@@ -1626,6 +1629,7 @@ describe("OpenCodeRuntime local server pool", () => {
           // The unproven teardown still surfaces to the caller.
           const closeExit = yield* Effect.exit(Scope.close(firstScope, Exit.void));
           expect(Exit.isFailure(closeExit)).toBe(true);
+          expect(yield* first.poolEntryState!).toBe("stop-unproven");
 
           // It must not stay registered: a closed, half-released entry would make
           // every later session start fail on the same unprovable tree.

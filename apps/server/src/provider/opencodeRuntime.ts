@@ -108,12 +108,21 @@ export interface OpenCodeServerProcess {
   readonly serverPassword?: string;
 }
 
+/**
+ * Lifecycle of the pool entry behind a managed connection. `stopped` means the
+ * pool closed the server scope and proved its process tree exited;
+ * `stop-unproven` means the entry was retired without that proof.
+ */
+export type OpenCodePoolEntryState = "serving" | "stopped" | "stop-unproven";
+
 export interface OpenCodeServerConnection {
   readonly url: string;
   readonly exitCode: Effect.Effect<number, never> | null;
   readonly external: boolean;
   /** Password assigned to a managed OpenCode server, when HTTP auth is enabled. */
   readonly serverPassword?: string;
+  /** Managed servers only. Reads the pool entry's state without waiting. */
+  readonly poolEntryState?: Effect.Effect<OpenCodePoolEntryState>;
 }
 
 interface PooledOpenCodeServer {
@@ -122,6 +131,7 @@ interface PooledOpenCodeServer {
   readonly scope: Scope.Closeable;
   readonly closeOnRelease: boolean;
   refCount: number;
+  state: OpenCodePoolEntryState;
   teardownFailure: Cause.Cause<never> | null;
   idleCloseFiber: Fiber.Fiber<void, never> | null;
   exitWatchFiber: Fiber.Fiber<void, never> | null;
@@ -1355,8 +1365,14 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
 
     const closePooledServerScope = (pooledServer: PooledOpenCodeServer) =>
       Scope.close(pooledServer.scope, Exit.void).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            pooledServer.state = "stopped";
+          }),
+        ),
         Effect.tapCause((cause) =>
           Effect.gen(function* () {
+            pooledServer.state = "stop-unproven";
             pooledServer.teardownFailure = cause;
             const failure = Cause.squash(cause);
             yield* Effect.logWarning(
@@ -1502,6 +1518,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
               scope: serverScope,
               closeOnRelease: pooledInput.poolIsolationKey !== undefined,
               refCount: 1,
+              state: "serving",
               teardownFailure: null,
               idleCloseFiber: null,
               exitWatchFiber: null,
@@ -1625,6 +1642,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
           url: pooledServer.server.url,
           exitCode: pooledServer.server.exitCode,
           external: false,
+          poolEntryState: Effect.sync(() => pooledServer.state),
           ...(pooledServer.server.serverPassword
             ? { serverPassword: pooledServer.server.serverPassword }
             : {}),
