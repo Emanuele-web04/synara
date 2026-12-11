@@ -5560,6 +5560,22 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
   }
 }
 
+// macOS fades the last frame for about 270 ms after hide() returns.
+function hideDesktopWindow(window: BrowserWindow): void {
+  if (process.platform === "darwin") {
+    window.setOpacity(0);
+    // A reopen during the fade can cancel the hide without emitting "show".
+    const restore = () => {
+      window.removeListener("show", restore);
+      if (cancelPendingMainWindowHide === restore) cancelPendingMainWindowHide = null;
+      if (!window.isDestroyed()) window.setOpacity(1);
+    };
+    cancelPendingMainWindowHide = restore;
+    window.once("show", restore);
+  }
+  window.hide();
+}
+
 function hideDesktopWindowForImmediateQuit(): void {
   const window = mainWindow;
   if (!window || window.isDestroyed()) {
@@ -5579,7 +5595,7 @@ function hideDesktopWindowForImmediateQuit(): void {
         );
       }
     }
-    window.hide();
+    hideDesktopWindow(window);
   } catch (error: unknown) {
     writeDesktopLogHeader(`hide window for quit failed message=${formatErrorMessage(error)}`);
   }
@@ -5676,7 +5692,7 @@ function isMainRendererIpc(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
 function hideMainWindow(window: BrowserWindow): void {
   cancelPendingMainWindowHide?.();
   if (!window.isFullScreen()) {
-    window.hide();
+    hideDesktopWindow(window);
     return;
   }
   let hidden = false;
