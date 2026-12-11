@@ -29,6 +29,7 @@ import {
   invalidateOrgCacheForOrganization,
   listUserOrganizations,
 } from "./orgProvisioning";
+import { isAccessTokenAgeAcceptable } from "./sessionRevocationWindow";
 
 type WorkosUserResponse = {
   id: string;
@@ -722,6 +723,13 @@ export function createWorkosIdentityProvider(config: WorkosApiConfig): {
       // logout and session listing depend on.
       if (typeof sub !== "string" || typeof sid !== "string") {
         throw new Error("Access token is missing the sub or sid claim");
+      }
+      // A delivered session revocation fences for a bounded window, which is
+      // only sound if no token issued before it still verifies afterwards.
+      // The token lifetime is a provider dashboard setting, so bound the age
+      // here instead of trusting `exp` alone; the client renews past it.
+      if (!isAccessTokenAgeAcceptable(payload.iat)) {
+        throw new Error("Access token is older than the accepted age");
       }
       // `org_id` is genuinely optional — a device-grant token has none — so its
       // absence is a routing fact for the caller, not a verification failure.

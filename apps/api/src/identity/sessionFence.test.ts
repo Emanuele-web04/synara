@@ -17,6 +17,7 @@ import { createDb } from "../db";
 import { runMigrations } from "../db/migrate";
 import { deviceAccountSessions, devices } from "../db/schema";
 import { createDeviceRegistry } from "./deviceRegistry";
+import { ACCESS_TOKEN_MAX_AGE_SECONDS, SESSION_FENCE_WINDOW_SQL } from "./sessionRevocationWindow";
 import type { DevicePublicKeyJwk } from "@synara/contracts";
 import { signDeviceRegistration } from "@synara/shared/deviceKey";
 
@@ -108,9 +109,20 @@ describe.skipIf(!TEST_DATABASE_URL)("account session fence", () => {
     expect(await fence.isSessionFenced(userId, sessionId)).toBe(true);
     await expect(register()).rejects.toThrow(/Account session was revoked/u);
 
+    // A token issued at delivery verifies for up to the maximum access-token
+    // age, so the fence still holds at that age, inside the clock allowance.
     await db
       .update(deviceAccountSessions)
-      .set({ deliveredAt: sql`now() - interval '1 hour'` })
+      .set({
+        deliveredAt: sql`now() - make_interval(secs => ${ACCESS_TOKEN_MAX_AGE_SECONDS})`,
+      })
+      .where(bindingFilter);
+    expect(await fence.isSessionFenced(userId, sessionId)).toBe(true);
+    await expect(register()).rejects.toThrow(/Account session was revoked/u);
+
+    await db
+      .update(deviceAccountSessions)
+      .set({ deliveredAt: sql`now() - ${SESSION_FENCE_WINDOW_SQL} - interval '1 second'` })
       .where(bindingFilter);
     expect(await fence.isSessionFenced(userId, sessionId)).toBe(false);
 

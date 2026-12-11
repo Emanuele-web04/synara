@@ -178,7 +178,11 @@ export type InstanceAuthInfo = Omit<InstanceInfo, "version">;
  * implementation a drop-in rather than a client change.
  */
 export type AccountIdentityVerifier = {
-  /** Invalid/expired tokens reject; verification-service faults use IdentityProviderError. */
+  /**
+   * Invalid/expired tokens reject; verification-service faults use IdentityProviderError.
+   * Tokens issued more than `ACCESS_TOKEN_MAX_AGE_SECONDS` ago (or with no
+   * `iat`) reject too: the session-revocation fence relies on that bound.
+   */
   verifyAccessToken(token: string): Promise<VerifiedAccessToken>;
   getUser(userId: string): Promise<IdentityUser>;
   revokeSession(sessionId: string): Promise<void>;

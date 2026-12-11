@@ -43,8 +43,10 @@ export function createAccountDeletionService(options: {
    * session credential is unusable for as long as it is. Delivery closes most
    * of the rest: the provider refuses the refresh from then on. It does not
    * refuse an access token that is already in hand, because access tokens are
-   * verified statelessly, so a delivered revocation still fences for one
-   * access-token lifetime ({@link SESSION_FENCE_WINDOW_SQL}).
+   * verified statelessly, so a delivered revocation keeps fencing until every
+   * token issued before it has aged out ({@link SESSION_FENCE_WINDOW_SQL}).
+   * That bound is enforced, not assumed: verification refuses any token older
+   * than `ACCESS_TOKEN_MAX_AGE_SECONDS`, whatever lifetime the provider gave it.
    *
    * Past that window the fence adds nothing but a permanent refusal keyed by
    * `(device, session id)`: if the provider ever reissues that session id to
