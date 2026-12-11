@@ -7860,7 +7860,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // Ownership generations and native session IDs may be reused. This ID
         // belongs only to this query and never comes from persisted resume state.
         const cacheProcessId = crypto.randomUUID();
-        const { claudeSdkEnv, snapshotSupported } =
+        const { claudeSdkEnv, snapshotSupported, cachedModels } =
           preflight ?? (yield* resolveClaudeStartPreflight(input));
         let resumeState = readClaudeResumeState(input.resumeCursor);
         if (resumeState?.resume) {
@@ -8339,8 +8339,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           environment: providerOptions?.environment,
           includeCwd: false,
         });
-        const { claudeSdkEnv, snapshotSupported, cachedModels } =
-          preflight ?? (yield* resolveClaudeStartPreflight(input));
         const requestedEffort = trimOrNull(modelSelection?.options?.effort ?? null);
         const effectiveClaudeModel = modelSelection?.model ?? getDefaultModel(PROVIDER);
         const cachedModel = claudeCatalogSelection(cachedModels, effectiveClaudeModel);
