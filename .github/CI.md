@@ -263,8 +263,11 @@ tagging.
 Cua, the macOS native helpers, cloudflared and the production install (no
 portable output, icon or signing input), runs in the background after Cua, and
 is joined directly before `Build desktop artifact`, which continues from the
-stage. On the Intel leg these stages took about 117 s. Windows packages in one
-step. Compiling the AppSnap Swift helper beside the install instead was tried
+stage. On the Intel leg these stages took about 117 s. Windows uses the same split and keeps
+Bun's store on the runner temp volume shared with the checkout and stage.
+In [run 48770029769](https://github.com/Emanuele-web04/synara/actions/runs/48770029769)
+the Windows leg spent 147 s waiting for portable outputs, then 49 s installing
+production dependencies. The split lets those operations overlap. Compiling the AppSnap Swift helper beside the install instead was tried
 and removed: on the Intel runner it took 184 s there against 59 s in the
 prepare phase and moved the start of packaging by 8 s.
 
@@ -273,7 +276,9 @@ prepare phase and moved the start of packaging by 8 s.
 Every leg packages on a runner of its own architecture
 (`release-build-scope.test.ts`), then signs, notarizes, records provenance, runs
 Defender on Windows, smokes packaged startup and only then uploads
-`desktop-<platform>-<arch>`, which the publisher downloads. A failure after
+`desktop-<platform>-<arch>`, which the publisher downloads
+alongside its tool setup and server assets. It joins that download before
+processing updater manifests. A failure after
 provenance keeps a verified `candidate-desktop-*` checkpoint for a same-run
 retry. A cross-built x64 app would need a separate Intel job again (Rosetta
 startup took 135–180 s).

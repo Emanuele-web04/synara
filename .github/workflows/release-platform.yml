@@ -150,6 +150,12 @@ jobs:
         with:
           bun-version-file: package.json
 
+      # Keep the Bun store on the checkout and stage volume on Windows.
+      - name: Use runner-local Bun cache
+        if: inputs.platform == 'win'
+        shell: pwsh
+        run: '"BUN_INSTALL_CACHE_DIR=$env:RUNNER_TEMP\bun-install-cache" >> $env:GITHUB_ENV'
+
       - name: Install dependencies
         run: bun install --frozen-lockfile --ignore-scripts --filter '!@synara/marketing'
 
@@ -193,13 +199,12 @@ jobs:
       # Stages everything the build reads besides the portable outputs, the
       # icon catalog and signing inputs (scripts/build-desktop-artifact.ts
       # --prepare-only: resources, Cua, native helpers, cloudflared and the
-      # frozen production install) while the waits below run. It receives no
+      # production install) while the waits below run. It receives no
       # signing secret, its stages stay serial, and `Wait for the prepared
-      # desktop stage` fails the job before packaging if it failed. Windows keeps
-      # its single build step.
+      # desktop stage` fails the job before packaging if it failed.
       - name: Prepare desktop stage
         id: prepare_stage
-        if: inputs.platform != 'win' && steps.restore_checkpoint.outcome != 'success'
+        if: steps.restore_checkpoint.outcome != 'success'
         background: true
         shell: bash
         env:
@@ -367,6 +372,7 @@ jobs:
             # collect step below only globs release/. Each matrix leg has its
             # own runner, so a fixed dir is safe.
             --output-dir release
+            --stage-dir "$RUNNER_TEMP/desktop-stage"
             --skip-build
             --keep-stage
             --check-size-budget
@@ -375,11 +381,6 @@ jobs:
 
           if [[ -n "$SOURCE_TAG" ]]; then
             args+=(--source-tag "$SOURCE_TAG")
-          fi
-
-          # macOS and Linux package the stage `Prepare desktop stage` built.
-          if [[ "${{ inputs.platform }}" != "win" ]]; then
-            args+=(--stage-dir "$RUNNER_TEMP/desktop-stage")
           fi
 
           has_all() {

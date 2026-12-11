@@ -687,6 +687,16 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.ref }}
 
+      # Each packaging leg uploads only after its own startup smoke passed.
+      - name: Download qualified desktop artifacts
+        id: desktop_assets
+        background: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-assets
+
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
@@ -699,14 +709,6 @@ jobs:
 
       - name: Install release script dependencies
         run: bun install --frozen-lockfile --ignore-scripts --filter @synara/scripts --production
-
-      # Each packaging leg uploads only after its own startup smoke passed.
-      - name: Download qualified desktop artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: desktop-*
-          merge-multiple: true
-          path: release-assets
 
       - name: Download server tarball
         if: needs.preflight.outputs.build_server == 'true'
@@ -739,6 +741,9 @@ jobs:
               sha256sum --check --strict "$runtime.sha256"
             done
           done
+
+      - name: Wait for qualified desktop assets
+        wait: desktop_assets
 
       - name: Merge macOS updater manifests
         if: needs.preflight.outputs.desktop_flavor != 'remote'

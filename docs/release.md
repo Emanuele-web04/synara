@@ -25,10 +25,10 @@ version, release notes and lockfile are final.
   compile) and native artifact jobs.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
-  On macOS and Linux, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
-  stages Cua, the native helpers, cloudflared and the production install while
-  the job still waits for the portable build and the icon catalog; packaging
-  then continues from that stage with `--stage-dir DIR` (see
+  On every platform, `build-desktop-artifact.ts --prepare-only --stage-dir DIR`
+  stages cloudflared, production dependencies and platform-specific resources
+  while the job waits for the portable build and any macOS icon catalog.
+  Packaging then continues from that stage with `--stage-dir DIR` (see
   [CI setup](../.github/CI.md#desktop-stage-prepared-during-the-waits)).
   The prepare phase receives no signing input. Local builds keep using one
   invocation.
