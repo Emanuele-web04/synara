@@ -52,6 +52,7 @@ describe("canMoveThreadToProject", () => {
         sourceProject: source,
         workspacePaths: emptyPaths,
         isCoordinatorThread: false,
+        mayBelongToGroup: false,
       }),
     ).toBe(true);
   });
@@ -64,6 +65,7 @@ describe("canMoveThreadToProject", () => {
         sourceProject: hubSource,
         workspacePaths: emptyPaths,
         isCoordinatorThread: false,
+        mayBelongToGroup: false,
       }),
     ).toBe(false);
     expect(
@@ -72,6 +74,7 @@ describe("canMoveThreadToProject", () => {
         sourceProject: source,
         workspacePaths: emptyPaths,
         isCoordinatorThread: true,
+        mayBelongToGroup: false,
       }),
     ).toBe(false);
     expect(
@@ -80,6 +83,19 @@ describe("canMoveThreadToProject", () => {
         sourceProject: source,
         workspacePaths: emptyPaths,
         isCoordinatorThread: false,
+        mayBelongToGroup: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses threads that are or may be hub members", () => {
+    expect(
+      canMoveThreadToProject({
+        thread: makeThread(),
+        sourceProject: source,
+        workspacePaths: emptyPaths,
+        isCoordinatorThread: false,
+        mayBelongToGroup: true,
       }),
     ).toBe(false);
   });

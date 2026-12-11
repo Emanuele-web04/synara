@@ -1,9 +1,9 @@
 // FILE: moveThreadToProject.ts
 // Purpose: Move an ordinary thread between ordinary projects from the sidebar thread menu.
 // Layer: Web domain helper
-// Why: The server validates the same rules inside `thread.meta.update`; these helpers keep
-//      the menu listing and the dispatch path in one place so the menu cannot offer a move
-//      the decider would reject.
+// Why: The server remains authoritative inside `thread.meta.update`; these helpers keep
+//      target listing, structural exclusions, and dispatch in one place so the menu does not
+//      offer a move it already knows is impossible.
 
 import type { ProjectId, ThreadId } from "@synara/contracts";
 
@@ -30,17 +30,20 @@ export function resolveMoveToProjectTargets(input: {
 
 /**
  * Threads may leave ordinary projects only: hub, Studio, and chat containers own their
- * chats, and coordinator/subagent threads stay with the structure that spawned them.
+ * chats, and hub members plus coordinator/subagent threads stay with the structure that
+ * spawned them.
  */
 export function canMoveThreadToProject(input: {
   readonly thread: Pick<Thread, "parentThreadId">;
   readonly sourceProject: Project | null | undefined;
   readonly workspacePaths: ServerWorkspacePaths;
   readonly isCoordinatorThread: boolean;
+  readonly mayBelongToGroup: boolean;
 }): boolean {
   return (
     input.thread.parentThreadId == null &&
     !input.isCoordinatorThread &&
+    !input.mayBelongToGroup &&
     isOrdinarySpaceProject(input.sourceProject, input.workspacePaths)
   );
 }

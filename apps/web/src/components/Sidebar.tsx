@@ -3973,19 +3973,17 @@ export default function Sidebar() {
       });
       // Group actions only make sense for threads in ordinary (non-group)
       // projects; group threads, workers included, already belong to a group.
-      const canUseHubActions =
-        GROUPS_ON &&
-        !mayBelongToGroup({
-          threadId,
-          projectId: thread.projectId,
-          creationSource: thread.creationSource,
-          sourceThreadId: thread.sourceThreadId,
-          groupProjectIds: groupProjectIdSet,
-          summariesByProjectId,
-          coordinatorThreadIds,
-          membersLoaded,
-        }) &&
-        !thread.parentThreadId;
+      const threadMayBelongToGroup = mayBelongToGroup({
+        threadId,
+        projectId: thread.projectId,
+        creationSource: thread.creationSource,
+        sourceThreadId: thread.sourceThreadId,
+        groupProjectIds: groupProjectIdSet,
+        summariesByProjectId,
+        coordinatorThreadIds,
+        membersLoaded,
+      });
+      const canUseHubActions = GROUPS_ON && !threadMayBelongToGroup && !thread.parentThreadId;
       // Paused and archived groups can't run a coordinator turn, so they
       // aren't move targets — the server refuses the turn either way.
       const eligibleGroups = canUseHubActions
@@ -4027,6 +4025,7 @@ export default function Sidebar() {
         sourceProject: projects.find((project) => project.id === thread.projectId),
         workspacePaths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
         isCoordinatorThread: coordinatorThreadIds.has(threadId),
+        mayBelongToGroup: threadMayBelongToGroup,
       })
         ? resolveMoveToProjectTargets({
             projects: ordinarySpaceProjects,
@@ -4150,8 +4149,8 @@ export default function Sidebar() {
               ]
             : []),
           ...extraItems,
-          ...moveToProjectItems,
           ...hubItems,
+          ...moveToProjectItems,
           // Subagent threads are archived and restored through their parent
           // (thread.archive cascades); archiving one alone would strand it with
           // no sidebar or Archived-panel row to restore it from.
