@@ -88,7 +88,7 @@ function AccountStatusUnknownFooter({
             <span className="text-ui font-medium text-foreground">{label}</span>
             <span className="text-ui-sm leading-snug text-muted-foreground">
               {unavailable
-                ? "Synara could not reach your account. Your session is still stored on this machine."
+                ? "Synara could not check your sign-in status."
                 : "Reaching your account…"}
             </span>
           </div>

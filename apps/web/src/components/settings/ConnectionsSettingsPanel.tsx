@@ -91,7 +91,7 @@ export function ConnectionsSettingsPanel({
           }
           description={
             account.statusUnavailable
-              ? "Synara could not reach your account. Your session is still stored on this computer."
+              ? "Synara could not check your sign-in status."
               : "Reaching your account…"
           }
           actions={
