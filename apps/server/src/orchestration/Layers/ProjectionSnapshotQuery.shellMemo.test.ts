@@ -1,4 +1,4 @@
-import { OrchestrationShellSnapshot } from "@synara/contracts";
+import { OrchestrationShellSnapshot, ServerSettingsError } from "@synara/contracts";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -9,6 +9,9 @@ import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts"
 import {
   OrchestrationProjectionSnapshotQueryLive,
   REQUIRED_SNAPSHOT_PROJECTORS,
+  SHELL_SNAPSHOT_REVISION_SQL,
+  SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS,
+  SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS,
 } from "./ProjectionSnapshotQuery.ts";
 
 const now = "2026-11-13T10:00:00.000Z";
@@ -172,7 +175,7 @@ it.layer(
     }),
   );
 
-  it.effect("rebuilds when a session column outside the activity pair changes", () =>
+  it.effect("rebuilds when the sessions projector writes a column outside the pair", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
@@ -182,25 +185,32 @@ it.layer(
         (thread_id, status, provider_name, runtime_mode, last_activity_at, last_error, updated_at)
         VALUES ('memo-session-field', 'running', 'codex', 'full-access', ${now}, NULL, ${now})`;
       yield* setProjectionFence(4);
+      const advanceSessionsCursor = (sequence: number) =>
+        sql`INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
+          VALUES ('projection.thread-sessions', ${sequence}, ${now})
+          ON CONFLICT (projector) DO UPDATE SET last_applied_sequence = excluded.last_applied_sequence`;
 
       const first = yield* query.getShellSnapshot();
       assert.isNull(first.threads[0]?.session?.lastError ?? null);
 
+      // Every column outside the activity pair is written only by the sessions
+      // projector, in the transaction that moves its cursor.
       yield* sql`UPDATE projection_thread_sessions SET last_error = ''
         WHERE thread_id = 'memo-session-field'`;
+      yield* advanceSessionsCursor(5);
       const invalid = yield* query.getShellSnapshot().pipe(Effect.flip);
       assert.equal(invalid._tag, "PersistenceDecodeError");
 
-      // No cursor, no timestamp, no activity column: the digest has to cover the row.
       yield* sql`UPDATE projection_thread_sessions SET last_error = 'provider crashed'
         WHERE thread_id = 'memo-session-field'`;
+      yield* advanceSessionsCursor(6);
       const after = yield* query.getShellSnapshot();
       assert.notStrictEqual(after, first);
       assert.equal(after.threads[0]?.session?.lastError, "provider crashed");
     }),
   );
 
-  it.effect("rebuilds when a stored PR link is retitled to a value of the same length", () =>
+  it.effect("rebuilds when a projected PR link retitle moves the threads cursor", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
@@ -213,12 +223,38 @@ it.layer(
       const before = yield* query.getShellSnapshot();
       assert.equal(before.threads[0]?.lastKnownPr?.title, "Add temp files");
 
-      // Same byte length, different content: a count and a length sum cannot see it.
+      // The link columns are written at runtime only by the threads projector, in
+      // the transaction that moves its cursor (their backfill is a migration).
       yield* sql`UPDATE projection_threads SET last_known_pr_json = ${lastKnownPrJson("Add temp filez")}
         WHERE thread_id = 'memo-retitle'`;
+      yield* sql`INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
+        VALUES ('projection.threads', 5, ${now})`;
       const after = yield* query.getShellSnapshot();
       assert.notStrictEqual(after, before);
       assert.equal(after.threads[0]?.lastKnownPr?.title, "Add temp filez");
+    }),
+  );
+
+  it.effect("keeps the entry across tool marks and provider ids the shell never reads", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-tools");
+      yield* sql`INSERT INTO projection_thread_sessions
+        (thread_id, status, provider_name, runtime_mode, last_activity_at, updated_at)
+        VALUES ('memo-tools', 'running', 'codex', 'full-access', ${now}, ${now})`;
+      yield* setProjectionFence(4);
+
+      const before = yield* query.getShellSnapshot();
+      yield* sql`INSERT INTO projection_thread_active_tools
+        (thread_id, item_id, turn_id, started_at, started_event_id)
+        VALUES ('memo-tools', 'tool-1', NULL, ${later}, 'event-1')`;
+      yield* sql`UPDATE projection_thread_sessions
+        SET provider_session_id = 'provider-session', provider_thread_id = 'provider-thread'
+        WHERE thread_id = 'memo-tools'`;
+      assert.strictEqual(yield* query.getShellSnapshot(), before);
+      yield* sql`DELETE FROM projection_thread_active_tools`;
     }),
   );
 
@@ -380,18 +416,119 @@ it.layer(
     }),
   );
 
-  it.effect("retains a single entry, so a variant switch rebuilds instead of multiplying", () =>
+  it.effect("keeps one entry per payload shape, so the two readers never evict each other", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       yield* clearShell;
-      yield* seedThread("memo-single");
+      yield* seedThread("memo-slots");
       yield* setProjectionFence(4);
 
-      const firstPlain = yield* query.getShellSnapshot();
-      yield* query.getShellSnapshot({ includeLatestReplyPreview: true });
-      const secondPlain = yield* query.getShellSnapshot();
-      assert.notStrictEqual(secondPlain, firstPlain);
-      assert.equal(bytesOf(secondPlain), bytesOf(firstPlain));
+      const plain = yield* query.getShellSnapshot();
+      const preview = yield* query.getShellSnapshot({ includeLatestReplyPreview: true });
+      assert.strictEqual(yield* query.getShellSnapshot(), plain);
+      assert.strictEqual(
+        yield* query.getShellSnapshot({ includeLatestReplyPreview: true }),
+        preview,
+      );
+
+      // A change still reaches both shapes.
+      yield* setProjectionFence(5);
+      assert.notStrictEqual(yield* query.getShellSnapshot(), plain);
+      assert.notStrictEqual(
+        yield* query.getShellSnapshot({ includeLatestReplyPreview: true }),
+        preview,
+      );
+    }),
+  );
+
+  it.effect("neither serves nor keeps an entry while the memo is suspended", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      assert.isDefined(query.withShellSnapshotMemoSuspended);
+      yield* clearShell;
+      yield* seedThread("memo-suspended");
+      yield* setProjectionFence(4);
+      const before = yield* query.getShellSnapshot();
+
+      const during = yield* query.withShellSnapshotMemoSuspended!(
+        Effect.gen(function* () {
+          // Repair replays rows behind cursors that land back where they were.
+          yield* sql`UPDATE projection_threads SET title = 'Replaying'
+            WHERE thread_id = 'memo-suspended'`;
+          const first = yield* query.getShellSnapshot();
+          assert.equal(first.threads[0]?.title, "Replaying");
+          const second = yield* query.getShellSnapshot();
+          assert.notStrictEqual(second, first);
+          yield* sql`UPDATE projection_threads SET title = 'Repaired'
+            WHERE thread_id = 'memo-suspended'`;
+          return second;
+        }),
+      );
+      assert.notStrictEqual(during, before);
+
+      // Nothing loaded during the suspension survives it, and memoizing resumes.
+      const after = yield* query.getShellSnapshot();
+      assert.equal(after.threads[0]?.title, "Repaired");
+      assert.notStrictEqual(after, during);
+      assert.strictEqual(yield* query.getShellSnapshot(), after);
+    }),
+  );
+
+  it.effect("ends the suspension when the suspended work fails", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* clearShell;
+      yield* seedThread("memo-suspended-failure");
+      yield* setProjectionFence(4);
+      const before = yield* query.getShellSnapshot();
+
+      const failed = yield* query.withShellSnapshotMemoSuspended!(
+        sql`UPDATE projection_threads SET title = 'Partial replay'
+            WHERE thread_id = 'memo-suspended-failure'`.pipe(
+          Effect.andThen(Effect.fail("repair failed" as const)),
+        ),
+      ).pipe(Effect.flip);
+      assert.equal(failed, "repair failed");
+
+      const after = yield* query.getShellSnapshot();
+      assert.notStrictEqual(after, before);
+      assert.equal(after.threads[0]?.title, "Partial replay");
+      assert.strictEqual(yield* query.getShellSnapshot(), after);
+    }),
+  );
+
+  it.effect("reads the revision without scanning messages, turns, or activities", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const plan = yield* sql.unsafe<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${SHELL_SNAPSHOT_REVISION_SQL}`,
+      );
+      const tables = plan.map((row) => row.detail).join("\n");
+      for (const table of [
+        "projection_thread_messages",
+        "projection_turns",
+        "projection_thread_activities",
+      ]) {
+        assert.notInclude(tables, table);
+      }
+    }),
+  );
+
+  it.effect("classifies every session column as digested or left to the cursor", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const columns = yield* sql<{ name: string }>`
+        SELECT name FROM pragma_table_info('projection_thread_sessions') ORDER BY name`;
+      // A new session column must join one list: the revision digests the first.
+      assert.deepEqual(
+        columns.map((column) => column.name),
+        [
+          ...SHELL_SNAPSHOT_SESSION_REVISION_COLUMNS,
+          ...SHELL_SNAPSHOT_SESSION_CURSOR_COLUMNS,
+        ].toSorted(),
+      );
     }),
   );
 
@@ -453,6 +590,61 @@ it.layer(
       assert.deepEqual(stream.threads, []);
       assert.equal(stream.snapshotSequence, 0);
       assert.isFalse(stream.requiresEmptyProjectShellRepair ?? false);
+    }),
+  );
+});
+
+// The memo reads the settings revision through getSnapshot; the load decodes with
+// getSettings. Failing only the former isolates a failed memo-key read.
+const settingsSnapshotFaults = { calls: 0, failOnCall: 0 };
+
+const FaultySettingsSnapshotLive = Layer.effect(
+  ServerSettingsService,
+  Effect.gen(function* () {
+    const settings = yield* ServerSettingsService;
+    return {
+      ...settings,
+      getSnapshot: Effect.suspend(() => {
+        settingsSnapshotFaults.calls += 1;
+        return settingsSnapshotFaults.calls === settingsSnapshotFaults.failOnCall
+          ? Effect.fail(
+              new ServerSettingsError({ settingsPath: "<memory>", detail: "settings unreadable" }),
+            )
+          : settings.getSnapshot;
+      }),
+    };
+  }),
+).pipe(Layer.provide(ServerSettingsService.layerTest()));
+
+it.layer(
+  OrchestrationProjectionSnapshotQueryLive.pipe(
+    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provideMerge(FaultySettingsSnapshotLive),
+  ),
+)("ProjectionSnapshotQuery shell snapshot memo key failures", (it) => {
+  it.effect("serves the load and skips memoizing when a key read fails", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      yield* clearShell;
+      yield* seedThread("memo-key-failure");
+      yield* setProjectionFence(4);
+
+      // Before the load: the call still succeeds, unmemoized.
+      settingsSnapshotFaults.calls = 0;
+      settingsSnapshotFaults.failOnCall = 1;
+      const beforeFailure = yield* query.getShellSnapshot();
+      assert.equal(beforeFailure.threads[0]?.title, "Thread memo-key-failure");
+
+      // After a successful load (the retain check): the call still succeeds and
+      // nothing is kept, so the next call rebuilds.
+      settingsSnapshotFaults.calls = 0;
+      settingsSnapshotFaults.failOnCall = 2;
+      const afterFailure = yield* query.getShellSnapshot();
+      assert.notStrictEqual(afterFailure, beforeFailure);
+      settingsSnapshotFaults.failOnCall = 0;
+      const rebuilt = yield* query.getShellSnapshot();
+      assert.notStrictEqual(rebuilt, afterFailure);
+      assert.strictEqual(yield* query.getShellSnapshot(), rebuilt);
     }),
   );
 });

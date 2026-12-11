@@ -3764,6 +3764,69 @@ describe("OrchestrationEngine", () => {
     }
   });
 
+  it("never serves the pre-repair shell snapshot to a reader while repair finishes", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, snapshotQuery, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
+    try {
+      const projectId = asProjectId("repair-window-project");
+      const threadId = ThreadId.makeUnsafe("repair-window-thread");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("repair-window-project"),
+          projectId,
+          title: "Repair window",
+          workspaceRoot: "/tmp/repair-window",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(
+        engine.dispatch({
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("repair-window-thread"),
+          threadId,
+          projectId,
+          title: "Journal title",
+          modelSelection: { provider: "codex", model: "gpt-5-codex" },
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: null,
+          worktreePath: null,
+          createdAt: now(),
+        }),
+      );
+      await system.run(projectionPipeline.bootstrap);
+      await system.run(sql`UPDATE projection_threads SET title = 'Drifted title'
+        WHERE thread_id = ${threadId}`);
+      const drifted = await system.run(snapshotQuery.getShellSnapshot());
+      expect(drifted.threads.map((thread) => thread.title)).toEqual(["Drifted title"]);
+
+      // A reader (say a reconnecting subscribeShell) arrives after replay has landed
+      // every cursor back where it was, before repair verifies its fence and ends.
+      const readsDuringRepair: Array<ReadonlyArray<string>> = [];
+      Object.assign(projectionPipeline, {
+        bootstrap: originalBootstrap.pipe(
+          Effect.andThen(snapshotQuery.getShellSnapshot()),
+          Effect.tap((snapshot) =>
+            Effect.sync(() => readsDuringRepair.push(snapshot.threads.map((t) => t.title))),
+          ),
+          Effect.asVoid,
+        ),
+      });
+      await system.run(engine.repairState());
+
+      expect(readsDuringRepair).toEqual([["Journal title"]]);
+      const repaired = await system.run(snapshotQuery.getShellSnapshot());
+      expect(repaired.threads.map((thread) => thread.title)).toEqual(["Journal title"]);
+      expect(await system.run(snapshotQuery.getShellSnapshot())).toBe(repaired);
+    } finally {
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
+    }
+  });
+
   it("retires an empty existing project when re-adding the same workspace root", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;

@@ -46,10 +46,17 @@ const PROJECTION_TABLES = [
   "projection_projects",
 ] as const;
 
+// The layer, and so its shell snapshot memo, is shared by every test in this file, and
+// the tests write projection rows directly, behind cursors that do not move.
+const resetShellSnapshotMemo = Effect.flatMap(
+  Effect.service(ProjectionSnapshotQuery),
+  (query) => query.invalidateShellSnapshotMemo?.() ?? Effect.void,
+);
+
 const clearProjection = (sql: SqlClient.SqlClient) =>
   Effect.forEach(PROJECTION_TABLES, (table) => sql.unsafe(`DELETE FROM ${table}`), {
     discard: true,
-  });
+  }).pipe(Effect.andThen(resetShellSnapshotMemo));
 
 /** Seeds `project-<key>` holding one live `thread-<key>`. */
 const seedProjectThread = (
@@ -520,6 +527,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
+      yield* resetShellSnapshotMemo;
       const now = "2026-10-06T10:00:00.000Z";
       yield* sql`INSERT INTO projection_projects
         (project_id, title, workspace_root, scripts_json, additional_folders_json, created_at, updated_at)
@@ -591,6 +599,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
+      yield* resetShellSnapshotMemo;
       const now = "2026-10-04T10:00:00.000Z";
       yield* sql`INSERT INTO projection_projects
         (project_id, title, workspace_root, scripts_json, created_at, updated_at)
@@ -638,6 +647,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
+      yield* resetShellSnapshotMemo;
       const now = "2026-09-16T10:00:00.000Z";
       const threadId = asThreadId("cache-review-thread");
       const review: PendingClaudeCacheReview = {
@@ -711,6 +721,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       Effect.gen(function* () {
         const query = yield* ProjectionSnapshotQuery;
         const sql = yield* SqlClient.SqlClient;
+        yield* resetShellSnapshotMemo;
         yield* sql`DELETE FROM projection_projects`;
         yield* sql`DELETE FROM projection_threads`;
         yield* sql`DELETE FROM projection_state`;
@@ -819,6 +830,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       Effect.gen(function* () {
         const query = yield* ProjectionSnapshotQuery;
         const sql = yield* SqlClient.SqlClient;
+        yield* resetShellSnapshotMemo;
         yield* sql`DELETE FROM projection_threads`;
         yield* sql`DELETE FROM projection_projects`;
         yield* sql`DELETE FROM projection_state`;
@@ -876,6 +888,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     Effect.gen(function* () {
       const snapshotQuery = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
+      yield* resetShellSnapshotMemo;
 
       yield* sql`DELETE FROM projection_threads`;
       yield* sql`DELETE FROM projection_projects`;
@@ -922,6 +935,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
     Effect.gen(function* () {
       const snapshotQuery = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
+      yield* resetShellSnapshotMemo;
       yield* sql`DELETE FROM projection_threads`;
       yield* sql`DELETE FROM projection_projects`;
       yield* sql`DELETE FROM projection_spaces`;
@@ -2130,6 +2144,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         UPDATE projection_threads SET pull_requests_json = ${JSON.stringify([second])}
         WHERE thread_id = 'thread-pr'
       `;
+      yield* resetShellSnapshotMemo;
       const relinked = yield* snapshotQuery.getShellSnapshot();
       assert.deepEqual(
         relinked.threads[0]?.pullRequests?.map((link) => [link.source, link.pullRequest.number]),
@@ -2142,6 +2157,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
         SET pull_requests_json = ${JSON.stringify([second, { source: "future-source" }])}
         WHERE thread_id = 'thread-pr'
       `;
+      yield* resetShellSnapshotMemo;
       const undecodable = yield* snapshotQuery.getShellSnapshot();
       assert.deepEqual(
         undecodable.threads[0]?.pullRequests?.map((link) => [link.source, link.pullRequest.number]),
@@ -2205,6 +2221,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       Effect.gen(function* () {
         const query = yield* ProjectionSnapshotQuery;
         const sql = yield* SqlClient.SqlClient;
+        yield* resetShellSnapshotMemo;
         const now = "2026-11-13T10:00:00.000Z";
         yield* sql`INSERT INTO projection_projects
           (project_id, title, workspace_root, scripts_json, created_at, updated_at)
@@ -2319,6 +2336,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       Effect.gen(function* () {
         const query = yield* ProjectionSnapshotQuery;
         const sql = yield* SqlClient.SqlClient;
+        yield* resetShellSnapshotMemo;
         yield* sql`INSERT INTO projection_projects
           (project_id, title, workspace_root, scripts_json, created_at, updated_at)
           VALUES ('reply-preview-project', 'Reply preview', '/tmp/reply-preview', '[]',
