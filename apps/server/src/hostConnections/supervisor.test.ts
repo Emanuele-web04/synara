@@ -227,3 +227,28 @@ it("retries attention states no less often than every five minutes", () => {
     60, 120, 240, 300, 300,
   ]);
 });
+
+it("backs off to 30s polling when no desired hosts are configured", async () => {
+  vi.useFakeTimers();
+  const registry = new HostConnectionRegistry();
+  const list = vi.fn(async () => ({ connections: [], desiredHosts: [] }));
+  const port: HostConnectionsPort = {
+    connect: vi.fn(),
+    disconnect: async () => {},
+    list,
+  };
+  const stop = superviseHostConnections(port, registry);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(list).toHaveBeenCalledTimes(2);
+    // Once two consecutive polls see zero desired hosts, polling backs off to 30s.
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});

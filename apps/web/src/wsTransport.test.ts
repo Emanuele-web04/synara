@@ -3507,6 +3507,47 @@ describe("WsTransport", () => {
     }
   });
 
+  it("holds a request deadline until its start settles", async () => {
+    vi.useFakeTimers();
+    try {
+      let start: () => void = noop;
+      const held = makeRequestAbortScope(
+        { timeoutMs: 25 },
+        new Promise<void>((resolve) => {
+          start = resolve;
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(held.signal?.aborted).toBe(false);
+
+      start();
+      await vi.advanceTimersByTimeAsync(24);
+      expect(held.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(held.didTimeout()).toBe(true);
+      held.cleanup();
+
+      const external = new AbortController();
+      const cancelled = makeRequestAbortScope(
+        { timeoutMs: 25, signal: external.signal },
+        new Promise<void>(() => {}),
+      );
+      external.abort(new Error("cancelled by caller"));
+      expect(cancelled.signal?.aborted).toBe(true);
+      expect(cancelled.didTimeout()).toBe(false);
+      cancelled.cleanup();
+
+      // A scope released before its start settles never arms a timer.
+      const released = makeRequestAbortScope({ timeoutMs: 25 }, Promise.resolve());
+      released.cleanup();
+      await vi.advanceTimersByTimeAsync(25);
+      expect(released.signal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the shared lifecycle stream while either lifecycle channel is active", () => {
     expect(shouldKeepServerLifecycleStream(new Set([WS_CHANNELS.serverWelcome]))).toBe(true);
     expect(shouldKeepServerLifecycleStream(new Set([WS_CHANNELS.serverMaintenanceUpdated]))).toBe(
@@ -3986,6 +4027,49 @@ describe("WsTransport", () => {
 
     expect(listener).not.toHaveBeenCalled();
   });
+});
+
+it("starts a request deadline only once the desktop backend is ready", async () => {
+  vi.useFakeTimers();
+  bindWindowTimersToCurrentGlobals();
+  let markReady: () => void = noop;
+  const ready = new Promise<void>((resolve) => {
+    markReady = resolve;
+  });
+  Object.assign(window, {
+    desktopBridge: { whenBackendReady: () => ready, getWsUrl: () => "ws://127.0.0.1:53036" },
+  });
+  const transport = new WsTransport();
+  Object.assign(transport as unknown as WsTransportInternals, {
+    getClient: async () => {
+      await ready;
+      return { [WS_METHODS.serverGetEnvironment]: () => Effect.never };
+    },
+    getClientRuntime: () => ({ runPromise: Effect.runPromise }),
+  });
+  try {
+    const settled = vi.fn();
+    const verdict = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
+    void verdict.then(settled);
+
+    // A database backup before an upgrade can outlast the deadline many times over.
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(settled).not.toHaveBeenCalled();
+
+    markReady();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await verdict).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });
+
+    // Once the backend is up, later requests keep the ordinary deadline.
+    const later = transport.request(WS_METHODS.serverGetEnvironment).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await later).toMatchObject({ code: "WS_REQUEST_TIMEOUT" });
+  } finally {
+    await transport.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it("times out a stuck unary request with the default deadline and retry guidance", async () => {

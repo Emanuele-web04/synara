@@ -1152,6 +1152,58 @@ describe("createAccountUsageReporter", () => {
     );
   });
 
+  it("honors a flushNow that arrives while a backed-off debounced flush is running", async () => {
+    await runReporterTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedUsageFixture(sql);
+
+        let failPushes = true;
+        let signInGate: Promise<void> | undefined;
+        let markGateReached: (() => void) | undefined;
+        const gateReached = new Promise<void>((resolve) => {
+          markGateReached = resolve;
+        });
+        const successfulPushes: PushUsageRequest[] = [];
+        const { reporter } = makeReporterHarness(sql, {
+          debounceMs: 5,
+          isSignedIn: async () => {
+            if (signInGate) {
+              markGateReached?.();
+              await signInGate;
+            }
+            return true;
+          },
+          push: async (request) => {
+            if (failPushes) throw new Error("service unavailable");
+            successfulPushes.push(request);
+          },
+        });
+
+        // The construction-time catch-up fails and starts the failure backoff.
+        yield* Effect.promise(() => sleep(100));
+        expect((yield* readSyncState(sql))?.lastFailureAt).not.toBeNull();
+
+        // An ordinary debounced flush is running when the sign-in nudge arrives.
+        let releaseSignIn: (() => void) | undefined;
+        signInGate = new Promise<void>((resolve) => {
+          releaseSignIn = resolve;
+        });
+        reporter.notifyActivity();
+        yield* Effect.promise(() => gateReached);
+        signInGate = undefined;
+        failPushes = false;
+        const nudge = reporter.flushNow();
+        releaseSignIn?.();
+        yield* Effect.promise(() => nudge);
+
+        // The running flush skipped for the backoff; the nudge still pushed.
+        expect(successfulPushes).toHaveLength(1);
+        reporter.stop();
+      }),
+    );
+  });
+
   it("logs slow local work at most once per interval, with only its duration and window", async () => {
     await runReporterTest(
       Effect.gen(function* () {

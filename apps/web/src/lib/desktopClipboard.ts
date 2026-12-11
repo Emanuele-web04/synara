@@ -2,13 +2,16 @@
 // Purpose: Tiny renderer-side wrapper for desktop clipboard image writes exposed by
 // Electron preload. Browser-only clipboard fallbacks live with the calling feature.
 // Layer: Web desktop bridge utility
-// Exports: copyPngBlobToDesktopClipboard
+// Exports: hasDesktopPngClipboard, copyPngBlobToDesktopClipboard
+
+const desktopPngWriter = () =>
+  typeof window === "undefined" ? undefined : window.desktopBridge?.clipboard?.writeImagePngDataUrl;
+
+/** Whether the desktop app can write PNGs itself, without the page's focus or a user gesture. */
+export const hasDesktopPngClipboard = () => desktopPngWriter() !== undefined;
 
 export async function copyPngBlobToDesktopClipboard(blob: Blob): Promise<boolean> {
-  const writeImagePngDataUrl =
-    typeof window === "undefined"
-      ? undefined
-      : window.desktopBridge?.clipboard?.writeImagePngDataUrl;
+  const writeImagePngDataUrl = desktopPngWriter();
   if (!writeImagePngDataUrl) {
     return false;
   }

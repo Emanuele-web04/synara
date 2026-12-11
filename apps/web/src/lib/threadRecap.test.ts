@@ -11,6 +11,7 @@ import {
   deriveThreadRecapSource,
   persistThreadRecapCache,
   readPersistedThreadRecapCache,
+  releaseSupersededThreadRecapStatus,
   resolveThreadRecapIdleMs,
   shouldScheduleThreadRecapGeneration,
   upsertPersistedThreadRecap,
@@ -239,6 +240,35 @@ describe("shouldScheduleThreadRecapGeneration", () => {
         failedSourceSignature: schedulableInput.sourceSignature,
       }),
     ).toBe(false);
+  });
+});
+
+describe("releaseSupersededThreadRecapStatus", () => {
+  const pendingEntry = {
+    text: "Earlier recap",
+    coveredMessageId: "message-1",
+    sourceSignature: "signature-1",
+    status: "pending" as const,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("returns a stranded pending entry to idle and keeps the cached recap", () => {
+    expect(releaseSupersededThreadRecapStatus(pendingEntry, false)).toEqual({
+      ...pendingEntry,
+      status: "idle",
+    });
+  });
+
+  it("leaves the entry to a newer request that is still in flight", () => {
+    expect(releaseSupersededThreadRecapStatus(pendingEntry, true)).toBe(pendingEntry);
+  });
+
+  it("does not touch entries that are not pending", () => {
+    const errorEntry = { ...pendingEntry, status: "error" as const };
+    const idleEntry = { ...pendingEntry, status: "idle" as const };
+    expect(releaseSupersededThreadRecapStatus(errorEntry, false)).toBe(errorEntry);
+    expect(releaseSupersededThreadRecapStatus(idleEntry, false)).toBe(idleEntry);
+    expect(releaseSupersededThreadRecapStatus(undefined, false)).toBeUndefined();
   });
 });
 

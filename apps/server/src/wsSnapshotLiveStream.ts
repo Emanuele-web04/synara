@@ -115,6 +115,13 @@ export type SnapshotLiveStreamItem<Snapshot> =
   | { readonly kind: "event"; readonly event: OrchestrationEvent }
   | { readonly kind: "replay"; readonly events: ReadonlyArray<OrchestrationEvent> };
 
+// Each subscription builds its own finite prelude. The live tail can retain
+// its stream object indefinitely, so transfer the value on the only pull.
+function emitBootstrapOnce<A>(value: A): Stream.Stream<A> {
+  const pending = [value];
+  return Stream.fromEffect(Effect.sync(() => pending.pop()!));
+}
+
 export interface ResnapshotReport {
   readonly snapshotSequence: number;
   readonly highWaterSequence: number;
@@ -345,7 +352,10 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
               input.batchReplay === true
                 ? resumeRows.length === 0
                   ? Stream.empty
-                  : Stream.succeed({ kind: "replay", events: [...resumeRows] })
+                  : emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({
+                      kind: "replay",
+                      events: [...resumeRows],
+                    })
                 : Stream.fromIterable(resumeRows).pipe(
                     Stream.map(
                       (event): SnapshotLiveStreamItem<Snapshot> => ({ kind: "event", event }),
@@ -403,7 +413,7 @@ export function makeCursorSafeSnapshotLiveStream<Snapshot, E>(input: {
       return Stream.concat(
         finite(
           Stream.concat(
-            Stream.succeed<SnapshotLiveStreamItem<Snapshot>>({ kind: "snapshot", snapshot }),
+            emitBootstrapOnce<SnapshotLiveStreamItem<Snapshot>>({ kind: "snapshot", snapshot }),
             replay,
           ),
         ),

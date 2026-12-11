@@ -1257,7 +1257,8 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
         }
         entry.hasHandledExit = true;
         window.setTimeout(() => {
-          if (!entry.hasHandledExit) {
+          // A runtime disposed during this tick no longer owns the session.
+          if (entry.disposed || !entry.hasHandledExit) {
             return;
           }
           entry.callbacks.onSessionExited();

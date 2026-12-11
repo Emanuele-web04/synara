@@ -98,6 +98,25 @@ export const McpConnectorConnectInput = Schema.Union([
 ]);
 export type McpConnectorConnectInput = typeof McpConnectorConnectInput.Type;
 
+/**
+ * Signs in again to a saved remote connector, the way Settings does: a catalog
+ * connector by its preset, any other by the URL this computer saved for it.
+ */
+export const McpConnectorReconnectInput = Schema.Struct({
+  connectorId: McpConnectorId,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type McpConnectorReconnectInput = typeof McpConnectorReconnectInput.Type;
+
+/**
+ * What `server.connectMcpConnector` takes. A paired device reconnects by id,
+ * since it sees each connector's URL cut to its origin.
+ */
+export const McpConnectorConnectRequest = Schema.Union([
+  McpConnectorConnectInput,
+  McpConnectorReconnectInput,
+]);
+export type McpConnectorConnectRequest = typeof McpConnectorConnectRequest.Type;
+
 /** Connect failed because the server needs the user's own OAuth app. */
 export const MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE = "mcp-connector-client-required";
 
