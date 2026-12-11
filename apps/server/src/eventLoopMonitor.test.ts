@@ -243,3 +243,52 @@ it("handles delayed native sampling without counting the same stall twice", () =
   monitor.sample();
   expect(monitor.getSnapshot().stallWindowCount).toBe(2);
 });
+
+it("detects a stall entirely between idle reporting ticks", () => {
+  vi.useFakeTimers();
+  let now = 0;
+  let utilization = 0;
+  let activeMs = 0;
+  const histogram = Object.assign(createHistogram(), {
+    enable: vi.fn(() => true),
+    disable: vi.fn(() => true),
+  });
+  const summaryHistogram = Object.assign(createHistogram(), {
+    enable: vi.fn(() => true),
+    disable: vi.fn(() => true),
+  });
+  const monitor = makeMonitor({
+    histogram,
+    summaryHistogram,
+    backOffWhenIdle: true,
+    now: () => now,
+    readLoop: () => ({ activeMs, utilization }),
+    logger: { warn: vi.fn(), info: vi.fn() },
+  });
+  const stop = startEventLoopMonitor(monitor);
+  try {
+    // 1 startup discard + 3 quiet samples switch to idle reporting.
+    for (let i = 0; i < 4; i++) {
+      now += 1000;
+      vi.advanceTimersByTime(1000);
+    }
+    expect(monitor.isIdle()).toBe(true);
+    expect(histogram.disable).not.toHaveBeenCalled();
+
+    // While idle, the timer backs off to 5s (no tick at +1s).
+    now += 1000;
+    vi.advanceTimersByTime(1000);
+    expect(monitor.isIdle()).toBe(true);
+
+    // A block starts and finishes before the next coarse tick.
+    utilization = 0.44;
+    activeMs = 2200;
+    histogram.record(2_220_000_000);
+    now += 4000;
+    vi.advanceTimersByTime(4000);
+    expect(monitor.isIdle()).toBe(false);
+    expect(monitor.getSnapshot().stallWindowCount).toBe(1);
+  } finally {
+    stop();
+  }
+});
