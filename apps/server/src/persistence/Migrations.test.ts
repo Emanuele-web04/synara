@@ -22,7 +22,7 @@ import ForkSourceMessageMigration from "./Migrations/134_ProjectionThreadsForkSo
 import WorkspaceInitializationMigration from "./Migrations/133_ProjectionTurnsWorkspaceInitialization.ts";
 import UsageLimitRecoveryMigration from "./Migrations/141_ProjectionThreadsUsageLimitRecovery.ts";
 import SessionSteeringMigration from "./Migrations/145_ProjectionThreadSessionSteering.ts";
-import ParallelRunsMigration from "./Migrations/152_ParallelRuns.ts";
+import ParallelRunsMigration from "./Migrations/157_ParallelRuns.ts";
 import SpacesMigration from "./Migrations/079_Spaces.ts";
 import { SqlitePersistenceMemory } from "./Layers/Sqlite.ts";
 
@@ -83,7 +83,7 @@ const tableIndexNames = (sql: SqlClient.SqlClient, tableName: string) =>
 it.effect("adds Parallel Runs after all released migrations", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* runMigrations({ toMigrationInclusive: 151 });
+    yield* runMigrations({ toMigrationInclusive: 156 });
     const releasedTracker = yield* trackerRows(sql);
     assert.notInclude(yield* projectionThreadsColumnNames(sql), "parallel_run_json");
     const now = "2026-10-10T00:00:00.000Z";
@@ -104,10 +104,10 @@ it.effect("adds Parallel Runs after all released migrations", () =>
     });
     const before = yield* mainData;
 
-    assert.deepStrictEqual(yield* runMigrations(), [[152, "ParallelRuns"]]);
+    assert.deepStrictEqual(yield* runMigrations(), [[157, "ParallelRuns"]]);
     assert.deepStrictEqual(yield* trackerRows(sql), [
       ...releasedTracker,
-      { migration_id: 152, name: "ParallelRuns" },
+      { migration_id: 157, name: "ParallelRuns" },
     ]);
     assert.include(yield* projectionThreadsColumnNames(sql), "parallel_run_json");
     assert.deepStrictEqual(yield* mainData, before);
@@ -142,7 +142,7 @@ for (const historicalId of [135, 148]) {
 
       assert.deepStrictEqual(yield* inspectMigrationBackupPlan, {
         sourceVersion: `v${historicalId}`,
-        targetVersion: 152,
+        targetVersion: 157,
       });
       assert.deepStrictEqual(
         yield* runMigrations(),
@@ -156,7 +156,12 @@ for (const historicalId of [135, 148]) {
           { migration_id: 149, name: "SynMateMessageState" },
           { migration_id: 150, name: "SynMateApprovalRules" },
           { migration_id: 151, name: "InboxChatRecaps" },
-          { migration_id: 152, name: "ParallelRuns" },
+          { migration_id: 152, name: "ImportedScopedAuth" },
+          { migration_id: 153, name: "ArchivedAntigravityUsageIdentity" },
+          { migration_id: 154, name: "AutomationWatchGate" },
+          { migration_id: 155, name: "MateMemoryCapture" },
+          { migration_id: 156, name: "ShellSnapshotRevision" },
+          { migration_id: 157, name: "ParallelRuns" },
         ],
       );
       assert.include(
@@ -314,7 +319,7 @@ layer("reconcileMigrationLineage", (it) => {
         executed.map(([id]) => id),
         [
           136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-          154, 155, 156,
+          154, 155, 156, 157,
         ],
       );
       assert.deepStrictEqual(yield* read(), before);
@@ -905,6 +910,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1013,6 +1019,7 @@ managedAttachmentsLegacyLayer("managed attachment migration after private migrat
           { migration_id: 154, name: "AutomationWatchGate" },
           { migration_id: 155, name: "MateMemoryCapture" },
           { migration_id: 156, name: "ShellSnapshotRevision" },
+          { migration_id: 157, name: "ParallelRuns" },
         ],
       );
       const groupConfigColumns = yield* sql<{ readonly name: string }>`
@@ -1201,6 +1208,7 @@ agentGatewayRetentionLegacyLayer(
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
         ]);
 
         const columns = yield* sql<{ readonly name: string }>`
@@ -1352,6 +1360,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1444,6 +1453,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
         ],
       );
 
@@ -1590,6 +1600,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
         [154, "AutomationWatchGate"],
         [155, "MateMemoryCapture"],
         [156, "ShellSnapshotRevision"],
+        [157, "ParallelRuns"],
       ]);
 
       const tracker = yield* trackerRows(sql);
@@ -1678,6 +1689,7 @@ spacesMigrationCollisionLayer("Spaces migration after the private migration 70 c
           [154, "AutomationWatchGate"],
           [155, "MateMemoryCapture"],
           [156, "ShellSnapshotRevision"],
+          [157, "ParallelRuns"],
         ],
       );
       const preservedSpaces = yield* sql<{ readonly spaceId: string }>`

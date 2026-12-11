@@ -43,7 +43,7 @@ import forkSourceMessageSchema from "./134_ProjectionThreadsForkSourceMessage.ts
 import usageLimitRecoverySchema from "./141_ProjectionThreadsUsageLimitRecovery.ts";
 import pullRequestLinksSchema from "./144_ProjectionThreadsPullRequestLinks.ts";
 import sessionSteeringSchema from "./145_ProjectionThreadSessionSteering.ts";
-import parallelRunsSchema from "./152_ParallelRuns.ts";
+import parallelRunsSchema from "./157_ParallelRuns.ts";
 
 const testLayer = OrchestrationProjectionPipelineLive.pipe(
   Layer.provideMerge(OrchestrationEventStoreLive),

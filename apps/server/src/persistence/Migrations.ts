@@ -179,6 +179,7 @@ import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts"
 import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
+import Migration0157 from "./Migrations/157_ParallelRuns.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -351,6 +352,7 @@ export const migrationEntries = [
   [154, "AutomationWatchGate", Migration0154],
   [155, "MateMemoryCapture", Migration0155],
   [156, "ShellSnapshotRevision", Migration0156],
+  [157, "ParallelRuns", Migration0157],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -490,20 +492,12 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     currentId: 69,
     historicalSlotRequiresRerun: false,
   },
-  {
-    // The Parallel Runs draft used 135 before main released the turn activity index.
-    historicalId: 135,
+  ...[135, 148, 152, 153].map((historicalId) => ({
+    historicalId,
     historicalName: "ParallelRuns",
-    currentId: 152,
+    currentId: 157,
     historicalSlotRequiresRerun: true,
-  },
-  {
-    // The next Parallel Runs draft used 148 before SynMate occupied that slot.
-    historicalId: 148,
-    historicalName: "ParallelRuns",
-    currentId: 152,
-    historicalSlotRequiresRerun: true,
-  },
+  })),
 ];
 
 export type MigrationLineageAliasRepair =
