@@ -30,6 +30,8 @@ import {
   normalizeModelDisplayName,
   normalizeOmpModelOptions,
   normalizeModelSlug,
+  normalizeStoredModelSlug,
+  storedModelDisplaySlug,
   normalizePiModelOptions,
   parseCursorCliReasoningEffort,
   resolveApiModelId,
@@ -142,7 +144,18 @@ describe("normalizeModelSlug", () => {
   });
 
   it("uses provider-specific aliases", () => {
-    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5");
+    // Bare aliases match Claude Code 2.1.335's `resolvedModel` for each alias.
+    expect(normalizeModelSlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("claude-fable-5.2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("claude-fable-5-2", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(normalizeModelSlug("fable-5.1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(normalizeModelSlug("sonnet", "claudeAgent")).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet-5.5", "claudeAgent")).toBe("claude-sonnet-5-5");
+    expect(normalizeModelSlug("sonnet-5", "claudeAgent")).toBe("claude-sonnet-5");
+    expect(normalizeModelSlug("haiku", "claudeAgent")).toBe("claude-haiku-5-5");
+    expect(normalizeModelSlug("haiku-5.5", "claudeAgent")).toBe("claude-haiku-5-5");
+    expect(normalizeModelSlug("haiku-4.5", "claudeAgent")).toBe("claude-haiku-4-5");
     expect(normalizeModelSlug("opus", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
     expect(normalizeModelSlug("claude-opus-5.5", "claudeAgent")).toBe("claude-opus-5-5");
@@ -178,8 +191,8 @@ describe("resolveModelSlug", () => {
     expect(resolveModelSlugForProvider("claudeAgent", undefined)).toBe(
       DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
-    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5");
-    expect(resolveModelSlugForProvider("claudeAgent", "fable")).toBe("claude-fable-5-1");
+    expect(resolveModelSlugForProvider("claudeAgent", "sonnet")).toBe("claude-sonnet-5-5");
+    expect(resolveModelSlugForProvider("claudeAgent", "fable")).toBe("claude-fable-5-2");
     expect(resolveModelSlugForProvider("claudeAgent", "claude-opus-5-5[1m]")).toBe(
       "claude-opus-5-5",
     );
@@ -194,6 +207,24 @@ describe("resolveModelSlug", () => {
     expect(resolveModelSlugForProvider("claudeAgent", "gpt-5.3-codex")).toBe(
       DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
+  });
+});
+
+describe("normalizeStoredModelSlug", () => {
+  it("keeps a bare Claude alias for discovery and normalizes everything else", () => {
+    expect(normalizeStoredModelSlug(" Fable ", "claudeAgent")).toBe("fable");
+    expect(normalizeStoredModelSlug("opus", "claudeAgent")).toBe("opus");
+    expect(normalizeStoredModelSlug("fable[1m]", "claudeAgent")).toBe("claude-fable-5-2[1m]");
+    expect(normalizeStoredModelSlug("fable-5.1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(normalizeStoredModelSlug("sonnet", "droid")).toBe("claude-sonnet-5");
+    expect(normalizeStoredModelSlug("5.5", "codex")).toBe("gpt-5.5");
+    expect(normalizeStoredModelSlug(null, "claudeAgent")).toBeNull();
+  });
+
+  it("names a stored bare Claude alias outside the composer by the alias table", () => {
+    expect(storedModelDisplaySlug("fable", "claudeAgent")).toBe("claude-fable-5-2");
+    expect(storedModelDisplaySlug("claude-fable-5-1", "claudeAgent")).toBe("claude-fable-5-1");
+    expect(storedModelDisplaySlug("haiku", "droid")).toBe("haiku");
   });
 });
 
@@ -220,16 +251,32 @@ describe("resolveSelectableModel", () => {
     expect(
       resolveSelectableModel("claudeAgent", "sonnet", [
         { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
+        { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
         { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
-        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
       ]),
-    ).toBe("claude-sonnet-5");
+    ).toBe("claude-sonnet-5-5");
     expect(
       resolveSelectableModel("claudeAgent", "sonnet-4.6", [
         { slug: "claude-sonnet-5", name: "Claude Sonnet 5" },
         { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
       ]),
     ).toBe("claude-sonnet-4-6");
+  });
+
+  it("prefers an alias discovery resolved over the static alias table", () => {
+    // Claude Code resolves `fable` to its newest release; the static table can lag.
+    const options = [
+      { slug: "claude-fable-5-3", name: "Claude Fable 5.3", aliases: ["fable"] },
+      { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
+    ];
+    expect(resolveSelectableModel("claudeAgent", "fable", options)).toBe("claude-fable-5-3");
+    expect(resolveSelectableModel("claudeAgent", " Fable ", options)).toBe("claude-fable-5-3");
+    // Exact ids and names an option does not claim keep resolving as before.
+    expect(resolveSelectableModel("claudeAgent", "claude-fable-5-2", options)).toBe(
+      "claude-fable-5-2",
+    );
+    expect(resolveSelectableModel("claudeAgent", "fable-5.2", options)).toBe("claude-fable-5-2");
+    expect(resolveSelectableModel("claudeAgent", "fable[1m]", options)).toBeNull();
   });
 
   it("returns null for empty input", () => {
@@ -1030,9 +1077,9 @@ describe("getModelCapabilities Claude capability flags", () => {
     expect(caps("claude-opus-6")).toBe(caps("claude-opus-5-5"));
     expect(caps("claude-opus-6[1m]")).toBe(caps("claude-opus-5-5"));
     expect(caps("claude-opus-5-6")).toBe(caps("claude-opus-5-5"));
-    expect(caps("claude-fable-6")).toBe(caps("claude-fable-5-1"));
-    expect(caps("claude-sonnet-5-1")).toBe(caps("claude-sonnet-5"));
-    expect(caps("claude-haiku-5")).toBe(caps("claude-haiku-4-5"));
+    expect(caps("claude-fable-6")).toBe(caps("claude-fable-5-2"));
+    expect(caps("claude-sonnet-6")).toBe(caps("claude-sonnet-5-5"));
+    expect(caps("claude-haiku-6")).toBe(caps("claude-haiku-5-5"));
     expect(resolveNewestKnownClaudeFamilyModel("claude-opus-6[1m]")).toBe("claude-opus-5-5");
   });
 

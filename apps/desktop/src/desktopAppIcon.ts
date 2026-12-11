@@ -10,11 +10,16 @@ import { Schema } from "effect";
 
 type DesktopPlatform = "darwin" | "linux" | "win32";
 
+/**
+ * The icons a build can apply. "beta" only stays in the DesktopAppIcon schema so
+ * preferences saved by the retired Synara Beta still decode; it reads as "default".
+ */
+export type SelectableDesktopAppIcon = Exclude<DesktopAppIcon, "beta">;
+
 interface DesktopAppIconResourceInput {
-  readonly icon: DesktopAppIcon;
+  readonly icon: SelectableDesktopAppIcon;
   readonly platform: DesktopPlatform;
   readonly isDarkAppearance: boolean;
-  readonly isBetaFlavor?: boolean;
 }
 
 const APP_ICON_RESOURCE_NAMES = {
@@ -22,7 +27,6 @@ const APP_ICON_RESOURCE_NAMES = {
     default: "dock-icon.png",
     icon: "app-icon-macos.png",
     dark: "dock-icon-dark.png",
-    beta: "dock-icon-beta.png",
   },
   // Windows and Linux have no dark artwork yet, so the dark preference falls
   // back to the same default icon those platforms always used.
@@ -30,33 +34,38 @@ const APP_ICON_RESOURCE_NAMES = {
     default: "icon.png",
     icon: "app-icon-linux.png",
     dark: "icon.png",
-    beta: "app-icon-beta-linux.png",
   },
   win32: {
     default: "icon.ico",
     icon: "app-icon-windows.ico",
     dark: "icon.ico",
-    beta: "app-icon-beta-windows.ico",
   },
-} as const;
+} as const satisfies Record<DesktopPlatform, Record<SelectableDesktopAppIcon, string>>;
 
 export const isDesktopAppIcon = Schema.is(DesktopAppIcon);
 
-export function writeDesktopAppIconPreference(filePath: string, icon: DesktopAppIcon): void {
+export function isSelectableDesktopAppIcon(value: unknown): value is SelectableDesktopAppIcon {
+  return isDesktopAppIcon(value) && value !== "beta";
+}
+
+export function writeDesktopAppIconPreference(
+  filePath: string,
+  icon: SelectableDesktopAppIcon,
+): void {
   FS.mkdirSync(Path.dirname(filePath), { recursive: true });
   FS.writeFileSync(filePath, icon, "utf8");
 }
 
 // Missing or blank files use the caller's fallback without writing. Unknown
-// values reset on disk; known but inactive choices stay saved for another flavor.
+// values reset on disk. A "beta" choice saved by the retired Synara Beta reads as
+// the fallback and stays on disk until the user picks another icon.
 export function readDesktopAppIconPreference(
   filePath: string,
   options: {
-    readonly fallbackIcon?: DesktopAppIcon;
-    readonly inactiveIcons?: readonly string[];
+    readonly fallbackIcon?: SelectableDesktopAppIcon;
     readonly onResetError?: (error: unknown) => void;
   } = {},
-): DesktopAppIcon {
+): SelectableDesktopAppIcon {
   const fallbackIcon = options.fallbackIcon ?? "default";
   let stored: string;
   try {
@@ -64,8 +73,8 @@ export function readDesktopAppIconPreference(
   } catch {
     return fallbackIcon;
   }
-  if (stored.length === 0 || options.inactiveIcons?.includes(stored)) return fallbackIcon;
-  if (isDesktopAppIcon(stored)) return stored;
+  if (stored.length === 0 || stored === "beta") return fallbackIcon;
+  if (isSelectableDesktopAppIcon(stored)) return stored;
   try {
     writeDesktopAppIconPreference(filePath, fallbackIcon);
   } catch (error) {
@@ -75,44 +84,27 @@ export function readDesktopAppIconPreference(
 }
 
 interface MacBundleAppIconInput {
-  readonly icon: DesktopAppIcon;
+  readonly icon: SelectableDesktopAppIcon;
   readonly platform: DesktopPlatform;
   readonly usesLegacyDockIcon: boolean;
-  readonly isBetaFlavor: boolean;
 }
 
 // macOS 26 renders the bundled Icon Composer asset with the Liquid Glass
 // material, which reacts to appearance and pointer on its own. Any runtime dock
-// image replaces that live icon with a flat bitmap. Stable Default and Beta
-// Beta use their bundled artwork; Beta Default explicitly selects the white
-// bitmap, distinct from its blue bundled icon.
+// image replaces that live icon with a flat bitmap, so the Dark choice keeps
+// the bundled artwork.
 export function usesMacBundleAppIcon(input: MacBundleAppIconInput): boolean {
   if (input.platform !== "darwin" || input.usesLegacyDockIcon) return false;
-  return (
-    (input.icon === "default" && !input.isBetaFlavor) ||
-    (input.icon === "beta" && input.isBetaFlavor)
-  );
+  return input.icon === "dark";
 }
 
 export function shouldUpdateDesktopAppIcon(
-  currentIcon: DesktopAppIcon,
-  requestedIcon: DesktopAppIcon,
+  currentIcon: SelectableDesktopAppIcon,
+  requestedIcon: SelectableDesktopAppIcon,
 ): boolean {
   return currentIcon !== requestedIcon;
 }
 
 export function desktopAppIconResourceName(input: DesktopAppIconResourceInput): string {
-  if (
-    input.isBetaFlavor &&
-    (input.icon === "default" || (input.icon === "dark" && input.platform !== "darwin"))
-  ) {
-    if (input.platform === "darwin") return "dock-icon.png";
-    return input.platform === "linux"
-      ? "app-icon-default-linux.png"
-      : "app-icon-default-windows.ico";
-  }
-  if (input.platform === "darwin" && input.icon === "default") {
-    return input.isDarkAppearance ? "dock-icon-dark.png" : "dock-icon.png";
-  }
   return APP_ICON_RESOURCE_NAMES[input.platform][input.icon];
 }

@@ -9,6 +9,7 @@ import { t } from "~/i18n";
 // summarizeRunningAgents, and the card model types
 
 import { ThreadId, type TurnId } from "@synara/contracts";
+import { storedModelDisplaySlug } from "@synara/shared/model";
 
 import {
   deriveWorkLogEntries,
@@ -649,7 +650,9 @@ function nestedRowsFor(input: {
         fullLabel: presentation.fullLabel,
         accentColor: presentation.accentColor,
         role: presentation.role,
-        modelLabel: formatSubagentModelLabel(thread.modelSelection.model),
+        modelLabel: formatSubagentModelLabel(
+          storedModelDisplaySlug(thread.modelSelection.model, thread.modelSelection.provider),
+        ),
         statusLabel: statusLabel ? input.translate(statusLabel) : undefined,
         statusKind,
         isActive: statusKind === "running",
@@ -744,7 +747,12 @@ export function deriveSubagentRunCard(input: {
     // A launch that did not name a model runs on the child's own selection.
     const item =
       stripItem.modelLabel === undefined && thread
-        ? { ...stripItem, modelLabel: formatSubagentModelLabel(thread.modelSelection.model) }
+        ? {
+            ...stripItem,
+            modelLabel: formatSubagentModelLabel(
+              storedModelDisplaySlug(thread.modelSelection.model, thread.modelSelection.provider),
+            ),
+          }
         : stripItem;
     if (thread) visited.add(thread.id);
     const nested = thread

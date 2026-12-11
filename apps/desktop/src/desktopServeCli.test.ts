@@ -4,8 +4,8 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 
 import {
-  SYNARA_BETA_BUNDLE_ID,
   SYNARA_DESKTOP_BUNDLE_ID_ENV,
+  SYNARA_REMOTE_BUNDLE_ID,
 } from "@synara/shared/desktopIdentity";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import { MIGRATION_RUNTIME_SOURCE_DIGEST_ENV } from "@synara/shared/migrationRecovery";
@@ -136,12 +136,12 @@ describe("buildDesktopServeEnv", () => {
         [MIGRATION_RUNTIME_SOURCE_DIGEST_ENV]: "inherited-digest",
       },
       backendEntry: "/opt/synara/resources/app.asar/apps/server/dist/index.mjs",
-      homeDir: "/home/alice/.synara-beta",
-      desktopBundleId: SYNARA_BETA_BUNDLE_ID,
+      homeDir: "/home/alice/.synara-remote",
+      desktopBundleId: SYNARA_REMOTE_BUNDLE_ID,
       isPackaged: true,
       platform: "linux",
       resourcesPath: "/opt/synara/resources",
-      staticDir: "/home/alice/.config/synara-beta/static-snapshots/abc",
+      staticDir: "/home/alice/.config/synara-remote/static-snapshots/abc",
       migrationSourceDigest: "digest-123",
     });
 
@@ -150,9 +150,9 @@ describe("buildDesktopServeEnv", () => {
       "/opt/synara/resources/app.asar/apps/server/dist/index.mjs",
     );
     expect(env.SYNARA_MODE).toBe("web");
-    expect(env.SYNARA_HOME).toBe("/home/alice/.synara-beta");
-    expect(env[SYNARA_DESKTOP_BUNDLE_ID_ENV]).toBe(SYNARA_BETA_BUNDLE_ID);
-    expect(env.SYNARA_STATIC_DIR).toBe("/home/alice/.config/synara-beta/static-snapshots/abc");
+    expect(env.SYNARA_HOME).toBe("/home/alice/.synara-remote");
+    expect(env[SYNARA_DESKTOP_BUNDLE_ID_ENV]).toBe(SYNARA_REMOTE_BUNDLE_ID);
+    expect(env.SYNARA_STATIC_DIR).toBe("/home/alice/.config/synara-remote/static-snapshots/abc");
     expect(env[MIGRATION_RUNTIME_SOURCE_DIGEST_ENV]).toBe("digest-123");
     expect(env[DEVICE_HELPER_SOURCE_DIR_ENV]).toBe("/opt/synara/resources/device-helper");
     expect(env.SYNARA_CLOUDFLARED_PATH).toBe("/opt/synara/resources/cloudflared/cloudflared");
