@@ -84,6 +84,12 @@ import { ProviderCommandReactor } from "./Services/ProviderCommandReactor.ts";
  */
 export const QUIT_RESUME_ABANDON_AFTER_MS = 30_000;
 
+/**
+ * A claim normally lives only for one startup. One that keeps failing to dispatch
+ * would otherwise suppress crash capture and re-plan the same old quit forever.
+ */
+export const QUIT_RESUME_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 /** Sleep without keeping the Node process alive during a normal desktop shutdown. */
 const sleepUnref = (duration: Duration.Input) =>
   Effect.callback<void>((resume) => {
@@ -508,10 +514,16 @@ export const readPendingQuitResumeRecord = (
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const pending = yield* readQuitResumeRecord(path);
-    return pending.kind === "absent"
-      ? yield* readQuitResumeRecord(quitResumeClaimPath(path))
-      : pending;
+    if (pending.kind !== "absent") return pending;
+    const claim = yield* readQuitResumeRecord(quitResumeClaimPath(path));
+    return isExpiredQuitResumeClaim(claim, Date.now()) ? ({ kind: "absent" } as const) : claim;
   });
+
+const isExpiredQuitResumeClaim = (read: QuitResumeRecordRead, nowMs: number): boolean => {
+  if (read.kind !== "record") return false;
+  const recordedAtMs = Date.parse(read.record.recordedAt);
+  return Number.isFinite(recordedAtMs) && nowMs - recordedAtMs > QUIT_RESUME_CLAIM_MAX_AGE_MS;
+};
 
 /**
  * Take durable ownership of whatever record is at `path`. A fresh record is
@@ -529,9 +541,23 @@ export const claimQuitResumeRecord = (
     if (pending.kind === "unavailable") return pending;
     if (pending.kind === "absent") {
       const previousClaim = yield* readQuitResumeRecord(claimedPath);
-      return previousClaim.kind === "absent"
-        ? previousClaim
-        : { ...previousClaim, claimPath: claimedPath };
+      if (previousClaim.kind === "absent") return previousClaim;
+      if (isExpiredQuitResumeClaim(previousClaim, Date.now())) {
+        yield* Effect.logWarning("dropping an expired quit-resume claim", {
+          path: claimedPath,
+          recordId: previousClaim.kind === "record" ? previousClaim.record.recordId : undefined,
+        });
+        yield* clearQuitResumeRecord(claimedPath).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("expired quit-resume claim could not be removed", {
+              path: claimedPath,
+              cause,
+            }),
+          ),
+        );
+        return { kind: "absent" } as const;
+      }
+      return { ...previousClaim, claimPath: claimedPath };
     }
 
     // A file at the original path was written after the earlier claim. Move it

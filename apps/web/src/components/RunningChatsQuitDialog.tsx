@@ -92,8 +92,12 @@ export function RunningChatsQuitDialog({
                 return;
               }
               // Chromium does not activate a button on Command-Return. Plain
-              // Return keeps the native behavior of an explicitly focused button.
-              if (!event.metaKey) return;
+              // Return keeps the native behavior of an explicitly focused button,
+              // but a focused checkbox has no Return action of its own.
+              const onCheckbox =
+                event.target instanceof Element &&
+                event.target.closest('[role="checkbox"]') != null;
+              if (!event.metaKey && !onCheckbox) return;
               event.preventDefault();
               event.stopPropagation();
               quitButtonRef.current.click();

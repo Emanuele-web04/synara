@@ -5742,6 +5742,18 @@ async function confirmRunningChatsThenQuit(reason: string): Promise<void> {
   requestGracefulAppQuit(reason);
 }
 
+/**
+ * Answer an open quit question as confirmed. Its force-quit deadline also covers
+ * a page that froze after showing the question.
+ */
+function repeatPendingQuitQuestion(): void {
+  runningChatsQuitGuard.repeatQuit((requestId) => {
+    if (isMainRendererAvailable() && mainWindow) {
+      mainWindow.webContents.send(IPC.quitConfirmationRepeat, { requestId });
+    }
+  });
+}
+
 function requestGracefulAppQuit(reason: string): void {
   if (isUpdaterInstallPreparing) {
     deferDesktopQuitUntilUpdaterSettles(reason);
@@ -6690,6 +6702,12 @@ function createWindow(): BrowserWindow {
       })
     ) {
       event.preventDefault();
+      // Closing the window again while its question is open confirms it, as a
+      // repeated quit does, so a frozen page cannot keep the window open.
+      if (runningChatsQuitGuard.hasPendingAsk()) {
+        repeatPendingQuitQuestion();
+        return;
+      }
       void confirmRunningChatsThenQuit("window-close");
       return;
     }
@@ -7311,11 +7329,7 @@ app.on("before-quit", (event) => {
   // quits through the same interrupt and resume path as the Quit button.
   if (runningChatsQuitGuard.hasPendingAsk()) {
     event.preventDefault();
-    runningChatsQuitGuard.repeatQuit((requestId) => {
-      if (isMainRendererAvailable() && mainWindow) {
-        mainWindow.webContents.send(IPC.quitConfirmationRepeat, { requestId });
-      }
-    });
+    repeatPendingQuitQuestion();
     return;
   }
 

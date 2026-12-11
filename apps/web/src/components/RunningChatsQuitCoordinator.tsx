@@ -174,8 +174,11 @@ export function RunningChatsQuitCoordinator() {
       return;
     }
     if (!current.known) {
+      // The person confirmed quitting and the backend cannot answer: refusing
+      // would leave only Force Quit. Nothing is stopped or recorded, so startup
+      // crash recovery picks up any turn that was still in flight.
       clearQuestion();
-      reply(false);
+      reply(true);
       return;
     }
     const displayed = new Map(chats?.map((chat) => [chat.id, chat.backgroundOnly]));
@@ -231,15 +234,10 @@ export function RunningChatsQuitCoordinator() {
       const localStateKnown = current.known;
 
       // The question appears when work is in flight, and only while the person
-      // still wants to be asked. An unhydrated store cannot prove nothing is
-      // running, so it asks.
-      const ask = settingsRef.current.askBeforeQuitting && (running.length > 0 || !localStateKnown);
+      // still wants to be asked. A backend that cannot answer cannot prove
+      // nothing is running, so it always asks, even with questions turned off.
+      const ask = !localStateKnown || (settingsRef.current.askBeforeQuitting && running.length > 0);
       if (!ask) {
-        if (!localStateKnown) {
-          clearQuestion();
-          reply({ requestId: request.requestId, phase: "decision", allow: false });
-          return;
-        }
         if (running.length === 0) {
           clearQuestion();
           reply({ requestId: request.requestId, phase: "decision", allow: true });

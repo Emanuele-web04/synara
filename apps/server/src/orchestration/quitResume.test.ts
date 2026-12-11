@@ -2,7 +2,7 @@ import { ProviderCommandReactor } from "./Services/ProviderCommandReactor.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId, TurnId, type OrchestrationCommand } from "@synara/contracts";
 import { Deferred, Duration, Effect, FileSystem, Layer, Option } from "effect";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ServerConfig } from "../config";
 import {
@@ -15,6 +15,7 @@ import {
   persistCrashResumeRecord,
   planQuitResumeTurns,
   prepareQuitResume,
+  QUIT_RESUME_CLAIM_MAX_AGE_MS,
   readPendingQuitResumeRecord,
   readQuitResumeRecord,
   resumeQuitInterruptedChats,
@@ -498,6 +499,36 @@ describe("quit resume record file", () => {
   const testLayer = Layer.merge(NodeServices.layer, serverConfigLayer);
   const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.runPromise(effect.pipe(Effect.provide(testLayer)) as Effect.Effect<A, E, never>);
+
+  // Claims expire by wall-clock age; pin the clock to the fixtures' quit time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("drops a claim that has outlived QUIT_RESUME_CLAIM_MAX_AGE_MS instead of replaying it", async () => {
+    const record = makeRecord([{ threadId: "a", turnId: "a-turn" }]);
+    const result = await run(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig;
+        const path = config.quitResumeStatePath;
+        yield* persistQuitResumeRecord({ path, record });
+        const claimed = yield* claimQuitResumeRecord(path);
+        vi.setSystemTime(Date.parse(RECORDED_AT) + QUIT_RESUME_CLAIM_MAX_AGE_MS + 1);
+        const pending = yield* readPendingQuitResumeRecord(path);
+        const reclaimed = yield* claimQuitResumeRecord(path);
+        const claimFile = yield* readQuitResumeRecord(`${path}.claimed`);
+        return { path, claimed, pending, reclaimed, claimFile };
+      }),
+    );
+    expect(result.claimed).toEqual({ kind: "record", record, claimPath: `${result.path}.claimed` });
+    expect(result.pending).toEqual({ kind: "absent" });
+    expect(result.reclaimed).toEqual({ kind: "absent" });
+    expect(result.claimFile).toEqual({ kind: "absent" });
+  });
 
   it("retains a continuation in memory when the atomic recovery write cannot succeed", async () => {
     const record = makeRecord([{ threadId: "a", turnId: "a-turn" }]);

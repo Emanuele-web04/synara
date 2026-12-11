@@ -334,7 +334,7 @@ it("ignores a stale snapshot, repeat, and withdrawal after a newer request repla
   }
 });
 
-it("stays open when the desktop-owned local state is still unavailable at commit", async () => {
+it("quits on an explicit confirmation when the desktop-owned local state stays unavailable", async () => {
   const bridge = installBridge();
   const { controllerRequest } = installRemoteQuitController(true, { failSnapshotAttempts: 2 });
 
@@ -346,7 +346,7 @@ it("stays open when the desktop-owned local state is still unavailable at commit
 
     await expect
       .poll(() => bridge.reply.mock.lastCall?.[0])
-      .toEqual({ requestId: "remote-unavailable", phase: "decision", allow: false });
+      .toEqual({ requestId: "remote-unavailable", phase: "decision", allow: true });
     expect(controllerRequest).toHaveBeenCalledTimes(2);
     expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
     await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
@@ -390,7 +390,7 @@ it("shows newly discovered local work before letting the user stop it", async ()
   }
 });
 
-it("does not approve quit while the local store is still unhydrated", async () => {
+it("asks before quitting while the local state is unknown, and stops nothing on confirmation", async () => {
   const bridge = installBridge();
   useStore.setState({
     sidebarThreadSummaryById: {},
@@ -407,7 +407,7 @@ it("does not approve quit while the local store is still unhydrated", async () =
 
     await expect
       .poll(() => bridge.reply.mock.lastCall?.[0])
-      .toEqual({ requestId: "local-unknown", phase: "decision", allow: false });
+      .toEqual({ requestId: "local-unknown", phase: "decision", allow: true });
     expect(bridge.beginQuitConfirmation).not.toHaveBeenCalled();
     expect(stopRunningChatsForQuit).not.toHaveBeenCalled();
   } finally {
@@ -415,7 +415,7 @@ it("does not approve quit while the local store is still unhydrated", async () =
   }
 });
 
-it("fails closed without prompting when questions are disabled but local state is unknown", async () => {
+it("asks even with questions disabled when local state is unknown", async () => {
   const bridge = installBridge();
   window.localStorage.setItem(
     APP_SETTINGS_STORAGE_KEY,
@@ -431,10 +431,15 @@ it("fails closed without prompting when questions are disabled but local state i
   const screen = await renderCoordinator();
   try {
     bridge.request("quiet-unknown");
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    expect(bridge.reply.mock.lastCall?.[0]).toEqual({
+      requestId: "quiet-unknown",
+      phase: "ready",
+    });
+    await userEvent.keyboard("{Escape}");
     await expect
       .poll(() => bridge.reply.mock.lastCall?.[0])
       .toEqual({ requestId: "quiet-unknown", phase: "decision", allow: false });
-    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
   } finally {
     await screen.unmount();
   }
@@ -574,6 +579,25 @@ it.each(["{Enter}", "{Meta>}{Enter}{/Meta}"])(
     }
   },
 );
+
+it("confirms with plain Return after a checkbox takes focus", async () => {
+  const bridge = installBridge();
+  storeOneRunningChat("Fix the tray");
+  const screen = await renderCoordinator();
+  try {
+    bridge.request("checkbox-return");
+    const quiet = page.getByRole("checkbox", { name: "Quit without asking" });
+    await quiet.click();
+    await expect.element(quiet).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => bridge.reply.mock.lastCall?.[0])
+      .toEqual({ requestId: "checkbox-return", phase: "decision", allow: true });
+    await expect.element(quiet).not.toBeInTheDocument();
+  } finally {
+    await screen.unmount();
+  }
+});
 
 it("quits through the interrupt path whether the question is clicked or answered by a repeat", async () => {
   for (const answer of ["click", "repeat"] as const) {

@@ -118,19 +118,22 @@ You do not need every surface open at once. Bring each one in when it answers a 
 running, what changed, whether the UI works, or whether the task is safe to ship.
 
 Desktop quit asks while a chat is running, and only while "Ask before quitting" is on: the
-question offers to turn that off, and Settings → Advanced turns it back on. It asks before Synara
-has loaded what is running, since it cannot yet rule work out. With nothing running it quits
+question offers to turn that off, and Settings → Advanced turns it back on. It also asks, even with
+the question turned off, when the local backend cannot report what is running; confirming then
+quits without stopping anything, and the next launch recovers any interrupted turn. With nothing running it quits
 straight away. ⌘Q while the question is open confirms it through the same interrupt and resume
 path as the Quit button, and ↩ presses the focused Quit button. On macOS, ⌘Q quits the application
 after that confirmation. Cmd/Ctrl+W closes the focused terminal or workspace view, or the active
 open chat tab when available. On macOS, closing the window then hides it: the application and its
 running chats stay active, and the Dock icon brings the window back. On Windows and Linux, closing
-the window quits after the same question. If no page can show the question, Synara skips it and
+the window quits after the same question, and closing it again while the question is open
+confirms it. If no page can show the question, Synara skips it and
 quits; it never falls back to a native alert. The quit dialog lists work running on this desktop
 and offers to resume eligible turns on the next launch. Background-only tasks are listed but do
 not resume automatically. Synara verifies the work against its local backend and asks again if
 new work appeared before you confirmed. Work on a remote computer keeps running, and chats you
-explicitly stopped stay stopped. On macOS and Linux, a SIGINT or SIGTERM from a
+explicitly stopped stay stopped. A resume claim that still has not dispatched a day later is
+dropped rather than retried on every launch. On macOS and Linux, a SIGINT or SIGTERM from a
 terminal or a script, such as `bun run canary:stop`, shuts the app down without asking.
 
 After an unexpected server shutdown, Synara automatically continues ordinary chats that
