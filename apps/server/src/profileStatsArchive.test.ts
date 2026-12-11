@@ -4,6 +4,7 @@
 // Layer: Server stats tests
 // Exports: Vitest coverage for ProfileStatsArchive.
 
+import { antigravitySessionDigest } from "./provider/antigravityCli";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MessageId, ThreadId, TurnId, type AutomationRunStatus } from "@synara/contracts";
 import {
@@ -281,6 +282,45 @@ const acknowledgeProviderCommandJournal = (sql: SqlClient.SqlClient) =>
   `;
 
 describe("ProfileStatsArchive", () => {
+  it("archives the deduplication digest before removing an Antigravity runtime row", async () => {
+    await runArchiveTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const archive = yield* ProfileStatsArchive;
+        yield* seedTwoThreadsWithActivity;
+        yield* acknowledgeProviderCommandJournal(sql);
+        yield* sql`
+          UPDATE projection_threads
+          SET model_selection_json = '{"provider":"antigravity","model":"gemini-4-neon"}'
+          WHERE thread_id = 'thread-purge'
+        `;
+        yield* sql`
+          UPDATE projection_thread_activities
+          SET payload_json = json_set(payload_json, '$.provider', 'antigravity')
+          WHERE thread_id = 'thread-purge'
+        `;
+        yield* sql`
+          INSERT INTO provider_session_runtime
+            (thread_id, provider_name, adapter_key, runtime_mode, status, last_seen_at, resume_cursor_json)
+          VALUES (
+            'thread-purge', 'antigravity', 'antigravity', 'full-access', 'stopped',
+            '2026-06-14T10:00:00.000Z', '{"sessionId":"purge-claim"}'
+          )
+        `;
+
+        expect(yield* archive.purgeThreadWithStatsSnapshot({ threadId: "thread-purge" })).toBe(
+          true,
+        );
+        const snapshot = yield* sql<{ digest: string }>`
+          SELECT DISTINCT antigravity_session_digest AS digest
+          FROM profile_stats_deleted_tokens
+          WHERE thread_id = 'thread-purge' AND provider = 'antigravity'
+        `;
+        expect(snapshot).toEqual([{ digest: antigravitySessionDigest("purge-claim") }]);
+      }),
+    );
+  });
+
   it("snapshots reasoning from canonical model option rows", () => {
     expect(
       aggregateThreadTurnSnapshotRows(

@@ -187,6 +187,16 @@ export function acquireEditorModel(
   if (surface) entry.surfaces++;
   clearTimeout(entry.idleTimer);
   let released = false;
+  const scheduleIdleDispose = () => {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = setTimeout(() => {
+      if (entry.references > 0) return;
+      // Unsaved edits must survive, but a model that becomes clean later must
+      // not stay loaded forever: check again after another idle period.
+      if (entry.session?.dirty || entry.session?.saving) scheduleIdleDispose();
+      else entry.dispose();
+    }, IDLE_MODEL_DISPOSE_MS);
+  };
   return {
     entry,
     release: () => {
@@ -201,11 +211,7 @@ export function acquireEditorModel(
         entry.dispose();
         return;
       }
-      clearTimeout(entry.idleTimer);
-      entry.idleTimer = setTimeout(() => {
-        if (entry.references === 0 && !entry.session?.dirty && !entry.session?.saving)
-          entry.dispose();
-      }, IDLE_MODEL_DISPOSE_MS);
+      scheduleIdleDispose();
     },
   };
 }

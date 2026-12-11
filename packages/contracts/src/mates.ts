@@ -50,6 +50,7 @@ export const MATE_MASCOT_SHAPES = [
   "clover",
   "star",
   "drop",
+  "heart",
 ] as const;
 export const MateMascotShape = Schema.Literals(MATE_MASCOT_SHAPES);
 export type MateMascotShape = typeof MateMascotShape.Type;

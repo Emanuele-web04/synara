@@ -250,4 +250,27 @@ export const MASCOT_FACES: Record<
       },
     ],
   },
+  heart: {
+    fit: 1,
+    eyes: [
+      {
+        x: 53,
+        y: 44.96,
+        turn: -26.59,
+        cx: 0,
+        cy: 0,
+        rx: 5.52,
+        ry: 10.66,
+      },
+      {
+        x: 69.47,
+        y: 38.08,
+        turn: -26.59,
+        cx: 0,
+        cy: 0,
+        rx: 4.34,
+        ry: 10.69,
+      },
+    ],
+  },
 };

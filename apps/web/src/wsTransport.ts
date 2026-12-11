@@ -126,6 +126,26 @@ import {
   clearThreadDetailResumeCursor,
 } from "./threadDetailResumeCursors";
 import { trackWsTurnSettlement, type WsTransportState } from "./wsTransportEvents";
+import {
+  createInitialWsRecoveryState,
+  isWsRecoveryCandidateFailed,
+  isWsRecoveryTripped,
+  wsRecoveryOnApplicationSuccess,
+  wsRecoveryOnEscalationCheck,
+  wsRecoveryOnProtocolFailure,
+  wsRecoveryOnReconnectAttempt,
+  wsRecoveryOnScheduled,
+  wsRecoveryOnScheduledRunStart,
+  wsRecoveryOnSessionAdopted,
+  wsRecoveryOnTripped,
+  type WsRecoveryState,
+} from "./wsTransportRecovery";
+import {
+  resetAllStreamRetries,
+  resetStreamRetryKey,
+  type StreamRetryField,
+  type StreamRetryReset,
+} from "./wsTransportStreamRetries";
 
 type PushListener<C extends WsPushChannel> = (message: WsPushMessage<C>) => void;
 
@@ -146,32 +166,6 @@ type ProjectFileChangeSubscription = {
 interface FeatureSession {
   readonly id: number;
   failed: boolean;
-}
-
-type RecoveryPhase = "ready" | "scheduled" | "recovering" | "tripped";
-
-interface RecoveryState {
-  phase: RecoveryPhase;
-  episodeRef: string | null;
-  suppressedSessionId: number | null;
-  candidateFailedSessionId: number | null;
-  firstFailureAt: number | null;
-  escalated: boolean;
-  countedDefectSessions: Set<number>;
-  consecutiveDefects: number;
-}
-
-function createInitialRecoveryState(): RecoveryState {
-  return {
-    phase: "ready",
-    episodeRef: null,
-    suppressedSessionId: null,
-    candidateFailedSessionId: null,
-    firstFailureAt: null,
-    escalated: false,
-    countedDefectSessions: new Set(),
-    consecutiveDefects: 0,
-  };
 }
 
 // Placeholder until a stream's settle promise hands over its real resolver.
@@ -241,7 +235,14 @@ interface RequestAbortScope {
   readonly cleanup: () => void;
 }
 
-export function makeRequestAbortScope(options?: WsRequestOptions): RequestAbortScope {
+/**
+ * `deadlineStart` holds the deadline back until it settles. External aborts still
+ * apply while it is pending.
+ */
+export function makeRequestAbortScope(
+  options?: WsRequestOptions,
+  deadlineStart?: Promise<unknown> | null,
+): RequestAbortScope {
   const timeoutMs = options?.timeoutMs;
   if (timeoutMs !== undefined && timeoutMs !== null) {
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
@@ -268,11 +269,17 @@ export function makeRequestAbortScope(options?: WsRequestOptions): RequestAbortS
   } else {
     externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   }
-  const timeoutId = globalThis.setTimeout(() => {
-    if (controller.signal.aborted) return;
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timeoutId: ReturnType<typeof globalThis.setTimeout> | undefined;
+  const startDeadline = () => {
+    if (cleanedUp || controller.signal.aborted) return;
+    timeoutId = globalThis.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  };
+  if (deadlineStart) void deadlineStart.then(startDeadline, startDeadline);
+  else startDeadline();
 
   return {
     signal: controller.signal,
@@ -351,6 +358,11 @@ const MAX_REMOTE_RECONNECT_RETRY_MS = 60_000;
 export function getReconnectRetryDelayMs(attempt: number, maxMs = MAX_RECONNECT_RETRY_MS): number {
   const exponent = Math.max(0, Math.min(Math.trunc(attempt), 16));
   return Math.min(INITIAL_RECONNECT_RETRY_MS * 2 ** exponent, maxMs);
+}
+
+// Resolved at call time so a replaced window timer implementation is honored.
+function clearWindowTimeout(timeoutId: number): void {
+  window.clearTimeout(timeoutId);
 }
 
 function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
@@ -1303,6 +1315,7 @@ export class WsTransport {
   private reconnectFailures = 0;
   private remoteRetryNotBefore = 0;
   private readonly backendReady: Promise<void> | null;
+  private backendStarting = false;
   private remoteRecoveryVersion = 0;
   private remoteConnectionPause: {
     readonly error: unknown;
@@ -1356,7 +1369,7 @@ export class WsTransport {
   private readonly protocolOpenTimeoutMs: number | undefined;
   /** See shouldDeclineCompressionForLocalBackend; fixed for the transport's lifetime. */
   private readonly declineCompression: boolean;
-  private readonly recovery: RecoveryState = createInitialRecoveryState();
+  private recovery: WsRecoveryState = createInitialWsRecoveryState();
   private recoveryEscalationTimer: number | null = null;
   private reconnectWakeController: AbortController | null = null;
   private readonly cleanupEnvironmentListeners: () => void;
@@ -1413,6 +1426,12 @@ export class WsTransport {
       url === undefined
         ? (window.desktopBridge?.whenBackendReady?.().catch(() => undefined) ?? null)
         : null;
+    if (this.backendReady) {
+      this.backendStarting = true;
+      void this.backendReady.then(() => {
+        this.backendStarting = false;
+      });
+    }
     this.clientPromise = this.createSession().clientPromise;
     void this.clientPromise.catch((error) => {
       if (this.disposed || isTerminalConnectionFailure(error)) return;
@@ -1490,7 +1509,13 @@ export class WsTransport {
     if (this.disposed) throw new Error("Transport disposed");
     const requestOptions: WsRequestOptions =
       options?.timeoutMs === undefined ? { ...options, timeoutMs: REQUEST_TIMEOUT_MS } : options;
-    const abortScope = makeRequestAbortScope(requestOptions);
+    // A request deadline measures the server. A database backup before an upgrade
+    // can hold the desktop backend's startup for minutes, so the deadline starts
+    // once that backend is ready; its supervisor ends the wait if it exits.
+    const abortScope = makeRequestAbortScope(
+      requestOptions,
+      this.backendStarting ? this.backendReady : null,
+    );
     let uncertainTurn: Extract<ClientOrchestrationCommand, { type: "thread.turn.start" }> | null =
       null;
     let queuedRequestClass: WsRequestClass | null = null;
@@ -2308,7 +2333,7 @@ export class WsTransport {
   }
 
   private isRecoveryTripped(): boolean {
-    return this.recovery.phase === "tripped";
+    return isWsRecoveryTripped(this.recovery);
   }
 
   /**
@@ -2320,7 +2345,7 @@ export class WsTransport {
   private noteProtocolFailure(session: FeatureSession, error: unknown): void {
     if (
       this.disposed ||
-      this.recovery.phase === "tripped" ||
+      this.isRecoveryTripped() ||
       this.currentFeatureSession !== session ||
       session.failed
     )
@@ -2330,21 +2355,21 @@ export class WsTransport {
     session.failed = true;
     if (this.state !== "open") this.setCompatibility(null);
 
-    if (
-      failure.reason.tag === "RpcClientDefect" &&
-      !this.recovery.countedDefectSessions.has(session.id)
-    ) {
-      this.recovery.countedDefectSessions.add(session.id);
-      this.recovery.consecutiveDefects += 1;
-      if (this.recovery.consecutiveDefects >= DEFECT_CIRCUIT_BREAKER_THRESHOLD) {
-        this.tripRecovery(failure);
-        return;
-      }
+    const reconnectPromise = this.reconnectPromise;
+    const step = wsRecoveryOnProtocolFailure(this.recovery, {
+      sessionId: session.id,
+      isDefect: failure.reason.tag === "RpcClientDefect",
+      reconnectInFlight: reconnectPromise !== null,
+      defectThreshold: DEFECT_CIRCUIT_BREAKER_THRESHOLD,
+    });
+    this.recovery = step.state;
+    if (step.decision === "ignore") return;
+    if (step.decision === "trip") {
+      this.tripRecovery(failure);
+      return;
     }
 
-    const reconnectPromise = this.reconnectPromise;
     if (reconnectPromise !== null) {
-      this.recovery.candidateFailedSessionId = session.id;
       // A close can arrive after stream restoration's last check, while its
       // promise is still settling. Only retry if this failed candidate is still
       // current after that promise settles; a later healthy candidate owns itself.
@@ -2359,18 +2384,14 @@ export class WsTransport {
   }
 
   private scheduleProtocolRecovery(session: FeatureSession, failure: RpcTransportFailure): void {
-    if (
-      this.disposed ||
-      this.recovery.phase === "tripped" ||
-      this.currentFeatureSession !== session ||
-      !session.failed
-    )
-      return;
-    this.recovery.phase = "scheduled";
-    this.recovery.suppressedSessionId = session.id;
-    this.recovery.episodeRef = failure.ref;
-    this.recovery.firstFailureAt = Date.now();
-    this.recovery.escalated = false;
+    if (this.disposed || this.currentFeatureSession !== session || !session.failed) return;
+    const step = wsRecoveryOnScheduled(this.recovery, {
+      sessionId: session.id,
+      episodeRef: failure.ref,
+      now: Date.now(),
+    });
+    if (!step.scheduled) return;
+    this.recovery = step.state;
     console.warn(
       "[ws-transport] protocol failure",
       describeTransportFailureForDiagnostics(failure),
@@ -2380,15 +2401,17 @@ export class WsTransport {
   }
 
   private runScheduledRecovery(episodeRef: string): void {
-    if (this.disposed || this.recovery.phase === "tripped") return;
-    if (this.recovery.episodeRef !== episodeRef || this.recovery.phase !== "scheduled") return;
-    if (this.currentFeatureSession?.id !== this.recovery.suppressedSessionId) return;
-    this.recovery.phase = "recovering";
-    this.recovery.candidateFailedSessionId = null;
+    if (this.disposed) return;
+    const step = wsRecoveryOnScheduledRunStart(this.recovery, {
+      episodeRef,
+      currentSessionId: this.currentFeatureSession?.id,
+    });
+    if (!step.start) return;
+    this.recovery = step.state;
     // A single probe may legitimately remain pending longer than this
     // diagnostic threshold. Log on the episode's clock, not the retry loop's.
     this.clearRecoveryEscalationTimer();
-    const firstFailureAt = this.recovery.firstFailureAt ?? Date.now();
+    const firstFailureAt = step.firstFailureAt ?? Date.now();
     this.recoveryEscalationTimer = window.setTimeout(
       () => {
         this.recoveryEscalationTimer = null;
@@ -2398,11 +2421,7 @@ export class WsTransport {
     );
     void this.reconnect()
       .catch((error) => {
-        if (
-          this.disposed ||
-          this.recovery.phase === "tripped" ||
-          isTerminalConnectionFailure(error)
-        ) {
+        if (this.disposed || this.isRecoveryTripped() || isTerminalConnectionFailure(error)) {
           return;
         }
         console.warn("[ws-transport] recovery attempt failed", {
@@ -2418,33 +2437,15 @@ export class WsTransport {
     this.clearRecoveryEscalationTimer();
     // "tripped" is the recovery breaker's terminal phase: only a new transport leaves it.
     // Enforced here, not only by callers, so no adoption path can revive a tripped one.
-    if (this.recovery.phase === "tripped") return;
-    if (this.recovery.phase !== "ready") {
-      this.recovery.phase = "ready";
-      this.recovery.episodeRef = null;
-      this.recovery.suppressedSessionId = null;
-      this.recovery.candidateFailedSessionId = null;
-      this.recovery.firstFailureAt = null;
-      this.recovery.escalated = false;
-      this.recovery.countedDefectSessions.clear();
-    }
+    this.recovery = wsRecoveryOnSessionAdopted(this.recovery);
   }
 
   private noteApplicationSuccess(
     runtime: ManagedRuntime.ManagedRuntime<RpcClient.Protocol, never>,
   ): void {
-    if (
-      this.disposed ||
-      this.recovery.phase !== "ready" ||
-      runtime !== this.runtime ||
-      this.currentFeatureSession?.failed !== false
-    )
+    if (this.disposed || runtime !== this.runtime || this.currentFeatureSession?.failed !== false)
       return;
-    if (this.recovery.consecutiveDefects === 0 && this.recovery.countedDefectSessions.size === 0) {
-      return;
-    }
-    this.recovery.consecutiveDefects = 0;
-    this.recovery.countedDefectSessions.clear();
+    this.recovery = wsRecoveryOnApplicationSuccess(this.recovery);
   }
 
   private clearRecoveryEscalationTimer(): void {
@@ -2454,21 +2455,25 @@ export class WsTransport {
   }
 
   private maybeLogRecoveryEscalation(): void {
-    if (this.disposed || this.recovery.phase !== "recovering" || this.recovery.escalated) return;
-    const firstFailureAt = this.recovery.firstFailureAt;
-    if (firstFailureAt === null || Date.now() - firstFailureAt < RECOVERY_ESCALATION_LOG_MS) return;
-    this.recovery.escalated = true;
+    if (this.disposed) return;
+    const step = wsRecoveryOnEscalationCheck(this.recovery, {
+      now: Date.now(),
+      thresholdMs: RECOVERY_ESCALATION_LOG_MS,
+    });
+    if (!step.log) return;
+    this.recovery = step.state;
     this.clearRecoveryEscalationTimer();
     console.warn("[ws-transport] connection recovery is still running", {
-      ref: this.recovery.episodeRef,
-      durationMs: Date.now() - firstFailureAt,
+      ref: step.episodeRef,
+      durationMs: Date.now() - step.firstFailureAt,
     });
   }
 
   private tripRecovery(failure: RpcTransportFailure): void {
-    if (this.disposed || this.recovery.phase === "tripped") return;
-    this.recovery.phase = "tripped";
-    this.recovery.episodeRef = failure.ref;
+    if (this.disposed) return;
+    const step = wsRecoveryOnTripped(this.recovery, failure.ref);
+    if (!step.tripped) return;
+    this.recovery = step.state;
     this.clearRecoveryEscalationTimer();
     // Invalidate every detached stream continuation before cancelling its
     // runtime. A terminal breaker must not schedule another retry from teardown.
@@ -2534,6 +2539,34 @@ export class WsTransport {
     }
   }
 
+  private streamRetryMap(field: StreamRetryField): Map<string, number> {
+    switch (field) {
+      case "capacity":
+        return this.streamCapacityRetries;
+      case "duplicate":
+        return this.streamDuplicateRetries;
+      case "threadBootstrap":
+        return this.streamThreadBootstrapRetries;
+      case "resnapshot":
+        return this.streamResnapshotRetries;
+      case "projectFileWatch":
+        return this.projectFileWatchRetries;
+      case "overflow":
+        return this.streamOverflowRetries;
+      case "completion":
+        return this.streamCompletionRetries;
+      case "admissionTimer":
+        return this.streamCapacityRetryTimers;
+      case "completionTimer":
+        return this.streamCompletionRetryTimers;
+    }
+  }
+
+  /** Clears one stream's retry bookkeeping as decided by STREAM_RETRY_RESETS. */
+  private resetStreamRetries(key: string, reset: StreamRetryReset): void {
+    resetStreamRetryKey((field) => this.streamRetryMap(field), key, reset, clearWindowTimeout);
+  }
+
   private clearStreamCapacityRetryTimer(key: string): void {
     const timeoutId = this.streamCapacityRetryTimers.get(key);
     if (timeoutId === undefined) return;
@@ -2542,26 +2575,11 @@ export class WsTransport {
   }
 
   private resetStreamCapacityRetry(key: string): void {
-    this.clearStreamCapacityRetryTimer(key);
-    this.streamCapacityRetries.delete(key);
-    this.streamDuplicateRetries.delete(key);
-    this.streamThreadBootstrapRetries.delete(key);
-    this.streamResnapshotRetries.delete(key);
-    this.projectFileWatchRetries.delete(key);
-    this.streamOverflowRetries.delete(key);
+    this.resetStreamRetries(key, "admission");
   }
 
   private resetAllStreamCapacityRetries(): void {
-    for (const timeoutId of this.streamCapacityRetryTimers.values()) {
-      window.clearTimeout(timeoutId);
-    }
-    this.streamCapacityRetryTimers.clear();
-    this.streamCapacityRetries.clear();
-    this.streamDuplicateRetries.clear();
-    this.streamThreadBootstrapRetries.clear();
-    this.streamResnapshotRetries.clear();
-    this.projectFileWatchRetries.clear();
-    this.streamOverflowRetries.clear();
+    resetAllStreamRetries((field) => this.streamRetryMap(field), "admission", clearWindowTimeout);
   }
 
   private clearStreamCompletionRetryTimer(key: string): void {
@@ -2572,16 +2590,11 @@ export class WsTransport {
   }
 
   private resetStreamCompletionRetry(key: string): void {
-    this.clearStreamCompletionRetryTimer(key);
-    this.streamCompletionRetries.delete(key);
+    this.resetStreamRetries(key, "completion");
   }
 
   private resetAllStreamCompletionRetries(): void {
-    for (const timeoutId of this.streamCompletionRetryTimers.values()) {
-      window.clearTimeout(timeoutId);
-    }
-    this.streamCompletionRetryTimers.clear();
-    this.streamCompletionRetries.clear();
+    resetAllStreamRetries((field) => this.streamRetryMap(field), "completion", clearWindowTimeout);
   }
 
   private scheduleUnexpectedStreamCompletionReconnect(
@@ -2670,7 +2683,7 @@ export class WsTransport {
             )
           : getReconnectRetryDelayMs(this.reconnectFailures);
       this.reconnectFailures += 1;
-      this.recovery.candidateFailedSessionId = null;
+      this.recovery = wsRecoveryOnReconnectAttempt(this.recovery);
       const wakeController = new AbortController();
       this.reconnectWakeController = wakeController;
       try {
@@ -2714,7 +2727,7 @@ export class WsTransport {
         // when a close lands at this final boundary. The separate defect budget
         // still requires a successful application RPC from a healthy runtime.
         this.reconnectFailures = 0;
-        if (this.recovery.candidateFailedSessionId === session.featureSession.id) {
+        if (isWsRecoveryCandidateFailed(this.recovery, session.featureSession.id)) {
           // The candidate died while its subscriptions were being restored:
           // never adopt it, and let the loop select a fresh one.
           throw new Error("Recovery candidate failed during stream restore.");
@@ -3346,8 +3359,7 @@ export class WsTransport {
     restart?: (() => void) | undefined,
   ): void {
     if (this.disposed || this.isRecoveryTripped() || this.streamCleanups.has(key)) return;
-    this.clearStreamCapacityRetryTimer(key);
-    this.clearStreamCompletionRetryTimer(key);
+    this.resetStreamRetries(key, "streamStart");
     const streamSessionVersion = this.sessionVersion;
     const streamStartedAt = performance.now();
     const runnableStream = stream as Stream.Stream<T, WsTransportRpcError, never>;
@@ -3358,18 +3370,7 @@ export class WsTransport {
     const cancel = this.getClientRuntime(client).runCallback(
       Stream.runForEach(runnableStream, (event) =>
         Effect.sync(() => {
-          if (this.streamCapacityRetries.has(key)) {
-            this.streamCapacityRetries.delete(key);
-          }
-          if (this.streamDuplicateRetries.has(key)) {
-            this.streamDuplicateRetries.delete(key);
-          }
-          if (this.streamThreadBootstrapRetries.has(key)) {
-            this.streamThreadBootstrapRetries.delete(key);
-          }
-          if (this.streamResnapshotRetries.has(key)) {
-            this.streamResnapshotRetries.delete(key);
-          }
+          this.resetStreamRetries(key, "streamEvent");
           listener(event);
         }),
       ),
@@ -3402,7 +3403,7 @@ export class WsTransport {
             return;
           }
           if (Exit.isFailure(exit)) {
-            this.streamCompletionRetries.delete(key);
+            this.resetStreamRetries(key, "streamFailure");
           }
           if (restart && Exit.isFailure(exit)) {
             const admissionRetry = resolveStreamAdmissionRetry(
@@ -3617,17 +3618,10 @@ export class WsTransport {
     key: string,
     options?: { readonly resetCapacityRetry?: boolean },
   ): Promise<void> {
-    this.clearStreamCapacityRetryTimer(key);
-    this.clearStreamCompletionRetryTimer(key);
-    if (options?.resetCapacityRetry !== false) {
-      this.streamCapacityRetries.delete(key);
-      this.streamDuplicateRetries.delete(key);
-      this.streamThreadBootstrapRetries.delete(key);
-      this.streamResnapshotRetries.delete(key);
-      this.projectFileWatchRetries.delete(key);
-      this.streamOverflowRetries.delete(key);
-    }
-    this.streamCompletionRetries.delete(key);
+    this.resetStreamRetries(
+      key,
+      options?.resetCapacityRetry !== false ? "stop" : "stopKeepingAdmission",
+    );
     this.activeThreadStreamInputs.delete(key);
     const cleanup = this.streamCleanups.get(key);
     const settled = this.streamSettled.get(key) ?? Promise.resolve();

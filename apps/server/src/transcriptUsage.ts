@@ -1,14 +1,19 @@
 // FILE: transcriptUsage.ts
-// Purpose: Reads the usage and turns Claude Code and Codex keep in their own session
-// files (~/.claude/projects, ~/.codex/sessions) for Usage → Analytics' "This Mac"
-// scope, with a per-file cache: unchanged files are not opened again and grown
-// files are read from where the last read stopped.
-// Layer: server usage reading (node:fs). Parsing lives in transcriptUsageParsers.ts.
+// Purpose: Reads the usage and turns Claude Code, Codex and Antigravity keep in their own
+// session files (~/.claude/projects, ~/.codex/sessions, agy's conversation databases) for
+// Usage → Analytics' "This Mac" scope, with a per-file cache: unchanged files are not
+// opened again and grown session files are read from where the last read stopped.
+// Layer: server usage reading (node:fs). Parsing lives in transcriptUsageParsers.ts and
+// antigravityConversationUsage.ts.
 
-import type { Dirent } from "node:fs";
+import type { Dirent, Stats } from "node:fs";
 import fs from "node:fs/promises";
 import nodePath from "node:path";
 
+import {
+  antigravityConversationsDirectory,
+  readAntigravityConversation,
+} from "./antigravityConversationUsage";
 import { mapWithConcurrency, resolveClaudeProjectsRoot } from "./providerUsageSnapshot";
 import {
   claudeLineMightMatter,
@@ -37,15 +42,33 @@ const MAX_CACHED_RECORDS = 400_000;
 export interface TranscriptRoot {
   readonly provider: TranscriptProvider;
   readonly path: string;
+  /** Antigravity only: `path` holds account homes, each with its own conversations. */
+  readonly accountHomes?: boolean;
 }
 
-/** Claude Code's projects folder and Codex's session folders under this home. */
-export function defaultTranscriptRoots(homeDir: string): ReadonlyArray<TranscriptRoot> {
+/**
+ * Claude Code's projects folder, Codex's session folders and agy's conversations under
+ * this home, plus agy's conversations in the homes Synara keeps for other accounts.
+ */
+export function defaultTranscriptRoots(
+  homeDir: string,
+  stateDir?: string,
+): ReadonlyArray<TranscriptRoot> {
   const codexHome = process.env.CODEX_HOME?.trim() || nodePath.join(homeDir, ".codex");
   return [
     { provider: "claudeAgent", path: resolveClaudeProjectsRoot(homeDir) },
     { provider: "codex", path: nodePath.join(codexHome, "sessions") },
     { provider: "codex", path: nodePath.join(codexHome, "archived_sessions") },
+    { provider: "antigravity", path: antigravityConversationsDirectory(homeDir) },
+    ...(stateDir
+      ? [
+          {
+            provider: "antigravity" as const,
+            path: nodePath.join(stateDir, "provider-homes", "gemini"),
+            accountHomes: true,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -55,6 +78,8 @@ interface TranscriptFile {
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
+  /** Antigravity: the database and its write-ahead log, which holds the newest rows. */
+  readonly fingerprint: string;
 }
 
 interface CachedTranscript {
@@ -74,11 +99,17 @@ interface CachedTranscript {
 export interface TranscriptScan {
   /** Records per file, in path order, not yet de-duplicated across files. */
   readonly files: ReadonlyArray<ReadonlyArray<TranscriptRecord>>;
+  /** Per file, the agy conversation ID; null for other providers' files. */
+  readonly sessionIds?: ReadonlyArray<string | null>;
 }
 
 export interface TranscriptUsageReader {
   /** Records from every session file written at or after `sinceMs`. */
   readonly scan: (sinceMs: number) => Promise<TranscriptScan>;
+  /** Records of the agy conversations with these IDs that exist on this machine. */
+  readonly readAntigravityConversations?: (
+    conversationIds: ReadonlySet<string>,
+  ) => Promise<ReadonlyMap<string, ReadonlyArray<TranscriptRecord>>>;
 }
 
 function fnv1a(bytes: Buffer): number {
@@ -116,6 +147,29 @@ async function listJsonlFiles(root: string): Promise<ReadonlyArray<string> | nul
     }
   };
   await walk(root, top);
+  return found;
+}
+
+/** Every agy conversation database under one root. */
+async function listConversationFiles(root: TranscriptRoot): Promise<ReadonlyArray<string>> {
+  const directories: string[] = [];
+  if (root.accountHomes) {
+    for (const entry of (await readDirectory(root.path)) ?? []) {
+      if (entry.isDirectory()) {
+        directories.push(antigravityConversationsDirectory(nodePath.join(root.path, entry.name)));
+      }
+    }
+  } else {
+    directories.push(root.path);
+  }
+  const found: string[] = [];
+  for (const directory of directories) {
+    for (const entry of (await readDirectory(directory)) ?? []) {
+      if (entry.isFile() && entry.name.endsWith(".db")) {
+        found.push(nodePath.join(directory, entry.name));
+      }
+    }
+  }
   return found;
 }
 
@@ -279,33 +333,82 @@ function recordsOf(entry: CachedTranscript): ReadonlyArray<TranscriptRecord> {
   return entry.tailRecords.length === 0 ? entry.records : entry.records.concat(entry.tailRecords);
 }
 
+interface CachedConversation {
+  readonly fingerprint: string;
+  readonly records: ReadonlyArray<TranscriptRecord>;
+}
+
+const statsFingerprint = (stats: Stats) =>
+  `${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;
+
+async function fileStats(path: string) {
+  try {
+    return await fs.stat(path);
+  } catch {
+    return null;
+  }
+}
+
 export function makeTranscriptUsageReader(
   roots: ReadonlyArray<TranscriptRoot>,
 ): TranscriptUsageReader {
   const cache = new Map<string, CachedTranscript>();
+  const conversations = new Map<string, CachedConversation>();
   const strings = new Map<string, string>();
 
-  const listFiles = async () => {
+  const listFiles = async (providers?: ReadonlySet<TranscriptProvider>) => {
     const paths: Array<{ provider: TranscriptProvider; path: string }> = [];
     for (const root of roots) {
-      const found = await listJsonlFiles(root.path);
+      if (providers && !providers.has(root.provider)) continue;
+      const found =
+        root.provider === "antigravity"
+          ? await listConversationFiles(root)
+          : await listJsonlFiles(root.path);
       if (found === null) continue;
       for (const path of found) paths.push({ provider: root.provider, path });
     }
     const files = await mapWithConcurrency(paths, 32, async (entry) => {
-      try {
-        const stats = await fs.stat(entry.path);
-        return { ...entry, ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs };
-      } catch {
-        return null;
+      const stats = await fileStats(entry.path);
+      if (!stats) return null;
+      if (entry.provider !== "antigravity") {
+        const fingerprint = `${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+        return { ...entry, ino: stats.ino, size: stats.size, mtimeMs: stats.mtimeMs, fingerprint };
       }
+      // New rows sit in the write-ahead log until agy checkpoints it; ctime catches a
+      // database put back with its old mtime.
+      const wal = await fileStats(`${entry.path}-wal`);
+      return {
+        ...entry,
+        ino: stats.ino,
+        size: stats.size,
+        mtimeMs: Math.max(stats.mtimeMs, wal?.mtimeMs ?? 0),
+        fingerprint: `${statsFingerprint(stats)}/${wal ? statsFingerprint(wal) : "-"}`,
+      };
     });
     return files
       .filter((file): file is TranscriptFile => file !== null)
       .toSorted((left, right) => left.path.localeCompare(right.path));
   };
 
+  /** Null when the database cannot be read right now. */
+  const readConversation = async (file: TranscriptFile) => {
+    const cached = conversations.get(file.path);
+    if (cached?.fingerprint === file.fingerprint) return cached.records;
+    const records = await readAntigravityConversation({
+      path: file.path,
+      fallbackTimestampMs: file.mtimeMs,
+    });
+    if (records === null) {
+      conversations.delete(file.path);
+      return null;
+    }
+    // A conversation's records already share its few model and folder strings.
+    conversations.set(file.path, { fingerprint: file.fingerprint, records });
+    return records;
+  };
+
   const readCached = async (file: TranscriptFile) => {
+    if (file.provider === "antigravity") return (await readConversation(file)) ?? [];
     const cached = cache.get(file.path) ?? null;
     if (
       cached &&
@@ -325,35 +428,69 @@ export function makeTranscriptUsageReader(
   };
 
   /** Drops deleted files, then keeps the newest files up to the record cap. */
-  const prune = (files: ReadonlyArray<TranscriptFile>) => {
+  const prune = (files: ReadonlyArray<TranscriptFile>, scope: "all" | "agy" = "all") => {
     const kept = new Set<string>();
     let total = 0;
+    if (scope === "agy") {
+      for (const entry of cache.values()) total += entry.records.length + entry.tailRecords.length;
+    }
     for (const file of files.toSorted((left, right) => right.mtimeMs - left.mtimeMs)) {
       const entry = cache.get(file.path);
-      if (!entry) continue;
-      const size = entry.records.length + entry.tailRecords.length;
-      if (total + size > MAX_CACHED_RECORDS) continue;
+      const conversation = conversations.get(file.path);
+      const size = entry
+        ? entry.records.length + entry.tailRecords.length
+        : (conversation?.records.length ?? -1);
+      if (size < 0 || total + size > MAX_CACHED_RECORDS) continue;
       total += size;
       kept.add(file.path);
     }
-    for (const path of cache.keys()) if (!kept.has(path)) cache.delete(path);
-    if (cache.size === 0) strings.clear();
+    if (scope === "all") {
+      for (const path of cache.keys()) if (!kept.has(path)) cache.delete(path);
+    }
+    for (const path of conversations.keys()) if (!kept.has(path)) conversations.delete(path);
+    if (cache.size === 0 && conversations.size === 0) strings.clear();
   };
 
-  // One scan at a time, so overlapping requests share the cache instead of
+  // One read at a time, so overlapping requests share the cache instead of
   // reading the same files twice.
   let pending: Promise<unknown> = Promise.resolve();
-  const scan = (sinceMs: number): Promise<TranscriptScan> => {
-    const run = pending.then(async () => {
-      const files = await listFiles();
-      const inWindow = files.filter((file) => file.mtimeMs >= sinceMs);
-      const perFile = await mapWithConcurrency(inWindow, FILE_READ_CONCURRENCY, readCached);
-      prune(files);
-      return { files: perFile };
-    });
+  const queue = <A>(work: () => Promise<A>): Promise<A> => {
+    const run = pending.then(work);
     pending = run.catch(() => undefined);
     return run;
   };
 
-  return { scan };
+  const scan = (sinceMs: number): Promise<TranscriptScan> =>
+    queue(async () => {
+      const files = await listFiles();
+      const inWindow = files.filter((file) => file.mtimeMs >= sinceMs);
+      const perFile = await mapWithConcurrency(inWindow, FILE_READ_CONCURRENCY, readCached);
+      prune(files);
+      return {
+        files: perFile,
+        sessionIds: inWindow.map((file) =>
+          file.provider === "antigravity" ? nodePath.basename(file.path, ".db") : null,
+        ),
+      };
+    });
+
+  const readAntigravityConversations = (conversationIds: ReadonlySet<string>) =>
+    queue(async () => {
+      const found = new Map<string, ReadonlyArray<TranscriptRecord>>();
+      if (conversationIds.size === 0) return found;
+      const files = await listFiles(new Set(["antigravity"]));
+      // A conversation copied into another account's home is still one conversation. One
+      // without usage (unreadable, or in a format this reader does not know) is left out,
+      // so Synara's own figures still count it.
+      for (const file of files) {
+        const id = nodePath.basename(file.path, ".db");
+        if (!conversationIds.has(id) || found.has(id)) continue;
+        const records = await readConversation(file);
+        if (records?.some((record) => record.kind === "usage")) found.set(id, records);
+      }
+      prune(files, "agy");
+      return found;
+    });
+
+  return { scan, readAntigravityConversations };
 }
