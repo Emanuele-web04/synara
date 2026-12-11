@@ -12,7 +12,7 @@ import nodePath from "node:path";
 import { promisify } from "node:util";
 
 import { decodeJwtClaims } from "../jwtClaims";
-import { fetchJson } from "./http";
+import { fetchJson, providerUsageReadSignal } from "./http";
 
 const execFileAsync = promisify(execFile);
 
@@ -195,7 +195,12 @@ export async function readKeychainPassword(input: {
     args.push("-a", input.account);
   }
   try {
-    const { stdout } = await execFileAsync("security", args, { timeout: KEYCHAIN_TIMEOUT_MS });
+    const signal = providerUsageReadSignal();
+    signal.throwIfAborted();
+    const { stdout } = await execFileAsync("security", args, {
+      timeout: KEYCHAIN_TIMEOUT_MS,
+      signal,
+    });
     const value = stdout.trim();
     return value.length > 0 ? value : null;
   } catch {
