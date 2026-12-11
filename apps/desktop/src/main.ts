@@ -87,6 +87,7 @@ import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater"
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
 import { isKeyboardShortcutsHelpChord } from "@synara/shared/browserShortcuts";
 import { getMacTrafficLightPosition } from "@synara/shared/desktopChrome";
+import { formatBytes } from "@synara/shared/formatBytes";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import {
   desktopUpdateChannel,
@@ -5093,6 +5094,38 @@ function handleBackendStartupBlock(block: BackendStartupBlock): void {
       });
       requestGracefulAppQuit("migration bundle identity mismatch");
       return;
+    }
+
+    if (block.kind === "migration-backup-space") {
+      for (;;) {
+        const result = await showBlockDialog({
+          type: "warning",
+          title: t("desktop:notEnoughDiskSpaceToUpdateSynara"),
+          message: t("desktop:synaraNeedsToBackUpItsDatabaseBeforeUpgradingIt"),
+          detail: t("desktop:aboutIsNeededInButOnlyIsFreeFreeUpDiskSpaceThenTryAgain", {
+            value0: formatBytes(block.block.requiredBytes),
+            value1: block.block.backupDirectory,
+            value2: formatBytes(block.block.availableBytes),
+          }),
+          buttons: [t("desktop:profile_tryAgain"), t("desktop:openLogs"), t("desktop:quit3")],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        });
+        if (result.response === 1) {
+          await openDesktopLogDirectory();
+          continue;
+        }
+        if (result.response === 0) {
+          // Let a fast failed retry present the block again instead of racing this
+          // dialog task's finalizer and leaving the window inert.
+          backendLifecycleDialogInFlight = null;
+          await restartBackendAfterCrash("migration backup space retry", "lifecycle");
+        } else {
+          requestGracefulAppQuit("migration backup space");
+        }
+        return;
+      }
     }
 
     if (block.kind === "migration-recovery-required") {
