@@ -1,5 +1,7 @@
 // FILE: release-smoke.ts
-// Purpose: Smoke-tests release version alignment and merged macOS updater manifests.
+// Purpose: Smoke-tests release identity, the release workflows' publication and
+//          qualification gates (by evaluating their real conditions), version
+//          alignment and merged macOS updater manifests.
 // Layer: Release verification script
 // Depends on: update-release-package-versions.ts and merge-mac-update-manifests.ts.
 
@@ -145,97 +147,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         { input: source, encoding: "utf8" },
       ),
     );
-  const workflow = readFileSync(
-    resolve(repoRoot, ".github/workflows/release.yml"),
-    "utf8",
-  ).replaceAll("\r\n", "\n");
-  const platformWorkflow = readFileSync(
-    resolve(repoRoot, ".github/workflows/release-platform.yml"),
-    "utf8",
-  ).replaceAll("\r\n", "\n");
-  const packagingJob = platformWorkflow.slice(platformWorkflow.indexOf("\njobs:\n"));
-  assertContains(
-    workflow,
-    "\npermissions: {}\n",
-    "Expected the release workflow to deny GITHUB_TOKEN permissions by default.",
-  );
-  assertNotContains(
-    workflow,
-    "permissions:\n  contents: write\n  id-token: write",
-    "Release-wide publication permissions must not be inherited by every job.",
-  );
-  assertContains(
-    workflow,
-    "  preflight:\n    name: Preflight\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
-    "Expected preflight to receive read-only repository access.",
-  );
-  const macBuildJob = workflow.slice(
-    workflow.indexOf("  build_mac:\n"),
-    workflow.indexOf("  build:\n"),
-  );
-  const buildJob = workflow.slice(
-    workflow.indexOf("  build:\n"),
-    workflow.indexOf("  publish_cli:\n"),
-  );
-  const buildSteps = packagingJob.split(/\n      - /).slice(1);
-  const defenderIndex = buildSteps.findIndex((step) =>
-    step.includes("run: ./scripts/verify-windows-defender.ps1"),
-  );
-  const startupIndex = buildSteps.findIndex((step) =>
-    step.includes("node scripts/verify-packaged-desktop-startup.ts"),
-  );
-  const uploadIndex = buildSteps.findIndex((step) =>
-    step.includes("name: desktop-${{ inputs.platform }}-${{ inputs.arch }}"),
-  );
-  if (defenderIndex < 0 || startupIndex <= defenderIndex || uploadIndex <= defenderIndex) {
-    throw new Error("Windows Defender must qualify installers before startup or artifact upload.");
-  }
-  const defenderStep = buildSteps[defenderIndex]!;
-  if (/continue-on-error:\s*(?!false(?:\s|$))\S/.test(defenderStep)) {
-    throw new Error("Windows Defender qualification must not be optional.");
-  }
-  const defenderPredicate = defenderStep.match(/\n        if: (.+)/)?.[1];
-  if (!defenderPredicate) throw new Error("Missing Windows Defender platform predicate.");
-  const scans = new Function("inputs", `return ${defenderPredicate};`) as (inputs: {
-    platform: string;
-  }) => boolean;
-  for (const platform of ["win", "mac", "linux"]) {
-    if (scans({ platform }) !== (platform === "win")) {
-      throw new Error(`Incorrect Defender routing for ${platform}.`);
-    }
-  }
-  const defenderId = defenderStep.match(/\n        id: (.+)/)?.[1];
-  const evidenceStep = buildSteps.find((step) =>
-    step.includes("name: windows-defender-${{ inputs.arch }}"),
-  );
-  const evidencePredicate = evidenceStep?.match(/\n        if: \$\{\{ (.+) \}\}/)?.[1];
-  if (!defenderId || !evidencePredicate) throw new Error("Missing Defender evidence routing.");
-  const preservesEvidence = new Function(
-    "inputs",
-    "steps",
-    "always",
-    `return ${evidencePredicate};`,
-  ) as (
-    inputs: { platform: string },
-    steps: Record<string, { outcome: string }>,
-    always: () => boolean,
-  ) => boolean;
-  for (const outcome of ["success", "failure", "cancelled", "skipped"]) {
-    const upload = preservesEvidence(
-      { platform: "win" },
-      { [defenderId]: { outcome } },
-      () => true,
-    );
-    if (upload !== (outcome !== "skipped")) {
-      throw new Error(`Incorrect Defender evidence upload after ${outcome} scan.`);
-    }
-  }
-  for (const job of [macBuildJob, buildJob])
-    assertContains(
-      job,
-      "uses: ./.github/workflows/release-platform.yml",
-      "Missing native workflow.",
-    );
+  const readText = (path: string) =>
+    readFileSync(resolve(repoRoot, path), "utf8").replaceAll("\r\n", "\n");
   type Step = {
     name?: string;
     id?: string;
@@ -244,293 +157,304 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     run?: string;
     env?: Record<string, string>;
     with?: Record<string, string>;
+    background?: boolean;
+    wait?: string | string[];
+    "timeout-minutes"?: number;
     "continue-on-error"?: boolean | string;
   };
-  const platformDefinition = parseYaml(platformWorkflow) as {
-    jobs: Record<string, { if?: string; steps: Step[] }>;
+  type Job = {
+    name?: string;
+    if?: string;
+    needs?: string[];
+    "runs-on"?: string;
+    "timeout-minutes"?: number;
+    permissions?: Record<string, string>;
+    with?: Record<string, string>;
+    steps?: Step[];
   };
-  // Only the Intel Mac app, cross-built on Apple Silicon, adds a runner: Rosetta 2
-  // cannot launch it reliably. Every other platform qualifies where it packages.
-  const extraJobs = Object.entries(platformDefinition.jobs).slice(1);
+  type Workflow = {
+    on: Record<string, { inputs?: Record<string, { type?: string; default?: unknown }> }>;
+    permissions?: Record<string, string>;
+    concurrency?: { group: string; "cancel-in-progress": boolean };
+    jobs: Record<string, Job>;
+  };
+  const workflow = readText(".github/workflows/release.yml");
+  const platformWorkflow = readText(".github/workflows/release-platform.yml");
+  const release = parseYaml(workflow) as Workflow;
+  const platform = parseYaml(platformWorkflow) as Workflow;
+  const jobs = release.jobs;
+  // Evaluates a real workflow expression. GitHub output names such as
+  // cache-hit become bracket access, since JavaScript would subtract.
+  const evaluate = (expression: unknown, context: Record<string, unknown>): boolean => {
+    if (expression === undefined) throw new Error("Missing conditional admission.");
+    const source = String(expression)
+      .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+      .replace(/\.([a-z]+(?:-[a-z]+)+)/g, '["$1"]');
+    return Boolean(
+      new Function(...Object.keys(context), `return ${source};`)(...Object.values(context)),
+    );
+  };
+
+  // Least privilege: nothing by default, contents write only for the GitHub
+  // release, npm OIDC only for the CLI publish, and reads everywhere else.
+  if (JSON.stringify(release.permissions) !== "{}")
+    throw new Error("Expected the release workflow to deny GITHUB_TOKEN permissions by default.");
+  for (const [name, job] of [
+    ...Object.entries(jobs),
+    ["release-platform", { permissions: platform.permissions }] as const,
+  ])
+    for (const [scope, access] of Object.entries(job.permissions ?? {}))
+      if (
+        access !== "read" &&
+        !(name === "release" && scope === "contents" && access === "write") &&
+        !(name === "publish_cli" && scope === "id-token" && access === "write")
+      )
+        throw new Error(`${name} must not receive ${scope}: ${access}.`);
   if (
-    extraJobs.length > 1 ||
-    extraJobs.some(
-      ([name, job]) =>
-        name !== "qualify_intel" || job.if !== "inputs.platform == 'mac' && inputs.arch == 'x64'",
-    )
-  ) {
+    jobs.release?.permissions?.contents !== "write" ||
+    jobs.publish_cli?.permissions?.["id-token"] !== "write"
+  )
+    throw new Error("Expected GitHub and npm publication to keep their write grants.");
+  const appToken = jobs.finalize?.steps?.find((step) => step.id === "app_token")?.with ?? {};
+  if (
+    appToken.repositories !== "${{ github.event.repository.name }}" ||
+    Object.keys(appToken)
+      .filter((key) => key.startsWith("permission-"))
+      .join() !== "permission-contents" ||
+    appToken["permission-contents"] !== "write"
+  )
+    throw new Error("Expected release finalization to mint a repository-scoped contents token.");
+
+  // Manual runs default to build-only; tags and explicit opt-in publish, and
+  // build-only diagnostics never hold the publishing queue.
+  const publishInput = release.on.workflow_dispatch?.inputs?.publish_release;
+  if (publishInput?.type !== "boolean" || publishInput.default !== false)
+    throw new Error("Expected manual release runs to default to build-only mode.");
+  const publishMode = jobs.preflight?.steps?.find((step) => step.id === "release_mode")?.env
+    ?.PUBLISH_RELEASE;
+  for (const event_name of ["push", "workflow_dispatch"])
+    for (const publish_release of [true, false])
+      if (
+        evaluate(publishMode, { github: { event_name }, inputs: { publish_release } }) !==
+        (event_name === "push" || publish_release)
+      )
+        throw new Error("Publication must follow the tag push or the explicit manual opt-in.");
+  const queue = (event_name: string, publish_release?: boolean) =>
+    new Function(
+      "github",
+      "inputs",
+      `return ${release.concurrency!.group.replace(/^\$\{\{\s*|\s*\}\}$/g, "")};`,
+    )({ event_name }, { publish_release });
+  if (
+    !queue("push") ||
+    queue("push") !== queue("workflow_dispatch", true) ||
+    queue("push") === queue("workflow_dispatch", false) ||
+    release.concurrency!["cancel-in-progress"]
+  )
+    throw new Error("Publication must serialize independently of build-only diagnostics.");
+
+  // Packaging, qualification and upload share one runner per platform.
+  const platformJobs = Object.values(platform.jobs);
+  if (platformJobs.length !== 1)
     throw new Error("Successful packaging and qualification must share one runner.");
-  }
-  // Intel qualification depends on the actual packaging job, not an ambiguous
-  // name returned by the Actions job listing.
-  const qualifyIntel = (
-    parseYaml(platformWorkflow) as {
-      jobs: Record<string, { name?: string; needs?: unknown; "timeout-minutes"?: number }>;
-    }
-  ).jobs;
-  const qualifySteps = platformDefinition.jobs.qualify_intel?.steps ?? [];
-  const downloadIndex = qualifySteps.findIndex((step) =>
-    step.uses?.startsWith("actions/download-artifact@"),
-  );
-  if (
-    qualifyIntel.qualify_intel?.needs !== "build" ||
-    qualifyIntel.build?.name !== "Package and qualify" ||
-    !macBuildJob.includes("    name: Build ${{ matrix.label }}\n") ||
-    !macBuildJob.includes("      label: ${{ matrix.label }}\n") ||
-    downloadIndex < 0
-  ) {
-    throw new Error(
-      "Intel qualification must wait for this attempt's packaging job before downloading its app.",
-    );
-  }
-  // The publisher never selects Intel by name. An old receipt cannot qualify a
-  // replacement archive with a different ID after a packaging-only rerun.
-  const releaseSteps = (parseYaml(workflow) as { jobs: Record<string, { steps: Step[] }> }).jobs
-    .release!.steps;
-  const lookupIndex = qualifySteps.findIndex((step) => step.id === "intel_package");
-  const intelStartupIndex = qualifySteps.findIndex((step) =>
-    step.run?.includes("node scripts/verify-packaged-desktop-startup.ts"),
-  );
-  const recordIndex = qualifySteps.findIndex((step) => step.run?.includes("> desktop-mac-x64.id"));
-  const receiptUploadIndex = qualifySteps.findIndex(
-    (step) => step.with?.name === "intel-qualification-receipt",
-  );
-  const releaseStepIndex = (name: string) => releaseSteps.findIndex((step) => step.name === name);
-  const otherDownload = releaseStepIndex("Download non-Intel desktop artifacts");
-  const receiptDownload = releaseStepIndex("Download Intel qualification receipt");
-  const receiptRead = releaseStepIndex("Read the qualified Intel artifact ID");
-  const intelDownload = releaseStepIndex("Download the qualified Intel desktop artifact");
-  const mergeManifest = releaseStepIndex("Merge macOS updater manifests");
-  const intelLookup = qualifySteps[lookupIndex];
-  const record = qualifySteps[recordIndex];
-  const upload = qualifySteps[receiptUploadIndex];
-  const intelReleaseSteps = [receiptDownload, receiptRead, intelDownload].map(
-    (index) => releaseSteps[index],
-  );
-  if (
-    !(
-      lookupIndex >= 0 &&
-      lookupIndex < downloadIndex &&
-      downloadIndex < intelStartupIndex &&
-      intelStartupIndex < recordIndex &&
-      recordIndex < receiptUploadIndex
-    ) ||
-    !intelLookup?.run?.includes("artifacts?name=desktop-mac-x64") ||
-    qualifySteps[downloadIndex]?.with?.["artifact-ids"] !==
-      "${{ steps.intel_package.outputs.id }}" ||
-    qualifySteps[downloadIndex]?.with?.name !== undefined ||
-    record?.env?.INTEL_ARTIFACT_ID !== "${{ steps.intel_package.outputs.id }}" ||
-    !upload?.uses?.startsWith("actions/upload-artifact@") ||
-    upload.with?.path !== "desktop-mac-x64.id" ||
-    upload.with?.["if-no-files-found"] !== "error" ||
-    [
-      intelLookup,
-      qualifySteps[downloadIndex],
-      qualifySteps[intelStartupIndex],
-      record,
-      upload,
-    ].some((step) => step?.if !== undefined || step?.["continue-on-error"] !== undefined) ||
-    !(
-      otherDownload >= 0 &&
-      otherDownload < receiptDownload &&
-      receiptDownload < receiptRead &&
-      receiptRead < intelDownload &&
-      intelDownload < mergeManifest
-    ) ||
-    [otherDownload, receiptDownload, intelDownload].some(
-      (index) => !releaseSteps[index]?.uses?.startsWith("actions/download-artifact@"),
-    ) ||
-    releaseSteps[otherDownload]?.with?.pattern !== "desktop-!(mac-x64)" ||
-    releaseSteps[receiptDownload]?.with?.name !== "intel-qualification-receipt" ||
-    releaseSteps[receiptDownload]?.with?.path !== "intel-qualification" ||
-    releaseSteps[receiptRead]?.id !== "intel_qualification" ||
-    !releaseSteps[receiptRead]?.run?.includes("<intel-qualification/desktop-mac-x64.id") ||
-    releaseSteps[intelDownload]?.with?.["artifact-ids"] !==
-      "${{ steps.intel_qualification.outputs.id }}" ||
-    releaseSteps[intelDownload]?.with?.name !== undefined ||
-    releaseSteps[intelDownload]?.with?.path !== "release-assets" ||
-    intelReleaseSteps.some(
-      (step) =>
-        step?.if !== "needs.preflight.outputs.desktop_flavor != 'remote'" ||
-        step["continue-on-error"] !== undefined,
-    )
-  ) {
-    throw new Error(
-      "Intel publication must consume only the artifact ID recorded after startup smoke.",
-    );
-  }
-  const nativeSteps = Object.values(platformDefinition.jobs)[0]!.steps;
+  const nativeSteps = platformJobs[0]!.steps ?? [];
+  const packagingMinutes = platformJobs[0]!["timeout-minutes"];
   const stepById = (id: string): Step => {
     const step = nativeSteps.find((step) => step.id === id);
     if (!step) throw new Error(`Missing native release step ${id}.`);
     return step;
   };
-  // Both resumed packaging and Intel-only qualification import shared runtime code.
-  // Frozen, script-free dependencies must be present before either source verifier.
-  for (const [jobName, job] of Object.entries(platformDefinition.jobs)) {
-    const verificationIndex = job.steps.findIndex((step) =>
-      /node scripts\/verify-(?:release-artifact-checkpoint|packaged-desktop-startup)\.ts/.test(
-        step.run ?? "",
-      ),
+  const indexOfStep = (predicate: (step: Step) => boolean) => nativeSteps.findIndex(predicate);
+  const joinsOf = (id: string) => nativeSteps.filter((step) => [step.wait].flat().includes(id));
+  const defenderIndex = indexOfStep(
+    (step) => step.run?.startsWith("./scripts/verify-windows-defender.ps1") === true,
+  );
+  const startupIndex = indexOfStep(
+    (step) => step.run?.includes("node scripts/verify-packaged-desktop-startup.ts") === true,
+  );
+  const uploadIndex = indexOfStep(
+    (step) => step.with?.name === "desktop-${{ inputs.platform }}-${{ inputs.arch }}",
+  );
+  const defender = nativeSteps[defenderIndex];
+  const startup = nativeSteps[startupIndex];
+  if (
+    !defender ||
+    !startup ||
+    !(defenderIndex < startupIndex && startupIndex < uploadIndex) ||
+    startup.if !== undefined ||
+    startup["continue-on-error"] !== undefined ||
+    (defender["continue-on-error"] !== undefined && defender["continue-on-error"] !== false)
+  )
+    throw new Error(
+      "Defender and the startup smoke must qualify every installer before its artifact upload.",
     );
-    if (verificationIndex < 0) continue;
-    const preparation = job.steps.slice(0, verificationIndex);
-    const bunIndex = preparation.findIndex((step) => step.uses?.startsWith("oven-sh/setup-bun@"));
-    const installIndex = preparation.findIndex((step) => {
-      const command =
-        step.run
-          ?.replace(/\\\r?\n/g, " ")
-          .trim()
-          .split(/\s+/) ?? [];
-      return command[0] === "bun" && command[1] === "install";
-    });
-    const install = preparation[installIndex];
-    const args =
-      install?.run
-        ?.replace(/\\\r?\n/g, " ")
-        .trim()
-        .split(/\s+/) ?? [];
+  for (const os of ["win", "mac", "linux"])
+    if (evaluate(defender.if, { inputs: { platform: os } }) !== (os === "win"))
+      throw new Error(`Incorrect Defender routing for ${os}.`);
+  const evidence = nativeSteps.find(
+    (step) => step.with?.name === "windows-defender-${{ inputs.arch }}",
+  );
+  for (const outcome of ["success", "failure", "cancelled", "skipped"])
     if (
-      bunIndex < 0 ||
-      installIndex <= bunIndex ||
-      preparation[bunIndex]?.if ||
-      install?.if ||
-      preparation[bunIndex]?.with?.["bun-version-file"] !== "package.json" ||
-      !args.includes("--frozen-lockfile") ||
-      !args.includes("--ignore-scripts")
-    ) {
-      throw new Error(
-        `${jobName} source verification requires unconditional pinned Bun and frozen, script-free dependencies.`,
-      );
-    }
-    // The startup smoke imports the server's supervised process teardown, so a
-    // filtered install must keep the server workspace beside @synara/scripts.
-    if (
-      args.includes("--filter") &&
-      !args.includes("'!@synara/marketing'") &&
-      !(args.includes("'@synara/scripts'") && args.includes("'@synara/cli'"))
-    ) {
-      throw new Error(
-        `${jobName} must install the scripts and server workspaces it verifies with.`,
-      );
-    }
-  }
-  const evaluates = (step: Step, context: Record<string, unknown>): boolean => {
-    if (!step.if) throw new Error(`Missing conditional admission for ${step.name}.`);
-    const expression = step.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
-    return Boolean(
-      new Function(...Object.keys(context), `return ${expression};`)(...Object.values(context)),
+      evaluate(evidence?.if, {
+        inputs: { platform: "win" },
+        steps: { [defender.id!]: { outcome } },
+        always: () => true,
+      }) !==
+      (outcome !== "skipped")
+    )
+      throw new Error(`Incorrect Defender evidence upload after ${outcome} scan.`);
+
+  // The publisher takes each leg's artifact, which exists only after its smoke.
+  const publishSteps = jobs.release?.steps ?? [];
+  const publishIndex = (name: string) => publishSteps.findIndex((step) => step.name === name);
+  const desktopDownload = publishSteps[publishIndex("Download qualified desktop artifacts")];
+  if (
+    !desktopDownload?.uses?.startsWith("actions/download-artifact@") ||
+    publishIndex("Download qualified desktop artifacts") >=
+      publishIndex("Merge macOS updater manifests") ||
+    desktopDownload.with?.pattern !== "desktop-*" ||
+    desktopDownload.if !== undefined ||
+    desktopDownload["continue-on-error"] !== undefined ||
+    publishSteps.some((step) => step.with?.["artifact-ids"] !== undefined)
+  )
+    throw new Error(
+      "Publication must consume the artifact each packaging leg smoked and uploaded.",
     );
-  };
+
+  // Resumed packaging and the startup smoke import shared runtime code, so
+  // frozen, script-free dependencies must be present before either verifier.
+  const verificationIndex = indexOfStep((step) =>
+    /node scripts\/verify-(?:release-artifact-checkpoint|packaged-desktop-startup)\.ts/.test(
+      step.run ?? "",
+    ),
+  );
+  const preparation = nativeSteps.slice(0, verificationIndex);
+  const bunIndex = preparation.findIndex((step) => step.uses?.startsWith("oven-sh/setup-bun@"));
+  const install = preparation.find((step) => /^bun install\b/.test(step.run?.trim() ?? ""));
+  const installArgs = install?.run?.replace(/\\\n/g, " ").trim().split(/\s+/) ?? [];
+  if (
+    bunIndex < 0 ||
+    preparation.indexOf(install!) <= bunIndex ||
+    preparation[bunIndex]?.if ||
+    install?.if ||
+    preparation[bunIndex]?.with?.["bun-version-file"] !== "package.json" ||
+    !installArgs.includes("--frozen-lockfile") ||
+    !installArgs.includes("--ignore-scripts") ||
+    // The startup smoke imports the server's supervised process teardown.
+    (installArgs.includes("--filter") && !installArgs.includes("'!@synara/marketing'"))
+  )
+    throw new Error(
+      "Source verification requires unconditional pinned Bun and frozen, script-free dependencies.",
+    );
+
+  // A retry restores only a verified checkpoint from this run; a fresh attempt
+  // builds. Restore, build, provenance and qualification keep their order.
   const lookup = stepById("checkpoint_lookup");
   if (
-    evaluates(lookup, { github: { run_attempt: 1 } }) ||
-    !evaluates(lookup, { github: { run_attempt: 2 } })
-  ) {
+    evaluate(lookup.if, { github: { run_attempt: 1 } }) ||
+    !evaluate(lookup.if, { github: { run_attempt: 2 } })
+  )
     throw new Error("Checkpoint lookup must run only on retries.");
-  }
-  const restore = nativeSteps.find((step) => step.with?.["artifact-ids"]);
+  const restore = nativeSteps.find(
+    (step) => step.with?.["artifact-ids"] === "${{ steps.checkpoint_lookup.outputs.artifact_id }}",
+  );
   if (
     !restore ||
     restore.with?.["run-id"] !== "${{ github.run_id }}" ||
     restore.with?.repository !== "${{ github.repository }}"
-  ) {
+  )
     throw new Error("Checkpoint download must be bound to the current run and repository.");
-  }
-  for (const artifactId of ["", "42"]) {
-    const context = { steps: { checkpoint_lookup: { outputs: { artifact_id: artifactId } } } };
-    for (const step of [restore, stepById("restore_checkpoint")]) {
-      if (evaluates(step, context) !== Boolean(artifactId))
+  for (const artifact_id of ["", "42"])
+    for (const step of [restore, stepById("restore_checkpoint")])
+      if (
+        evaluate(step.if, { steps: { checkpoint_lookup: { outputs: { artifact_id } } } }) !==
+        Boolean(artifact_id)
+      )
         throw new Error("Checkpoint restore/verification admission mismatch.");
-    }
-  }
   const verifyIndex = nativeSteps.indexOf(stepById("restore_checkpoint"));
   const buildIndex = nativeSteps.indexOf(stepById("build_artifact"));
   const provenanceIndex = nativeSteps.indexOf(stepById("provenance"));
   if (
-    verifyIndex <= nativeSteps.indexOf(restore) ||
-    buildIndex <= verifyIndex ||
-    provenanceIndex <= buildIndex ||
-    defenderIndex <= provenanceIndex ||
-    uploadIndex <= startupIndex
-  ) {
+    !(nativeSteps.indexOf(restore) < verifyIndex && verifyIndex < buildIndex) ||
+    !(buildIndex < provenanceIndex && provenanceIndex < defenderIndex)
+  )
     throw new Error("Restore, build, provenance and qualification order is unsafe.");
-  }
-  // Execute real workflow conditions for every preparation step. A valid
-  // restored checkpoint skips the entire build; a cache miss keeps the full path.
-  for (const platform of ["mac", "win", "linux"]) {
+  // A restored checkpoint skips the entire build, except the macOS SSH runtime
+  // and the portable import it reads; a miss keeps the full path.
+  const sshInputSteps = new Set(["portable_build", "ssh_runtime"]);
+  for (const os of ["mac", "win", "linux"])
     for (const step of nativeSteps.slice(verifyIndex + 1, provenanceIndex + 1)) {
-      const withOutcome = (outcome: string) =>
-        evaluates(step, { inputs: { platform }, steps: { restore_checkpoint: { outcome } } });
-      if (withOutcome("success"))
-        throw new Error(`Restored ${platform} checkpoint repeats ${step.name}.`);
-      if (step.id === "build_artifact" && !withOutcome("skipped"))
+      if (step.wait !== undefined) {
+        const joined = [step.wait].flat().map((id) => stepById(id));
+        if (step.if !== undefined || joined.some((background) => background.background !== true))
+          throw new Error(`${step.name} must join background steps without its own condition.`);
+        continue;
+      }
+      const runs = (outcome: string, build_ssh_runtime = false) =>
+        evaluate(step.if, {
+          inputs: { platform: os, build_ssh_runtime },
+          steps: { restore_checkpoint: { outcome } },
+        });
+      if (runs("success")) throw new Error(`Restored ${os} checkpoint repeats ${step.name}.`);
+      const sshInput =
+        sshInputSteps.has(step.id ?? "") ||
+        step.uses === "./.github/actions/restore-portable-build";
+      if (runs("success", true) !== (sshInput && (os === "mac" || step.id !== "ssh_runtime")))
+        throw new Error(`Restored ${os} checkpoint with an SSH runtime runs ${step.name}.`);
+      if (step.id === "build_artifact" && !runs("skipped"))
         throw new Error("Checkpoint miss must build.");
     }
-  }
   const backupVerify = stepById("checkpoint_backup_verify");
   for (const step of nativeSteps.slice(0, nativeSteps.indexOf(backupVerify))) {
-    if (step["continue-on-error"] !== undefined && step["continue-on-error"] !== false) {
+    if (step["continue-on-error"] !== undefined && step["continue-on-error"] !== false)
       throw new Error(`Release failures must not be ignored by ${step.name}.`);
-    }
-    const diagnosticEvidence = step.with?.name === "windows-defender-${{ inputs.arch }}";
-    if (!diagnosticEvidence && /\b(?:always|cancelled|failure|success)\s*\(/.test(step.if ?? "")) {
+    if (step !== evidence && /\b(?:always|cancelled|failure|success)\s*\(/.test(step.if ?? ""))
       throw new Error(`Normal release step ${step.name} must retain implicit success admission.`);
-    }
   }
-  for (const step of [backupVerify, stepById("restore_checkpoint")]) {
+  for (const step of [backupVerify, stepById("restore_checkpoint")])
     if (!step.run?.includes("node scripts/verify-release-artifact-checkpoint.ts"))
       throw new Error("Checkpoint transfer requires the full identity and byte verifier.");
-  }
   const backupUpload = nativeSteps.find((step) =>
     step.with?.name?.startsWith("candidate-desktop-"),
   );
   if (!backupUpload) throw new Error("Missing failed-attempt checkpoint persistence.");
   for (const failed of [false, true])
     for (const cancelled of [false, true]) {
+      const status = { failure: () => failed, cancelled: () => cancelled };
       for (const provenance of ["success", "failure", "skipped"])
-        for (const restored of ["success", "skipped"]) {
-          const context = {
-            failure: () => failed,
-            cancelled: () => cancelled,
-            steps: {
-              provenance: { outcome: provenance },
-              restore_checkpoint: { outcome: restored },
-            },
-          };
+        for (const restored of ["success", "skipped"])
           if (
-            evaluates(backupVerify, context) !==
-            (failed && !cancelled && provenance === "success" && restored !== "success")
-          ) {
+            evaluate(backupVerify.if, {
+              ...status,
+              steps: {
+                provenance: { outcome: provenance },
+                restore_checkpoint: { outcome: restored },
+              },
+            }) !== (failed && !cancelled && provenance === "success" && restored !== "success")
+          )
             throw new Error(
               "Checkpoint backup must be limited to verified, freshly built failure payloads.",
             );
-          }
-        }
-      for (const verified of ["success", "failure", "skipped"]) {
+      for (const verified of ["success", "failure", "skipped"])
         if (
-          evaluates(backupUpload, {
-            failure: () => failed,
-            cancelled: () => cancelled,
+          evaluate(backupUpload.if, {
+            ...status,
             steps: { checkpoint_backup_verify: { outcome: verified } },
           }) !== (failed && !cancelled && verified === "success")
-        ) {
+        )
           throw new Error(
             "Checkpoint upload must not run on success, cancellation or changed bytes.",
           );
-        }
-      }
     }
   // Run the actual GitHub lookup script against an API boundary fixture; the
   // response includes unrelated and expired artifacts to catch a broad lookup.
-  const lookupScript = lookup.with?.script;
-  if (!lookupScript) throw new Error("Missing same-run checkpoint lookup.");
   const executeLookup = new Function(
     "github",
     "context",
     "process",
     "core",
-    `return (async () => { ${lookupScript} })();`,
+    `return (async () => { ${lookup.with?.script} })();`,
   );
   for (const scenario of ["hit", "duplicate", "miss", "api-error"]) {
     const outputs: Record<string, unknown> = {};
@@ -551,282 +475,305 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
               throw new Error("Checkpoint lookup escaped current run.");
             listedCurrentRun = true;
             if (scenario === "api-error") throw new Error("expected API failure");
+            const live = { name: "candidate-desktop-mac-x64", expired: false };
             return [
               { id: 11, name: "other", expired: false },
               { id: 12, name: "candidate-desktop-mac-x64", expired: true },
-              ...(scenario !== "miss"
-                ? [{ id: 13, name: "candidate-desktop-mac-x64", expired: false }]
-                : []),
-              ...(scenario === "duplicate"
-                ? [{ id: 14, name: "candidate-desktop-mac-x64", expired: false }]
-                : []),
+              ...(scenario !== "miss" ? [{ id: 13, ...live }] : []),
+              ...(scenario === "duplicate" ? [{ id: 14, ...live }] : []),
             ];
           },
         },
         { repo: { owner: "owner", repo: "repo" }, runId: 123 },
         { env: { CHECKPOINT_NAME: "candidate-desktop-mac-x64" } },
-        {
-          setOutput: (key: string, value: unknown) => {
-            outputs[key] = value;
-          },
-        },
+        { setOutput: (key: string, value: unknown) => (outputs[key] = value) },
       );
     } catch (error) {
       errorMessage = error instanceof Error ? error.message : String(error);
     }
-    const expectedError =
-      scenario === "api-error"
-        ? "expected API failure"
-        : scenario === "duplicate"
-          ? "More than one checkpoint matches this platform in this run."
-          : "";
+    const expectedError = {
+      "api-error": "expected API failure",
+      duplicate: "More than one checkpoint matches this platform in this run.",
+    }[scenario];
     if (
       !listedCurrentRun ||
-      errorMessage !== expectedError ||
+      errorMessage !== (expectedError ?? "") ||
       (!expectedError && outputs.artifact_id !== (scenario === "miss" ? "" : 13))
-    ) {
+    )
       throw new Error(`Incorrect checkpoint lookup result for ${scenario}.`);
-    }
-  }
-  assertContains(
-    platformWorkflow,
-    "permissions:\n  contents: read\n  actions: read",
-    "Native jobs require only repository and artifact reads.",
-  );
-  // Execute the actual job predicate against failed/skipped prerequisites. A
-  // matching source string would not detect a permissive OR elsewhere in it.
-  const predicate = macBuildJob.match(/    if: \$\{\{ (.+) \}\}/)?.[1];
-  if (!predicate) throw new Error("Missing packaging admission predicate.");
-  const admits = new Function("needs", "cancelled", `return ${predicate};`) as (
-    needs: Record<string, unknown>,
-    cancelled: () => boolean,
-  ) => boolean;
-  const prerequisites = ["preflight", "restore_mac_icon", "build_mac_icon", "build_portable"];
-  const dependencies = macBuildJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
-  for (const name of prerequisites)
-    if (!dependencies.includes(name)) throw new Error(`Packaging does not await ${name}.`);
-  for (const independentJob of ["quality", "server_tests", "prepare_cua"])
-    if (dependencies.includes(independentJob))
-      throw new Error(`Packaging unnecessarily waits for ${independentJob}.`);
-  // Baseline: an exact icon catalog miss compiled on macOS 26.
-  const successful: Record<string, { result: string; outputs?: Record<string, string> }> =
-    Object.fromEntries(prerequisites.map((name) => [name, { result: "success" }]));
-  successful.preflight = {
-    result: "success",
-    outputs: { package_artifacts: "true", build_icon: "true" },
-  };
-  successful.restore_mac_icon = { result: "success", outputs: { hit: "" } };
-  if (!admits(successful, () => false)) throw new Error("Valid packaging is blocked.");
-  if (admits(successful, () => true)) throw new Error("Cancelled release can package artifacts.");
-  for (const name of prerequisites) {
-    for (const result of ["failure", "cancelled", "skipped", ""]) {
-      if (admits({ ...successful, [name]: { ...successful[name], result } }, () => false))
-        throw new Error(`Packaging admitted ${name}=${result}.`);
-    }
-  }
-  // An exact hit publishes the catalog from Linux and skips the macOS compile.
-  // The catalog must come from exactly one verified source; a hit never
-  // excuses a failed restore, and a miss never excuses a missing compile.
-  const restored = {
-    ...successful,
-    restore_mac_icon: { result: "success", outputs: { hit: "true" } },
-    build_mac_icon: { result: "skipped" },
-  };
-  if (!admits(restored, () => false)) throw new Error("A verified icon catalog hit is blocked.");
-  for (const result of ["success", "failure", "cancelled", ""])
-    if (admits({ ...restored, build_mac_icon: { result } }, () => false))
-      throw new Error(`Packaging admitted an icon hit with build_mac_icon=${result}.`);
-  for (const result of ["failure", "cancelled", "skipped", ""])
-    if (
-      admits({ ...restored, restore_mac_icon: { result, outputs: { hit: "true" } } }, () => false)
-    )
-      throw new Error(`Packaging admitted an icon hit from restore_mac_icon=${result}.`);
-  if (
-    admits(
-      {
-        ...successful,
-        preflight: {
-          result: "success",
-          outputs: { package_artifacts: "true", build_icon: "false" },
-        },
-      },
-      () => false,
-    )
-  )
-    throw new Error("macOS packaging can start for a scope without macOS.");
-  const nonMacDependencies = buildJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
-  if (
-    nonMacDependencies.length !== 2 ||
-    !["preflight", "build_portable"].every((job) => nonMacDependencies.includes(job))
-  )
-    throw new Error("Non-macOS packaging must depend only on preflight and the portable build.");
-  const nonMacPredicate = buildJob.match(/    if: \$\{\{ (.+) \}\}/)?.[1];
-  if (!nonMacPredicate) throw new Error("Missing non-macOS packaging admission predicate.");
-  const admitsNonMac = new Function("needs", "cancelled", `return ${nonMacPredicate};`);
-  const nonMacNeeds = {
-    preflight: { result: "success", outputs: { package_non_mac: "true" } },
-    build_portable: { result: "success" },
-  };
-  if (!admitsNonMac(nonMacNeeds, () => false))
-    throw new Error("Non-macOS packaging waits for an unrelated job.");
-  if (
-    admitsNonMac(nonMacNeeds, () => true) ||
-    admitsNonMac(
-      { ...nonMacNeeds, preflight: { result: "success", outputs: { package_non_mac: "false" } } },
-      () => false,
-    )
-  )
-    throw new Error("Non-macOS packaging admitted an unselected or cancelled scope.");
-  for (const job of nonMacDependencies) {
-    for (const result of ["failure", "cancelled", "skipped", ""])
-      if (admitsNonMac({ ...nonMacNeeds, [job]: { ...successful[job], result } }, () => false))
-        throw new Error(`Non-macOS packaging admitted ${job}=${result}.`);
   }
 
-  const cua = nativeSteps.find((step) => step.uses === "./.github/actions/provision-cua");
-  const artifact = nativeSteps.find((step) => step.id === "build_artifact");
-  if (!cua || !artifact || nativeSteps.indexOf(cua) >= nativeSteps.indexOf(artifact))
-    throw new Error("Every Cua platform must verify its own helper before packaging.");
-  for (const platform of ["mac", "linux", "win"]) {
-    for (const restored of ["success", "skipped"]) {
-      const needsCua = platform !== "win" && restored !== "success";
+  // Packaging legs need only preflight: they install and provision while the
+  // icon catalog and portable JavaScript are produced, then wait in-job.
+  for (const [name, scopeOutput] of [
+    ["build_mac", "package_mac"],
+    ["build", "package_non_mac"],
+  ] as const) {
+    const job = jobs[name]!;
+    if (JSON.stringify(job.needs) !== '["preflight"]')
+      throw new Error(`${name} packaging must depend only on preflight.`);
+    const admits = (result: string, selected: string, cancelled = false) =>
+      evaluate(job.if, {
+        needs: { preflight: { result, outputs: { [scopeOutput]: selected } } },
+        cancelled: () => cancelled,
+      });
+    if (!admits("success", "true")) throw new Error(`Valid ${name} packaging is blocked.`);
+    if (admits("success", "true", true) || admits("success", "false"))
+      throw new Error(`${name} packaging admitted a cancelled or unselected scope.`);
+    for (const result of ["failure", "cancelled", "skipped", ""])
+      if (admits(result, "true"))
+        throw new Error(`${name} packaging admitted preflight=${result}.`);
+  }
+  for (const platformValue of ["mac", "linux", "win"])
+    for (const build_server of ["true", "false", ""])
       if (
-        evaluates(cua, {
-          inputs: { platform },
-          steps: { restore_checkpoint: { outcome: restored } },
-        }) !== needsCua
+        evaluate(jobs.build_mac!.with?.build_ssh_runtime, {
+          needs: { preflight: { outputs: { build_server } } },
+          matrix: { platform: platformValue },
+        }) !== (build_server === "true" && platformValue === "mac")
       )
-        throw new Error(`Incorrect Cua provisioning admission for ${platform} / ${restored}.`);
-    }
-  }
-  for (const gate of [
-    "  quality:\n    name: Quality gates\n    needs: preflight\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
-    "  server_tests:\n    name: Server tests (${{ matrix.shard }})\n    needs: preflight\n    if: needs.preflight.outputs.quality_gates == 'true'\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read",
-    "bunx turbo run test --filter='!@synara/cli'",
-    "bunx turbo run test --filter=@synara/cli -- --shard=${{ matrix.shard }}",
-  ]) {
-    assertContains(workflow, gate, "Expected read-only, sharded quality gates before publication.");
-  }
-  for (const job of [macBuildJob, buildJob])
-    assertContains(
-      job,
-      "permissions:\n      contents: read",
-      "Artifact builds must remain read-only.",
+        throw new Error(`Incorrect SSH runtime admission for ${platformValue}.`);
+
+  // Without `needs` on their producers, packaging waits for this attempt's
+  // artifacts itself and imports exactly the ID each wait resolved. The
+  // deadline outlasts its producers one after the other; the step and the job
+  // outlast the deadline.
+  const checkpointGuard = "steps.restore_checkpoint.outcome != 'success'";
+  const verifyArtifactWait = (artifact: string, id: string, guard: string, producers: string[]) => {
+    const waits = nativeSteps.filter((step) =>
+      step.run?.includes(`scripts/wait-for-run-artifact.ts --artifact ${artifact} `),
     );
-  assertContains(
-    readFileSync(resolve(repoRoot, "scripts/lib/release-build-scope.ts"), "utf8"),
-    'runner: "macos-15",',
-    "Expected the arm64 native release runner to retain the macOS 15 SDK.",
-  );
-  for (const toolchain of [
-    "native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer",
-    "DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer",
-    "runs-on: xcode-27",
-    "name: mac-icon-catalog",
-    'echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"',
-  ]) {
-    assertContains(
-      workflow + platformWorkflow,
-      toolchain,
-      "Expected separate native and icon release toolchains.",
-    );
-  }
-  assertContains(
-    readFileSync(resolve(repoRoot, ".github/actions/provision-cua/action.yml"), "utf8"),
-    "pkg-config libssl-dev libx11-dev libxtst-dev libxrandr-dev libxfixes-dev libxrender-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev",
-    "Expected the Linux release to install the native driver's build dependencies.",
-  );
-  // Cua preparation reads only its checkout; the paired benchmark alone archives
-  // an older baseline commit (scripts/benchmark-cua-build.ts) and needs history.
-  const prepareCheckout = (
-    parseYaml(workflow) as {
-      jobs: Record<string, { steps: Array<{ uses?: string; with?: Record<string, string> }> }>;
-    }
-  ).jobs.prepare_cua!.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-  const fetchDepth = new Function(
-    "needs",
-    `return ${String(prepareCheckout?.with?.["fetch-depth"]).replace(/^\$\{\{\s*|\s*\}\}$/g, "")};`,
-  );
-  for (const benchmark of ["true", "false", ""])
+    const wait = waits[0];
+    const minutes = Number(wait?.run?.match(/ --timeout-minutes (\d+)$/)?.[1]);
+    const producerMinutes = producers.map((job) => jobs[job]?.["timeout-minutes"] ?? NaN);
     if (
-      fetchDepth({ preflight: { outputs: { benchmark_native: benchmark } } }) !==
-      (benchmark === "true" ? "0" : "1")
+      waits.length !== 1 ||
+      producers.some((job) => !wait?.run?.includes(` --producer-job "${jobs[job]?.name}"`)) ||
+      wait?.id !== id ||
+      wait.if !== guard ||
+      wait["continue-on-error"] !== undefined ||
+      wait.background !== undefined ||
+      !(verifyIndex < nativeSteps.indexOf(wait)) ||
+      nativeSteps.some((step) => step.with?.name === artifact) ||
+      !(minutes > producerMinutes.reduce((sum, value) => sum + value, 0)) ||
+      !((wait["timeout-minutes"] ?? 0) > minutes) ||
+      !((packagingMinutes ?? 0) > (wait["timeout-minutes"] ?? 0))
     )
-      throw new Error("Cua benchmarks require full history; ordinary Cua preparation does not.");
-  assertContains(
-    workflow,
-    "    permissions:\n      contents: read\n      id-token: write\n    steps:",
-    "Expected only CLI publication to combine repository reads with npm OIDC.",
-  );
-  const workflowDefinition = parseYaml(workflow) as {
-    concurrency: { group: string; "cancel-in-progress": boolean };
-    jobs: Record<string, { needs: string[]; if: string; permissions?: Record<string, string> }>;
+      throw new Error(`Packaging must wait, bounded, for this attempt's ${artifact} artifact.`);
+    return nativeSteps.indexOf(wait);
   };
-  const releaseQueue = workflowDefinition.concurrency;
-  const resolveQueue = new Function(
-    "github",
-    "inputs",
-    `return ${releaseQueue.group.replace(/^\$\{\{\s*|\s*\}\}$/g, "")};`,
+  const portableGuard = `${checkpointGuard} || inputs.build_ssh_runtime`;
+  const portableWaitIndex = verifyArtifactWait("portable-build", "portable_build", portableGuard, [
+    "build_portable",
+  ]);
+  const portableRestoreIndex = indexOfStep(
+    (step) => step.uses === "./.github/actions/restore-portable-build",
   );
-  const tagQueue = resolveQueue({ event_name: "push" }, {});
-  const manualQueue = resolveQueue({ event_name: "workflow_dispatch" }, { publish_release: true });
-  const buildQueue = resolveQueue({ event_name: "workflow_dispatch" }, { publish_release: false });
+  const portableRestore = nativeSteps[portableRestoreIndex];
   if (
-    !tagQueue ||
-    tagQueue !== manualQueue ||
-    tagQueue === buildQueue ||
-    releaseQueue["cancel-in-progress"]
+    portableRestore?.if !== portableGuard ||
+    portableRestore.with?.["artifact-id"] !== "${{ steps.portable_build.outputs.artifact_id }}" ||
+    portableWaitIndex + 1 !== portableRestoreIndex ||
+    !(portableRestoreIndex < buildIndex)
   )
-    throw new Error("Publication must serialize independently of build-only diagnostics.");
-  for (const name of ["release", "publish_cli"]) {
-    const publisher = workflowDefinition.jobs[name]!;
-    for (const gate of ["preflight", "quality", "server_tests", "build_mac", "build"])
-      if (!publisher.needs.includes(gate))
-        throw new Error(`${name} does not directly await ${gate}.`);
-    const expression = publisher.if.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
-    const hasStatusCheck = /\b(?:always|cancelled|failure|success)\s*\(/.test(expression);
-    const evaluate = new Function(
-      "needs",
-      "vars",
-      "cancelled",
-      "failure",
-      "success",
-      "always",
-      `return ${expression};`,
+    throw new Error("Packaging must import the portable-build artifact ID its wait resolved.");
+  // The icon catalog has two producers: the Linux restore on an exact hit, the
+  // xcode-27 compile after a miss.
+  const macGuard = `inputs.platform == 'mac' && ${checkpointGuard}`;
+  const iconWaitIndex = verifyArtifactWait("mac-icon-catalog", "mac_icon", macGuard, [
+    "restore_mac_icon",
+    "build_mac_icon",
+  ]);
+  const iconDownload = nativeSteps[iconWaitIndex + 1];
+  const iconCatalogIndex = indexOfStep(
+    (step) => step.run?.includes("SYNARA_MAC_ICON_CATALOG=") === true,
+  );
+  if (
+    !iconDownload?.uses?.startsWith("actions/download-artifact@") ||
+    iconDownload.if !== macGuard ||
+    iconDownload.with?.["artifact-ids"] !== "${{ steps.mac_icon.outputs.artifact_id }}" ||
+    iconDownload.with?.["run-id"] !== "${{ github.run_id }}" ||
+    iconDownload.with?.repository !== "${{ github.repository }}" ||
+    nativeSteps[iconCatalogIndex]?.if !== macGuard ||
+    !(iconWaitIndex + 1 < iconCatalogIndex && iconCatalogIndex < buildIndex)
+  )
+    throw new Error("macOS packaging must import only the icon catalog ID its wait resolved.");
+  // The restore action downloads by that ID when given one and by name only
+  // for jobs that `need` build_portable; both feed the same verified import.
+  const restoreAction = (
+    parseYaml(readText(".github/actions/restore-portable-build/action.yml")) as {
+      runs: { steps: Step[] };
+    }
+  ).runs.steps;
+  const restoreDownloads = restoreAction.filter((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  const downloadsFor = (artifactId: string) =>
+    restoreDownloads.filter((step) => evaluate(step.if, { inputs: { "artifact-id": artifactId } }));
+  const [byId] = downloadsFor("42");
+  const [byName] = downloadsFor("");
+  const importStep = restoreAction.at(-1);
+  if (
+    restoreDownloads.length !== 2 ||
+    downloadsFor("42").length !== 1 ||
+    downloadsFor("").length !== 1 ||
+    byId?.with?.["artifact-ids"] !== "${{ inputs.artifact-id }}" ||
+    byId.with?.["run-id"] !== "${{ github.run_id }}" ||
+    byName?.with?.name !== "portable-build" ||
+    !importStep?.run?.includes("node scripts/import-portable-build.ts") ||
+    importStep.if !== undefined
+  )
+    throw new Error("Portable restore must import the resolved artifact ID through verification.");
+
+  // Cua needs only Node, so it provisions beside the workspace install unless
+  // a checkpoint was found, and joins before the prepare phase reads it.
+  const cua = stepById("cua");
+  const prepare = stepById("prepare_stage");
+  const prepareIndex = nativeSteps.indexOf(prepare);
+  const cuaJoinIndex = nativeSteps.indexOf(joinsOf("cua")[0]!);
+  for (const os of ["mac", "linux", "win"])
+    for (const artifact_id of ["", "42"])
+      if (
+        evaluate(cua.if, {
+          inputs: { platform: os },
+          steps: { checkpoint_lookup: { outputs: { artifact_id } } },
+        }) !== (os !== "win" && artifact_id === "")
+      )
+        throw new Error(`Incorrect Cua provisioning admission for ${os} / ${artifact_id}.`);
+  if (
+    cua.uses !== "./.github/actions/provision-cua" ||
+    cua.background !== true ||
+    joinsOf("cua").length !== 1 ||
+    !(nativeSteps.indexOf(lookup) < nativeSteps.indexOf(cua)) ||
+    !(nativeSteps.indexOf(cua) < nativeSteps.indexOf(install!)) ||
+    !(verifyIndex < cuaJoinIndex && cuaJoinIndex < prepareIndex)
+  )
+    throw new Error(
+      "Cua must provision beside the workspace install and join before the prepare phase.",
     );
-    const successfulNeeds = (buildServer = "true") => {
-      const needs = Object.fromEntries(
-        publisher.needs.map((gate) => [
-          gate,
-          { result: "success", outputs: {} as Record<string, string> },
-        ]),
+  // The prepare phase overlaps the input waits, so it reads no signing input,
+  // and packaging continues from it after both imports. Windows keeps one step.
+  const prepareJoinIndex = nativeSteps.indexOf(joinsOf("prepare_stage")[0]!);
+  if (
+    prepare.background !== true ||
+    !prepare.run?.includes("--prepare-only") ||
+    /--signed|secrets\./.test(prepare.run) ||
+    Object.entries(prepare.env ?? {}).some(
+      ([key, value]) => /^(?:CSC_|APPLE_|AZURE_)/.test(key) || String(value).includes("secrets."),
+    ) ||
+    joinsOf("prepare_stage").length !== 1 ||
+    !(prepareIndex < iconWaitIndex && prepareIndex < portableWaitIndex) ||
+    !(portableRestoreIndex < prepareJoinIndex && iconCatalogIndex < prepareJoinIndex) ||
+    !(prepareJoinIndex < buildIndex)
+  )
+    throw new Error(
+      "The prepare phase must overlap the input waits without signing inputs, and packaging must wait for it.",
+    );
+  for (const os of ["mac", "linux", "win"])
+    for (const outcome of ["success", "skipped"])
+      if (
+        evaluate(prepare.if, {
+          inputs: { platform: os },
+          steps: { restore_checkpoint: { outcome } },
+        }) !== (os !== "win" && outcome !== "success")
+      )
+        throw new Error(`Incorrect prepare-phase admission for ${os} / ${outcome}.`);
+
+  // The macOS SSH runtimes are built during notarization in the matching
+  // packaging legs, without signing inputs, joined after provenance so a failed
+  // runtime still leaves a verified checkpoint, and uploaded before the leg ends.
+  const sshRuntime = stepById("ssh_runtime");
+  const sshUpload = stepById("ssh_runtime_upload");
+  const sshJoinIndex = nativeSteps.indexOf(joinsOf("ssh_runtime")[0]!);
+  const sshUploadJoinIndex = nativeSteps.indexOf(joinsOf("ssh_runtime_upload")[0]!);
+  if (
+    sshRuntime.background !== true ||
+    sshUpload.background !== true ||
+    /secrets\.|CSC_|APPLE_|AZURE_/.test(JSON.stringify(sshRuntime)) ||
+    !(portableRestoreIndex < nativeSteps.indexOf(sshRuntime)) ||
+    !(nativeSteps.indexOf(sshRuntime) < buildIndex) ||
+    !(provenanceIndex < sshJoinIndex && sshJoinIndex < nativeSteps.indexOf(sshUpload)) ||
+    !(uploadIndex < sshUploadJoinIndex) ||
+    !(sshUploadJoinIndex < nativeSteps.indexOf(backupVerify))
+  )
+    throw new Error("macOS legs must build and upload their SSH runtime without signing inputs.");
+  for (const os of ["mac", "linux", "win"])
+    for (const build_ssh_runtime of [true, false])
+      for (const step of [sshRuntime, sshUpload])
+        for (const outcome of ["success", "skipped"])
+          if (
+            evaluate(step.if, {
+              inputs: { platform: os, build_ssh_runtime },
+              steps: { restore_checkpoint: { outcome } },
+            }) !== (os === "mac" && build_ssh_runtime)
+          )
+            throw new Error(`Incorrect SSH runtime admission for ${step.name} on ${os}.`);
+  const sshVerifyIndex = publishIndex("Verify SSH runtimes");
+  for (const build_server of ["true", "false"])
+    if (
+      evaluate(publishSteps[sshVerifyIndex]?.if, {
+        needs: { preflight: { outputs: { build_server } } },
+      }) !==
+      (build_server === "true")
+    )
+      throw new Error("Publication must verify the SSH runtimes whenever it ships the server.");
+  if (
+    !(publishIndex("Download SSH runtimes") < sshVerifyIndex) ||
+    !(sshVerifyIndex < publishIndex("Publish release")) ||
+    !(sshVerifyIndex < publishIndex("Publish Synara Remote prerelease"))
+  )
+    throw new Error("Publication must verify all four SSH runtimes before it publishes.");
+
+  // Both publishers await every gate directly and publish only on success:
+  // the quality gates, every package, and exactly one verified icon source.
+  for (const name of ["release", "publish_cli"]) {
+    const publisher = jobs[name]!;
+    const needsList = publisher.needs ?? [];
+    for (const gate of [
+      "preflight",
+      "quality",
+      "web_tests",
+      "server_tests",
+      "build_portable",
+      "restore_mac_icon",
+      "build_mac_icon",
+      "build_mac",
+      "build",
+    ])
+      if (!needsList.includes(gate)) throw new Error(`${name} does not directly await ${gate}.`);
+    const hasStatusCheck = /\b(?:always|cancelled|failure|success)\s*\(/.test(publisher.if ?? "");
+    type Needs = Record<string, { result: string; outputs: Record<string, string> }>;
+    const successfulNeeds = (build_server = "true"): Needs => {
+      const needs: Needs = Object.fromEntries(
+        needsList.map((gate) => [gate, { result: "success", outputs: {} }]),
       );
       needs.preflight!.outputs = {
         publish_release: "true",
         is_prerelease: "false",
-        build_server: buildServer,
+        build_server,
+        package_mac: "true",
       };
-      if (name === "release" && buildServer === "false") {
+      // Baseline: an exact icon catalog miss compiled on xcode-27.
+      needs.restore_mac_icon!.outputs = { hit: "" };
+      if (name === "release" && build_server === "false") {
         needs.build_server_tarball!.result = "skipped";
         needs.build_ssh_runtime!.result = "skipped";
       }
       return needs;
     };
     // GitHub adds success() only when the job expression has no status-check function.
-    const allows = (needs: ReturnType<typeof successfulNeeds>, cancelled = false) => {
+    const allows = (needs: Needs, cancelled = false) => {
       const success = !cancelled && Object.values(needs).every((gate) => gate.result === "success");
       return (
         (hasStatusCheck || success) &&
-        Boolean(
-          evaluate(
-            needs,
-            { SYNARA_PUBLISH_CLI: "1" },
-            () => cancelled,
-            () => Object.values(needs).some((gate) => gate.result === "failure"),
-            () => success,
-            () => true,
-          ),
-        )
+        evaluate(publisher.if, {
+          needs,
+          vars: { SYNARA_PUBLISH_CLI: "1" },
+          cancelled: () => cancelled,
+          failure: () => Object.values(needs).some((gate) => gate.result === "failure"),
+          success: () => success,
+          always: () => true,
+        })
       );
     };
     for (const publish of ["true", "false"])
@@ -844,7 +791,7 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
       const ready = successfulNeeds(buildServer);
       if (!allows(ready) || allows(ready, true))
         throw new Error(`${name} success/cancellation admission changed.`);
-      for (const gate of publisher.needs)
+      for (const gate of needsList)
         for (const result of ["failure", "cancelled", "skipped", ""]) {
           const needs = successfulNeeds(buildServer);
           needs[gate]!.result = result;
@@ -859,332 +806,189 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
             );
         }
     }
+    // A hit never excuses a failed restore, and a miss never excuses a missing compile.
+    const results = ["success", "failure", "cancelled", "skipped", ""];
+    for (const restoreResult of results)
+      for (const hit of ["true", ""])
+        for (const compileResult of results) {
+          const needs = successfulNeeds();
+          needs.restore_mac_icon = { result: restoreResult, outputs: { hit } };
+          needs.build_mac_icon = { result: compileResult, outputs: {} };
+          const oneSource =
+            restoreResult === "success" &&
+            ((hit === "true" && compileResult === "skipped") ||
+              (hit !== "true" && compileResult === "success"));
+          if (allows(needs) !== oneSource || allows(needs, true))
+            throw new Error(
+              `${name} admits restore_mac_icon=${restoreResult} (hit=${hit}) with build_mac_icon=${compileResult}.`,
+            );
+        }
+    // A scope without macOS skips both icon jobs and can never publish.
+    const withoutMac = successfulNeeds();
+    withoutMac.preflight!.outputs.package_mac = "false";
+    withoutMac.restore_mac_icon = { result: "skipped", outputs: {} };
+    withoutMac.build_mac_icon = { result: "skipped", outputs: {} };
+    if (allows(withoutMac)) throw new Error(`${name} publishes a scope without the icon catalog.`);
   }
-  const serverJob = workflow.slice(
-    workflow.indexOf("  build_server_tarball:\n"),
-    workflow.indexOf("  release:\n"),
-  );
-  const serverNeeds = serverJob.match(/    needs: \[(.+)\]/)?.[1]?.split(/,\s*/) ?? [];
-  for (const gate of ["preflight", "build_portable"])
-    if (!serverNeeds.includes(gate)) throw new Error(`Server artifact does not await ${gate}.`);
-  for (const testGate of ["quality", "server_tests"])
-    if (serverNeeds.includes(testGate))
-      throw new Error(`Server artifact unnecessarily waits for ${testGate}.`);
-  assertContains(
-    serverJob,
-    "permissions:\n      contents: read",
-    "Server artifact access must remain read-only.",
-  );
-  for (const [name, job] of Object.entries(workflowDefinition.jobs))
-    if ((job.permissions?.contents === "write") !== (name === "release"))
-      throw new Error("Only GitHub release publication may receive contents write access.");
-  assertContains(
-    workflow,
-    "repositories: ${{ github.event.repository.name }}\n          permission-contents: write",
-    "Expected release finalization to mint a repository-scoped contents token.",
-  );
-  assertContains(
-    workflow,
-    "publish_release:\n        description:",
-    "Expected a manual publication opt-in input.",
-  );
-  assertContains(
-    workflow,
-    "default: false\n        type: boolean",
-    "Expected manual release runs to default to build-only mode.",
-  );
-  assertContains(
-    workflow,
-    "publish_release: ${{ steps.release_mode.outputs.publish_release }}",
-    "Expected preflight to expose the resolved publication mode.",
-  );
-  assertContains(
-    workflow,
-    "needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_PUBLISH_CLI == '1'",
-    "Expected CLI publication to require explicit publication mode.",
-  );
-  assertContains(
-    workflow,
-    "needs.preflight.outputs.publish_release == 'true' && vars.SYNARA_FINALIZE_RELEASE == '1'",
-    "Expected release finalization to require explicit publication mode.",
-  );
-  assertContains(
-    workflow,
-    "vars.SYNARA_PUBLISH_CLI == '1' && needs.preflight.outputs.is_prerelease == 'false'",
-    "Expected prereleases to be fenced out of the npm latest publish job.",
-  );
-  assertContains(
-    workflow,
-    "vars.SYNARA_FINALIZE_RELEASE == '1' && needs.preflight.outputs.is_prerelease == 'false'",
-    "Expected prereleases to be fenced out of the version-bump finalize job.",
-  );
-  assertContains(
-    workflow,
-    "desktop_flavor: ${{ steps.release_meta.outputs.desktop_flavor }}",
-    "Expected preflight to expose the resolved desktop flavor.",
-  );
-  assertContains(
-    packagingJob,
-    '--flavor "${{ inputs.desktop_flavor }}"',
-    "Expected the desktop matrix to build the resolved flavor.",
-  );
-  assertContains(
-    workflow,
-    '--channel "$UPDATE_CHANNEL"',
-    "Expected feed prep to emit manifests for the resolved update channel.",
-  );
-  assertContains(
-    workflow,
-    "UPDATE_CHANNEL: ${{ needs.preflight.outputs.update_channel }}",
-    "Expected feed prep to receive the resolved update channel.",
-  );
-  assertContains(
-    platformWorkflow,
-    "--executable-name",
-    "Expected packaged startup verification to resolve the flavor's executable name.",
-  );
-  const iconJob = workflow.slice(
-    workflow.indexOf("  build_mac_icon:\n"),
-    workflow.indexOf("  prepare_cua:\n"),
-  );
-  const restoreIconJob = workflow.slice(
-    workflow.indexOf("  restore_mac_icon:\n"),
-    workflow.indexOf("  build_mac_icon:\n"),
-  );
-  // Both icon paths select the source through brand-assets.ts for the resolved
-  // flavor; scripts/lib/mac-icon-catalog.test.ts pins the selection and actool
-  // arguments, so the cached and compiled catalogs cannot drift apart.
-  for (const [job, command] of [
-    [iconJob, 'node scripts/mac-icon-catalog.ts compile --flavor "$DESKTOP_FLAVOR"'],
-    [restoreIconJob, 'node scripts/mac-icon-catalog.ts key --flavor "$DESKTOP_FLAVOR"'],
-    [restoreIconJob, 'node scripts/mac-icon-catalog.ts verify --flavor "$DESKTOP_FLAVOR"'],
-  ] as const) {
-    assertContains(job, command, "Expected the macOS icon catalog to use the resolved flavor.");
-    assertContains(
-      job,
-      "DESKTOP_FLAVOR: ${{ needs.preflight.outputs.desktop_flavor }}",
-      "Expected the macOS icon jobs to receive the resolved desktop flavor.",
-    );
-  }
-  assertContains(
-    readFileSync(resolve(repoRoot, "scripts/lib/mac-icon-catalog.ts"), "utf8"),
-    "desktopIconAssetPaths(flavor).macIconComposer",
-    "Expected the icon catalog to compile the flavor's brand-assets.ts Icon Composer source.",
-  );
-  // The Linux restore holds no signing secret and compiles nothing. Its only
-  // cross-run source is the trusted default-branch producer used for Cua.
-  assertContains(
-    restoreIconJob,
-    "    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    permissions:\n      contents: read\n      actions: read\n",
-    "Expected the icon restore to run on Linux with read-only access.",
-  );
-  assertNotContains(restoreIconJob, "secrets.", "The icon restore must not receive secrets.");
-  assertNotContains(restoreIconJob, " compile ", "The icon restore must never compile.");
-  assertContains(
-    restoreIconJob,
-    "const { findCuaArtifact } = await import(`${process.env.GITHUB_WORKSPACE}/apps/desktop/scripts/find-cua-artifact.mjs`);",
-    "Expected the icon restore to accept only the trusted producer's artifacts.",
-  );
-  type IconStep = { id?: string; if?: string; with?: Record<string, string> };
-  const iconJobs = (
-    parseYaml(workflow) as { jobs: Record<string, { if: string; steps: IconStep[] }> }
-  ).jobs;
-  const restoreSteps = iconJobs.restore_mac_icon!.steps;
-  // The icon-only validation stage must exercise the macOS 26 compile.
-  for (const id of ["cache", "persistent"]) {
-    const lookup = restoreSteps.find((step) => step.id === id);
-    const restores = new Function(
-      "needs",
-      "steps",
-      `return ${lookup?.if?.replace(/\.([a-z]+(?:-[a-z]+)+)/g, '["$1"]')};`,
-    );
-    for (const packageArtifacts of ["true", "false"])
-      if (
-        restores(
-          { preflight: { outputs: { package_artifacts: packageArtifacts } } },
-          { cache: { outputs: { "cache-hit": "" } } },
-        ) !==
-        (packageArtifacts === "true")
-      )
-        throw new Error("The icon validation stage must compile instead of restoring.");
-  }
-  const verifyStep = restoreSteps.find((step) => step.id === "verify");
-  const publishStep = restoreSteps.find((step) => step.with?.name === "mac-icon-catalog");
-  if (!verifyStep?.if || publishStep?.if !== "steps.verify.outputs.hit == 'true'")
+  // Finalization bumps versions on main only after a published final release.
+  for (const publish_release of ["true", "false"])
+    for (const is_prerelease of ["true", "false"])
+      for (const SYNARA_FINALIZE_RELEASE of ["1", ""])
+        if (
+          evaluate(jobs.finalize?.if, {
+            needs: { preflight: { outputs: { publish_release, is_prerelease } } },
+            vars: { SYNARA_FINALIZE_RELEASE },
+          }) !==
+          (publish_release === "true" &&
+            is_prerelease === "false" &&
+            SYNARA_FINALIZE_RELEASE === "1")
+        )
+          throw new Error("Release finalization must follow publication of a final release only.");
+  // The server tarball waits for the portable build, not the test gates.
+  const serverNeeds = jobs.build_server_tarball?.needs ?? [];
+  if (
+    !serverNeeds.includes("preflight") ||
+    !serverNeeds.includes("build_portable") ||
+    ["quality", "web_tests", "server_tests"].some((gate) => serverNeeds.includes(gate))
+  )
+    throw new Error("The server tarball must await only preflight and the portable build.");
+
+  // The Linux icon restore holds no secret, compiles nothing and accepts only
+  // the trusted default-branch producer's artifacts.
+  const restoreIcon = jobs.restore_mac_icon!;
+  const restoreIconText = JSON.stringify(restoreIcon);
+  if (
+    !restoreIcon["runs-on"]?.startsWith("ubuntu-") ||
+    restoreIconText.includes("secrets.") ||
+    restoreIconText.includes(" compile ") ||
+    !restoreIconText.includes("apps/desktop/scripts/find-cua-artifact.mjs")
+  )
+    throw new Error("The icon restore must run on Linux without secrets or compilation.");
+  const restoreIconStep = (id: string) => restoreIcon.steps?.find((step) => step.id === id);
+  const iconPublish = restoreIcon.steps?.find((step) => step.with?.name === "mac-icon-catalog");
+  if (iconPublish?.if !== "steps.verify.outputs.hit == 'true'")
     throw new Error("The restored icon catalog must be published only after verification.");
-  // GitHub output names such as cache-hit become bracket access in JavaScript.
-  const verifyPredicate = verifyStep.if.replace(/\.([a-z]+(?:-[a-z]+)+)/g, '["$1"]');
   for (const cacheHit of ["true", "false", ""])
     for (const artifactId of ["", "42"]) {
-      const verifies = new Function("steps", `return ${verifyPredicate};`)({
+      const steps = {
         cache: { outputs: { "cache-hit": cacheHit } },
         persistent: { outputs: { "artifact-id": artifactId } },
-      });
-      if (verifies !== (cacheHit === "true" || artifactId !== ""))
+      };
+      if (
+        evaluate(restoreIconStep("verify")?.if, { steps }) !==
+        (cacheHit === "true" || artifactId !== "")
+      )
         throw new Error("Every restored icon catalog must be verified, and only those.");
+      if (evaluate(restoreIconStep("persistent")?.if, { steps }) !== (cacheHit !== "true"))
+        throw new Error("Only an exact cache miss may look for a persistent icon catalog.");
     }
-  const compiles = new Function("needs", `return ${iconJobs.build_mac_icon!.if};`);
-  for (const buildIcon of ["true", "false"])
+  for (const package_mac of ["true", "false"])
     for (const hit of ["true", ""])
       if (
-        compiles({
-          preflight: { outputs: { build_icon: buildIcon } },
-          restore_mac_icon: { outputs: { hit } },
-        }) !== (buildIcon === "true" && hit !== "true")
+        evaluate(jobs.build_mac_icon?.if, {
+          needs: {
+            preflight: { outputs: { package_mac } },
+            restore_mac_icon: { outputs: { hit } },
+          },
+        }) !== (package_mac === "true" && hit !== "true")
       )
         throw new Error("macOS 26 must compile the icon catalog exactly on an exact-key miss.");
-  const collectStep = packagingJob.slice(
-    packagingJob.indexOf("  - name: Collect release assets"),
-    packagingJob.indexOf("  - name: Verify and record artifact provenance"),
-  );
-  assertContains(
-    collectStep,
-    '"release/*.',
-    "Expected the collect step to glob the release/ output directory.",
-  );
-  assertContains(
-    platformWorkflow,
-    "--output-dir release",
-    "Expected every flavor's build to write into the collected release/ directory.",
-  );
-  assertContains(
-    platformWorkflow,
-    "SYNARA_PUBLISH_RELEASE: ${{ inputs.publish_release }}",
-    "Expected artifact signing admission to know whether artifacts will be published.",
-  );
-  assertContains(
-    platformWorkflow,
-    "Publishing macOS artifacts requires every signing and notarization secret.",
-    "Expected macOS publication to fail closed when signing is unavailable.",
-  );
-  assertContains(
-    platformWorkflow,
-    "Publishing Windows artifacts requires every Azure Trusted Signing secret.",
-    "Expected Windows publication to fail closed when signing is unavailable.",
-  );
+
+  // Flavor, provenance and signing gates the steps above do not execute.
+  const iconCommands = workflow.match(/node scripts\/mac-icon-catalog\.ts \w+ [^\n]*/g) ?? [];
+  if (
+    iconCommands.length === 0 ||
+    iconCommands.some((command) => !command.includes('--flavor "$DESKTOP_FLAVOR"'))
+  )
+    throw new Error("Expected every macOS icon catalog command to use the resolved flavor.");
+  for (const [source, fragment, message] of [
+    [
+      platformWorkflow,
+      '--flavor "${{ inputs.desktop_flavor }}"',
+      "packaging to build the resolved flavor",
+    ],
+    [
+      platformWorkflow,
+      "--executable-name",
+      "startup verification to launch the flavor's executable",
+    ],
+    [
+      workflow,
+      '--channel "$UPDATE_CHANNEL"',
+      "feed preparation to use the resolved update channel",
+    ],
+    [
+      workflow,
+      "node scripts/verify-release-source-provenance.ts",
+      "preflight to bind release source provenance",
+    ],
+    [
+      platformWorkflow,
+      '--source-commit "$SOURCE_COMMIT"',
+      "packaging to revalidate the source commit",
+    ],
+    [
+      platformWorkflow,
+      '--lockfile-sha256 "$LOCKFILE_SHA256"',
+      "packaging to revalidate the lockfile digest",
+    ],
+    [
+      platformWorkflow,
+      "node scripts/write-release-artifact-provenance.ts",
+      "every leg to prove its artifacts",
+    ],
+    [
+      platformWorkflow,
+      '--expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"',
+      "Windows provenance to verify the certificate subject",
+    ],
+    [
+      platformWorkflow,
+      "SYNARA_PUBLISH_RELEASE: ${{ inputs.publish_release }}",
+      "signing admission to know about publication",
+    ],
+    [
+      platformWorkflow,
+      "Publishing macOS artifacts requires every signing and notarization secret.",
+      "macOS publication to fail closed without signing",
+    ],
+    [
+      platformWorkflow,
+      "Publishing Windows artifacts requires every Azure Trusted Signing secret.",
+      "Windows publication to fail closed without signing",
+    ],
+  ] as const)
+    assertContains(source, fragment, `Expected ${message}.`);
   assertNotContains(
     platformWorkflow,
     "Windows signing is optional",
     "Windows publication must not retain the unsigned-installer fallback.",
   );
-  assertContains(
-    workflow,
-    "node scripts/verify-release-source-provenance.ts",
-    "Expected preflight to bind release source provenance before artifact jobs.",
-  );
-  assertContains(
-    workflow,
-    "source_commit: ${{ steps.source_provenance.outputs.source_commit }}",
-    "Expected the verified source commit to be a preflight output.",
-  );
-  assertContains(
-    workflow,
-    "lockfile_sha256: ${{ steps.source_provenance.outputs.lockfile_sha256 }}",
-    "Expected the verified lockfile digest to be a preflight output.",
-  );
-  assertContains(
-    platformWorkflow,
-    '--source-commit "$SOURCE_COMMIT"',
-    "Expected desktop packaging to revalidate the verified source commit.",
-  );
-  assertContains(
-    platformWorkflow,
-    '--lockfile-sha256 "$LOCKFILE_SHA256"',
-    "Expected desktop packaging to revalidate the verified lockfile digest.",
-  );
-  assertNotContains(
-    workflow,
-    "Align package versions to release version",
-    "Release jobs must not mutate package versions after source provenance is established.",
-  );
-  assertContains(
-    platformWorkflow,
-    "node scripts/write-release-artifact-provenance.ts",
-    "Expected every platform lane to prove collected artifacts before upload.",
-  );
-  assertContains(
-    platformWorkflow,
-    'mv release-publish/latest-mac.yml "release-publish/latest-mac-${{ inputs.arch }}.yml"',
-    "Expected the x64 macOS matrix lane to preserve a distinct updater manifest for merging.",
-  );
-  assertContains(
-    platformWorkflow,
-    "APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}",
-    "Expected macOS signing admission to pin the post-build Team ID.",
-  );
-  assertContains(
-    platformWorkflow,
-    "AZURE_TRUSTED_SIGNING_SUBJECT_DN: ${{ secrets.AZURE_TRUSTED_SIGNING_SUBJECT_DN }}",
-    "Expected Windows signing admission to require the exact certificate subject DN.",
-  );
-  assertContains(
-    platformWorkflow,
-    '--expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"',
-    "Expected Windows artifact provenance to verify the exact certificate subject DN.",
-  );
-  assertContains(
-    platformWorkflow,
-    "AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}",
-    "Expected the Windows build to receive the publisher identity that is pinned in the bundle.",
-  );
-  assertContains(
-    platformWorkflow,
-    "node scripts/verify-packaged-desktop-startup.ts",
-    "Expected every native payload to pass isolated packaged startup before upload.",
-  );
+  // Synara Beta is retired: no job may cut or tag a new beta release.
+  for (const retired of ["cut_next_beta", "SYNARA_AUTO_BETA"])
+    assertNotContains(workflow, retired, `Synara Beta is retired; remove ${retired}.`);
 
-  const cliScript = readFileSync(resolve(repoRoot, "apps/server/scripts/cli.ts"), "utf8");
-  assertContains(
-    cliScript,
-    "makeTempDirectoryScoped",
-    "Expected CLI publication to build an exclusively owned temporary package tree.",
-  );
-  assertContains(
-    cliScript,
-    "cwd: stagedPackageDir",
-    "Expected npm publication to run only from the isolated CLI stage.",
-  );
-  assertContains(
-    cliScript,
-    "Staged CLI bin target is missing its Node shebang",
-    "Expected staged CLI commands to remain executable npm bin entries.",
-  );
+  const cliScript = readText("apps/server/scripts/cli.ts");
+  for (const [fragment, message] of [
+    ["makeTempDirectoryScoped", "CLI publication to build an exclusively owned package tree"],
+    ["cwd: stagedPackageDir", "npm publication to run only from the isolated CLI stage"],
+    ["Staged CLI bin target is missing its Node shebang", "staged CLI commands to stay executable"],
+  ] as const)
+    assertContains(cliScript, fragment, `Expected ${message}.`);
   assertNotContains(
     cliScript,
     ".publish-bak",
     "CLI publication must not mutate and restore source-tree assets.",
   );
-
-  const desktopBuildConfig = readFileSync(
-    resolve(repoRoot, "apps/desktop/tsdown.config.mts"),
-    "utf8",
-  );
   assertContains(
-    desktopBuildConfig,
+    readText("apps/desktop/tsdown.config.mts"),
     "__SYNARA_WINDOWS_UPDATER_PUBLISHER__",
     "Expected the Windows updater publisher identity to be compiled into the main bundle.",
   );
-
-  const updaterSecurity = readFileSync(
-    resolve(repoRoot, "apps/desktop/src/electronUpdaterSecurity.ts"),
-    "utf8",
-  );
   assertNotContains(
-    updaterSecurity,
+    readText("apps/desktop/src/electronUpdaterSecurity.ts"),
     "return feedPublisherNames",
     "Runtime signature verification must not trust publisher names from mutable updater config.",
-  );
-
-  // Synara Beta is retired: no job may cut or tag a new beta release.
-  assertNotContains(
-    workflow,
-    "cut_next_beta",
-    "Synara Beta is retired; the release workflow must not cut beta tags.",
-  );
-  assertNotContains(
-    workflow,
-    "SYNARA_AUTO_BETA",
-    "Synara Beta is retired; the release workflow must not read SYNARA_AUTO_BETA.",
   );
 }
 
@@ -1276,6 +1080,43 @@ function verifyDesktopStageLockAuthority(): void {
     "synaraWindowsPublisherSubject: resolvedBuildConfig.windowsPublisherSubject",
     "Expected signed Windows packages to carry the independently configured certificate subject DN.",
   );
+
+  // Release CI runs the prepare phase while the portable build, the icon
+  // catalog and the signing step are still ahead, so it must read none of them.
+  const prepareStart = buildScript.indexOf("const prepareDesktopStage = ");
+  const prepareEnd = buildScript.indexOf("const buildDesktopArtifact = ");
+  if (prepareStart < 0 || prepareEnd <= prepareStart)
+    throw new Error("Expected a separate desktop prepare phase before packaging.");
+  const preparePhase = buildScript.slice(prepareStart, prepareEnd);
+  for (const stage of [
+    '"cua-provision"',
+    '"appsnap-helper"',
+    '"window-material-addon"',
+    '"cloudflared-provision"',
+    '"production-dependencies"',
+  ])
+    assertContains(preparePhase, stage, `Expected the prepare phase to stage ${stage}.`);
+  for (const input of [
+    "dist-electron",
+    "serverDist",
+    "desktopDist",
+    "apps/server/dist",
+    "SYNARA_PORTABLE_BUILD_MANIFEST",
+    "verifyPortableBuild",
+    "assertPlatformBuildResources",
+    "SYNARA_MAC_ICON_CATALOG",
+    "createBuildConfig",
+    "signed",
+    "CSC_",
+    "APPLE_",
+    "AZURE_",
+    "electron-packaging",
+  ])
+    assertNotContains(
+      preparePhase,
+      input,
+      `The desktop prepare phase must not read ${input}; it runs before that input exists.`,
+    );
 
   const lockfile = readFileSync(resolve(repoRoot, RELEASE_LOCKFILE_PATH), "utf8");
   const packagesSectionOffset = lockfile.indexOf('\n  "packages": {');

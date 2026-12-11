@@ -128,6 +128,8 @@ interface BuildCliInput {
   readonly outputDir: Option.Option<string>;
   readonly skipBuild: Option.Option<boolean>;
   readonly keepStage: Option.Option<boolean>;
+  readonly prepareOnly: boolean;
+  readonly stageDir: Option.Option<string>;
   readonly checkSizeBudget: boolean;
   readonly signed: Option.Option<boolean>;
   readonly verbose: Option.Option<boolean>;
@@ -229,6 +231,10 @@ interface ResolvedBuildOptions {
   readonly outputDir: string;
   readonly skipBuild: boolean;
   readonly keepStage: boolean;
+  /** Stage everything that does not read portable outputs, then stop (see prepareDesktopStage). */
+  readonly prepareOnly: boolean;
+  /** Absolute stage directory shared by a prepare-only run and the packaging run after it. */
+  readonly stageDir: string | undefined;
   readonly checkSizeBudget: boolean;
   readonly signed: boolean;
   readonly verbose: boolean;
@@ -370,6 +376,30 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     env.mockUpdateServerPort,
     undefined,
   );
+  const stageDir = Option.match(input.stageDir, {
+    onNone: () => undefined,
+    onSome: (dir) => path.resolve(dir),
+  });
+  if (input.prepareOnly && stageDir === undefined) {
+    return yield* new BuildScriptError({
+      message: "--prepare-only needs --stage-dir, the directory the packaging run continues from.",
+    });
+  }
+  if (input.prepareOnly && signed) {
+    // Nothing the prepare phase stages is signed; signing inputs belong only
+    // to the packaging run.
+    return yield* new BuildScriptError({
+      message: "--prepare-only never signs; pass --signed only to the packaging run.",
+    });
+  }
+  if (stageDir !== undefined) {
+    const relative = path.relative(repoRoot, stageDir);
+    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
+      return yield* new BuildScriptError({
+        message: `--stage-dir must be outside the repository so the release worktree stays clean: ${stageDir}`,
+      });
+    }
+  }
 
   return {
     platform,
@@ -383,6 +413,8 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     outputDir,
     skipBuild,
     keepStage,
+    prepareOnly: input.prepareOnly,
+    stageDir,
     checkSizeBudget: input.checkSizeBudget,
     signed,
     verbose,
@@ -1004,6 +1036,220 @@ const assertPackagedMacDeviceHelper = Effect.fn("assertPackagedMacDeviceHelper")
   });
 });
 
+// Written last by a successful --prepare-only run, outside the packaged app.
+const PREPARED_STAGE_MARKER = "prepared-stage.json";
+
+const PreparedDesktopStage = Schema.Struct({
+  schema: Schema.Literal(1),
+  platform: BuildPlatform,
+  arch: BuildArch,
+  flavor: BuildFlavor,
+  commitHash: Schema.String,
+  lockfileSha256: Schema.String,
+});
+type PreparedDesktopStage = typeof PreparedDesktopStage.Type;
+const decodePreparedDesktopStage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PreparedDesktopStage),
+);
+
+type StageMode = "single" | "prepare" | "package";
+
+const openDesktopStage = Effect.fn("openDesktopStage")(function* (
+  options: ResolvedBuildOptions,
+  mode: StageMode,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (mode === "single" || options.stageDir === undefined) {
+    const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
+    return yield* mkdir({
+      prefix: `synara-desktop-${options.flavor}-${options.platform}-stage-`,
+    });
+  }
+  const stageRoot = options.stageDir;
+  if (mode === "prepare") {
+    if ((yield* fs.exists(stageRoot)) && (yield* fs.readDirectory(stageRoot)).length > 0) {
+      return yield* new BuildScriptError({
+        message: `--prepare-only needs a new or empty --stage-dir: ${stageRoot}`,
+      });
+    }
+    yield* fs.makeDirectory(stageRoot, { recursive: true });
+    return stageRoot;
+  }
+  if (!(yield* fs.exists(path.join(stageRoot, PREPARED_STAGE_MARKER)))) {
+    return yield* new BuildScriptError({
+      message: `${stageRoot} was not completed by a --prepare-only run (no ${PREPARED_STAGE_MARKER}).`,
+    });
+  }
+  // Like a single run, the stage is removed afterwards unless it is kept.
+  if (!options.keepStage) {
+    yield* Effect.addFinalizer(() => fs.remove(stageRoot, { recursive: true }).pipe(Effect.ignore));
+  }
+  return stageRoot;
+});
+
+// A stage is packaged once, by the build it was prepared for.
+const assertPreparedDesktopStage = Effect.fn("assertPreparedDesktopStage")(function* (
+  stageRoot: string,
+  stageAppDir: string,
+  expected: PreparedDesktopStage,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const prepared = yield* fs.readFileString(path.join(stageRoot, PREPARED_STAGE_MARKER)).pipe(
+    Effect.flatMap(decodePreparedDesktopStage),
+    Effect.mapError(
+      (cause) =>
+        new BuildScriptError({
+          message: `Unreadable ${PREPARED_STAGE_MARKER} in ${stageRoot}.`,
+          cause,
+        }),
+    ),
+  );
+  const mismatched = (Object.keys(expected) as Array<keyof PreparedDesktopStage>).filter(
+    (key) => prepared[key] !== expected[key],
+  );
+  if (mismatched.length > 0) {
+    return yield* new BuildScriptError({
+      message: `${stageRoot} was prepared for another build (${mismatched.map((key) => `${key}: ${prepared[key]} != ${expected[key]}`).join(", ")}).`,
+    });
+  }
+  for (const packagedPath of ["dist", "apps/desktop/dist-electron", "apps/server/dist"]) {
+    if (yield* fs.exists(path.join(stageAppDir, packagedPath))) {
+      return yield* new BuildScriptError({
+        message: `${stageRoot} was already packaged (${packagedPath} exists); prepare a new stage.`,
+      });
+    }
+  }
+});
+
+/**
+ * Stages everything that reads neither the portable JavaScript outputs, the
+ * macOS icon catalog nor any signing input: the desktop resources, Cua, the
+ * macOS native helpers, cloudflared and the frozen production install. Release
+ * CI runs it with --prepare-only while it waits for the portable build; a
+ * single run calls it before packaging. Stages stay serial: the Swift build
+ * beside the production install slowed the Intel leg (.github/CI.md).
+ */
+const prepareDesktopStage = Effect.fn("prepareDesktopStage")(function* (
+  options: ResolvedBuildOptions,
+  repoRoot: string,
+  stageAppDir: string,
+  desktopResources: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stageResourcesDir = path.join(stageAppDir, "apps/desktop/resources");
+
+  yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
+  yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
+
+  yield* Effect.log("[desktop-artifact] Staging release resources...");
+  yield* fs.copy(desktopResources, stageResourcesDir);
+
+  if (options.platform === "mac" || options.platform === "linux") {
+    const provisionCua = path.join(repoRoot, "apps/desktop/scripts/provision-cua-driver.mjs");
+    const cuaDestination = path.join(stageResourcesDir, "cua-driver");
+    const cuaPlatform = options.platform === "mac" ? "darwin" : "linux";
+    yield* Effect.log("[desktop-artifact] Verifying and staging pinned Cua Driver...");
+    yield* timedBuildStage(
+      "cua-provision",
+      runCommand(
+        ChildProcess.make({
+          cwd: repoRoot,
+          ...commandOutputOptions(options.verbose),
+        })`node ${provisionCua} --destination ${cuaDestination} --platform ${cuaPlatform} --arch ${options.arch}`,
+      ),
+    );
+  }
+  if (options.platform === "mac") {
+    // Release CI compiles the helper beside the workspace install. The build
+    // script below reuses these bytes only if its fingerprint and signature
+    // checks pass, and compiles the helper here otherwise.
+    const prebuiltHelper = process.env.SYNARA_PREBUILT_APPSNAP_HELPER;
+    if (prebuiltHelper && (yield* fs.exists(`${prebuiltHelper}.build.json`))) {
+      const stagedHelper = path.join(stageAppDir, MAC_APPSNAP_HELPER_STAGE_PATH);
+      yield* fs.makeDirectory(path.dirname(stagedHelper), { recursive: true });
+      yield* fs.copyFile(prebuiltHelper, stagedHelper);
+      yield* fs.copyFile(`${prebuiltHelper}.build.json`, `${stagedHelper}.build.json`);
+    }
+    yield* timedBuildStage(
+      "appsnap-helper",
+      stageMacNativeBuild(
+        "AppSnap helper",
+        "build-appsnap-helper.mjs",
+        MAC_APPSNAP_HELPER_STAGE_PATH,
+        stageAppDir,
+        options.arch,
+        options.verbose,
+      ),
+    );
+    yield* timedBuildStage(
+      "window-material-addon",
+      stageMacNativeBuild(
+        "window-material addon",
+        "build-window-material-addon.mjs",
+        MAC_WINDOW_MATERIAL_ADDON_STAGE_PATH,
+        stageAppDir,
+        options.arch,
+        options.verbose,
+      ),
+    );
+  }
+
+  yield* timedBuildStage(
+    "cloudflared-provision",
+    Effect.tryPromise({
+      try: () =>
+        stageCloudflared(
+          path.join(stageResourcesDir, "cloudflared"),
+          options.platform,
+          options.arch,
+        ),
+      catch: (cause) =>
+        new BuildScriptError({
+          message: "Could not stage the verified Cloudflare connector.",
+          cause,
+        }),
+    }),
+  );
+
+  yield* timedBuildStage(
+    "production-dependencies",
+    installFrozenStageDependencies(
+      repoRoot,
+      stageAppDir,
+      options.platform,
+      options.arch,
+      options.verbose,
+    ),
+  );
+
+  // Only third-party bundles under node_modules are minified.
+  const minifySummary = yield* timedBuildStage(
+    "minify-staged-dependencies",
+    Effect.try({
+      try: () =>
+        minifyStagedDesktopDependencies(stageAppDir, {
+          diagnostics: preserveDependencyDiagnostics(process.env),
+        }),
+      catch: (cause) =>
+        new BuildScriptError({
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "Failed to minify staged desktop dependencies.",
+          cause,
+        }),
+    }),
+  );
+  if (!minifySummary.skipped && minifySummary.entries.length > 0) {
+    yield* Effect.log(
+      `[desktop-artifact] Minified ${minifySummary.entries.length} staged JS bundle(s) (-${(minifySummary.totalSavedBytes / (1024 * 1024)).toFixed(2)} MiB).`,
+    );
+  }
+});
+
 const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   options: ResolvedBuildOptions,
 ) {
@@ -1138,12 +1384,19 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       });
     }
   }
-  const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
-  const stageRoot = yield* mkdir({
-    prefix: `synara-desktop-${options.flavor}-${options.platform}-stage-`,
-  });
+  // A single run prepares and packages one temporary stage. Release CI splits
+  // it: --prepare-only stages everything that does not read portable outputs
+  // while the job waits for them, then a second run packages that stage.
+  const mode: StageMode = options.prepareOnly
+    ? "prepare"
+    : options.stageDir !== undefined
+      ? "package"
+      : "single";
+  const stageRoot = yield* openDesktopStage(options, mode);
 
-  yield* Effect.log(`[desktop-artifact] Packaging stage: ${stageRoot}`);
+  yield* Effect.log(
+    `[desktop-artifact] ${mode === "prepare" ? "Preparing" : "Packaging"} stage: ${stageRoot}`,
+  );
   const stageAppDir = path.join(stageRoot, "app");
   const stageResourcesDir = path.join(stageAppDir, "apps/desktop/resources");
   const distDirs = {
@@ -1152,58 +1405,79 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     serverDist: path.join(repoRoot, "apps/server/dist"),
   };
   const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
-
-  if (options.skipBuild && process.env.SYNARA_PORTABLE_BUILD_MANIFEST) {
-    yield* Effect.try({
-      try: () =>
-        verifyPortableBuild(
-          repoRoot,
-          commitHash,
-          JSON.parse(readFileSync(process.env.SYNARA_PORTABLE_BUILD_MANIFEST!, "utf8")),
-        ),
-      catch: (cause) =>
-        new BuildScriptError({ message: "Shared release build verification failed.", cause }),
-    });
-  }
-  if (!options.skipBuild) {
-    yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
-    yield* timedBuildStage(
-      "javascript-build",
-      runCommand(
-        ChildProcess.make({
-          cwd: repoRoot,
-          ...commandOutputOptions(options.verbose),
-          // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
-          shell: process.platform === "win32",
-        })`bun run build:desktop`,
-      ),
-    );
+  const preparedStage: PreparedDesktopStage = {
+    schema: 1,
+    platform: options.platform,
+    arch: options.arch,
+    flavor: options.flavor,
+    commitHash,
+    lockfileSha256: resolvedLockfileSha256,
+  };
+  if (mode === "package") {
+    yield* assertPreparedDesktopStage(stageRoot, stageAppDir, preparedStage);
   }
 
-  for (const [label, dir] of Object.entries(distDirs)) {
-    if (!(yield* fs.exists(dir))) {
-      return yield* new BuildScriptError({
-        message: `Missing ${label} at ${dir}. Run 'bun run build:desktop' first.`,
+  if (mode !== "prepare") {
+    if (options.skipBuild && process.env.SYNARA_PORTABLE_BUILD_MANIFEST) {
+      yield* Effect.try({
+        try: () =>
+          verifyPortableBuild(
+            repoRoot,
+            commitHash,
+            JSON.parse(readFileSync(process.env.SYNARA_PORTABLE_BUILD_MANIFEST!, "utf8")),
+          ),
+        catch: (cause) =>
+          new BuildScriptError({ message: "Shared release build verification failed.", cause }),
       });
     }
+    if (!options.skipBuild) {
+      yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
+      yield* timedBuildStage(
+        "javascript-build",
+        runCommand(
+          ChildProcess.make({
+            cwd: repoRoot,
+            ...commandOutputOptions(options.verbose),
+            // Windows needs shell mode to resolve .cmd shims (e.g. bun.cmd).
+            shell: process.platform === "win32",
+          })`bun run build:desktop`,
+        ),
+      );
+    }
+
+    for (const [label, dir] of Object.entries(distDirs)) {
+      if (!(yield* fs.exists(dir))) {
+        return yield* new BuildScriptError({
+          message: `Missing ${label} at ${dir}. Run 'bun run build:desktop' first.`,
+        });
+      }
+    }
+
+    if (!(yield* fs.exists(bundledClientEntry))) {
+      return yield* new BuildScriptError({
+        message: `Missing bundled server client at ${bundledClientEntry}. Run 'bun run build:desktop' first.`,
+      });
+    }
+
+    yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
   }
 
-  if (!(yield* fs.exists(bundledClientEntry))) {
-    return yield* new BuildScriptError({
-      message: `Missing bundled server client at ${bundledClientEntry}. Run 'bun run build:desktop' first.`,
-    });
+  if (mode !== "package") {
+    yield* prepareDesktopStage(options, repoRoot, stageAppDir, distDirs.desktopResources);
   }
-
-  yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
-
-  yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
-  yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
+  if (mode === "prepare") {
+    const marker = yield* encodeJsonString(preparedStage);
+    yield* fs.writeFileString(path.join(stageRoot, PREPARED_STAGE_MARKER), `${marker}\n`);
+    yield* Effect.log(`[desktop-artifact] Prepared stage for packaging: ${stageRoot}`);
+    return;
+  }
 
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
-  yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
   yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
 
+  // Icons read the macOS icon catalog, which can arrive after the prepare
+  // phase started; runtime resources mirror the staged icons.
   yield* timedBuildStage(
     "platform-icons",
     assertPlatformBuildResources(
@@ -1212,63 +1486,6 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       options.verbose,
       options.flavor,
     ),
-  );
-
-  if (options.platform === "mac" || options.platform === "linux") {
-    const provisionCua = path.join(repoRoot, "apps/desktop/scripts/provision-cua-driver.mjs");
-    const cuaDestination = path.join(stageResourcesDir, "cua-driver");
-    const cuaPlatform = options.platform === "mac" ? "darwin" : "linux";
-    yield* Effect.log("[desktop-artifact] Verifying and staging pinned Cua Driver...");
-    yield* timedBuildStage(
-      "cua-provision",
-      runCommand(
-        ChildProcess.make({
-          cwd: repoRoot,
-          ...commandOutputOptions(options.verbose),
-        })`node ${provisionCua} --destination ${cuaDestination} --platform ${cuaPlatform} --arch ${options.arch}`,
-      ),
-    );
-  }
-  if (options.platform === "mac") {
-    yield* timedBuildStage(
-      "appsnap-helper",
-      stageMacNativeBuild(
-        "AppSnap helper",
-        "build-appsnap-helper.mjs",
-        MAC_APPSNAP_HELPER_STAGE_PATH,
-        stageAppDir,
-        options.arch,
-        options.verbose,
-      ),
-    );
-    yield* timedBuildStage(
-      "window-material-addon",
-      stageMacNativeBuild(
-        "window-material addon",
-        "build-window-material-addon.mjs",
-        MAC_WINDOW_MATERIAL_ADDON_STAGE_PATH,
-        stageAppDir,
-        options.arch,
-        options.verbose,
-      ),
-    );
-  }
-
-  yield* timedBuildStage(
-    "cloudflared-provision",
-    Effect.tryPromise({
-      try: () =>
-        stageCloudflared(
-          path.join(stageResourcesDir, "cloudflared"),
-          options.platform,
-          options.arch,
-        ),
-      catch: (cause) =>
-        new BuildScriptError({
-          message: "Could not stage the verified Cloudflare connector.",
-          cause,
-        }),
-    }),
   );
 
   yield* stageDesktopRuntimeResources(
@@ -1311,47 +1528,12 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     },
   };
 
-  yield* timedBuildStage(
-    "production-dependencies",
-    installFrozenStageDependencies(
-      repoRoot,
-      stageAppDir,
-      options.platform,
-      options.arch,
-      options.verbose,
-    ),
-  );
-
   const stagePackageJsonString = yield* encodeJsonString(stagePackageJson);
   yield* fs.writeFileString(path.join(stageAppDir, "package.json"), `${stagePackageJsonString}\n`);
-
-  const minifySummary = yield* timedBuildStage(
-    "minify-staged-dependencies",
-    Effect.try({
-      try: () =>
-        minifyStagedDesktopDependencies(stageAppDir, {
-          diagnostics: preserveDependencyDiagnostics(process.env),
-        }),
-      catch: (cause) =>
-        new BuildScriptError({
-          message:
-            cause instanceof Error
-              ? cause.message
-              : "Failed to minify staged desktop dependencies.",
-          cause,
-        }),
-    }),
-  );
-  if (!minifySummary.skipped && minifySummary.entries.length > 0) {
-    yield* Effect.log(
-      `[desktop-artifact] Minified ${minifySummary.entries.length} staged JS bundle(s) (-${(minifySummary.totalSavedBytes / (1024 * 1024)).toFixed(2)} MiB).`,
-    );
-  }
 
   if (options.platform === "linux") {
     yield* verifyStagedNodePty(stageAppDir, options.verbose);
   }
-
   const buildEnv: NodeJS.ProcessEnv = {
     ...process.env,
   };
@@ -1596,6 +1778,17 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
   keepStage: Flag.boolean("keep-stage").pipe(
     Flag.withDescription("Keep temporary staging files (env: SYNARA_DESKTOP_KEEP_STAGE)."),
+    Flag.optional,
+  ),
+  prepareOnly: Flag.boolean("prepare-only").pipe(
+    Flag.withDescription(
+      "Stage desktop resources, Cua, native helpers, cloudflared and production dependencies into --stage-dir, then stop. Reads no portable outputs, macOS icon catalog or signing inputs.",
+    ),
+  ),
+  stageDir: Flag.string("stage-dir").pipe(
+    Flag.withDescription(
+      "Stage directory outside the repository. With --prepare-only it must be empty; without it, packaging continues from a stage that --prepare-only completed.",
+    ),
     Flag.optional,
   ),
   checkSizeBudget: Flag.boolean("check-size-budget").pipe(
