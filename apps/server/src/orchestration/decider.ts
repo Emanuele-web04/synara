@@ -2049,11 +2049,37 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
       const targetProjectId = command.projectId;
       const movesProject = targetProjectId !== undefined && targetProjectId !== thread.projectId;
       if (movesProject) {
+        if (thread.parentThreadId != null) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "Subagent threads cannot be moved between projects.",
+          });
+        }
+        const creatingThread =
+          thread.sourceThreadId == null
+            ? undefined
+            : readModel.threads.find((candidate) => candidate.id === thread.sourceThreadId);
+        const creatingProject =
+          creatingThread === undefined
+            ? undefined
+            : readModel.projects.find((candidate) => candidate.id === creatingThread.projectId);
+        if (thread.creationSource === "synara_mcp" && isGroupContainerKind(creatingProject?.kind)) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "Hub worker threads cannot be moved between projects.",
+          });
+        }
         const targetProject = yield* requireProject({
           readModel,
           command,
           projectId: targetProjectId,
         });
+        if (targetProject.deletedAt !== null) {
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: `Project '${targetProjectId}' was deleted and cannot hold moved threads.`,
+          });
+        }
         if (
           !isOrdinaryProjectRow({
             projectKind: targetProject.kind,
@@ -3961,8 +3987,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
     // silently disarmed recovery for the running turn.
     const metadataChange =
       command.type === "thread.meta.update" &&
-      ((command.modelSelection !== undefined &&
-        !isDeepStrictEqual(command.modelSelection, thread.modelSelection)) ||
+      ((command.projectId !== undefined && command.projectId !== thread.projectId) ||
+        (command.modelSelection !== undefined &&
+          !isDeepStrictEqual(command.modelSelection, thread.modelSelection)) ||
         (command.goal !== undefined && command.goal.trim() !== (thread.goal ?? "").trim()) ||
         (command.goalPaused !== undefined &&
           command.goalPaused !== (thread.goalPausedAt != null)) ||

@@ -1,6 +1,7 @@
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  EventId,
   ProjectId,
   ThreadId,
   TurnId,
@@ -20,6 +21,7 @@ const SOURCE_PROJECT_ID = ProjectId.makeUnsafe("project-source");
 const TARGET_PROJECT_ID = ProjectId.makeUnsafe("project-target");
 
 type ReadModelProject = OrchestrationReadModel["projects"][number];
+type ReadModelThread = OrchestrationReadModel["threads"][number];
 
 function makeProject(overrides: Partial<ReadModelProject> = {}): ReadModelProject {
   return {
@@ -36,11 +38,38 @@ function makeProject(overrides: Partial<ReadModelProject> = {}): ReadModelProjec
   };
 }
 
+function makeThread(overrides: Partial<ReadModelThread> = {}): ReadModelThread {
+  return {
+    id: THREAD_ID,
+    projectId: SOURCE_PROJECT_ID,
+    title: "Move me",
+    modelSelection: { provider: "codex", model: "gpt-5-codex" },
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    runtimeMode: "full-access",
+    branch: null,
+    worktreePath: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    latestTurn: null,
+    handoff: null,
+    messages: [],
+    session: null,
+    activities: [],
+    proposedPlans: [],
+    checkpoints: [],
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
 function makeReadModel(input: {
   readonly sourceProject?: ReadModelProject;
   readonly targetProject?: ReadModelProject | null;
   readonly latestTurn?: OrchestrationLatestTurn | null;
   readonly session?: OrchestrationSession | null;
+  readonly threadOverrides?: Partial<ReadModelThread>;
+  readonly additionalProjects?: ReadonlyArray<ReadModelProject>;
+  readonly additionalThreads?: ReadonlyArray<ReadModelThread>;
 }): OrchestrationReadModel {
   const projects: ReadModelProject[] = [];
   if (input.sourceProject !== null) {
@@ -54,32 +83,19 @@ function makeReadModel(input: {
   } else if (input.targetProject === undefined) {
     projects.push(makeProject());
   }
+  projects.push(...(input.additionalProjects ?? []));
   return {
     snapshotSequence: 1,
     updatedAt: NOW,
     spaces: [],
     projects,
     threads: [
-      {
-        id: THREAD_ID,
-        projectId: SOURCE_PROJECT_ID,
-        title: "Move me",
-        modelSelection: { provider: "codex", model: "gpt-5-codex" },
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        runtimeMode: "full-access",
-        branch: null,
-        worktreePath: null,
-        createdAt: NOW,
-        updatedAt: NOW,
+      makeThread({
         latestTurn: input.latestTurn ?? null,
-        handoff: null,
-        messages: [],
         session: input.session ?? null,
-        activities: [],
-        proposedPlans: [],
-        checkpoints: [],
-        deletedAt: null,
-      },
+        ...input.threadOverrides,
+      }),
+      ...(input.additionalThreads ?? []),
     ],
   };
 }
@@ -128,6 +144,49 @@ describe("decider thread.meta.update projectId", () => {
     );
   });
 
+  it("rejects a move to a deleted project", async () => {
+    await expectRejected(
+      makeReadModel({ targetProject: makeProject({ deletedAt: NOW }) }),
+      `Project '${TARGET_PROJECT_ID}' was deleted and cannot hold moved threads.`,
+    );
+  });
+
+  it("rejects moving a subagent child out of its parent's project", async () => {
+    await expectRejected(
+      makeReadModel({ threadOverrides: { parentThreadId: ThreadId.makeUnsafe("thread-parent") } }),
+      "Subagent threads cannot be moved between projects.",
+    );
+  });
+
+  it("rejects moving a hub worker out of its linked project", async () => {
+    const hubProjectId = ProjectId.makeUnsafe("project-hub");
+    const coordinatorThreadId = ThreadId.makeUnsafe("thread-hub-coordinator");
+    await expectRejected(
+      makeReadModel({
+        threadOverrides: {
+          creationSource: "synara_mcp",
+          sourceThreadId: coordinatorThreadId,
+        },
+        additionalProjects: [
+          makeProject({
+            id: hubProjectId,
+            kind: "group",
+            title: "Hub",
+            workspaceRoot: "/tmp/hub",
+          }),
+        ],
+        additionalThreads: [
+          makeThread({
+            id: coordinatorThreadId,
+            projectId: hubProjectId,
+            title: "Hub coordinator",
+          }),
+        ],
+      }),
+      "Hub worker threads cannot be moved between projects.",
+    );
+  });
+
   it.each(["group", "studio", "chat"] as const)(
     "rejects a move into a %s container project",
     async (kind) => {
@@ -137,6 +196,32 @@ describe("decider thread.meta.update projectId", () => {
       );
     },
   );
+
+  it("rejects a move into the legacy Home chat container", async () => {
+    const readModel = makeReadModel({
+      targetProject: makeProject({
+        kind: "project",
+        title: "Home",
+        workspaceRoot: "/home/synara-user",
+      }),
+    });
+    const error = await Effect.runPromise(
+      Effect.flip(
+        decideOrchestrationCommand({
+          command: moveCommand(),
+          readModel,
+          workspacePaths: {
+            homeDir: "/home/synara-user",
+            chatWorkspaceRoot: "/home/synara-user/chats",
+          },
+        }),
+      ),
+    );
+    expect(error).toMatchObject({
+      _tag: "OrchestrationCommandInvariantError",
+      detail: `Project '${TARGET_PROJECT_ID}' cannot hold moved threads.`,
+    });
+  });
 
   it("rejects moving a thread out of a container project", async () => {
     await expectRejected(
@@ -163,6 +248,29 @@ describe("decider thread.meta.update projectId", () => {
     };
     await expectRejected(
       makeReadModel({ latestTurn: runningTurn }),
+      "Wait for the active turn or checkpoint restore to finish before moving the thread to another project.",
+    );
+  });
+
+  it("rejects a move while a checkpoint restore is in flight", async () => {
+    await expectRejected(
+      makeReadModel({
+        threadOverrides: {
+          activities: [
+            {
+              id: EventId.makeUnsafe("event-checkpoint-revert-started"),
+              tone: "info",
+              kind: "checkpoint.revert.started",
+              summary: "Restoring checkpoint",
+              payload: {},
+              turnId: null,
+              sequence: 1,
+              sequenceSource: "orchestration",
+              createdAt: NOW,
+            },
+          ],
+        },
+      }),
       "Wait for the active turn or checkpoint restore to finish before moving the thread to another project.",
     );
   });
