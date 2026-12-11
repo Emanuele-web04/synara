@@ -142,6 +142,7 @@ export async function runAntigravityHelperProcess(
     environment?: Readonly<Record<string, string>>;
     baseEnvironment?: NodeJS.ProcessEnv;
     stopOnStderr?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{
   stdout: string;
@@ -149,6 +150,7 @@ export async function runAntigravityHelperProcess(
   code: number;
 }> {
   return await new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted();
     const child = spawnPlatformProcess(command, args, {
       cwd: options.cwd,
       env: withAntigravityFileTokenStore(
@@ -173,14 +175,18 @@ export async function runAntigravityHelperProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
       callback();
     };
-    const stop = (timeout: boolean) => {
+    const stop = (reason: "timeout" | "abort" | "interactive") => {
       if (settled || stopping) return;
       stopping = true;
-      const message = timeout
-        ? `Antigravity helper timed out after ${timeoutMs}ms: ${command} ${args.join(" ")}`
-        : "Antigravity helper requested interactive input";
+      const message =
+        reason === "abort"
+          ? "Antigravity helper cancelled"
+          : reason === "timeout"
+            ? `Antigravity helper timed out after ${timeoutMs}ms: ${command} ${args.join(" ")}`
+            : "Antigravity helper requested interactive input";
       // Wait for the supervised teardown before returning output or releasing the caller's cwd.
       void teardownChildProcessTree(child).then(
         (result) =>
@@ -192,7 +198,7 @@ export async function runAntigravityHelperProcess(
                   { cause: result.signalErrors[0] },
                 ),
               );
-            } else if (timeout) {
+            } else if (reason !== "interactive") {
               reject(new Error(message));
             } else {
               resolve({ ...output.snapshot(), code: 1 });
@@ -209,14 +215,16 @@ export async function runAntigravityHelperProcess(
           ),
       );
     };
-    const timer = setTimeout(() => stop(true), timeoutMs);
+    const timer = setTimeout(() => stop("timeout"), timeoutMs);
+    const onAbort = () => stop("abort");
+    options.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => output.append("stdout", chunk));
     child.stderr.on("data", (chunk) => {
       output.append("stderr", chunk);
       if (options.stopOnStderr && output.snapshot().stderr.includes(options.stopOnStderr)) {
-        stop(false);
+        stop("interactive");
       }
     });
     child.once("error", (cause) => {
