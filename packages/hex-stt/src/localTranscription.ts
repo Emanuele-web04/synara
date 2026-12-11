@@ -307,7 +307,12 @@ export class LocalTranscription {
       this.download = { state: "failed", model: input.model, message };
       throw new LocalTranscriptionError("busy", message);
     }
-    const info = findHexModel(input.model) ?? recommendHexModel(input.language);
+    const info = findHexModel(input.model);
+    if (!info) {
+      const message = `Unknown dictation model '${input.model}'.`;
+      this.download = { state: "failed", model: input.model, message };
+      throw new LocalTranscriptionError("model-missing", message);
+    }
     const language = resolveHexLanguage(info, input.language);
     const controller = new AbortController();
     const signal = input.signal
