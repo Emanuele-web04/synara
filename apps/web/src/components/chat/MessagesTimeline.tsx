@@ -938,7 +938,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
       worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
       activeTurnInProgress,
-      collapseFinishedTurns: collapseFinishedTurns !== false,
+      ...(transcriptDetail ? { transcriptDetail } : {}),
       activeTurnId,
       activeTurnStartedAt,
       turnDiffSummaryByAssistantMessageId,

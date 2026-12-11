@@ -1864,13 +1864,15 @@ function finishTimelineRows(
   }
 
   if (input.conversationOnly !== true) {
+    const detail = input.transcriptDetail ?? DEFAULT_TRANSCRIPT_DETAIL;
+    if (detail === "messages") hideNonActionableWorkRows(nextRows);
     const carriedTailTerminal = options.carriedTailTerminalAssistantMessageId ?? null;
     const terminalIdsForFold = carriedTailTerminal
       ? new Set([...options.terminalAssistantMessageIds, carriedTailTerminal])
       : options.terminalAssistantMessageIds;
     collapseSettledTurns(nextRows, {
       terminalAssistantMessageIds: terminalIdsForFold,
-      collapseWork: input.collapseFinishedTurns !== false,
+      collapseWork: detail === "standard",
       // A turn folds when the agent's own turn ends. Background subagents that
       // outlive it fold too; live ones stay at the end of the answer.
       activeTurnInProgress: input.activeTurnInProgress ?? false,
@@ -2032,7 +2034,7 @@ type TimelineRowsDerivationFlags = {
   activeTurnStartedAt: string | null;
   worktreeSetup: WorktreeSetupSnapshot | null;
   worktreeSetupOpen: boolean;
-  collapseFinishedTurns: boolean;
+  transcriptDetail: TranscriptDetail;
   conversationOnly: boolean;
 };
 
@@ -2070,7 +2072,7 @@ export function deriveMessagesTimelineRowsIncremental(
     activeTurnStartedAt: input.activeTurnStartedAt,
     worktreeSetup: input.worktreeSetup,
     worktreeSetupOpen: input.worktreeSetupOpen,
-    collapseFinishedTurns: input.collapseFinishedTurns !== false,
+    transcriptDetail: input.transcriptDetail ?? DEFAULT_TRANSCRIPT_DETAIL,
     conversationOnly: input.conversationOnly === true,
   };
   if (settledCount <= 0) {
@@ -2175,7 +2177,7 @@ function cacheMatchesFlush(
     cachedFlags.activeTurnStartedAt !== flags.activeTurnStartedAt ||
     cachedFlags.worktreeSetup !== flags.worktreeSetup ||
     cachedFlags.worktreeSetupOpen !== flags.worktreeSetupOpen ||
-    cachedFlags.collapseFinishedTurns !== flags.collapseFinishedTurns ||
+    cachedFlags.transcriptDetail !== flags.transcriptDetail ||
     cachedFlags.conversationOnly !== flags.conversationOnly
   ) {
     return false;
