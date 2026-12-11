@@ -7226,6 +7226,75 @@ routing.layer("ProviderServiceLive routing", (it) => {
   );
 
   it.effect.each([
+    { name: "a matching native cursor", retainedId: "saved-session", stops: 0 },
+    { name: "a different native cursor", retainedId: "other-session", stops: 1 },
+    {
+      name: "a different provider instance",
+      retainedId: "saved-session",
+      otherInstance: true,
+      stops: 1,
+    },
+    { name: "credential rotation", retainedId: "saved-session", rotate: true, stops: 1 },
+    { name: "no durable cursor", retainedId: "saved-session", missingCursor: true, stops: 1 },
+  ])("recovers an inactive retained Devin session with $name", (scenario) =>
+    Effect.gen(function* () {
+      const devin = makeFakeCodexAdapter("devin");
+      const { layer } = makeSingleAdapterServiceLayers([devin.adapter]);
+      const threadId = asThreadId("thread-devin-retained-recovery");
+      const resumeCursor = { schemaVersion: 1, sessionId: "saved-session" };
+      yield* Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        yield* provider.startSession(threadId, {
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          resumeCursor,
+        });
+        devin.retainStopped(threadId);
+        devin.updateSession(threadId, (session) => ({
+          ...session,
+          resumeCursor: { schemaVersion: 1, sessionId: scenario.retainedId },
+          ...(scenario.otherInstance
+            ? { providerInstanceId: asProviderInstanceId("devin-other") }
+            : {}),
+        }));
+        if (scenario.rotate || scenario.missingCursor) {
+          yield* directory.upsert({
+            threadId,
+            provider: "devin",
+            ...(scenario.rotate
+              ? { runtimePayload: { agentGatewayCredentialRotationRequired: true } }
+              : { resumeCursor: null }),
+          });
+        }
+        devin.startSession.mockClear();
+        devin.stopSession.mockClear();
+
+        const result = yield* Effect.result(provider.sendTurn({ threadId, input: "recover" }));
+
+        assert.equal(devin.stopSession.mock.calls.length, scenario.stops);
+        if (scenario.missingCursor) {
+          assertFailure(
+            result,
+            new ProviderValidationError({
+              operation: "ProviderService.sendTurn",
+              issue: `Cannot recover thread '${threadId}' because no provider resume state is persisted.`,
+            }),
+          );
+          assert.lengthOf(devin.startSession.mock.calls, 0);
+          assert.lengthOf(devin.sendTurn.mock.calls, 0);
+        } else {
+          assert.equal(result._tag, "Success");
+          assert.lengthOf(devin.startSession.mock.calls, 1);
+          assert.deepEqual(devin.startSession.mock.calls[0]?.[0].resumeCursor, resumeCursor);
+          assert.lengthOf(devin.sendTurn.mock.calls, 1);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect.each([
     { name: "reopens", agentType: "review", reopen: true, resumes: true },
     { name: "recovers", agentType: "review", resumes: true },
     { name: "rejects a legacy cursor for", resumes: false },

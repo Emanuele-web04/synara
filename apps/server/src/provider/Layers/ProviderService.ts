@@ -2721,24 +2721,38 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             const activeSession = (yield* providerAdapter.listSessions()).find(
               (session) => session.threadId === threadId,
             );
-
-            // A concurrent recovery may have won between the drain and restart
-            // phases. Adopt its fresh runtime instead of replacing it again.
-            if (
-              activeSession &&
-              (yield* providerAdapter.hasSession(threadId)) &&
-              !requiresCredentialRotation &&
+            const hasLiveSession =
+              activeSession !== undefined && (yield* providerAdapter.hasSession(threadId));
+            const sameProviderInstance =
+              activeSession !== undefined &&
               sessionMatchesProviderInstance(
                 activeSession,
                 resolved.instance.instanceId,
                 persistedProviderInstanceId,
-              )
-            ) {
+              );
+
+            // A concurrent recovery may have won between the drain and restart
+            // phases. Adopt its fresh runtime instead of replacing it again.
+            if (hasLiveSession && sameProviderInstance && !requiresCredentialRotation) {
               lease.adopt(binding.lifecycleGeneration ?? "legacy");
               return adapter;
             }
 
-            if (activeSession) {
+            const devinResumeId =
+              providerAdapter.provider === "devin" &&
+              !hasLiveSession &&
+              sameProviderInstance &&
+              canReusePersistedResumeCursor &&
+              !requiresCredentialRotation
+                ? parseDevinResumeCursor(binding.resumeCursor)?.sessionId
+                : undefined;
+            // Devin's startSession carries pending tasks across a same-session
+            // resume. Stopping the retained context here would discard them first.
+            const keepDevinForResume =
+              devinResumeId !== undefined &&
+              devinResumeId === parseDevinResumeCursor(activeSession?.resumeCursor)?.sessionId &&
+              !(yield* adapterReportsRetiredGatewayCredential(providerAdapter, threadId));
+            if (activeSession && !keepDevinForResume) {
               yield* providerAdapter.stopSession(threadId).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("provider.session.stop-stale-failed", {
