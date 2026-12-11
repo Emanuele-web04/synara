@@ -375,15 +375,6 @@ const DEVIN_PLAN_READ_TIMEOUT_MS = 1_000;
 // Reuses the turn idle timeout value as a generous ceiling (compactions stream
 // activity well under it); override it with SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS.
 const DEVIN_COMPACT_TIMEOUT_MS = DEVIN_TURN_IDLE_TIMEOUT_MS;
-// After a timed-out /compact the cancel is only best-effort: the child may
-// still stream stale compaction updates for a moment. Hold new turns for this
-// long so those events cannot be attributed to the next active turn.
-const DEVIN_COMPACT_ABANDON_QUIET_MS = 5_000;
-// Bounded wait for the forked post-timeout cancel to be written before the
-// next prompt is dispatched. stdio delivers in order, so once the cancel is
-// on the wire it cannot cancel a prompt written after it; a fully wedged
-// child never confirms, hence the cap.
-const DEVIN_COMPACT_CANCEL_WAIT_MS = 10_000;
 // The compaction outcome (failed tool detail) is recorded by the notification
 // consumer, which can lag the /compact response; wait for inbound activity to
 // go quiet (bounded) before deciding success.
@@ -621,19 +612,13 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   // runDevinCompaction reads it so a failed compaction tool call is not
   // persisted as a completed one.
   compactionFailedToolDetail: string | undefined;
-  // Epoch-ms until which an abandoned (timed-out) /compact may still stream
-  // stale updates; new turns wait it out so they cannot pollute the next turn.
-  compactionQuietUntil: number | undefined;
-  // Forked best-effort cancel from a timed-out /compact. The next prompt
-  // waits (bounded) for it so the cancel is on the wire first — stdio
-  // ordering then guarantees it cannot cancel the new turn.
-  compactionCancelFiber: Fiber.Fiber<void> | undefined;
   latestSessionCostUsd: number | undefined;
   contextProbe: { readonly done: Deferred.Deferred<void>; usage?: DevinContextUsage } | undefined;
   // Latest mid-turn `usage_update` snapshot; the prompt response often omits
   // the token breakdown, so the settle-time merge falls back to these values.
   latestTurnUsage: ThreadTokenUsageSnapshot | undefined;
   stopped: boolean;
+  transportFailed: boolean;
   gatewaySessionLease: AgentGatewaySessionLease | undefined;
 }
 
@@ -2771,7 +2756,7 @@ export function makeDevinAdapter(
 
     const requireSession = (threadId: ThreadId) => {
       const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
+      if (!ctx || ctx.stopped || ctx.transportFailed) {
         return Effect.fail(
           new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
@@ -2818,6 +2803,7 @@ export function makeDevinAdapter(
       Effect.gen(function* () {
         if (ctx.stopped) return;
         if (exitKind === "error") {
+          ctx.transportFailed = true;
           yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
             type: "runtime.error",
             ...(yield* makeEventStamp()),
@@ -2889,7 +2875,7 @@ export function makeDevinAdapter(
           yield* Fiber.interrupt(ctx.notificationFiber);
         }
         yield* Effect.ignore(Scope.close(ctx.scope, Exit.void));
-        sessions.delete(ctx.threadId);
+        if (sessions.get(ctx.threadId) === ctx) sessions.delete(ctx.threadId);
         yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
           type: "session.exited",
           ...(yield* makeEventStamp()),
@@ -2999,40 +2985,6 @@ export function makeDevinAdapter(
             return;
           }
           yield* Effect.sleep(50);
-        }
-      });
-
-    // After a timed-out /compact, hold new prompts until the forked cancel is
-    // on the wire (bounded — a fully wedged child never confirms) and the
-    // stale update stream has had its quiet window. stdio ordering then
-    // guarantees the cancel cannot cancel the new prompt, and stragglers
-    // cannot be attributed to the new turn.
-    const waitForAbandonedDevinCompaction = (ctx: DevinSessionContext) =>
-      Effect.gen(function* () {
-        const cancelFiber = ctx.compactionCancelFiber;
-        if (cancelFiber !== undefined) {
-          yield* Fiber.join(cancelFiber).pipe(
-            Effect.ignoreCause(),
-            Effect.timeoutOption(DEVIN_COMPACT_CANCEL_WAIT_MS),
-          );
-          ctx.compactionCancelFiber = undefined;
-          // The cancel wait can outlive the quiet window armed at the original
-          // compaction timeout; restart it from now so stragglers arriving
-          // just after the cancel drains are still held off (and dropped).
-          if (ctx.compactionQuietUntil !== undefined) {
-            ctx.compactionQuietUntil = Math.max(
-              ctx.compactionQuietUntil,
-              Date.now() + DEVIN_COMPACT_ABANDON_QUIET_MS,
-            );
-          }
-        }
-        const compactionQuietUntil = ctx.compactionQuietUntil;
-        if (compactionQuietUntil !== undefined) {
-          const waitMs = compactionQuietUntil - Date.now();
-          if (waitMs > 0) {
-            yield* Effect.sleep(waitMs);
-          }
-          ctx.compactionQuietUntil = undefined;
         }
       });
 
@@ -3448,7 +3400,8 @@ export function makeDevinAdapter(
                 }
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
                 // Event delivery can keep the turn active after its ACP prompt has ended.
-                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
+                const activeRoot =
+                  ctx?.activePromptResolved || ctx?.transportFailed ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const requestInteractionMode = ownerAgentId
                   ? owner?.status === "running"
@@ -3603,7 +3556,8 @@ export function makeDevinAdapter(
                 const owner = ownerAgentId ? ctx?.devinSubagents.get(ownerAgentId) : undefined;
                 if (ownerAgentId && owner?.status !== "running")
                   return { action: "decline" } satisfies Acp.CreateElicitationResponse;
-                const activeRoot = ctx?.activePromptResolved ? undefined : ctx;
+                const activeRoot =
+                  ctx?.activePromptResolved || ctx?.transportFailed ? undefined : ctx;
                 const requestTurnId = ownerAgentId ? owner?.turnId : activeRoot?.activeTurnId;
                 const questions = elicitationQuestionsFromRequest(params);
                 const requestId = ApprovalRequestId.makeUnsafe(crypto.randomUUID());
@@ -3835,12 +3789,11 @@ export function makeDevinAdapter(
             pendingTurnInterrupted: false,
             compactingThread: false,
             compactionFailedToolDetail: undefined,
-            compactionQuietUntil: undefined,
-            compactionCancelFiber: undefined,
             latestSessionCostUsd: undefined,
             contextProbe: undefined,
             latestTurnUsage: undefined,
             stopped: false,
+            transportFailed: false,
             gatewaySessionLease,
           };
 
@@ -4525,8 +4478,13 @@ export function makeDevinAdapter(
 
           yield* acp.awaitExit.pipe(
             Effect.andThen(
-              Effect.suspend(() =>
-                ctx.stopped ? Effect.void : stopSessionInternal(ctx, true, "error"),
+              withThreadLock(
+                ctx.threadId,
+                Effect.suspend(() =>
+                  sessions.get(ctx.threadId) === ctx
+                    ? stopSessionInternal(ctx, true, "error")
+                    : Effect.void,
+                ),
               ),
             ),
             Effect.forkIn(wedgeRecoveryScope),
@@ -4865,11 +4823,11 @@ export function makeDevinAdapter(
         };
         if (
           ctx.stopped ||
+          ctx.transportFailed ||
           ctx.lastSettledTurnId !== turnId ||
           ctx.activeTurnId !== undefined ||
           ctx.turnStarting ||
           ctx.compactingThread ||
-          ctx.compactionQuietUntil !== undefined ||
           ctx.contextProbe !== undefined ||
           !commands.some((command) => command.name.trim().toLowerCase() === "context")
         ) {
@@ -4975,12 +4933,11 @@ export function makeDevinAdapter(
         if (ctx.contextProbe !== undefined) {
           yield* Deferred.await(ctx.contextProbe.done);
         }
-        yield* waitForAbandonedDevinCompaction(ctx);
         // The gates above are resolved by stopSessionInternal too (a failed or
         // stopped startup must not strand waiters); a turn that was blocked on
         // them must fail here instead of emitting lifecycle events for a dead
         // session.
-        if (ctx.stopped) {
+        if (ctx.stopped || ctx.transportFailed) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
             threadId: input.threadId,
@@ -5138,7 +5095,7 @@ export function makeDevinAdapter(
         // A stop can land while pre-prompt work or file reads above were
         // in flight; opening the turn now would publish turn.started (and a
         // phantom cancelled completion) for a session that already exited.
-        if (ctx.stopped) {
+        if (ctx.stopped || ctx.transportFailed) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
             threadId: input.threadId,
@@ -5264,6 +5221,39 @@ export function makeDevinAdapter(
           },
         });
 
+        const offerTurnTerminal = (
+          item: unknown,
+          payload: Extract<ProviderRuntimeEvent, { type: "turn.completed" }>["payload"],
+          transportError?: string,
+        ) =>
+          Effect.gen(function* () {
+            const stamp = yield* makeEventStamp();
+            yield* offerRuntimeEvent(
+              ctx.lifecycleGeneration,
+              {
+                type: "turn.completed",
+                ...stamp,
+                provider: PROVIDER,
+                threadId: ctx.threadId,
+                turnId,
+                payload,
+              },
+              () => {
+                if (!settleDevinActiveTurn(ctx, turnId)) return;
+                if (transportError !== undefined) ctx.transportFailed = true;
+                ctx.turns.push({ id: turnId, items: [item] });
+                const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
+                ctx.session = {
+                  ...sessionWithoutLastError,
+                  status: transportError === undefined ? "ready" : "error",
+                  updatedAt: stamp.createdAt,
+                  ...(model ? { model } : {}),
+                  ...(transportError !== undefined ? { lastError: transportError } : {}),
+                };
+              },
+            );
+          });
+
         const runPrompt = Effect.suspend(() =>
           // interruptTurn during the pre-prompt waits (resume replay, mode
           // configuration, attachment reads) or between turn.started publishing
@@ -5272,7 +5262,7 @@ export function makeDevinAdapter(
           // prompted. Self-interrupting routes through the onInterrupt branch
           // below, which completes the turn as cancelled rather than as a
           // provider failure.
-          ctx.pendingTurnInterrupted || ctx.stopped
+          ctx.pendingTurnInterrupted || ctx.stopped || ctx.transportFailed
             ? Effect.interrupt
             : ctx.acp.prompt({
                 prompt: promptParts,
@@ -5289,34 +5279,24 @@ export function makeDevinAdapter(
                 ctx.activePromptResolved = true;
                 yield* waitForDevinQueuedTurnEventsDrained(ctx);
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
-                if (!settleDevinActiveTurn(ctx, turnId)) return;
+                if (ctx.activeTurnId !== turnId) return;
                 const completedCost = finalizeAcpActiveTurnCost(ctx);
-                ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, error }] });
-                const detail = error.message;
-                ctx.session = {
-                  ...ctx.session,
-                  status: "error",
-                  updatedAt: yield* nowIso,
-                  ...(model ? { model } : {}),
-                  lastError: detail,
-                };
-                yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-                  type: "turn.completed",
-                  ...(yield* makeEventStamp()),
-                  provider: PROVIDER,
-                  threadId: input.threadId,
-                  turnId,
-                  payload: {
+                yield* offerTurnTerminal(
+                  { prompt: promptParts, error },
+                  {
                     state: "failed",
                     stopReason: null,
-                    errorMessage: detail,
+                    errorMessage: error.message,
                     ...completedCost,
                   },
-                });
-                // Transport/prompt failures make the ACP child unusable. Remove
-                // it from routing immediately so ProviderService can recover on
-                // the next send instead of reusing a dead session forever.
-                yield* stopSessionInternal(ctx);
+                  error.message,
+                );
+                yield* withThreadLock(
+                  ctx.threadId,
+                  Effect.suspend(() =>
+                    sessions.get(ctx.threadId) === ctx ? stopSessionInternal(ctx) : Effect.void,
+                  ),
+                );
               }),
             onSuccess: (result) =>
               Effect.gen(function* () {
@@ -5370,42 +5350,23 @@ export function makeDevinAdapter(
                 if (result.usage !== undefined) {
                   yield* emitDevinUsageSnapshot(ctx, turnId, result.usage, turnUsage);
                 }
-                const updatedAt = yield* nowIso;
-                yield* offerRuntimeEvent(
-                  ctx.lifecycleGeneration,
+                yield* offerTurnTerminal(
+                  { prompt: promptParts, result },
                   {
-                    type: "turn.completed",
-                    ...(yield* makeEventStamp()),
-                    provider: PROVIDER,
-                    threadId: input.threadId,
-                    turnId,
-                    payload: {
-                      state: completion.state,
-                      ...(completion.state === "completed" && nativeGoalCompleted !== undefined
-                        ? { nativeGoalCompleted }
-                        : {}),
-                      stopReason:
-                        completion.state === "cancelled" &&
-                        wedgeRecoveries.get(input.threadId)?.turnId === turnId
-                          ? "synara.devin.wedge-recovery"
-                          : (result.stopReason ?? null),
-                      ...(completion.errorMessage !== undefined
-                        ? { errorMessage: completion.errorMessage }
-                        : {}),
-                      ...(result.usage ? { usage: result.usage } : {}),
-                      ...completedCost,
-                    },
-                  },
-                  () => {
-                    if (!settleDevinActiveTurn(ctx, turnId)) return;
-                    ctx.turns.push({ id: turnId, items: [{ prompt: promptParts, result }] });
-                    const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
-                    ctx.session = {
-                      ...sessionWithoutLastError,
-                      status: "ready",
-                      updatedAt,
-                      ...(model ? { model } : {}),
-                    };
+                    state: completion.state,
+                    ...(completion.state === "completed" && nativeGoalCompleted !== undefined
+                      ? { nativeGoalCompleted }
+                      : {}),
+                    stopReason:
+                      completion.state === "cancelled" &&
+                      wedgeRecoveries.get(input.threadId)?.turnId === turnId
+                        ? "synara.devin.wedge-recovery"
+                        : (result.stopReason ?? null),
+                    ...(completion.errorMessage !== undefined
+                      ? { errorMessage: completion.errorMessage }
+                      : {}),
+                    ...(result.usage ? { usage: result.usage } : {}),
+                    ...completedCost,
                   },
                 );
                 if (
@@ -5424,26 +5385,12 @@ export function makeDevinAdapter(
               // teardown interrupts it while the turn remains active, settle
               // it here before session.exited. settleDevinActiveTurn makes
               // watchdog and prior-settlement races no-ops.
-              if (!settleDevinActiveTurn(ctx, turnId)) return;
+              if (ctx.activeTurnId !== turnId) return;
+              ctx.activePromptResolved = true;
               const completedCost = finalizeAcpActiveTurnCost(ctx);
-              ctx.turns.push({
-                id: turnId,
-                items: [{ prompt: promptParts, interrupted: true }],
-              });
-              const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
-              ctx.session = {
-                ...sessionWithoutLastError,
-                status: "ready",
-                updatedAt: yield* nowIso,
-                ...(model ? { model } : {}),
-              };
-              yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-                type: "turn.completed",
-                ...(yield* makeEventStamp()),
-                provider: PROVIDER,
-                threadId: input.threadId,
-                turnId,
-                payload: {
+              yield* offerTurnTerminal(
+                { prompt: promptParts, interrupted: true },
+                {
                   state: "cancelled",
                   // Public stop/interrupt revokes ownership before cancelling.
                   // Keep technical recovery distinct from a user's goal pause.
@@ -5453,7 +5400,7 @@ export function makeDevinAdapter(
                       : "cancelled",
                   ...completedCost,
                 },
-              });
+              );
             }),
           ),
           Effect.ignoreCause({ log: true }),
@@ -5922,7 +5869,7 @@ export function makeDevinAdapter(
     const hasSession: DevinAdapterShape["hasSession"] = (threadId) =>
       Effect.sync(() => {
         const c = sessions.get(threadId);
-        return c !== undefined && !c.stopped;
+        return c !== undefined && !c.stopped && !c.transportFailed;
       });
 
     const getComposerCapabilities: NonNullable<DevinAdapterShape["getComposerCapabilities"]> = () =>
@@ -6163,18 +6110,15 @@ export function makeDevinAdapter(
 
     const runDevinCompaction = (ctx: DevinSessionContext) =>
       Effect.gen(function* () {
-        // A previous timed-out /compact may still be cancelling; preserve the
-        // same ordering requirement as new turns.
         if (ctx.contextProbe !== undefined) {
           yield* Deferred.await(ctx.contextProbe.done);
         }
-        if (ctx.stopped) {
+        if (ctx.stopped || ctx.transportFailed) {
           return yield* new ProviderAdapterSessionNotFoundError({
             provider: PROVIDER,
             threadId: ctx.threadId,
           });
         }
-        yield* waitForAbandonedDevinCompaction(ctx);
         yield* emitDevinContextCompactionRuntimeEvent(ctx, {
           lifecycle: "item.updated",
           status: "inProgress",
@@ -6201,22 +6145,27 @@ export function makeDevinAdapter(
 
         const promptResponse = Option.getOrUndefined(compactResult.value);
         if (promptResponse === undefined) {
-          // Timed out: tell the child to abandon the prompt (best effort) and
-          // surface the failure instead of leaving compactingThread wedged.
-          // The cancel may take a moment to drain; suppress stragglers so the
-          // next turn cannot inherit stale compaction updates. The cancel is
-          // forked, not awaited: the child just proved it can go silent, and a
-          // hung session/cancel would keep compactingThread set forever.
-          ctx.compactionQuietUntil = Date.now() + DEVIN_COMPACT_ABANDON_QUIET_MS;
-          ctx.compactionCancelFiber = yield* Effect.ignore(ctx.acp.cancel).pipe(
-            Effect.forkIn(ctx.scope),
+          // ACP's cancel notification cannot confirm that the timed-out prompt ended.
+          return yield* withThreadLock(
+            ctx.threadId,
+            Effect.gen(function* () {
+              if (ctx.stopped || sessions.get(ctx.threadId) !== ctx) {
+                return yield* new ProviderAdapterSessionNotFoundError({
+                  provider: PROVIDER,
+                  threadId: ctx.threadId,
+                });
+              }
+              ctx.transportFailed = true;
+              const detail = `Devin did not finish context compaction within ${Math.round(DEVIN_COMPACT_TIMEOUT_MS / 1000)}s.`;
+              return yield* Effect.logWarning("devin.acp.compact_timeout", {
+                threadId: ctx.threadId,
+                timeoutMs: DEVIN_COMPACT_TIMEOUT_MS,
+              }).pipe(
+                Effect.andThen(failDevinCompaction(ctx, "Context compaction timed out", detail)),
+                Effect.ensuring(stopSessionInternal(ctx, true, "error")),
+              );
+            }),
           );
-          const detail = `Devin did not finish context compaction within ${Math.round(DEVIN_COMPACT_TIMEOUT_MS / 1000)}s; the compaction was abandoned.`;
-          yield* Effect.logWarning("devin.acp.compact_timeout", {
-            threadId: ctx.threadId,
-            timeoutMs: DEVIN_COMPACT_TIMEOUT_MS,
-          });
-          return yield* failDevinCompaction(ctx, "Context compaction timed out", detail);
         }
 
         // The failed-tool detail below is recorded by the notification
@@ -6348,6 +6297,7 @@ export function makeDevinAdapter(
       listModels,
       listSkills,
       hasSession,
+      hasRetainedSession: (threadId) => Effect.sync(() => sessions.has(threadId)),
       stopAll,
       streamEvents,
     } satisfies DevinAdapterShape;
