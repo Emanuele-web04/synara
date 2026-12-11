@@ -1,3 +1,7 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -43,7 +47,10 @@ import { HubWorkRepositoryLive } from "../../persistence/Layers/HubWorkRepositor
 import { ProjectAgentRepositoryLive } from "../../persistence/Layers/ProjectAgentRepository.ts";
 import { QueuedTurnPromotionRepositoryLive } from "../../persistence/Layers/QueuedTurnPromotions.ts";
 import { ProjectionThreadMessageRepositoryLive } from "../../persistence/Layers/ProjectionThreadMessages.ts";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import {
+  makeSqlitePersistenceLive,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite.ts";
 import { MateRepository } from "../../persistence/Services/MateRepository.ts";
 import { HubWorkRepository } from "../../persistence/Services/HubWorkRepository.ts";
 import { ProjectAgentRepository } from "../../persistence/Services/ProjectAgentRepository.ts";
@@ -137,6 +144,8 @@ function makeWorld() {
   const turns = new Map<string, Array<Record<string, unknown>>>();
   const messages = new Map<string, Array<Record<string, unknown>>>();
   const shells = new Map<string, Record<string, unknown>>();
+  /** Activities the projection holds per thread besides the ones the service appended. */
+  const activities = new Map<string, Array<Record<string, unknown>>>();
   for (const fixture of [MAIN, FRONTEND, QA]) {
     shells.set(fixture.threadId, {
       id: fixture.threadId,
@@ -221,6 +230,7 @@ function makeWorld() {
     turns,
     messages,
     shells,
+    activities,
     gate,
     failTurnStarts,
     failInterrupts,
@@ -231,7 +241,12 @@ function makeWorld() {
 
 type World = ReturnType<typeof makeWorld>;
 
-function makeLayer(world: World) {
+function makeLayer(
+  world: World,
+  persistence:
+    | typeof SqlitePersistenceMemory
+    | ReturnType<typeof makeSqlitePersistenceLive> = SqlitePersistenceMemory,
+) {
   const snapshot = Layer.succeed(ProjectionSnapshotQuery, {
     getThreadShellById: (threadId: ThreadId) =>
       Effect.succeed(Option.fromNullishOr(world.shells.get(threadId)) as never),
@@ -245,11 +260,14 @@ function makeLayer(world: World) {
           id: threadId,
           messages: world.messages.get(threadId) ?? [],
           // The activities the service appended to this thread, as the projection would hold them.
-          activities: world.dispatched.flatMap((command) =>
-            command.type === "thread.activity.append" && command.threadId === threadId
-              ? [command.activity]
-              : [],
-          ),
+          activities: [
+            ...(world.activities.get(threadId) ?? []),
+            ...world.dispatched.flatMap((command) =>
+              command.type === "thread.activity.append" && command.threadId === threadId
+                ? [command.activity]
+                : [],
+            ),
+          ],
         }) as never,
       ),
     getProjectShellById: (projectId: ProjectId) =>
@@ -466,7 +484,7 @@ function makeLayer(world: World) {
     Layer.provideMerge(HubWorkRepositoryLive),
     Layer.provideMerge(QueuedTurnPromotionRepositoryLive),
     Layer.provideMerge(ProjectionThreadMessageRepositoryLive),
-    Layer.provideMerge(SqlitePersistenceMemory),
+    Layer.provideMerge(persistence),
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mates-" })),
     Layer.provideMerge(NodeServices.layer),
   );
@@ -2696,6 +2714,266 @@ it.effect("starts a recap turn when a mate's own task ended and its wake stayed 
     yield* mates.evaluateOwnTasks();
     assert.lengthOf(imports(), 1);
     assert.lengthOf(turnStarts(world, FRONTEND.threadId), 2);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+/** Worker `worker-<id>`'s last turn, requested `minutes` ago, as its chat's projection shows it. */
+function workerTurn(
+  world: World,
+  id: string,
+  state: "running" | "interrupted" | "completed",
+  minutes: number,
+) {
+  const threadId = ThreadId.makeUnsafe(`worker-${id}`);
+  world.shells.set(threadId, {
+    id: threadId,
+    projectId: FRONTEND.projectId,
+    branch: null,
+    session: null,
+    latestTurn: {
+      turnId: TurnId.makeUnsafe(`turn-${id}-${minutes}`),
+      state,
+      requestedAt: minutesAgo(minutes),
+      startedAt: minutesAgo(minutes),
+      completedAt: state === "running" ? null : minutesAgo(minutes),
+      assistantMessageId: null,
+    },
+    lastKnownPr: null,
+  });
+}
+
+/** The user pressed Stop on `turnId` in `threadId` `minutes` ago, as the projection records it. */
+function userStop(world: World, threadId: ThreadId, turnId: string, minutes: number) {
+  world.activities.set(threadId, [
+    ...(world.activities.get(threadId) ?? []),
+    {
+      id: `stop-${turnId}`,
+      turnId: TurnId.makeUnsafe(turnId),
+      tone: "info",
+      kind: "turn.stop-requested",
+      summary: "Stop requested",
+      payload: { requestedBy: "user" },
+      createdAt: minutesAgo(minutes),
+    },
+  ]);
+}
+
+/** The Hub saw the task's worker go quiet `minutes` ago (a Stop leaves it idle). */
+const hubSettles = (id: string, state: HubWorkRecord["state"], minutes: number) =>
+  Effect.gen(function* () {
+    const hub = yield* HubWorkRepository;
+    const latest = (yield* hub.get(id))!;
+    yield* hub.save({
+      record: {
+        ...latest,
+        state,
+        slotHeld: false,
+        admittedAt: null,
+        updatedAt: minutesAgo(minutes),
+        revision: latest.revision + 1,
+      },
+      expectedRevision: latest.revision,
+    });
+  });
+
+/** Messages Synara wrote in Frontend's chat itself because every recap turn stayed silent. */
+const recapFallbacks = (world: World) =>
+  world.dispatched.filter(
+    (command) =>
+      command.type === "thread.messages.import" && command.threadId === FRONTEND.threadId,
+  );
+
+const submitOwnTasks = (records: readonly HubWorkRecord[]) =>
+  Effect.gen(function* () {
+    yield* (yield* HubWorkRepository).submit({
+      projectId: FRONTEND.projectId,
+      requestId: "frontend-work",
+      scopeKey: "frontend-source",
+      fingerprint: "frontend-plan",
+      records,
+    });
+  });
+
+const frontendContext = (mates: MateServiceShape) =>
+  mates.formatContextForTurn({ threadId: FRONTEND.threadId, messageId: "msg-next" });
+
+it.effect("after Stop all a mate never recaps the stopped work or what ended before it", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* submitOwnTasks([
+      ownTask("work-a", 0, "turn-fe", "working", 8),
+      ownTask("work-b", 1, "turn-fe", "completed", 5),
+    ]);
+    workerTurn(world, "work-a", "running", 8);
+    workerTurn(world, "work-b", "completed", 9);
+    const mates = yield* MateService;
+    // work-b ended while work-a runs: the mate may stay silent until work-a ends.
+    yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
+
+    const stopped = yield* mates.stopAll();
+    assert.include(stopped.interruptedThreadIds, ThreadId.makeUnsafe("worker-work-a"));
+    // The interrupt lands and the Hub leaves the stopped task idle, past the recap's grace.
+    workerTurn(world, "work-a", "interrupted", 8);
+    yield* hubSettles("work-a", "idle", 2);
+    for (let sweep = 0; sweep < 3; sweep += 1) yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
+    assert.lengthOf(recapFallbacks(world), 0);
+    // Nor does the mate's next turn hear that the stopped work finished.
+    assert.notInclude(yield* frontendContext(mates), "Finished work (");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect(
+  "Stop on one task keeps it out of the recap; its finished sibling is recapped once",
+  () => {
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      yield* seed;
+      frontendRequest(world);
+      yield* submitOwnTasks([
+        ownTask("work-a", 0, "turn-fe", "working", 8),
+        ownTask("work-b", 1, "turn-fe", "completed", 5),
+      ]);
+      workerTurn(world, "work-a", "running", 8);
+      workerTurn(world, "work-b", "completed", 9);
+      const mates = yield* MateService;
+
+      yield* mates.stopAll({ mateId: FRONTEND.projectId, taskId: "work-a" });
+      assert.deepStrictEqual(interruptedThreads(world), [ThreadId.makeUnsafe("worker-work-a")]);
+      workerTurn(world, "work-a", "interrupted", 8);
+      yield* hubSettles("work-a", "idle", 2);
+
+      yield* mates.evaluateOwnTasks();
+      const starts = turnStarts(world, FRONTEND.threadId);
+      assert.lengthOf(starts, 1);
+      assert.include(starts[0]!.message.text, '"Task work-b": completed');
+      assert.notInclude(starts[0]!.message.text, "Task work-a");
+      // The mate answered: the completed task is not recapped again.
+      putTurn(world, FRONTEND.threadId, "turn-recap-1", starts[0]!.message.messageId, "PR is up.");
+      yield* mates.evaluateOwnTasks();
+      yield* mates.evaluateOwnTasks();
+      assert.lengthOf(turnStarts(world, FRONTEND.threadId), 1);
+      assert.lengthOf(recapFallbacks(world), 0);
+    }).pipe(Effect.provide(makeLayer(world)));
+  },
+);
+
+it.effect("a recap turn the user stopped is not tried again and gets no fallback", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* submitOwnTasks([ownTask("work-a", 0, "turn-fe", "completed", 5)]);
+    workerTurn(world, "work-a", "completed", 9);
+    const mates = yield* MateService;
+    yield* mates.evaluateOwnTasks();
+    const [first] = turnStarts(world, FRONTEND.threadId);
+    assert.isDefined(first);
+
+    world.turns.get(FRONTEND.threadId)!.push({
+      threadId: FRONTEND.threadId,
+      turnId: TurnId.makeUnsafe("turn-recap-1"),
+      pendingMessageId: first!.message.messageId,
+      state: "interrupted",
+      requestedAt: minutesAgo(2),
+      completedAt: minutesAgo(1),
+      assistantMessageId: null,
+    });
+    userStop(world, FRONTEND.threadId, "turn-recap-1", 1);
+    for (let sweep = 0; sweep < 3; sweep += 1) yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 1);
+    assert.lengthOf(recapFallbacks(world), 0);
+    assert.notInclude(yield* frontendContext(mates), "Finished work (");
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.effect("a Stop pressed in the task's own chat counts too, until its worker runs again", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* submitOwnTasks([ownTask("work-a", 0, "turn-fe", "idle", 5)]);
+    workerTurn(world, "work-a", "interrupted", 8);
+    userStop(world, ThreadId.makeUnsafe("worker-work-a"), "turn-work-a-8", 6);
+    const mates = yield* MateService;
+    const hub = yield* HubWorkRepository;
+    yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
+    // Saved on the task, so later sweeps and restarts need not look at the chat again.
+    assert.isDefined((yield* hub.get("work-a"))?.recapSettledAt);
+    world.activities.clear();
+    yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 0);
+
+    // The user asks the worker again and that run finishes: it is reported as usual.
+    workerTurn(world, "work-a", "completed", 4);
+    yield* hubSettles("work-a", "completed", 2);
+    yield* mates.evaluateOwnTasks();
+    assert.lengthOf(turnStarts(world, FRONTEND.threadId), 1);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
+it.live("a Stop is kept across a restart: the next server does not recap the stopped task", () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-mates-stop-"));
+  const dbPath = path.join(stateDir, "state.sqlite");
+  const before = makeWorld();
+  const after = makeWorld();
+  return Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      yield* seed;
+      frontendRequest(before);
+      yield* submitOwnTasks([ownTask("work-a", 0, "turn-fe", "working", 8)]);
+      workerTurn(before, "work-a", "running", 8);
+      yield* (yield* MateService).stopAll();
+    }).pipe(Effect.provide(makeLayer(before, makeSqlitePersistenceLive(dbPath))));
+
+    // A fresh server on the same database; the interrupt landed while it was down.
+    frontendRequest(after);
+    workerTurn(after, "work-a", "interrupted", 8);
+    yield* Effect.gen(function* () {
+      yield* hubSettles("work-a", "idle", 2);
+      const mates = yield* MateService;
+      for (let sweep = 0; sweep < 2; sweep += 1) yield* mates.evaluateOwnTasks();
+      assert.lengthOf(turnStarts(after, FRONTEND.threadId), 0);
+      assert.lengthOf(recapFallbacks(after), 0);
+    }).pipe(Effect.provide(makeLayer(after, makeSqlitePersistenceLive(dbPath))));
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => fs.rmSync(stateDir, { recursive: true, force: true }))),
+  );
+});
+
+it.effect("a hand-off's report calls a task the user stopped stopped, not finished", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    userTurn(world);
+    yield* submitOwnTasks([
+      frontendTask("work-a", 0, "working", ThreadId.makeUnsafe("worker-work-a")),
+    ]);
+    workerTurn(world, "work-a", "running", 8);
+    const mates = yield* MateService;
+    const delegation = yield* mates.delegate({
+      caller: yield* mainCaller(mates),
+      targetMateId: FRONTEND.projectId,
+      brief: "Add multiply()",
+      requestId: "frontend",
+    });
+    const repository = yield* MateRepository;
+    const record = (yield* repository.getDelegation(delegation.id))!;
+    yield* repository.saveDelegation({ ...record, taskIds: ["work-a"] });
+
+    yield* mates.stopAll({ mateId: FRONTEND.projectId, taskId: "work-a" });
+    workerTurn(world, "work-a", "interrupted", 8);
+    yield* hubSettles("work-a", "idle", 2);
+    putTurn(world, FRONTEND.threadId, "turn-fe", delegationMessage(delegation.id), "Stopped.");
+    yield* mates.evaluateDelegations({});
+    const [report] = reportsTo(world, MAIN.threadId);
+    assert.isDefined(report);
+    assert.include(report!.message.text, '"Task work-a": stopped by the user');
+    assert.notInclude(report!.message.text, '"Task work-a": finished');
   }).pipe(Effect.provide(makeLayer(world)));
 });
 

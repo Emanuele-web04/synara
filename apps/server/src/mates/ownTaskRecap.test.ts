@@ -401,4 +401,63 @@ describe("ownRecapMessageId", () => {
     // The web hides report-prefixed messages; this one is for the user.
     expect(id.startsWith(MATE_REPORT_MESSAGE_PREFIX)).toBe(false);
   });
+
+  it("never reports a task the user stopped, and still reports its finished siblings", () => {
+    expect(evaluate({ items: [item({ stopped: true })] })).toEqual([]);
+    const [group] = evaluate({
+      items: [
+        item({ id: "task-a", stopped: true }),
+        item({ id: "task-b", state: "completed", updatedAt: at(90) }),
+      ],
+    });
+    expect(group).toMatchObject({ mustSpeak: true, due: true });
+    expect(group!.ended.map((entry) => entry.id)).toEqual(["task-b"]);
+    expect(group!.open).toEqual([]);
+  });
+
+  it("takes a recap turn the user stopped as declined: no further turn and no fallback", () => {
+    const first = ownRecapMessageId({
+      sourceMessageId: "message-user",
+      endedIds: ["task-a"],
+      attempt: 0,
+    });
+    const recap = turn({
+      turnId: "turn-recap-1",
+      pendingMessageId: first,
+      state: "interrupted",
+      requestedAt: at(170),
+    });
+    const [declined] = evaluate({
+      turns: [turn(), { ...recap, stoppedByUser: true }],
+      nowSeconds: 400,
+    });
+    expect(declined).toMatchObject({
+      declined: true,
+      mustSpeak: false,
+      due: false,
+      fallbackDue: false,
+    });
+    const second = turn({
+      turnId: "turn-recap-2",
+      pendingMessageId: ownRecapMessageId({
+        sourceMessageId: "message-user",
+        endedIds: ["task-a"],
+        attempt: 1,
+      }),
+      state: "completed",
+      requestedAt: at(300),
+    });
+    expect(
+      evaluate({
+        turns: [turn(), recap, { ...second, stoppedByUser: true }],
+        nowSeconds: 400,
+      })[0],
+    ).toMatchObject({ declined: true, attempt: 2, fallbackDue: false });
+    // A recap turn interrupted by anything else (a crash, a restart) still counts as a try.
+    expect(evaluate({ turns: [turn(), recap], nowSeconds: 400 })[0]).toMatchObject({
+      declined: false,
+      attempt: 1,
+      due: true,
+    });
+  });
 });

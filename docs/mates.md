@@ -118,7 +118,10 @@ A window closed on the Mates page reopens there, on the same mate.
    that ended over an hour ago are left alone). If both recap turns stay silent too, Synara writes
    the message in the mate's chat itself, from what it saw: each task, its PR and checks or its
    branch, or why it failed. While other tasks for the same request still run, the mate may stay
-   quiet until they end, unless one failed.
+   quiet until they end, unless one failed. A task you stopped (its **Stop**, **Stop** in its
+   chat, or **Stop all**) gets no recap and is never called finished; **Stop all** also drops
+   recaps still owed for tasks that had already ended. Stopping a recap turn ends that recap: no
+   second try and no message from Synara.
 7. When a task finishes (its worker is done, not failed or stopped by you, in the last hour) and its worktree branch
    has commits, the mate's chat asks **Push \<branch\> and open a pull request?** with **Yes, open
    PR** and **Not now**, once per task. Nothing is pushed until you answer Yes. Yes checks the task

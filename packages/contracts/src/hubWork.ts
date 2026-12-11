@@ -110,6 +110,10 @@ export const HubWorkRecord = Schema.Struct({
   admissionMessageId: Schema.NullOr(MessageId),
   admissionPreviousState: Schema.NullOr(HubWorkState),
   admissionPreviousSlotHeld: Schema.Boolean,
+  /** SynMate: when the user stopped this task (Stop, or Stop all, which also settles a task that
+   * had already ended but was not recapped yet). Its mate never recaps the run that was going
+   * then; a run its worker starts afterwards is reported as usual. Absent when never stopped. */
+  recapSettledAt: Schema.optional(IsoDateTime),
   revision: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,

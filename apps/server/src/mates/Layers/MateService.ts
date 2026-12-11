@@ -72,6 +72,7 @@ import { MATE_TEMPLATES, economyModelSlug, suggestMateDrafts } from "@synara/sha
 import { slugifyGroupTitle } from "@synara/shared/groupSlug";
 import { isOrdinaryProjectRow } from "@synara/shared/projectContainers";
 import { MEMORY_AUTO_DOCUMENT_PATH } from "@synara/shared/projectAgent";
+import { userStoppedTurnId } from "@synara/shared/turnStopActivity";
 import {
   Cause,
   Deferred,
@@ -137,6 +138,7 @@ import {
 import {
   evaluateOwnTaskRecap,
   OWN_RECAP_MESSAGE_PREFIX,
+  OWN_TASK_RECAP_MAX_AGE_MS,
   ownRecapSourceMessageId,
   type OwnRecapGroup,
 } from "../ownTaskRecap.ts";
@@ -201,6 +203,14 @@ const DISMISS_OPTION_IDS = new Set(["dismiss", "not-now"]);
 /** A task whose worker these states hold is stopped by interrupting that worker's turn; a
  * worker waiting on the user (an approval or a question) is mid-turn too. */
 const INTERRUPTIBLE_ITEM_STATES = new Set(["starting", "working", "waiting"]);
+/** The user stopped the run its worker's chat shows last: the task's `recapSettledAt` is set and
+ * no turn was asked of its worker after it. */
+const isStoppedRun = (
+  item: HubWorkRecord,
+  latestTurn: OrchestrationThreadShell["latestTurn"] | null | undefined,
+) =>
+  item.recapSettledAt !== undefined &&
+  (!latestTurn || !(Date.parse(latestTurn.requestedAt) > Date.parse(item.recapSettledAt)));
 /** Saved but never delivered: sent without a start, or still waiting for the user's Start. */
 /** The delegations a thread's event concerns: those to or from it; all of them for a sweep. */
 const relevantTo = (records: readonly MateDelegationRecord[], threadId: ThreadId | undefined) =>
@@ -2013,28 +2023,126 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.orElseSucceed(() => null));
 
   /**
-   * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them, with the note each
-   * group gets in the mate's context while the mate has not spoken about it.
+   * When the user pressed Stop on each of `turnIds` in `threadId`, from the thread's projected
+   * activities (so it holds after a restart or a replay). Read only for turns that ended
+   * interrupted: a turn that ended on its own needs no look.
    */
-  const ownTaskRecaps = (
-    mate: Mate,
-    nowMs: number,
-    options?: {
-      /** Build notes only for groups the server acts on now (the sweep). */
-      readonly actionableOnly?: boolean;
-    },
-  ) =>
+  const userStoppedTurns = (threadId: ThreadId, turnIds: ReadonlySet<string>) =>
+    turnIds.size === 0
+      ? Effect.succeed(new Map<string, string>())
+      : snapshotQuery.getThreadDetailById(threadId).pipe(
+          Effect.map((detail) => {
+            const stopped = new Map<string, string>();
+            if (Option.isNone(detail)) return stopped;
+            for (const activity of detail.value.activities) {
+              const turnId = userStoppedTurnId(activity);
+              if (turnId !== null && turnIds.has(turnId) && !stopped.has(turnId)) {
+                stopped.set(turnId, activity.createdAt);
+              }
+            }
+            return stopped;
+          }),
+          Effect.orElseSucceed(() => new Map<string, string>()),
+        );
+
+  /**
+   * Saves that the user stopped a task at `at` (its `recapSettledAt`), the way Stop all marks a
+   * delegation's report as given: its mate never recaps the run that was going then. Leaves
+   * `updatedAt` alone (the recap's age and the merge card read it); a Hub update that lands in
+   * between is re-read and the mark applied over it. Never moves a later mark back.
+   */
+  const settleOwnRecap = (itemId: string, at: string) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 3; tries += 1) {
+        const latest = yield* hubWorkRepository.get(itemId);
+        if (!latest || (latest.recapSettledAt !== undefined && latest.recapSettledAt >= at)) return;
+        const saved = yield* hubWorkRepository
+          .save({
+            record: { ...latest, recapSettledAt: at, revision: latest.revision + 1 },
+            expectedRevision: latest.revision,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchIf(
+              (error) => error.code === "conflict",
+              () => Effect.succeed(false),
+            ),
+          );
+        if (saved) return;
+      }
+      yield* Effect.logWarning("mates.own_task_recap.settle_conflict", { itemId });
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("mates.own_task_recap.settle_failed", { itemId, error: error.message }),
+      ),
+    );
+
+  /**
+   * The mate's own tasks whose latest run the user stopped, so they are never recapped as
+   * finished. Stop and Stop all mark them (`recapSettledAt`), which holds until the worker starts
+   * another run. A Stop pressed in the task's own chat is found on its worker's last turn and
+   * marked the same way, so later sweeps need not look again.
+   */
+  const stoppedOwnItems = (items: readonly HubWorkRecord[], nowMs: number) =>
+    Effect.gen(function* () {
+      const stopped = new Set<string>();
+      for (const item of items) {
+        // A cancelled task is never recapped, nor is an ended one this old.
+        if (item.state === "cancelled") continue;
+        const ended =
+          item.state === "idle" || item.state === "completed" || item.state === "failed";
+        if (ended && nowMs - (Date.parse(item.updatedAt) || 0) > OWN_TASK_RECAP_MAX_AGE_MS)
+          continue;
+        const stoppedInChat = item.state === "idle" || item.state === "failed";
+        if (item.recapSettledAt === undefined && !stoppedInChat) continue;
+        const latest = (yield* workerShell(item))?.latestTurn ?? null;
+        if (isStoppedRun(item, latest)) {
+          stopped.add(item.id);
+          continue;
+        }
+        if (!stoppedInChat || latest?.state !== "interrupted" || item.workerThreadId === null) {
+          continue;
+        }
+        const stoppedAt = (yield* userStoppedTurns(
+          item.workerThreadId,
+          new Set([latest.turnId]),
+        )).get(latest.turnId);
+        if (stoppedAt === undefined) continue;
+        stopped.add(item.id);
+        yield* settleOwnRecap(item.id, stoppedAt);
+      }
+      return stopped;
+    });
+
+  /**
+   * The mate's own tasks per user request, as `evaluateOwnTaskRecap` sees them. Tasks the user
+   * stopped are left out, and a group whose recap turn the user stopped comes back `declined`.
+   */
+  const evaluateOwnRecapGroups = (mate: Mate, nowMs: number) =>
     Effect.gen(function* () {
       const items = (yield* listItems(mate.id)).filter(
         (item) => item.sourceThreadId === mate.threadId && ownSourceOf(mate, item) !== null,
       );
-      if (items.length === 0) return [] as const;
+      if (items.length === 0) return null;
       const turns = yield* projectionTurns
         .listByThreadId({ threadId: mate.threadId })
         .pipe(Effect.orElseSucceed(() => []));
       const messages = yield* threadMessages(mate.threadId);
       const messagesById = new Map(messages.map((message) => [message.id as string, message]));
       const settings = yield* getSettings().pipe(Effect.orElseSucceed(() => null));
+      const stopped = yield* stoppedOwnItems(items, nowMs);
+      const stoppedRecapTurns = yield* userStoppedTurns(
+        mate.threadId,
+        new Set(
+          turns.flatMap((turn) =>
+            turn.turnId !== null &&
+            turn.state === "interrupted" &&
+            turn.pendingMessageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX) === true
+              ? [turn.turnId]
+              : [],
+          ),
+        ),
+      );
       const groups = evaluateOwnTaskRecap({
         items: items.map((item) => ({
           id: item.id,
@@ -2044,12 +2152,14 @@ const make = Effect.gen(function* () {
           updatedAt: item.updatedAt,
           sourceMessageId: ownSourceOf(mate, item)?.messageId ?? null,
           admittedAt: item.admittedAt ?? null,
+          stopped: stopped.has(item.id),
         })),
         turns: turns.map((turn) => ({
           turnId: turn.turnId,
           pendingMessageId: turn.pendingMessageId,
           state: turn.state,
           requestedAt: turn.requestedAt,
+          stoppedByUser: turn.turnId !== null && stoppedRecapTurns.has(turn.turnId),
         })),
         messages: messages.map((message) => ({
           id: message.id,
@@ -2072,6 +2182,25 @@ const make = Effect.gen(function* () {
           (yield* threadShellOrNull(mate.threadId))?.session?.activeTurnId ?? null,
         nowMs,
       });
+      return { groups, items, turns, messagesById };
+    });
+
+  /**
+   * The mate's own task groups it has not spoken about, with the note each gets in the mate's
+   * context. Groups the user declined (stopped their recap turn) are left out: nothing is owed.
+   */
+  const ownTaskRecaps = (
+    mate: Mate,
+    nowMs: number,
+    options?: {
+      /** Build notes only for groups the server acts on now (the sweep). */
+      readonly actionableOnly?: boolean;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const evaluated = yield* evaluateOwnRecapGroups(mate, nowMs);
+      if (evaluated === null) return [] as const;
+      const { groups, items, turns, messagesById } = evaluated;
       const itemsById = new Map(items.map((item) => [item.id, item]));
       const result: {
         readonly group: OwnRecapGroup;
@@ -2079,7 +2208,7 @@ const make = Effect.gen(function* () {
         readonly fallback: readonly OwnTaskFallbackTask[];
       }[] = [];
       for (const group of groups) {
-        if (group.spoken) continue;
+        if (group.spoken || group.declined) continue;
         if (options?.actionableOnly && !group.due && !group.fallbackDue) continue;
         const ended = [];
         const fallback: OwnTaskFallbackTask[] = [];
@@ -2585,8 +2714,14 @@ const make = Effect.gen(function* () {
           const shell = yield* workerShell(item);
           tasks.push({
             title: item.title,
-            // An idle worker finished its turn; the Hub has not marked it accepted yet.
-            state: item.state === "idle" ? "finished" : item.state,
+            // An idle worker finished its turn; the Hub has not marked it accepted yet. One the
+            // user stopped did not finish.
+            state:
+              item.state !== "completed" && isStoppedRun(item, shell?.latestTurn)
+                ? "stopped by the user"
+                : item.state === "idle"
+                  ? "finished"
+                  : item.state,
             resultSummary: yield* taskOutcome(item),
             prUrl: shell?.lastKnownPr?.url ?? null,
             branch: shell?.branch ?? null,
@@ -3851,6 +3986,8 @@ const make = Effect.gen(function* () {
         if (item.workerThreadId && INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
           yield* interruptThread(item.workerThreadId, "stop-all");
           interruptedSet.add(item.workerThreadId);
+          // The user stopped it: it did not finish, so its mate never recaps this run.
+          yield* settleOwnRecap(item.id, isoNow());
         } else if (item.state === "queued") {
           yield* hubWork
             .cancel({ workItemId: item.id, queuedOnly: true }, USER)
@@ -3934,10 +4071,13 @@ const make = Effect.gen(function* () {
         for (const item of yield* listItems(mate.id)) {
           if (item.workerThreadId && INTERRUPTIBLE_ITEM_STATES.has(item.state)) {
             if (!interruptedSet.has(item.workerThreadId)) {
-              yield* interruptThread(item.workerThreadId, "stop-all").pipe(
-                Effect.catch(() => Effect.void),
+              const interrupted = yield* interruptThread(item.workerThreadId, "stop-all").pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
               );
               interruptedSet.add(item.workerThreadId);
+              // The user stopped it: it did not finish, so its mate never recaps this run.
+              if (interrupted) yield* settleOwnRecap(item.id, isoNow());
             }
           } else if (item.state === "queued") {
             yield* hubWork.cancel({ workItemId: item.id, queuedOnly: true }, USER).pipe(
@@ -3945,6 +4085,16 @@ const make = Effect.gen(function* () {
               Effect.catch(() => Effect.void),
             );
           }
+        }
+        // Like the delegation reports above: tasks that ended but were not recapped yet stay
+        // unmentioned, so the next sweep cannot start a recap turn right after the Stop.
+        const settledAt = isoNow();
+        const own = yield* evaluateOwnRecapGroups(mate, Date.now()).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        for (const group of own?.groups ?? []) {
+          if (group.spoken || group.declined) continue;
+          for (const ended of group.ended) yield* settleOwnRecap(ended.id, settledAt);
         }
       }
       return {

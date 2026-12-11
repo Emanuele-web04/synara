@@ -4,8 +4,9 @@
 //          for them: a group whose tasks ended and that the mate has not mentioned since must be
 //          spoken about, and once the Hub's own wake had its chance and stayed silent, the server
 //          starts a recap turn (at most twice per set of ended tasks). When both stayed silent,
-//          Synara writes the message itself from what it observed. Pure, so the reactor can
-//          re-run it on every sweep and after restarts without bookkeeping.
+//          Synara writes the message itself from what it observed. A task the user stopped is
+//          never recapped, and a recap turn the user stopped ends the recap for its tasks. Pure,
+//          so the reactor can re-run it on every sweep and after restarts without bookkeeping.
 // Layer: Pure domain logic (no I/O)
 // Exports: evaluateOwnTaskRecap, ownRecapMessageId, ownRecapSourceMessageId,
 //          ownRecapFallbackMessageId, OWN_RECAP_MESSAGE_PREFIX, OWN_RECAP_FALLBACK_MESSAGE_PREFIX,
@@ -49,6 +50,9 @@ export interface OwnRecapItem {
   /** When its worker's latest turn was admitted: a follow-up in the task's chat reuses the
    * record, so this tells its new completion from the one already recapped. */
   readonly admittedAt?: string | null;
+  /** The user stopped the run this record describes (Stop or Stop all): it did not finish, so
+   * it is never reported as an ended task. */
+  readonly stopped?: boolean;
 }
 
 export interface OwnRecapTurn {
@@ -56,6 +60,8 @@ export interface OwnRecapTurn {
   readonly pendingMessageId: string | null;
   readonly state: "pending" | "running" | "interrupted" | "completed" | "error";
   readonly requestedAt: string;
+  /** The user pressed Stop on this turn. */
+  readonly stoppedByUser?: boolean;
 }
 
 export interface OwnRecapMessage {
@@ -82,6 +88,8 @@ export interface OwnRecapGroup {
   readonly mustSpeak: boolean;
   /** Recap turns already started for this set of ended tasks. */
   readonly attempt: number;
+  /** The user stopped one of this set's recap turns: no further turn and no fallback message. */
+  readonly declined: boolean;
   /** The server should start a recap turn now. */
   readonly due: boolean;
   /** Every recap turn ran and stayed silent: the server should write the message itself now. */
@@ -155,6 +163,7 @@ export function evaluateOwnTaskRecap(input: {
   const maxAgeMs = input.maxAgeMs ?? OWN_TASK_RECAP_MAX_AGE_MS;
   const groups = new Map<string, OwnRecapItem[]>();
   for (const item of input.items) {
+    if (item.stopped === true) continue;
     if (item.delegationTurnId !== null && input.delegatedTurnIds.has(item.delegationTurnId)) {
       continue;
     }
@@ -220,6 +229,7 @@ export function evaluateOwnTaskRecap(input: {
     const attemptPrefix = ownRecapMessageId({ sourceMessageId, endedIds, attempt: 0 }).slice(0, -1);
     const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
     const attempt = attempts.length;
+    const declined = attempts.some((turn) => turn.stoppedByUser === true);
     const fallbackMessageId = ownRecapFallbackMessageId({ sourceMessageId, endedIds });
     const recapReplied = visibleReplies.some((message) =>
       recapMessageIdOf(message)?.startsWith(attemptPrefix),
@@ -227,7 +237,7 @@ export function evaluateOwnTaskRecap(input: {
     const spoken =
       lastVisibleReplyMs >= lastEndedMs || recapReplied || fallbackIds.has(fallbackMessageId);
     const failed = ended.some((item) => item.state === "failed");
-    const mustSpeak = !spoken && (open.length === 0 || failed);
+    const mustSpeak = !spoken && !declined && (open.length === 0 || failed);
     const settled = mustSpeak && !busy && input.nowMs - lastEndedMs >= graceMs;
     const due = settled && attempt < OWN_TASK_RECAP_MAX_ATTEMPTS;
     // The last recap turn ended (nothing runs) and the mate still said nothing visible.
@@ -239,6 +249,7 @@ export function evaluateOwnTaskRecap(input: {
       spoken,
       mustSpeak,
       attempt,
+      declined,
       due,
       fallbackDue,
       nextMessageId: ownRecapMessageId({ sourceMessageId, endedIds, attempt }),
