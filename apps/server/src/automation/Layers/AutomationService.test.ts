@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, type Vitest } from "@effect/vitest";
 import {
   AutomationId,
   DEFAULT_SERVER_SETTINGS,
@@ -23,7 +23,7 @@ import { isTemporaryWorktreeBranch } from "@synara/shared/git";
 import { unresolvedAutomationInstanceId } from "@synara/shared/providerInstances";
 import { Duration, Effect, Layer, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { afterEach, vi } from "vitest";
+import { afterEach, describe, vi } from "vitest";
 
 /** Watch gates need Mates on the host: granted unless a test turns them off. */
 const matesHost = vi.hoisted(() => ({ enabled: true }));
@@ -603,18 +603,35 @@ const gitCore = {
     }),
 } as unknown as GitCoreShape;
 
-const layer = it.layer(
-  AutomationServiceLive.pipe(
-    Layer.provideMerge(AutomationRepositoryLive),
-    Layer.provideMerge(ProjectionTurnRepositoryLive),
-    Layer.provideMerge(SqlitePersistenceMemory),
-    Layer.provideMerge(Layer.succeed(OrchestrationEngineService, orchestrationEngine)),
-    Layer.provideMerge(Layer.succeed(ProjectionSnapshotQuery, projectionSnapshotQuery)),
-    Layer.provideMerge(Layer.succeed(TextGeneration, textGeneration)),
-    Layer.provideMerge(ServerSettingsService.layerTest()),
-    Layer.provideMerge(Layer.succeed(GitCore, gitCore)),
-  ),
+const testLayer = AutomationServiceLive.pipe(
+  Layer.provideMerge(AutomationRepositoryLive),
+  Layer.provideMerge(ProjectionTurnRepositoryLive),
+  Layer.provideMerge(SqlitePersistenceMemory),
+  Layer.provideMerge(Layer.succeed(OrchestrationEngineService, orchestrationEngine)),
+  Layer.provideMerge(Layer.succeed(ProjectionSnapshotQuery, projectionSnapshotQuery)),
+  Layer.provideMerge(Layer.succeed(TextGeneration, textGeneration)),
+  Layer.provideMerge(ServerSettingsService.layerTest()),
+  Layer.provideMerge(Layer.succeed(GitCore, gitCore)),
 );
+type TestServices = Layer.Success<typeof testLayer>;
+
+// Each test builds its own database, settings and service. One layer shared by the whole
+// file let automations, runs and settings left by one test change the next one's result,
+// so the file failed whenever Vitest ran the tests in a different order.
+const layer = (
+  name: string,
+  body: (it: Pick<Vitest.MethodsNonLive<TestServices>, "effect">) => void,
+) =>
+  describe(name, () =>
+    body({
+      effect: ((testName, self, options) =>
+        it.effect(
+          testName,
+          (context) => self(context).pipe(Effect.provide(testLayer, { local: true })),
+          options,
+        )) as Vitest.MethodsNonLive<TestServices>["effect"],
+    }),
+  );
 
 layer("AutomationService", (it) => {
   for (const managedByProject of [true, false]) {
