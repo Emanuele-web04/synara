@@ -4970,6 +4970,7 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
+    isAwaitingTurnStart,
     // A mate's chat has no queue: what is sent while it works steers the running turn.
     steerFollowUps: isMateChat,
     canSendWithProviderHandoff,
@@ -5744,6 +5745,7 @@ export default function ChatView({
     onSend,
     settings,
     hasLiveTurn,
+    isAwaitingTurnStart,
     isLocalFolderBrowserOpen,
     localDirectoryMenuRef,
     composerMenuItemsRef,
