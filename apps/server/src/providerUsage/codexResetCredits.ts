@@ -234,17 +234,19 @@ export interface CodexAccountUsage {
 export async function readCodexAccountUsage(
   input: CodexResetCreditProbeInput,
 ): Promise<CodexAccountUsage> {
+  const signal = providerUsageReadSignal();
   return withAppServer(
     input,
     async (request) => {
       const account = await request("account/read", {});
+      signal.throwIfAborted();
       const accountRecord = asRecord(asRecord(account)?.account);
       if (!accountRecord || accountRecord.type !== "chatgpt") {
         return { account, rateLimits: undefined };
       }
       return { account, rateLimits: await request("account/rateLimits/read", {}) };
     },
-    providerUsageReadSignal(),
+    signal,
   );
 }
 
