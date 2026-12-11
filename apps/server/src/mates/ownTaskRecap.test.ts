@@ -319,6 +319,32 @@ describe("evaluateOwnTaskRecap", () => {
     ]);
   });
 
+  it("gives a follow-up's new completion of the same task its own recap", () => {
+    const first = item({ admittedAt: at(10), updatedAt: at(100) });
+    const recapped = evaluate({ items: [first], nowSeconds: 400 })[0]!;
+    // That completion was recapped (its recap turn answered).
+    const turns = [
+      turn(),
+      turn({
+        turnId: "turn-recap",
+        pendingMessageId: recapped.nextMessageId,
+        requestedAt: at(410),
+      }),
+    ];
+    const messages = [
+      reply(),
+      reply({ text: "Fix the picker is done.", turnId: "turn-recap", createdAt: at(415) }),
+    ];
+    expect(evaluate({ items: [first], turns, messages, nowSeconds: 500 })[0]!.spoken).toBe(true);
+    // A follow-up in the task's chat reuses the record: a new admission, a new completion.
+    const again = item({ admittedAt: at(600), updatedAt: at(700) });
+    const next = evaluate({ items: [again], turns, messages, nowSeconds: 1_000 })[0]!;
+    expect(next.spoken).toBe(false);
+    expect(next.due).toBe(true);
+    expect(next.attempt).toBe(0);
+    expect(next.nextMessageId).not.toBe(recapped.nextMessageId);
+  });
+
   it("starts afresh when another task of the request ends later", () => {
     const first = ownRecapMessageId({
       sourceMessageId: "message-user",

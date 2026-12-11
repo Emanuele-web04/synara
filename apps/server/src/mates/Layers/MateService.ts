@@ -2034,6 +2034,7 @@ const make = Effect.gen(function* () {
           delegationTurnId: item.delegationTurnId ?? null,
           updatedAt: item.updatedAt,
           sourceMessageId: ownSourceOf(mate, item)?.messageId ?? null,
+          admittedAt: item.admittedAt ?? null,
         })),
         turns: turns.map((turn) => ({
           turnId: turn.turnId,

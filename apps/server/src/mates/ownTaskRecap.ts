@@ -46,6 +46,9 @@ export interface OwnRecapItem {
   readonly updatedAt: string;
   /** The user's message in the mate's chat that asked for it; null when none is known. */
   readonly sourceMessageId: string | null;
+  /** When its worker's latest turn was admitted: a follow-up in the task's chat reuses the
+   * record, so this tells its new completion from the one already recapped. */
+  readonly admittedAt?: string | null;
 }
 
 export interface OwnRecapTurn {
@@ -210,7 +213,10 @@ export function evaluateOwnTaskRecap(input: {
     if (input.nowMs - lastEndedMs > maxAgeMs) continue;
     const open = items.filter((item) => OPEN_STATES.has(item.state));
     const sourceMessageId = ended[0]!.sourceMessageId;
-    const endedIds = ended.map((item) => item.id);
+    // Each completion is its own set: a follow-up's new admission gives the task new recap ids.
+    const endedIds = ended.map((item) =>
+      item.admittedAt ? `${item.id}@${item.admittedAt}` : item.id,
+    );
     const attemptPrefix = ownRecapMessageId({ sourceMessageId, endedIds, attempt: 0 }).slice(0, -1);
     const attempts = input.turns.filter((turn) => turn.pendingMessageId?.startsWith(attemptPrefix));
     const attempt = attempts.length;
