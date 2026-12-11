@@ -922,7 +922,16 @@ describe("ProviderCommandReactor", () => {
           }),
         ),
       ),
-    ).toMatchObject({ state: "uncertain", attemptCount: 1 });
+    ).toMatchObject({ state: "succeeded", attemptCount: 1 });
+    expect(
+      await Effect.runPromise(
+        harness.deliveryRepository.listBlockingDeliveries({
+          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+          threadId: "thread-1",
+          limit: 10,
+        }),
+      ),
+    ).toEqual([]);
     expect(
       Option.getOrThrow(
         await Effect.runPromise(
@@ -1472,7 +1481,7 @@ describe("ProviderCommandReactor", () => {
     expect(blockers.map((blocker) => blocker.eventSequence)).toEqual([interruptRequested.sequence]);
   });
 
-  it("REL-01B gate: quarantines an expired external turn-start claim without replaying it", async () => {
+  it("REL-01B gate: recovers an expired external turn-start claim without replaying it", async () => {
     const harness = await createHarness({ startReactor: false });
     const threadId = ThreadId.makeUnsafe("thread-1");
     await dispatchHarnessUserTurn(harness, {
@@ -1501,6 +1510,8 @@ describe("ProviderCommandReactor", () => {
 
     await harness.startReactor();
 
+    // The send may have reached the provider, so it is never replayed. It is
+    // abandoned only because no runtime or projected turn owns the thread.
     expect(harness.sendTurn).not.toHaveBeenCalled();
     const delivery = await Effect.runPromise(
       harness.deliveryRepository.getDelivery({
@@ -1509,7 +1520,7 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     expect(delivery.pipe(Option.getOrThrow)).toMatchObject({
-      state: "uncertain",
+      state: "succeeded",
       attemptCount: 1,
       lastError: PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL,
     });
@@ -1520,7 +1531,253 @@ describe("ProviderCommandReactor", () => {
         limit: 10,
       }),
     );
-    expect(blockers.map((blocker) => blocker.eventSequence)).toEqual([turnStartRequested.sequence]);
+    expect(blockers).toEqual([]);
+    const audits = await Effect.runPromise(harness.sql<{ outcome: string; note: string }>`
+      SELECT outcome, note FROM provider_delivery_reconciliations
+      WHERE event_sequence = ${turnStartRequested.sequence}
+    `);
+    expect(audits).toEqual([
+      {
+        outcome: "abandon",
+        note: expect.stringContaining("without replay"),
+      },
+    ]);
+    expect((await readHarnessThread(harness))?.session?.lastError).toContain(
+      "Delivery of the previous message could not be confirmed.",
+    );
+  });
+
+  it.each([false, true])(
+    "keeps an expired turn-start claim blocked while a turn is still live (shared owner=%s)",
+    async (sharedOwner) => {
+      const harness = await createHarness({ startReactor: false });
+      const ownerId = ThreadId.makeUnsafe("thread-1");
+      const threadId = sharedOwner
+        ? ThreadId.makeUnsafe("thread-child-with-expired-send")
+        : ownerId;
+      const now = new Date().toISOString();
+      if (sharedOwner) {
+        await Effect.runPromise(
+          harness.engine.dispatch({
+            type: "thread.create",
+            commandId: CommandId.makeUnsafe("expired-live-child"),
+            threadId,
+            projectId: asProjectId("project-1"),
+            parentThreadId: ownerId,
+            title: "Child",
+            modelSelection: { provider: "codex", model: "gpt-5-codex" },
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            runtimeMode: "approval-required",
+            branch: null,
+            worktreePath: null,
+            createdAt: now,
+          }),
+        );
+      }
+      const requested = await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.makeUnsafe("expired-live-start"),
+          threadId,
+          message: {
+            messageId: asMessageId("expired-live-start"),
+            role: "user",
+            text: "Maybe still running",
+            attachments: [],
+          },
+          runtimeMode: "approval-required",
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          createdAt: now,
+        }),
+      );
+      await Effect.runPromise(
+        harness.deliveryRepository.claim({
+          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+          eventSequence: requested.sequence,
+          threadId,
+          claimOwner: "crashed-provider-command-process",
+          claimedAt: "2020-01-01T00:00:00.000Z",
+          claimExpiresAt: "2020-01-01T00:01:00.000Z",
+        }),
+      );
+      await Effect.runPromise(
+        harness.deliveryRepository.markTerminalFailure({
+          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+          eventSequence: requested.sequence,
+          expectedClaimOwner: "crashed-provider-command-process",
+          state: "uncertain",
+          error: PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL,
+          updatedAt: now,
+        }),
+      );
+      await Effect.runPromise(
+        harness.engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe("expired-live-session"),
+          threadId: ownerId,
+          session: {
+            threadId: ownerId,
+            status: "running",
+            providerName: "codex",
+            runtimeMode: "approval-required",
+            activeTurnId: asTurnId("still-live-turn"),
+            lastError: null,
+            updatedAt: now,
+          },
+          createdAt: now,
+        }),
+      );
+      for (const event of await Effect.runPromise(
+        Stream.runCollect(harness.engine.readEvents(0)),
+      )) {
+        await Effect.runPromise(
+          harness.deliveryRepository.advanceCursor({
+            consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+            eventSequence: event.sequence,
+            updatedAt: now,
+          }),
+        );
+      }
+
+      await harness.startReactor();
+      await harness.drain();
+
+      // A live turn may own the ambiguous send; keep the block for the operator.
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+      expect(
+        (
+          await Effect.runPromise(
+            harness.deliveryRepository.listBlockingDeliveries({
+              consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+              threadId,
+              limit: 10,
+            }),
+          )
+        ).map((blocker) => blocker.eventSequence),
+      ).toEqual([requested.sequence]);
+    },
+  );
+
+  it("rejects a turn start retryably when the checkpoint lease is held past its bound", async () => {
+    const leaseGate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      commandLeaseAcquireTimeout: Duration.millis(25),
+      threadLease: (_threadId, effect) => Deferred.await(leaseGate).pipe(Effect.andThen(effect)),
+    });
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "lease-held-start",
+      text: "Blocked by a checkpoint",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+
+    expect(harness.startSession).not.toHaveBeenCalled();
+    const thread = await readHarnessThread(harness);
+    expect(thread?.session?.lastError).toContain("Another checkpoint operation held thread");
+    expect(
+      thread?.activities.some(
+        (activity) =>
+          (activity.payload as Record<string, unknown> | null)?.settlementStatus === "retryable",
+      ),
+    ).toBe(true);
+    expect(
+      await Effect.runPromise(
+        harness.deliveryRepository.listBlockingDeliveries({
+          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+          threadId: "thread-1",
+          limit: 10,
+        }),
+      ),
+    ).toEqual([]);
+
+    // Releasing the lease lets the next message start normally.
+    await Effect.runPromise(Deferred.succeed(leaseGate, undefined));
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "lease-released-start",
+      text: "Now it can start",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+    expect(harness.startSession).toHaveBeenCalled();
+  });
+
+  it("abandons a queued checkpoint lease when its command deadline interrupts the wait", async () => {
+    const leaseGate = Deferred.makeUnsafe<void>();
+    let leaseEntries = 0;
+    const harness = await createHarness({
+      commandEventTimeout: Duration.millis(25),
+      commandLeaseAcquireTimeout: Duration.seconds(30),
+      threadLease: (_threadId, effect) =>
+        Deferred.await(leaseGate).pipe(
+          Effect.andThen(Effect.sync(() => (leaseEntries += 1))),
+          Effect.andThen(effect),
+        ),
+    });
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "lease-wait-interrupted",
+      text: "Interrupted while waiting for a checkpoint",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+    expect(
+      (
+        await Effect.runPromise(
+          harness.deliveryRepository.listBlockingDeliveries({
+            consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+            threadId: "thread-1",
+            limit: 10,
+          }),
+        )
+      ).map((blocker) => blocker.state),
+    ).toEqual(["uncertain"]);
+
+    // A lease taken after the attempt ended would be held with nobody to release it.
+    await Effect.runPromise(Deferred.succeed(leaseGate, undefined));
+    await Effect.runPromise(Effect.sleep(Duration.millis(20)));
+    expect(leaseEntries).toBe(0);
+    expect(harness.startSession).not.toHaveBeenCalled();
+  });
+
+  it("settles a provider call at its deadline without waiting for a late outcome", async () => {
+    // The delivery holds its thread's lock while the call runs, so the deadline
+    // must not stretch to classify an outcome that lands after it.
+    const harness = await createHarness({ commandEventTimeout: Duration.millis(25) });
+    harness.startSession.mockImplementationOnce(() =>
+      Effect.sleep(Duration.millis(60)).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new ProviderAdapterProcessError({
+              provider: "codex",
+              threadId: ThreadId.makeUnsafe("thread-1"),
+              reason: "startup-failed",
+              detail: "Codex stdout closed during initialization.",
+            }),
+          ),
+        ),
+      ),
+    );
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "late-startup-failure",
+      text: "Late startup failure",
+      createdAt: new Date().toISOString(),
+    });
+    await harness.drain();
+
+    const blockers = await Effect.runPromise(
+      harness.deliveryRepository.listBlockingDeliveries({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        threadId: "thread-1",
+        limit: 10,
+      }),
+    );
+    expect(blockers).toHaveLength(1);
+    expect(blockers[0]).toMatchObject({
+      state: "uncertain",
+      lastError: "The provider command 'thread.turn-start-requested' did not respond within 25ms.",
+    });
   });
 
   it("accepts a new message after a failed Codex startup without reconciliation", async () => {
@@ -2836,14 +3093,14 @@ describe("ProviderCommandReactor", () => {
   });
 
   // Threads quarantined by an older build stay blocked across every boot
-  // unless startup recovery reconciles the expired-interrupt blocker.
+  // unless startup recovery reconciles the expired claim blocker.
   it.each([
     { scenario: "expired interrupt", sessionStatus: "error", recovered: true },
     { scenario: "expired interrupt", sessionStatus: "interrupted", recovered: true },
-    { scenario: "expired turn start", sessionStatus: "error", recovered: false },
+    { scenario: "expired turn start", sessionStatus: "error", recovered: true },
     { scenario: "interrupt with another error", sessionStatus: "error", recovered: false },
   ] as const)(
-    "reconciles only an expired interrupt claim blocker at startup: $scenario ($sessionStatus session)",
+    "reconciles only expired claim blockers at startup: $scenario ($sessionStatus session)",
     async ({ scenario, sessionStatus, recovered }) => {
       const harness = await createHarness({ startReactor: false });
       const threadId = ThreadId.makeUnsafe("thread-1");
@@ -2965,7 +3222,11 @@ describe("ProviderCommandReactor", () => {
       );
       expect(
         thread?.activities.some(
-          (activity) => activity.summary === "Previous messages were not sent",
+          (activity) =>
+            activity.summary ===
+            (scenario === "expired turn start"
+              ? "Previous message delivery is uncertain"
+              : "Previous messages were not sent"),
         ),
       ).toBe(recovered);
       const audits = await Effect.runPromise(harness.sql<{
