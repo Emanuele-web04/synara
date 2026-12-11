@@ -544,11 +544,15 @@ export function TaskCompletionNotifications() {
         // A later turn started meanwhile (a queued follow-up, say): it notifies when it settles.
         if (reply.kind === "superseded") return;
         // The mate may have handed work out or started a task since: that work's report notifies.
-        const current = matesMateForThread(completion.threadId);
-        if (!current || mateHasOpenWork(useMatesStore.getState().data, current)) return;
+        const current = mateCompletionNotice(
+          useMatesStore.getState().data,
+          completion.threadId,
+          completion.turnId,
+        );
+        if (current.kind !== "mate") return;
         deliver(
           buildMateCompletionCopy(
-            current,
+            current.mate,
             reply.kind === "arrived" ? reply : { assistantFirstLine: null, assistantSummary: null },
           ),
         );
