@@ -142,7 +142,33 @@ const projectionSnapshotLayer = it.layer(
   ),
 );
 
-projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
+// Every test starts from empty tables: the layer and its database are shared by the
+// whole file, and the suite runs in random order.
+const resetDatabase = Effect.flatMap(Effect.service(SqlClient.SqlClient), (sql) =>
+  Effect.forEach(
+    [
+      ...PROJECTION_TABLES,
+      "message_text_chunks",
+      "orchestration_events",
+      "projection_state",
+      "provider_session_runtime",
+      "queued_turn_promotions",
+    ],
+    (table) => sql.unsafe(`DELETE FROM ${table}`),
+    { discard: true },
+  ),
+).pipe(Effect.andThen(resetShellSnapshotMemo), Effect.orDie);
+
+projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
+  const it = {
+    ...layerIt,
+    effect: ((name, self, options) =>
+      layerIt.effect(
+        name,
+        (context) => Effect.andThen(resetDatabase, self(context)),
+        options,
+      )) as typeof layerIt.effect,
+  };
   it.effect("only exports complete settled and portable text for another computer", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;
