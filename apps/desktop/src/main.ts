@@ -22,6 +22,7 @@ import { ProductAnalytics } from "./productAnalytics";
 import { attachBackendReliability } from "./backendReliability";
 import { attachProductAnalyticsIpc } from "./productAnalyticsIpc";
 import { parseAttentionBadgeCount, resolveAppBadgeCount } from "./appBadge";
+import { readNotificationIconDataUrl } from "./notificationIcon";
 import { createDesktopNotificationRetainer } from "./notificationRetention";
 import { registerComputerDesktopLifecycle } from "./computerDesktopLifecycle";
 import { COMPUTER_PERMISSION_KINDS } from "@synara/shared/computerGrants";
@@ -79,12 +80,14 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
   DesktopWindowButtonLayout,
+  DesktopWindowState,
 } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
 import { buildContextMenuTemplate } from "./contextMenuTemplate";
 import { isKeyboardShortcutsHelpChord } from "@synara/shared/browserShortcuts";
 import { getMacTrafficLightPosition } from "@synara/shared/desktopChrome";
+import { formatBytes } from "@synara/shared/formatBytes";
 import { DEVICE_HELPER_SOURCE_DIR_ENV } from "@synara/shared/deviceHelperCache";
 import {
   desktopUpdateChannel,
@@ -341,6 +344,7 @@ import {
   writeCustomTitleBarPreference,
 } from "./desktopCustomTitleBar";
 import { readLinuxWindowButtonLayout } from "./linuxWindowButtonLayout";
+import { resolveHyprlandWindowControls } from "./hyprlandWindowControls";
 import {
   normalizeAgentCursorStylePreference,
   readAgentCursorPreference,
@@ -857,19 +861,26 @@ function getSafeTheme(rawTheme: unknown): DesktopTheme | null {
   return null;
 }
 
-function getDesktopWindowState(window: BrowserWindow): {
-  isMaximized: boolean;
-  isFullscreen: boolean;
-} {
+const HYPRLAND_STATE_REFRESH_DELAY_MS = 150;
+const hyprlandWindowControls = resolveHyprlandWindowControls({
+  platform: process.platform,
+  env: process.env,
+  pid: process.pid,
+});
+
+async function readWindowControlState(window: BrowserWindow): Promise<DesktopWindowState> {
+  const hyprlandIsMaximized = await hyprlandWindowControls?.readIsMaximized();
   return {
-    isMaximized: window.isMaximized(),
+    isMaximized: hyprlandIsMaximized ?? window.isMaximized(),
     isFullscreen: window.isFullScreen(),
   };
 }
 
 function emitDesktopWindowState(window: BrowserWindow | null = mainWindow): void {
   if (!window || window.isDestroyed()) return;
-  window.webContents.send(IPC.windowState, getDesktopWindowState(window));
+  void readWindowControlState(window).then((state) => {
+    if (!window.isDestroyed()) window.webContents.send(IPC.windowState, state);
+  });
 }
 
 function isSaveFileInput(input: unknown): input is {
@@ -2575,6 +2586,8 @@ function showDesktopNotification(input: {
   silent?: boolean;
   suppressWhenForeground?: boolean;
   threadId?: string;
+  /** The sender's picture (a mate's mascot) as a PNG data URL, in place of the app icon. */
+  iconDataUrl?: string;
 }): boolean {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
@@ -2586,12 +2599,15 @@ function showDesktopNotification(input: {
     return false;
   }
 
-  const iconPath = resolveNotificationIconPath();
+  // macOS always draws the app icon itself; a sender's picture becomes the notification's
+  // image attachment there, and replaces the app icon on Windows and Linux.
+  const senderIcon = input.iconDataUrl ? nativeImage.createFromDataURL(input.iconDataUrl) : null;
+  const icon = senderIcon && !senderIcon.isEmpty() ? senderIcon : resolveNotificationIconPath();
   const notification = new Notification({
     title,
     body,
     silent: input.silent === true,
-    ...(iconPath ? { icon: iconPath } : {}),
+    ...(icon ? { icon } : {}),
   });
   if (!isMainWindowForeground(mainWindow)) {
     incrementUnreadNotificationBadge();
@@ -5080,6 +5096,38 @@ function handleBackendStartupBlock(block: BackendStartupBlock): void {
       return;
     }
 
+    if (block.kind === "migration-backup-space") {
+      for (;;) {
+        const result = await showBlockDialog({
+          type: "warning",
+          title: t("desktop:notEnoughDiskSpaceToUpdateSynara"),
+          message: t("desktop:synaraNeedsToBackUpItsDatabaseBeforeUpgradingIt"),
+          detail: t("desktop:aboutIsNeededInButOnlyIsFreeFreeUpDiskSpaceThenTryAgain", {
+            value0: formatBytes(block.block.requiredBytes),
+            value1: block.block.backupDirectory,
+            value2: formatBytes(block.block.availableBytes),
+          }),
+          buttons: [t("desktop:profile_tryAgain"), t("desktop:openLogs"), t("desktop:quit3")],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        });
+        if (result.response === 1) {
+          await openDesktopLogDirectory();
+          continue;
+        }
+        if (result.response === 0) {
+          // Let a fast failed retry present the block again instead of racing this
+          // dialog task's finalizer and leaving the window inert.
+          backendLifecycleDialogInFlight = null;
+          await restartBackendAfterCrash("migration backup space retry", "lifecycle");
+        } else {
+          requestGracefulAppQuit("migration backup space");
+        }
+        return;
+      }
+    }
+
     if (block.kind === "migration-recovery-required") {
       const result = await showBlockDialog({
         type: "warning",
@@ -5935,6 +5983,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowMinimize);
   ipcMain.handle(IPC.windowMinimize, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+    if (await hyprlandWindowControls?.minimize()) return;
     window?.minimize();
   });
 
@@ -5944,12 +5993,15 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (!window) {
       return { isMaximized: false, isFullscreen: false };
     }
-    if (window.isMaximized()) {
-      window.unmaximize();
-    } else {
-      window.maximize();
+    const handledByHyprland = await hyprlandWindowControls?.toggleMaximize();
+    if (!handledByHyprland) {
+      if (window.isMaximized()) {
+        window.unmaximize();
+      } else {
+        window.maximize();
+      }
     }
-    const state = getDesktopWindowState(window);
+    const state = await readWindowControlState(window);
     window.webContents.send(IPC.windowState, state);
     return state;
   });
@@ -5963,7 +6015,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowGetState);
   ipcMain.handle(IPC.windowGetState, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-    return window ? getDesktopWindowState(window) : { isMaximized: false, isFullscreen: false };
+    return window ? readWindowControlState(window) : { isMaximized: false, isFullscreen: false };
   });
 
   ipcMain.removeHandler(IPC.customTitleBarGetState);
@@ -6184,17 +6236,21 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
             silent?: unknown;
             suppressWhenForeground?: unknown;
             threadId?: unknown;
+            icon?: unknown;
           }
         | null
         | undefined,
-    ) =>
-      showDesktopNotification({
+    ) => {
+      const iconDataUrl = readNotificationIconDataUrl(input?.icon);
+      return showDesktopNotification({
         title: typeof input?.title === "string" ? input.title : "",
         body: typeof input?.body === "string" ? input.body : "",
         silent: input?.silent === true,
         suppressWhenForeground: input?.suppressWhenForeground === true,
         ...(typeof input?.threadId === "string" ? { threadId: input.threadId } : {}),
-      }),
+        ...(iconDataUrl ? { iconDataUrl } : {}),
+      });
+    },
   );
   if (appSnapManager) {
     registerAppSnapIpcHandlers(ipcMain, appSnapManager, {
@@ -6527,6 +6583,17 @@ function createWindow(): BrowserWindow {
   window.on("unmaximize", () => emitDesktopWindowState(window));
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
+  if (hyprlandWindowControls) {
+    // Hyprland sends no maximize events, but every maximize toggle resizes the window.
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    window.on("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(
+        () => emitDesktopWindowState(window),
+        HYPRLAND_STATE_REFRESH_DELAY_MS,
+      );
+    });
+  }
   if (process.platform === "darwin") {
     guardDesktopWindowClose(
       window,

@@ -1409,6 +1409,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
         windowsVerbatimArguments = plan.windowsVerbatimArguments;
         terminalEnv = createTerminalSpawnEnv(launch.env);
         session.cwd = launch.cwd;
+        session.clientOpensSignInLink = launch.clientOpensSignInLink === true;
       } else {
         shellCandidates = resolveShellCandidates(this.shellResolver);
         terminalEnv = createTerminalSpawnEnv(process.env, session.runtimeEnv, {
@@ -2457,6 +2458,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       pid: session.pid,
       history: session.history.toString(),
       ...(replayPreamble.length > 0 ? { replayPreamble } : {}),
+      ...(session.clientOpensSignInLink ? { clientOpensSignInLink: true } : {}),
       exitCode: session.exitCode,
       exitSignal: session.exitSignal,
       updatedAt: session.updatedAt,

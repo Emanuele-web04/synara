@@ -25,9 +25,13 @@ gh auth status
 
 When several GitHub accounts are configured, confirm which account and host the CLI will use before changing remote state.
 
+## Git writing model
+
+In **Settings → Models → Git writing model**, choose the account and model Synara uses for generated commit messages, pull request text, or branch names. The picker discovers models for enabled Codex, Claude Code, Cursor, OpenCode, and Factory Droid accounts. Git writing requires a provider that can generate a short response without starting a full coding session, so its provider list is smaller than the chat picker’s.
+
 ## Source control writing style
 
-In **Settings → Models & writing**, choose **Source control writing style**:
+In **Settings → Models**, choose **Source control writing style**:
 
 | Option                 | Generated writing                                                                                           |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- |

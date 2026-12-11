@@ -8,6 +8,7 @@
  */
 import type {
   OrchestrationCheckpointSummary,
+  OrchestrationLatestTurn,
   OrchestrationProject,
   OrchestrationProjectShell,
   OrchestrationSpaceShell,
@@ -338,6 +339,11 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
     turnId: TurnId,
   ) => Effect.Effect<Option.Option<ProjectionThreadTurnDiffContext>, ProjectionRepositoryError>;
+
+  /** Read the latest named turn without hydrating the thread or session. */
+  readonly getLatestTurnByThreadId: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationLatestTurn | null, ProjectionRepositoryError>;
 
   /**
    * Read the durable generated-image records for one turn. This narrow query is

@@ -41,6 +41,11 @@ on:
       allow_unsigned_windows_publication:
         required: true
         type: boolean
+      # macOS legs of a release that ships the server tarball (Stable, all
+      # platforms) also build this architecture's SSH runtime.
+      build_ssh_runtime:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -65,6 +70,13 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.source_commit }}
+
+      # Spotlight indexes every file the job writes (node_modules, the stage,
+      # the app bundles): at the end of an Intel leg mds and its importers held
+      # the 4-core runner at a load average of 7 to 11. Nothing here searches.
+      - name: Turn off Spotlight indexing
+        if: inputs.platform == 'mac'
+        run: sudo mdutil -a -i off
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -103,6 +115,33 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ github.run_id }}
           path: release-publish
+
+      # Cua needs only the checkout and Node, so it restores or builds beside
+      # the workspace install. No
+      # checkpoint found here means none can be restored below; a found one
+      # either restores (Cua is not needed) or fails the job. Its environment
+      # (SYNARA_CUA_ARTIFACT_DIR) reaches the steps after `Wait for Cua
+      # provisioning`.
+      - name: Provision verified Cua for this platform
+        id: cua
+        if: (inputs.platform == 'mac' || inputs.platform == 'linux') && steps.checkpoint_lookup.outputs.artifact_id == ''
+        background: true
+        uses: ./.github/actions/provision-cua
+        with:
+          arch: ${{ inputs.arch }}
+
+      - name: Select macOS native toolchain
+        if: inputs.platform == 'mac' && steps.checkpoint_lookup.outputs.artifact_id == ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The pinned apple-metal bridge requires the macOS 15 SDK.
+          # Icon Composer compiles separately on xcode-27 to avoid AssetRuntime
+          # framework crashes on the older native-build host.
+          native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer
+          test -d "$native_developer_dir"
+          echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
 
       # Source verifiers reuse shared runtime code even when packaging is restored.
       # Install locked dependencies without lifecycle scripts before reading a checkpoint.
@@ -144,43 +183,145 @@ jobs:
             --expected-windows-publisher "$EXPECTED_WINDOWS_PUBLISHER" \
             --expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"
 
-      - name: Download macOS icon catalog
-        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: mac-icon-catalog
-          path: ${{ runner.temp }}/mac-icon
-
-      - name: Select macOS native toolchain
-        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The pinned apple-metal bridge requires the macOS 15 SDK.
-          # Icon Composer runs separately on macOS 26 to avoid AssetRuntime
-          # framework crashes on the older native-build host.
-          native_developer_dir=/Applications/Xcode_16.4.app/Contents/Developer
-          test -d "$native_developer_dir"
-          test -s "$RUNNER_TEMP/mac-icon/Assets.car"
-          echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
-          echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
-
       - name: Report runner capacity
         if: steps.restore_checkpoint.outcome != 'success'
         run: node scripts/report-build-runner.ts
 
-      - name: Provision verified Cua for this platform
-        if: (inputs.platform == 'mac' || inputs.platform == 'linux') && steps.restore_checkpoint.outcome != 'success'
-        uses: ./.github/actions/provision-cua
+      - name: Wait for Cua provisioning
+        wait: cua
+
+      # Stages everything the build reads besides the portable outputs, the
+      # icon catalog and signing inputs (scripts/build-desktop-artifact.ts
+      # --prepare-only: resources, Cua, native helpers, cloudflared and the
+      # frozen production install) while the waits below run. It receives no
+      # signing secret, its stages stay serial, and `Wait for the prepared
+      # desktop stage` fails the job before packaging if it failed. Windows keeps
+      # its single build step.
+      - name: Prepare desktop stage
+        id: prepare_stage
+        if: inputs.platform != 'win' && steps.restore_checkpoint.outcome != 'success'
+        background: true
+        shell: bash
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          LOCKFILE_SHA256: ${{ inputs.lockfile_sha256 }}
+        run: |
+          set -euo pipefail
+          args=(
+            --prepare-only
+            --stage-dir "$RUNNER_TEMP/desktop-stage"
+            --platform "${{ inputs.platform }}"
+            --target "${{ inputs.target }}"
+            --arch "${{ inputs.arch }}"
+            --flavor "${{ inputs.desktop_flavor }}"
+            --build-version "${{ inputs.version }}"
+            --source-commit "$SOURCE_COMMIT"
+            --lockfile-sha256 "$LOCKFILE_SHA256"
+            --skip-build
+            --verbose
+          )
+          if [[ -n "$SOURCE_TAG" ]]; then
+            args+=(--source-tag "$SOURCE_TAG")
+          fi
+          bun run dist:desktop:artifact -- "${args[@]}"
+
+      # The caller does not `need` the icon jobs, so the setup above runs while
+      # the catalog is restored or compiled. Exactly one of the two producers
+      # uploads this run's mac-icon-catalog; the wait fails fast when either
+      # ends without success (a compile skipped after an exact restore is not a
+      # failure) and the download imports exactly the ID it resolved (rerun
+      # rules: scripts/lib/run-artifact-wait.ts). The deadline covers both
+      # producers' 10-minute timeouts one after the other; the step timeout backs
+      # it up. Publication separately requires the icon jobs to have ended the
+      # one valid way (release.yml).
+      - name: Wait for this attempt's macOS icon catalog
+        id: mac_icon
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        timeout-minutes: 45
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-for-run-artifact.ts --artifact mac-icon-catalog --producer-job "Restore macOS icon" --producer-job "Compile macOS icon" --timeout-minutes 40
+
+      - name: Download macOS icon catalog
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        uses: actions/download-artifact@v8
         with:
-          arch: ${{ inputs.arch }}
+          artifact-ids: ${{ steps.mac_icon.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/mac-icon
+
+      - name: Use the macOS icon catalog
+        if: inputs.platform == 'mac' && steps.restore_checkpoint.outcome != 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/mac-icon/Assets.car"
+          echo "SYNARA_MAC_ICON_CATALOG=$RUNNER_TEMP/mac-icon/Assets.car" >> "$GITHUB_ENV"
+
+      # The caller does not `need` build_portable, so the setup above runs while
+      # it builds. The wait keys on this run's portable-build artifact, never on
+      # a job name, and the restore below imports exactly the ID it resolved
+      # (rerun rules: scripts/lib/run-artifact-wait.ts). The deadline covers
+      # build_portable's 10-minute timeout; the step timeout backs it up. A
+      # restored checkpoint still imports the portable outputs when this leg
+      # builds the SSH runtime, its only other consumer.
+      - name: Wait for this attempt's portable build
+        id: portable_build
+        if: steps.restore_checkpoint.outcome != 'success' || inputs.build_ssh_runtime
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wait-for-run-artifact.ts --artifact portable-build --producer-job "Build portable JavaScript" --timeout-minutes 25
 
       - name: Restore portable outputs
-        if: steps.restore_checkpoint.outcome != 'success'
+        if: steps.restore_checkpoint.outcome != 'success' || inputs.build_ssh_runtime
         uses: ./.github/actions/restore-portable-build
         with:
           source-commit: ${{ inputs.source_commit }}
+          artifact-id: ${{ steps.portable_build.outputs.artifact_id }}
+
+      - name: Wait for the prepared desktop stage
+        wait: prepare_stage
+
+      # The SSH runtime packs the server tarball from the verified portable
+      # outputs (as build_server_tarball does) and installs its production
+      # dependencies with this runner's native Node; it reads no signing input
+      # and writes only under RUNNER_TEMP. It starts beside packaging but holds
+      # until Apple has the signed app (notarization records the submission ID
+      # in the stage right after the upload), so it overlaps the notarization
+      # wait rather than the CPU-bound packaging stages; it starts at once when
+      # packaging ends first (unsigned or failed) or does not run (restored
+      # checkpoint, which re-imports the portable outputs for it).
+      - name: Build SSH runtime
+        id: ssh_runtime
+        if: inputs.platform == 'mac' && inputs.build_ssh_runtime
+        background: true
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          PACKAGING: ${{ steps.restore_checkpoint.outcome != 'success' }}
+        run: |
+          set -euo pipefail
+          if [[ "$PACKAGING" == "true" ]]; then
+            deadline=$((SECONDS + 1800))
+            until compgen -G "$RUNNER_TEMP/desktop-stage/app/dist/mac*/.app-notary-*-state/app.zip.json" > /dev/null ||
+              [[ -e "$RUNNER_TEMP/desktop-packaging-ended" ]] || ((SECONDS >= deadline)); do
+              sleep 5
+            done
+          fi
+          node apps/server/scripts/cli.ts pack --out "$RUNNER_TEMP/release-server" --app-version "$VERSION"
+          node scripts/build-ssh-runtime.ts \
+            --server-tarball "$RUNNER_TEMP/release-server/synara-server-${VERSION}.tar.gz" \
+            --version "$VERSION" \
+            --arch "${{ inputs.arch }}" \
+            --platform darwin \
+            --out "$RUNNER_TEMP/release-ssh-runtime"
 
       - id: build_artifact
         name: Build desktop artifact
@@ -210,7 +351,9 @@ jobs:
         run: |
           set -euo pipefail
           key_path=""
-          trap 'if [[ -n "$key_path" ]]; then rm -f -- "$key_path"; fi' EXIT
+          # The ended marker releases `Build SSH runtime` when packaging stops
+          # before notarization (unsigned or failed).
+          trap 'if [[ -n "$key_path" ]]; then rm -f -- "$key_path"; fi; touch "$RUNNER_TEMP/desktop-packaging-ended"' EXIT
           signed=false
           args=(
             --platform "${{ inputs.platform }}"
@@ -232,6 +375,11 @@ jobs:
 
           if [[ -n "$SOURCE_TAG" ]]; then
             args+=(--source-tag "$SOURCE_TAG")
+          fi
+
+          # macOS and Linux package the stage `Prepare desktop stage` built.
+          if [[ "${{ inputs.platform }}" != "win" ]]; then
+            args+=(--stage-dir "$RUNNER_TEMP/desktop-stage")
           fi
 
           has_all() {
@@ -342,6 +490,28 @@ jobs:
             --expected-windows-publisher "$EXPECTED_WINDOWS_PUBLISHER" \
             --expected-windows-subject-dn "$EXPECTED_WINDOWS_SUBJECT_DN"
 
+      - name: Wait for the SSH runtime
+        wait: ssh_runtime
+
+      # Joined after provenance, so a failed runtime still leaves a verified
+      # checkpoint and a rerun does not repackage. Same artifact name the
+      # separate SSH runtime job used, so publication's `ssh-runtime-*` download
+      # is unchanged. The upload overlaps the startup smoke and the desktop
+      # upload.
+      - name: Upload SSH runtime
+        id: ssh_runtime_upload
+        if: inputs.platform == 'mac' && inputs.build_ssh_runtime
+        background: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ssh-runtime-darwin-${{ inputs.arch }}
+          path: ${{ runner.temp }}/release-ssh-runtime/*
+          # The runtime is already a gzip archive.
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+
       - name: Verify Windows installer with Microsoft Defender
         id: windows_defender
         if: inputs.platform == 'win'
@@ -359,11 +529,12 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      # The Intel app is cross-built here and launched by qualify_intel below.
+      # Every leg packages on its own architecture (the Intel Mac app on
+      # macos-15-intel), so each one launches the app it just built before the
+      # upload below. A cross-built leg would need a native qualification job.
       # The smoke passes in under a minute and its own proof deadline is 60 s; a
       # step that runs longer is hung and must fail here, not at the job timeout.
       - name: Smoke packaged desktop startup
-        if: inputs.platform != 'mac' || inputs.arch != 'x64'
         timeout-minutes: 10
         shell: bash
         run: |
@@ -384,6 +555,9 @@ jobs:
           retention-days: 30
           overwrite: true
           if-no-files-found: error
+
+      - name: Wait for the SSH runtime upload
+        wait: ssh_runtime_upload
 
       # Failed scans may quarantine or alter installers. Save only complete,
       # unchanged bytes whose native signing provenance already succeeded.
@@ -425,98 +599,5 @@ jobs:
           path: release-publish/*
           compression-level: 0
           retention-days: 30
-          overwrite: true
-          if-no-files-found: error
-
-  # Rosetta 2 ran the cross-built Intel app too slowly to qualify it (startup
-  # took 135s, then over 180s). Launch it on real Intel hardware instead. The
-  # caller's publishers await this job through the reusable workflow's result.
-  #
-  # This job starts with the packaging job instead of after it: the Intel
-  # runner's checkout and install (about 90 s) no longer extend the release.
-  # It then waits for this attempt's packaging job to succeed before it
-  # downloads that job's artifact, so it qualifies the same bytes as before and
-  # fails when packaging fails. The timeout covers the packaging job's own.
-  qualify_intel:
-    name: Qualify on Intel
-    if: inputs.platform == 'mac' && inputs.arch == 'x64'
-    runs-on: macos-15-intel
-    timeout-minutes: 100
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_commit }}
-
-      - name: Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: package.json
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      # The smoke imports @synara/scripts code and the server's supervised
-      # process teardown (apps/server, @synara/cli); scripts alone cannot
-      # resolve the server's `effect` import.
-      - name: Install verification dependencies
-        run: bun install --frozen-lockfile --ignore-scripts --filter '@synara/scripts' --filter '@synara/cli'
-
-      # The run attempt's job list carries over jobs a partial rerun did not
-      # repeat, so a rerun waits for the job that produced this attempt's app.
-      - name: Wait for this attempt's packaged Intel app
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGING_JOB: Build ${{ inputs.label }} / Package and qualify
-        run: node scripts/wait-for-release-job.ts --job "$PACKAGING_JOB" --timeout-minutes 85
-
-      - name: Find the packaged Intel artifact ID
-        id: intel_package
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=desktop-mac-x64" --jq '
-            select(.total_count == 1) | .artifacts[]
-            | select(.name == "desktop-mac-x64" and .expired == false) | .id
-          ')"
-          if [[ ! "$artifact_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Expected one available desktop-mac-x64 artifact for this workflow run." >&2
-            exit 1
-          fi
-          echo "id=$artifact_id" >> "$GITHUB_OUTPUT"
-
-      - name: Download the packaged Intel app
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ steps.intel_package.outputs.id }}
-          path: release-publish
-
-      - name: Smoke packaged desktop startup on Intel
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          node scripts/verify-packaged-desktop-startup.ts \
-            --assets-dir release-publish \
-            --platform "${{ inputs.platform }}" \
-            --arch "${{ inputs.arch }}" \
-            --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
-
-      # A packaging-only rerun can replace the artifact without rerunning this
-      # job. The publisher can use only the immutable ID smoked here.
-      - name: Record the qualified Intel artifact ID
-        shell: bash
-        env:
-          INTEL_ARTIFACT_ID: ${{ steps.intel_package.outputs.id }}
-        run: printf '%s\n' "$INTEL_ARTIFACT_ID" > desktop-mac-x64.id
-
-      - name: Upload Intel qualification receipt
-        uses: actions/upload-artifact@v7
-        with:
-          name: intel-qualification-receipt
-          path: desktop-mac-x64.id
           overwrite: true
           if-no-files-found: error
