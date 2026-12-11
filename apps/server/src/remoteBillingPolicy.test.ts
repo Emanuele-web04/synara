@@ -370,14 +370,7 @@ it("polls only while remote connections are open and refreshes an idle policy be
       );
     },
   });
-  // Keep the snapshot fresh while its hint is written to disk.
-  const snapshotStartedAt = performance.now();
-  const clock = vi.spyOn(performance, "now").mockReturnValue(snapshotStartedAt);
-  try {
-    await registry.prepareRemoteAdmission();
-  } finally {
-    clock.mockRestore();
-  }
+  await registry.prepareRemoteAdmission();
   expect(snapshots).toBe(1);
   expect(f.requests).toHaveLength(afterSocket);
   frozenClock.mockRestore();
