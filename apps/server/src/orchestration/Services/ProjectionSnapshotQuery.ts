@@ -289,13 +289,6 @@ export interface ProjectionSnapshotQueryShape {
   }) => Effect.Effect<OrchestrationShellSnapshot, ProjectionRepositoryError>;
 
   /**
-   * Drop the retained shell snapshot so the next read rebuilds it. Call after
-   * rewriting projection rows in a way that can leave the projection cursors
-   * where they were (projection repair). Optional: test doubles keep no memo.
-   */
-  readonly invalidateShellSnapshotMemo?: () => Effect.Effect<void>;
-
-  /**
    * Read the active project for an exact workspace root match.
    */
   readonly getActiveProjectByWorkspaceRoot: (
