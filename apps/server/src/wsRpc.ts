@@ -2007,18 +2007,22 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to load provider delivery blockers",
           ),
         [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (input) =>
-          rpcEffect(
-            // Gated as a whole (not just its dispatches) so the record can never be
-            // written while startup is still claiming the previous quit's record.
-            runtimeStartup.enqueueCommand(
-              prepareQuitResume({
-                request: input,
-                recordPath: config.quitResumeStatePath,
-                getReadModel: orchestrationEngine.getReadModel,
-                dispatch: dispatchOrchestrationCommand,
-              }),
+          requireWsOwnerSession.pipe(
+            Effect.andThen(() =>
+              rpcEffect(
+                // Gated as a whole (not just its dispatches) so the record can never be
+                // written while startup is still claiming the previous quit's record.
+                runtimeStartup.enqueueCommand(
+                  prepareQuitResume({
+                    request: input,
+                    recordPath: config.quitResumeStatePath,
+                    getReadModel: orchestrationEngine.getReadModel,
+                    dispatch: dispatchOrchestrationCommand,
+                  }),
+                ),
+                "Failed to prepare chats for resume after quit",
+              ),
             ),
-            "Failed to prepare chats for resume after quit",
           ),
         [ORCHESTRATION_WS_METHODS.reconcileProviderDelivery]: (input) =>
           rpcEffect(
