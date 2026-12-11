@@ -885,6 +885,33 @@ appropriate machine. Synara never submits browser credentials or accepts consent
 | Pi            | `pi`, then **Sign-in options**  | Startup prompts followed by model provider selection        |
 | Oh My Pi      | `omp`, then **Sign-in options** | Startup prompts followed by OAuth/key selection             |
 
+Antigravity's login opens Google's page in your browser. When agy prints the link and asks for a
+code instead, paste the code, or the address of the page it lands on, into the sign-in window. The
+**Antigravity** row in **Settings → Agents** offers **Sign in** while agy has no confirmed login, and
+**Install** while agy is missing.
+
+An additional Antigravity account keeps its sign-in in agy's file store. Its login, chats and
+background checks all run as if over SSH: agy also picks its file store over SSH, so each account
+keeps its own sign-in even on agy releases that ignore Synara's file-store setting. Over SSH agy
+prints the sign-in link instead of opening a browser, and Synara opens it for you. Tools a chat
+runs see the same SSH session, so they may print sign-in links instead of opening a browser.
+
+The default account keeps the OS keychain, which agy leaves for a file over SSH, so agy opens its
+page itself, with your own home. When the Synara server itself runs over SSH, agy prints the link
+for this account too, Synara opens it, and the login gets no forwarded display, so no second
+browser opens on it. Windows is unchanged.
+
+When another provider's account has its own home directory, its login still opens the sign-in
+page in your browser with your own home. Synara puts a small opener ahead of `open` and
+`xdg-open` on the login's `PATH` for this, because a browser started with the account's home
+cannot reach your keychain or browser profile.
+
+A signed-out agy whose input looks like a terminal can start Google's sign-in in the browser, as
+`agy --print` does. The usage and model checks Synara runs in the background give agy a closed
+pipe as input, so a signed-out account reports that it needs sign-in instead of opening a browser
+window on every check. From agy 1.5.22 the usage check runs `agy usage`, which reports a missing
+sign-in without starting one.
+
 Pi-family **Sign-in options** sends the native `/login` TUI command after you have completed startup
 prompts. It is never passed as a model prompt. OpenCode accounts configured for an external server
 must authenticate on that server; Synara reports this instead of changing a local account.
@@ -907,7 +934,22 @@ These account environments block ambient API credentials; explicitly configured 
 available to managed sessions and the selected login process, and are never written into terminal shims.
 
 Antigravity account limits appear in **Settings → Usage**. Synara runs the official CLI quota
-report in the background with the selected account, using the sign-in already managed by Antigravity.
+report in the background with the selected account, using the sign-in already managed by Antigravity:
+`agy usage --json` on agy 1.5.22 or newer, and `/usage` in print mode on older releases.
+
+**Settings → Usage → Analytics** counts Antigravity from the conversation databases agy keeps
+under `~/.gemini/antigravity-cli/conversations`, read-only, including the homes Synara keeps for
+other accounts. Each request's input, cache-read and output tokens and its model come from there:
+agy only reports its context size to Synara, which undercounts. Both scopes count Synara's own
+Antigravity chats this way; a chat whose conversation is not on this machine, such as one from an
+account with a custom home folder, keeps Synara's figure. **This Mac** also adds the agy sessions
+Synara did not start, such as ones run in a terminal. agy reports no cost, so tokens are priced at
+Google's API list prices (LiteLLM) and shown as estimated; a model without a list price shows
+**No price** in the Cost view. The database format is agy's own and undocumented; a format Synara
+cannot read leaves Synara's own figures in place. When Synara purges a chat, its archived usage
+keeps only a local digest to avoid counting the same agy conversation twice. For date ranges
+with older archives that lack this association, This Mac keeps Synara's Antigravity counts and
+omits additional standalone agy sessions to avoid counting the same work twice.
 
 On macOS, managed Claude accounts keep the system home and username for Keychain access.
 Separate `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` values isolate each account;
