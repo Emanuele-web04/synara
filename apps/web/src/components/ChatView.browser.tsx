@@ -10120,6 +10120,39 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("toggles the sidebar with the save chord outside the editor", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-save-chord-sidebar" as MessageId,
+        targetText: "save chord toggles the sidebar",
+      }),
+      // No configured rules: the composer runs the shipped defaults, which is where
+      // Mod+S has to resolve to the sidebar rather than to editor.file.save.
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = { ...nextFixture.serverConfig, keybindings: [] };
+      },
+    });
+
+    try {
+      await waitForServerConfigToApply();
+      const composerEditor = await waitForComposerEditor();
+      composerEditor.focus();
+      const sidebarState = () =>
+        document.querySelector('[data-slot="sidebar"]')?.getAttribute("data-state");
+
+      await vi.waitFor(() => expect(sidebarState()).toBe("expanded"));
+
+      await dispatchConfiguredShortcutWhenReady(composerEditor, { key: "s" });
+      await vi.waitFor(() => expect(sidebarState()).toBe("collapsed"));
+
+      await dispatchConfiguredShortcutWhenReady(composerEditor, { key: "s" });
+      await vi.waitFor(() => expect(sidebarState()).toBe("expanded"));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("opens the composer effort picker surface", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,

@@ -2,7 +2,7 @@ import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, type RefObject } from "react";
 
-import { isEditorFileSaveShortcut } from "../keybindings";
+import { CODE_EDITOR_SHORTCUT_CONTEXT, isEditorFileSaveShortcut } from "../keybindings";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
@@ -49,7 +49,7 @@ export function useWorkspaceFileEditorSaveShortcut({
         !surface ||
         !(event.target instanceof Node) ||
         !surface.contains(event.target) ||
-        !isEditorFileSaveShortcut(event, keybindings)
+        !isEditorFileSaveShortcut(event, keybindings, CODE_EDITOR_SHORTCUT_CONTEXT)
       ) {
         return;
       }
