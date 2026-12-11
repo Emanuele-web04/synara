@@ -58,6 +58,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
 import { startFreshChatForActiveSurface } from "../lib/startContainerChat";
 import { resolveGroupChatTargetProjectId } from "../components/SidebarGroupsSurface.logic";
+import { isHomeChatContainerProject } from "../lib/chatProjects";
 import { isGroupContainerProject } from "../lib/groupProjects";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import {
@@ -639,7 +640,23 @@ function ChatRouteLayout() {
   const routeThreadIdParam = threadMatch?.params.threadId;
   const activeRouteThreadId =
     typeof routeThreadIdParam === "string" ? ThreadId.makeUnsafe(routeThreadIdParam) : null;
-  const { handleNewThread } = useHandleNewThread();
+  const { handleNewThread, projects: shellProjects } = useHandleNewThread();
+  const activeTopBarThreadProjectId = useStore((state) =>
+    activeRouteThreadId
+      ? (state.sidebarThreadSummaryById[activeRouteThreadId]?.projectId ?? null)
+      : null,
+  );
+  const activeTopBarDraftProjectId = useComposerDraftStore((state) =>
+    activeRouteThreadId
+      ? (state.draftThreadsByThreadId[activeRouteThreadId]?.projectId ?? null)
+      : null,
+  );
+  const activeTopBarProjectId = activeTopBarThreadProjectId ?? activeTopBarDraftProjectId;
+  const activeTopBarProject = activeTopBarProjectId
+    ? (shellProjects.find((project) => project.id === activeTopBarProjectId) ?? null)
+    : null;
+  const homeDir = useWorkspacePathsStore((state) => state.homeDir);
+  const chatWorkspaceRoot = useWorkspacePathsStore((state) => state.chatWorkspaceRoot);
   const isEditorView = useLocation({
     select: (location) => (location.search as { view?: unknown }).view === "editor",
   });
@@ -682,6 +699,15 @@ function ChatRouteLayout() {
     }
     void handleNewThread(targetProjectId);
   });
+  // Keep the strip's old workspace scope now that it lives in the shell: a Hub (or a
+  // thread whose container has not hydrated) has no ordinary project for `+` to inherit,
+  // while routes outside a thread keep the shell's latest-project fallback.
+  const onNewThreadTopBar =
+    activeRouteThreadId === null ||
+    activeTopBarProject?.kind === "project" ||
+    isHomeChatContainerProject(activeTopBarProject, { homeDir, chatWorkspaceRoot })
+      ? onNewThreadFromTopBar
+      : null;
   // Toggling the panel open on a full-width route brings back the current panel item.
   const handleSidebarOpenChange = useCallback(
     (open: boolean) => {
@@ -779,7 +805,7 @@ function ChatRouteLayout() {
             <AppShellFullWidthTopBar
               activeThreadId={activeRouteThreadId}
               keybindings={keybindings}
-              onNewThread={onNewThreadFromTopBar}
+              onNewThread={onNewThreadTopBar}
             />
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1">
