@@ -1699,7 +1699,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
           <div
             // Below the hairline the answer's first line sits as far from it as the
             // "Worked for" label does above it; the answer's leading adds the rest.
-            className={hasCollapsedWork && !row.turnHeader.resumedBy?.length ? "mb-1.25" : "mb-3"}
+            className={hasCollapsedWork && !row.turnHeader.resumedBy?.length ? "mb-3.5" : "mb-3"}
           >
             {hasCollapsedWork ? (
               <Collapsible
@@ -1712,6 +1712,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <TurnHeaderLine
                   kind="settled"
                   header={row.turnHeader}
+                  hairline={!row.turnHeader.resumedBy?.length}
                   fontSize={chatTypographyStyle.fontSize}
                   disclosure={{
                     open: isCollapsedWorkExpanded,
