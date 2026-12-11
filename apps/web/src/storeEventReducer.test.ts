@@ -1220,6 +1220,25 @@ describe("store event reducer", () => {
     ]);
   });
 
+  it("applies thread.meta-updated project moves immediately during live updates", () => {
+    const sourceProjectId = ProjectId.makeUnsafe("project-source");
+    const targetProjectId = ProjectId.makeUnsafe("project-target");
+    const initialState = makeState(makeThread({ projectId: sourceProjectId }));
+
+    const next = applyOrchestrationEvents(initialState, [
+      makeDomainEvent("thread.meta-updated", {
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        projectId: targetProjectId,
+        updatedAt: "2026-02-27T00:01:00.000Z",
+      }),
+    ]);
+
+    expect(threadsOf(next)[0]?.projectId).toBe(targetProjectId);
+    expect(next.threadShellById?.[ThreadId.makeUnsafe("thread-1")]?.projectId).toBe(
+      targetProjectId,
+    );
+  });
+
   it("applies thread.meta-updated branch metadata immediately during live updates", () => {
     const initialState = makeState(
       makeThread({

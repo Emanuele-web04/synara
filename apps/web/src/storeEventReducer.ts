@@ -1084,6 +1084,8 @@ function applyOrchestrationEvent(
             (thread.workingDirectory ?? null) !== nextWorkingDirectory;
 
           if (
+            (event.payload.projectId === undefined ||
+              event.payload.projectId === thread.projectId) &&
             (event.payload.title === undefined || event.payload.title === thread.title) &&
             modelSelection === thread.modelSelection &&
             (event.payload.envMode === undefined || event.payload.envMode === thread.envMode) &&
@@ -1140,6 +1142,9 @@ function applyOrchestrationEvent(
 
           return {
             ...thread,
+            ...(event.payload.projectId !== undefined
+              ? { projectId: event.payload.projectId }
+              : {}),
             ...(event.payload.title !== undefined ? { title: event.payload.title } : {}),
             modelSelection,
             ...(event.payload.envMode !== undefined ? { envMode: event.payload.envMode } : {}),
