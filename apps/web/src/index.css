@@ -1180,7 +1180,9 @@ input {
   @media (prefers-reduced-motion: no-preference) {
     transition-property: padding-right, --chat-scrollbar-alpha;
     transition-duration: 220ms;
-    transition-timing-function: ease-out;
+    /* Tailwind's ease-out, as the message rail's inset uses: the CSS keyword is a
+       different curve, so the content would lag behind the rail. */
+    transition-timing-function: var(--ease-out, cubic-bezier(0, 0, 0.2, 1));
   }
 }
 
