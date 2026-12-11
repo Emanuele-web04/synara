@@ -83,7 +83,7 @@ interface ChatComposerFooterProps {
 const STOP_LANDED_RESUME_GUARD_MS = 500;
 
 /** Busy glyph inside the round send button. */
-function SendButtonSpinner() {
+export function SendButtonSpinner() {
   return (
     <svg
       width="12"

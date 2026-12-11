@@ -1,3 +1,4 @@
+import { IS_QUICK_CHAT_SURFACE } from "../../quickChatSurface";
 import { executionKey, readExecutionContext } from "./executionContext";
 
 /** A legacy origin belongs to the first verified local environment only. */
@@ -91,8 +92,33 @@ function adapter(storage: Storage | undefined): Storage {
   }
   return scoped;
 }
+/**
+ * Reads pass through; writes are dropped. The quick chat window shares localStorage with
+ * the main window, and its stores would otherwise save whole snapshots over the main
+ * window's newer drafts and state.
+ */
+function readOnly(storage: Storage): Storage {
+  return {
+    get length() {
+      return storage.length;
+    },
+    key: (index) => storage.key(index),
+    getItem: (key) => storage.getItem(key),
+    setItem: () => undefined,
+    removeItem: () => undefined,
+    clear: () => undefined,
+  };
+}
+const readOnlyAdapters = new WeakMap<Storage, Storage>();
 function local(): Storage {
-  return adapter(globalThis.localStorage ?? globalThis.window?.localStorage);
+  const scoped = adapter(globalThis.localStorage ?? globalThis.window?.localStorage);
+  if (!IS_QUICK_CHAT_SURFACE) return scoped;
+  let view = readOnlyAdapters.get(scoped);
+  if (!view) {
+    view = readOnly(scoped);
+    readOnlyAdapters.set(scoped, view);
+  }
+  return view;
 }
 function session(): Storage {
   return adapter(globalThis.sessionStorage ?? globalThis.window?.sessionStorage);

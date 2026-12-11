@@ -406,6 +406,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   setMenuShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.setMenuShortcuts, shortcuts),
   setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
+  quickChat: {
+    setShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.quickChat.setShortcuts, shortcuts),
+    hide: () => ipcRenderer.invoke(IPC.quickChat.hide),
+    openThread: (threadId) => ipcRenderer.invoke(IPC.quickChat.openThread, threadId),
+    onShown: (listener) => {
+      const wrappedListener = () => listener();
+      ipcRenderer.on(IPC.quickChat.shown, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IPC.quickChat.shown, wrappedListener);
+      };
+    },
+  },
   onQuitConfirmationRequest: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       const request = parseQuitConfirmationRequest(payload);

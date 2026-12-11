@@ -11,6 +11,7 @@ import { getRouter } from "./router";
 import { APP_DISPLAY_NAME } from "./branding";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { readWorkspaceFrame } from "./lib/hosts/workspaceFrame";
+import { IS_QUICK_CHAT_SURFACE } from "./quickChatSurface";
 import { readDesktopWindowTranslucency } from "./lib/desktopWindowTranslucency";
 import { installGlassOverlayCutout } from "./lib/glassOverlayCutout";
 import { trackProductNavigation } from "./lib/productAnalytics";
@@ -35,6 +36,8 @@ const rootElement = document.getElementById("root") as HTMLElement;
 
 document.title = APP_DISPLAY_NAME;
 if (readWorkspaceFrame()) document.documentElement.dataset.workspaceFrame = "true";
+// Only the quick chat card paints; the rest of its window stays see-through.
+if (IS_QUICK_CHAT_SURFACE) document.documentElement.dataset.quickChat = "true";
 
 if (isDesktopPresentation) {
   document.documentElement.dataset.runtime = "electron";

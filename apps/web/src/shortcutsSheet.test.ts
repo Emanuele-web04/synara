@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { STATIC_KEYBINDING_COMMANDS } from "@synara/contracts";
 
-import { buildShortcutSheetSections, listShortcutEditorDefinitions } from "./shortcutsSheet";
+import {
+  buildShortcutSheetSections,
+  listShortcutEditorDefinitions,
+  shortcutSheetCommandLabel,
+} from "./shortcutsSheet";
 import type { ProjectScript } from "./types";
 
 const PROJECT_SCRIPTS: ProjectScript[] = [
@@ -290,7 +294,7 @@ const build = (canvas: boolean, platform: string) =>
 
 describe("listShortcutEditorDefinitions", () => {
   it("shows a friendly label instead of the raw command id for every built-in command", () => {
-    const unlabeledCommands = listShortcutEditorDefinitions()
+    const unlabeledCommands = listShortcutEditorDefinitions({ quickChat: true })
       .filter(
         (definition) =>
           definition.label === definition.commands[0] ||
@@ -302,7 +306,9 @@ describe("listShortcutEditorDefinitions", () => {
   });
 
   it("lists every active built-in command exactly once", () => {
-    const listed = listShortcutEditorDefinitions().flatMap((definition) => definition.commands);
+    const listed = listShortcutEditorDefinitions({ quickChat: true }).flatMap(
+      (definition) => definition.commands,
+    );
 
     expect(listed.toSorted()).toEqual(
       STATIC_KEYBINDING_COMMANDS.filter(
@@ -310,6 +316,15 @@ describe("listShortcutEditorDefinitions", () => {
       ).toSorted(),
     );
     expect(listed.some((command) => command.startsWith("terminal.split"))).toBe(false);
+  });
+
+  it("lists the quick chat shortcut only where the desktop can register it", () => {
+    const commandsOf = (quickChat: boolean) =>
+      listShortcutEditorDefinitions({ quickChat }).flatMap((definition) => definition.commands);
+
+    expect(commandsOf(true)).toContain("quickChat.toggle");
+    expect(commandsOf(false)).not.toContain("quickChat.toggle");
+    expect(shortcutSheetCommandLabel("quickChat.toggle")).toBe("Quick chat");
   });
 
   it("gives each numbered family one member per number key", () => {

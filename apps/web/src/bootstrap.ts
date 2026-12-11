@@ -18,6 +18,7 @@ import {
   prefetchLocalStartupStreams,
 } from "./lib/hosts/connectionClients";
 import { readSidebarUiState } from "./components/Sidebar.uiState";
+import { IS_QUICK_CHAT_SURFACE } from "./quickChatSurface";
 import { deactivateHost } from "./lib/hosts/activeHost";
 import { bootstrapSignedOutScreen } from "./authSignedOut";
 import { bootstrapPairingSession } from "./pairingBootstrap";
@@ -63,6 +64,8 @@ function preloadBootAssets(): void {
 // The thread the app will open first: the remembered one when booting onto `/` (the app
 // restores it) or onto that thread's own route. Mirrors `speculativeRestoredThreadId`.
 function readStartupThreadId(): string | null {
+  // The quick chat window opens no thread.
+  if (IS_QUICK_CHAT_SURFACE) return null;
   const remembered = readSidebarUiState().lastThreadRoute?.threadId?.trim();
   if (!remembered) return null;
   // The desktop app uses hash history: no hash yet is the root route.

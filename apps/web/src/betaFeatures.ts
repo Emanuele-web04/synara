@@ -15,6 +15,7 @@ import {
   NATIVE_EDITOR_BETA_FEATURE,
   PULL_REQUEST_AUTO_FIX_BETA_FEATURE,
   MATES_BETA_FEATURE,
+  QUICK_CHAT_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 
@@ -76,6 +77,12 @@ export const INLINE_VISUALS_ON = isBetaFeatureOn(INLINE_VISUALS_BETA_FEATURE);
  * mentions for provider sessions that support them.
  */
 export const MCP_CONNECTORS_ON = isBetaFeatureOn(MCP_CONNECTORS_BETA_FEATURE);
+
+/**
+ * The global quick chat window is Beta-only. The desktop main process is the
+ * authoritative gate: it registers no shortcut and opens no window on Stable.
+ */
+export const QUICK_CHAT_ON = isBetaFeatureOn(QUICK_CHAT_BETA_FEATURE);
 
 /** The native Code OSS engine is enabled in all builds; Pierre remains the gated alternative. */
 export type CodeEditorEngine = "native" | "pierre";

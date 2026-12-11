@@ -4,7 +4,7 @@ import type {
   KeybindingWhenNode,
   ResolvedKeybindingRule,
 } from "@synara/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fixedShortcutsForPlatform } from "./fixedShortcuts";
 import { DEFAULT_SHORTCUT_FALLBACKS, shortcutConflictKey } from "./keybindings";
@@ -18,6 +18,7 @@ import {
   shortcutResetTakeovers,
   shortcutSaveEdits,
   whenConditionsCanHoldTogether,
+  type ShortcutEditorRow,
   type ShortcutEditorSource,
 } from "./keybindingEditor";
 
@@ -464,6 +465,56 @@ describe("evaluateRecordedShortcut", () => {
       replacing: { command: "thread.jump.1", key: "mod+1", when: "isMac" },
     });
     expect(edits[8]).toMatchObject({ rule: { command: "thread.jump.9", key: "ctrl+9" } });
+  });
+});
+
+describe("quick chat shortcut", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const QUICK_CHAT_ROW: ShortcutEditorRow = {
+    id: "quickChat.toggle",
+    label: "Quick chat",
+    description: "",
+    commands: ["quickChat.toggle"],
+    numbered: false,
+    bindings: [],
+    isDefault: true,
+  };
+  const recordQuickChat = (recorded: KeybindingShortcut) =>
+    evaluateRecordedShortcut({
+      source: sourceWith(),
+      row: QUICK_CHAT_ROW,
+      replacing: null,
+      shortcut: recorded,
+    });
+
+  it("is listed only on a macOS desktop that can register it", () => {
+    const hasRow = (platform: string) =>
+      buildShortcutEditorRows(sourceWith(SHIPPED, platform)).some(
+        (row) => row.id === "quickChat.toggle",
+      );
+
+    expect(hasRow(MAC)).toBe(false);
+    vi.stubGlobal("window", { desktopBridge: { quickChat: {} } });
+    expect(hasRow(MAC)).toBe(true);
+    expect(hasRow(LINUX)).toBe(false);
+  });
+
+  it("refuses chords that would stop working in every other app", () => {
+    expect(recordQuickChat(shortcut(" ", { modKey: true }))).toEqual({
+      status: "problem",
+      message: "macOS uses ⌘ Space for Spotlight. Try another.",
+    });
+    expect(recordQuickChat(shortcut("k", { altKey: true })).status).toBe("problem");
+  });
+
+  it("accepts a free chord", () => {
+    expect(recordQuickChat(shortcut(" ", { modKey: true, shiftKey: true }))).toMatchObject({
+      status: "ready",
+      conflicts: [],
+    });
   });
 });
 

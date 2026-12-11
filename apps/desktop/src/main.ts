@@ -81,6 +81,7 @@ import type {
   DesktopUpdateState,
   DesktopWindowButtonLayout,
   DesktopWindowState,
+  DesktopWindowTranslucency,
 } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
@@ -380,6 +381,12 @@ import {
   isBetaFeatureEnabled,
   MATES_BETA_FEATURE,
 } from "@synara/shared/betaFeatures";
+import {
+  isQuickChatAvailable,
+  QUICK_CHAT_SURFACE_SEARCH_PARAM,
+  QUICK_CHAT_SURFACE_SEARCH_VALUE,
+} from "@synara/shared/quickChat";
+import { QuickChatController, quickChatWindowBounds } from "./quickChatWindow";
 import { hardenBrowserAnnotationWebviewPreferences } from "./browserAnnotations/webviewSecurity";
 import { LOCAL_HTML_PREVIEW_SCHEME } from "./localHtmlPreviewProtocol";
 import {
@@ -1130,7 +1137,7 @@ function ensureInitialBackendWindowOpen(baseUrl: string): void {
   openInitialBackendWindow({
     isDevelopment,
     baseUrl,
-    hasExistingWindow: () => (mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null) !== null,
+    hasExistingWindow: () => (mainWindow ?? appWindows()[0] ?? null) !== null,
     createWindow: () => {
       mainWindow = createWindow();
     },
@@ -2009,8 +2016,7 @@ function registerDesktopProtocol(): void {
 
 function dispatchMenuAction(action: string): void {
   if (isMacUpdateShuttingDown()) return;
-  const existingWindow =
-    BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0];
+  const existingWindow = resolveMenuTargetWindow();
   const targetWindow = existingWindow ?? createWindow();
   if (!existingWindow) {
     mainWindow = targetWindow;
@@ -2033,8 +2039,11 @@ function dispatchMenuAction(action: string): void {
   send();
 }
 
+// Menu actions belong to the app window: the quick chat window has no menu handlers.
 function resolveMenuTargetWindow(): BrowserWindow | null {
-  return BrowserWindow.getFocusedWindow() ?? mainWindow ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const focused = BrowserWindow.getFocusedWindow();
+  const focusedAppWindow = focused && !quickChatController?.owns(focused) ? focused : null;
+  return focusedAppWindow ?? mainWindow ?? appWindows()[0] ?? null;
 }
 
 function sendDesktopZoomFactor(webContents: Electron.WebContents): void {
@@ -2144,7 +2153,7 @@ function handleCheckForUpdatesMenuClick(): void {
     return;
   }
 
-  if (!BrowserWindow.getAllWindows().length) {
+  if (!appWindows().length) {
     mainWindow = createWindow();
   }
   void checkForUpdatesFromMenu();
@@ -2433,7 +2442,8 @@ function resolveAppSnapAppBundlePath(): string {
   return app.getPath("exe");
 }
 
-function ensureMainWindowForAppSnap(): BrowserWindow | null {
+/** Brings the main window to the front, opening it first when it was closed. */
+function ensureFocusedMainWindow(): BrowserWindow | null {
   if (mainWindow?.isDestroyed()) {
     mainWindow = null;
   }
@@ -2501,7 +2511,7 @@ function initializeDesktopAppSnap(): void {
       );
     },
     onCaptured: (capture) => {
-      const window = ensureMainWindowForAppSnap();
+      const window = ensureFocusedMainWindow();
       if (sendAppSnapEvent(window, (webContents) => sendAppSnapCaptured(webContents, capture))) {
         return;
       }
@@ -2515,7 +2525,7 @@ function initializeDesktopAppSnap(): void {
       }
     },
     onError: (error, focusApp) => {
-      const window = focusApp ? ensureMainWindowForAppSnap() : mainWindow;
+      const window = focusApp ? ensureFocusedMainWindow() : mainWindow;
       if (!sendAppSnapEvent(window, (webContents) => sendAppSnapError(webContents, error))) {
         showDesktopNotification({
           title:
@@ -2571,8 +2581,9 @@ function focusMainWindow(options: { stealAppFocus?: boolean } = {}): void {
   }
   if (process.platform === "darwin" && options.stealAppFocus === true) {
     // BrowserWindow.focus() alone does not activate an app while another macOS
-    // application owns focus. Only AppSnap is an explicit global user gesture;
-    // notification clicks and ordinary activation keep their existing focus policy.
+    // application owns focus. Only AppSnap and sending from the quick chat window are
+    // explicit global user gestures; notification clicks and ordinary activation keep
+    // their existing focus policy.
     app.show();
     app.focus({ steal: true });
   }
@@ -5829,6 +5840,31 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     syncUnreadNotificationBadge();
   });
 
+  // Only the main window reports shortcuts; only the quick chat window drives itself.
+  ipcMain.removeHandler(IPC.quickChat.setShortcuts);
+  ipcMain.handle(IPC.quickChat.setShortcuts, (event, rawShortcuts: unknown) => {
+    const controller = getQuickChatController();
+    if (event.sender !== mainWindow?.webContents) return controller.state;
+    return controller.setShortcuts(rawShortcuts);
+  });
+
+  ipcMain.removeHandler(IPC.quickChat.hide);
+  ipcMain.handle(IPC.quickChat.hide, (event) => {
+    const controller = getQuickChatController();
+    if (controller.owns(BrowserWindow.fromWebContents(event.sender))) controller.hide();
+  });
+
+  ipcMain.removeHandler(IPC.quickChat.openThread);
+  ipcMain.handle(IPC.quickChat.openThread, (event, rawThreadId: unknown) => {
+    const controller = getQuickChatController();
+    if (!controller.owns(BrowserWindow.fromWebContents(event.sender))) return;
+    const threadId = typeof rawThreadId === "string" ? rawThreadId.trim() : "";
+    if (threadId.length === 0 || threadId.length > 256) return;
+    controller.hide();
+    openQuickChatThreadInMainWindow(threadId);
+  });
+  app.once("will-quit", () => quickChatController?.dispose());
+
   ipcMain.removeHandler(IPC.setTheme);
   ipcMain.handle(IPC.setTheme, async (_event, rawTheme: unknown) => {
     const theme = getSafeTheme(rawTheme);
@@ -6420,94 +6456,12 @@ async function getDesktopCustomTitleBarState() {
   });
 }
 
-function createWindow(): BrowserWindow {
-  const savedWindowState = readDesktopWindowState(DESKTOP_WINDOW_STATE_PATH);
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const restoredBounds = savedWindowState
-    ? resolveVisibleWindowBounds({
-        savedBounds: savedWindowState.bounds,
-        displayWorkAreas: [
-          primaryDisplay.workArea,
-          ...screen
-            .getAllDisplays()
-            .filter((display) => display.id !== primaryDisplay.id)
-            .map((display) => display.workArea),
-        ],
-        minimumWidth: 840,
-        minimumHeight: 620,
-      })
-    : { width: 1100, height: 780 };
-  // One line per window so a support log shows whether glass was expected on this session.
-  writeDesktopLogHeader(`window translucency=${desktopWindowTranslucency ?? "opaque"}`);
-  // Pass static startup config via `additionalArguments` so `preload.ts` avoids
-  // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
-  // Never put the backend URL here: it carries the auth token, and process
-  // arguments are readable by other local processes (e.g. `ps`, /proc).
-  const rendererIdleMemoryReclamationEnabled =
-    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
-  const preloadBootConfig = Buffer.from(
-    JSON.stringify({
-      windowTranslucency: desktopWindowTranslucency ?? null,
-      betaDiagnosticsEnabled: betaDiagnostics !== null,
-      hasStorageMigrationSnapshot: FS.existsSync(
-        resolveSynaraStorageSnapshotPath(app.getPath("userData")),
-      ),
-      rendererIdleMemoryReclamationEnabled,
-    }),
-    "utf8",
-  ).toString("base64url");
-  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
-  // window via additionalArguments so guest <webview> processes never inherit them.
-  const mainWindowAdditionalArguments = [
-    `--synara-boot-config=${preloadBootConfig}`,
-    ...(rendererIdleMemoryReclamationEnabled
-      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
-      : []),
-  ];
-  const window = new BrowserWindow({
-    ...restoredBounds,
-    minWidth: 840,
-    minHeight: 620,
-    show: false,
-    autoHideMenuBar: true,
-    ...getIconOption(),
-    title: APP_DISPLAY_NAME,
-    ...getTitleBarOptions(),
-    ...getWindowMaterialOptions(),
-    webPreferences: {
-      preload: Path.join(__dirname, "preload.js"),
-      additionalArguments: mainWindowAdditionalArguments,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webviewTag: true,
-      // Let Chromium throttle renderer timers/rAF when the window is hidden.
-      backgroundThrottling: true,
-    },
-  });
-  browserManager.setWindow(window);
-  attachDesktopZoomFactorSync(window);
-  attachRendererCrashRecovery(window);
-  attachDesktopPhysicalZoomShortcuts(window);
-  if (betaDiagnostics) {
-    attachBetaRendererDiagnostics(window.webContents, betaDiagnostics);
-  }
-
-  window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-    const partition = params.partition;
-    if (
-      partition === undefined ||
-      !hardenBrowserAnnotationWebviewPreferences({
-        partition,
-        expectedPartition: BROWSER_SESSION_PARTITION,
-        preloadPath: annotationGuestPreload,
-        webPreferences,
-      })
-    ) {
-      event.preventDefault();
-    }
-  });
-
+/**
+ * What every window showing the app's own page needs: the editing context menu, links
+ * opening in the default browser, subframe navigation kept inside the app, and the
+ * app's name as the title.
+ */
+function attachAppPageHandlers(window: BrowserWindow): void {
   window.webContents.on("context-menu", (event, params) => {
     event.preventDefault();
 
@@ -6557,6 +6511,206 @@ function createWindow(): BrowserWindow {
     event.preventDefault();
     window.setTitle(APP_DISPLAY_NAME);
   });
+}
+
+/** Static per-window config `preload.ts` reads at startup instead of a sync IPC round trip. */
+function preloadBootConfigArgument(config: {
+  readonly windowTranslucency: DesktopWindowTranslucency | null;
+  readonly betaDiagnosticsEnabled: boolean;
+  readonly hasStorageMigrationSnapshot: boolean;
+  readonly rendererIdleMemoryReclamationEnabled: boolean;
+}): string {
+  return `--synara-boot-config=${Buffer.from(JSON.stringify(config), "utf8").toString("base64url")}`;
+}
+
+/** The app's page URL, optionally addressing one of its surfaces. */
+function appPageUrl(search?: Readonly<Record<string, string>>): string {
+  const base = isDevelopment
+    ? (process.env.VITE_DEV_SERVER_URL as string)
+    : desktopIdentity.entryUrl;
+  if (!search) return base;
+  const url = new URL(base);
+  for (const [name, value] of Object.entries(search)) url.searchParams.set(name, value);
+  return url.toString();
+}
+
+let quickChatController: QuickChatController | null = null;
+
+function getQuickChatController(): QuickChatController {
+  quickChatController ??= new QuickChatController({
+    available: isQuickChatAvailable({ platform: process.platform, flavor: desktopFlavor }),
+    platform: process.platform,
+    shortcutRegistry: globalShortcut,
+    createWindow: createQuickChatWindow,
+    displayWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    shownChannel: IPC.quickChat.shown,
+    onError: (message) => safeConsoleError(`[desktop] quick chat ${message}`),
+  });
+  return quickChatController;
+}
+
+/** Windows that show the app itself: every window except the quick chat one. */
+function appWindows(): BrowserWindow[] {
+  return BrowserWindow.getAllWindows().filter((window) => !quickChatController?.owns(window));
+}
+
+/**
+ * The floating quick chat window. On macOS a `panel` floats above other apps and their
+ * full-screen spaces without bringing Synara's other windows forward. It hides instead
+ * of closing, and hides when it loses focus, like Spotlight.
+ */
+function createQuickChatWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    ...quickChatWindowBounds(screen.getPrimaryDisplay().workArea),
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    ...(process.platform === "darwin" ? { type: "panel" } : {}),
+    title: APP_DISPLAY_NAME,
+    webPreferences: {
+      preload: Path.join(__dirname, "preload.js"),
+      // An opaque page with no diagnostics of its own and no storage import: the main
+      // window owns those, and the quick chat must not replay them.
+      additionalArguments: [
+        preloadBootConfigArgument({
+          windowTranslucency: null,
+          betaDiagnosticsEnabled: false,
+          hasStorageMigrationSnapshot: false,
+          rendererIdleMemoryReclamationEnabled: false,
+        }),
+      ],
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: true,
+    },
+  });
+  window.setAlwaysOnTop(true, "floating");
+  attachAppPageHandlers(window);
+  attachDesktopZoomFactorSync(window);
+  window.on("blur", () => {
+    if (!window.webContents.isDevToolsFocused()) quickChatController?.hide();
+  });
+  // Closing (⌘W) only hides it; a quit or an update install closes it for real.
+  window.on("close", (event) => {
+    if (isQuitting || desktopShutdownComplete || isUpdaterQuitAndInstallInFlight) return;
+    event.preventDefault();
+    quickChatController?.hide();
+  });
+  void window.loadURL(
+    appPageUrl({ [QUICK_CHAT_SURFACE_SEARCH_PARAM]: QUICK_CHAT_SURFACE_SEARCH_VALUE }),
+  );
+  return window;
+}
+
+/** Opens a chat the quick chat window just started, in the main window, in front. */
+function openQuickChatThreadInMainWindow(threadId: string): void {
+  const window = ensureFocusedMainWindow();
+  if (!window) return;
+  const send = () => {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+    window.webContents.send(IPC.menuAction, `notification-open-thread:${threadId}`);
+  };
+  if (window.webContents.isLoadingMainFrame()) {
+    window.webContents.once("did-finish-load", send);
+    return;
+  }
+  send();
+}
+
+function createWindow(): BrowserWindow {
+  const savedWindowState = readDesktopWindowState(DESKTOP_WINDOW_STATE_PATH);
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const restoredBounds = savedWindowState
+    ? resolveVisibleWindowBounds({
+        savedBounds: savedWindowState.bounds,
+        displayWorkAreas: [
+          primaryDisplay.workArea,
+          ...screen
+            .getAllDisplays()
+            .filter((display) => display.id !== primaryDisplay.id)
+            .map((display) => display.workArea),
+        ],
+        minimumWidth: 840,
+        minimumHeight: 620,
+      })
+    : { width: 1100, height: 780 };
+  // One line per window so a support log shows whether glass was expected on this session.
+  writeDesktopLogHeader(`window translucency=${desktopWindowTranslucency ?? "opaque"}`);
+  // Pass static startup config via `additionalArguments` so `preload.ts` avoids
+  // synchronous `ipcRenderer.sendSync` main-thread stalls during initial boot.
+  // Never put the backend URL here: it carries the auth token, and process
+  // arguments are readable by other local processes (e.g. `ps`, /proc).
+  const rendererIdleMemoryReclamationEnabled =
+    process.env.SYNARA_RENDERER_IDLE_MEMORY_RECLAMATION !== "off";
+  // Scope V8 idle GC and precise heap metrics strictly to the trusted main app
+  // window via additionalArguments so guest <webview> processes never inherit them.
+  const mainWindowAdditionalArguments = [
+    preloadBootConfigArgument({
+      windowTranslucency: desktopWindowTranslucency ?? null,
+      betaDiagnosticsEnabled: betaDiagnostics !== null,
+      hasStorageMigrationSnapshot: FS.existsSync(
+        resolveSynaraStorageSnapshotPath(app.getPath("userData")),
+      ),
+      rendererIdleMemoryReclamationEnabled,
+    }),
+    ...(rendererIdleMemoryReclamationEnabled
+      ? ["--js-flags=--expose-gc", "--enable-precise-memory-info"]
+      : []),
+  ];
+  const window = new BrowserWindow({
+    ...restoredBounds,
+    minWidth: 840,
+    minHeight: 620,
+    show: false,
+    autoHideMenuBar: true,
+    ...getIconOption(),
+    title: APP_DISPLAY_NAME,
+    ...getTitleBarOptions(),
+    ...getWindowMaterialOptions(),
+    webPreferences: {
+      preload: Path.join(__dirname, "preload.js"),
+      additionalArguments: mainWindowAdditionalArguments,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: true,
+      // Let Chromium throttle renderer timers/rAF when the window is hidden.
+      backgroundThrottling: true,
+    },
+  });
+  browserManager.setWindow(window);
+  attachDesktopZoomFactorSync(window);
+  attachRendererCrashRecovery(window);
+  attachDesktopPhysicalZoomShortcuts(window);
+  if (betaDiagnostics) {
+    attachBetaRendererDiagnostics(window.webContents, betaDiagnostics);
+  }
+
+  window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    const partition = params.partition;
+    if (
+      partition === undefined ||
+      !hardenBrowserAnnotationWebviewPreferences({
+        partition,
+        expectedPartition: BROWSER_SESSION_PARTITION,
+        preloadPath: annotationGuestPreload,
+        webPreferences,
+      })
+    ) {
+      event.preventDefault();
+    }
+  });
+
+  attachAppPageHandlers(window);
   window.webContents.on("did-finish-load", () => {
     window.setTitle(APP_DISPLAY_NAME);
     emitUpdateState();
@@ -6638,11 +6792,9 @@ function createWindow(): BrowserWindow {
     }
   });
 
+  void window.loadURL(appPageUrl());
   if (isDevelopment) {
-    void window.loadURL(process.env.VITE_DEV_SERVER_URL as string);
     window.webContents.openDevTools({ mode: "detach" });
-  } else {
-    void window.loadURL(desktopIdentity.entryUrl);
   }
 
   if (process.platform === "linux" || process.platform === "win32") {
@@ -7319,7 +7471,7 @@ if (hasSingleInstanceLock) {
           return;
         }
         handleDesktopAppForegrounded();
-        if (BrowserWindow.getAllWindows().length === 0) {
+        if (appWindows().length === 0) {
           if (!isDevelopment) {
             ensureInitialBackendWindowOpen(backendHttpUrl);
             return;
