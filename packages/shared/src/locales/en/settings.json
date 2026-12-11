@@ -70,6 +70,7 @@
   "wide": "Wide",
   "profile_runs": "runs",
   "advanced_about": "About",
+  "advanced_preferences": "Preferences",
   "grant": "Grant",
   "hooks": "Hooks",
   "large": "Large",
@@ -1359,5 +1360,8 @@
   "inboxChatRecaps": "Chat recaps in the Inbox (Beta)",
   "inboxChatRecapsDescription": "When a chat finishes, send a short recap of what it did as a message in the Inbox, with the Git text generation model from Models.",
   "inboxChatRecapsReset": "chat recaps in the Inbox",
-  "inboxChatRecapsAria": "Write chat recaps in the Inbox"
+  "inboxChatRecapsAria": "Write chat recaps in the Inbox",
+  "quit_askBeforeQuitting": "Ask before quitting",
+  "quit_askBeforeQuittingDescription": "Show the quit question while chats are running. When this is off, quitting never asks.",
+  "quit_askBeforeQuittingReset": "ask before quitting"
 }

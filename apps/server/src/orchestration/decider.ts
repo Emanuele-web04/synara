@@ -1,4 +1,5 @@
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
+import { QUIT_RESUME_INTERRUPT_COMMAND_PREFIX } from "@synara/shared/turnResume";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -3966,6 +3967,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       thread.session?.activeTurnId ??
       thread.latestTurn?.turnId ??
       null;
+    const isQuitResumeInterrupt =
+      command.type === "thread.turn.interrupt" &&
+      command.requestedBy !== "user" &&
+      command.commandId.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX);
     if (
       command.type === "thread.turn.start" &&
       sourceTurnId === null &&
@@ -3978,9 +3983,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       ...(command.type === "thread.turn.start" || metadataChange
         ? { usageLimitRecoverySource: null }
         : {}),
-      usageLimitRecoveryCancelledTurnId: sourceTurnId,
-      usageLimitRecoveryCancelledAt:
-        sourceTurnId === null && command.type === "thread.turn.start" ? null : nowIso(),
+      // Preserve any earlier Stop fence. A quit interrupt pauses the turn so it
+      // can be resumed and must not replace the user's independent decision.
+      usageLimitRecoveryCancelledTurnId: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledTurnId ?? null)
+        : sourceTurnId,
+      usageLimitRecoveryCancelledAt: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledAt ?? null)
+        : sourceTurnId === null && command.type === "thread.turn.start"
+          ? null
+          : nowIso(),
     });
     const original = Array.isArray(events) ? events : [events];
     const metadataIndex = original.findIndex(

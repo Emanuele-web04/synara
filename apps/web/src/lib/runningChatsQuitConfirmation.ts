@@ -9,32 +9,27 @@ export interface RunningChatQuitCandidate {
   readonly id: string;
   readonly title: string;
   readonly hasLiveTailWork?: boolean | undefined;
+  readonly pendingBackgroundWorkCount?: number | undefined;
   readonly session?: { readonly status?: string | null } | null | undefined;
 }
 
 export interface RunningChatQuitSummary {
   readonly id: string;
   readonly title: string;
+  readonly backgroundOnly?: true;
 }
 
 export interface RunningChatsQuitCopy {
   readonly title: string;
   readonly description: string;
-  readonly resumeLabel: string;
+  readonly resumeLabel: string | null;
+  readonly backgroundWarning: string | null;
   readonly stayLabel: string;
   readonly quitLabel: string;
 }
 
 /** Bounded wait for the server to record the resume intent; quit must stay snappy. */
 export const QUIT_RESUME_PREPARE_TIMEOUT_MS = 1500;
-
-export interface RunningChatsQuitStoreSlice {
-  readonly sidebarThreadSummaryById: Readonly<Record<string, RunningChatQuitCandidate>>;
-  readonly threadSessionById?: Readonly<
-    Record<string, { readonly status?: string | null } | null | undefined>
-  >;
-  readonly threadShellById?: Readonly<Record<string, { readonly title?: string } | undefined>>;
-}
 
 function runningChatDisplayTitle(title: string | null | undefined): string {
   const trimmed = title?.trim();
@@ -43,13 +38,18 @@ function runningChatDisplayTitle(title: string | null | undefined): string {
 
 export function isRunningChatForQuit(thread: {
   readonly hasLiveTailWork?: boolean | undefined;
+  readonly pendingBackgroundWorkCount?: number | undefined;
   readonly session?: { readonly status?: string | null } | null | undefined;
 }): boolean {
   if (thread.hasLiveTailWork === true) {
     return true;
   }
+  // A settled turn can still own background work, and quitting stops it.
+  if ((thread.pendingBackgroundWorkCount ?? 0) > 0) {
+    return true;
+  }
   const status = thread.session?.status;
-  return status === "running" || status === "connecting";
+  return status === "running" || status === "connecting" || status === "starting";
 }
 
 export function listRunningChatsForQuit(
@@ -62,29 +62,17 @@ export function listRunningChatsForQuit(
       continue;
     }
     seen.add(thread.id);
-    chats.push({ id: thread.id, title: runningChatDisplayTitle(thread.title) });
-  }
-  return chats.toSorted(compareRunningChatSummaries);
-}
-
-export function listRunningChatsFromDesktopStore(
-  state: RunningChatsQuitStoreSlice,
-): ReadonlyArray<RunningChatQuitSummary> {
-  const candidates: RunningChatQuitCandidate[] = Object.values(state.sidebarThreadSummaryById);
-  const listedIds = new Set(candidates.map((thread) => thread.id));
-
-  for (const [id, session] of Object.entries(state.threadSessionById ?? {})) {
-    if (listedIds.has(id)) {
-      continue;
-    }
-    candidates.push({
-      id,
-      title: state.threadShellById?.[id]?.title ?? "",
-      session,
+    const canResumeTurn =
+      thread.hasLiveTailWork === true ||
+      thread.session?.status === "running" ||
+      thread.session?.status === "starting";
+    chats.push({
+      id: thread.id,
+      title: runningChatDisplayTitle(thread.title),
+      ...(!canResumeTurn ? { backgroundOnly: true as const } : {}),
     });
   }
-
-  return listRunningChatsForQuit(candidates);
+  return chats.toSorted(compareRunningChatSummaries);
 }
 
 export function runningChatsQuitCopy(
@@ -92,6 +80,7 @@ export function runningChatsQuitCopy(
   appName = "Synara",
   translate: typeof t = t,
 ): RunningChatsQuitCopy {
+  const resumableCount = chats.filter((chat) => !chat.backgroundOnly).length;
   return {
     title:
       chats.length === 0
@@ -101,7 +90,10 @@ export function runningChatsQuitCopy(
       chats.length === 0
         ? translate("workspace:quit_idleDescription")
         : translate("workspace:quit_runningDescription", { appName }),
-    resumeLabel: translate("workspace:quit_resume", { count: chats.length }),
+    resumeLabel:
+      resumableCount > 0 ? translate("workspace:quit_resume", { count: resumableCount }) : null,
+    backgroundWarning:
+      resumableCount < chats.length ? translate("workspace:quit_backgroundWarning") : null,
     stayLabel: translate("common:form_cancel"),
     quitLabel: translate("workspace:quit_action"),
   };
@@ -116,36 +108,40 @@ export interface StopRunningChatsForQuitInput {
   readonly chats: ReadonlyArray<Pick<RunningChatQuitSummary, "id">>;
   readonly dispatchInterrupt: (threadId: string) => Promise<unknown> | unknown;
   /**
-   * When set, ask the server to durably record the chats for resume (it also
-   * interrupts them) and wait — bounded — for that ack. On failure or timeout
-   * fall back to plain interrupts so quit never hangs and never double-resumes.
+   * When set, ask the server to durably record the quit choice (it also
+   * interrupts them) and wait for that acknowledgement. If resume was selected,
+   * a missing acknowledgement must not turn it into an explicit user Stop.
    */
-  readonly resume?: {
+  readonly record?: {
+    readonly resume?: boolean;
     readonly prepare: (threadIds: ReadonlyArray<string>) => Promise<unknown>;
     readonly timeoutMs?: number;
   };
 }
 
 export interface StopRunningChatsForQuitResult {
-  /** True when the server acknowledged the resume record (and owns the interrupts). */
-  readonly resumeRecorded: boolean;
+  /** True when the server acknowledged the quit record (and owns the interrupts). */
+  readonly quitRecorded: boolean;
 }
 
 export async function stopRunningChatsForQuit(
   input: StopRunningChatsForQuitInput,
 ): Promise<StopRunningChatsForQuitResult> {
   if (input.chats.length === 0) {
-    return { resumeRecorded: false };
+    return { quitRecorded: false };
   }
   const threadIds = input.chats.map((chat) => chat.id);
 
-  if (input.resume) {
+  const record = input.record;
+  if (record) {
     const recorded = await withBoundedWait(
-      () => input.resume!.prepare(threadIds),
-      input.resume.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
+      () => record.prepare(threadIds),
+      record.timeoutMs ?? QUIT_RESUME_PREPARE_TIMEOUT_MS,
     );
-    if (recorded) {
-      return { resumeRecorded: true };
+    if (recorded || record.resume) {
+      // Either the write already happened or restart recovery must decide. A
+      // user Stop here would defeat either path, including a late success.
+      return { quitRecorded: recorded };
     }
   }
 
@@ -155,7 +151,7 @@ export async function stopRunningChatsForQuit(
   for (const threadId of threadIds) {
     void new Promise((resolve) => resolve(input.dispatchInterrupt(threadId))).catch(() => {});
   }
-  return { resumeRecorded: false };
+  return { quitRecorded: false };
 }
 
 /** Resolves true only when `run` settles successfully within `timeoutMs`. */
