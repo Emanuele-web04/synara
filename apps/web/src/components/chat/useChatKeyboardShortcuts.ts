@@ -14,6 +14,7 @@ import { isElectron } from "../../env";
 import { resolveShortcutCommand } from "../../keybindings";
 import { focusedDockTerminalPaneId } from "../../hooks/useTerminalSurfaceController";
 import { isEditableEventTarget } from "../../lib/editableEventTarget";
+import { isCodeEditorFocused } from "../../lib/codeEditorFocus";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import type { Project } from "../../types";
 import { type Thread } from "../../types";
@@ -257,6 +258,8 @@ export function useChatKeyboardShortcuts({
             event.target.closest(`[${MODEL_PICKER_POPUP_ATTRIBUTE}]`) !== null),
         terminalFocus: isTerminalFocused(),
         terminalOpen: Boolean(terminalState.terminalOpen),
+        // The code editor keeps Mod+S as save; the sidebar toggle must not claim it.
+        editorFocus: isCodeEditorFocused(),
         terminalWorkspaceOpen,
         terminalWorkspaceTerminalOnly: terminalState.workspaceLayout === "terminal-only",
         terminalWorkspaceTerminalTabActive,

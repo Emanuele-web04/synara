@@ -337,6 +337,13 @@ const hasLiveProviderWork = (session: ProviderSession | undefined) =>
   session?.status === "running" ||
   session?.activeTurnId !== undefined;
 
+const hasProjectedProviderWork = (
+  thread: OrchestrationThread | OrchestrationThreadShell | undefined | null,
+) =>
+  thread?.session?.activeTurnId != null ||
+  thread?.session?.status === "running" ||
+  thread?.latestTurn?.state === "running";
+
 type BoundedProviderCallResult<E> =
   | { readonly _tag: "ok" }
   | { readonly _tag: "timeout"; readonly detail: string }
@@ -410,6 +417,37 @@ export const PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL =
 
 const EXPIRED_INTERRUPT_CLAIM_NOTE =
   "Interrupt left in flight by an earlier server process; the runtime it targeted ended with that process. Settled without replay.";
+
+const EXPIRED_SEND_CLAIM_NOTE =
+  "Turn start left in flight by an earlier server process. Settled without replay because no live owner was found; provider acceptance remains uncertain.";
+
+const EXPIRED_SEND_RECOVERY_DETAIL =
+  "Delivery of the previous message could not be confirmed. Check the conversation before resending.";
+
+type SendIntentEvent = Extract<
+  ProviderIntentEvent,
+  { type: "thread.turn-start-requested" | "thread.message-edit-resend-requested" }
+>;
+
+const isSendIntentEvent = (event: ProviderIntentEvent): event is SendIntentEvent =>
+  event.type === "thread.turn-start-requested" ||
+  event.type === "thread.message-edit-resend-requested";
+
+/**
+ * A message send whose claim expired before it settled. The send may have
+ * reached the provider, so it is never replayed automatically. It is only safe
+ * to abandon once no provider runtime or projected turn can still own the work.
+ */
+export function isExpiredSendClaimBlocker(
+  blocker: Pick<ProviderBlockingDeliveryEvidence, "eventType" | "state" | "lastError">,
+): boolean {
+  return (
+    (blocker.eventType === "thread.turn-start-requested" ||
+      blocker.eventType === "thread.message-edit-resend-requested") &&
+    blocker.state === "uncertain" &&
+    blocker.lastError === PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL
+  );
+}
 
 /**
  * An interrupt left in flight by an earlier server process. The runtime binding
@@ -787,6 +825,14 @@ const PROVIDER_COMMAND_SAFE_RETRY_DELAY = Duration.millis(50);
 const PROVIDER_COMMAND_INTERRUPT_TIMEOUT = Duration.seconds(10);
 const PROVIDER_COMMAND_STOP_TIMEOUT = Duration.seconds(15);
 const PROVIDER_COMMAND_EVENT_TIMEOUT = Duration.seconds(120);
+/**
+ * Provider intents take the per-thread checkpoint lease before they can start,
+ * and that lease is also held by checkpoint captures that park on slow git
+ * work. Bound only the acquisition: a command that cannot start within this
+ * window is rejected as retryable instead of silently consuming its delivery
+ * deadline and racing the provider startup timeout into a quarantine.
+ */
+const PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT = Duration.seconds(30);
 const PRE_TURN_BASELINE_TIMEOUT = Duration.seconds(5);
 const GATEWAY_OPERATION_COMPLETION_NEGATIVE_CACHE_TTL = Duration.seconds(30);
 
@@ -1092,6 +1138,7 @@ function buildGeneratedWorktreeBranchName(raw: string): string {
 
 export interface ProviderCommandReactorLiveOptions {
   readonly commandEventTimeout?: Duration.Duration;
+  readonly commandLeaseAcquireTimeout?: Duration.Duration;
   readonly preTurnBaselineTimeout?: Duration.Duration;
   readonly cacheResponseTimeout?: Duration.Duration;
   readonly usageLimitBindingReadTimeout?: Duration.Duration;
@@ -1101,6 +1148,7 @@ export interface ProviderCommandReactorLiveOptions {
 
 interface ProviderCommandReactorConfigShape {
   readonly commandEventTimeout: Duration.Duration;
+  readonly commandLeaseAcquireTimeout: Duration.Duration;
   readonly preTurnBaselineTimeout: Duration.Duration;
   readonly cacheResponseTimeout: Duration.Duration;
   readonly usageLimitBindingReadTimeout: Duration.Duration;
@@ -1131,6 +1179,7 @@ function matchesProviderSessionState(
 const make = Effect.gen(function* () {
   const {
     commandEventTimeout,
+    commandLeaseAcquireTimeout,
     preTurnBaselineTimeout,
     cacheResponseTimeout,
     usageLimitBindingReadTimeout,
@@ -2366,10 +2415,68 @@ const make = Effect.gen(function* () {
     return providerThread?.id ?? threadId;
   });
 
-  const withProviderSessionLease = <A, E, R>(threadId: ThreadId, effect: Effect.Effect<A, E, R>) =>
+  const withProviderSessionLease = <A, E, R>(
+    threadId: ThreadId,
+    effect: Effect.Effect<A, E, R>,
+    options?: {
+      readonly onAcquireTimeout?: (input: {
+        readonly detail: string;
+        readonly provider: ProviderKind;
+      }) => Effect.Effect<unknown, unknown>;
+    },
+  ) =>
     resolveProviderSessionThread(threadId).pipe(
       Effect.flatMap((providerThread) =>
-        turnCheckpointCoordinator.withThreadLease(providerThread?.id ?? threadId, effect),
+        Effect.gen(function* () {
+          const leaseThreadId = providerThread?.id ?? threadId;
+          const acquired = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const leaseFiber = yield* Effect.forkChild(
+            turnCheckpointCoordinator.withThreadLease(
+              leaseThreadId,
+              Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            ),
+            { startImmediately: true },
+          );
+          const handshake = yield* Deferred.await(acquired).pipe(
+            Effect.timeoutOption(commandLeaseAcquireTimeout),
+          );
+          if (Option.isNone(handshake)) {
+            yield* Fiber.interrupt(leaseFiber).pipe(Effect.ignore);
+            const detail = `Another checkpoint operation held thread '${leaseThreadId}' for more than ${Duration.toMillis(commandLeaseAcquireTimeout)}ms.`;
+            const projectedProvider = providerThread?.session?.providerName;
+            const thread = yield* resolveThread(threadId);
+            const provider: ProviderKind =
+              projectedProvider !== null &&
+              projectedProvider !== undefined &&
+              Schema.is(ProviderKind)(projectedProvider)
+                ? projectedProvider
+                : (thread?.modelSelection.provider ?? "codex");
+            if (options?.onAcquireTimeout !== undefined) {
+              yield* options.onAcquireTimeout({ detail, provider }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("failed to surface a provider command lease timeout", {
+                    threadId,
+                    cause: Cause.pretty(cause),
+                  }),
+                ),
+              );
+            }
+            return yield* new ProviderAdapterValidationError({
+              provider,
+              operation: "provider.session.lease",
+              issue: detail,
+            });
+          }
+          return yield* effect.pipe(
+            Effect.ensuring(
+              Deferred.succeed(release, undefined).pipe(
+                Effect.andThen(Fiber.join(leaseFiber)),
+                Effect.ignore,
+              ),
+            ),
+          );
+        }),
       ),
     );
 
@@ -6005,7 +6112,30 @@ const make = Effect.gen(function* () {
   const processTurnStartRequested = (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-start-requested" }>,
   ) =>
-    withProviderSessionLease(event.payload.threadId, processTurnStartRequestedWithoutLease(event));
+    withProviderSessionLease(event.payload.threadId, processTurnStartRequestedWithoutLease(event), {
+      onAcquireTimeout: ({ detail }) =>
+        Effect.gen(function* () {
+          const createdAt = new Date().toISOString();
+          yield* appendProviderFailureActivity({
+            threadId: event.payload.threadId,
+            kind: "provider.turn.start.failed",
+            summary: "Provider turn start blocked by a checkpoint operation",
+            detail,
+            turnId: null,
+            createdAt,
+            settlementStatus: "retryable",
+          });
+          const thread = yield* resolveThread(event.payload.threadId);
+          if (thread && thread.session?.activeTurnId == null) {
+            yield* setThreadSessionError({
+              threadId: event.payload.threadId,
+              runtimeMode: event.payload.runtimeMode,
+              detail,
+              createdAt,
+            });
+          }
+        }),
+    });
 
   const processTurnQueued = Effect.fnUntraced(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-queued" }>,
@@ -10249,6 +10379,80 @@ const make = Effect.gen(function* () {
       yield* requireCursorAdvance(event);
     });
 
+    // An expired claim can still belong to a projected turn, including one on
+    // the provider owner shared by a child thread. Never replay the old send.
+    const hasUnsettledProviderWork = Effect.fnUntraced(function* (threadId: ThreadId) {
+      if (hasProjectedProviderWork(yield* resolveThreadShell(threadId))) return true;
+      const providerOwner = yield* resolveDeliverySessionThread(threadId);
+      if (providerOwner?.id !== threadId && hasProjectedProviderWork(providerOwner)) return true;
+      const owner = providerOwner?.id ?? threadId;
+      const sessions = yield* providerService.listSessions();
+      return sessions.some(
+        (session) =>
+          session.threadId === owner && session.status !== "closed" && session.status !== "error",
+      );
+    });
+
+    const settleExpiredForeignSendClaim = Effect.fnUntraced(function* (input: {
+      readonly event: SendIntentEvent;
+      readonly expiredOwner: string;
+    }) {
+      const { event } = input;
+      const settledAt = new Date().toISOString();
+      const marked = yield* deliveryRepository.markTerminalFailure({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: event.sequence,
+        expectedClaimOwner: input.expiredOwner,
+        state: "uncertain",
+        error: PROVIDER_COMMAND_CLAIM_EXPIRED_DETAIL,
+        updatedAt: settledAt,
+      });
+      if (!marked) {
+        return yield* Effect.die(
+          new Error(
+            `Provider command delivery ${event.sequence} lost terminal settlement ownership`,
+          ),
+        );
+      }
+      const reconciled = yield* deliveryRepository.reconcile({
+        reconciliationId: crypto.randomUUID(),
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: event.sequence,
+        threadId: event.payload.threadId,
+        expectedState: "uncertain",
+        outcome: "abandon",
+        reconciledBy: "system:provider-command-reactor",
+        note: EXPIRED_SEND_CLAIM_NOTE,
+        reconciledAt: settledAt,
+      });
+      if (Option.isSome(reconciled)) {
+        quarantinedThreads.delete(event.payload.threadId);
+        yield* setThreadSessionError({
+          threadId: event.payload.threadId,
+          detail: EXPIRED_SEND_RECOVERY_DETAIL,
+          createdAt: settledAt,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("failed to surface recovered provider send", {
+              threadId: event.payload.threadId,
+              cause: Cause.pretty(cause),
+            }),
+          ),
+        );
+      }
+      yield* Effect.logWarning(
+        Option.isSome(reconciled)
+          ? "provider send claimed by an earlier server process expired; settled without replay"
+          : "provider send claimed by an earlier server process expired; its blocker is left for startup recovery",
+        {
+          eventSequence: event.sequence,
+          threadId: event.payload.threadId,
+          expiredOwner: input.expiredOwner,
+        },
+      );
+      yield* requireCursorAdvance(event);
+    });
+
     const processClaimedProviderIntent = Effect.fnUntraced(function* (event: ProviderIntentEvent) {
       const threadId = event.payload.threadId;
       const handoff = readProviderHandoff(event);
@@ -10365,6 +10569,14 @@ const make = Effect.gen(function* () {
             !expiredOwner.startsWith(`${processOwner}:`)
           ) {
             yield* settleExpiredForeignInterruptClaim({ event, expiredOwner });
+            return;
+          }
+          if (
+            isSendIntentEvent(event) &&
+            !expiredOwner.startsWith(`${processOwner}:`) &&
+            !(yield* hasUnsettledProviderWork(threadId))
+          ) {
+            yield* settleExpiredForeignSendClaim({ event, expiredOwner });
             return;
           }
           if (!isReplaySafeClaimedProviderIntent(event)) {
@@ -11058,9 +11270,17 @@ const make = Effect.gen(function* () {
           // Every claim in a blocker found at startup belonged to an earlier
           // process, so an expired interrupt claim targeted a dead binding.
           const expiredInterrupt = !settledQuit && isExpiredInterruptClaimBlocker(blocker);
+          // A send whose claim expired is abandoned, never replayed, once no
+          // runtime or projected turn can still own the thread.
+          const expiredSend =
+            !settledQuit &&
+            !expiredInterrupt &&
+            isExpiredSendClaimBlocker(blocker) &&
+            !(yield* hasUnsettledProviderWork(blocker.threadId));
           if (
             !settledQuit &&
             !expiredInterrupt &&
+            !expiredSend &&
             !isSafeLegacyProviderBlocker(blocker.lastError)
           ) {
             // A surviving blocker keeps the thread quarantined across the
@@ -11094,13 +11314,15 @@ const make = Effect.gen(function* () {
               ? "Intentional quit interrupt: provider stop was recorded before shutdown rejected its diagnostic; settled without replay."
               : expiredInterrupt
                 ? EXPIRED_INTERRUPT_CLAIM_NOTE
-                : "Recorded failure proves the provider never executed this command; settled at startup.",
+                : expiredSend
+                  ? EXPIRED_SEND_CLAIM_NOTE
+                  : "Recorded failure proves the provider never executed this command; settled at startup.",
             reconciledAt: new Date().toISOString(),
           });
           if (Option.isNone(reconciled)) continue;
 
           quarantinedThreads.delete(blocker.threadId);
-          if (settledQuit || expiredInterrupt) {
+          if (settledQuit || expiredInterrupt || expiredSend) {
             // Clear the block banner this blocker put on the session, and only
             // that one: an expired interrupt's banner can sit on a session in
             // any status, so leave the status alone unless it is the error the
@@ -11113,7 +11335,7 @@ const make = Effect.gen(function* () {
             if (
               Option.isNone(remaining) &&
               session != null &&
-              (session.status === "error" || expiredInterrupt) &&
+              (session.status === "error" || expiredInterrupt || expiredSend) &&
               session.activeTurnId === null &&
               blocker.lastError !== null &&
               session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError)
@@ -11137,14 +11359,25 @@ const make = Effect.gen(function* () {
               threadId: blocker.threadId,
               afterSequence: blocker.eventSequence,
             });
-            if (skippedPromptCount > 0) {
-              const noun = skippedPromptCount === 1 ? "message was" : "messages were";
+            if (expiredSend || skippedPromptCount > 0) {
+              const single = skippedPromptCount === 1;
               const createdAt = new Date().toISOString();
+              const skippedDetail =
+                skippedPromptCount > 0
+                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped while the thread was blocked. Resend ${single ? "it" : "them"} to continue.`
+                  : "";
               yield* appendProviderFailureActivity({
                 threadId: blocker.threadId,
                 kind: "provider.turn.start.failed",
-                summary: "Previous messages were not sent",
-                detail: `Synara recovered an earlier provider failure, but ${skippedPromptCount} ${noun} skipped while the thread was blocked. Resend ${skippedPromptCount === 1 ? "it" : "them"} to continue.`,
+                summary: expiredSend
+                  ? "Previous message delivery is uncertain"
+                  : "Previous messages were not sent",
+                detail: (expiredSend
+                  ? [EXPIRED_SEND_RECOVERY_DETAIL, skippedDetail]
+                  : [skippedDetail]
+                )
+                  .filter(Boolean)
+                  .join(" "),
                 turnId: null,
                 createdAt,
               });
@@ -11880,6 +12113,8 @@ export const makeProviderCommandReactorLive = (options?: ProviderCommandReactorL
     Layer.provide(
       Layer.succeed(ProviderCommandReactorConfig, {
         commandEventTimeout: options?.commandEventTimeout ?? PROVIDER_COMMAND_EVENT_TIMEOUT,
+        commandLeaseAcquireTimeout:
+          options?.commandLeaseAcquireTimeout ?? PROVIDER_COMMAND_LEASE_ACQUIRE_TIMEOUT,
         preTurnBaselineTimeout,
         cacheResponseTimeout,
         usageLimitBindingReadTimeout,

@@ -344,7 +344,11 @@ function NumberedPlainEditableFileContents(props: EditableFileContentsProps) {
   }, []);
   useEffect(syncGutter, [props.contents, props.hidden, syncGutter]);
   return (
-    <div className="editor-file-editor-wrap" onKeyDownCapture={saveKeyDown}>
+    <div
+      className="editor-file-editor-wrap"
+      data-synara-code-editor=""
+      onKeyDownCapture={saveKeyDown}
+    >
       {numbers ? (
         <div className="editor-file-editor__gutter" aria-hidden="true">
           <div ref={gutterRef}>{numbers}</div>

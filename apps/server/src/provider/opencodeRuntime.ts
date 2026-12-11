@@ -106,14 +106,25 @@ export interface OpenCodeServerProcess {
   readonly exitCode: Effect.Effect<number, never>;
   /** Password assigned to a managed OpenCode server, when HTTP auth is enabled. */
   readonly serverPassword?: string;
+  /**
+   * After teardown: whether the descendant snapshot completed while the root
+   * was still running. Absent or false means reparented descendants may have
+   * escaped the snapshot.
+   */
+  readonly teardownCapturedBeforeRootExit?: () => boolean;
 }
 
 /**
- * Lifecycle of the pool entry behind a managed connection. `stopped` means the
- * pool closed the server scope and proved its process tree exited;
- * `stop-unproven` means the entry was retired without that proof.
+ * Lifecycle of the pool entry behind a managed connection.
+ * - `stopped`: the scope closed and the whole process tree, captured while the
+ *   server root still ran, was proven to exit.
+ * - `root-stopped`: the scope closed and the server root, with every
+ *   descendant the snapshot found, exited. The root had exited before the
+ *   snapshot, so descendants reparented earlier (a long tool command, an MCP
+ *   server) may survive. Native sessions inside the server are gone.
+ * - `stop-unproven`: the entry was retired without exit proof.
  */
-export type OpenCodePoolEntryState = "serving" | "stopped" | "stop-unproven";
+export type OpenCodePoolEntryState = "serving" | "stopped" | "root-stopped" | "stop-unproven";
 
 export interface OpenCodeServerConnection {
   readonly url: string;
@@ -1081,6 +1092,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         // inherited value from another OpenCode instance.
         childEnv.OPENCODE_PASSWORD = serverPassword;
         const preparationStartedAt = yield* Clock.currentTimeMillis;
+        let teardownCapturedBeforeRootExit = false;
         const preparedTeardown = yield* Effect.acquireRelease(
           Effect.sync(() => prepareProviderProcessTeardown(options, timeoutMs)),
           (prepared) => Effect.sync(() => prepared.dispose()),
@@ -1117,10 +1129,12 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
                 Effect.tryPromise({
                   try: async () => {
                     try {
-                      return await teardownEffectProcessTree(
+                      const result = await teardownEffectProcessTree(
                         child,
                         preparedTeardown.teardownProcessTree,
                       );
+                      teardownCapturedBeforeRootExit = result.capturedBeforeRootExit === true;
+                      return result;
                     } finally {
                       preparedTeardown.dispose();
                     }
@@ -1342,6 +1356,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
             Effect.map(Number),
             Effect.orElseSucceed(() => 0),
           ),
+          teardownCapturedBeforeRootExit: () => teardownCapturedBeforeRootExit,
         } satisfies OpenCodeServerProcess;
       });
 
@@ -1367,7 +1382,12 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
       Scope.close(pooledServer.scope, Exit.void).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            pooledServer.state = "stopped";
+            // A root that exited first (the exit watcher path) leaves a
+            // snapshot that can miss reparented descendants.
+            pooledServer.state =
+              pooledServer.server.teardownCapturedBeforeRootExit?.() === true
+                ? "stopped"
+                : "root-stopped";
           }),
         ),
         Effect.tapCause((cause) =>

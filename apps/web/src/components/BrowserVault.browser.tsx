@@ -160,6 +160,64 @@ describe("browser saved logins", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("0 cookies imported");
   });
 
+  it.each(["failed", "empty", "unchanged"] as const)(
+    "requires fresh whole-profile consent after %s source discovery on reopen",
+    async (outcome) => {
+      const api = harness.api!;
+      const sources = [{ id: "chrome", name: "Chrome" }];
+      const discoverSources = vi.mocked(api.cookieSources).mockResolvedValueOnce(sources);
+      if (outcome === "failed") discoverSources.mockRejectedValueOnce(new Error("unavailable"));
+      else discoverSources.mockResolvedValueOnce(outcome === "empty" ? [] : sources);
+      vi.mocked(api.cookieProfiles).mockResolvedValue([{ id: "Default", name: "Default" }]);
+
+      await render(
+        <BrowserCookieImport
+          api={api}
+          destination={{
+            threadId: ThreadId.makeUnsafe("cookie-test"),
+            tabId: "blank-tab",
+            origin: null,
+          }}
+        />,
+      );
+      const toggle = page.getByRole("button", { name: "Import browser cookies" });
+      const submit = page.getByRole("button", { name: "Import all sites" });
+      const checkbox = page.getByRole("checkbox");
+      await toggle.click();
+      await checkbox.click();
+      await expect.element(submit).toBeEnabled();
+
+      await toggle.click();
+      await toggle.click();
+      await expect.element(toggle).toBeEnabled();
+      await expect.element(checkbox).not.toBeChecked();
+      await expect.element(submit).toBeDisabled();
+      expect(api.importCookies).not.toHaveBeenCalled();
+
+      if (outcome === "unchanged") {
+        await checkbox.click();
+        await expect.element(submit).toBeEnabled();
+        await submit.click();
+        expect(api.importCookies).toHaveBeenCalledExactlyOnceWith({
+          threadId: "cookie-test",
+          tabId: "blank-tab",
+          browser: "chrome",
+          profile: "Default",
+          scope: "profile",
+          confirmed: true,
+        });
+      } else {
+        await expect
+          .element(page.getByRole("status"))
+          .toHaveTextContent("Cookie import is unavailable");
+        await expect
+          .element(page.getByRole("combobox", { name: "Cookie source profile" }))
+          .not.toHaveTextContent("Default");
+        expect(api.cookieProfiles).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
   it.each([
     [{ code: "reader_failed", stage: "parse" }, "cookie-format failure"],
     [{ code: "persistence_failed" }, "could not save their session state"],

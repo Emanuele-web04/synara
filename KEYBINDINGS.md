@@ -39,6 +39,8 @@ A new shortcut takes the `when` condition its command ships with. Edit the file 
 
 In the desktop app, the View menu's New Terminal Tab, Toggle Sidebar, and Toggle Browser items follow unconditional shortcuts that do not share their keys with a conditional command. Conditional shortcuts stay in the app's keyboard dispatcher so their `when` conditions are respected; those menu items have no native accelerator. Unassigned commands also have no native accelerator. Menu clicks remain available.
 
+⌘S (Ctrl+S on Windows and Linux) toggles the sidebar, as ⌘B always has. The save shortcut still owns the chord while the in-app code editor — the file editor, the diff editor, or its plain-text preview — has focus. A focused terminal keeps the chord on Windows and Linux, where Ctrl+S is real shell input (flow control, a pager, an editor running in the PTY); on macOS the sidebar still toggles, because Cmd chords never reach the terminal. Both rows show in Settings → Keybindings, so a rebind of either surface is visible in one place.
+
 Shortcuts follow the character your layout types: on AZERTY, the key labelled A fires a binding on `a`. A key that types something other than a letter or digit, such as Option+S typing "ß" on macOS or Shift+1 typing "!", matches by its physical key.
 
 ## Defaults
@@ -154,7 +156,12 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "meta+ctrl+p", "command": "git.commitAndPush", "when": "!terminalFocus && isMac" },
   { "key": "ctrl+alt+p", "command": "git.commitAndPush", "when": "!terminalFocus && !isMac" },
   { "key": "mod+o", "command": "editor.openFavorite" },
-  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" },
+  {
+    "key": "mod+s",
+    "command": "sidebar.toggle",
+    "when": "!editorFocus && (!terminalFocus || isMac)"
+  },
+  { "key": "mod+s", "command": "editor.file.save", "when": "editorFocus" },
   { "key": "f1", "command": "editor.commands", "when": "!terminalFocus" },
   { "key": "f2", "command": "editor.rename", "when": "!terminalFocus" },
   { "key": "f12", "command": "editor.goToDefinition", "when": "!terminalFocus" },
@@ -307,6 +314,7 @@ Context keys supplied by the relevant shortcut surface include:
 - `terminalOpen`: the terminal surface is open.
 - `terminalWorkspaceOpen`: the full-width terminal workspace is open.
 - `composerFocus`: the composer or its effort control has focus.
+- `editorFocus`: the in-app code editor (file or diff editor, including the plain-text preview) has focus.
 - `isMac`: the resolved platform is macOS.
 
 `true` and `false` are also accepted. A surface that does not supply a context key treats it as false.

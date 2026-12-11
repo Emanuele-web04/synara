@@ -57,6 +57,10 @@ interface ChatComposerFooterProps {
     recoveryStopAvailable?: boolean;
     /** An armed host-owned wait can be cancelled without a running provider turn. */
     usageLimitStopAvailable?: boolean;
+    /** A steer is interrupting and re-dispatching the live turn on a provider
+     *  without native mid-turn steering; the composer must not fall back to an
+     *  idle Send button while the thread is still between turns. */
+    steerInFlight?: boolean;
     busy: boolean;
     connecting: boolean;
     expired: boolean;
@@ -125,6 +129,7 @@ export function ChatComposerFooter({
   const voiceActive = voice.recording || voice.transcribing;
   const showStop =
     (submission.phase === "running" ||
+      submission.steerInFlight === true ||
       submission.connecting ||
       submission.recoveryStopAvailable === true ||
       submission.usageLimitStopAvailable === true) &&

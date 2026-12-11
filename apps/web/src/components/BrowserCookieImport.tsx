@@ -103,6 +103,11 @@ export function BrowserCookieImport({
     setOpen(true);
     setBusy(true);
     setStatus(null);
+    setSources([]);
+    setProfiles([]);
+    setSource("");
+    setProfile("");
+    setConfirmed(false);
     const request = ++generation.current;
     try {
       const choices = await api.cookieSources();

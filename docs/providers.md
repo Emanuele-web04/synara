@@ -170,6 +170,10 @@ the original ambiguous message. This guard applies to ambiguous root Claude send
 threads retain their existing manual-abandon behavior without stopping the parent. Child
 recovery is not covered by the root-runtime retirement proof.
 
+When an interrupted send's claim expires and no active runtime or projected turn owns it,
+Synara can clear the block without replaying the message. The provider may have accepted
+the original send. Check the conversation before resending.
+
 A Claude steer can wait for permission-mode control or attachment preparation before entering
 the native prompt queue. If its original turn ends or the runtime is replaced during that wait,
 Synara rejects the unsent steer and preserves the newer session state. The final ownership check
