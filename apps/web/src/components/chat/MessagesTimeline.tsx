@@ -13,7 +13,6 @@ import {
   type ThreadGoalAchievement,
   type TurnId,
 } from "@synara/contracts";
-import { isLocalAbsolutePath } from "@synara/shared/path";
 import { pluralize } from "~/i18n/pluralize";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -132,6 +131,7 @@ import {
   type UserTurnMarkerKind,
 } from "./userTurnMarker";
 import {
+  collectAbsoluteFilePathsFromWorkEntries,
   collectInlineVisuals,
   collectInlineVisualEmbedOwners,
   canSubmitUserMessageEdit,
@@ -140,7 +140,7 @@ import {
   isFoldedWorkEntryChunk,
   chunkCollapsedTurnItems,
   computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
+  deriveMessagesTimelineRowsIncremental,
   formatTurnHeaderLabel,
   inlineWorkGroupListEntries,
   isPinnedSubagentRunEntry,
@@ -157,6 +157,8 @@ import {
   resolveLiveTailClaim,
   standaloneWorkGroupListEntries,
   synaraThreadCreationsOf,
+  type MessagesTimelineRowsCache,
+  type MessagesTimelineRowsInput,
   type StableMessagesTimelineRowsState,
   type TurnTiming,
   withoutLiveToolCallRun,
@@ -450,7 +452,8 @@ function WorktreeSetupCard({
 
 interface MessagesTimelineProps {
   hasMessages: boolean;
-  /** Thread-owned namespace for safe reuse of immutable row measurements. */
+  /** Thread-owned namespace for safe reuse of immutable row measurements and of
+   *  the derived row cache (a new scope drops it). */
   heightCacheScope?: string;
   isWorking: boolean;
   workingLabel?: WorkingLabel | undefined;
@@ -918,23 +921,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [timelineEntries],
   );
   const inlineVisualOwners = useStableValue(derivedInlineVisualOwners, mapsEqual);
-  const rawRows = useMemo(
-    () =>
-      deriveMessagesTimelineRows({
-        timelineEntries,
-        isWorking,
-        worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
-        worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
-        activeTurnInProgress,
-        collapseFinishedTurns: collapseFinishedTurns !== false,
-        activeTurnId,
-        activeTurnStartedAt,
-        turnDiffSummaryByAssistantMessageId,
-        revertTurnCountByUserMessageId,
-        ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
-        conversationOnly,
-        embeddedVisualOwners: inlineVisualOwners,
-      }),
+  const rowsInput = useMemo<MessagesTimelineRowsInput>(
+    () => ({
+      timelineEntries,
+      isWorking,
+      worktreeSetup: presentedWorktreeSetup?.snapshot ?? null,
+      worktreeSetupOpen: presentedWorktreeSetup?.open ?? false,
+      activeTurnInProgress,
+      collapseFinishedTurns: collapseFinishedTurns !== false,
+      activeTurnId,
+      activeTurnStartedAt,
+      turnDiffSummaryByAssistantMessageId,
+      revertTurnCountByUserMessageId,
+      ...(turnTimingByTurnId ? { turnTimingByTurnId } : {}),
+      conversationOnly,
+      embeddedVisualOwners: inlineVisualOwners,
+    }),
     [
       timelineEntries,
       isWorking,
@@ -950,7 +952,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       inlineVisualOwners,
     ],
   );
-  const rows = useStableRows(rawRows);
+  const rows = useTimelineRows(rowsInput, heightCacheScope);
   const canRenderForkSourceDivider = forkSource !== null && onOpenThread !== undefined;
   const forkSourceDivider = useMemo(
     () =>
@@ -1374,16 +1376,47 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // reads it via a ref in the same frame, and a deferred update would let a
   // scheduled scrollToEnd override a user gesture that just scrolled away.
   const listScrollFrameRef = useRef<number | null>(null);
+  const scrollbarHideTimerRef = useRef<number | null>(null);
+  const scrollbarElementRef = useRef<HTMLElement | null>(null);
+  const revealChatScrollbar = useCallback((element: HTMLElement | null) => {
+    if (!element) return;
+    scrollbarElementRef.current = element;
+    if (!element.hasAttribute("data-chat-scrollbar-active")) {
+      element.setAttribute("data-chat-scrollbar-active", "true");
+    }
+    if (scrollbarHideTimerRef.current !== null) {
+      window.clearTimeout(scrollbarHideTimerRef.current);
+    }
+    scrollbarHideTimerRef.current = window.setTimeout(() => {
+      scrollbarHideTimerRef.current = null;
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
+    }, 900);
+  }, []);
   useEffect(() => {
     return () => {
       if (listScrollFrameRef.current !== null) {
         window.cancelAnimationFrame(listScrollFrameRef.current);
         listScrollFrameRef.current = null;
       }
+      if (scrollbarHideTimerRef.current !== null) {
+        window.clearTimeout(scrollbarHideTimerRef.current);
+        scrollbarHideTimerRef.current = null;
+      }
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-active");
+      scrollbarElementRef.current?.removeAttribute("data-chat-scrollbar-edge");
     };
   }, []);
   const handleListScroll = useCallback<NonNullable<MessagesTimelineProps["onMessagesScroll"]>>(
     (event) => {
+      const target = scrollbarElementRef.current;
+      if (
+        target &&
+        (target.hasAttribute("data-chat-scrollbar-active") ||
+          target.hasAttribute("data-chat-scrollbar-edge") ||
+          document.activeElement === target)
+      ) {
+        revealChatScrollbar(target);
+      }
       onMessagesScroll?.(event);
       const state = readLegendListState(resolvedListRef);
       if (!state) {
@@ -1411,6 +1444,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onIsAtEndChange,
       onMessagesScroll,
       resolvedListRef,
+      revealChatScrollbar,
     ],
   );
   const suppressTailExpansionScroll = useCallback(() => {
@@ -1434,18 +1468,27 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   >(
     (event) => {
       clearTailExpansionScrollTimers();
+      if (event.currentTarget instanceof HTMLElement) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX >= rect.right - 20) {
+          revealChatScrollbar(event.currentTarget);
+        }
+      }
       onMessagesPointerDown?.(event);
     },
-    [clearTailExpansionScrollTimers, onMessagesPointerDown],
+    [clearTailExpansionScrollTimers, onMessagesPointerDown, revealChatScrollbar],
   );
   const handleMessagesTouchMove = useCallback<
     NonNullable<MessagesTimelineProps["onMessagesTouchMove"]>
   >(
     (event) => {
       suppressTailExpansionScroll();
+      if (event.currentTarget instanceof HTMLElement) {
+        revealChatScrollbar(event.currentTarget);
+      }
       onMessagesTouchMove?.(event);
     },
-    [onMessagesTouchMove, suppressTailExpansionScroll],
+    [onMessagesTouchMove, revealChatScrollbar, suppressTailExpansionScroll],
   );
   const handleMessagesTouchStart = useCallback<
     NonNullable<MessagesTimelineProps["onMessagesTouchStart"]>
@@ -1459,9 +1502,12 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const handleMessagesWheel = useCallback<NonNullable<MessagesTimelineProps["onMessagesWheel"]>>(
     (event) => {
       suppressTailExpansionScroll();
+      if (event.currentTarget instanceof HTMLElement) {
+        revealChatScrollbar(event.currentTarget);
+      }
       onMessagesWheel?.(event);
     },
-    [onMessagesWheel, suppressTailExpansionScroll],
+    [onMessagesWheel, revealChatScrollbar, suppressTailExpansionScroll],
   );
   const handleEmbeddedScrollIntent = useCallback(
     (upward: boolean) => {
@@ -3049,9 +3095,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   // rest: they belong to a settled turn, so hiding them behind hover made
                   // the whole row feel undiscoverable. The leading button pulls left by
                   // its own icon inset — (2em button − 1.125em glyph) / 2 — so the first
-                  // glyph, not the invisible hit area, aligns with the message text.
+                  // glyph, not the invisible hit area, aligns with the message text. The
+                  // margin matches the gap between the "Worked for" hairline and the answer.
                   <div
-                    className="mt-0.5 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
+                    className="mt-2 flex items-center gap-2 font-system-ui font-normal text-muted-foreground [&>button:first-child]:-ml-[0.4375em]"
                     style={chatMessageFooterStyle}
                   >
                     {assistantCopyState.visible ? (
@@ -3313,7 +3360,40 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   // to render even when there are no persisted chat messages yet.
   const hasRenderableTranscriptContent =
     hasMessages || rows.length > 0 || canRenderForkSourceDivider;
-  if (!hasRenderableTranscriptContent && !isWorking) {
+  const hasScrollContainer = hasRenderableTranscriptContent || isWorking;
+  useEffect(() => {
+    if (!hasScrollContainer) return;
+    const root = timelineRootRef.current;
+    const scroller = root?.querySelector<HTMLElement>("[data-chat-scroll-container='true']");
+    if (!scroller) return;
+    scrollbarElementRef.current = scroller;
+    let hoveringEdge = false;
+    const setEdgeHover = (next: boolean) => {
+      if (hoveringEdge === next) return;
+      hoveringEdge = next;
+      if (next) {
+        scroller.setAttribute("data-chat-scrollbar-edge", "true");
+      } else {
+        scroller.removeAttribute("data-chat-scrollbar-edge");
+      }
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const rect = scroller.getBoundingClientRect();
+      setEdgeHover(event.clientX >= rect.right - 20);
+    };
+    const handlePointerLeave = () => {
+      setEdgeHover(false);
+    };
+    scroller.addEventListener("pointermove", handlePointerMove, { passive: true });
+    scroller.addEventListener("pointerleave", handlePointerLeave, { passive: true });
+    return () => {
+      scroller.removeEventListener("pointermove", handlePointerMove);
+      scroller.removeEventListener("pointerleave", handlePointerLeave);
+      scroller.removeAttribute("data-chat-scrollbar-edge");
+    };
+  }, [hasScrollContainer]);
+  if (!hasScrollContainer) {
     return (
       <div className="flex h-full flex-col">
         {historyHeader}
@@ -3409,29 +3489,42 @@ type SettledTurnCollapseTimer = {
   cleanupTimeout: number | null;
 };
 
-// Reuse stable row references so streaming updates only force React work for
-// rows whose visible content actually changed.
-function useStableRows(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
-  const previousStateRef = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
+// Derives the transcript's rows, then reuses stable row references so a streaming
+// update only forces React work for rows whose visible content changed.
+function useTimelineRows(
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
+): MessagesTimelineRow[] {
+  const rowsCacheRef = useRef<TimelineRowsCache>({
+    derivation: null,
+    stable: { byId: new Map<string, MessagesTimelineRow>(), result: [] },
   });
 
-  return useMemo(() => reconcileStableTimelineRows(rows, previousStateRef), [rows]);
+  return useMemo(() => reconcileTimelineRows(rowsCacheRef, input, scopeKey), [input, scopeKey]);
 }
 
-// The reconciliation reads and rewrites the previous-state cache during the memo,
-// which the compiler rejects. Keeping it in a module helper that takes the ref
-// (module functions aren't compiled) preserves the per-row identity reuse: a
-// whole-array useStableValue would drop every row reference whenever any single row
-// changed, re-rendering the entire streaming transcript instead of just that row.
-function reconcileStableTimelineRows(
-  rows: MessagesTimelineRow[],
-  previousStateRef: RefObject<StableMessagesTimelineRowsState>,
+type TimelineRowsCache = {
+  derivation: MessagesTimelineRowsCache | null;
+  stable: StableMessagesTimelineRowsState;
+};
+
+// The derivation caches and the previous-state reconciliation both read and
+// rewrite their ref during the memo, which the compiler rejects; keeping them in
+// one module helper (module functions aren't compiled) holds that cost to this
+// hook. The prefix cache lives beside the rows it produced, so a thread switch —
+// a new scope or a remount — drops it, and the derivation re-validates every
+// input the prefix was built from before reusing a single row.
+function reconcileTimelineRows(
+  rowsCacheRef: RefObject<TimelineRowsCache>,
+  input: MessagesTimelineRowsInput,
+  scopeKey: string | undefined,
 ): MessagesTimelineRow[] {
-  const nextState = computeStableMessagesTimelineRows(rows, previousStateRef.current);
-  previousStateRef.current = nextState;
-  return nextState.result;
+  const cache = rowsCacheRef.current;
+  const derivation = deriveMessagesTimelineRowsIncremental(input, cache.derivation, scopeKey);
+  const stable = computeStableMessagesTimelineRows(derivation.rows, cache.stable);
+  cache.derivation = derivation.cache;
+  cache.stable = stable;
+  return stable.result;
 }
 
 // Animates only user rows that ChatView identifies as local optimistic sends;
@@ -3867,20 +3960,6 @@ function createInlineVisualEmbedResolverCache(
     }
     return resolver;
   };
-}
-
-function collectAbsoluteFilePathsFromWorkEntries(entries: ReadonlyArray<WorkLogEntry>): string[] {
-  const paths = new Set<string>();
-  for (const entry of entries) {
-    for (const path of entry.changedFiles ?? []) {
-      if (isLocalAbsolutePath(path)) paths.add(path);
-    }
-    const detail = entry.detail?.trim();
-    if (detail && isLocalAbsolutePath(detail)) paths.add(detail);
-    const command = entry.command?.trim();
-    if (command && isLocalAbsolutePath(command)) paths.add(command);
-  }
-  return [...paths];
 }
 
 const UserImageAttachmentThumbnail = memo(function UserImageAttachmentThumbnail(props: {

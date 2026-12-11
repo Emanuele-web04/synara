@@ -153,8 +153,10 @@ describe("buildShortcutSheetSections", () => {
       ),
     ).toBe(true);
     expect(
-      sections[0]?.entries.some(
-        (entry) => entry.id === "editor.file.save" && entry.label === "Save file",
+      sections.some((section) =>
+        section.entries.some(
+          (entry) => entry.id === "editor.file.save" && entry.label === "Save file",
+        ),
       ),
     ).toBe(true);
     expect(sections[1]?.title).toBe("In workspace mode");
@@ -175,6 +177,7 @@ describe("buildShortcutSheetSections", () => {
     expect(
       editorSection?.entries.map((entry) => [entry.command, entry.label, entry.shortcutLabel]),
     ).toEqual([
+      ["editor.file.save", "Save file", "⌘S"],
       ["editor.commands", "Editor commands", "F1"],
       ["editor.rename", "Rename symbol", "F2"],
       ["editor.goToDefinition", "Go to definition", "F12"],

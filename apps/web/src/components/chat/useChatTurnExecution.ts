@@ -853,19 +853,14 @@ export function useChatTurnExecution({
           }
         }
         const isFocusedSend = activeThreadIdRef.current === threadIdForSend;
-        if (
-          queuedChatTurn !== null &&
-          !turnStartSucceeded &&
-          activeThreadIdRef.current === threadIdForSend
-        ) {
-          // The queued snapshot remains available for retry/edit after a rejected
-          // dispatch. Drop only this attempt's optimistic transcript row; its
-          // attachment preview URLs still belong to the queued snapshot.
-          if (isFocusedSend)
-            setOptimisticUserMessages((existing) => {
-              const next = existing.filter((message) => message.id !== messageIdForSend);
-              return next.length === existing.length ? existing : next;
-            });
+        if (queuedChatTurn !== null && !turnStartSucceeded && isFocusedSend) {
+          setOptimisticUserMessages((existing) => {
+            for (const message of existing) {
+              if (message.id === messageIdForSend) revokeUserMessagePreviewUrls(message);
+            }
+            const next = existing.filter((message) => message.id !== messageIdForSend);
+            return next.length === existing.length ? existing : next;
+          });
         }
         const retryDraft = useComposerDraftStore.getState().draftsByThreadId[threadIdForSend];
         if (

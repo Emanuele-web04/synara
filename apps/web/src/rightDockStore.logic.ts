@@ -307,7 +307,7 @@ function resolveActiveAfterRemoval(
   return resolveTabAfterClose(panes, removedIndex)?.id ?? null;
 }
 
-export function closePaneInState(
+export function removePaneFromState(
   state: RightDockThreadState,
   paneId: string,
 ): RightDockThreadState {
@@ -323,12 +323,18 @@ export function closePaneInState(
     paneId,
   );
   return {
-    // An open dock with no panes is the launcher state. Closing the final tab
-    // returns to that launcher instead of collapsing the entire dock.
     open: state.open,
     panes: nextPanes,
     activePaneId: nextActiveId,
   };
+}
+
+export function closePaneInState(
+  state: RightDockThreadState,
+  paneId: string,
+): RightDockThreadState {
+  const next = removePaneFromState(state, paneId);
+  return next !== state && next.panes.length === 0 ? createDefaultRightDockState() : next;
 }
 
 /** Drops a dragged tab onto another tab's slot; the active pane and the dock stay as they are. */
@@ -414,7 +420,7 @@ export function setSidechatPaneThreadInState(
 ): RightDockThreadState {
   const existing = findSingletonPane(state, "sidechat");
   if (input.threadId === null) {
-    return existing ? closePaneInState(state, existing.id) : state;
+    return existing ? removePaneFromState(state, existing.id) : state;
   }
   if (existing) {
     return updatePaneInState(state, existing.id, { threadId: input.threadId });
@@ -435,6 +441,25 @@ export function toggleSingletonPaneInState(
     return { ...state, open: false };
   }
   return openPaneInState(state, input);
+}
+
+// Keyboard toggle for a terminal beside the chat. A visible terminal pane collapses the
+// dock (tabs are kept). Otherwise the dock shows the active or newest terminal tab, or
+// adds a terminal pane when there is none, the same as Add panel → Terminal.
+export function toggleTerminalPaneInState(
+  state: RightDockThreadState,
+  input: { paneId: string },
+): RightDockThreadState {
+  if (resolveActivePane(state)?.kind === "terminal") {
+    return { ...state, open: false };
+  }
+  const active = state.panes.find((pane) => pane.id === state.activePaneId);
+  const existing =
+    active?.kind === "terminal" ? active : state.panes.findLast((pane) => pane.kind === "terminal");
+  if (existing) {
+    return { ...state, open: true, activePaneId: existing.id };
+  }
+  return openPaneInState(state, { paneId: input.paneId, kind: "terminal" });
 }
 
 export function resolveActivePane(state: RightDockThreadState): RightDockPane | null {

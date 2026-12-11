@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **⌘S toggles the sidebar.** On Windows and Linux the chord is Ctrl+S. While the in-app code editor has focus it still saves the file, a focused terminal on Windows and Linux keeps Ctrl+S for the shell, and ⌘B toggles the sidebar everywhere.
+
 ## 2.0.0 — 2026-12-10
 
 **Meet Mates: a team of AI collaborators, led by SynMate, that hand work to each other, run it in their own worktrees and report back with one recap.**

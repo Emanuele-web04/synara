@@ -27,6 +27,7 @@ import {
   useNavigate,
   useParams,
   useRouter,
+  useSearch,
 } from "@tanstack/react-router";
 import {
   Suspense,
@@ -38,6 +39,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Throttler } from "@tanstack/react-pacer";
@@ -82,7 +84,12 @@ import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { shouldRenderTerminalWorkspace } from "../components/ChatView.logic";
 import { terminalEventDispatcher } from "../components/terminal/terminalEventDispatcher";
 import { Button, dialogActionButtonClassName } from "../components/ui/button";
-import { AnchoredToastProvider, ToastProvider, toastManager } from "../components/ui/toast";
+import {
+  AnchoredToastProvider,
+  ToastPageThreadIdsProvider,
+  ToastProvider,
+  toastManager,
+} from "../components/ui/toast";
 import { useGitProgressToastPreview } from "../components/useGitProgressToastPreview";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
@@ -140,6 +147,9 @@ import { useProjectRunStore } from "../projectRunStore";
 import { dockTerminalThreadId } from "../lib/dockTerminalScope";
 import { TaskCompletionNotifications } from "../notifications/taskCompletion";
 import { MatesDesktopBridge } from "../components/mates/MatesDesktopBridge";
+import { isMatesPagePath, matesPageThreadIds } from "../mates/matesState.logic";
+import { useMatesPageThreadIds } from "../mates/useMatesPageThreadIds";
+import { useMatesStore } from "../mates/matesStore";
 import { CanvasEventBridge } from "../components/canvas/useCanvasLibrary";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
@@ -435,7 +445,7 @@ function RootRouteView() {
   }
 
   return (
-    <>
+    <MatesPageToastThreads>
       <ToastProvider position="top-center">
         <AnchoredToastProvider>
           <GitProgressToastPreviewDev />
@@ -479,7 +489,7 @@ function RootRouteView() {
         </AnchoredToastProvider>
       </ToastProvider>
       {desktopChrome}
-    </>
+    </MatesPageToastThreads>
   );
 }
 
@@ -525,6 +535,12 @@ function TransportCompatibilityView({ issue }: { issue: WsCompatibilityError }) 
       </section>
     </div>
   );
+}
+
+/** Lets toasts for the Mates page's chat and open task show while that page is on screen. */
+function MatesPageToastThreads({ children }: { readonly children: ReactNode }) {
+  const pageThreadIds = useMatesPageThreadIds();
+  return <ToastPageThreadIdsProvider value={pageThreadIds}>{children}</ToastPageThreadIdsProvider>;
 }
 
 function GitProgressToastPreviewDev() {
@@ -1404,9 +1420,29 @@ function EventRouter() {
   // The Inbox route (`/pull-requests`) hosts a thread-less dock for standalone side chats.
   const dockStateByThreadId = useRightDockStore((store) => store.dockStateByThreadId);
   const isGitHubInboxRoute = pathname === "/pull-requests" || pathname === "/pull-requests/";
+  // The Mates page shows a mate's chat and a task beside it without a `$threadId` route, so it
+  // names them here: on screen, they lease ahead of retained threads like any chat route's.
+  const isMatesRoute = isMatesPagePath(pathname);
+  const matesSearchMate = useSearch({
+    strict: false,
+    select: (search) => (typeof search.mate === "string" ? search.mate : null),
+  });
+  const matesSearchTask = useSearch({
+    strict: false,
+    select: (search) => (typeof search.task === "string" ? search.task : null),
+  });
+  const matesData = useMatesStore((store) => store.data);
+  const matesPageThreads = useMemo(
+    () =>
+      isMatesRoute
+        ? matesPageThreadIds(matesData, { mate: matesSearchMate, task: matesSearchTask })
+        : EMPTY_THREAD_IDS,
+    [isMatesRoute, matesData, matesSearchMate, matesSearchTask],
+  );
   const visibleThreadIds = useMemo(
     () => [
       ...hostThreadIds,
+      ...matesPageThreads,
       ...resolveVisibleDockSidechatThreadIds({
         dockRendered: routeSearch.view !== "editor",
         dockStateByThreadId,
@@ -1417,7 +1453,14 @@ function EventRouter() {
             : hostThreadIds,
       }),
     ],
-    [canvasWorkId, dockStateByThreadId, hostThreadIds, isGitHubInboxRoute, routeSearch.view],
+    [
+      canvasWorkId,
+      dockStateByThreadId,
+      hostThreadIds,
+      isGitHubInboxRoute,
+      matesPageThreads,
+      routeSearch.view,
+    ],
   );
   const retainedThreadIds = useRetainedThreadDetailIds();
   const threadsHydrated = useStore((store) => store.threadsHydrated);

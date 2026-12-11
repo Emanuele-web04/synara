@@ -1,4 +1,5 @@
 import { importedUserMessageText } from "@synara/shared/threadTranscript";
+import { QUIT_RESUME_INTERRUPT_COMMAND_PREFIX } from "@synara/shared/turnResume";
 import { isDeepStrictEqual } from "node:util";
 import type {
   OrchestrationCommand,
@@ -47,6 +48,7 @@ import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import {
   collectTailTurnIds,
+  failedTailTurnHintFor,
   resolveTailUserMessageEditTarget,
 } from "@synara/shared/conversationEdit";
 import { Effect } from "effect";
@@ -3175,6 +3177,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         messageId: command.messageId,
         activeTurnId:
           thread.session?.status === "running" ? (thread.session.activeTurnId ?? null) : null,
+        failedTailTurn: failedTailTurnHintFor(thread.latestTurn),
       });
       if (!editTarget.editable) {
         return yield* new OrchestrationCommandInvariantError({
@@ -3954,6 +3957,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       thread.session?.activeTurnId ??
       thread.latestTurn?.turnId ??
       null;
+    const isQuitResumeInterrupt =
+      command.type === "thread.turn.interrupt" &&
+      command.requestedBy !== "user" &&
+      command.commandId.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX);
     if (
       command.type === "thread.turn.start" &&
       sourceTurnId === null &&
@@ -3966,9 +3973,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommandW
       ...(command.type === "thread.turn.start" || metadataChange
         ? { usageLimitRecoverySource: null }
         : {}),
-      usageLimitRecoveryCancelledTurnId: sourceTurnId,
-      usageLimitRecoveryCancelledAt:
-        sourceTurnId === null && command.type === "thread.turn.start" ? null : nowIso(),
+      // Preserve any earlier Stop fence. A quit interrupt pauses the turn so it
+      // can be resumed and must not replace the user's independent decision.
+      usageLimitRecoveryCancelledTurnId: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledTurnId ?? null)
+        : sourceTurnId,
+      usageLimitRecoveryCancelledAt: isQuitResumeInterrupt
+        ? (thread.usageLimitRecoveryCancelledAt ?? null)
+        : sourceTurnId === null && command.type === "thread.turn.start"
+          ? null
+          : nowIso(),
     });
     const original = Array.isArray(events) ? events : [events];
     const metadataIndex = original.findIndex(

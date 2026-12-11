@@ -3,7 +3,7 @@
 //          are green on its current head and the PR is up to date with its base; red flags from
 //          the diff are always shown, never trusted away. An agent's own claims are never read.
 // Layer: Pure domain logic (no I/O)
-// Exports: evaluateMergeProof, findMergeRedFlags
+// Exports: evaluateMergeProof, findMergeRedFlags, summarizeChecks
 
 import type {
   MateMergeProof,
@@ -122,6 +122,25 @@ export function findMergeRedFlags(
 
 const FAILING_CHECK_STATES = new Set(["failure", "cancelled"]);
 
+/** A PR's checks in one word, with the names of the failing ones. */
+export function summarizeChecks(checks: PullRequestDetail["checks"]): {
+  readonly state: MateMergeProof["checks"];
+  readonly failing: string[];
+} {
+  const failing = checks
+    .filter((check) => FAILING_CHECK_STATES.has(check.status))
+    .map((check) => check.name);
+  const state: MateMergeProof["checks"] =
+    checks.length === 0
+      ? "none"
+      : failing.length > 0
+        ? "failing"
+        : checks.some((check) => check.status === "pending")
+          ? "pending"
+          : "passing";
+  return { state, failing };
+}
+
 /**
  * Builds the proof from a fresh PR detail and its patch. `ready` requires: open and not a draft,
  * at least one check, every check settled with none failing (GitHub's UNSTABLE — non-required
@@ -140,18 +159,7 @@ export function evaluateMergeProof(input: {
   readonly checkedAt: string;
 }): MateMergeProof {
   const { detail } = input;
-  const failingChecks = detail.checks
-    .filter((check) => FAILING_CHECK_STATES.has(check.status))
-    .map((check) => check.name);
-  const pending = detail.checks.some((check) => check.status === "pending");
-  const checks: MateMergeProof["checks"] =
-    detail.checks.length === 0
-      ? "none"
-      : failingChecks.length > 0
-        ? "failing"
-        : pending
-          ? "pending"
-          : "passing";
+  const { state: checks, failing: failingChecks } = summarizeChecks(detail.checks);
   const mergeState = (detail.mergeStateStatus ?? "").toUpperCase();
   const behind = mergeState === "BEHIND";
   const conflicts = mergeState === "DIRTY" || detail.mergeability === "conflicting";

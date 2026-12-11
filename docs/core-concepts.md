@@ -117,14 +117,24 @@ decoration pauses while its chat is hidden.
 You do not need every surface open at once. Bring each one in when it answers a question: what is
 running, what changed, whether the UI works, or whether the task is safe to ship.
 
-Desktop quit requests ask for confirmation even when no chats are running. On macOS,
-⌘Q quits the application after confirmation. Cmd/Ctrl+W closes the focused terminal or
-workspace view, or the active open chat tab when available. If no surface handles the chord,
-macOS ⌘W confirms closing the window while the application and its running chats stay active.
-Quitting with no open window uses a native confirmation. With an open window and running chats, the quit dialog lists the work that
-will stop and offers to resume it automatically on the next launch. On macOS and Linux, a SIGINT
-or SIGTERM from a terminal or a script, such as `bun run canary:stop`, shuts the app down without
-asking.
+Desktop quit asks while a chat is running, and only while "Ask before quitting" is on: the
+question offers to turn that off, and Settings → Advanced turns it back on. It also asks, even with
+the question turned off, when the local backend cannot report what is running; confirming then
+quits without stopping anything, and the next launch recovers any interrupted turn. With nothing running it quits
+straight away. ⌘Q while the question is open confirms it through the same interrupt and resume
+path as the Quit button, and ↩ presses the focused Quit button. On macOS, ⌘Q quits the application
+after that confirmation. Cmd/Ctrl+W closes the focused terminal or workspace view, or the active
+open chat tab when available. On macOS, closing the window then hides it: the application and its
+running chats stay active, and the Dock icon brings the window back. On Windows and Linux, closing
+the window quits after the same question, and closing it again while the question is open
+confirms it. If no page can show the question, Synara skips it and
+quits; it never falls back to a native alert. The quit dialog lists work running on this desktop
+and offers to resume eligible turns on the next launch. Background-only tasks are listed but do
+not resume automatically. Synara verifies the work against its local backend and asks again if
+new work appeared before you confirmed. Work on a remote computer keeps running, and chats you
+explicitly stopped stay stopped. A resume claim that still has not dispatched a day later is
+dropped rather than retried on every launch. On macOS and Linux, a SIGINT or SIGTERM from a
+terminal or a script, such as `bun run canary:stop`, shuts the app down without asking.
 
 After an unexpected server shutdown, Synara automatically continues ordinary chats that
 were actively running, using their saved conversation and provider selection. The continuation
@@ -814,9 +824,10 @@ exiting one terminal leaves the others running. Dock tabs and session identities
 are restored after reload. Terminals have no nested tabs, groups, splits, or bottom
 drawer. Opening the main-view terminal again focuses its existing session.
 The right dock remembers its resized width per chat across thread switches,
-panel tab changes, closing and reopening the dock, and reloads. When a smaller
-window cannot fit that width beside the composer, the dock temporarily uses its
-opening width and restores the saved resize when space returns.
+panel tab changes, closing and reopening the dock, and reloads. Closing the last
+tab collapses the dock. When a smaller window cannot fit that width beside the
+composer, the dock temporarily uses its opening width and restores the saved
+resize when space returns.
 Project actions open a fresh session in the right dock with the requested working
 directory and environment, keeping the center chat unchanged, including in split
 chats. They replace only the selected idle dock terminal; its busy command must

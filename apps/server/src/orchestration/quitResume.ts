@@ -17,9 +17,11 @@
  * after writing it, the quit evidently did not happen and the record is removed
  * so an unrelated later restart never resumes those chats.
  *
- * At the next server start `claimQuitResumeRecordAtStartup` consumes the record
- * before commands are admitted (so no new quit can race it; atomic rename then
- * delete — a crash in between loses the resume rather than doubling it), then
+ * At the next server start `claimQuitResumeRecordAtStartup` moves the record to
+ * a stable claimed path before commands are admitted. The claim stays durable
+ * until every planned resume command is accepted or definitively skipped; if the
+ * process crashes mid-dispatch, the next startup retries the same deterministic,
+ * fingerprinted command IDs instead of losing the remaining work. Then
  * `resumeQuitInterruptedChats` filters out threads that moved on since the record
  * was written and dispatches one `thread.turn.resume` per remaining thread: the
  * recorded continuation prompt goes to the provider without a chat message (an
@@ -53,7 +55,10 @@ import {
   TrimmedNonEmptyString,
   TurnId,
 } from "@synara/contracts";
-import { TURN_RESUME_MESSAGE_ID_PREFIX } from "@synara/shared/turnResume";
+import {
+  QUIT_RESUME_INTERRUPT_COMMAND_PREFIX,
+  TURN_RESUME_MESSAGE_ID_PREFIX,
+} from "@synara/shared/turnResume";
 import { Duration, Effect, FileSystem, Option, Schema } from "effect";
 import { randomUUID } from "node:crypto";
 
@@ -63,6 +68,7 @@ import { ServerConfig } from "../config";
 import {
   threadHasInFlightTurn,
   threadResumePreconditionViolation,
+  threadTurnWasStopped,
   type ThreadResumePreconditionViolation,
 } from "./commandInvariants.ts";
 import { OrchestrationEngineService } from "./Services/OrchestrationEngine.ts";
@@ -77,6 +83,12 @@ import { ProviderCommandReactor } from "./Services/ProviderCommandReactor.ts";
  * belongs to a quit that was cancelled and must not survive.
  */
 export const QUIT_RESUME_ABANDON_AFTER_MS = 30_000;
+
+/**
+ * A claim normally lives only for one startup. One that keeps failing to dispatch
+ * would otherwise suppress crash capture and re-plan the same old quit forever.
+ */
+export const QUIT_RESUME_CLAIM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Sleep without keeping the Node process alive during a normal desktop shutdown. */
 const sleepUnref = (duration: Duration.Input) =>
@@ -119,7 +131,12 @@ type ThreadTurnInterruptCommand = Extract<
 /** Read-model thread fields needed to snapshot a thread into the record. */
 export type QuitResumeRecordableThread = Pick<
   OrchestrationThread,
-  "id" | "deletedAt" | "latestTurn" | "session"
+  | "id"
+  | "deletedAt"
+  | "latestTurn"
+  | "session"
+  | "usageLimitRecoveryCancelledAt"
+  | "usageLimitRecoveryCancelledTurnId"
 >;
 
 /** Read-model thread fields the boot-time planner inspects (a superset is fine). */
@@ -133,6 +150,8 @@ export type QuitResumeThread = Pick<
   | "session"
   | "runtimeMode"
   | "interactionMode"
+  | "usageLimitRecoveryCancelledAt"
+  | "usageLimitRecoveryCancelledTurnId"
 >;
 export type QuitResumeProject = Pick<OrchestrationProject, "id" | "deletedAt">;
 
@@ -182,7 +201,17 @@ export function buildQuitResumeRecord(input: {
     if (!thread || thread.deletedAt !== null || !threadHasInFlightTurn(thread)) {
       continue;
     }
-    threads.push({ threadId, turnId: inFlightTurnId(thread) });
+    const turnId = inFlightTurnId(thread);
+    if (
+      (turnId !== null && threadTurnWasStopped(thread, turnId)) ||
+      (turnId === null &&
+        thread.session?.status === "starting" &&
+        thread.usageLimitRecoveryCancelledAt != null &&
+        thread.usageLimitRecoveryCancelledAt >= thread.session.updatedAt)
+    ) {
+      continue;
+    }
+    threads.push({ threadId, turnId });
   }
   return {
     version: 1,
@@ -310,12 +339,16 @@ export function buildQuitInterruptCommand(input: {
   readonly turnId: TurnId | null;
   readonly recordId: string;
   readonly recordedAt: string;
+  readonly requestedByUser?: boolean;
 }): ThreadTurnInterruptCommand {
   return {
     type: "thread.turn.interrupt",
-    commandId: CommandId.makeUnsafe(`quit-resume-interrupt:${input.recordId}:${input.threadId}`),
+    commandId: CommandId.makeUnsafe(
+      `${QUIT_RESUME_INTERRUPT_COMMAND_PREFIX}${input.recordId}:${input.threadId}`,
+    ),
     threadId: input.threadId,
     ...(input.turnId !== null ? { turnId: input.turnId } : {}),
+    ...(input.requestedByUser ? { requestedBy: "user" as const } : {}),
     createdAt: input.recordedAt,
   };
 }
@@ -336,7 +369,6 @@ export function planQuitResumeTurns(input: {
   readonly record: QuitResumeRecord;
   readonly threads: ReadonlyArray<QuitResumeThread>;
   readonly projects: ReadonlyArray<QuitResumeProject>;
-  readonly now: string;
 }): QuitResumePlan {
   const threadsById = new Map(input.threads.map((thread) => [thread.id, thread] as const));
   const liveProjectIds = new Set(
@@ -380,7 +412,8 @@ export function planQuitResumeTurns(input: {
       threadId: entry.threadId,
       continuationPrompt: input.record.continuationPrompt,
       resumePrecondition,
-      createdAt: input.now,
+      // The receipt fingerprints createdAt too; use the durable timestamp on every retry.
+      createdAt: input.record.recordedAt,
     });
   }
 
@@ -404,8 +437,17 @@ export const clearQuitResumeRecord = (path: string) =>
 
 export type QuitResumeRecordRead =
   | { readonly kind: "absent" }
-  | { readonly kind: "invalid" }
-  | { readonly kind: "record"; readonly record: QuitResumeRecord };
+  /** The file exists but could not be read; retain it for a later startup retry. */
+  | { readonly kind: "unavailable"; readonly claimPath?: string }
+  | { readonly kind: "invalid"; readonly claimPath?: string }
+  | {
+      readonly kind: "record";
+      readonly record: QuitResumeRecord;
+      /** Present while startup owns a durable record that must survive until dispatch completes. */
+      readonly claimPath?: string;
+    };
+
+const quitResumeClaimPath = (path: string) => `${path}.claimed`;
 
 /** Persist before reconciliation; return any intent that must stay in memory. */
 export const persistCrashResumeRecord = (input: {
@@ -422,20 +464,41 @@ export const persistCrashResumeRecord = (input: {
   );
 
 /**
- * `absent` when there is no file, `invalid` when a file is there but cannot be
- * read or is not a record.
+ * `absent` when there is no file, `unavailable` when I/O could not establish its
+ * contents, and `invalid` only after a successful read proves it is not a record.
  */
 export const readQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const exists = yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) {
+    const exists = yield* fs.exists(path).pipe(
+      Effect.map((value) => ({ known: true, value }) as const),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("quit-resume record existence could not be checked", {
+          path,
+          cause,
+        }).pipe(Effect.as({ known: false, value: false } as const)),
+      ),
+    );
+    if (!exists.known) {
+      return { kind: "unavailable" } as const;
+    }
+    if (!exists.value) {
       return { kind: "absent" } as const;
     }
-    const raw = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => ""));
-    const trimmed = raw.trim();
+    const raw = yield* fs.readFileString(path).pipe(
+      Effect.map((value) => ({ readable: true, value }) as const),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("quit-resume record could not be read", { path, cause }).pipe(
+          Effect.as({ readable: false, value: "" } as const),
+        ),
+      ),
+    );
+    if (!raw.readable) {
+      return { kind: "unavailable" } as const;
+    }
+    const trimmed = raw.value.trim();
     if (trimmed.length === 0) {
       return { kind: "invalid" } as const;
     }
@@ -445,23 +508,60 @@ export const readQuitResumeRecord = (
     );
   });
 
+/** Read the record that must suppress generic crash capture during startup. */
+export const readPendingQuitResumeRecord = (
+  path: string,
+): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const pending = yield* readQuitResumeRecord(path);
+    if (pending.kind !== "absent") return pending;
+    const claim = yield* readQuitResumeRecord(quitResumeClaimPath(path));
+    return isExpiredQuitResumeClaim(claim, Date.now()) ? ({ kind: "absent" } as const) : claim;
+  });
+
+const isExpiredQuitResumeClaim = (read: QuitResumeRecordRead, nowMs: number): boolean => {
+  if (read.kind !== "record") return false;
+  const recordedAtMs = Date.parse(read.record.recordedAt);
+  return Number.isFinite(recordedAtMs) && nowMs - recordedAtMs > QUIT_RESUME_CLAIM_MAX_AGE_MS;
+};
+
 /**
- * Take exclusive ownership of whatever record is at `path`: an atomic rename to a
- * claimant-unique private path (so a second process claiming the same state dir
- * can win at most once without deleting the first claimant's file), read it,
- * then remove the private copy. `absent` when there was nothing to claim. A
- * private copy left behind by a crash is never mistaken for a fresh record.
+ * Take durable ownership of whatever record is at `path`. A fresh record is
+ * atomically renamed to a stable claimed path; a claim left by a crashed startup
+ * is reused. The claimed file is deliberately retained until resume dispatch is
+ * complete. Deterministic command IDs make a crash retry idempotent.
  */
 export const claimQuitResumeRecord = (
   path: string,
 ): Effect.Effect<QuitResumeRecordRead, never, FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const claimedPath = `${path}.${process.pid}.${randomUUID()}.claimed`;
-    const exists = yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false));
-    if (!exists) {
-      return { kind: "absent" } as const;
+    const claimedPath = quitResumeClaimPath(path);
+    const pending = yield* readQuitResumeRecord(path);
+    if (pending.kind === "unavailable") return pending;
+    if (pending.kind === "absent") {
+      const previousClaim = yield* readQuitResumeRecord(claimedPath);
+      if (previousClaim.kind === "absent") return previousClaim;
+      if (isExpiredQuitResumeClaim(previousClaim, Date.now())) {
+        yield* Effect.logWarning("dropping an expired quit-resume claim", {
+          path: claimedPath,
+          recordId: previousClaim.kind === "record" ? previousClaim.record.recordId : undefined,
+        });
+        yield* clearQuitResumeRecord(claimedPath).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("expired quit-resume claim could not be removed", {
+              path: claimedPath,
+              cause,
+            }),
+          ),
+        );
+        return { kind: "absent" } as const;
+      }
+      return { ...previousClaim, claimPath: claimedPath };
     }
+
+    // A file at the original path was written after the earlier claim. Move it
+    // over the claim atomically, even when it records a choice not to resume.
     const claimed = yield* fs.rename(path, claimedPath).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
@@ -472,18 +572,10 @@ export const claimQuitResumeRecord = (
       ),
     );
     if (!claimed) {
-      return { kind: "absent" } as const;
+      return { kind: "unavailable" } as const;
     }
     const read = yield* readQuitResumeRecord(claimedPath);
-    yield* clearQuitResumeRecord(claimedPath).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("claimed quit-resume record could not be removed", {
-          path: claimedPath,
-          cause,
-        }),
-      ),
-    );
-    return read;
+    return read.kind === "absent" ? read : { ...read, claimPath: claimedPath };
   });
 
 /**
@@ -523,12 +615,16 @@ export const prepareQuitResume = (input: {
     // then provably "completed since the record" for the resume precondition.
     const now = new Date().toISOString();
     const readModel = yield* input.getReadModel();
-    const record = buildQuitResumeRecord({
+    const running = buildQuitResumeRecord({
       request: input.request,
       threads: readModel.threads,
       recordId: randomUUID(),
       now,
     });
+    const resume = input.request.resume !== false;
+    // An empty, durable record distinguishes an intentional stop from a crash,
+    // including when shutdown beats the provider interrupt.
+    const record = resume ? running : { ...running, threads: [] };
     yield* persistQuitResumeRecord({ path: input.recordPath, record });
     yield* Effect.logInfo("recorded running chats for resume after quit", {
       recordId: record.recordId,
@@ -556,7 +652,7 @@ export const prepareQuitResume = (input: {
     // best-effort and must not make the renderer miss its bounded quit wait;
     // process shutdown itself will stop any provider command that remains live.
     yield* Effect.forEach(
-      record.threads,
+      running.threads,
       (entry) =>
         input
           .dispatch(
@@ -565,6 +661,7 @@ export const prepareQuitResume = (input: {
               turnId: entry.turnId,
               recordId: record.recordId,
               recordedAt: record.recordedAt,
+              requestedByUser: !resume,
             }),
           )
           .pipe(
@@ -595,11 +692,25 @@ export const claimQuitResumeRecordAtStartup: Effect.Effect<
   ServerConfig | FileSystem.FileSystem
 > = Effect.gen(function* () {
   const config = yield* ServerConfig;
-  // Claim before dispatching: a second process or a crash mid-dispatch must
-  // never resume the same chats twice. An unreadable record is consumed too, so
-  // it does not get re-parsed (and silently ignored) on every later boot.
+  // Claim before dispatching. A crash mid-dispatch leaves the stable claim for
+  // an idempotent retry on the next startup. An unreadable claim is terminal and
+  // is removed so it does not get re-parsed on every later boot.
   const claimed = yield* claimQuitResumeRecord(config.quitResumeStatePath);
-  if (claimed.kind === "invalid") {
+  if (claimed.kind === "unavailable") {
+    yield* Effect.logWarning("retaining an unreadable quit-resume claim for a later startup", {
+      path: claimed.claimPath ?? config.quitResumeStatePath,
+    });
+  } else if (claimed.kind === "invalid") {
+    if (claimed.claimPath !== undefined) {
+      yield* clearQuitResumeRecord(claimed.claimPath).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("unreadable quit-resume claim could not be removed", {
+            path: claimed.claimPath,
+            cause,
+          }),
+        ),
+      );
+    }
     yield* Effect.logWarning("dropped an unreadable quit-resume record", {
       path: config.quitResumeStatePath,
     });
@@ -620,7 +731,7 @@ export const claimQuitResumeRecordAtStartup: Effect.Effect<
  */
 export const resumeQuitInterruptedChats = (
   claimed: QuitResumeRecordRead,
-): Effect.Effect<void, never, OrchestrationEngineService> =>
+): Effect.Effect<void, never, OrchestrationEngineService | FileSystem.FileSystem> =>
   Effect.gen(function* () {
     if (claimed.kind !== "record") {
       return;
@@ -633,7 +744,6 @@ export const resumeQuitInterruptedChats = (
       record,
       threads: readModel.threads,
       projects: readModel.projects,
-      now: new Date().toISOString(),
     });
 
     if (plan.skipped.length > 0) {
@@ -645,17 +755,16 @@ export const resumeQuitInterruptedChats = (
         skipped: plan.skipped,
       });
     }
-    if (plan.commands.length === 0) {
-      return;
+
+    if (plan.commands.length > 0) {
+      yield* Effect.logInfo("resuming chats interrupted by the previous shutdown", {
+        recordId: record.recordId,
+        recordedAt: record.recordedAt,
+        threadIds: plan.commands.map((command) => command.threadId),
+      });
     }
 
-    yield* Effect.logInfo("resuming chats interrupted by the previous shutdown", {
-      recordId: record.recordId,
-      recordedAt: record.recordedAt,
-      threadIds: plan.commands.map((command) => command.threadId),
-    });
-
-    yield* Effect.forEach(
+    const completed = yield* Effect.forEach(
       plan.commands,
       (command) =>
         engine.dispatch(command).pipe(
@@ -665,6 +774,7 @@ export const resumeQuitInterruptedChats = (
                 reportReliabilityIssue("recovery.crash_resume_accepted");
             }),
           ),
+          Effect.as(true),
           // The decider re-checks the resume precondition atomically; a rejection
           // here means the thread moved on between the plan and the dispatch.
           Effect.catchTag("OrchestrationCommandInvariantError", (error) =>
@@ -678,6 +788,7 @@ export const resumeQuitInterruptedChats = (
                     reportReliabilityIssue("recovery.crash_resume_skipped");
                 }),
               ),
+              Effect.as(true),
             ),
           ),
           Effect.catchCause((cause) =>
@@ -691,11 +802,24 @@ export const resumeQuitInterruptedChats = (
                     reportReliabilityIssue("recovery.crash_resume_failed");
                 }),
               ),
+              Effect.as(false),
             ),
           ),
         ),
-      { discard: true },
+      { discard: false },
     );
+
+    if (claimed.claimPath !== undefined && completed.every(Boolean)) {
+      yield* clearQuitResumeRecord(claimed.claimPath).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("completed quit-resume claim could not be removed", {
+            path: claimed.claimPath,
+            recordId: record.recordId,
+            cause,
+          }),
+        ),
+      );
+    }
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.logWarning("resuming chats after quit failed", { cause }).pipe(

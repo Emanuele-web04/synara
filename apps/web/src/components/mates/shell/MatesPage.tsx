@@ -36,7 +36,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Spinner } from "../../ui/spinner";
 import { MateSheetHost } from "../editor/MateSheet";
 import { useMateEditor } from "../editor/mateEditorStore";
-import { CapsuleButton } from "../kit/controls";
+import { RetryButton } from "../kit/controls";
 import { useOpenTask } from "../matesNav";
 import { TaskPane } from "../thread/TaskPane";
 import { ThreadPane } from "../thread/ThreadPane";
@@ -84,7 +84,6 @@ export function PageState({
   readonly busy?: boolean;
   readonly onRetry?: () => void;
 }) {
-  const { t } = useTranslation();
   return (
     <Empty aria-busy={busy || undefined}>
       <EmptyHeader>
@@ -94,9 +93,7 @@ export function PageState({
       </EmptyHeader>
       {onRetry ? (
         <EmptyContent>
-          <CapsuleButton kind="normal" onClick={onRetry}>
-            {t("common:common_retry")}
-          </CapsuleButton>
+          <RetryButton onClick={onRetry} />
         </EmptyContent>
       ) : null}
     </Empty>

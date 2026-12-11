@@ -1889,7 +1889,10 @@ export function resolveQueuedSteerGateTransition(input: {
   return {
     kind: "hold",
     gate: {
-      sawInterruptGap: true,
+      // A steer sent before the turn it targets started has no turn to
+      // interrupt yet: this idle phase is the wait for that turn, not the
+      // interrupt gap. The gap only counts once a turn has been seen running.
+      sawInterruptGap: input.gate.sawInterruptGap || input.gate.armedActiveTurnId !== null,
       gapStartedAt,
       armedActiveTurnId: input.gate.armedActiveTurnId,
     },

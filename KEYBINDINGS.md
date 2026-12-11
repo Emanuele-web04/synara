@@ -39,6 +39,8 @@ A new shortcut takes the `when` condition its command ships with. Edit the file 
 
 In the desktop app, the View menu's New Terminal Tab, Toggle Sidebar, and Toggle Browser items follow unconditional shortcuts that do not share their keys with a conditional command. Conditional shortcuts stay in the app's keyboard dispatcher so their `when` conditions are respected; those menu items have no native accelerator. Unassigned commands also have no native accelerator. Menu clicks remain available.
 
+⌘S (Ctrl+S on Windows and Linux) toggles the sidebar, as ⌘B always has. The save shortcut still owns the chord while the in-app code editor — the file editor, the diff editor, or its plain-text preview — has focus. A focused terminal keeps the chord on Windows and Linux, where Ctrl+S is real shell input (flow control, a pager, an editor running in the PTY); on macOS the sidebar still toggles, because Cmd chords never reach the terminal. Both rows show in Settings → Keybindings, so a rebind of either surface is visible in one place.
+
 Shortcuts follow the character your layout types: on AZERTY, the key labelled A fires a binding on `a`. A key that types something other than a letter or digit, such as Option+S typing "ß" on macOS or Shift+1 typing "!", matches by its physical key.
 
 ## Defaults
@@ -71,6 +73,7 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "ctrl+2", "command": "terminal.workspace.chat", "when": "terminalWorkspaceOpen" },
   { "key": "mod+shift+b", "command": "browser.toggle", "when": "!terminalFocus" },
   { "key": "mod+alt+s", "command": "sidechat.toggle", "when": "!terminalFocus || isMac" },
+  { "key": "mod+alt+j", "command": "rightDock.terminal", "when": "!terminalFocus || isMac" },
   { "key": "mod+d", "command": "diff.toggle", "when": "!terminalFocus" },
   { "key": "alt+arrowdown", "command": "diff.change.next", "when": "!terminalFocus" },
   { "key": "alt+arrowup", "command": "diff.change.previous", "when": "!terminalFocus" },
@@ -153,7 +156,12 @@ Shortcuts follow the character your layout types: on AZERTY, the key labelled A 
   { "key": "meta+ctrl+p", "command": "git.commitAndPush", "when": "!terminalFocus && isMac" },
   { "key": "ctrl+alt+p", "command": "git.commitAndPush", "when": "!terminalFocus && !isMac" },
   { "key": "mod+o", "command": "editor.openFavorite" },
-  { "key": "mod+s", "command": "editor.file.save", "when": "!terminalFocus" },
+  {
+    "key": "mod+s",
+    "command": "sidebar.toggle",
+    "when": "!editorFocus && (!terminalFocus || isMac)"
+  },
+  { "key": "mod+s", "command": "editor.file.save", "when": "editorFocus" },
   { "key": "f1", "command": "editor.commands", "when": "!terminalFocus" },
   { "key": "f2", "command": "editor.rename", "when": "!terminalFocus" },
   { "key": "f12", "command": "editor.goToDefinition", "when": "!terminalFocus" },
@@ -234,6 +242,8 @@ The command identifiers are defined by [`STATIC_KEYBINDING_COMMANDS`](packages/c
 | `chat.newClaude`, `chat.newCodex`, `chat.newCursor`      | Start a thread with the named provider selected.                                                     |
 | `chat.split`                                             | Open the current conversation in a second pane.                                                      |
 | `sidechat.toggle`                                        | Open or hide the active main thread's side chat.                                                     |
+| `rightDock.toggle`                                       | Show or hide the right dock, like the chat header's dock button; no default binding.                 |
+| `rightDock.terminal`                                     | Show a terminal in the right dock beside the chat, or hide the dock when that terminal shows.        |
 | `view.recent.next`, `view.recent.previous`               | Cycle recent primary views in an installed Electron or standalone PWA window.                        |
 | `thread.jump.1` … `thread.jump.9`                        | Select a visible sidebar thread by its numbered position.                                            |
 | `thread.copyId`                                          | Copy the active thread's ID.                                                                         |
@@ -274,6 +284,8 @@ All three can be changed or unassigned in Settings → Keyboard shortcuts.
 
 `sidechat.toggle` defaults to ⌘⌥S on macOS and Ctrl+Alt+S elsewhere. In the single-chat view, it reopens an existing side chat (or creates one using `/side`) and focuses its composer. Pressing it again hides the panel and focuses the main composer without interrupting either chat. Escape also hides a visible side chat when no menu or dialog needs dismissal; terminal input keeps Escape. The shortcut can be changed in Settings → Keyboard shortcuts.
 
+`rightDock.terminal` defaults to ⌘⌥J on macOS and Ctrl+Alt+J elsewhere. It shows the right dock with a terminal pane: the active or newest terminal tab, or a new one when the dock has none (the same as Add panel → Terminal). The terminal gets focus. Pressing it again while a terminal is the visible pane hides the dock and focuses the main composer; the terminal tabs stay. In a split view, it acts on the focused pane's thread. On Windows and Linux the chord yields to a focused terminal; on macOS it also works from the terminal. `rightDock.toggle` has no default binding: assign one to show or hide the dock with its last active pane.
+
 Enter while a composer voice note is recording is not a configurable command: a plain Enter (no modifiers) finishes the recording instead of sending the typed draft. Settings → Behavior → Enter while dictating decides whether it only transcribes into the composer (the default) or also sends the message once the transcript is in.
 
 ### Key Syntax
@@ -302,6 +314,7 @@ Context keys supplied by the relevant shortcut surface include:
 - `terminalOpen`: the terminal surface is open.
 - `terminalWorkspaceOpen`: the full-width terminal workspace is open.
 - `composerFocus`: the composer or its effort control has focus.
+- `editorFocus`: the in-app code editor (file or diff editor, including the plain-text preview) has focus.
 - `isMac`: the resolved platform is macOS.
 
 `true` and `false` are also accepted. A surface that does not supply a context key treats it as false.

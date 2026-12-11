@@ -16,6 +16,15 @@ export const REMOTE_OUTER_PATH = "/ws/host/v2";
 export const REMOTE_INNER_RPC_PATH = "/v2/rpc";
 export const REMOTE_INNER_PAIRING_PATH = "/v2/pairing";
 export const REMOTE_HANDSHAKE_TIMEOUT_MS = 15_000;
+/**
+ * A phone that drops off cellular or is suspended rarely gets a close through the
+ * tunnel, and every abandoned session keeps one of the `maxConnections` slots until
+ * its credential expires. Once all are held every new dial is refused, so each inner
+ * socket is pinged inside TLS (end to end, past any proxy that answers pings itself)
+ * and closed after two missed pongs.
+ */
+export const REMOTE_HEARTBEAT_INTERVAL_MS = 30_000;
+const REMOTE_HEARTBEAT_MISSES = 2;
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 // A pinned host can send a full transcript snapshot larger than one command.
 // This is receive-only: client commands and opaque outer chunks keep their cap.
@@ -85,6 +94,26 @@ export interface RemoteTlsServerOptions {
   ) => void;
   readonly handshakeTimeoutMs?: number;
   readonly maxConnections?: number;
+  readonly heartbeatIntervalMs?: number;
+}
+
+/** Ends an inner socket whose peer stopped answering pings, which also frees its slot. */
+function keepAlive(inner: WebSocket, intervalMs: number): void {
+  let unanswered = 0;
+  inner.on("pong", () => {
+    unanswered = 0;
+  });
+  const timer = setInterval(() => {
+    if (inner.readyState !== WebSocket.OPEN) return;
+    if (unanswered >= REMOTE_HEARTBEAT_MISSES) {
+      inner.terminate();
+      return;
+    }
+    unanswered += 1;
+    inner.ping();
+  }, intervalMs);
+  timer.unref();
+  inner.once("close", () => clearInterval(timer));
 }
 
 /** Shared by direct, Cloudflare and SSH ingress; none accepts plaintext RPC. */
@@ -132,6 +161,7 @@ export class RemoteTlsServer {
       const upgrade = () =>
         this.#ws.handleUpgrade(request, socket, head, (inner) => {
           inner.on("error", () => inner.terminate());
+          keepAlive(inner, options.heartbeatIntervalMs ?? REMOTE_HEARTBEAT_INTERVAL_MS);
           // Invoke synchronously: the first frame may accompany the upgrade.
           try {
             Promise.resolve(options.accept(inner, request.url!, context)).catch(() =>

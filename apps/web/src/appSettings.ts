@@ -460,6 +460,9 @@ export const AppSettingsSchema = Schema.Struct({
   archiveDeletesOrphanedWorktree: Schema.Boolean.pipe(withDefaults(() => false)),
   // Desktop quit dialog: remember interrupted chats and continue them on the next launch.
   resumeChatsAfterQuit: Schema.Boolean.pipe(withDefaults(() => true)),
+  // Desktop quit dialog: ask before quitting while chats are running. Off means
+  // never ask, and the question itself can turn this off.
+  askBeforeQuitting: Schema.Boolean.pipe(withDefaults(() => true)),
   confirmThreadArchive: Schema.Boolean.pipe(withDefaults(() => false)),
   confirmTerminalTabClose: Schema.Boolean.pipe(withDefaults(() => true)),
   diffWordWrap: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -2799,14 +2802,18 @@ export function resolveAssistantDeliveryMode(
 
 /**
  * Resolves the dispatch mode for a composer submit. The preference applies only
- * while a turn is live; Ctrl/Cmd+Enter temporarily selects the opposite mode.
+ * while a turn is live or about to start; Ctrl/Cmd+Enter temporarily selects
+ * the opposite mode. A turn this composer just sent counts as live: in the gap
+ * before it starts (or while a steer restarts it) a message would otherwise
+ * fall back to the queue and wait for the whole turn, even with steer chosen.
  */
 export function resolveFollowUpDispatchMode(input: {
   behavior: FollowUpBehavior;
   hasLiveTurn: boolean;
+  turnStarting?: boolean;
   useOppositeBehavior?: boolean;
 }): FollowUpBehavior {
-  if (!input.hasLiveTurn) {
+  if (!input.hasLiveTurn && !input.turnStarting) {
     return "queue";
   }
   if (!input.useOppositeBehavior) {

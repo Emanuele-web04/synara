@@ -27,6 +27,7 @@ import {
   ProjectId,
   type ProjectAgentOverview,
   type ServerConfig,
+  type ServerProviderStatus,
   type ServerSettingsPatch,
   type ServerSettingsView,
   SpaceId,
@@ -46,6 +47,7 @@ import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 import { page, userEvent } from "vitest/browser";
 import React, { Profiler, type ProfilerOnRenderCallback } from "react";
+import { flushSync } from "react-dom";
 import {
   afterAll,
   afterEach,
@@ -59,7 +61,13 @@ import {
 } from "vitest";
 import { render } from "vitest-browser-react";
 
-import { type ComposerImageAttachment, useComposerDraftStore } from "../composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  type ComposerImageAttachment,
+  flushComposerDraftStorage,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { executionStorage } from "../lib/hosts/executionStorage";
 import { deleteComposerImageBlobDatabaseForTests } from "../composerDraftStoreTestFixtures";
 import { persistComposerImageBlob } from "../lib/composerImageBlobStore";
 import {
@@ -78,6 +86,7 @@ import { extractTrailingBrowserAnnotations } from "../lib/browserAnnotations";
 import { isMacNavigatorPlatform, randomUUID } from "../lib/utils";
 import { STARRED_MODELS_STORAGE_KEY } from "../lib/starredModels";
 import { readNativeApi } from "../nativeApi";
+import { deferred } from "../lib/pullRequestReactQuery.testUtils";
 import { DEFAULT_THEME_STATE, getCodeThemeSeed } from "~/theme/theme.logic";
 import { emitWsTransportState } from "../wsTransportEvents";
 import { dispatchKanbanDraftThread } from "../lib/kanbanDispatch";
@@ -195,6 +204,20 @@ interface TestFixture {
 let fixture: TestFixture;
 const wsRequests: WsRequestEnvelope["body"][] = [];
 const wsLink = ws.link(/ws(s)?:\/\/.*/);
+
+// The open provider-status subscription, so a test can push a server snapshot the
+// way the real server does, after the client has already rendered an earlier one.
+let providerStatusStream: {
+  client: Parameters<typeof sendEffectRpcChunk>[0];
+  requestId: string;
+} | null = null;
+
+function pushProviderStatuses(providers: ServerConfig["providers"]): void {
+  if (!providerStatusStream) {
+    throw new Error("The provider status stream is not open.");
+  }
+  sendEffectRpcChunk(providerStatusStream.client, providerStatusStream.requestId, { providers });
+}
 
 interface ViewportSpec {
   name: string;
@@ -1690,6 +1713,7 @@ const worker = setupWorker(
         return;
       }
       if (method === WS_METHODS.subscribeServerProviderStatuses) {
+        providerStatusStream = { client, requestId: parsed.request.id };
         if (fixture.providerStatusesSnapshot) {
           sendEffectRpcChunk(client, parsed.request.id, {
             providers: fixture.providerStatusesSnapshot,
@@ -2417,10 +2441,12 @@ async function mountChatView(options: {
       initialEntries: [initialEntry],
     }),
   );
-  // Warm Vite's lazy route modules before timing the chat mount and hydration.
+  // Warm Vite's lazy route modules before timing the chat mount and hydration. The split
+  // surface is lazy too; a cold transform of it would count against a split test's mount wait.
   await Promise.all([
     router.loadRouteChunk(router.routesById["/_chat"]),
     router.loadRouteChunk(router.routesById["/_chat/$threadId"]),
+    import("./chat/SplitChatSurface"),
   ]);
 
   const host = createFullscreenTestHost();
@@ -2792,6 +2818,7 @@ describe("ChatView transcript geometry (full app)", () => {
     // hover card and intercept transcript clicks. Park it before mounting.
     await userEvent.hover(document.body, { position: { x: 0, y: 0 } });
     wsRequests.length = 0;
+    providerStatusStream = null;
     useComposerDraftStore.setState({
       draftsByThreadId: {},
       draftThreadsByThreadId: {},
@@ -5093,10 +5120,11 @@ describe("ChatView transcript geometry (full app)", () => {
         value: { ...api, orchestration: { ...api.orchestration, dispatchCommand } },
       });
       try {
-        for (const id of [1, 2, 3]) {
+        const autoAdvance = navigation === "auto-advance";
+        for (const id of autoAdvance ? [1, 2] : [1, 2, 3]) {
           await page.getByRole("button", { name: new RegExp(`Choice ${id}`) }).click();
           // Single-choice answers advance themselves; another Next click races the timer.
-          if (id < 3 && navigation !== "auto-advance")
+          if (id < 3 && !autoAdvance)
             await page.getByRole("button", { name: "Next question", exact: true }).first().click();
         }
         if (navigation === "custom") {
@@ -5104,7 +5132,17 @@ describe("ChatView transcript geometry (full app)", () => {
           await userEvent.keyboard("Custom answer");
         }
         const submit = page.getByRole("button", { name: "Submit answers", exact: true });
-        await expect.element(submit).toBeEnabled();
+        if (autoAdvance) {
+          // The last choice also submits on its own 200ms later. Pick it in the same task as
+          // the Submit clicks so they always land while that submit is pending; awaiting a
+          // Playwright step in between can outlast the delay on a loaded CI machine.
+          const lastChoice = page.getByRole("button", { name: /Choice 3/ });
+          await expect.element(lastChoice).toBeVisible();
+          flushSync(() => (lastChoice.element() as HTMLButtonElement).click());
+          expect((submit.element() as HTMLButtonElement).disabled).toBe(false);
+        } else {
+          await expect.element(submit).toBeEnabled();
+        }
         const button = submit.element() as HTMLButtonElement;
         button.click();
         button.click();
@@ -6097,10 +6135,12 @@ describe("ChatView transcript geometry (full app)", () => {
             expect(document.body.textContent ?? "").not.toContain("cannot switch to Claude yet.");
             expect(mounted.commands).toHaveLength(1);
           } else {
-            await vi.waitFor(() =>
-              expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-                true,
-              ),
+            await vi.waitFor(
+              () =>
+                expect(
+                  mounted.commands.some((command) => command.type === "thread.turn.start"),
+                ).toBe(true),
+              { timeout: 8_000, interval: 16 },
             );
           }
           expect(mounted.commands[0]).toMatchObject({
@@ -6151,10 +6191,12 @@ describe("ChatView transcript geometry (full app)", () => {
           ).toContain("5.5"),
         );
         releaseUpload();
-        await vi.waitFor(() =>
-          expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-            true,
-          ),
+        await vi.waitFor(
+          () =>
+            expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
+              true,
+            ),
+          { timeout: 8_000, interval: 16 },
         );
         expect(
           mounted.commands.find(
@@ -10085,6 +10127,39 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("toggles the sidebar with the save chord outside the editor", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-save-chord-sidebar" as MessageId,
+        targetText: "save chord toggles the sidebar",
+      }),
+      // No configured rules: the composer runs the shipped defaults, which is where
+      // Mod+S has to resolve to the sidebar rather than to editor.file.save.
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = { ...nextFixture.serverConfig, keybindings: [] };
+      },
+    });
+
+    try {
+      await waitForServerConfigToApply();
+      const composerEditor = await waitForComposerEditor();
+      composerEditor.focus();
+      const sidebarState = () =>
+        document.querySelector('[data-slot="sidebar"]')?.getAttribute("data-state");
+
+      await vi.waitFor(() => expect(sidebarState()).toBe("expanded"));
+
+      await dispatchConfiguredShortcutWhenReady(composerEditor, { key: "s" });
+      await vi.waitFor(() => expect(sidebarState()).toBe("collapsed"));
+
+      await dispatchConfiguredShortcutWhenReady(composerEditor, { key: "s" });
+      await vi.waitFor(() => expect(sidebarState()).toBe("expanded"));
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("opens the composer effort picker surface", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -10437,6 +10512,288 @@ describe("ChatView transcript geometry (full app)", () => {
       );
     } finally {
       await mounted.cleanup();
+    }
+  });
+
+  it("queues a send-while-running as one row and hands it to the transcript without a duplicate", async () => {
+    const prompt = "queued mid-turn prompt";
+    const dispatchBarrier = deferred<void>();
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      beforeTurnStart: () => dispatchBarrier.promise,
+    });
+    type Sample = { rows: number; bubbles: number; stopButtons: number };
+    const samples: Sample[] = [];
+    let sampleOnCommit = false;
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-queued-mid-turn-target" as MessageId,
+        targetText: "queued mid-turn target",
+        sessionStatus: "running",
+      }),
+      onRender: () => {
+        if (!sampleOnCommit) return;
+        // Runs after each commit, so this sees every state the user could have seen.
+        samples.push({
+          rows: document.querySelectorAll('[data-testid="queued-follow-up-row"]').length,
+          bubbles: [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
+            (row.textContent ?? "").includes(prompt),
+          ).length,
+          stopButtons: document.querySelectorAll('button[aria-label="Stop generation"]').length,
+        });
+      },
+    });
+    const sync = createActiveThreadSync(fixture.snapshot);
+
+    try {
+      const composerForm = await waitForElement(
+        () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+        "Unable to find composer form.",
+      );
+      const composerEditor = await waitForComposerEditor();
+      useComposerDraftStore.getState().setPrompt(THREAD_ID, prompt);
+      await vi.waitFor(() => expect(composerEditor.textContent ?? "").toContain(prompt), {
+        timeout: 8_000,
+        interval: 16,
+      });
+
+      sampleOnCommit = true;
+      composerForm.requestSubmit();
+
+      // Sending mid-turn only queues: one row, nothing in the transcript yet, and the
+      // running turn keeps its Stop control.
+      await vi.waitFor(
+        () => {
+          expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(1);
+          expect(
+            useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns,
+          ).toHaveLength(1);
+        },
+        { timeout: 8_000, interval: 16 },
+      );
+      expect(
+        [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
+          (row.textContent ?? "").includes(prompt),
+        ),
+      ).toHaveLength(0);
+      expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
+
+      // The turn ends: the queue drains the row into the transcript.
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? { ...thread.session, status: "ready", activeTurnId: null, updatedAt: isoAt(1_200) }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe("turn-queued-mid-turn"),
+          state: "completed",
+          requestedAt: isoAt(1_100),
+          startedAt: isoAt(1_100),
+          completedAt: isoAt(1_200),
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(1_200),
+      }));
+
+      await vi.waitFor(
+        () => {
+          expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(0);
+          expect(
+            [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
+              (row.textContent ?? "").includes(prompt),
+            ),
+          ).toHaveLength(1);
+        },
+        { timeout: 8_000, interval: 16 },
+      );
+      // A page hide can flush storage before the server acknowledges the send.
+      flushComposerDraftStorage();
+      const persistedBeforeAck = executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      expect(persistedBeforeAck).toContain(prompt);
+      expect(
+        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns,
+      ).toHaveLength(1);
+
+      dispatchBarrier.resolve();
+      await vi.waitFor(() => {
+        expect(
+          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns ?? [],
+        ).toHaveLength(0);
+      });
+      expect(executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(prompt);
+      sampleOnCommit = false;
+
+      const queuedRowAndBubble = samples.filter((sample) => sample.rows > 0 && sample.bubbles > 0);
+      expect(
+        queuedRowAndBubble,
+        `message rendered in the composer and the transcript at once: ${JSON.stringify(samples)}`,
+      ).toHaveLength(0);
+      // The transcript row appears exactly once, and the queued row leaves exactly once.
+      expect(
+        samples.filter(
+          (sample, index) => index > 0 && sample.bubbles > samples[index - 1]!.bubbles,
+        ),
+      ).toHaveLength(1);
+      expect(
+        samples.filter((sample, index) => index > 0 && sample.rows < samples[index - 1]!.rows),
+      ).toHaveLength(1);
+      // The send never drops the running turn's Stop control.
+      expect(samples.every((sample) => sample.stopButtons <= 1)).toBe(true);
+      expect(samples.some((sample) => sample.stopButtons === 1)).toBe(true);
+
+      // Nothing remounted: the composer form and editor are the original nodes.
+      expect(composerForm.isConnected).toBe(true);
+      expect(composerEditor.isConnected).toBe(true);
+      expect(document.querySelectorAll('form[data-chat-composer-form="true"]')).toHaveLength(1);
+    } finally {
+      dispatchBarrier.resolve();
+      await mounted.cleanup();
+      restoreNativeApi();
+    }
+  });
+
+  it("keeps the composer's Stop control through a steer's interrupt gap", async () => {
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ followUpBehavior: "steer" }));
+    const prompt = "steer mid-turn prompt";
+    // A live session on a provider without native mid-turn steering: the server
+    // interrupts the running turn before it re-dispatches the steer, and the
+    // client holds the queue through that gap.
+    const cursorSelection = { provider: "cursor", model: "auto" } as const;
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-steer-gap-target" as MessageId,
+      targetText: "steer gap target",
+      sessionStatus: "running",
+      modelSelection: cursorSelection,
+    });
+    const restoreNativeApi = installDeterministicSendNativeApi();
+    type Sample = { stopButtons: number; sendButtons: number; rowCount: number };
+    const samples: Sample[] = [];
+    let sampleOnCommit = false;
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        threads: snapshot.threads.map((thread) =>
+          thread.id === THREAD_ID && thread.session
+            ? {
+                ...thread,
+                modelSelection: cursorSelection,
+                session: { ...thread.session, providerName: "cursor" },
+              }
+            : thread,
+        ),
+      },
+      configureFixture: (nextFixture) => {
+        const providers: ServerConfig["providers"] = [
+          ...nextFixture.serverConfig.providers,
+          {
+            provider: "cursor",
+            instanceId: "cursor",
+            driver: "cursor",
+            status: "ready",
+            available: true,
+            authStatus: "authenticated",
+            checkedAt: NOW_ISO,
+          },
+        ];
+        nextFixture.serverConfig = { ...nextFixture.serverConfig, providers };
+        nextFixture.providerStatusesSnapshot = providers;
+      },
+      onRender: () => {
+        if (!sampleOnCommit) return;
+        samples.push({
+          stopButtons: document.querySelectorAll('button[aria-label="Stop generation"]').length,
+          sendButtons: document.querySelectorAll('button[aria-label="Send message"]').length,
+          rowCount: document.querySelectorAll('[data-testid="queued-follow-up-row"]').length,
+        });
+      },
+    });
+    const sync = createActiveThreadSync(fixture.snapshot);
+
+    try {
+      const composerForm = await waitForElement(
+        () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+        "Unable to find composer form.",
+      );
+      const composerEditor = await waitForComposerEditor();
+      useComposerDraftStore.getState().setPrompt(THREAD_ID, prompt);
+      await vi.waitFor(() => expect(composerEditor.textContent ?? "").toContain(prompt), {
+        timeout: 8_000,
+        interval: 16,
+      });
+
+      sampleOnCommit = true;
+      composerForm.requestSubmit();
+
+      await vi.waitFor(
+        () => {
+          expect(
+            wsRequests.some((request) => readDispatchedCommand(request)?.dispatchMode === "steer"),
+            "steer should dispatch a steered turn start",
+          ).toBe(true);
+        },
+        { timeout: 8_000, interval: 16 },
+      );
+
+      // The steer interrupt lands: no live turn for a moment while the provider
+      // restarts. The composer must keep Stop instead of flashing an idle Send.
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? { ...thread.session, status: "ready", activeTurnId: null, updatedAt: isoAt(1_250) }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe("turn-steer-before"),
+          state: "completed",
+          requestedAt: isoAt(1_100),
+          startedAt: isoAt(1_100),
+          completedAt: isoAt(1_250),
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(1_250),
+      }));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+      expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
+      expect(document.querySelector('button[aria-label="Send message"]')).toBeNull();
+
+      // The steered turn goes live; Stop stays put.
+      sync.syncActiveThread((thread) => ({
+        ...thread,
+        session: thread.session
+          ? {
+              ...thread.session,
+              status: "running",
+              activeTurnId: TurnId.makeUnsafe("turn-steer-after"),
+              updatedAt: isoAt(1_300),
+            }
+          : null,
+        latestTurn: {
+          turnId: TurnId.makeUnsafe("turn-steer-after"),
+          state: "running",
+          requestedAt: isoAt(1_300),
+          startedAt: isoAt(1_300),
+          completedAt: null,
+          assistantMessageId: null,
+        },
+        updatedAt: isoAt(1_300),
+      }));
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+      sampleOnCommit = false;
+
+      expect(document.querySelector('button[aria-label="Stop generation"]')).not.toBeNull();
+      expect(
+        samples.filter((sample) => sample.sendButtons > 0),
+        `an idle send button appeared mid-steer: ${JSON.stringify(samples)}`,
+      ).toHaveLength(0);
+      expect(samples.every((sample) => sample.stopButtons > 0)).toBe(true);
+      // The steer never re-enters the queue it came from.
+      expect(samples.every((sample) => sample.rowCount === 0)).toBe(true);
+      expect(composerForm.isConnected).toBe(true);
+      expect(composerEditor.isConnected).toBe(true);
+    } finally {
+      await mounted.cleanup();
+      restoreNativeApi();
+      localStorage.removeItem("synara:app-settings:v1");
     }
   });
 
@@ -11044,46 +11401,68 @@ describe("ChatView transcript geometry (full app)", () => {
     );
 
     it("preserves the last queued item and stop hold when Steer fails", async () => {
-      let releaseSend!: () => void;
-      const sendBarrier = new Promise<void>((resolve) => {
-        releaseSend = resolve;
-      });
+      const sendBarrier = deferred<void>();
+      let rejectFirstStart = true;
       const restoreNativeApi = installDeterministicSendNativeApi({
-        beforeTurnStart: () => sendBarrier,
-        rejectTurnStart: true,
+        beforeTurnStart: async () => {
+          await sendBarrier.promise;
+          if (rejectFirstStart) {
+            rejectFirstStart = false;
+            throw new Error("Turn start failed for test.");
+          }
+        },
       });
       const mounted = await mountPausedQueue();
-      const originalQueue =
-        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]!.queuedTurns;
+      const readDraft = () => useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
+      const originalQueue = readDraft()!.queuedTurns;
+      const queuedRows = () => document.querySelectorAll('[data-testid="queued-follow-up-row"]');
+      const transcriptRows = () =>
+        [...document.querySelectorAll('[data-message-role="user"]')].filter((row) =>
+          (row.textContent ?? "").includes(queuedPrompt),
+        );
+      const matchingStarts = () =>
+        wsRequests.filter((request) => turnStartText(request)?.includes(queuedPrompt));
       try {
         const steer = page.getByRole("button", { name: "Steer", exact: true }).first();
         await steer.click();
-        await vi.waitFor(() => expect(sentQueuedPrompt()).toBe(true));
-        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns).toEqual(
-          originalQueue,
-        );
-        expect(
-          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queueStoppedTurnId,
-        ).toBe(stoppedTurnId);
+        await vi.waitFor(() => {
+          expect(matchingStarts()).toHaveLength(1);
+          expect(queuedRows()).toHaveLength(0);
+          expect(transcriptRows()).toHaveLength(1);
+        });
+        // Keep the backing queue and Stop hold until the in-flight steer is acknowledged.
+        expect(readDraft()?.queuedTurns).toEqual(originalQueue);
+        expect(readDraft()?.queueStoppedTurnId).toBe(stoppedTurnId);
+        flushComposerDraftStorage();
+        expect(executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain(queuedPrompt);
         const acquired = tryBeginQueuedComposerAutoDispatch(THREAD_ID);
         if (acquired) endQueuedComposerAutoDispatch(THREAD_ID);
         expect(acquired).toBe(false);
-        await steer.click();
-        expect(
-          wsRequests.filter((request) => turnStartText(request)?.includes(queuedPrompt)),
-        ).toHaveLength(1);
-        releaseSend();
-        await vi.waitFor(() =>
-          expect(document.body.textContent).toContain("Turn start failed for test."),
+
+        sendBarrier.resolve();
+        await vi.waitFor(() => {
+          expect(document.body.textContent).toContain("Turn start failed for test.");
+          expect(queuedRows()).toHaveLength(1);
+          expect(transcriptRows()).toHaveLength(0);
+        });
+        expect(readDraft()?.queuedTurns).toEqual(originalQueue);
+        expect(readDraft()?.queueStoppedTurnId).toBe(stoppedTurnId);
+        expect(matchingStarts()).toHaveLength(1);
+
+        await page.getByRole("button", { name: "Resume", exact: true }).click();
+        await vi.waitFor(
+          () => {
+            expect(matchingStarts()).toHaveLength(2);
+            expect(readDraft()?.queuedTurns ?? []).toHaveLength(0);
+            expect(readDraft()?.queueStoppedTurnId ?? null).toBeNull();
+            expect(queuedRows()).toHaveLength(0);
+            expect(transcriptRows()).toHaveLength(1);
+          },
+          { timeout: 8_000, interval: 16 },
         );
-        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns).toEqual(
-          originalQueue,
-        );
-        expect(
-          useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queueStoppedTurnId,
-        ).toBe(stoppedTurnId);
+        expect(executionStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(queuedPrompt);
       } finally {
-        releaseSend();
+        sendBarrier.resolve();
         await mounted.cleanup();
         restoreNativeApi();
       }
@@ -11114,6 +11493,61 @@ describe("ChatView transcript geometry (full app)", () => {
           wsRequests.filter((request) => turnStartText(request)?.includes(queuedPrompt)),
         ).toHaveLength(1);
       } finally {
+        await mounted.cleanup();
+        restoreNativeApi();
+      }
+    });
+
+    it("restores a rejected mid-queue steer to its place", async () => {
+      let releaseSend!: () => void;
+      const sendBarrier = new Promise<void>((resolve) => {
+        releaseSend = resolve;
+      });
+      const restoreNativeApi = installDeterministicSendNativeApi({
+        beforeTurnStart: () => sendBarrier,
+        rejectTurnStart: true,
+      });
+      const mounted = await mountPausedQueue();
+      const firstQueued =
+        useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]!.queuedTurns[0]!;
+      const secondEntry = createQueuedChatTurn({ id: "queue-mid-2", prompt: "second queued item" });
+      const thirdEntry = createQueuedChatTurn({ id: "queue-mid-3", prompt: "third queued item" });
+      try {
+        useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, secondEntry);
+        useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, thirdEntry);
+        await vi.waitFor(
+          () =>
+            expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(
+              3,
+            ),
+          { timeout: 8_000, interval: 16 },
+        );
+
+        await page.getByRole("button", { name: "Steer", exact: true }).nth(2).click();
+        await vi.waitFor(
+          () =>
+            expect(
+              wsRequests.some(
+                (request) => turnStartText(request)?.includes("third queued item") === true,
+              ),
+            ).toBe(true),
+          { timeout: 8_000, interval: 16 },
+        );
+        expect(document.querySelectorAll('[data-testid="queued-follow-up-row"]')).toHaveLength(2);
+
+        releaseSend();
+        await vi.waitFor(() =>
+          expect(document.body.textContent).toContain("Turn start failed for test."),
+        );
+
+        // The rejected turn returns to its own place, not to the head of the queue.
+        expect(
+          useComposerDraftStore
+            .getState()
+            .draftsByThreadId[THREAD_ID]?.queuedTurns.map((turn) => turn.id),
+        ).toEqual([firstQueued.id, secondEntry.id, thirdEntry.id]);
+      } finally {
+        releaseSend();
         await mounted.cleanup();
         restoreNativeApi();
       }
@@ -17873,5 +18307,68 @@ describe("ChatView transcript geometry (full app)", () => {
         }
       },
     );
+  });
+
+  // Issue #959: a startup probe times out and warns, then the same provider answers
+  // ready on a later poll. The warning is raised from the provider status stream, so
+  // that stream - not a timer - has to withdraw it, and the user can dismiss it while
+  // it shows.
+  const TIMEOUT_WARNING =
+    "Could not verify Codex authentication status. Timed out while running command.";
+
+  const timeoutWarning = {
+    provider: "codex",
+    instanceId: "codex",
+    driver: "codex",
+    status: "warning",
+    available: true,
+    authStatus: "unknown",
+    checkedAt: NOW_ISO,
+    message: TIMEOUT_WARNING,
+  } satisfies ServerProviderStatus;
+
+  const recovered = {
+    provider: "codex",
+    instanceId: "codex",
+    driver: "codex",
+    status: "ready",
+    available: true,
+    authStatus: "authenticated",
+    supportsAutoRuntimeMode: true,
+    checkedAt: new Date(BASE_TIME_MS + 5_000).toISOString(),
+  } satisfies ServerProviderStatus;
+
+  it("withdraws a provider health warning when the same provider reports ready", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-provider-health" as MessageId,
+        targetText: "provider health warning",
+      }),
+      configureFixture: (nextFixture) => {
+        nextFixture.serverConfig = { ...nextFixture.serverConfig, providers: [timeoutWarning] };
+        nextFixture.providerStatusesSnapshot = [timeoutWarning];
+      },
+    });
+
+    try {
+      await expect.element(page.getByText(TIMEOUT_WARNING)).toBeVisible();
+      // The initial configuration can render the warning before the stream opens.
+      await vi.waitFor(() => expect(providerStatusStream).not.toBeNull());
+
+      // The status stream withdraws the warning when the provider recovers.
+      pushProviderStatuses([recovered]);
+      await expect.element(page.getByText(TIMEOUT_WARNING)).not.toBeInTheDocument();
+
+      // A later probe times out again: it warns again, and the warning can be dismissed.
+      pushProviderStatuses([
+        { ...timeoutWarning, checkedAt: new Date(BASE_TIME_MS + 10_000).toISOString() },
+      ]);
+      await expect.element(page.getByText(TIMEOUT_WARNING)).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss provider status" }).click();
+      await expect.element(page.getByText(TIMEOUT_WARNING)).not.toBeInTheDocument();
+    } finally {
+      await mounted.cleanup();
+    }
   });
 });

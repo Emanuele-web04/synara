@@ -20,6 +20,7 @@ import { resolveProviderSendAvailabilityWithRefresh } from "~/lib/providerAvaila
 import { newMessageId, randomUUID } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { resolveFollowUpDispatchMode } from "../../appSettings";
+import { cloneComposerImageAttachment } from "../../composerDraftDomain";
 import {
   stageQueuedComposerImageBlobs,
   useComposerDraftStore,
@@ -101,6 +102,7 @@ function notifyBlockedComposerSend(threadId: ThreadId, reason: BlockedComposerSe
 export function useChatTurnSubmission({
   threadId,
   hasLiveTurn,
+  isAwaitingTurnStart,
   steerFollowUps: steerFollowUpsOption,
   canSendWithProviderHandoff,
   prepareProviderHandoffForSend,
@@ -289,6 +291,7 @@ export function useChatTurnSubmission({
             resolveFollowUpDispatchMode({
               behavior: settings.followUpBehavior,
               hasLiveTurn,
+              turnStarting: isAwaitingTurnStart,
             }));
       e?.preventDefault();
       const api = readNativeApi();
@@ -936,14 +939,22 @@ export function useChatTurnSubmission({
       void turnAttachmentsPromise.catch(() => undefined);
       const optimisticAttachments = [
         ...composerAssistantSelectionsSnapshot,
-        ...composerImagesSnapshot.map((image) => ({
-          type: "image" as const,
-          id: image.id,
-          name: image.name,
-          mimeType: image.mimeType,
-          sizeBytes: image.sizeBytes,
-          previewUrl: image.previewUrl,
-        })),
+        ...composerImagesSnapshot.map((image) => {
+          // The queue and the optimistic transcript have independent preview lifetimes.
+          const preview = queuedChatTurn === null ? image : cloneComposerImageAttachment(image);
+          const sharesQueuedBlob =
+            queuedChatTurn !== null &&
+            preview.previewUrl === image.previewUrl &&
+            image.previewUrl.startsWith("blob:");
+          return {
+            type: "image" as const,
+            id: image.id,
+            name: image.name,
+            mimeType: image.mimeType,
+            sizeBytes: image.sizeBytes,
+            ...(sharesQueuedBlob ? {} : { previewUrl: preview.previewUrl }),
+          };
+        }),
         ...composerFilesSnapshot.map((file) => ({
           type: "file" as const,
           id: file.id,
@@ -971,6 +982,7 @@ export function useChatTurnSubmission({
           role: "user",
           text: outgoingMessageText,
           dispatchMode,
+          ...(queuedChatTurn === null ? {} : { queuedTurnId: queuedChatTurn.id }),
           ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
           ...(mentionedSkillsForSend.length > 0 ? { skills: mentionedSkillsForSend } : {}),
           ...(mentionedPluginMentionsForSend.length > 0
@@ -1076,14 +1088,13 @@ export function useChatTurnSubmission({
       });
       // A message the user sends by hand (or steers from the queue) resumes a queue
       // paused by Stop; it goes first and the queue follows once its turn ends.
-      if (sent) {
-        resumeQueueAfterSend?.();
-      }
+      if (sent) resumeQueueAfterSend?.();
       return sent;
     },
     [
       threadId,
       hasLiveTurn,
+      isAwaitingTurnStart,
       steerFollowUps,
       lateComposerSendHandlersRef,
       activeThread,

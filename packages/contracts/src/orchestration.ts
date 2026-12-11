@@ -973,6 +973,10 @@ export const OrchestrationLatestTurn = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  // The user message that requested this turn. A turn can terminate before it
+  // produces any assistant message (provider/model failure), so this is the only
+  // durable link from that message to the turn it started.
+  pendingMessageId: Schema.optional(Schema.NullOr(MessageId)),
   assistantMessageId: Schema.NullOr(MessageId),
   sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
 });
@@ -3393,6 +3397,8 @@ export const OrchestrationPrepareQuitResumeInput = Schema.Struct({
     Schema.isMinLength(1),
     Schema.isMaxLength(QUIT_RESUME_MAX_THREADS),
   ),
+  /** False records an intentional shutdown without scheduling any continuation. */
+  resume: Schema.optional(Schema.Boolean),
   /** User-turn text dispatched on each recorded thread at the next server start. */
   continuationPrompt: TrimmedNonEmptyString.check(Schema.isMaxLength(QUIT_RESUME_MAX_PROMPT_CHARS)),
 });

@@ -8,6 +8,7 @@ import {
   DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR,
   resolveMacDesktopTopBarTrafficLightGutterCssPx,
 } from "@synara/shared/desktopChrome";
+import type { DesktopWindowState } from "@synara/contracts";
 import { useLayoutEffect } from "react";
 
 import { useOptionalSidebar } from "~/components/ui/sidebar";
@@ -25,6 +26,7 @@ import { isMacNavigatorPlatform } from "~/lib/utils";
  * retuning via {@link DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR}.
  */
 export const DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS = "desktop-top-bar-traffic-light-gutter";
+export const MACOS_FULLSCREEN_ATTRIBUTE = "data-macos-fullscreen";
 
 /**
  * Marks a route's top bar: route headers sit on the shell band
@@ -96,8 +98,8 @@ function applyTrafficLightGutterCssVar(zoomFactor: number): void {
 }
 
 /**
- * Keeps the leading gutter CSS variable in step with the controls at the window's
- * top-left: the macOS traffic lights (aligned with Electron page zoom), or the caption
+ * Keeps the leading gutter in step with the controls at the window's
+ * top-left: the macOS traffic lights (tracked through fullscreen and zoom), or the caption
  * buttons a Linux desktop layout puts there. Mount once near the app root (see `__root.tsx`).
  */
 export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
@@ -125,7 +127,25 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
 
     applyTrafficLightGutterCssVar(readDesktopZoomFactor());
 
-    const unsubscribe = subscribeDesktopZoomFactor(applyTrafficLightGutterCssVar);
+    const unsubscribeZoom = subscribeDesktopZoomFactor(applyTrafficLightGutterCssVar);
+    const root = document.documentElement;
+    const controls = window.desktopBridge?.windowControls;
+    let receivedWindowEvent = false;
+    let disposed = false;
+    const applyWindowState = ({ isFullscreen }: DesktopWindowState) => {
+      root.toggleAttribute(MACOS_FULLSCREEN_ATTRIBUTE, isFullscreen);
+    };
+    const unsubscribeWindow = controls?.onState((state) => {
+      receivedWindowEvent = true;
+      applyWindowState(state);
+    });
+    // A live transition outranks a possibly stale startup snapshot.
+    void controls?.getState().then(
+      (state) => {
+        if (!disposed && !receivedWindowEvent) applyWindowState(state);
+      },
+      () => {},
+    );
 
     // Preload can attach after the first layout pass; re-apply on the next frame.
     const frame = requestAnimationFrame(() => {
@@ -134,8 +154,11 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
 
     return () => {
       cancelAnimationFrame(frame);
-      unsubscribe();
-      document.documentElement.style.removeProperty(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR);
+      disposed = true;
+      unsubscribeZoom();
+      unsubscribeWindow?.();
+      root.removeAttribute(MACOS_FULLSCREEN_ATTRIBUTE);
+      root.style.removeProperty(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR);
     };
   }, [isMacDesktop]);
 }

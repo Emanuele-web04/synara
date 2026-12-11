@@ -3,7 +3,7 @@
 //          it changes, so going between the single chat surface and a split view does not
 //          remount the chat.
 // Layer: Chat surface primitive
-// Exports: ChatPaneKeepAliveProvider, KeptChatPane, ChatPaneBody
+// Exports: ChatPaneKeepAliveProvider, KeptChatPane, KeptChatPanesHold, ChatPaneBody
 
 import {
   createContext,
@@ -25,6 +25,7 @@ import { SidebarInset } from "../ui/sidebar";
 
 // A released pane waits this long for another slot to adopt it before it is unmounted. The
 // single/split swap happens inside one commit; the grace only covers a swap that takes two.
+// A swap that suspends first holds released panes with KeptChatPanesHold instead.
 const ORPHAN_GRACE_MS = 50;
 
 interface KeptPane {
@@ -34,6 +35,8 @@ interface KeptPane {
   host: HTMLDivElement;
   content: ReactNode;
   listeners: Set<() => void>;
+  // Released by its slot and not yet adopted by another one.
+  orphaned: boolean;
   orphanTimer: number | null;
   // Scroll positions taken when the pane left its slot, put back once it sits in the next
   // one. Chromium drops them when a node is moved twice before a layout (slot to parking to
@@ -59,6 +62,7 @@ interface ChatPaneKeepAlive {
   claim: (slotKey: string, threadId: string | null) => KeptPane;
   place: (pane: KeptPane, placeholder: HTMLElement) => void;
   release: (pane: KeptPane) => void;
+  hold: () => () => void;
 }
 
 const ChatPaneKeepAliveContext = createContext<ChatPaneKeepAlive | null>(null);
@@ -114,6 +118,7 @@ function KeptPaneContent({ pane }: { pane: KeptPane }) {
 export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode }) {
   const panesRef = useRef<KeptPane[]>([]);
   const nextIdRef = useRef(0);
+  const holdsRef = useRef(0);
   const parkingRef = useRef<HTMLDivElement>(null);
   const [panes, setPanes] = useState<readonly KeptPane[]>([]);
 
@@ -125,6 +130,15 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
         pane.orphanTimer = null;
       }
     };
+    const scheduleDisposal = (pane: KeptPane) => {
+      cancelDisposal(pane);
+      pane.orphanTimer = window.setTimeout(() => {
+        pane.orphanTimer = null;
+        panesRef.current = panesRef.current.filter((entry) => entry !== pane);
+        publish();
+        pane.host.remove();
+      }, ORPHAN_GRACE_MS);
+    };
     return {
       claim: (slotKey, threadId) => {
         const existing =
@@ -133,11 +147,10 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
           // this chat changed, the chat did not.
           (threadId === null
             ? undefined
-            : panesRef.current.find(
-                (pane) => pane.orphanTimer !== null && pane.threadId === threadId,
-              ));
+            : panesRef.current.find((pane) => pane.orphaned && pane.threadId === threadId));
         if (existing) {
           cancelDisposal(existing);
+          existing.orphaned = false;
           existing.slotKey = slotKey;
           return existing;
         }
@@ -150,6 +163,7 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
           host,
           content: null,
           listeners: new Set(),
+          orphaned: false,
           orphanTimer: null,
           scrollOffsets: null,
           focus: null,
@@ -237,13 +251,26 @@ export function ChatPaneKeepAliveProvider({ children }: { children: ReactNode })
         if (parkingRef.current) {
           moveInto(parkingRef.current, pane.host);
         }
-        cancelDisposal(pane);
-        pane.orphanTimer = window.setTimeout(() => {
-          pane.orphanTimer = null;
-          panesRef.current = panesRef.current.filter((entry) => entry !== pane);
-          publish();
-          pane.host.remove();
-        }, ORPHAN_GRACE_MS);
+        pane.orphaned = true;
+        if (holdsRef.current === 0) {
+          scheduleDisposal(pane);
+        } else {
+          cancelDisposal(pane);
+        }
+      },
+      hold: () => {
+        holdsRef.current += 1;
+        for (const pane of panesRef.current) {
+          cancelDisposal(pane);
+        }
+        return () => {
+          holdsRef.current -= 1;
+          if (holdsRef.current > 0) return;
+          // Runs before the slots of the commit that ends the hold claim their panes.
+          for (const pane of panesRef.current) {
+            if (pane.orphaned) scheduleDisposal(pane);
+          }
+        };
       },
     };
   }, []);
@@ -327,6 +354,17 @@ export function KeptChatPane({
     return <>{children}</>;
   }
   return <div ref={placeholderRef} className="contents" />;
+}
+
+/**
+ * Render as the Suspense fallback of a surface that shows kept panes. While it is shown,
+ * released panes wait for that surface however long it takes to load and render, so a swap
+ * that suspends keeps the chat it shows like a swap inside one commit does.
+ */
+export function KeptChatPanesHold() {
+  const keepAlive = useContext(ChatPaneKeepAliveContext);
+  useLayoutEffect(() => keepAlive?.hold(), [keepAlive]);
+  return null;
 }
 
 /**

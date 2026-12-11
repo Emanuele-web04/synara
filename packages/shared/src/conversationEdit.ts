@@ -1,7 +1,7 @@
 // FILE: conversationEdit.ts
 // Purpose: Shared policy for deciding whether a user message can be edited and replayed.
 // Layer: Shared orchestration utility
-// Exports: collectTailTurnIds, resolveTailUserMessageEditTarget, resolveLatestTailUserMessageEditTarget
+// Exports: collectTailTurnIds, failedTailTurnHintFor, resolveTailUserMessageEditTarget, resolveLatestTailUserMessageEditTarget
 
 type TurnMessageLike<TTurnId extends string = string> = {
   readonly id: string;
@@ -36,6 +36,43 @@ export type TailUserMessageEditTarget =
         | "missing-turn-metadata"
         | "spans-multiple-turns";
     };
+
+/** The turn a tail prompt started when that turn settled without assistant output. */
+export type FailedTailTurnHint = {
+  readonly turnId: string;
+  readonly pendingMessageId: string;
+};
+
+// A turn can fail after it starts (model unavailable, provider error) before it
+// produces any assistant message. The user message it was started from keeps
+// `turnId: null`, so message-only tail resolution reports `missing-turn-metadata`
+// even though the turn exists and can be rolled back. Derive that missing link
+// from the settled turn so edit-and-resend can replay the prompt instead.
+export function failedTailTurnHintFor(
+  turn:
+    | {
+        readonly turnId: string;
+        readonly state: string;
+        readonly assistantMessageId: string | null | undefined;
+        readonly pendingMessageId?: string | null | undefined;
+      }
+    | null
+    | undefined,
+): FailedTailTurnHint | null {
+  if (!turn) {
+    return null;
+  }
+  if (turn.state !== "error" && turn.state !== "interrupted") {
+    return null;
+  }
+  if (turn.assistantMessageId != null) {
+    return null;
+  }
+  if (turn.pendingMessageId == null) {
+    return null;
+  }
+  return { turnId: turn.turnId, pendingMessageId: turn.pendingMessageId };
+}
 
 function isNativeEditableSource(source: string | undefined): boolean {
   return source === undefined || source === "native";
@@ -79,6 +116,7 @@ export function resolveTailUserMessageEditTarget(input: {
   readonly messages: ReadonlyArray<EditableMessageLike>;
   readonly messageId: string;
   readonly activeTurnId?: string | null | undefined;
+  readonly failedTailTurn?: FailedTailTurnHint | null | undefined;
 }): TailUserMessageEditTarget {
   const messageIndex = input.messages.findIndex((message) => message.id === input.messageId);
   if (messageIndex < 0) {
@@ -131,12 +169,24 @@ export function resolveTailUserMessageEditTarget(input: {
     };
   }
 
+  if (input.failedTailTurn?.pendingMessageId === message.id) {
+    return {
+      editable: true,
+      messageId: message.id,
+      messageIndex,
+      mode: "rollback",
+      rollbackTurnCount: 1,
+      removedTurnIds: [input.failedTailTurn.turnId],
+    };
+  }
+
   return { editable: false, reason: "missing-turn-metadata" };
 }
 
 export function resolveLatestTailUserMessageEditTarget(input: {
   readonly messages: ReadonlyArray<EditableMessageLike>;
   readonly activeTurnId?: string | null | undefined;
+  readonly failedTailTurn?: FailedTailTurnHint | null | undefined;
 }): TailUserMessageEditTarget {
   const latestNativeUserIndex = findLatestConversationUserMessageIndex(input.messages);
   const latestNativeUserMessage = input.messages[latestNativeUserIndex];
@@ -147,5 +197,6 @@ export function resolveLatestTailUserMessageEditTarget(input: {
     messages: input.messages,
     messageId: latestNativeUserMessage.id,
     activeTurnId: input.activeTurnId,
+    failedTailTurn: input.failedTailTurn,
   });
 }

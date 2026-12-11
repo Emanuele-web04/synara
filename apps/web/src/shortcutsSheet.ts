@@ -255,6 +255,16 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Open or hide a side chat beside the main conversation.",
   },
   {
+    command: "rightDock.toggle",
+    label: "Toggle right dock",
+    description: "Show or hide the right dock with its last active pane.",
+  },
+  {
+    command: "rightDock.terminal",
+    label: "Terminal beside chat",
+    description: "Open a terminal in the right dock beside the chat, or hide the dock.",
+  },
+  {
     command: "browser.toggle",
     label: "Toggle browser",
     description: "Reveal the built-in browser panel for the active thread.",
@@ -322,11 +332,6 @@ const AVAILABLE_NOW_DEFINITIONS: readonly ShortcutDefinition[] = [
     description: "Send the current thread or workspace target to your preferred editor.",
   },
   {
-    command: "editor.file.save",
-    label: "Save file",
-    description: "Write the focused editor's unsaved changes back to disk.",
-  },
-  {
     command: "git.commitAndPush",
     label: "Commit and push",
     description: "Commit pending changes and push the active thread's repo.",
@@ -366,6 +371,13 @@ const WORKSPACE_DEFINITIONS: readonly ShortcutDefinition[] = [
 ] as const;
 
 // Run by the in-app code editor while it has focus; listed in their own sheet section.
+// Saving exists in both editor engines, so it is listed whatever native editing is set to.
+const EDITOR_SAVE_DEFINITION: ShortcutDefinition = {
+  command: "editor.file.save",
+  label: "Save file",
+  description: "Write the focused editor's unsaved changes back to disk.",
+};
+
 const CODE_EDITOR_DEFINITIONS: readonly ShortcutDefinition[] = [
   {
     command: "editor.commands",
@@ -491,7 +503,10 @@ export function listShortcutEditorDefinitions(): ShortcutEditorDefinition[] {
           !numberedFamilyCommands.has(definition.command as KeybindingCommand),
       ),
     ),
-    ...(NATIVE_EDITOR_ON ? singleCommandEditorDefinitions(CODE_EDITOR_DEFINITIONS) : []),
+    ...singleCommandEditorDefinitions([
+      EDITOR_SAVE_DEFINITION,
+      ...(NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : []),
+    ]),
     ...singleCommandEditorDefinitions(WORKSPACE_DEFINITIONS),
     {
       id: "thread.jump",
@@ -709,10 +724,10 @@ export function buildShortcutSheetSections(
   // The editor runs these only while it has focus, which the terminal then does not.
   // Stable edits with the Pierre engine, which has none of these commands.
   const codeEditorEntries = definitionsToEntries(
-    NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : [],
+    [EDITOR_SAVE_DEFINITION, ...(NATIVE_EDITOR_ON ? CODE_EDITOR_DEFINITIONS : [])],
     options.keybindings,
     options.platform,
-    { ...options.context, terminalFocus: false },
+    { ...options.context, terminalFocus: false, editorFocus: true },
   );
   if (codeEditorEntries.length > 0) {
     sections.push({

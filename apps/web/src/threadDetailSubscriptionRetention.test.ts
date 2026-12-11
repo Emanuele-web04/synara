@@ -668,6 +668,59 @@ describe("threadDetailSubscriptionRetention", () => {
     ]);
   });
 
+  it("leases a mate chat on the Mates page only when it is named visible", () => {
+    // The Mates page shows a mate's chat without a $threadId route. Counted only as retained,
+    // it loses every slot to running threads, so its detail never loads: the chat shows only
+    // the task cards that come from the mates store.
+    const running = Array.from({ length: WS_STREAM_LIMITS.threadPerClient }, (_, index) =>
+      ThreadId.makeUnsafe(`running-${index}`),
+    );
+    const mateChat = ThreadId.makeUnsafe("mate-chat");
+    for (const threadId of [...running, mateChat]) {
+      registerIdleSidebarThread(threadId);
+    }
+    const summaries = useStore.getState().sidebarThreadSummaryById;
+    useStore.setState({
+      sidebarThreadSummaryById: {
+        ...summaries,
+        ...Object.fromEntries(
+          running.map((threadId) => [
+            threadId,
+            {
+              ...summaries[threadId]!,
+              latestTurn: {
+                turnId: TurnId.makeUnsafe(`turn-${threadId}`),
+                state: "running" as const,
+                requestedAt: "2026-01-01T00:00:00.000Z",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                completedAt: null,
+                assistantMessageId: null,
+              },
+            },
+          ]),
+        ),
+      },
+    });
+    // The mate chat is the one the user opened last.
+    const retained = [mateChat, ...running];
+    const serverThreadIds = new Set(retained);
+
+    const offScreen = resolveThreadDetailSubscriptionLeaseIds({
+      visibleThreadIds: [],
+      retainedThreadIds: retained,
+      serverThreadIds,
+    });
+    expect(offScreen).not.toContain(mateChat);
+
+    const onScreen = resolveThreadDetailSubscriptionLeaseIds({
+      visibleThreadIds: [mateChat],
+      retainedThreadIds: retained,
+      serverThreadIds,
+    });
+    expect(onScreen[0]).toBe(mateChat);
+    expect(onScreen).toHaveLength(WS_STREAM_LIMITS.threadPerClient);
+  });
+
   it("leases background work ahead of sessions that are only alive", () => {
     // Every live session reads as eviction-unsafe, so without a narrower tier a
     // thread whose tasks still run competes with idle ready sessions on

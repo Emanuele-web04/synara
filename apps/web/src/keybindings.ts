@@ -111,6 +111,11 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     whenAst: whenModChordAllowed,
   },
   {
+    command: "rightDock.terminal",
+    shortcut: commandShortcut("j", { altKey: true }),
+    whenAst: whenModChordAllowed,
+  },
+  {
     command: "sidebar.activity",
     shortcut: commandShortcut("u", { altKey: true }),
     whenAst: whenModChordAllowed,
@@ -363,10 +368,26 @@ export const DEFAULT_SHORTCUT_FALLBACKS: ResolvedKeybindingsConfig = [
     shortcut: commandShortcut("2", { ctrlKey: true, modKey: false }),
     whenAst: whenIdentifier("terminalWorkspaceOpen"),
   },
+  // Mirrors the server defaults: Mod+S toggles the sidebar, except inside the code
+  // editor (where it saves) and inside a terminal on Windows/Linux (Ctrl+S is shell
+  // input; macOS keeps the chord since Cmd never reaches the PTY).
+  {
+    command: "sidebar.toggle",
+    shortcut: commandShortcut("b"),
+    whenAst: whenNotTerminalFocus,
+  },
+  {
+    command: "sidebar.toggle",
+    shortcut: commandShortcut("s"),
+    whenAst: whenAnd(
+      whenNot(whenIdentifier("editorFocus")),
+      whenOr(whenNotTerminalFocus, whenIdentifier("isMac")),
+    ),
+  },
   {
     command: "editor.file.save",
     shortcut: commandShortcut("s"),
-    whenAst: whenNotTerminalFocus,
+    whenAst: whenIdentifier("editorFocus"),
   },
   // In-app code editor; mirrors the server defaults. F-keys take no `mod`, so they are
   // the same chord on every platform. Go to symbol, Go to line and Show problems ship
@@ -931,6 +952,15 @@ export function isEditorFileSaveShortcut(
 ): boolean {
   return matchesCommandShortcut(event, keybindings, "editor.file.save", options);
 }
+
+/**
+ * Shortcut context for a key press handled by the in-app code editor itself. The editor
+ * resolves the save chord from its own capture handler, so it names the focused surface
+ * rather than leaving a caller to guess whether `editorFocus` is implied.
+ */
+export const CODE_EDITOR_SHORTCUT_CONTEXT: ShortcutMatchOptions = {
+  context: { editorFocus: true, terminalFocus: false },
+};
 
 /** The built-in commands the in-app code editor runs from its own keydown handler. */
 export const EDITOR_SHORTCUT_COMMANDS = [
