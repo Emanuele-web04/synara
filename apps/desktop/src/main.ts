@@ -80,6 +80,7 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
   DesktopWindowButtonLayout,
+  DesktopWindowState,
 } from "@synara/contracts";
 import type { CancellationToken, UpdateDownloadedEvent } from "electron-updater";
 
@@ -342,6 +343,7 @@ import {
   writeCustomTitleBarPreference,
 } from "./desktopCustomTitleBar";
 import { readLinuxWindowButtonLayout } from "./linuxWindowButtonLayout";
+import { resolveHyprlandWindowControls } from "./hyprlandWindowControls";
 import {
   normalizeAgentCursorStylePreference,
   readAgentCursorPreference,
@@ -858,19 +860,26 @@ function getSafeTheme(rawTheme: unknown): DesktopTheme | null {
   return null;
 }
 
-function getDesktopWindowState(window: BrowserWindow): {
-  isMaximized: boolean;
-  isFullscreen: boolean;
-} {
+const HYPRLAND_STATE_REFRESH_DELAY_MS = 150;
+const hyprlandWindowControls = resolveHyprlandWindowControls({
+  platform: process.platform,
+  env: process.env,
+  pid: process.pid,
+});
+
+async function readWindowControlState(window: BrowserWindow): Promise<DesktopWindowState> {
+  const hyprlandIsMaximized = await hyprlandWindowControls?.readIsMaximized();
   return {
-    isMaximized: window.isMaximized(),
+    isMaximized: hyprlandIsMaximized ?? window.isMaximized(),
     isFullscreen: window.isFullScreen(),
   };
 }
 
 function emitDesktopWindowState(window: BrowserWindow | null = mainWindow): void {
   if (!window || window.isDestroyed()) return;
-  window.webContents.send(IPC.windowState, getDesktopWindowState(window));
+  void readWindowControlState(window).then((state) => {
+    if (!window.isDestroyed()) window.webContents.send(IPC.windowState, state);
+  });
 }
 
 function isSaveFileInput(input: unknown): input is {
@@ -5941,6 +5950,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowMinimize);
   ipcMain.handle(IPC.windowMinimize, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+    if (await hyprlandWindowControls?.minimize()) return;
     window?.minimize();
   });
 
@@ -5950,12 +5960,15 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     if (!window) {
       return { isMaximized: false, isFullscreen: false };
     }
-    if (window.isMaximized()) {
-      window.unmaximize();
-    } else {
-      window.maximize();
+    const handledByHyprland = await hyprlandWindowControls?.toggleMaximize();
+    if (!handledByHyprland) {
+      if (window.isMaximized()) {
+        window.unmaximize();
+      } else {
+        window.maximize();
+      }
     }
-    const state = getDesktopWindowState(window);
+    const state = await readWindowControlState(window);
     window.webContents.send(IPC.windowState, state);
     return state;
   });
@@ -5969,7 +5982,7 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
   ipcMain.removeHandler(IPC.windowGetState);
   ipcMain.handle(IPC.windowGetState, async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-    return window ? getDesktopWindowState(window) : { isMaximized: false, isFullscreen: false };
+    return window ? readWindowControlState(window) : { isMaximized: false, isFullscreen: false };
   });
 
   ipcMain.removeHandler(IPC.customTitleBarGetState);
@@ -6537,6 +6550,17 @@ function createWindow(): BrowserWindow {
   window.on("unmaximize", () => emitDesktopWindowState(window));
   window.on("enter-full-screen", () => emitDesktopWindowState(window));
   window.on("leave-full-screen", () => emitDesktopWindowState(window));
+  if (hyprlandWindowControls) {
+    // Hyprland sends no maximize events, but every maximize toggle resizes the window.
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    window.on("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(
+        () => emitDesktopWindowState(window),
+        HYPRLAND_STATE_REFRESH_DELAY_MS,
+      );
+    });
+  }
   if (process.platform === "darwin") {
     guardDesktopWindowClose(
       window,
