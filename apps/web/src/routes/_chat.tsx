@@ -755,6 +755,15 @@ function ChatRouteLayout() {
   // The panel's wrapper is its fixed container's containing block (paint containment), so
   // the existing <Sidebar> offcanvas slide and resize run unchanged below the strip and are
   // clipped at the rail. The strip height reaches CSS as a variable (see index.css).
+  //
+  // Both shell modes keep the route column as the same child of the same outer wrappers:
+  // the full-width top bar and the rail strip are conditional children at stable positions,
+  // and the shared row below them never changes type. Switching modes (the tabs setting, or
+  // resizing across the mobile breakpoint) therefore swaps chrome in place instead of
+  // unmounting the outlet — a remount would drop transcript scroll, composer focus, and
+  // every per-thread surface state along the way. The dock wraps both modes for the same
+  // reason; it stays inert under the full-width top bar because no leading-controls anchor
+  // registers there (the shell bar owns the cluster).
   return (
     <ChatShell
       defaultOpen
@@ -765,32 +774,22 @@ function ChatRouteLayout() {
       <ThreadRetentionMaintenanceToast />
       <ChatRouteGlobalShortcuts />
       <AppRailSlotProvider value={railSlot}>
-        {fullWidthTopBar ? (
-          <>
+        <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
+          {fullWidthTopBar ? (
             <AppShellFullWidthTopBar
               activeThreadId={activeRouteThreadId}
               keybindings={keybindings}
               onNewThread={onNewThreadFromTopBar}
             />
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-h-0 shrink-0">
-                <div ref={setRailSlot} className="flex shrink-0" />
-                <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
-                  {sidebarElement}
-                </div>
-              </div>
-              {mainContentShell}
-            </div>
-          </>
-        ) : (
-          <SidebarLeadingControlsDock routeColumn={routeColumn} railSlot={railSlot}>
+          ) : null}
+          <div className="flex min-h-0 min-w-0 flex-1">
             {isMobile ? (
               // Phones show the sidebar as a sheet that carries its own rail (see ThreadSidebar),
               // so the shell keeps no left column.
               sidebarElement
             ) : (
               <div className="flex min-h-0 shrink-0 flex-col">
-                <AppShellTopStrip />
+                {fullWidthTopBar ? null : <AppShellTopStrip />}
                 <div className="flex min-h-0 flex-1">
                   <div ref={setRailSlot} className="flex shrink-0" />
                   <div className="app-rail-panel relative flex shrink-0 overflow-hidden [contain:paint]">
@@ -800,8 +799,8 @@ function ChatRouteLayout() {
               </div>
             )}
             {mainContentShell}
-          </SidebarLeadingControlsDock>
-        )}
+          </div>
+        </SidebarLeadingControlsDock>
       </AppRailSlotProvider>
     </ChatShell>
   );
