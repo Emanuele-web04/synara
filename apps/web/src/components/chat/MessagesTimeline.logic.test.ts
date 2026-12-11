@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   OrchestrationProposedPlanId,
+  ThreadId,
   TurnId,
   type OrchestrationThreadActivity,
 } from "@synara/contracts";
@@ -21,6 +22,7 @@ import {
   deriveMessagesTimelineRows,
   deriveContinuedAssistantMessageIds,
   deriveTerminalAssistantMessageIds,
+  deriveTurnDiffSummaryIndex,
   deriveTurnTimingByTurnId,
   findLiveToolCallTarget,
   formatTurnHeaderLabel,
@@ -668,6 +670,221 @@ describe("buildTurnDiffSummaryByAssistantMessageId", () => {
     });
 
     expect(result.size).toBe(0);
+  });
+});
+
+describe("deriveTurnDiffSummaryIndex", () => {
+  const message = (id: string, role: "user" | "assistant", turnId: string | null) => ({
+    id: MessageId.makeUnsafe(id),
+    role,
+    turnId: turnId === null ? null : TurnId.makeUnsafe(turnId),
+  });
+  const settledMessages = () => [
+    message("u-1", "user", null),
+    message("a-1", "assistant", "turn-1"),
+    message("u-2", "user", null),
+    message("a-2", "assistant", "turn-2"),
+  ];
+  const inferred = (turnIds: string[]): Record<string, number | undefined> =>
+    Object.fromEntries(turnIds.map((turnId, index) => [turnId, index + 1]));
+  const deriveOn =
+    (threadId: string) =>
+    (input: {
+      turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
+      messages: ReturnType<typeof settledMessages>;
+      inferredCheckpointTurnCountByTurnId: Record<string, number | undefined>;
+    }) =>
+      deriveTurnDiffSummaryIndex({ threadId: ThreadId.makeUnsafe(threadId), ...input });
+
+  it("reuses the previous lookup while a streaming flush only rewrites message text", () => {
+    const derive = deriveOn("diff-index-reuse");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const checkpointCounts = inferred(["turn-1"]);
+    const first = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+    // The store rebuilds the message array per flush; only the streaming message's
+    // text moved, which nothing in the lookup reads.
+    const second = derive({
+      turnDiffSummaries,
+      messages: settledMessages().map((entry) => (entry.id === "a-2" ? { ...entry } : entry)),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    expect(second).toBe(first);
+    expect(second.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-1"),
+    );
+  });
+
+  it("reuses the empty lookup for threads without diffs", () => {
+    const derive = deriveOn("diff-index-empty");
+    const first = derive({
+      turnDiffSummaries: [],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+    const second = derive({
+      turnDiffSummaries: [],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: {},
+    });
+
+    expect(second).toBe(first);
+    expect(second.byAssistantMessageId.size).toBe(0);
+  });
+
+  it("re-derives when a settled turn's diff lands so revert availability appears", () => {
+    const derive = deriveOn("diff-index-late-diff");
+    const checkpointCounts = inferred(["turn-1", "turn-2"]);
+    const before = derive({
+      turnDiffSummaries: [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    const after = derive({
+      turnDiffSummaries: [
+        makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 }),
+        makeSummary({ turnId: "turn-2", checkpointTurnCount: 2 }),
+      ],
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-2"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-2"),
+    );
+  });
+
+  it("re-derives when an inferred checkpoint count shifts the undo target", () => {
+    const derive = deriveOn("diff-index-count-shift");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: undefined })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 1 },
+    });
+
+    const after = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: { "turn-1": 3 },
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.checkpointTurnCount).toBe(
+      3,
+    );
+  });
+
+  it("re-derives when the live turn's terminal assistant message moves", () => {
+    const derive = deriveOn("diff-index-terminal-moves");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-2", checkpointTurnCount: 2 })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-2"]),
+    });
+
+    const after = derive({
+      turnDiffSummaries,
+      messages: [...settledMessages(), message("a-2-followup", "assistant", "turn-2")],
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-2"]),
+    });
+
+    expect(after).not.toBe(before);
+    expect(after.byAssistantMessageId.has(MessageId.makeUnsafe("a-2"))).toBe(false);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-2-followup"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-2"),
+    );
+  });
+
+  it("keeps an earlier turn's undo target anchored when a new turn starts", () => {
+    const derive = deriveOn("diff-index-new-turn");
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const before = derive({
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    });
+
+    // The diff for turn-1 anchors on the last assistant row of its user segment, so a
+    // later user message must not move it.
+    const after = derive({
+      turnDiffSummaries,
+      messages: [...settledMessages(), message("u-3", "user", null)],
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    });
+
+    // A new user turn with no assistant row yet moves nothing the lookup reads, so the
+    // map survives the flush and the settled turn keeps its undo anchor.
+    expect(after).toBe(before);
+    expect(after.byAssistantMessageId.get(MessageId.makeUnsafe("a-1"))?.turnId).toBe(
+      TurnId.makeUnsafe("turn-1"),
+    );
+  });
+
+  it("never hands one thread's cached lookup to another", () => {
+    const turnDiffSummaries = [makeSummary({ turnId: "turn-1", checkpointTurnCount: 1 })];
+    const input = {
+      turnDiffSummaries,
+      messages: settledMessages(),
+      inferredCheckpointTurnCountByTurnId: inferred(["turn-1"]),
+    };
+    const firstThread = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-a"),
+      ...input,
+    });
+    const otherThread = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-b"),
+      ...input,
+    });
+    const firstThreadAgain = deriveTurnDiffSummaryIndex({
+      threadId: ThreadId.makeUnsafe("diff-index-cross-a"),
+      ...input,
+    });
+
+    expect(otherThread).not.toBe(firstThread);
+    expect(otherThread.byAssistantMessageId).not.toBe(firstThread.byAssistantMessageId);
+    // Each thread keeps its own entry, so returning to one reuses what it built.
+    expect(firstThreadAgain).toBe(firstThread);
+  });
+
+  it("matches the plain builder it replaces", () => {
+    const derive = deriveOn("diff-index-equivalence");
+    const turnDiffSummaries = [
+      makeSummary({ turnId: "turn-1", checkpointTurnCount: undefined }),
+      makeSummary({ turnId: "turn-2", checkpointTurnCount: 2, status: "missing" }),
+    ];
+    const messages = [
+      ...settledMessages(),
+      message("a-3", "assistant", "turn-3"),
+      message("u-4", "user", null),
+      message("a-4", "assistant", "turn-4"),
+    ];
+    const checkpointCounts: Record<string, number | undefined> = { "turn-1": 1, "turn-2": 2 };
+
+    const index = derive({
+      turnDiffSummaries,
+      messages,
+      inferredCheckpointTurnCountByTurnId: checkpointCounts,
+    });
+    const plain = buildTurnDiffSummaryByAssistantMessageId({
+      turnDiffSummaries: turnDiffSummaries.map((summary) => ({
+        ...summary,
+        checkpointTurnCount: summary.checkpointTurnCount ?? checkpointCounts[summary.turnId],
+      })),
+      messages,
+    });
+
+    expect([...index.byAssistantMessageId.keys()]).toEqual([...plain.keys()]);
+    for (const [messageId, summary] of plain) {
+      expect(index.byAssistantMessageId.get(messageId)).toEqual(summary);
+    }
   });
 });
 
