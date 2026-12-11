@@ -398,24 +398,24 @@ describe("Devin wedge auto-recovery", () => {
     vi.useRealTimers();
   });
 
-  it.each(["fiber-interrupt", "cancel-response"] as const)(
-    "recovers a stall-watch wedge with %s: cancels the turn, restarts, and continues",
+  it.each(["fiber-interrupt", "cancel-response", "natural-response"] as const)(
+    "handles a stall-watch recovery with %s",
     async (settlement) => {
       vi.useFakeTimers();
       vi.setSystemTime(1_000);
-      const cancelledResponse = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const promptResponse = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const restarted = settlement !== "natural-response";
       const factory = makeWedgeRuntimeFactory({
         prompts: [
-          () =>
-            settlement === "cancel-response" ? Deferred.await(cancelledResponse) : Effect.never,
+          () => (settlement === "fiber-interrupt" ? Effect.never : Deferred.await(promptResponse)),
           () => Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse),
         ],
         cancel: () =>
-          settlement === "cancel-response"
-            ? Deferred.succeed(cancelledResponse, {
-                stopReason: "cancelled",
-              } as Acp.PromptResponse).pipe(Effect.andThen(flushTimers()))
-            : Effect.void,
+          settlement === "fiber-interrupt"
+            ? Effect.void
+            : Deferred.succeed(promptResponse, {
+                stopReason: restarted ? "cancelled" : "end_turn",
+              }).pipe(Effect.andThen(flushTimers())),
       });
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -466,9 +466,11 @@ describe("Devin wedge auto-recovery", () => {
           expect(factory.stderrTaps.length).toBe(1);
           factory.stderrTaps[0]!(STALL_WATCH_LINE);
           yield* advanceThroughRecovery();
-          expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(["do the task", "continue"]);
-          expect(factory.stderrTaps.length).toBe(2);
-          expect(factory.launchedAgentTypes).toEqual(["review", "review"]);
+          expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(
+            restarted ? ["do the task", "continue"] : ["do the task"],
+          );
+          expect(factory.stderrTaps.length).toBe(restarted ? 2 : 1);
+          expect(factory.launchedAgentTypes).toEqual(restarted ? ["review", "review"] : ["review"]);
           const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
           expect(session).toMatchObject({ status: "ready", providerInstanceId, model: "swe-2.1" });
           const warning = runtimeEvents.find((event) => event.type === "runtime.warning");
@@ -477,11 +479,12 @@ describe("Devin wedge auto-recovery", () => {
           );
           const settled = runtimeEvents.find(
             (event) =>
-              event.type === "turn.completed" &&
-              event.turnId === String(wedgedTurn.turnId) &&
-              event.payload?.state === "cancelled",
+              event.type === "turn.completed" && event.turnId === String(wedgedTurn.turnId),
           );
-          expect(settled?.payload?.stopReason).toBe("synara.devin.wedge-recovery");
+          expect(settled?.payload).toMatchObject({
+            state: restarted ? "cancelled" : "completed",
+            stopReason: restarted ? "synara.devin.wedge-recovery" : "end_turn",
+          });
         }).pipe(Effect.scoped, Effect.provide(makeWedgeTestLayer(factory))),
       );
     },
@@ -5739,6 +5742,18 @@ describe("Devin proposed plans", () => {
     },
     { name: "retiring a failed transport", blockedType: "turn.completed", stop: false, fail: true },
     {
+      name: "timing out the active prompt",
+      blockedType: "turn.completed",
+      stop: false,
+      timeout: true,
+    },
+    {
+      name: "stopping a timed-out prompt",
+      blockedType: "turn.completed",
+      stop: true,
+      timeout: true,
+    },
+    {
       name: "stopping before the terminal event can publish",
       blockedType: "turn.completed",
       stop: true,
@@ -5747,6 +5762,8 @@ describe("Devin proposed plans", () => {
     const { blockedType, stop } = scenario;
     const interrupted = "interrupt" in scenario;
     const failed = "fail" in scenario;
+    const timedOut = "timeout" in scenario;
+    const clock = timedOut ? vi.spyOn(Date, "now").mockReturnValue(Date.now()) : undefined;
     const threadId = ThreadId.makeUnsafe("thread-devin-plan-event-backpressure");
     const publishing = Effect.runSync(Deferred.make<boolean>());
     const teardownPublishing = Effect.runSync(Deferred.make<void>());
@@ -5774,6 +5791,7 @@ describe("Devin proposed plans", () => {
     const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse, AcpErrors.AcpError>());
     const handles = makeDevinFeatureRuntime({ prompt: () => Deferred.await(prompt) });
     const permission = makePermissionRuntime();
+    const cancel = vi.fn();
     try {
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -5794,7 +5812,7 @@ describe("Devin proposed plans", () => {
             Stream.runForEach((event) => {
               events.push(event);
               if (event.type === "turn.completed") {
-                if (failed) {
+                if (failed || timedOut) {
                   return adapter
                     .hasSession(threadId)
                     .pipe(
@@ -5832,7 +5850,9 @@ describe("Devin proposed plans", () => {
           const interruptFiber = interrupted
             ? yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkScoped)
             : undefined;
-          if (failed) {
+          if (timedOut) {
+            clock?.mockReturnValue(Date.now() + 60);
+          } else if (failed) {
             yield* Deferred.fail(
               prompt,
               new AcpTransportError({
@@ -5850,8 +5870,10 @@ describe("Devin proposed plans", () => {
               ? yield* permission.requestPermission(makePermissionParams("late-root-tool"))
               : undefined;
           if (stop) {
-            const stopping = yield* adapter.stopSession(threadId).pipe(Effect.forkScoped);
-            yield* Deferred.await(teardownPublishing);
+            const stopping = yield* adapter
+              .stopSession(threadId)
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            if (!timedOut) yield* Deferred.await(teardownPublishing);
             yield* Deferred.succeed(release, undefined);
             yield* Fiber.join(stopping);
           } else {
@@ -5872,7 +5894,8 @@ describe("Devin proposed plans", () => {
             {
               turnId: turn.turnId,
               payload: {
-                state: failed ? "failed" : stop || interrupted ? "cancelled" : "completed",
+                state:
+                  failed || timedOut ? "failed" : stop || interrupted ? "cancelled" : "completed",
               },
             },
           ]);
@@ -5882,6 +5905,13 @@ describe("Devin proposed plans", () => {
             if (failed) expect(yield* Deferred.await(readyAtCompletion)).toBe(true);
           } else {
             expect(yield* Deferred.await(readyAtCompletion)).toBe(true);
+            if (timedOut) {
+              expect(yield* adapter.hasRetainedSession!(threadId)).toBe(true);
+              expect(yield* adapter.listSessions()).toMatchObject([
+                { status: "error", lastError: expect.stringContaining("timed out") },
+              ]);
+              expect(cancel).not.toHaveBeenCalled();
+            }
             yield* adapter.stopSession(threadId);
           }
         }).pipe(
@@ -5890,15 +5920,17 @@ describe("Devin proposed plans", () => {
             makeDevinAdapterTestLayer(
               {
                 ...handles.runtime,
+                ...(timedOut ? { cancel: Effect.sync(() => cancel()) } : {}),
                 handleRequestPermission: permission.runtime.handleRequestPermission,
               },
               handles.completeProcessedEvent,
-              DEVIN_FEATURE_TEST_TIMEOUTS,
+              timedOut ? { turnIdleMs: 30, toolIdleMs: 60 } : DEVIN_FEATURE_TEST_TIMEOUTS,
             ),
           ),
         ),
       );
     } finally {
+      clock?.mockRestore();
       publish.mockRestore();
     }
   });

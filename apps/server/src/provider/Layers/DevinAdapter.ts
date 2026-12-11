@@ -494,9 +494,10 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   >;
   activeTurnFailedToolDetail: string | undefined;
   activePromptFiber: Fiber.Fiber<void, never> | undefined;
-  // After ACP returns, the prompt fiber still owns local turn settlement.
-  // Native steering, interruption, and idle recovery no longer target it.
+  // While the prompt fiber is settling, native steering and interruption
+  // must leave it alone.
   activePromptResolved: boolean;
+  activePromptTimeoutMs: number | undefined;
   // Id of the most recently settled (cleared) turn, captured at the settle
   // boundary. Preserved until the next turn dispatches so
   // pruneDevinToolCallTurnIds can keep the just-settled turn's tool-call
@@ -2309,7 +2310,7 @@ export function makeDevinAdapter(
     // Ownership survives the gap where restart has removed the old session.
     const wedgeRecoveries = new Map<
       ThreadId,
-      { turnId: TurnId; cancelled: Deferred.Deferred<void> }
+      { turnId: TurnId; cancelled: Deferred.Deferred<void>; interruptedTurn: boolean }
     >();
     const cancelWedgeRecovery = (threadId: ThreadId, turnId?: TurnId) =>
       Effect.gen(function* () {
@@ -3107,6 +3108,7 @@ export function makeDevinAdapter(
             recoverySession !== undefined &&
             (existing !== recoverySession ||
               existing.stopped ||
+              existing.transportFailed ||
               existing.activeTurnId !== undefined ||
               existing.turnStarting)
           ) {
@@ -3746,6 +3748,7 @@ export function makeDevinAdapter(
             activeTurnFailedToolDetail: undefined,
             activePromptFiber: undefined,
             activePromptResolved: false,
+            activePromptTimeoutMs: undefined,
             lastSettledTurnId: undefined,
             lastPlanFingerprint: undefined,
             turnStartPlanMarkdown: undefined,
@@ -4493,60 +4496,24 @@ export function makeDevinAdapter(
         }).pipe(Effect.scoped),
       );
 
-    // Idle-progress watchdog escape hatch: force-fail a turn whose devin child
-    // is alive but has gone completely silent. Mirrors the prompt-fiber
-    // onFailure branch and stays idempotent via settleDevinActiveTurn, so it is
-    // a no-op if the turn settled normally first (whichever fires first wins).
     const failDevinTurnAsTimedOut = (ctx: DevinSessionContext, turnId: TurnId, idleMs: number) =>
       Effect.gen(function* () {
         const promptFiber = ctx.activePromptFiber;
-        if (ctx.activeTurnId !== turnId || ctx.activePromptResolved) {
+        if (
+          promptFiber === undefined ||
+          ctx.activeTurnId !== turnId ||
+          ctx.activePromptResolved ||
+          ctx.pendingTurnInterrupted ||
+          ctx.stopped ||
+          ctx.transportFailed
+        ) {
           return;
         }
-        yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
-        if (ctx.activePromptResolved || !settleDevinActiveTurn(ctx, turnId)) {
-          return;
-        }
-        const completedCost = finalizeAcpActiveTurnCost(ctx);
-        const idleSeconds = Math.round(idleMs / 1000);
-        const detail = `Devin stopped responding (no activity for ${idleSeconds}s); the turn was timed out.`;
-        ctx.turns.push({
-          id: turnId,
-          items: [{ prompt: turnId, timedOut: true, idleMs }],
-        });
-        ctx.session = {
-          ...ctx.session,
-          status: "error",
-          updatedAt: yield* nowIso,
-          lastError: detail,
-        };
-        yield* Effect.logWarning("devin.acp.turn_idle_timeout", {
-          threadId: ctx.threadId,
-          turnId,
-          idleMs,
-        });
-        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-          type: "turn.completed",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: ctx.threadId,
-          turnId,
-          payload: {
-            state: "failed",
-            stopReason: null,
-            errorMessage: detail,
-            ...completedCost,
-          },
-        });
-        // Best-effort: tell the child to abandon the turn, then unwind the
-        // pending prompt fiber (its onInterrupt no-ops, the turn is cleared).
-        // The cancel is forked, not awaited — this path only runs because the
-        // child went silent, and a hung session/cancel must not block the
-        // prompt-fiber interrupt or leak the watchdog fiber.
-        yield* Effect.ignore(ctx.acp.cancel).pipe(Effect.forkIn(ctx.scope));
-        if (promptFiber) {
-          yield* Fiber.interrupt(promptFiber);
-        }
+        // Both watchdogs use the prompt's interrupt finalizer as the terminal
+        // publisher. Stop can join that publisher even while the buffer is full.
+        ctx.activePromptTimeoutMs = idleMs;
+        ctx.activePromptResolved = true;
+        yield* Fiber.interrupt(promptFiber);
       });
 
     // Auto-recovery for a wedged (alive-but-silent) child: settle the stuck
@@ -4564,6 +4531,7 @@ export function makeDevinAdapter(
         // user acted) and this recovery is obsolete.
         const stillOwnsTurn = () =>
           !ctx.stopped &&
+          !ctx.transportFailed &&
           !ctx.activePromptResolved &&
           sessions.get(ctx.threadId) === ctx &&
           ctx.activeTurnId === turnId;
@@ -4592,7 +4560,11 @@ export function makeDevinAdapter(
           return;
         }
         if (!stillOwnsTurn()) return;
-        const recovery = { turnId, cancelled: yield* Deferred.make<void>() };
+        const recovery = {
+          turnId,
+          cancelled: yield* Deferred.make<void>(),
+          interruptedTurn: false,
+        };
         wedgeRecoveries.set(ctx.threadId, recovery);
         yield* Effect.gen(function* () {
           ctx.devinWedgeRecoveryAttemptedFor = turnId;
@@ -4619,12 +4591,13 @@ export function makeDevinAdapter(
           const providerInstanceId = ctx.session.providerInstanceId;
           if (!stillOwnsTurn() || wedgeRecoveries.get(ctx.threadId) !== recovery) return;
           yield* interruptDevinTurn(ctx.threadId, turnId);
-          // The interrupt settled the wedged turn. Bail if the user stopped the
-          // session, replaced it with their own restart, or already dispatched a
-          // new turn — none of those may be overridden by an automatic continue.
+          // A native response may have settled the turn while cancel was in
+          // flight. Resume only after this recovery's cancellation was admitted.
           if (
             wedgeRecoveries.get(ctx.threadId) !== recovery ||
+            !recovery.interruptedTurn ||
             ctx.stopped ||
+            ctx.transportFailed ||
             sessions.get(ctx.threadId) !== ctx ||
             ctx.activeTurnId !== undefined ||
             ctx.turnStarting
@@ -5129,6 +5102,7 @@ export function makeDevinAdapter(
         // A new turn starts with an unresolved prompt; a late interrupt must be
         // free to cancel it until ctx.acp.prompt actually returns.
         ctx.activePromptResolved = false;
+        ctx.activePromptTimeoutMs = undefined;
         pruneDevinToolCallTurnIds(ctx.turnToolCallIds, keptTurnId);
         // Permission ownership is fail-closed evidence: a request that arrives
         // without an entry is treated as root-owned, which full-access
@@ -5240,6 +5214,10 @@ export function makeDevinAdapter(
               },
               () => {
                 if (!settleDevinActiveTurn(ctx, turnId)) return;
+                if (payload.stopReason === "synara.devin.wedge-recovery") {
+                  const recovery = wedgeRecoveries.get(ctx.threadId);
+                  if (recovery?.turnId === turnId) recovery.interruptedTurn = true;
+                }
                 if (transportError !== undefined) ctx.transportFailed = true;
                 ctx.turns.push({ id: turnId, items: [item] });
                 const { lastError: _lastError, ...sessionWithoutLastError } = ctx.session;
@@ -5269,6 +5247,8 @@ export function makeDevinAdapter(
                 _meta: buildDevinPromptMeta(interactionMode),
               }),
         ).pipe(
+          // Install the interrupt finalizer before dispatching the native prompt.
+          (prompt) => Effect.yieldNow.pipe(Effect.andThen(prompt)),
           Effect.mapError((error) =>
             mapAcpToAdapterError(PROVIDER, input.threadId, "session/prompt", error),
           ),
@@ -5276,6 +5256,7 @@ export function makeDevinAdapter(
             onFailure: (error) =>
               Effect.gen(function* () {
                 if (ctx.activeTurnId !== turnId) return;
+                if (ctx.activePromptTimeoutMs !== undefined) return yield* Effect.interrupt;
                 ctx.activePromptResolved = true;
                 yield* waitForDevinQueuedTurnEventsDrained(ctx);
                 yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, turnId);
@@ -5301,6 +5282,7 @@ export function makeDevinAdapter(
             onSuccess: (result) =>
               Effect.gen(function* () {
                 if (ctx.activeTurnId !== turnId) return;
+                if (ctx.activePromptTimeoutMs !== undefined) return yield* Effect.interrupt;
                 ctx.activePromptResolved = true;
                 // Drain BEFORE snapshotting turn state: queued events may still
                 // set activeTurnFailedToolDetail or assistant-content flags.
@@ -5381,13 +5363,32 @@ export function makeDevinAdapter(
           }),
           Effect.onInterrupt(() =>
             Effect.gen(function* () {
-              // User interruption leaves a resolved prompt fiber alive. If
-              // teardown interrupts it while the turn remains active, settle
-              // it here before session.exited. settleDevinActiveTurn makes
-              // watchdog and prior-settlement races no-ops.
               if (ctx.activeTurnId !== turnId) return;
               ctx.activePromptResolved = true;
               const completedCost = finalizeAcpActiveTurnCost(ctx);
+              const idleMs = ctx.activePromptTimeoutMs;
+              if (idleMs !== undefined) {
+                yield* withAgentGatewayTurnCancellation(
+                  ctx.gatewaySessionLease,
+                  turnId,
+                  Effect.void,
+                );
+                const idleSeconds = Math.round(idleMs / 1000);
+                const detail = `Devin stopped responding (no activity for ${idleSeconds}s); the turn was timed out.`;
+                yield* Effect.logWarning("devin.acp.turn_idle_timeout", {
+                  threadId: ctx.threadId,
+                  turnId,
+                  idleMs,
+                });
+                // A cancel notification cannot confirm the native prompt ended.
+                // Retire this transport at admission and recover from the cursor.
+                yield* offerTurnTerminal(
+                  { prompt: turnId, timedOut: true, idleMs },
+                  { state: "failed", stopReason: null, errorMessage: detail, ...completedCost },
+                  detail,
+                );
+                return;
+              }
               yield* offerTurnTerminal(
                 { prompt: promptParts, interrupted: true },
                 {
@@ -5404,10 +5405,11 @@ export function makeDevinAdapter(
             }),
           ),
           Effect.ignoreCause({ log: true }),
-          Effect.forkIn(ctx.scope),
+          Effect.forkIn(ctx.scope, { startImmediately: true }),
         );
 
-        ctx.activePromptFiber = yield* runPrompt;
+        const promptFiber = yield* runPrompt;
+        if (ctx.activeTurnId === turnId) ctx.activePromptFiber = promptFiber;
 
         // Backstop the forked prompt: if the child goes silent, fail the turn
         // instead of leaving it "Working" forever. Self-terminates when the
