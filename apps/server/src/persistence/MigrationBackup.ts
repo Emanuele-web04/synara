@@ -14,6 +14,7 @@ import {
   migrationBackupProvenancePath,
   migrationRecoveryMarkerPath,
   parseMigrationRecoveryResumeState,
+  serializeMigrationBackupSpaceStartupBlock,
   type MigrationSchemaTooNewRecovery,
 } from "@synara/shared/migrationRecovery";
 export {
@@ -100,7 +101,14 @@ export class InsufficientMigrationBackupSpaceError extends Error {
     super(
       `Not enough free disk space to back up the database before upgrading it. ` +
         `About ${formatBytes(requiredBytes)} is needed in ${directory}, but only ` +
-        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.`,
+        `${formatBytes(availableBytes)} is free. Free up disk space and start Synara again.\n` +
+        // The desktop reads this record to explain the block in its own words.
+        serializeMigrationBackupSpaceStartupBlock({
+          version: 1,
+          requiredBytes,
+          availableBytes,
+          backupDirectory: directory,
+        }),
     );
     this.name = "InsufficientMigrationBackupSpaceError";
   }
