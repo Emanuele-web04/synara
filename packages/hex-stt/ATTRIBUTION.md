@@ -5,7 +5,7 @@ local, on-device voice appliance by Anomaly (`anomalyco/hex`, MIT).
 
 ## What is vendored and what is not
 
-Vendored, unmodified except for the two notes below:
+Vendored, unmodified except for the changes below:
 
 - `src/vendor/hexSdk/` — the TypeScript client of `@kitlangton/hex` 0.3.1
   (`sdk/typescript/src` in the Hex repository, MIT): `client.ts`, `errors.ts`,
@@ -24,7 +24,8 @@ Local changes to vendored files:
 2. `host.ts` spawns the helper through `@synara/shared/processRuntime`
    (`spawnProcess`) instead of `node:child_process.spawn`, per this repository's
    rule that process creation stays behind the shared platform boundary.
-3. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
+3. `protocol.ts` ignores unknown model IDs when listing models from newer helpers.
+4. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
    upstream package (`peerDependenciesMeta.optional`) and Synara does not use it.
 
 ## The binary is not vendored

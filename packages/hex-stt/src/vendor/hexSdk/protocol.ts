@@ -192,9 +192,11 @@ export const decodeDictationPartial = (value: unknown): DictationPartial => {
 
 export const decodeModels = (value: unknown): readonly ModelInfo[] => {
   if (!Array.isArray(value)) return invalid("model catalog");
-  return value.map((item) => {
+  return value.flatMap((item) => {
     const input = record(item);
     const id = input && string(input.id);
+    // Newer helpers can advertise models this SDK cannot prepare.
+    if (id !== undefined && !isModelId(id)) return [];
     const name = input && string(input.name);
     const installed = input && boolean(input.installed);
     const verified = input && boolean(input.verified);
@@ -205,7 +207,6 @@ export const decodeModels = (value: unknown): readonly ModelInfo[] => {
     const source = input?.source === undefined ? null : string(input.source);
     if (
       id === undefined ||
-      !isModelId(id) ||
       name === undefined ||
       installed === undefined ||
       verified === undefined ||
