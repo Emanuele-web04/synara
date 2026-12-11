@@ -2352,7 +2352,8 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
   it("satisfies shared adapter cleanup conformance", async () => {
     const runtime = createMockOpenCodeRuntime({
-      sessionCreateIds: ["conformance-native-first", "conformance-native-second"],
+      sessionCreateId: (index) =>
+        index === 0 ? "conformance-native-first" : "conformance-native-second",
     });
 
     await Effect.runPromise(
@@ -4261,7 +4262,7 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
     const replacementEvents = createSubscribedEventQueue();
     const scopeClosed = vi.fn();
     const runtime = createMockOpenCodeRuntime({
-      sessionCreateIds: [originalSessionId, replacementSessionId],
+      sessionCreateId: (index) => (index === 0 ? originalSessionId : replacementSessionId),
       eventSubscriptions: [originalEvents.stream, replacementEvents.stream],
       onScopeClose: scopeClosed,
     });
