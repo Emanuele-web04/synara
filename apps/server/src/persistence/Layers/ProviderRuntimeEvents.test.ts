@@ -858,6 +858,58 @@ layer("ProviderRuntimeEventRepository", (it) => {
     }),
   );
 
+  it.effect("preserves compacted optional details in journal order and on duplicate append", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      // The 64 KiB compaction boundary lands on two spaces after a UTF-8 prefix.
+      const compactedDetail = "é".repeat(32_767);
+      const detail = compactedDetail + "  " + "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES);
+      const request = {
+        ...runtimeEvent("runtime-event-large-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail,
+          args: { command: "  printf 'ready'  \n" },
+        },
+      } satisfies ProviderRuntimeEvent;
+      const unmapped = {
+        ...runtimeEvent("runtime-event-large-unmapped", ""),
+        type: "event.unmapped",
+        payload: { nativeType: "item/future", detail },
+      } satisfies ProviderRuntimeEvent;
+      const normal = {
+        ...unmapped,
+        eventId: EventId.makeUnsafe("runtime-event-later-unmapped"),
+        payload: { ...unmapped.payload, detail: "normal-sized detail" },
+      };
+
+      const first = yield* repository.append(request);
+      const second = yield* repository.append(unmapped);
+      const third = yield* repository.append(normal);
+      const duplicate = yield* repository.append(request);
+      assert.deepStrictEqual(duplicate, first);
+
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: first.sequence - 1,
+        throughSequenceInclusive: third.sequence,
+        limit: 4,
+      });
+      assert.deepStrictEqual(rows, [
+        {
+          sequence: first.sequence,
+          event: { ...request, payload: { ...request.payload, detail: compactedDetail } },
+        },
+        {
+          sequence: second.sequence,
+          event: { ...unmapped, payload: { ...unmapped.payload, detail: compactedDetail } },
+        },
+        third,
+      ]);
+      assert.deepStrictEqual(third.event, normal);
+    }),
+  );
+
   it.effect("still rejects an event whose oversized bulk is not string leaves", () =>
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
