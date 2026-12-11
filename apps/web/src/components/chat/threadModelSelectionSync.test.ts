@@ -57,6 +57,18 @@ describe("threadModelSelectionToPersist", () => {
   });
 });
 
+const view = (
+  threadId: ThreadId,
+  serverModelSelection: ModelSelection,
+  composerModelSelection: ModelSelection,
+  queuedModelSelections: ModelSelection[] = [],
+): ThreadModelSelectionView => ({
+  threadId,
+  serverModelSelection,
+  composerModelSelection,
+  queuedModelSelections,
+});
+
 describe("createThreadModelSelectionSync", () => {
   const threadA = ThreadId.makeUnsafe("thread-a");
   const threadB = ThreadId.makeUnsafe("thread-b");
@@ -87,18 +99,6 @@ describe("createThreadModelSelectionSync", () => {
       },
       now: () => Date.now(),
     });
-
-  const view = (
-    threadId: ThreadId,
-    serverModelSelection: ModelSelection,
-    composerModelSelection: ModelSelection,
-    queuedModelSelections: ModelSelection[] = [],
-  ): ThreadModelSelectionView => ({
-    threadId,
-    serverModelSelection,
-    composerModelSelection,
-    queuedModelSelections,
-  });
 
   beforeEach(() => {
     vi.useFakeTimers();

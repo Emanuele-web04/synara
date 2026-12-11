@@ -26,8 +26,7 @@ import {
   type ProviderHandoffInfo,
 } from "../workLog";
 import { DEFAULT_PROVIDER_ORDER } from "../providerOrdering";
-import { stripEmbeddedAssistantSelections } from "./assistantSelections";
-import { extractTrailingBrowserAnnotations } from "./browserAnnotations";
+import { importedUserMessageText } from "@synara/shared/threadTranscript";
 import { isCompletedContextCompaction } from "./contextWindow";
 import { findProviderStatus, isProviderUsable } from "./providerAvailability";
 import { randomUUID } from "./utils";
@@ -129,25 +128,11 @@ export function buildThreadHandoffImportedMessages(
   const scopedMessages = cutoffIndex >= 0 ? importable.slice(0, cutoffIndex + 1) : importable;
   return scopedMessages.map((message) => {
     const importedMessageId = MessageId.makeUnsafe(randomUUID());
-    let importedText = message.text;
-    if (message.role === "user") {
-      const extractedBrowserAnnotations = extractTrailingBrowserAnnotations(
-        message.text,
-        message.id,
-      );
-      const visibleAndContextText = stripEmbeddedAssistantSelections(
-        extractedBrowserAnnotations.promptText,
-      );
-      // Browser annotation ids and tab ids are scoped to the source thread's
-      // live browser session. Carrying them into a handoff would advertise an
-      // exact-page navigation target that the destination thread cannot
-      // resolve, so import only the visible user/context text.
-      importedText = visibleAndContextText;
-    }
     const importedMessage: ThreadHandoffImportedMessage = {
       messageId: importedMessageId,
       role: message.role,
-      text: importedText,
+      text:
+        message.role === "user" ? importedUserMessageText(message.text, message.id) : message.text,
       createdAt: message.createdAt,
       updatedAt: message.completedAt ?? message.createdAt,
     };

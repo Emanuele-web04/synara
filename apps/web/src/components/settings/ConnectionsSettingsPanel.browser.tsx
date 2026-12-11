@@ -27,6 +27,11 @@ const fixture = vi.hoisted(() => {
     listGate: null as Promise<void> | null,
     revoked: [] as string[],
     connected: false,
+    sshProblem: undefined as string | undefined,
+    sshHostPaired: false,
+    sshSetupSucceeds: false,
+    sshCopyGate: null as Promise<void> | null,
+    sshUpdateReady: false,
   };
   const hostState = () => ({
     kind: "host-state" as const,
@@ -91,8 +96,59 @@ const fixture = vi.hoisted(() => {
     disconnect: vi.fn(async () => {}),
     recover: vi.fn(),
     toast: vi.fn(),
+    connectHost: vi.fn(async (): Promise<never> => {
+      throw new Error("The SSH forward closed.");
+    }),
     request: vi.fn(async (request: { operation: string; [key: string]: unknown }) => {
       switch (request.operation) {
+        case "list-ssh-aliases":
+          return {
+            kind: "ssh-aliases",
+            hosts: [{ alias: "sandbox", user: "dev", hostname: "10.0.4.21" }, { alias: "orb" }],
+          };
+        case "probe-ssh-host":
+          return {
+            kind: "ssh-probe",
+            system: "Linux",
+            arch: "x86_64",
+            osName: "Ubuntu 24.04",
+            installed: false,
+            ...(state.sshProblem ? { problem: state.sshProblem } : {}),
+            ...(state.sshProblem === "missing-tools" ? { missing: ["tar", "flock"] } : {}),
+          };
+        case "ssh-host-versions":
+          return {
+            kind: "ssh-host-versions",
+            desktopVersion: "1.1.0",
+            hosts: state.sshHostPaired
+              ? [
+                  {
+                    hostId: "ssh-sandbox",
+                    running: "1.0.0",
+                    updateReady: state.sshUpdateReady,
+                    updating: false,
+                  },
+                ]
+              : [],
+          };
+        case "restart-ssh-host":
+          return { kind: "done" };
+        case "copy-ssh-runtime":
+          if (state.sshCopyGate) await state.sshCopyGate;
+          return { kind: "ssh-runtime-ready" };
+        case "ssh-runtime-progress":
+          return state.sshCopyGate
+            ? {
+                kind: "ssh-runtime-progress",
+                phase: "copy",
+                doneBytes: 40 * 1024 * 1024,
+                totalBytes: 80 * 1024 * 1024,
+              }
+            : { kind: "ssh-runtime-progress", doneBytes: 0 };
+        case "add-ssh-host":
+          if (state.sshSetupSucceeds)
+            return { kind: "paired", environmentId: "env_sandbox", hostId: "ssh-sandbox" };
+          throw new Error("The Synara runtime did not become ready on the SSH host.");
         case "device-info":
           if (state.deviceInfoFailuresRemaining > 0) {
             state.deviceInfoFailuresRemaining -= 1;
@@ -187,7 +243,7 @@ vi.mock("~/nativeApi", async (importOriginal) => {
 vi.mock("~/components/ui/toast", () => ({ toastManager: { add: fixture.toast } }));
 vi.mock("~/lib/hosts/api", async (original) => ({
   ...(await original<typeof import("~/lib/hosts/api")>()),
-  readHostsApi: () => ({ remoteAccess: fixture.request }),
+  readHostsApi: () => ({ remoteAccess: fixture.request, connect: fixture.connectHost }),
 }));
 vi.mock("~/lib/hosts/executionContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/lib/hosts/executionContext")>()),
@@ -228,6 +284,18 @@ vi.mock("~/hooks/useHosts", () => {
         { ...host, id: "old-mini", environmentId: "old-mini" },
         { ...host, id: "old-macbook", environmentId: "old-macbook", name: "MacBook" },
         { ...host, id: "this-macbook", environmentId: "controller", name: "This MacBook" },
+        ...(fixture.state.sshHostPaired
+          ? [
+              {
+                ...host,
+                id: "ssh-sandbox",
+                environmentId: "env_sandbox",
+                name: "sandbox",
+                platform: "linux",
+                kind: "ssh-managed",
+              },
+            ]
+          : []),
       ]),
       enrollment: null,
       canManageHost: () => true,
@@ -238,9 +306,12 @@ vi.mock("~/hooks/useHosts", () => {
     useHostSessions: () => ({ sessionsQuery: query, sessions: [], endSession: idle }),
     useHostConnections: () => ({
       connectionsQuery: query,
-      connections: fixture.state.connected
-        ? [{ hostId: "11111111-1111-4111-8111-111111111111", transport: "cloudflare" }]
-        : [],
+      connections: [
+        ...(fixture.state.connected
+          ? [{ hostId: "11111111-1111-4111-8111-111111111111", transport: "cloudflare" }]
+          : []),
+        ...(fixture.state.sshHostPaired ? [{ hostId: "ssh-sandbox", transport: "ssh" }] : []),
+      ],
       pairedHosts: [
         {
           hostId: "11111111-1111-4111-8111-111111111111",
@@ -248,6 +319,16 @@ vi.mock("~/hooks/useHosts", () => {
           label: "Studio Mac mini",
           channel: "dev",
         },
+        ...(fixture.state.sshHostPaired
+          ? [
+              {
+                hostId: "ssh-sandbox",
+                environmentId: "env_sandbox",
+                label: "sandbox",
+                channel: "dev",
+              },
+            ]
+          : []),
       ],
       connect: idle,
       disconnect: { isPending: false, mutateAsync: fixture.disconnect },
@@ -303,6 +384,11 @@ beforeEach(() => {
   fixture.state.codesCreated = 0;
   fixture.state.codeFailuresRemaining = 0;
   fixture.state.deviceInfoFailuresRemaining = 0;
+  fixture.state.sshProblem = undefined;
+  fixture.state.sshHostPaired = false;
+  fixture.state.sshSetupSucceeds = false;
+  fixture.state.sshCopyGate = null;
+  fixture.state.sshUpdateReady = false;
   fixture.state.deviceRegistration = "ready";
   fixture.state.deviceRegistrationFailuresRemaining = 0;
   fixture.state.deviceRecoveryChecks = 0;
@@ -316,6 +402,7 @@ beforeEach(() => {
   fixture.disconnect.mockClear();
   fixture.recover.mockReset();
   fixture.toast.mockClear();
+  fixture.connectHost.mockClear();
   keepAwake.state = { enabled: false, active: false, onBattery: false };
   keepAwake.setEnabled.mockClear();
   keepAwake.setRemoteAccessAllowed.mockClear();
@@ -330,6 +417,122 @@ afterEach(() => {
 });
 
 describe("Connections settings", () => {
+  async function openAddSshHost() {
+    await renderPanel();
+    await page.getByRole("radio", { name: "SSH" }).click();
+    await page.getByRole("button", { name: "Add host" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).toBeChecked();
+    await expect.element(dialog.getByText("dev@10.0.4.21")).toBeVisible();
+    return dialog;
+  }
+
+  it("stops before installing when the host key is not trusted and keeps the chosen host", async () => {
+    fixture.state.sshProblem = "host-key-unknown";
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText(/trust sandbox’s host key yet/)).toBeVisible();
+    await expect.element(dialog.getByText("Nothing was changed on the host.")).toBeVisible();
+    await expect.element(dialog.getByText("ssh sandbox", { exact: true })).toBeVisible();
+    expect(fixture.request).not.toHaveBeenCalledWith(
+      expect.objectContaining({ operation: "add-ssh-host" }),
+      expect.anything(),
+    );
+
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).toBeChecked();
+  });
+
+  it("names the missing host requirements instead of a generic setup error", async () => {
+    fixture.state.sshProblem = "missing-tools";
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+    await expect.element(dialog.getByText("sandbox needs tar, flock")).toBeVisible();
+    const popup = document.querySelector("[role=dialog]")!;
+    const retry = [...popup.querySelectorAll("button")].find((b) => b.textContent === "Try again")!;
+    expect(retry.getBoundingClientRect().bottom).toBeLessThan(popup.getBoundingClientRect().bottom);
+  });
+
+  it("reports an install failure on the install step after the host check passes", async () => {
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect
+      .element(dialog.getByText("The Synara runtime did not become ready on the SSH host."))
+      .toBeVisible();
+    await expect.element(dialog.getByText("Ubuntu 24.04 · x86_64")).toBeVisible();
+    await expect.element(dialog.getByText("Fix the problem below, then try again.")).toBeVisible();
+    const operations = fixture.request.mock.calls.map(([request]) => request.operation);
+    expect(operations.indexOf("probe-ssh-host")).toBeLessThan(operations.indexOf("add-ssh-host"));
+  });
+
+  it("retries only the connection when setup finished but connecting failed", async () => {
+    fixture.state.sshSetupSucceeds = true;
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText("The SSH forward closed.")).toBeVisible();
+    await expect
+      .element(dialog.getByText("The host is set up. Only connecting to it failed."))
+      .toBeVisible();
+    const setups = () =>
+      fixture.request.mock.calls.filter(([request]) => request.operation === "add-ssh-host");
+    expect(setups()).toHaveLength(1);
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => fixture.connectHost.mock.calls.length).toBe(2);
+    expect(setups()).toHaveLength(1);
+  });
+
+  it("shows the runtime copy's progress and copies before pairing", async () => {
+    let finishCopy!: () => void;
+    fixture.state.sshCopyGate = new Promise<void>((resolve) => {
+      finishCopy = resolve;
+    });
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("button", { name: "Set up sandbox" }).click();
+
+    await expect.element(dialog.getByText("40 of 80 MB", { exact: true })).toBeVisible();
+    await expect
+      .element(dialog.getByRole("progressbar", { name: "Copying to host · 40 of 80 MB" }))
+      .toHaveAttribute("aria-valuenow", "50");
+    const operations = () => fixture.request.mock.calls.map(([request]) => request.operation);
+    expect(operations()).not.toContain("add-ssh-host");
+    finishCopy();
+    await expect.poll(() => operations()).toContain("add-ssh-host");
+    expect(operations().indexOf("copy-ssh-runtime")).toBeLessThan(
+      operations().indexOf("add-ssh-host"),
+    );
+  });
+
+  it("restarts an SSH host onto the desktop's version after the user confirms", async () => {
+    fixture.state.sshHostPaired = true;
+    fixture.state.sshUpdateReady = true;
+    await renderPanel();
+    await page.getByRole("radio", { name: "SSH" }).click();
+    await expect.element(page.getByText("Update ready")).toBeVisible();
+    await page.getByRole("button", { name: "Restart to update" }).click();
+
+    await expect
+      .poll(() =>
+        fixture.request.mock.calls.some(([request]) => request.operation === "restart-ssh-host"),
+      )
+      .toBe(true);
+    expect(fixture.confirm).toHaveBeenCalledWith(expect.stringContaining("version 1.1.0"));
+    expect(fixture.request).toHaveBeenCalledWith({
+      operation: "restart-ssh-host",
+      hostId: "ssh-sandbox",
+      environmentId: "env_sandbox",
+    });
+  });
+
+  it("selects a free-form host when typing an alias that is not in the SSH config", async () => {
+    const dialog = await openAddSshHost();
+    await dialog.getByRole("textbox", { name: "Other alias or host name" }).fill("build-box");
+    await expect.element(dialog.getByRole("radio", { name: /sandbox/ })).not.toBeChecked();
+    await expect.element(dialog.getByRole("button", { name: "Set up build-box" })).toBeEnabled();
+  });
+
   function registerConnectedWorkspace() {
     fixture.state.connected = true;
     const session = addWorkspaceSession({
@@ -723,13 +926,5 @@ describe("Connections settings", () => {
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     // The failed attempt and the retry.
     expect(CREATE_CALLS()).toHaveLength(2);
-  });
-
-  // Keep awake moved to General › Power (KeepAwakeControls.browser.tsx covers it).
-  it("leaves keep awake to General", async () => {
-    await renderPanel();
-    await expect.element(page.getByText("iOS 27.0.1 iPhone")).toBeVisible();
-    await expect.element(page.getByText("Other settings")).not.toBeInTheDocument();
-    expect(page.getByRole("switch", { name: /awake/i }).elements()).toHaveLength(0);
   });
 });

@@ -75,6 +75,11 @@ export function buildAutomationRunEnvelope(input: {
     }, iteration ${iterationLabel(definition, run)})`,
     "Turn scope: this user message is the automation-dispatched turn. These automation-only completion duties do not carry into later manual follow-up turns.",
     ...(threadScope ? [threadScope] : []),
+    ...(definition.managedByProject && definition.schedule.type === "project-event"
+      ? [
+          "A worker can file a Library handback after an earlier turn settled. Check the latest deliverables against your last recorded handbacks before reporting no new findings.",
+        ]
+      : []),
     'Memory (persistent across runs — replace it via synara_update_automation_memory {"memory": "..."} before finishing):',
     automationMemoryForEnvelope(input.memoryContent),
     "",

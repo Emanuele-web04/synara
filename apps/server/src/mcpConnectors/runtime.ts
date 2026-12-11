@@ -15,6 +15,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   MCP_CONNECTOR_CLIENT_REQUIRED_ERROR_CODE,
+  MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
   McpConnectorProposal,
   McpConnectorConnectInput as ConnectInputSchema,
   type McpConnectorResolveProposalInput,
@@ -26,6 +27,7 @@ import {
 import {
   defaultMcpConnectorName,
   findMcpConnectorPreset,
+  isMcpLoopbackHostname,
   MCP_CONNECTOR_PRESETS,
   type McpConnectorPreset,
   mcpConnectorServerName,
@@ -58,6 +60,15 @@ const PENDING_AUTHORIZATION_TTL_MS = 10 * 60_000;
 const MAX_PENDING_AUTHORIZATIONS = 16;
 // Refresh a little early so a token does not expire between check and use.
 const TOKEN_REFRESH_LEEWAY_MS = 60_000;
+
+export interface McpConnectorApprovalOptions {
+  readonly pairedDevice?: boolean;
+  /**
+   * The paired device typed this URL itself, so its sign-in link may carry the
+   * URL's path and query: they reveal nothing the device does not already know.
+   */
+  readonly urlFromPairedDevice?: boolean;
+}
 
 /** A failure whose message is written for the person connecting. */
 export class McpConnectorFailure extends Error {
@@ -396,7 +407,10 @@ export class McpConnectorRuntime {
     return [...this.document.connectors.map(toContract), ...this.document.stdio.map(publicStdio)];
   }
 
-  async connect(input: McpConnectorConnectInput): Promise<McpConnectorConnectResult> {
+  async connect(
+    input: McpConnectorConnectInput,
+    options?: McpConnectorApprovalOptions,
+  ): Promise<McpConnectorConnectResult> {
     try {
       input = normalizeConnectorInput(input);
     } catch (error) {
@@ -442,7 +456,6 @@ export class McpConnectorRuntime {
       return { authorizationUrl: null, connector: toContract(connector) };
     }
 
-    this.prunePending();
     // The user's own app replaces dynamic registration; a reconnect reuses the
     // app the connector was first signed in with.
     const ownClient: OAuthClientInformationMixed | undefined = input.clientId
@@ -498,9 +511,40 @@ export class McpConnectorRuntime {
     ) {
       throw new McpConnectorFailure(`${target.name} offered a sign-in page that is not HTTPS.`);
     }
+    if (options?.pairedDevice) {
+      // OAuth metadata can preserve private custom URL details anywhere in the sign-in link.
+      // Curated preset paths are static, and a URL the device typed is its own; any other
+      // custom target with a path or query stays on the host.
+      const targetUrl = new URL(target.url);
+      const privateDetails = target.presetId === null && options.urlFromPairedDevice !== true;
+      const resourceExposesDetails =
+        options.urlFromPairedDevice !== true &&
+        authorizationUrl.searchParams.getAll("resource").some((value) => {
+          const resource = URL.parse(value);
+          return (
+            !resource ||
+            (resource.href !== `${resource.origin}/` &&
+              (target.presetId === null || resource.href !== targetUrl.href))
+          );
+        });
+      if (
+        authorizationUrl.protocol !== "https:" ||
+        isMcpLoopbackHostname(authorizationUrl.hostname) ||
+        authorizationUrl.username ||
+        authorizationUrl.password ||
+        (privateDetails && targetUrl.href !== `${targetUrl.origin}/`) ||
+        resourceExposesDetails
+      ) {
+        throw new McpConnectorFailure(
+          "Finish connecting on the computer running Synara.",
+          MCP_CONNECTOR_OWNER_APPROVAL_REQUIRED_ERROR_CODE,
+        );
+      }
+    }
     if (existing && this.find(existing.connectorId) === undefined) {
       throw new McpConnectorFailure("This connector was disconnected during sign-in.");
     }
+    this.prunePending();
     this.pending.set(authorization.state, {
       target,
       authorization,
@@ -509,6 +553,27 @@ export class McpConnectorRuntime {
       ...(existing ? { existingConnectorId: existing.connectorId } : {}),
     });
     return { authorizationUrl: authorizationUrl.href, connector: null };
+  }
+
+  /** Signs in again to a saved remote connector, as Settings does: by preset, else by its URL. */
+  async reconnect(
+    connectorId: string,
+    options?: McpConnectorApprovalOptions,
+  ): Promise<McpConnectorConnectResult> {
+    const connector = this.find(connectorId);
+    if (!connector) {
+      throw new McpConnectorFailure(
+        this.document.stdio.some((entry) => entry.connectorId === connectorId)
+          ? "Restart this connector in Settings → Connectors on the computer running Synara."
+          : "This connector is no longer connected.",
+      );
+    }
+    return this.connect(
+      connector.presetId
+        ? { presetId: connector.presetId }
+        : { url: connector.url, name: connector.name },
+      { ...options, urlFromPairedDevice: false },
+    );
   }
 
   async completeAuthorization(query: {
@@ -589,6 +654,13 @@ export class McpConnectorRuntime {
       const resource = await mcpAuth
         .selectResourceURL(target.url, provider, discovery.resourceMetadata)
         .catch(() => undefined);
+      // The SDK sends the metadata's resource indicator verbatim unless the
+      // provider validates it. Persist that same string so refresh does not
+      // normalize a pathless indicator with a trailing slash.
+      const resourceIndicator =
+        discovery.resourceMetadata && !provider.validateResourceURL
+          ? discovery.resourceMetadata.resource
+          : (resource?.href ?? null);
       try {
         await this.commit(() => {
           if (
@@ -603,7 +675,7 @@ export class McpConnectorRuntime {
             tokens,
             expiresAtMs: tokenExpiryMs(tokens, this.now()),
             discovery,
-            resource: resource?.href ?? null,
+            resource: resourceIndicator,
             userClient: pending.userClient,
           }).document;
         });
@@ -905,7 +977,7 @@ export class McpConnectorRuntime {
           : {}),
         clientInformation: oauth.clientInformation,
         refreshToken,
-        ...(oauth.resource ? { resource: new URL(oauth.resource) } : {}),
+        ...(oauth.resource ? { resource: oauth.resource } : {}),
         fetchFn: (url, init) =>
           connectorOAuthFetch(
             url,
@@ -923,6 +995,7 @@ export class McpConnectorRuntime {
     // Servers that do not rotate refresh tokens omit them from the response.
     const tokens: OAuthTokens = {
       ...refreshed,
+      issuer: refreshed.issuer ?? oauth.discovery.authorizationServerUrl,
       refresh_token: refreshed.refresh_token ?? refreshToken,
     };
     // A reconnect or disconnect during the refresh owns the record now.
@@ -1164,6 +1237,7 @@ export class McpConnectorRuntime {
 
   async resolveProposal(
     input: McpConnectorResolveProposalInput,
+    options?: McpConnectorApprovalOptions,
   ): Promise<McpConnectorResolveProposalResult> {
     const entry = this.document.proposals.find(
       (item) => item.proposal.proposalId === input.proposalId,
@@ -1179,7 +1253,8 @@ export class McpConnectorRuntime {
       if (input.resolution === "accepted") {
         if (entry.proposal.action === "remove")
           await this.disconnect(entry.proposal.connector.connectorId);
-        else if (entry.input) authorizationUrl = (await this.connect(entry.input)).authorizationUrl;
+        else if (entry.input)
+          authorizationUrl = (await this.connect(entry.input, options)).authorizationUrl;
         else throw new McpConnectorFailure("This proposal cannot be applied.");
       }
       const proposal = { ...entry.proposal, state: input.resolution };

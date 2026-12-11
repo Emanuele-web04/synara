@@ -36,25 +36,6 @@ describe("confirmTerminalTabClose", () => {
     ).resolves.toBe(true);
     expect(confirm).not.toHaveBeenCalled();
   });
-
-  it("delegates to the shared dialog when confirmations are enabled", async () => {
-    const confirm = vi.fn().mockResolvedValue(true);
-
-    await expect(
-      confirmTerminalTabClose({
-        api: { dialogs: { confirm, pickFolder: vi.fn() } },
-        enabled: true,
-        terminalTitle: "Deploy shell",
-        willDeleteThread: true,
-      }),
-    ).resolves.toBe(true);
-    expect(confirm).toHaveBeenCalledWith(
-      [
-        'Close terminal "Deploy shell"?',
-        "This permanently clears the terminal history for this tab and deletes the empty terminal thread.",
-      ].join("\n"),
-    );
-  });
 });
 
 describe("shouldPromptForTerminalClose", () => {

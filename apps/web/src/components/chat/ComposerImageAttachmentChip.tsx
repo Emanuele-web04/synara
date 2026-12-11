@@ -16,7 +16,7 @@ import { buildExpandedImagePreview, type ExpandedImagePreview } from "./Expanded
 import { useTranslation } from "~/i18n";
 
 interface ComposerImageAttachmentChipProps {
-  image: ComposerImageAttachment;
+  image: Pick<ComposerImageAttachment, "id" | "name" | "previewUrl" | "source">;
   images: readonly ComposerImageAttachment[];
   nonPersisted: boolean;
   onExpandImage: (preview: ExpandedImagePreview) => void;
@@ -67,7 +67,7 @@ export function ComposerImageAttachmentChip({
               className="max-h-full max-w-full rounded-md object-contain"
             />
           ) : (
-            <span className="flex size-full items-center justify-center text-ui-xs font-medium text-muted-foreground/70">
+            <span className="flex size-full items-center justify-center text-ui-xs font-medium text-[var(--color-text-foreground-tertiary)]">
               {t("chat:iMG")}
             </span>
           )}
@@ -128,7 +128,7 @@ export function ComposerImageAttachmentChip({
         {image.previewUrl ? (
           <img src={image.previewUrl} alt={image.name} className="size-full object-cover" />
         ) : (
-          <span className="flex size-full items-center justify-center text-ui-xs font-medium text-muted-foreground/70">
+          <span className="flex size-full items-center justify-center text-ui-xs font-medium text-[var(--color-text-foreground-tertiary)]">
             {t("chat:iMG")}
           </span>
         )}

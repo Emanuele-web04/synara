@@ -28,6 +28,12 @@ describe("resolveThreadModelSummary", () => {
     expect(summary).toMatchObject({ statusLabel: "Extra High", fastMode: true });
   });
 
+  it("names a stored bare Claude alias after the release the alias table names", () => {
+    expect(resolveThreadModelSummary({ provider: "claudeAgent", model: "fable" })).toMatchObject({
+      modelLabel: "Claude Fable 5.2",
+    });
+  });
+
   it("uses the runtime default effort when no override is stored", () => {
     expect(
       resolveThreadModelSummary({ provider: "codex", model: "gpt-6.1-sol" }, runtimeModel),
@@ -97,20 +103,4 @@ describe("formatThreadModelSummaryLabel", () => {
       }),
     ).toBe("GPT-5 Codex");
   });
-});
-
-it("shows generated effort in thread summaries without changing the stored option", () => {
-  const selection = {
-    provider: "codex",
-    model: "gpt-6.1-sol",
-    options: { reasoningEffort: "medium" },
-  } as const;
-  const model: ProviderModelDescriptor = {
-    slug: "gpt-6.1-sol",
-    name: "GPT-6.1 Sol",
-    supportedReasoningEfforts: [{ value: "medium" }, { value: "high" }],
-    defaultReasoningEffort: "medium",
-  };
-  expect(resolveThreadModelSummary(selection, model)?.statusLabel).toBe("Medium");
-  expect(selection.options.reasoningEffort).toBe("medium");
 });

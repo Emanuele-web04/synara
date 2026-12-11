@@ -9,6 +9,7 @@ import { t } from "~/i18n";
 // summarizeRunningAgents, and the card model types
 
 import { ThreadId, type TurnId } from "@synara/contracts";
+import { storedModelDisplaySlug } from "@synara/shared/model";
 
 import {
   deriveWorkLogEntries,
@@ -247,6 +248,7 @@ export type SubagentRunPhase =
   | "starting"
   | "running"
   | "waiting"
+  | "unreported"
   | "done"
   | "failed"
   | "stopped"
@@ -370,38 +372,54 @@ function threadForInvocation(
   return view;
 }
 
-const childActionByActivities = new WeakMap<
+/** A child's tool work so far: its latest step and how many tool calls it made. */
+export interface SubagentToolProgress {
+  action: SubagentRunAction | null;
+  steps: number;
+}
+
+const childProgressByActivities = new WeakMap<
   SubagentRunThread["activities"],
-  SubagentRunAction | null
+  SubagentToolProgress
 >();
 
-// The child's latest tool step, cached per activity array: rows re-derive every
-// second while a subagent runs, but the step only changes with new activity.
-function latestChildAction(thread: SubagentRunThread): SubagentRunAction | null {
-  const cached = childActionByActivities.get(thread.activities);
+// The child's latest tool step and tool-call count, cached per activity array:
+// rows re-derive every second while a subagent runs, but these only change
+// with new activity.
+export function deriveSubagentToolProgress(
+  activities: SubagentRunThread["activities"],
+): SubagentToolProgress {
+  const cached = childProgressByActivities.get(activities);
   if (cached !== undefined) {
     return cached;
   }
   let action: SubagentRunAction | null = null;
-  if (thread.activities.length > 0) {
+  let steps = 0;
+  if (activities.length > 0) {
     // The activity array already belongs to this invocation, including tools
     // without a provider turn ID and earlier child turns within the same run.
-    const entries = deriveWorkLogEntries(thread.activities, undefined);
+    const entries = deriveWorkLogEntries(activities, undefined);
     for (let index = entries.length - 1; index >= 0; index -= 1) {
       const entry = entries[index]!;
       if (entry.tone !== "tool" || entry.subagentRun || (entry.subagents?.length ?? 0) > 0) {
         continue;
       }
+      steps += 1;
+      if (action) {
+        continue;
+      }
       const command = entry.command?.trim() || null;
       const label = (entry.toolTitle ?? entry.label).trim() || null;
       action = command ? { command, label: null } : label ? { command: null, label } : null;
-      if (action) {
-        break;
-      }
     }
   }
-  childActionByActivities.set(thread.activities, action);
-  return action;
+  const progress = { action, steps };
+  childProgressByActivities.set(activities, progress);
+  return progress;
+}
+
+function latestChildAction(thread: SubagentRunThread): SubagentRunAction | null {
+  return deriveSubagentToolProgress(thread.activities).action;
 }
 
 // Progress steps read "Running <what>"; the row already says the verb.
@@ -420,7 +438,7 @@ export function firstLinePreview(text: string | null | undefined): string | null
         .replace(/\s+/g, " ")
         .trim(),
     )
-    .find((candidate) => candidate.length > 0 && !/^```/.test(candidate));
+    .find((candidate) => candidate.length > 0 && !candidate.startsWith("```"));
   if (!line) {
     return null;
   }
@@ -498,6 +516,7 @@ function directRowPhase(input: {
   if (outcome) {
     return phaseFromStatusKind(null, outcome);
   }
+  if (subagent.rawStatus === "unreported") return "unreported";
   if (subagent.isActive) {
     return "running";
   }
@@ -631,7 +650,9 @@ function nestedRowsFor(input: {
         fullLabel: presentation.fullLabel,
         accentColor: presentation.accentColor,
         role: presentation.role,
-        modelLabel: formatSubagentModelLabel(thread.modelSelection.model),
+        modelLabel: formatSubagentModelLabel(
+          storedModelDisplaySlug(thread.modelSelection.model, thread.modelSelection.provider),
+        ),
         statusLabel: statusLabel ? input.translate(statusLabel) : undefined,
         statusKind,
         isActive: statusKind === "running",
@@ -726,7 +747,12 @@ export function deriveSubagentRunCard(input: {
     // A launch that did not name a model runs on the child's own selection.
     const item =
       stripItem.modelLabel === undefined && thread
-        ? { ...stripItem, modelLabel: formatSubagentModelLabel(thread.modelSelection.model) }
+        ? {
+            ...stripItem,
+            modelLabel: formatSubagentModelLabel(
+              storedModelDisplaySlug(thread.modelSelection.model, thread.modelSelection.provider),
+            ),
+          }
         : stripItem;
     if (thread) visited.add(thread.id);
     const nested = thread
@@ -769,7 +795,10 @@ export function deriveSubagentRunCard(input: {
         item.isBackground,
       ),
       action: childAction ?? actionFromStep(member?.latestStep ?? null),
-      outcomeText: outcomeTextFor(phase, thread, member?.failure ?? null),
+      outcomeText:
+        phase === "unreported"
+          ? firstLinePreview(subagent.latestUpdate)
+          : outcomeTextFor(phase, thread, member?.failure ?? null),
       nested,
     };
   });
@@ -781,7 +810,7 @@ export function deriveSubagentRunCard(input: {
     else if (row.phase === "done") counts.done += 1;
     else if (row.phase === "failed") counts.failed += 1;
     else if (row.phase === "interrupted") counts.interrupted += 1;
-    else counts.stopped += 1;
+    else if (row.phase === "stopped") counts.stopped += 1;
   }
   const startTimes = allRows.flatMap((row) => (row.startedAtMs !== null ? [row.startedAtMs] : []));
   const endTimes = allRows.flatMap((row) => (row.endedAtMs !== null ? [row.endedAtMs] : []));
@@ -806,6 +835,8 @@ export function subagentRunPhaseStatusKind(phase: SubagentRunPhase): SubagentSta
       return "running";
     case "starting":
       return "queued";
+    case "unreported":
+      return "idle";
     case "done":
       return "completed";
     case "failed":
@@ -850,6 +881,13 @@ export function describeSubagentRunRow(
   switch (row.phase) {
     case "starting":
       return { statusKind, word: "Starting", durationLabel: null, detail: null };
+    case "unreported":
+      return {
+        statusKind,
+        word: "Status unknown",
+        durationLabel: null,
+        detail: row.outcomeText ? { kind: "outcome", text: row.outcomeText } : null,
+      };
     case "running":
       return {
         statusKind,

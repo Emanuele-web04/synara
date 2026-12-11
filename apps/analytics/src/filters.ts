@@ -2,7 +2,7 @@
 // Purpose: Hash-route parsing plus the shared filter state. Filters live in the
 // hash query (`#/issues?days=7&kind=crash`) so a filtered view is shareable.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import { EMPTY_FILTERS, type Filters } from "./api";
 
@@ -93,15 +93,28 @@ function readLocation(): { route: Route; filters: Filters } {
   return parseHash(window.location.hash);
 }
 
+// The hash is the store: one cached parse per hash string keeps snapshots
+// referentially stable for useSyncExternalStore.
+let snapshotHash: string | null = null;
+let snapshotLocation: { route: Route; filters: Filters } | null = null;
+
+function locationSnapshot(): { route: Route; filters: Filters } {
+  const hash = window.location.hash;
+  if (snapshotLocation === null || hash !== snapshotHash) {
+    snapshotHash = hash;
+    snapshotLocation = parseHash(hash);
+  }
+  return snapshotLocation;
+}
+
+function subscribeToHash(onChange: () => void): () => void {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
 /** Current hash route; re-renders on hashchange. */
 export function useRoute(): Route {
-  const [route, setRoute] = useState<Route>(() => readLocation().route);
-  useEffect(() => {
-    const onHash = () => setRoute(readLocation().route);
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  return route;
+  return useSyncExternalStore(subscribeToHash, locationSnapshot).route;
 }
 
 /** Hash-query filters shared by every view. */
@@ -109,12 +122,7 @@ export function useFilters(): {
   filters: Filters;
   setFilters: (patch: Partial<Filters>, opts?: { replace?: boolean }) => void;
 } {
-  const [state, setState] = useState(readLocation);
-  useEffect(() => {
-    const onHash = () => setState(readLocation());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  const state = useSyncExternalStore(subscribeToHash, locationSnapshot);
   const setFilters = useCallback((patch: Partial<Filters>, opts?: { replace?: boolean }) => {
     const { route, filters } = readLocation();
     navigate(route, { ...filters, ...patch }, opts);

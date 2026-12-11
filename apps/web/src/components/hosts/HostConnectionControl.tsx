@@ -13,6 +13,27 @@ import { Menu, MenuTrigger, MenuItem, MenuSeparator } from "../ui/menu";
 import { ComposerPickerMenuPopup } from "../chat/ComposerPickerMenuPopup";
 import { toastManager } from "../ui/toast";
 
+/** The native save dialog; throws a user-facing error where this client has none. */
+function requireNativeSaveFile() {
+  const saveFile = ensureNativeApi().dialogs.saveFile;
+  if (!saveFile) throw new Error("File export is unavailable in this client.");
+  return saveFile;
+}
+
+/** Returns execution to this computer, keeping unsaved editor drafts recoverable. */
+const returnToThisComputer = () => {
+  try {
+    deactivateHost();
+  } catch (error) {
+    toastManager.add({
+      type: "error",
+      title: "Could not preserve editor drafts",
+      description:
+        error instanceof Error ? error.message : "Copy your unsaved text before returning locally.",
+    });
+  }
+};
+
 /** Execution destination is visible independently of account and cloud state. */
 export function HostConnectionControl({ compact = false }: { compact?: boolean }) {
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -34,20 +55,6 @@ export function HostConnectionControl({ compact = false }: { compact?: boolean }
         : state === "incompatible"
           ? "Update required"
           : "Connection unavailable";
-  const back = () => {
-    try {
-      deactivateHost();
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Could not preserve editor drafts",
-        description:
-          error instanceof Error
-            ? error.message
-            : "Copy your unsaved text before returning locally.",
-      });
-    }
-  };
   const exportDrafts = async () => {
     try {
       const recovered = readRecoverableEditorDrafts();
@@ -56,8 +63,7 @@ export function HostConnectionControl({ compact = false }: { compact?: boolean }
         toastManager.add({ type: "info", title: "No editor drafts to recover" });
         return;
       }
-      const saveFile = ensureNativeApi().dialogs.saveFile;
-      if (!saveFile) throw new Error("File export is unavailable in this client.");
+      const saveFile = requireNativeSaveFile();
       await saveFile({
         defaultFilename: "synara-editor-drafts.json",
         contents: JSON.stringify(
@@ -107,7 +113,7 @@ export function HostConnectionControl({ compact = false }: { compact?: boolean }
           </div>
           {context.remote ? (
             <>
-              <MenuItem onClick={back}>Back to this computer</MenuItem>
+              <MenuItem onClick={returnToThisComputer}>Back to this computer</MenuItem>
               <MenuSeparator />
             </>
           ) : null}

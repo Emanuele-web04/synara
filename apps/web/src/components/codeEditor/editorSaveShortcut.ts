@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
-import { useCallback, useRef, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
 import { isBrowserSaveChord } from "~/hooks/useWorkspaceFileEditorShortcuts";
 import { isEditorFileSaveShortcut } from "~/keybindings";
@@ -21,7 +21,10 @@ export function useCodeEditorSaveKeyDownHandler(onSave: () => void) {
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
   const onSaveRef = useRef(onSave);
-  onSaveRef.current = onSave;
+  // Latest save callback, published after each commit.
+  useLayoutEffect(() => {
+    onSaveRef.current = onSave;
+  });
   return useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isBrowserSaveChord(event)) {

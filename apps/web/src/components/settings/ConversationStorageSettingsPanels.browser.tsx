@@ -1,10 +1,11 @@
 // FILE: ConversationStorageSettingsPanels.browser.tsx
-// Purpose: Browser characterization for worktree association and archived-thread grouping.
+// Purpose: Browser characterization for worktree association and archived-thread grouping and search.
 // Layer: Browser UI test
 
 import "../../index.css";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const harness = vi.hoisted(() => ({
@@ -79,6 +80,7 @@ describe("ConversationStorageSettingsPanels", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     harness.threadShells = [];
+    harness.projects = [{ id: "project-1", name: "Project One" }];
     harness.confirm.mockClear();
     harness.deleteArchivedThreadsFromClient.mockClear();
   });
@@ -191,6 +193,73 @@ describe("ConversationStorageSettingsPanels", () => {
     expect(harness.deleteArchivedThreadsFromClient.mock.calls[0]?.[0]).toMatchObject({
       threadIds: ["first-child", "first", "second"],
     });
+  });
+
+  it("filters archived threads by title or project name and hides delete all meanwhile", async () => {
+    harness.projects = [
+      { id: "project-1", name: "Project One" },
+      { id: "project-2", name: "Second Project" },
+    ];
+    harness.threadShells = [
+      thread({ id: "login", title: "Fix login bug", archivedAt: "2026-01-02T00:00:00.000Z" }),
+      thread({ id: "docs", title: "Write docs", archivedAt: "2026-01-03T00:00:00.000Z" }),
+      thread({
+        id: "parser",
+        title: "Refactor parser",
+        projectId: "project-2",
+        archivedAt: "2026-01-04T00:00:00.000Z",
+      }),
+      thread({
+        id: "deps",
+        title: "Bump dependencies",
+        projectId: "project-2",
+        archivedAt: "2026-01-05T00:00:00.000Z",
+      }),
+    ];
+
+    const screen = await render(<ArchivedSettingsPanel active />);
+    const search = screen.getByRole("searchbox", { name: "Search archived threads" });
+
+    await search.fill("  LOGIN ");
+    await expect.element(screen.getByText("1 of 4 archived threads")).toBeVisible();
+    let text = document.body.textContent ?? "";
+    expect(text).toContain("Fix login bug");
+    expect(text).not.toContain("Write docs");
+    expect(text).not.toContain("Second Project");
+    await expect
+      .element(screen.getByRole("button", { name: "Delete all" }))
+      .not.toBeInTheDocument();
+
+    await search.fill("second");
+    await expect.element(screen.getByText("2 of 4 archived threads")).toBeVisible();
+    text = document.body.textContent ?? "";
+    expect(text).toContain("Refactor parser");
+    expect(text).toContain("Bump dependencies");
+    expect(text).not.toContain("Project One");
+    expect(text).not.toContain("Fix login bug");
+  });
+
+  it("explains an empty search and restores the full list when escape clears it", async () => {
+    harness.threadShells = [
+      thread({ id: "first", title: "First archived", archivedAt: "2026-01-02T00:00:00.000Z" }),
+      thread({ id: "second", title: "Second archived", archivedAt: "2026-01-03T00:00:00.000Z" }),
+    ];
+
+    const screen = await render(<ArchivedSettingsPanel active />);
+    const search = screen.getByRole("searchbox", { name: "Search archived threads" });
+
+    await search.fill("missing");
+    await expect.element(screen.getByText("No archived threads match “missing”.")).toBeVisible();
+    await expect.element(screen.getByText("0 of 2 archived threads")).toBeVisible();
+    expect(document.body.textContent).not.toContain("First archived");
+
+    await search.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).toHaveValue("");
+    await expect.element(screen.getByText("2 archived threads")).toBeVisible();
+    await expect.element(screen.getByText("First archived")).toBeVisible();
+    await expect.element(screen.getByText("Second archived")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Delete all" })).toBeVisible();
   });
 
   it("does not delete anything when delete all is cancelled", async () => {

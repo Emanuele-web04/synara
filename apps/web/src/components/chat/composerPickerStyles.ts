@@ -15,19 +15,20 @@ export const COMPOSER_SURFACE_SHADOW_CLASS_NAME =
 // Uses the UI-sm token so picker labels sit slightly below the editor text size.
 // The sm: override is required to beat the Button component's base responsive text classes.
 export const COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME =
-  "text-ui-sm text-[var(--color-text-foreground-secondary)] sm:text-ui-sm font-normal hover:text-[var(--color-text-foreground)] data-pressed:text-[var(--color-text-foreground)]";
+  "text-ui-sm text-muted-foreground sm:text-ui-sm font-normal hover:text-[var(--color-text-foreground)] data-pressed:text-[var(--color-text-foreground)]";
 
 /**
  * Compact pill trigger for the composer-footer toolbar pickers (environment + branch).
  * Matches `PickerTriggerButton` sizing (ui-sm label) so the project / environment / branch
- * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and a
- * `size-3` `ChevronDownIcon` so the three triggers stay on identical icon + chevron sizes.
- * Capsule radius so the hover fill reads as a pill, matching the other toolbar chips.
+ * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and no
+ * chevron so the triggers stay on identical icon sizes.
+ * Capsule radius and one hover fill for every composer chip and the footer model trigger:
+ * the resting fill of the + and mic circles (also overrides button variants' own hovers).
  */
 export const COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME =
-  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary-hover)]";
+  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary)] [:hover,[data-pressed]]:bg-[var(--color-background-button-secondary)] data-pressed:bg-[var(--color-background-button-secondary)]";
 
-export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary-hover)]`;
+export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary)]`;
 
 /** Primary-text variant of the picker trigger typography for the composer toolbar tray
  *  (project chip, environment, branch, temporary): these read as the thread's headline
@@ -51,7 +52,7 @@ export const COMPOSER_PICKER_SEARCH_HEADER_CLASS_NAME =
 
 /** Search field styling inside composer picker submenus. */
 export const COMPOSER_PICKER_SEARCH_INPUT_CLASS_NAME =
-  "rounded-lg border-[color:color-mix(in_srgb,var(--foreground)_8%,transparent)] bg-[color-mix(in_srgb,white_92%,transparent)] shadow-none before:hidden has-focus-visible:border-[color:color-mix(in_srgb,var(--foreground)_14%,transparent)] has-focus-visible:ring-0 [&_input]:font-sans [&_input]:placeholder:text-muted-foreground/55";
+  "rounded-lg border-[color:color-mix(in_srgb,var(--foreground)_8%,transparent)] bg-[color-mix(in_srgb,white_92%,transparent)] shadow-none before:hidden has-focus-visible:border-[color:color-mix(in_srgb,var(--foreground)_14%,transparent)] has-focus-visible:ring-0 [&_input]:font-sans [&_input]:placeholder:text-[var(--color-text-foreground-tertiary)]";
 
 /** Scrollable model list body inside searchable provider submenus. */
 export const COMPOSER_PICKER_MODEL_LIST_MAX_HEIGHT_CLASS_NAME =
@@ -67,7 +68,7 @@ export const COMPOSER_PICKER_RADIUS_CLASS_NAME = "rounded-[0.875rem]";
 export const COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME = "rounded-[0.625rem]";
 
 /** Collapsible section headers inside model provider lists. */
-export const COMPOSER_PICKER_MODEL_GROUP_HEADER_CLASS_NAME = `grid w-full grid-cols-[0.75rem_minmax(0,1fr)_2.5rem] items-center gap-x-1.5 ${COMPOSER_PICKER_RADIUS_CLASS_NAME} px-2 py-1 text-left text-ui-xs font-medium text-muted-foreground/80 outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:ring-0`;
+export const COMPOSER_PICKER_MODEL_GROUP_HEADER_CLASS_NAME = `grid w-full grid-cols-[0.75rem_minmax(0,1fr)_2.5rem] items-center gap-x-1.5 ${COMPOSER_PICKER_RADIUS_CLASS_NAME} px-2 py-1 text-left text-ui-xs font-medium text-[var(--color-text-foreground-tertiary)] outline-none transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] focus-visible:ring-0`;
 
 /** Indents model row labels under collapsible group headers. */
 export const COMPOSER_PICKER_MODEL_ROW_LABEL_INDENT_CLASS_NAME = "pl-[1.125rem]";
@@ -86,6 +87,13 @@ export const COMPOSER_MAX_WIDTH_CLASS_NAME = "max-w-[var(--app-chat-max-width,46
 /** Main chat column background — the theme Background setting exactly, or clear when the
  *  whole window is translucent (see `.app-content-surface` in index.css). */
 export const CHAT_BACKGROUND_CLASS_NAME = "app-content-surface";
+
+/**
+ * The tint over a surface while a file it takes is dragged over it (the chat's composer drop,
+ * the canvas's image drop): an absolutely placed layer that fades in by opacity.
+ */
+export const FILE_DROP_HIGHLIGHT_CLASS_NAME =
+  "pointer-events-none absolute inset-0 transition-opacity duration-150 bg-info/8 ring-1 ring-inset ring-info/30";
 
 /** Turns the main content column into a distinct, opaque surface over the
  *  (optionally translucent) sidebar instead of sharing one continuous material with it.
@@ -199,12 +207,17 @@ export const COMPOSER_PICKER_MENU_POPUP_BODY_CLASS_NAME = `relative z-1 w-full m
 export const COMPOSER_PICKER_MENU_POPUP_VIEWPORT_CLASS_NAME =
   "relative min-w-(--anchor-width) max-h-[min(var(--available-height),28rem)]";
 
+/** Fill a picker menu option takes while highlighted (pointer or keyboard). Also lights the
+ *  hovered level in the composer effort ladder, so both read as the same hover. */
+export const COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME =
+  "data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)]";
+
 /** Option row shared by composer menus and composer-surface select popups. Sizing via picker size CSS vars.
  *  Leading-icon rules are declared for both `<svg>` (Tabler/Lucide) and the Central
  *  icon `<span data-slot=central-icon>` so a masked Central glyph (e.g. the Skill cube
  *  or Plugin puzzle icon) lines up and dims exactly like the SVG icons
  *  instead of sitting brighter and 2px out of alignment. */
-export const COMPOSER_PICKER_MENU_OPTION_CLASS_NAME = `[&>svg,&>[data-slot=central-icon]]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none data-highlighted:bg-[var(--color-background-button-secondary-hover)] data-highlighted:text-[var(--color-text-foreground)] data-disabled:opacity-64 [&>svg:not([class*='opacity-']),&>[data-slot=central-icon]:not([class*='opacity-'])]:opacity-80 [&>svg,&>[data-slot=central-icon]]:pointer-events-none [&>svg,&>[data-slot=central-icon]]:shrink-0`;
+export const COMPOSER_PICKER_MENU_OPTION_CLASS_NAME = `[&>svg,&>[data-slot=central-icon]]:-mx-0.5 flex cursor-default select-none items-center ${COMPOSER_PICKER_OPTION_RADIUS_CLASS_NAME} text-ui text-[var(--color-text-foreground)] outline-none data-disabled:pointer-events-none ${COMPOSER_PICKER_MENU_OPTION_HIGHLIGHT_CLASS_NAME} data-disabled:opacity-64 [&>svg:not([class*='opacity-']),&>[data-slot=central-icon]:not([class*='opacity-'])]:opacity-80 [&>svg,&>[data-slot=central-icon]]:pointer-events-none [&>svg,&>[data-slot=central-icon]]:shrink-0`;
 
 /** Leading glyph of a menu option: one size for every icon in these popups. */
 export const MENU_ICON_CLASS_NAME = "size-3.5 shrink-0";
@@ -269,7 +282,7 @@ export const COMPOSER_INPUT_SURFACE_BANNER_CLASS_NAME = `chat-composer-surface-b
 /** Compact bordered action pill for inline composer chrome (Review changes, hint
  *  actions). One token so every trailing action in a composer strip reads alike. */
 export const COMPOSER_INLINE_ACTION_PILL_CLASS_NAME =
-  "shrink-0 rounded-md border border-[color:var(--color-border-light)] px-2.5 py-0.5 text-foreground/90 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
+  "shrink-0 rounded-md border border-[color:var(--color-border-light)] px-2.5 py-0.5 text-foreground transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background";
 
 export const RUNTIME_FULL_ACCESS_ACCENT_CLASS_NAME =
   "text-[var(--runtime-full-access-accent)] hover:opacity-85";
@@ -286,7 +299,7 @@ export const COMPOSER_EDITOR_TYPOGRAPHY_CLASS_NAME = `font-system-ui ${COMPOSER_
  *  placeholder sits in the exact position typed text will occupy, so at the label
  *  tone it stops reading as an empty field and starts reading as content already
  *  in the input. The quiet-label token is for chrome that sits *next to* text. */
-export const COMPOSER_PLACEHOLDER_TEXT_CLASS_NAME = "text-muted-foreground/40";
+export const COMPOSER_PLACEHOLDER_TEXT_CLASS_NAME = "text-[var(--color-text-foreground-tertiary)]";
 export const COMPOSER_EDITOR_MIN_HEIGHT_CLASS_NAME =
   "min-h-[var(--app-density-composer-editor-min-height,2lh)]";
 /** Lexical wraps lines in `<p>` nodes; reset default margins so text sits flush above the footer. */

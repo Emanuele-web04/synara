@@ -78,7 +78,7 @@ export function ComposerSlashStatusDialog(props: {
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">
-          <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/20 p-4 text-ui-lg leading-snug sm:grid-cols-2">
+          <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-4 text-ui-lg leading-snug sm:grid-cols-2">
             <div className="space-y-1">
               <p className="text-ui leading-snug text-muted-foreground">{t("chat:detail_model")}</p>
               <p className="font-medium text-foreground">{selectedModel}</p>
@@ -125,7 +125,7 @@ export function ComposerSlashStatusDialog(props: {
             </div>
           </div>
 
-          <div className="space-y-3 rounded-lg border border-border/60 bg-card p-4">
+          <div className="space-y-3 rounded-lg border border-border bg-card p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-ui leading-snug text-muted-foreground">
@@ -190,7 +190,7 @@ export function ComposerSlashStatusDialog(props: {
             </div>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-border/60 bg-card p-4">
+          <div className="space-y-2 rounded-lg border border-border bg-card p-4">
             <p className="text-ui leading-snug text-muted-foreground">{t("chat:rateLimits")}</p>
             {rateLimitStatus ? (
               <p className="text-ui leading-snug text-foreground">

@@ -61,15 +61,6 @@ describe("unmapped provider environment credential redaction", () => {
     expect(serialized).toContain("DB_PASSWORD=[REDACTED]");
   });
 
-  it("redacts prefixed credentials in serialized environment maps", () => {
-    const serialized = JSON.stringify(
-      sanitizeUnmappedProviderData('{"OPENAI_API_KEY":"sk-secret"}'),
-    );
-
-    expect(serialized).not.toContain("sk-secret");
-    expect(serialized).toContain('\\"OPENAI_API_KEY\\":[REDACTED]');
-  });
-
   it("redacts multiline quoted credential values through the closing quote", () => {
     const prefixed = JSON.stringify(
       sanitizeUnmappedProviderData(

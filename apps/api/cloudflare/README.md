@@ -16,6 +16,16 @@ can cold-start. Cleanup runs while the API process is awake and again at startup
 Before expanding this trial to multiple instances, address shared rate limiting
 and concurrent startup migrations. Containers has separate runtime charges.
 
+The Worker retries a `GET` or `HEAD` once when Cloudflare reports a retryable
+Durable Object error or the Containers SDK reports a lost connection or a proxy
+failure. It uses a fresh stub for the same named instance. After a proxy failure,
+concurrent retries share a bounded port readiness check before forwarding.
+Overload, upgrades and requests that can change account state use a single
+attempt. If the proxy still fails, it returns the Account API's JSON `503` with
+`Retry-After: 5` and records a fixed failure category in Workers Logs. Refresh
+requests retain the distinct `refresh_not_attempted` response only when
+readiness failed before forwarding.
+
 ## Prepare
 
 1. Use the existing Supabase project `Synara` (`ubdkfrnaqfbdymgipddq`), as

@@ -49,15 +49,24 @@ export function SubagentIdentityLine({ item }: { item: ComposerSubagentStripItem
 
   return (
     <span className="flex min-w-0 items-baseline gap-1.5" title={item.fullLabel}>
-      <span className="min-w-0 truncate font-medium text-foreground/88">{item.primaryLabel}</span>
+      <span className="min-w-0 truncate font-medium text-foreground">{item.primaryLabel}</span>
+      {/* Role and model give up width before the name does: a long model id used to
+          keep its full size, overflow the flex line, and paint over the status and
+          command in the next flex item. */}
       {item.role ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/60">{item.role}</span>
+        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {item.role}
+        </span>
       ) : null}
       {item.modelLabel ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/48">{item.modelLabel}</span>
+        <span className="min-w-0 shrink-[9999] truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {item.modelLabel}
+        </span>
       ) : null}
       {item.isBackground ? (
-        <span className="shrink-0 text-ui-sm text-muted-foreground/48">{t("chat:background")}</span>
+        <span className="shrink-0 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+          {t("chat:background")}
+        </span>
       ) : null}
     </span>
   );
@@ -74,7 +83,7 @@ function ActionText({ action }: { action: SubagentRunAction }) {
 }
 
 function Separator() {
-  return <span className="shrink-0 text-muted-foreground/40">·</span>;
+  return <span className="shrink-0 text-[var(--color-text-foreground-tertiary)]">·</span>;
 }
 
 function SubagentRunRowView({
@@ -103,7 +112,7 @@ function SubagentRunRowView({
   const wordToneClassName =
     description.statusKind === "failed"
       ? subagentStatusTextToneClassName("failed")
-      : "text-muted-foreground/70";
+      : "text-[var(--color-text-foreground-tertiary)]";
 
   return (
     <div data-testid="subagent-run-row" data-phase={row.phase} data-depth={depth}>
@@ -124,7 +133,7 @@ function SubagentRunRowView({
               className="size-3.5"
             />
             <SubagentIdentityLine item={row.item} />
-            <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted-foreground/70">
+            <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {/* The avatar leads the row; a live word shimmers like the header count. */}
               <span className={cn("shrink-0", wordToneClassName, live && "shimmer")}>
                 {description.word}
@@ -158,7 +167,7 @@ function SubagentRunRowView({
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-muted-foreground/70"
+            className="shrink-0 text-[var(--color-text-foreground-tertiary)]"
             aria-expanded={nestedOpen}
             onClick={() => setNestedOpen((open) => !open)}
           >
@@ -211,7 +220,7 @@ function SubagentRunRowView({
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground/45 opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100",
+            "size-3.5 shrink-0 text-[var(--color-text-foreground-tertiary)] opacity-0 transition-opacity group-hover/subagent-row:opacity-100 group-focus-within/subagent-row:opacity-100",
             !openThread && "invisible",
           )}
         />
@@ -371,7 +380,9 @@ export function SubagentRunCard({
           </span>
           <span className="min-w-0 truncate">
             <span>{header.title}</span>
-            {header.subject ? <span className="text-foreground/80"> {header.subject}</span> : null}
+            {header.subject ? (
+              <span className="text-muted-foreground"> {header.subject}</span>
+            ) : null}
             {header.nestedLabel ? <span> ({header.nestedLabel})</span> : null}
             {header.segments.map((segment) => (
               <Fragment key={segment.text}>
@@ -394,14 +405,17 @@ export function SubagentRunCard({
               </span>
             ) : null}
           </span>
-          <DisclosureChevron open={expanded} className="text-muted-foreground/70" />
+          <DisclosureChevron
+            open={expanded}
+            className="text-[var(--color-text-foreground-tertiary)]"
+          />
         </button>
         {card.isLive && liveItems.length > 0 && onStop ? (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-foreground/80"
+            className="shrink-0 text-muted-foreground"
             onClick={() => void Promise.all(liveItems.map((item) => onStop(item)))}
           >
             <StopIcon className="size-2.5" />

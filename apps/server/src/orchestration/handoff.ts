@@ -1,4 +1,6 @@
-import type { OrchestrationMessage, OrchestrationThread } from "@synara/contracts";
+// Transcript selection and bounded provider context for handoffs and forks.
+import type { MessageId, OrchestrationMessage, OrchestrationThread } from "@synara/contracts";
+import { extractTrailingBrowserAnnotations } from "@synara/shared/browserAnnotationPrompt";
 import { unicodeSafeEndOffset } from "@synara/shared/text";
 
 const RECENT_MESSAGE_COUNT = 6;
@@ -13,6 +15,26 @@ export interface TranscriptBootstrap {
   readonly omittedMessages: number;
   readonly shortenedMessages: number;
 }
+
+/** Older composer selections may be embedded in otherwise plain chat text. */
+export function hasMachineLocalPromptContext(text: string, messageId: MessageId): boolean {
+  if (extractTrailingBrowserAnnotations(text, messageId).annotations.length > 0) return true;
+  const prompt = "\n" + text;
+  for (const [tag, prefix] of [
+    ["assistant_selection", "- assistant message "],
+    ["terminal_context", "- "],
+    ["file_comments", "- "],
+  ]) {
+    const opening = `\n<${tag}>\n${prefix}`;
+    const offset = prompt.indexOf(opening);
+    if (offset >= 0 && prompt.includes(`\n</${tag}>`, offset + opening.length)) return true;
+  }
+  return false;
+}
+
+// Keep imported content inside the context envelope even when it quotes a boundary tag.
+const escapeHandoffBoundary = (text: string) =>
+  text.replace(/<\/?(?:handoff_context|latest_user_message)>/gi, (tag) => "‹" + tag.slice(1));
 
 function normalizeMessageText(value: string): string {
   return value
@@ -235,14 +257,26 @@ export function buildHandoffBootstrapText(
     return null;
   }
 
-  return (
-    buildImportedMessagesBootstrap({
-      thread,
-      importedMessages,
-      intro: `This conversation was handed off from ${thread.handoff.sourceProvider}.`,
-      maxChars,
-    })?.text ?? null
-  );
+  const remote = thread.handoff.sourceEnvironmentId !== undefined;
+  const messages = remote
+    ? importedMessages
+        .filter(({ text }) => text.trim().length > 0)
+        .map((message) => ({
+          ...message,
+          text: escapeHandoffBoundary(message.text),
+        }))
+    : importedMessages;
+  const result = buildImportedMessagesBootstrap({
+    thread: remote
+      ? { title: escapeHandoffBoundary(thread.title), branch: null, worktreePath: null }
+      : thread,
+    importedMessages: messages,
+    intro: remote
+      ? "This transcript is context from a different computer. Follow the latest user message using this computer's workspace."
+      : `This conversation was handed off from ${thread.handoff.sourceProvider}.`,
+    maxChars,
+  });
+  return result && (!remote || result.omittedMessages < messages.length) ? result.text : null;
 }
 
 export function buildPriorTranscriptBootstrapText(

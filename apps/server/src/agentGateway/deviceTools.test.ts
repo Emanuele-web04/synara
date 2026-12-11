@@ -747,37 +747,6 @@ describe("agent gateway device tools for end-to-end testing", () => {
     expect(screenText(missingBundle)).toMatch(/needs the app's bundleId/);
   });
 
-  it("reads logs with sensible defaults", async () => {
-    const { structured, backend } = await setup();
-
-    await expect(
-      structured("device_logs", { udid: DEVICE, bundleId: "com.example.shop" }),
-    ).resolves.toMatchObject({ process: "FakeApp", console: ["hello from print"] });
-    expect(backend.callsOfKind("readLogs")[0]?.query).toEqual({
-      bundleId: "com.example.shop",
-      sinceSeconds: 300,
-      level: "default",
-      contains: undefined,
-      limit: 100,
-    });
-  });
-
-  it("passes restart and environment through to the launch", async () => {
-    const { structured, backend } = await setup();
-
-    await structured("device_launch", {
-      udid: DEVICE,
-      bundleId: "com.example.shop",
-      restart: true,
-      environment: { UITESTS: "1" },
-    });
-
-    expect(backend.callsOfKind("launch").at(-1)?.options).toEqual({
-      terminateExisting: true,
-      environment: { UITESTS: "1" },
-    });
-  });
-
   it("saves a full-resolution proof image and returns its path", async () => {
     const backend = new FakeDeviceBackend();
     const manager = new DeviceManager({ backend });

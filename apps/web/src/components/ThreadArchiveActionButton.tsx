@@ -38,7 +38,7 @@ export function ThreadArchiveActionButton({
       size="md"
       // Match the pin and the right-side meta chips (shared trailing-icon size).
       iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
-      className={cn("hover:text-foreground/89", toneClassName)}
+      className={cn("hover:text-foreground", toneClassName)}
       onMouseDown={(event) => {
         event.preventDefault();
         event.stopPropagation();

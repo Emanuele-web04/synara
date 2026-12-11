@@ -30,6 +30,9 @@ import { Effect } from "effect";
 
 import { OrchestrationCommandInvariantError } from "./Errors.ts";
 
+// Delegation Stop uses the ordinary durable interrupt event with a turn-bound target.
+export const MATE_DELEGATION_STOP_COMMAND_PREFIX = "mates:exact-turn-stop:";
+
 function invariantError(commandType: string, detail: string): OrchestrationCommandInvariantError {
   return new OrchestrationCommandInvariantError({
     commandType,
@@ -56,6 +59,18 @@ export function threadHasInFlightTurn(thread: {
     session?.status === "running" ||
     thread.latestTurn?.state === "running"
   );
+}
+
+/**
+ * True when a Stop, or a stop of the idle session, cancelled `turnId`. Work Synara
+ * would start on its own to follow that turn must not run. The field predates this
+ * use and keeps its usage-limit name.
+ */
+export function threadTurnWasStopped(
+  thread: { readonly usageLimitRecoveryCancelledTurnId?: TurnId | null | undefined },
+  turnId: string,
+): boolean {
+  return thread.usageLimitRecoveryCancelledTurnId === turnId;
 }
 
 export function checkpointRevertActiveTurnDetail(threadId: ThreadId): string {

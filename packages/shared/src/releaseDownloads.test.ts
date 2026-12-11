@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildMirrorAssetUrl,
+  buildMirrorReleaseDownloads,
+  isInstallerAssetName,
   mapReleaseAssets,
+  mergeMirrorReleaseDownloads,
   parseReleaseDownloadsSnapshot,
   RELEASE_ASSET_PATTERNS,
 } from "./releaseDownloads.ts";
@@ -192,5 +196,99 @@ describe("release download assets", () => {
     expect(RELEASE_ASSET_PATTERNS.linuxArm64.test("Synara-1.5.1-x86_64.AppImage")).toBe(false);
     expect(RELEASE_ASSET_PATTERNS.windows.test("Synara-1.5.1-x64.exe")).toBe(true);
     expect(RELEASE_ASSET_PATTERNS.windows.test("Synara-1.5.1-x64.exe.blockmap")).toBe(false);
+  });
+
+  it("matches installer asset names and ignores manifests or archives", () => {
+    expect(isInstallerAssetName("Synara-1.7.0-arm64.dmg")).toBe(true);
+    expect(isInstallerAssetName("Synara-1.7.0-x64.dmg")).toBe(true);
+    expect(isInstallerAssetName("Synara-1.7.0-x64.exe")).toBe(true);
+    expect(isInstallerAssetName("Synara-1.7.0-x86_64.AppImage")).toBe(true);
+    expect(isInstallerAssetName("Synara-1.7.0-arm64.AppImage")).toBe(true);
+    expect(isInstallerAssetName("Synara-1.7.0-arm64.zip")).toBe(false);
+    expect(isInstallerAssetName("latest-mac.yml")).toBe(false);
+    expect(isInstallerAssetName("Synara-1.7.0-x64.exe.blockmap")).toBe(false);
+  });
+
+  it("builds mirror download URLs while keeping GitHub as the releases page", () => {
+    expect(
+      buildMirrorAssetUrl("https://downloads.trysynara.com/", "v1.7.0", "Synara-1.7.0-arm64.dmg"),
+    ).toBe("https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-arm64.dmg");
+    expect(buildMirrorAssetUrl("http://downloads.trysynara.com", "v1.7.0", "a.dmg")).toBeNull();
+    expect(buildMirrorAssetUrl("https://downloads.trysynara.com", "../bad", "a.dmg")).toBeNull();
+
+    const mirrored = buildMirrorReleaseDownloads(
+      {
+        tag_name: "v1.7.0",
+        html_url: "https://github.com/o/r/releases/tag/v1.7.0",
+        assets: [
+          { name: "Synara-1.7.0-arm64.dmg" },
+          { name: "Synara-1.7.0-x64.dmg" },
+          { name: "Synara-1.7.0-x64.exe" },
+          { name: "Synara-1.7.0-x86_64.AppImage" },
+          { name: "Synara-1.7.0-arm64.AppImage" },
+        ],
+      },
+      "https://downloads.trysynara.com",
+      releaseUrl,
+    );
+    expect(mirrored).toEqual({
+      version: "v1.7.0",
+      releasesUrl: "https://github.com/o/r/releases/tag/v1.7.0",
+      mac: {
+        arm64: "https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-arm64.dmg",
+        x64: "https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-x64.dmg",
+      },
+      windows: "https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-x64.exe",
+      linux: {
+        x64: "https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-x86_64.AppImage",
+        arm64: "https://downloads.trysynara.com/releases/v1.7.0/Synara-1.7.0-arm64.AppImage",
+      },
+    });
+  });
+
+  it("merges mirror and GitHub releases without delaying fresh releases", () => {
+    const githubV17 = mapReleaseAssets(
+      {
+        tag_name: "v1.7.0",
+        html_url: "https://github.com/o/r/releases/tag/v1.7.0",
+        assets: [
+          asset("Synara-1.7.0-arm64.dmg"),
+          asset("Synara-1.7.0-x64.dmg"),
+          asset("Synara-1.7.0-x64.exe"),
+          asset("Synara-1.7.0-x86_64.AppImage"),
+          asset("Synara-1.7.0-arm64.AppImage"),
+        ],
+      },
+      releaseUrl,
+    );
+    const mirrorV17 = buildMirrorReleaseDownloads(
+      {
+        tag_name: "v1.7.0",
+        html_url: "https://github.com/o/r/releases/tag/v1.7.0",
+        assets: [
+          { name: "Synara-1.7.0-arm64.dmg" },
+          { name: "Synara-1.7.0-x64.dmg" },
+          { name: "Synara-1.7.0-x64.exe" },
+          { name: "Synara-1.7.0-x86_64.AppImage" },
+          { name: "Synara-1.7.0-arm64.AppImage" },
+        ],
+      },
+      "https://downloads.trysynara.com",
+      releaseUrl,
+    );
+    const fallback = mapReleaseAssets({ assets: [] }, releaseUrl);
+
+    // Matching version -> prefer R2 mirror.
+    expect(mergeMirrorReleaseDownloads(githubV17, mirrorV17, fallback)).toEqual(mirrorV17);
+
+    // GitHub moved ahead to v1.7.1 while R2 still serves v1.7.0 -> serve GitHub immediately.
+    const githubV171 = { ...githubV17, version: "v1.7.1" };
+    expect(mergeMirrorReleaseDownloads(githubV171, mirrorV17, fallback)).toEqual(githubV171);
+
+    // GitHub API unavailable -> serve fresh R2 mirror instead of stale snapshot.
+    expect(mergeMirrorReleaseDownloads(null, mirrorV17, fallback)).toEqual(mirrorV17);
+
+    // Both unavailable -> fallback.
+    expect(mergeMirrorReleaseDownloads(null, null, fallback)).toEqual(fallback);
   });
 });

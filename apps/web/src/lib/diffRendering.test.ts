@@ -18,7 +18,6 @@ import {
   resolveFileDiffPrevPath,
   sortFileDiffsByPath,
   splitPatchIntoFileSegments,
-  splitRepoRelativePath,
 } from "./diffRendering";
 
 describe("buildPatchCacheKey", () => {
@@ -69,6 +68,15 @@ describe("splitPatchIntoFileSegments", () => {
   });
 });
 
+const keyOf = (
+  renderable: Extract<ReturnType<typeof getRenderablePatch>, { kind: "files" }>,
+  path: string,
+) => {
+  const file = renderable.files.find((candidate) => resolveFileDiffPath(candidate) === path);
+  if (!file) throw new Error(`missing ${path}`);
+  return buildFileDiffRenderKey(file);
+};
+
 describe("getRenderablePatch per-file cache keys", () => {
   it("keeps a file's render key stable when another file changes", () => {
     const before = getRenderablePatch(`${FILE_A_PATCH}\n${FILE_B_PATCH}`);
@@ -76,12 +84,6 @@ describe("getRenderablePatch per-file cache keys", () => {
     if (before?.kind !== "files" || after?.kind !== "files") {
       throw new Error("expected parsed files");
     }
-
-    const keyOf = (renderable: typeof before, path: string) => {
-      const file = renderable.files.find((candidate) => resolveFileDiffPath(candidate) === path);
-      if (!file) throw new Error(`missing ${path}`);
-      return buildFileDiffRenderKey(file);
-    };
 
     expect(keyOf(after, "a.ts")).toBe(keyOf(before, "a.ts"));
     expect(keyOf(after, "b.ts")).not.toBe(keyOf(before, "b.ts"));
@@ -117,14 +119,17 @@ describe("resolveDiffCopyText", () => {
   });
 });
 
+/** Parses a one-file patch under `cacheKey`, failing the test when it is not exactly one file. */
+const singleFileParser = (cacheKey: string) => (patch: string) => {
+  const renderable = getRenderablePatch(patch, cacheKey);
+  if (renderable?.kind !== "files" || renderable.files.length !== 1) {
+    throw new Error("expected one parsed file");
+  }
+  return renderable.files[0]!;
+};
+
 describe("resolveFileDiffPrevPath", () => {
-  const parseSingleFile = (patch: string) => {
-    const renderable = getRenderablePatch(patch, "prev-path:test");
-    if (renderable?.kind !== "files" || renderable.files.length !== 1) {
-      throw new Error("expected one parsed file");
-    }
-    return renderable.files[0]!;
-  };
+  const parseSingleFile = singleFileParser("prev-path:test");
 
   it("returns the old path only for renamed files", () => {
     const renamed = parseSingleFile(
@@ -181,13 +186,7 @@ describe("resolveFileDiffPrevPath", () => {
 });
 
 describe("resolveFileDiffIndexPaths", () => {
-  const parseSingleFile = (patch: string) => {
-    const renderable = getRenderablePatch(patch, "index-paths:test");
-    if (renderable?.kind !== "files" || renderable.files.length !== 1) {
-      throw new Error("expected one parsed file");
-    }
-    return renderable.files[0]!;
-  };
+  const parseSingleFile = singleFileParser("index-paths:test");
 
   it("returns both sides of a rename so unstaging also restores the old path", () => {
     const renamed = parseSingleFile(
@@ -262,13 +261,7 @@ describe("resolveFileDiffIndexPaths", () => {
 });
 
 describe("hasUneditableGitMode", () => {
-  const parseSingleFile = (patch: string) => {
-    const renderable = getRenderablePatch(patch, "symlink:test");
-    if (renderable?.kind !== "files" || renderable.files.length !== 1) {
-      throw new Error("expected one parsed file");
-    }
-    return renderable.files[0]!;
-  };
+  const parseSingleFile = singleFileParser("symlink:test");
 
   it("recognizes changed and added symlinks by their git mode", () => {
     const changed = parseSingleFile(
@@ -388,19 +381,6 @@ describe("file diff identity helpers", () => {
   });
 });
 
-describe("splitRepoRelativePath", () => {
-  it("splits a nested path into a trailing-slash dir and leaf name", () => {
-    expect(splitRepoRelativePath("src/components/Foo.tsx")).toEqual({
-      dir: "src/components/",
-      name: "Foo.tsx",
-    });
-  });
-
-  it("treats a bare filename as having no directory", () => {
-    expect(splitRepoRelativePath("README.md")).toEqual({ dir: "", name: "README.md" });
-  });
-});
-
 describe("sortFileDiffsByPath", () => {
   const outOfOrderPatch = [
     "diff --git a/src/zebra.ts b/src/zebra.ts",
@@ -471,6 +451,76 @@ describe("fileDiffStatsByPath", () => {
         ["src/one.ts", { additions: 1, deletions: 1 }],
         ["src/two.ts", { additions: 2, deletions: 0 }],
       ]),
+    );
+  });
+
+  it("counts removed and added lines that look like file headers", () => {
+    const patch = [
+      "diff --git a/db/schema.sql b/db/schema.sql",
+      "index 1111111..2222222 100644",
+      "--- a/db/schema.sql",
+      "+++ b/db/schema.sql",
+      "@@ -1,4 +1,4 @@",
+      " CREATE TABLE users (id INTEGER);",
+      // A removed SQL comment "-- drop legacy index" and an added "++ counter".
+      "--- drop legacy index",
+      "-DROP INDEX users_legacy;",
+      "+++ counter",
+      "+CREATE INDEX users_id ON users (id);",
+      " -- end",
+      "diff --git a/src/two.ts b/src/two.ts",
+      "index 3333333..4444444 100644",
+      "--- a/src/two.ts",
+      "+++ b/src/two.ts",
+      "@@ -1 +1 @@",
+      "-const two = 1;",
+      "+const two = 2;",
+    ].join("\n");
+
+    expect(fileDiffStatsByPath(patch)).toEqual(
+      new Map([
+        ["db/schema.sql", { additions: 2, deletions: 2 }],
+        ["src/two.ts", { additions: 1, deletions: 1 }],
+      ]),
+    );
+  });
+
+  it("separates files that have no diff --git line", () => {
+    const patch = [
+      "--- a/one.txt",
+      "+++ b/one.txt",
+      "@@ -1,2 +1,2 @@",
+      " keep",
+      "-old",
+      "+new",
+      "--- a/two.txt",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-first",
+      "-second",
+    ].join("\n");
+
+    expect(fileDiffStatsByPath(patch)).toEqual(
+      new Map([
+        ["one.txt", { additions: 1, deletions: 1 }],
+        ["two.txt", { additions: 0, deletions: 2 }],
+      ]),
+    );
+  });
+
+  it("still counts a hunk whose header understates its body", () => {
+    const patch = [
+      "--- a/one.txt",
+      "+++ b/one.txt",
+      "@@ -1,1 +1,1 @@",
+      "-old",
+      "+new",
+      "+extra line the header did not announce",
+      "\\ No newline at end of file",
+    ].join("\n");
+
+    expect(fileDiffStatsByPath(patch)).toEqual(
+      new Map([["one.txt", { additions: 2, deletions: 1 }]]),
     );
   });
 });

@@ -1,10 +1,15 @@
-import { BetterWright, listCookieSourceBrowsers, listCookieSourceProfiles } from "betterwright";
+import type { BetterWright } from "betterwright";
 import type { BrowserCookieImportInput, BrowserCookieImportResult } from "@synara/contracts";
 import type { DesktopBrowserManager } from "../browserManager";
 import { getBetterwrightNetworkGuard } from "./betterwrightNetworkGuard";
 import { synaraHostTarget } from "./betterwrightHostTarget";
 
 const SOURCES = new Set(["chrome", "safari", "edge"]);
+
+// Lazily load the full betterwright package only when a user invokes cookie import.
+function loadBetterwright() {
+  return import("betterwright");
+}
 
 export class BrowserCookieImport {
   private busy = false;
@@ -19,12 +24,14 @@ export class BrowserCookieImport {
   ) {}
 
   async sources() {
+    const { listCookieSourceBrowsers } = await loadBetterwright();
     const browsers = (await listCookieSourceBrowsers()).filter(({ id }) => SOURCES.has(id));
     return browsers.map(({ id, name }) => ({ id, name }));
   }
 
   async profiles(browser: string) {
     if (!SOURCES.has(browser)) throw new Error("Unsupported cookie source.");
+    const { listCookieSourceProfiles } = await loadBetterwright();
     return (await listCookieSourceProfiles(browser)).map(({ id, name }) => ({ id, name }));
   }
 
@@ -95,6 +102,7 @@ export class BrowserCookieImport {
       try {
         await assertTarget();
         interrupt.signal.throwIfAborted();
+        const { BetterWright } = await loadBetterwright();
         browser = new BetterWright({
           home: this.home,
           hostTarget,

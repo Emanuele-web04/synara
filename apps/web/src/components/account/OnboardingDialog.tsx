@@ -59,7 +59,7 @@ export function ProfileSetupForm({
 }: Omit<OnboardingDialogProps, "open"> & { readonly variant?: "dialog" | "embedded" }) {
   const account = useAccount();
   const [name, setName] = useState(me.name);
-  const [handle, setHandle] = useState(sanitizeHandleInput(me.name.replace(/\s+/g, "-")));
+  const [handle, setHandle] = useState(() => sanitizeHandleInput(me.name.replace(/\s+/g, "-")));
   const [workspaceName, setWorkspaceName] = useState(me.organization.name);
   const [avatarColor, setAvatarColor] = useState(PROFILE_AVATAR_COLORS[0] ?? "#22c55e");
   const [handleTouched, setHandleTouched] = useState(false);

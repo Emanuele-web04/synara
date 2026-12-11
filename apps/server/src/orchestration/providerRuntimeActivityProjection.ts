@@ -486,7 +486,13 @@ function buildConfiguredContextWindowPayload(
   const configuredWindow = asString(configuredWindowValue)?.trim().toLowerCase();
   const maxTokens =
     asPositiveFiniteNumber(configuredWindowValue) ??
-    (configuredWindow === "1m" ? 1_000_000 : configuredWindow === "200k" ? 200_000 : undefined);
+    (configuredWindow === "1m"
+      ? 1_000_000
+      : configuredWindow === "400k"
+        ? 400_000
+        : configuredWindow === "200k"
+          ? 200_000
+          : undefined);
   if (maxTokens === undefined) {
     const explicitlyCleared =
       (autoCompactWindow === null &&
@@ -668,10 +674,6 @@ function requestedMcpToolCallPresentation(
   };
 }
 
-function boundActivityDataOrUndefined(value: unknown): unknown {
-  return value === undefined ? undefined : boundActivityData(value);
-}
-
 export function projectProviderRuntimeActivities(
   event: ProviderRuntimeEvent,
   sessionSequence?: number,
@@ -812,6 +814,8 @@ export function projectProviderRuntimeActivities(
             ...(event.type === "request.resolved" && event.payload.decision
               ? { decision: event.payload.decision }
               : {}),
+            // The gated tool call, so the transcript can mark a declined call's row.
+            ...(event.payload.toolCallId ? { toolCallId: event.payload.toolCallId } : {}),
           }),
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,

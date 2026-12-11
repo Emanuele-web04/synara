@@ -68,7 +68,7 @@ export function PullRequestCodeTab({
           <PullRequestMetaLine
             className={cn(
               PR_META_TEXT_CLASS_NAME,
-              "border-b border-border/60 px-3 py-2 text-muted-foreground",
+              "border-b border-border px-3 py-2 text-muted-foreground",
             )}
           >
             <span>

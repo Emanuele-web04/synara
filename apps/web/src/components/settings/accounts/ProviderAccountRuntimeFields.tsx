@@ -146,7 +146,7 @@ export function ProviderAccountRuntimeFields(props: {
             {t("settings:terminalCommand")}
           </span>
           <div className="mt-1 flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate rounded-md border border-border/70 bg-background/60 px-2.5 py-1.5 text-ui-sm">
+            <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-ui-sm">
               {cliCommand}
             </code>
             <Button

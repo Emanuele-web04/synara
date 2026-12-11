@@ -27,6 +27,27 @@ if (
 ) {
   throw new Error("SYNARA_STABLE_ACCOUNT_URL must be an HTTPS account API origin.");
 }
+// The API issuer bound to SYNARA_STABLE_ACCOUNT_URL when the service moved to
+// that address but kept its issuer; stored sign-ins and pairings name it.
+const configuredStableAccountIssuer = process.env.SYNARA_STABLE_ACCOUNT_ISSUER?.trim();
+const stableAccountIssuer = configuredStableAccountIssuer
+  ? URL.parse(configuredStableAccountIssuer.replace(/\/+$/, ""))
+  : null;
+if (
+  configuredStableAccountIssuer &&
+  (!stableAccountUrl ||
+    !stableAccountIssuer ||
+    stableAccountIssuer.protocol !== "https:" ||
+    stableAccountIssuer.username ||
+    stableAccountIssuer.password ||
+    stableAccountIssuer.pathname !== "/api/v1" ||
+    stableAccountIssuer.search ||
+    stableAccountIssuer.hash)
+) {
+  throw new Error(
+    "SYNARA_STABLE_ACCOUNT_ISSUER must be an HTTPS `<origin>/api/v1` issuer and needs SYNARA_STABLE_ACCOUNT_URL.",
+  );
+}
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const migrationRuntimeSource = fs.readFileSync(
   path.join(repoRoot, "apps/server/src/persistence/Migrations.ts"),
@@ -36,9 +57,14 @@ const migrationRuntimeSourceDigest = createHash("sha256")
   .update(migrationRuntimeSource, "utf8")
   .digest("hex");
 
+// Only package.json `dependencies` stay external and ship in app.asar (betterwright,
+// electron-updater, undici, ws: none imports Effect or i18next). Everything else,
+// including Effect and i18next, is bundled, which also removes ~150 module loads
+// from Electron main startup.
 const shared = {
   format: "cjs" as const,
   outDir: "dist-electron",
+  minify: true,
   sourcemap: buildSourcemap,
   outExtensions: () => ({ js: ".js" }),
 };
@@ -52,11 +78,18 @@ export default defineConfig([
     // asking Rolldown to resolve a package that intentionally does not exist.
     external: ["original-fs"],
     define: {
+      // Effect's ConfigProvider reads import.meta; CommonJS has none, which
+      // Rolldown would otherwise warn about while emitting the same `{}`.
+      "import.meta": "{}",
       __SYNARA_WINDOWS_UPDATER_PUBLISHER__: JSON.stringify(windowsUpdaterPublisher),
       __SYNARA_STABLE_ACCOUNT_URL__: JSON.stringify(stableAccountUrl?.origin ?? ""),
+      __SYNARA_STABLE_ACCOUNT_ISSUER__: JSON.stringify(
+        stableAccountIssuer ? `${stableAccountIssuer.origin}/api/v1` : "",
+      ),
       __SYNARA_MIGRATION_RUNTIME_SOURCE_DIGEST__: JSON.stringify(migrationRuntimeSourceDigest),
     },
     noExternal: (id) => id.startsWith("@synara/"),
+    inlineOnly: false,
   },
   {
     ...shared,
@@ -73,5 +106,6 @@ export default defineConfig([
     // must bundle the shared protocol (no node_modules on the target).
     entry: ["src/cuaDriverHostStandalone.ts"],
     noExternal: (id) => id.startsWith("@synara/"),
+    inlineOnly: false,
   },
 ]);

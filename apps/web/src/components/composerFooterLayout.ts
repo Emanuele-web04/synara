@@ -13,9 +13,11 @@ export function shouldUseCompactComposerFooter(
 
 // Progressive degradation for the footer's picker cluster.
 // Degradation order (first thing to go first): context-window meter ->
-// traits/effort label (gear icon stays) -> model name (provider icon stays) ->
-// relocate the leading controls (extras "+" menu, access-rules indicator) into
-// the row below the input, next to the branch toolbar.
+// account/team name (its colored dot stays) -> context-window label ("1M") and
+// the effort bars -> relocate the leading controls (extras "+" menu,
+// access-rules indicator) into the row below the input, next to the branch
+// toolbar. The model name and the effort name are never hidden; the model name
+// only ellipsizes.
 //
 // Visibility is driven by MEASURED overflow, not estimated widths: label
 // lengths vary per provider/model and the app supports UI font scaling, so any
@@ -26,15 +28,19 @@ export function shouldUseCompactComposerFooter(
 // pane promotes back with hysteresis instead of flickering at the boundary.
 export interface ComposerFooterControlsPlan {
   showContextMeter: boolean;
-  showModelLabel: boolean;
-  showTraitsLabel: boolean;
+  showAccountName: boolean;
+  showContextWindowLabel: boolean;
+  showEffortBars: boolean;
   relocateLeadingControls: boolean;
 }
 
-// Tier 0 = everything visible ... tier 3 = icons only, tier 4 = leading
-// controls move below the input.
+// Tier 0 = everything visible ... tier 3 = model and effort names only,
+// tier 4 = leading controls move below the input.
 export const COMPOSER_FOOTER_MAX_TIER = 4;
-// Keep roughly a short model name visible before falling back to the provider icon.
+// Below this tier an ellipsized model name demotes the footer, so the meter,
+// account name, "1M" and effort bars go before the model name truncates.
+export const COMPOSER_FOOTER_MODEL_LABEL_TIER = 3;
+// Past it, keep roughly a short model name visible before moving the leading controls.
 export const COMPOSER_MODEL_LABEL_MIN_VISIBLE_WIDTH_PX = 52;
 // Extra width (px) required beyond the recorded overflow point before stepping
 // back to a richer tier, so a 1px resize cannot oscillate between tiers.
@@ -46,8 +52,9 @@ export function composerFooterPlanForTier(
 ): ComposerFooterControlsPlan {
   return {
     showContextMeter: hasContextMeter && tier < 1,
-    showTraitsLabel: tier < 2,
-    showModelLabel: tier < 3,
+    showAccountName: tier < 2,
+    showContextWindowLabel: tier < 3,
+    showEffortBars: tier < 3,
     relocateLeadingControls: tier >= 4,
   };
 }

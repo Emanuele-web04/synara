@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  isPullRequestMergeMethodAllowed,
   isValidGitHubRepositoryNameWithOwner,
   isViewerReviewRequested,
   orderPullRequestListEntries,
@@ -143,14 +142,6 @@ describe("project pull request priority", () => {
   });
 });
 
-describe("isViewerReviewRequested", () => {
-  const viewer = { login: "Viewer", name: null, avatarUrl: null, url: null };
-
-  it("does not flag a self-authored pull request", () => {
-    expect(isViewerReviewRequested(viewer, ["viewer"], "VIEWER")).toBe(false);
-  });
-});
-
 describe("review-requested flag", () => {
   const viewer = { login: "Viewer", name: null, avatarUrl: null, url: null };
   const teammate = { login: "teammate", name: null, avatarUrl: null, url: null };
@@ -163,19 +154,5 @@ describe("review-requested flag", () => {
 
   it("never flags the viewer's own pull request, even when the search matched", () => {
     expect(isViewerReviewRequested(viewer, [], "viewer", true)).toBe(false);
-  });
-});
-
-describe("isPullRequestMergeMethodAllowed", () => {
-  const capabilities = {
-    merge: false,
-    squash: true,
-    rebase: false,
-    deleteBranchOnMerge: true,
-  };
-
-  it("uses repository capabilities for the requested method", () => {
-    expect(isPullRequestMergeMethodAllowed(capabilities, "squash")).toBe(true);
-    expect(isPullRequestMergeMethodAllowed(capabilities, "merge")).toBe(false);
   });
 });

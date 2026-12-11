@@ -2,19 +2,7 @@
 import { render } from "vitest-browser-react";
 import { describe, expect, it, vi } from "vitest";
 
-const seams = vi.hoisted(() => {
-  const highlight = vi.fn((code: string) => `<pre class="shiki"><code>${code}</code></pre>`);
-  return {
-    highlight,
-    highlighter: Promise.resolve({ codeToHtml: highlight }),
-    copy: vi.fn(async (_text: string) => undefined),
-  };
-});
-
-vi.mock("../lib/syntaxHighlighting", async (original) => ({
-  ...(await original<typeof import("../lib/syntaxHighlighting")>()),
-  getSyntaxHighlighterPromise: () => seams.highlighter,
-}));
+const seams = vi.hoisted(() => ({ copy: vi.fn(async (_text: string) => undefined) }));
 vi.mock("../hooks/useCopyToClipboard", () => ({
   copyTextToClipboard: seams.copy,
   useCopyToClipboard: () => ({ copyToClipboard: seams.copy, isCopied: false }),
@@ -22,6 +10,48 @@ vi.mock("../hooks/useCopyToClipboard", () => ({
 
 import { MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS } from "../lib/syntaxHighlighting";
 import ChatMarkdown from "./ChatMarkdown";
+
+it("shows new streaming code while the next worker result is pending", async () => {
+  const initialCode = "const highlighted = 42;";
+  const currentLine = "const currentLine = 43;";
+  const nextCode = `${initialCode}\n${currentLine}`;
+  const block = (code: string) => `\`\`\`javascript\n${code}\n\`\`\``;
+  const readHighlighted = () =>
+    document.querySelector(".chat-markdown-codeblock pre.shiki")?.textContent;
+  const screen = await render(
+    <ChatMarkdown text={block(initialCode)} cwd={undefined} isStreaming />,
+  );
+  const realPostMessage = Worker.prototype.postMessage;
+  let releasePendingResult: (() => void) | undefined;
+  try {
+    await expect.poll(readHighlighted).toContain(initialCode);
+    const postMessage = vi.spyOn(Worker.prototype, "postMessage").mockImplementationOnce(function (
+      this: Worker,
+      message: unknown,
+    ) {
+      releasePendingResult = () => realPostMessage.call(this, message);
+    });
+    try {
+      await screen.rerender(
+        <ChatMarkdown text={block(nextCode)} cwd={undefined} isStreaming findQuery="currentLine" />,
+      );
+
+      await expect
+        .poll(() => postMessage.mock.calls[0]?.[0])
+        .toMatchObject({ code: `${nextCode}\n` });
+      expect(document.querySelector(".chat-markdown-codeblock pre")?.textContent).toContain(
+        nextCode,
+      );
+      expect(document.querySelector("[data-chat-find-match]")?.textContent).toBe("currentLine");
+    } finally {
+      postMessage.mockRestore();
+      releasePendingResult?.();
+    }
+    await expect.poll(readHighlighted).toContain(currentLine);
+  } finally {
+    await screen.unmount();
+  }
+});
 
 describe("ChatMarkdown highlighting size limit", () => {
   it.each([false, true])(
@@ -35,9 +65,10 @@ describe("ChatMarkdown highlighting size limit", () => {
         />,
       );
       await expect
-        .poll(() => seams.highlight.mock.calls.length, { timeout: 5000 })
-        .toBeGreaterThan(0);
-      seams.highlight.mockClear();
+        .poll(() => document.querySelector(".chat-markdown-codeblock pre.shiki")?.textContent, {
+          timeout: 5000,
+        })
+        .toContain("const answer");
       seams.copy.mockClear();
       const code = `// ${"x".repeat(MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS)}\nneedle final line`;
       await screen.rerender(
@@ -54,7 +85,7 @@ describe("ChatMarkdown highlighting size limit", () => {
             document.querySelector(".chat-markdown-codeblock pre")?.textContent?.trimEnd().length,
         )
         .toBe(code.length);
-      expect(seams.highlight.mock.calls.map(([text]) => text.length)).toEqual([]);
+      expect(document.querySelector(".chat-markdown-codeblock pre.shiki")).toBeNull();
       expect(document.querySelector("[data-chat-find-match]")?.textContent).toBe("needle");
       await screen.getByRole("button", { name: "Copy code", exact: true }).click();
       expect(seams.copy.mock.calls[0]?.[0] === `${code}\n`).toBe(true);

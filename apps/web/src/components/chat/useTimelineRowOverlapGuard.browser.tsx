@@ -9,7 +9,7 @@
 //          never pull a container up when a row shrinks.
 // Layer: Vitest browser tests
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -37,12 +37,15 @@ function StaleContainers({ handleRef }: { handleRef: { current: HarnessHandle | 
 
   const [containerTops, setContainerTops] = useState([0, 40, 80]);
 
-  handleRef.current = {
-    setContainerTops,
-    setRowHeight: (index, heightPx) => {
-      setRowHeights((current) => current.map((height, at) => (at === index ? heightPx : height)));
-    },
-  };
+  // Published after commit: a test drives the harness only once it has rendered.
+  useLayoutEffect(() => {
+    handleRef.current = {
+      setContainerTops,
+      setRowHeight: (index, heightPx) => {
+        setRowHeights((current) => current.map((height, at) => (at === index ? heightPx : height)));
+      },
+    };
+  }, [handleRef]);
 
   return (
     <div style={{ position: "relative", height: 400, width: 300 }}>

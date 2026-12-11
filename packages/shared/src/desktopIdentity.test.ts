@@ -7,9 +7,6 @@ import {
   resolveSynaraDesktopRuntimeFlavor,
   canOverrideDesktopSmokeUserData,
   SYNARA_SOURCE_DESKTOP_BUILD_MARKER,
-  SYNARA_BETA_BUNDLE_ID,
-  SYNARA_BETA_DESKTOP_ENTRY_URL,
-  SYNARA_BETA_DESKTOP_ORIGIN,
   SYNARA_CANARY_BUNDLE_ID,
   SYNARA_CANARY_DESKTOP_ENTRY_URL,
   SYNARA_CANARY_DESKTOP_ORIGIN,
@@ -34,16 +31,13 @@ describe("desktopIdentity", () => {
     expect(synaraDesktopIdentity("development").bundleId).toBe(SYNARA_DEVELOPMENT_BUNDLE_ID);
   });
 
-  it("keeps source Beta and Remote launches off the installed apps' privacy identity", () => {
+  it("keeps source Remote launches off the installed apps' privacy identity", () => {
     const remote = synaraSourceDesktopIdentity(synaraDesktopIdentity("remote"));
     expect(remote).toEqual({
       ...synaraDesktopIdentity("remote"),
       displayName: "Synara Remote (Source)",
       bundleId: `${SYNARA_REMOTE_BUNDLE_ID}.source`,
     });
-    expect(synaraSourceDesktopIdentity(synaraDesktopIdentity("beta")).bundleId).toBe(
-      `${SYNARA_BETA_BUNDLE_ID}.source`,
-    );
     for (const flavor of ["development", "canary", "cua"] as const) {
       expect(synaraSourceDesktopIdentity(synaraDesktopIdentity(flavor))).toEqual(
         synaraDesktopIdentity(flavor),
@@ -56,8 +50,7 @@ describe("desktopIdentity", () => {
     expect(SYNARA_DESKTOP_ENTRY_URL).toBe("synara://app/index.html");
   });
 
-  it("matches the beta update channel to prerelease tags and keeps synara otherwise", () => {
-    expect(desktopUpdateChannel("beta")).toBe("beta");
+  it("matches the Remote update channel to prerelease tags and keeps synara otherwise", () => {
     expect(desktopUpdateChannel("remote")).toBe("remote");
     expect(desktopUpdateChannel("production")).toBe(SYNARA_DESKTOP_UPDATE_CHANNEL);
     expect(desktopUpdateChannel("canary")).toBe(SYNARA_DESKTOP_UPDATE_CHANNEL);
@@ -95,23 +88,6 @@ describe("desktopIdentity", () => {
       userDataDirectoryName: "synara-cua",
       defaultHomeDirectoryName: ".synara-cua",
       usesScriptedUpdates: true,
-    });
-  });
-
-  it("gives Beta a fully separate desktop identity and storage profile", () => {
-    expect(SYNARA_BETA_BUNDLE_ID).toBe("com.emanueledipietro.synara.beta");
-    expect(SYNARA_BETA_DESKTOP_ORIGIN).toBe("synara-beta://app");
-    expect(SYNARA_BETA_DESKTOP_ENTRY_URL).toBe("synara-beta://app/index.html");
-    expect(synaraDesktopIdentity("beta")).toEqual({
-      flavor: "beta",
-      displayName: "Synara Beta",
-      bundleId: SYNARA_BETA_BUNDLE_ID,
-      scheme: "synara-beta",
-      origin: SYNARA_BETA_DESKTOP_ORIGIN,
-      entryUrl: SYNARA_BETA_DESKTOP_ENTRY_URL,
-      userDataDirectoryName: "synara-beta",
-      defaultHomeDirectoryName: ".synara-beta",
-      usesScriptedUpdates: false,
     });
   });
 
@@ -157,26 +133,25 @@ describe("desktopIdentity", () => {
       "cua",
     );
     expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: "CUA" })).toBe("cua");
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: "beta" })).toBe(
-      "beta",
-    );
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: false, requestedFlavor: " beta " })).toBe(
-      "beta",
-    );
-    expect(resolveSynaraDesktopFlavor({ isDevelopment: true, requestedFlavor: "beta" })).toBe(
-      "beta",
-    );
   });
+
+  it.each([false, true])(
+    "rejects a retired Beta source launch (development: %s)",
+    (isDevelopment) => {
+      expect(() =>
+        resolveSynaraDesktopFlavor({ isDevelopment, requestedFlavor: " beta " }),
+      ).toThrow("Synara Beta has been retired");
+    },
+  );
 
   it("isolates development and Canary homes from packaged Stable", () => {
     expect(synaraDesktopIdentity("development").defaultHomeDirectoryName).toBe(".synara-dev");
     expect(synaraDesktopIdentity("canary").defaultHomeDirectoryName).toBe(".synara-canary");
     expect(synaraDesktopIdentity("cua").defaultHomeDirectoryName).toBe(".synara-cua");
-    expect(synaraDesktopIdentity("beta").defaultHomeDirectoryName).toBe(".synara-beta");
     expect(synaraDesktopIdentity("production").defaultHomeDirectoryName).toBe(".synara");
   });
 
-  it.each(["production", "canary", "cua", "beta", "remote"] as const)(
+  it.each(["production", "canary", "cua", "remote"] as const)(
     "uses the immutable %s package flavor despite inherited source settings",
     (packagedFlavor) => {
       expect(
@@ -219,7 +194,7 @@ describe("desktopIdentity", () => {
     ).toBe("canary");
   });
 
-  it.each(["development", "CUA", null])(
+  it.each(["development", "CUA", "beta", null])(
     "rejects malformed packaged identity %j before opening any profile",
     (packagedFlavor) => {
       expect(() =>
@@ -234,7 +209,6 @@ describe("desktopIdentity", () => {
 
   it("isolates smoke profiles only for source launches or isolated packages", () => {
     expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "cua" })).toBe(true);
-    expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "beta" })).toBe(true);
     expect(canOverrideDesktopSmokeUserData({ packagedFlavor: "remote" })).toBe(true);
     expect(
       canOverrideDesktopSmokeUserData({

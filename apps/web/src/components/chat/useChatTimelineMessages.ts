@@ -88,32 +88,33 @@ export function useChatTimelineMessages({
     if (previewUrls.length === 0) return;
 
     const previousPreviewUrls = attachmentPreviewHandoffByMessageIdRef.current[messageId] ?? [];
+    const nextPreviewUrls = new Set(previewUrls);
     const replacedPreviewUrls = previousPreviewUrls.filter(
-      (previewUrl) => !previewUrls.includes(previewUrl),
+      (previewUrl) => !nextPreviewUrls.has(previewUrl),
     );
     revokeBlobPreviewUrlsAfterPaint(replacedPreviewUrls);
-    setAttachmentPreviewHandoffByMessageId((existing) => {
-      const next = {
-        ...existing,
-        [messageId]: previewUrls,
-      };
-      attachmentPreviewHandoffByMessageIdRef.current = next;
-      return next;
-    });
+    // The ref mirrors every queued handoff update, so the next map is built from it and
+    // the updater stays pure.
+    const nextHandoffs = {
+      ...attachmentPreviewHandoffByMessageIdRef.current,
+      [messageId]: previewUrls,
+    };
+    attachmentPreviewHandoffByMessageIdRef.current = nextHandoffs;
+    setAttachmentPreviewHandoffByMessageId(nextHandoffs);
 
     const existingTimeout = attachmentPreviewHandoffTimeoutByMessageIdRef.current[messageId];
     if (typeof existingTimeout === "number") {
       window.clearTimeout(existingTimeout);
     }
     attachmentPreviewHandoffTimeoutByMessageIdRef.current[messageId] = window.setTimeout(() => {
-      const currentPreviewUrls = attachmentPreviewHandoffByMessageIdRef.current[messageId];
-      setAttachmentPreviewHandoffByMessageId((existing) => {
-        if (!(messageId in existing)) return existing;
-        const next = { ...existing };
-        delete next[messageId];
-        attachmentPreviewHandoffByMessageIdRef.current = next;
-        return next;
-      });
+      const existingHandoffs = attachmentPreviewHandoffByMessageIdRef.current;
+      const currentPreviewUrls = existingHandoffs[messageId];
+      if (messageId in existingHandoffs) {
+        const remainingHandoffs = { ...existingHandoffs };
+        delete remainingHandoffs[messageId];
+        attachmentPreviewHandoffByMessageIdRef.current = remainingHandoffs;
+        setAttachmentPreviewHandoffByMessageId(remainingHandoffs);
+      }
       delete attachmentPreviewHandoffTimeoutByMessageIdRef.current[messageId];
       // Let React swap the transcript back to persisted /attachments URLs before
       // invalidating blob previews that may still be mounted in the old row.
@@ -160,8 +161,10 @@ export function useChatTimelineMessages({
                 return attachment;
               }
               changed = true;
+              // The local copy is already decoded; the host thumbnail may still be uploading.
+              const { thumbnailUrl: _hostThumbnail, ...rest } = attachment;
               return {
-                ...attachment,
+                ...rest,
                 previewUrl: handoffPreviewUrl,
               };
             });

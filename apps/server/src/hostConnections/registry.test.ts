@@ -1,5 +1,11 @@
 import { EventEmitter, once } from "node:events";
-import { EnvironmentId, WsCompatibilityError, type RemoteExecutionScope } from "@synara/contracts";
+import {
+  EnvironmentId,
+  REMOTE_THREAD_HANDOFF_CAPABILITY,
+  WS_METHODS,
+  WsCompatibilityError,
+  type RemoteExecutionScope,
+} from "@synara/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { controllerProtocol, type DialedSession } from "./dialer";
@@ -474,6 +480,31 @@ describe("renderer remote streams", () => {
     await vi.waitFor(() => expect(f.counts().hostCloses).toBe(1));
     expect(calls).toBe(1);
     expect(f.registry.hasConnector("host")).toBe(true);
+  });
+
+  it("refuses an unavailable handoff capability before sending and preserves an older peer connection", async () => {
+    let messages = 0;
+    const f = await fixture(3600, () => {
+      messages++;
+    });
+    const ready = await f.registry.prepare("host", controllerProtocol);
+    const renderer = await f.attach(ready.remoteAttachmentId!);
+    await expect(
+      f.registry.call(
+        "host",
+        controllerProtocol,
+        WS_METHODS.remoteThreadHandoffReceive,
+        {},
+        new AbortController().signal,
+        REMOTE_THREAD_HANDOFF_CAPABILITY,
+      ),
+    ).rejects.toThrow("Update the remote computer");
+    await vi.waitFor(() => expect(f.counts().hostCloses).toBe(1));
+    expect(messages).toBe(0);
+    expect(f.registry.status("host").state).toBe("connected");
+    const echo = once(renderer, "message");
+    renderer.send("renderer still connected");
+    expect((await echo)[0].toString()).toBe("renderer still connected");
   });
 
   it("cancels an in-flight dial on disconnect and never publishes its late result", async () => {

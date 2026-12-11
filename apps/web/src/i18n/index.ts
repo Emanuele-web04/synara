@@ -4,6 +4,7 @@ import { initReactI18next, useTranslation as useReactTranslation } from "react-i
 
 import { uiLocalizationResources } from "@synara/shared/uiLocalizationResources";
 import { UI_LOCALES, isUiMessageKey } from "@synara/shared/uiLocale";
+import { registerBootTranslator } from "./bootTranslator";
 
 // The interface is English-only: every message reads the English catalogs.
 export const i18n: I18n = createInstance();
@@ -25,6 +26,8 @@ export function t(message: string, values?: Record<string, unknown>): string {
   if (!isUiMessageKey(message, uiLocalizationResources.en)) return message;
   return i18n.t(message, { ...values, returnObjects: false });
 }
+
+registerBootTranslator((message) => t(message));
 
 // A factory call ties identity to the subscription value without closing over its old
 // state. An unused useCallback dependency is removed by React Compiler.

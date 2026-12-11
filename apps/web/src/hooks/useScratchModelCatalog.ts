@@ -98,18 +98,17 @@ export function useScratchModelCatalog(input: {
     [runtimeModelsByProvider, setScratchProviderModel],
   );
 
-  useEffect(() => {
-    if (
-      runtimeMode === "auto" &&
-      !providerModelSupportsAutoRuntimeMode(
-        selectedProvider,
-        runtimeModelForCapabilities,
-        selectedProviderStatus,
-      )
-    ) {
-      setRuntimeMode("approval-required");
-    }
-  }, [runtimeMode, runtimeModelForCapabilities, selectedProvider, selectedProviderStatus]);
+  // Adjusted during render (not in an effect) so an unsupported "auto" never commits.
+  if (
+    runtimeMode === "auto" &&
+    !providerModelSupportsAutoRuntimeMode(
+      selectedProvider,
+      runtimeModelForCapabilities,
+      selectedProviderStatus,
+    )
+  ) {
+    setRuntimeMode("approval-required");
+  }
 
   // Providers without a static default (e.g. Pi) resolve their model once discovery
   // delivers the catalog. This is not a user choice, so it skips the sticky selection.

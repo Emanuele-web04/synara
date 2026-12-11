@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { resolveCodexImportHome, resolveCodexImportOverlayPath } from "../codexHomePaths";
 import { discoverCodexProjects, resolveCodexProjectImportHome } from "./codexProjectImport";
 
 const homes: string[] = [];
@@ -67,6 +68,31 @@ afterEach(async () => {
 });
 
 describe("discoverCodexProjects", () => {
+  it("uses the selected account's database instead of the inherited private import store", async () => {
+    const home = await temporaryHome();
+    const parentImportHome = resolveCodexImportHome(home);
+    await fs.mkdir(parentImportHome);
+    const parentDatabase = createDatabase(parentImportHome);
+    addThread(parentDatabase, { id: "parent-private-chat" });
+    parentDatabase.close();
+    const accountDatabase = createDatabase(home);
+    addThread(accountDatabase, { id: "selected-account-chat" });
+    accountDatabase.close();
+
+    const result = await discoverCodexProjects({
+      homePath: home,
+      env: {
+        CODEX_HOME: resolveCodexImportOverlayPath(
+          parentImportHome,
+          path.join(home, "config.toml"),
+          path.join(home, "auth.json"),
+        ),
+        CODEX_SQLITE_HOME: parentImportHome,
+      },
+    });
+    expect(result.sessions.map((session) => session.id)).toEqual(["selected-account-chat"]);
+  });
+
   it("reads current project roots, archived history and original dates without requiring directories", async () => {
     const home = await temporaryHome();
     const database = createDatabase(home);
@@ -281,5 +307,33 @@ describe("discoverCodexProjects", () => {
     await expect(discoverCodexProjects({ homePath: home, env: {} })).rejects.toMatchObject({
       code: "unreadable",
     });
+  });
+
+  it("reads one thread by ID, or only the newest threads within a budget", async () => {
+    const home = await temporaryHome();
+    const database = createDatabase(home);
+    database.exec("INSERT INTO projects VALUES ('app', 'App')");
+    for (const [index, id] of ["oldest", "middle", "newest"].entries()) {
+      addThread(database, { id, projectId: "app" });
+      database
+        .prepare("UPDATE threads SET updated_at = ? WHERE id = ?")
+        .run(1_700_000_000 + index, id);
+    }
+    database.close();
+
+    const single = await discoverCodexProjects({ homePath: home, env: {}, threadIds: ["middle"] });
+    expect(single.sessions.map((session) => session.id)).toEqual(["middle"]);
+    expect(single.projects.map((project) => project.id)).toEqual(["app"]);
+    expect(single.truncated).toBeUndefined();
+    expect(
+      (await discoverCodexProjects({ homePath: home, env: {}, threadIds: [] })).sessions,
+    ).toEqual([]);
+
+    const budgeted = await discoverCodexProjects({ homePath: home, env: {}, limit: 2 });
+    expect(budgeted.sessions.map((session) => session.id)).toEqual(["newest", "middle"]);
+    expect(budgeted.truncated).toBe(true);
+    expect((await discoverCodexProjects({ homePath: home, env: {}, limit: 3 })).truncated).toBe(
+      undefined,
+    );
   });
 });

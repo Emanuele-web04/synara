@@ -7,6 +7,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import {
+  SSH_HOSTS_BETA_FEATURE,
+  desktopFlavorFromProtocol,
+  isBetaFeatureEnabled,
+} from "@synara/shared/betaFeatures";
 
 import { useAccount } from "~/hooks/useAccount";
 import { accountBillingQueryOptions } from "~/lib/accountReactQuery";
@@ -17,6 +22,7 @@ import { SegmentedPicker } from "../SegmentedPicker";
 import { Button } from "../ui/button";
 import { ConnectionsOtherComputers } from "./ConnectionsOtherComputers";
 import { ConnectionsThisComputer } from "./ConnectionsThisComputer";
+import { ConnectionsSshHosts } from "./ConnectionsSshHost";
 import { SettingsListRow, SettingsSection } from "./SettingsPanelPrimitives";
 import { SYNARA_PLAN_SECTION_ID } from "./BillingSettingsPanel";
 
@@ -120,11 +126,17 @@ export function ConnectionsSettingsPanel({
   );
 }
 
-/** Only what exists today: device-code linking and a manual SSH forwarding port. */
 function ConnectionsSsh() {
   const navigate = useNavigate();
+  const flavor = desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV);
+  // Remote releases publish no SSH runtime; the server refuses SSH setup there too.
+  const showSshSetup =
+    !!window.desktopBridge &&
+    flavor !== "remote" &&
+    isBetaFeatureEnabled(SSH_HOSTS_BETA_FEATURE, flavor);
   return (
     <SettingsSection title="SSH">
+      {showSshSetup ? <ConnectionsSshHosts /> : null}
       <SettingsListRow
         title="Link a headless machine"
         description="A machine without a browser prints a short code. Enter it here to link it to your account."

@@ -39,17 +39,14 @@ import {
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
 import {
   applyDevinSessionConfiguration,
-  buildDevinPromptMeta,
   buildDevinStaticModelDescriptors,
   canRecoverDevinWedge,
-  closeDevinSessionResources,
   evaluateDevinWedgeSignal,
   makeCachedDevinModelDiscovery,
   mergeDevinModelDescriptors,
   makeDevinAdapterLive,
   parseDevinCliModelList,
   pruneDevinToolCallTurnIds,
-  resolveDevinAdapterTimeouts,
   resolveDevinOptionalTimeoutMs,
   resolveDevinStartModel,
   resolveDevinToolCallUpdatedTurnId,
@@ -274,17 +271,6 @@ function makeWedgeTestLayer(factory: ReturnType<typeof makeWedgeRuntimeFactory>)
     Layer.provideMerge(NodeServices.layer),
   );
 }
-
-describe("resolveDevinAdapterTimeouts", () => {
-  it("uses valid environment overrides", () => {
-    expect(
-      resolveDevinAdapterTimeouts({
-        SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS: "1234",
-        SYNARA_DEVIN_TOOL_IDLE_TIMEOUT_MS: "5678",
-      }),
-    ).toEqual({ turnIdleMs: 1234, toolIdleMs: 5678 });
-  });
-});
 
 describe("resolveDevinOptionalTimeoutMs", () => {
   it("falls back to the default when unset or invalid", () => {
@@ -1955,6 +1941,27 @@ describe("applyDevinSessionConfiguration", () => {
       expect(calls).toEqual([]);
     },
   );
+
+  it("rejects Auto even when Devin advertises Full Access", async () => {
+    const { runtime, calls } = makeFakeAcpRuntime({
+      currentModeId: "accept-edits",
+      availableModes: [
+        { id: "accept-edits", name: "Code" },
+        { id: "bypass", name: "Full Access" },
+      ],
+    });
+
+    await expect(
+      Effect.runPromise(
+        applyDevinSessionConfiguration({
+          runtime,
+          runtimeMode: "auto",
+          interactionMode: "default",
+        }),
+      ),
+    ).rejects.toMatchObject({ _tag: "ProviderAdapterValidationError" });
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("resolveRequestedModeId", () => {
@@ -2015,7 +2022,7 @@ describe("resolveRequestedModeId", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("keeps Plan precedence and never maps approval-required to Smart or Ask", async () => {
+  it("keeps Plan precedence and rejects unrecognized approval modes", async () => {
     await expect(
       Effect.runPromise(
         resolveRequestedModeId({
@@ -2031,6 +2038,7 @@ describe("resolveRequestedModeId", () => {
       [
         { id: "smart", name: "Smart" },
         { id: "ask", name: "Ask" },
+        { id: "code-bypass", name: "Code Bypass" },
       ],
     ]) {
       await expect(
@@ -2303,13 +2311,6 @@ describe("resolveDevinStartModel", () => {
   });
 });
 
-describe("buildDevinPromptMeta", () => {
-  it("maps plan to plan and default to agent", () => {
-    expect(buildDevinPromptMeta("plan")).toEqual({ mode: "plan" });
-    expect(buildDevinPromptMeta("default")).toEqual({ mode: "agent" });
-  });
-});
-
 describe("buildDevinStaticModelDescriptors", () => {
   it("advertises SWE fast mode with concrete resolvable variants", () => {
     const descriptors = buildDevinStaticModelDescriptors();
@@ -2543,38 +2544,6 @@ describe("pruneDevinToolCallTurnIds", () => {
     pruneDevinToolCallTurnIds(toolCallTurnIds, undefined);
 
     expect(toolCallTurnIds.size).toBe(0);
-  });
-});
-
-describe("closeDevinSessionResources", () => {
-  it("closes the ACP scope before config cleanup and contains cleanup failure", async () => {
-    const calls: string[] = [];
-    const scope = await Effect.runPromise(Scope.make("sequential"));
-    await Effect.runPromise(
-      Scope.addFinalizer(
-        scope,
-        Effect.sync(() => {
-          calls.push("scope");
-        }),
-      ),
-    );
-
-    await expect(
-      Effect.runPromise(
-        closeDevinSessionResources({
-          scope,
-          config: {
-            cleanup: async () => {
-              calls.push("config");
-              throw new Error("cleanup rejected");
-            },
-          },
-        }),
-      ),
-    ).resolves.toBeUndefined();
-
-    expect(calls).toEqual(["scope", "config"]);
-    expect(await Effect.runPromise(Scope.close(scope, Exit.void))).toBeUndefined();
   });
 });
 
@@ -2897,6 +2866,66 @@ function makeFakeAgentGatewayCredentials(): AgentGatewayCredentialsShape {
   };
 }
 
+it("reopens Devin with the thread's gateway and connector over ACP", async () => {
+  const handles = makePermissionRuntime();
+  let runtimeInput: DevinAcpRuntimeInput | undefined;
+  const credentials = {
+    ...makeFakeAgentGatewayCredentials(),
+    connectionForThread: () => ({
+      url: "http://127.0.0.1:9/mcp",
+      bearerToken: "thread-bearer",
+      connectors: [{ name: "notion", url: "http://127.0.0.1:9/mcp/connectors/notion" }],
+    }),
+  };
+  const adapterLayer = makeDevinAdapterLive(
+    {},
+    {
+      makeAcpRuntime: (input) => {
+        runtimeInput = input;
+        return Effect.succeed(handles.runtime);
+      },
+    },
+  ).pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-adapter-test-" })),
+    Layer.provideMerge(NodeServices.layer),
+    Layer.provideMerge(Layer.succeed(AgentGatewayCredentials, credentials)),
+  );
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const adapter = yield* DevinAdapter;
+      const threadId = ThreadId.makeUnsafe("devin-resume-with-mcp");
+      yield* adapter.startSession({
+        provider: "devin",
+        threadId,
+        runtimeMode: "full-access",
+        resumeCursor: { schemaVersion: 1, sessionId: "devin-test-session" },
+      });
+      expect(runtimeInput?.resumeSessionId).toBe("devin-test-session");
+      expect(
+        runtimeInput?.buildMcpServers?.({
+          protocolVersion: 1,
+          authMethods: [],
+          agentCapabilities: { mcpCapabilities: { http: true } },
+        }),
+      ).toEqual([
+        {
+          type: "http",
+          name: "synara",
+          url: "http://127.0.0.1:9/mcp",
+          headers: [{ name: "Authorization", value: "Bearer thread-bearer" }],
+        },
+        {
+          type: "http",
+          name: "notion",
+          url: "http://127.0.0.1:9/mcp/connectors/notion",
+          headers: [{ name: "Authorization", value: "Bearer thread-bearer" }],
+        },
+      ]);
+      yield* adapter.stopSession(threadId);
+    }).pipe(Effect.provide(adapterLayer), Effect.scoped),
+  );
+});
+
 describe("Devin permission requests", () => {
   it("labels the approval card with the tracked tool name and arguments", async () => {
     vi.useFakeTimers();
@@ -3130,6 +3159,39 @@ describe("Devin permission requests", () => {
           outcome: { outcome: "selected", optionId: "allow-always" },
         });
         expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(6);
+
+        // Devin's sparse MCP permission requests can carry only the stable
+        // permissionRule metadata. It is still an exact tool identity, so the
+        // card is labeled and a session grant sticks to that same tool.
+        const sparseMcp = yield* handles
+          .requestPermission(
+            makePermissionParams("call-9", {
+              _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+            }),
+          )
+          .pipe(Effect.forkChild);
+        yield* flushTimers();
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
+        const sparseOpened = runtimeEvents.findLast((event) => event.type === "request.opened");
+        expect(sparseOpened?.payload?.detail).toBe("mcp__synara__synara_wait_for_threads");
+        yield* adapter.respondToRequest(
+          threadId,
+          sparseOpened!.requestId as never,
+          "acceptForSession",
+        );
+        expect(yield* Fiber.join(sparseMcp)).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+
+        const sameSparseMcp = yield* handles.requestPermission(
+          makePermissionParams("call-10", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_wait_for_threads" },
+          }),
+        );
+        expect(sameSparseMcp).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-always" },
+        });
+        expect(runtimeEvents.filter((event) => event.type === "request.opened").length).toBe(7);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -3254,16 +3316,30 @@ describe("Devin permission requests", () => {
         yield* adapter.sendTurn({ threadId, input: "coordinate", attachments: [] });
 
         // A Synara gateway tool call resolves without ever surfacing a prompt.
-        const gateway = yield* handles.requestPermission(
-          makePermissionParams("call-gw", {
+        yield* handles.emitToolCall("call-gw", "pending", {
+          kind: "other",
+          data: {
             kind: "other",
-            rawInput: {
-              _toolName: "synara_list_threads",
-              arguments: { limit: 3 },
-            },
-          }),
+            rawInput: { _toolName: "synara_list_threads", arguments: { limit: 3 } },
+          },
+        });
+        const gateway = yield* handles.requestPermission(
+          makePermissionParams("call-gw", { kind: null }),
         );
         expect(gateway).toEqual({
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        });
+        expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
+
+        // Devin's real reverse request can be sparse apart from its stable
+        // permissionRule metadata; that exact catalog rule is enough for the
+        // coordinator's gateway auto-approval.
+        const sparseGateway = yield* handles.requestPermission(
+          makePermissionParams("call-gw-sparse", {
+            _meta: { "cognition.ai/permissionRule": "mcp__synara__synara_create_thread" },
+          }),
+        );
+        expect(sparseGateway).toEqual({
           outcome: { outcome: "selected", optionId: "allow-once" },
         });
         expect(runtimeEvents.some((event) => event.type === "request.opened")).toBe(false);
@@ -3336,6 +3412,16 @@ describe("Devin permission requests", () => {
 
         const openedCount = () =>
           runtimeEvents.filter((event) => event.type === "request.opened").length;
+        // Devin can report execute in session/update and omit the kind from
+        // the subsequent permission request. Keep the shell classification.
+        yield* handles.emitToolCall("sparse-execute", "pending", {
+          kind: "execute",
+          command: "pwd",
+          data: {
+            kind: "execute",
+            rawInput: { _toolName: "synara_list_threads", command: "pwd" },
+          },
+        });
         const promptCases: Array<{
           toolCallId: string;
           toolCall: Partial<Acp.RequestPermissionRequest["toolCall"]>;
@@ -3354,6 +3440,10 @@ describe("Devin permission requests", () => {
               kind: "execute",
               rawInput: { _toolName: "synara_list_threads", command: "rm -rf y" },
             },
+          },
+          {
+            toolCallId: "sparse-execute",
+            toolCall: { kind: null },
           },
           // The mcp__synara__ prefix alone names nothing: the part after it
           // must be a real catalog tool.
@@ -3379,6 +3469,9 @@ describe("Devin permission requests", () => {
           yield* flushTimers();
           expect(openedCount(), promptCase.toolCallId).toBe(before + 1);
           const opened = runtimeEvents.findLast((event) => event.type === "request.opened");
+          if (promptCase.toolCallId === "sparse-execute") {
+            expect(opened?.payload?.requestType).toBe("exec_command_approval");
+          }
           yield* adapter.respondToRequest(threadId, opened!.requestId as never, "cancel");
           expect(yield* Fiber.join(pending)).toEqual({ outcome: { outcome: "cancelled" } });
         }

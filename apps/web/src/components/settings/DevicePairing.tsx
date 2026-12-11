@@ -27,7 +27,7 @@ export type PendingDeviceApproval = ReturnType<typeof pendingApprovals>[number];
 /** Requests first (a new code would withdraw them), then a fresh join, then the code. */
 export type DevicePairingView = "approval" | "joined" | "code" | "empty";
 
-export const DEVICE_PAIRING_CARD_CLASS_NAME = "rounded-[20px] border border-border bg-muted/40";
+export const DEVICE_PAIRING_CARD_CLASS_NAME = "rounded-[20px] border border-border bg-foreground/2";
 
 export function useDevicePairing({
   createCode,
@@ -46,8 +46,8 @@ export function useDevicePairing({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeRequested, setCodeRequested] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  const openedAt = useRef(Date.now());
+  const [now, setNow] = useState(Date.now);
+  const [openedAt] = useState(Date.now);
   const mounted = useRef(true);
   const initialCodeRequested = useRef(false);
 
@@ -55,19 +55,22 @@ export function useDevicePairing({
     if (busy) return;
     setBusy(true);
     setError(null);
-    try {
-      await work();
-      await onChanged();
-    } catch (cause) {
-      if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
+    await (async () => {
+      try {
+        await work();
+        await onChanged();
+      } catch (cause) {
+        if (mounted.current) setError(remoteAccessErrorMessage(cause, failure));
+      }
+    })().finally(() => {
       if (mounted.current) setBusy(false);
-    }
+    });
   };
 
   const pending = pendingApprovals(state, now);
   const joined = activeTrustedDevices(state).filter(
-    (device) => Date.parse(device.approvedAt) >= openedAt.current,
+    (device) => Date.parse(device.approvedAt) >= openedAt,
   );
   // A code someone already redeemed, or one withdrawn elsewhere, is spent.
   const shownStatus = invitation
@@ -222,9 +225,7 @@ export function PendingDeviceApprovalCard({
 export function PairingCode({ code }: { code: string }) {
   return (
     <div className="flex flex-col items-center gap-2.5">
-      <span className="text-ui-xs font-medium tracking-[0.08em] text-muted-foreground uppercase">
-        Pairing code
-      </span>
+      <span className="text-ui-xs font-medium text-muted-foreground">Pairing code</span>
       <span className="font-mono text-4xl font-medium tracking-[0.12em] text-foreground">
         {code}
       </span>

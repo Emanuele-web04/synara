@@ -246,7 +246,7 @@ function ConnectedRow(props: {
           </ComposerPickerMenuPopup>
         </Menu>
       </McpConnectorCardHeader>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[color:var(--color-border-light)] pt-3">
         <span className="flex items-center gap-1.5 text-ui-sm text-muted-foreground">
           <span
             aria-hidden="true"

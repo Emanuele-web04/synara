@@ -18,9 +18,9 @@ import { DisclosureChevron } from "./ui/DisclosureChevron";
 const CHIP_TONE_CLASS_NAME: Record<ChildThreadsTone, string> = {
   waiting: "border-warning/35 bg-warning/14 text-warning",
   active: "border-info/30 bg-info/12 text-info",
-  quiet: "border-foreground/12 text-muted-foreground hover:text-foreground",
+  quiet: "border-border text-muted-foreground hover:text-foreground",
 };
-const CHIP_OPEN_CLASS_NAME = "border-foreground/10 bg-foreground/10 text-foreground/80";
+const CHIP_OPEN_CLASS_NAME = "border-border bg-foreground/10 text-muted-foreground";
 
 /** The slot before a glyph is about 22px wide, so larger counts collapse to "9+". */
 function formatChildCount(count: number): string {

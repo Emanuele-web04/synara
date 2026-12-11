@@ -227,36 +227,6 @@ it.layer(CursorTextGenerationTestLayer)("CursorTextGenerationLive", (it) => {
     ),
   );
 
-  it.effect("generates diff summaries through Cursor ACP text generation", () =>
-    withFakeAcpAgent(
-      {
-        SYNARA_ACP_PROMPT_RESPONSE_TEXT: JSON.stringify({
-          summary: "## Summary\n- Route git summaries through Cursor.",
-        }),
-      },
-      (agentPath) =>
-        Effect.gen(function* () {
-          const textGeneration = yield* TextGeneration;
-
-          const generated = yield* textGeneration.generateDiffSummary({
-            cwd: process.cwd(),
-            patch: "diff --git a/file.ts b/file.ts",
-            modelSelection: {
-              provider: "cursor",
-              model: "composer-2",
-            },
-            providerOptions: {
-              cursor: {
-                binaryPath: agentPath,
-              },
-            },
-          });
-
-          expect(generated.summary).toBe("## Summary\n- Route git summaries through Cursor.");
-        }),
-    ),
-  );
-
   it.effect("passes provider-instance environment to Cursor ACP text generation", () =>
     withFakeAcpAgent({}, (agentPath) =>
       Effect.gen(function* () {

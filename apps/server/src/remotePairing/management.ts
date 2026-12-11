@@ -1,9 +1,8 @@
 import { accountStateDirectory } from "../accountAuth";
 import { createServerAccountClient } from "../accountHttp";
 import { mintHostProof, readHostIdentity } from "../hostIdentity";
-import { randomUUID } from "node:crypto";
-import { SignJWT } from "jose";
-import { X509Certificate } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
+import { loadJose } from "../lazyJose";
 import {
   EnvironmentId,
   WsRpcError,
@@ -12,7 +11,24 @@ import {
   type RemotePairingBundle,
 } from "@synara/contracts";
 import { desktopFlavorFromBundleId } from "@synara/shared/betaFeatures";
+import { version as serverVersion } from "../../package.json" with { type: "json" };
 import { Effect } from "effect";
+import { SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
+import {
+  copySshRuntime,
+  probeSshHost,
+  type SshRuntimeCopyPhase,
+} from "../hostConnections/sshBootstrap";
+import { controllerProtocol } from "../hostConnections/dialer";
+import { sshHostId } from "../hostConnections/sshHostRecords";
+import type { SshHostRuntime } from "../hostConnections/sshHostRuntime";
+
+import {
+  listSshHosts,
+  newSshRoute,
+  sshControllerEnabled,
+  sshScopeKey,
+} from "../hostConnections/sshTransport";
 import { accountApiIssuer, readAccountFile, withFreshAccessToken } from "../accountAuth";
 import { AccountDeviceKeyRevokedError } from "../accountDeviceRegistration";
 import type { HostsAccountSession } from "../accountSession";
@@ -44,6 +60,8 @@ export interface RemoteAccessManagementOptions {
   readonly hosts: RemoteHostTrustRepositoryShape;
   readonly account: HostsAccountSession;
   readonly connections: HostConnectionRegistry;
+  /** Absent where this server cannot control SSH hosts. */
+  readonly sshHosts?: SshHostRuntime;
 }
 export type RemoteAccessManagement = (
   request: RemoteAccessRequest,
@@ -52,10 +70,24 @@ export type RemoteAccessManagement = (
 
 const DEVICE_RECOVERY_TTL_MS = 5 * 60_000;
 
+interface SshCopyProgress {
+  phase?: SshRuntimeCopyPhase;
+  doneBytes: number;
+  totalBytes?: number | undefined;
+}
+
+/** The release channel this installation pairs and connects as. */
+export function remotePairingChannel(): RemotePairingBundle["channel"] {
+  const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
+  return flavor === "canary" ? "canary" : flavor === "production" ? "stable" : "dev";
+}
+
 export function makeRemoteAccessManagement(
   options: RemoteAccessManagementOptions,
 ): RemoteAccessManagement {
   const pairing = new Map<string, { lifetime: AbortController; settled: Promise<void> }>();
+  const sshSetups = new Set<string>();
+  const sshCopies = new Map<string, SshCopyProgress>();
   const previews = new Map<
     string,
     { bundle: RemotePairingBundle; binding: string; deviceJkt: string }
@@ -96,6 +128,102 @@ export function makeRemoteAccessManagement(
     requireRemoteConnections(options.config.stateDir);
     const generation = recoveryGeneration;
     const { account, local, binding } = await readContext();
+    if (request.operation === "list-ssh-aliases") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      return { kind: "ssh-aliases", hosts: await listSshHosts(signal, request.only) };
+    }
+    if (request.operation === "probe-ssh-host") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+      return probeSshHost(newSshRoute(request.alias, scopeKey, serverVersion), scopeKey, signal);
+    }
+    if (request.operation === "ssh-host-versions") {
+      if (!sshControllerEnabled(options.config)) throw new Error("Desktop SSH is unavailable.");
+      return {
+        kind: "ssh-host-versions",
+        desktopVersion: serverVersion,
+        hosts: (await options.sshHosts?.versions()) ?? [],
+      };
+    }
+    if (request.operation === "restart-ssh-host") {
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new Error("Desktop SSH is unavailable.");
+      if (request.hostId !== sshHostId(request.environmentId))
+        throw new WsRpcError({ message: "This is not an SSH host on this computer." });
+      await options.sshHosts.requireEntitlement(binding);
+      // The restart drops the current connection; the caller reconnects.
+      options.connections.remove(request.hostId);
+      await options.sshHosts.restart(request.hostId, signal);
+      return { kind: "done" };
+    }
+    if (request.operation === "ssh-runtime-progress") {
+      const progress = sshCopies.get(JSON.stringify([JSON.stringify(binding), request.alias]));
+      return {
+        kind: "ssh-runtime-progress",
+        ...(progress?.phase ? { phase: progress.phase } : {}),
+        doneBytes: progress?.doneBytes ?? 0,
+        ...(progress?.totalBytes !== undefined ? { totalBytes: progress.totalBytes } : {}),
+      };
+    }
+    if (request.operation === "copy-ssh-runtime") {
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new Error("Desktop SSH is unavailable.");
+      const key = JSON.stringify([JSON.stringify(binding), request.alias]);
+      if (sshCopies.has(key))
+        throw new WsRpcError({ message: "The runtime is already being copied to this host." });
+      const progress: SshCopyProgress = { doneBytes: 0 };
+      sshCopies.set(key, progress);
+      try {
+        await options.sshHosts.requireEntitlement(binding);
+        const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+        await copySshRuntime({
+          route: newSshRoute(request.alias, scopeKey, serverVersion),
+          scopeKey,
+          stateDir: options.config.stateDir,
+          signal,
+          onProgress: (phase, doneBytes, totalBytes) => {
+            progress.phase = phase;
+            progress.doneBytes = doneBytes;
+            progress.totalBytes = totalBytes;
+          },
+        });
+      } finally {
+        sshCopies.delete(key);
+      }
+      return { kind: "ssh-runtime-ready" };
+    }
+    if (request.operation === "add-ssh-host") {
+      // ADR 0017: the host trusts SSH. No host link, invitation or pairing: copy the runtime,
+      // start it, read the host's identity over the verified connection and record it here.
+      if (!sshControllerEnabled(options.config) || !options.sshHosts)
+        throw new WsRpcError({ message: "SSH setup requires a local Synara desktop controller." });
+      const key = JSON.stringify([JSON.stringify(binding), request.alias]);
+      if (sshSetups.has(key) || sshSetups.size >= 2)
+        throw new WsRpcError({ message: "Finish the SSH setup already in progress." });
+      sshSetups.add(key);
+      try {
+        await options.sshHosts.requireEntitlement(binding);
+        const scopeKey = sshScopeKey(binding, SERVER_DESKTOP_FLAVOR);
+        const route = newSshRoute(request.alias, scopeKey, serverVersion);
+        await copySshRuntime({ route, scopeKey, stateDir: options.config.stateDir, signal });
+        const added = await options.sshHosts.add({
+          binding,
+          alias: request.alias,
+          route: route.port,
+          client: controllerProtocol,
+          signal,
+        });
+        if (added.environmentId === local.environmentId)
+          throw new WsRpcError({ message: "Select a different SSH host." });
+        return {
+          kind: "paired",
+          environmentId: added.environmentId as typeof local.environmentId,
+          hostId: added.hostId,
+        };
+      } finally {
+        sshSetups.delete(key);
+      }
+    }
     if (request.operation === "device-info" || request.operation === "redeem-code")
       assertRecoveryGeneration(generation);
     const bindingKey = JSON.stringify(binding);
@@ -142,7 +270,10 @@ export function makeRemoteAccessManagement(
         .toUpperCase()
         .replace(/[^A-Z2-9]/g, "")
         .replace(/^(.{4})(.{4})$/, "$1-$2");
-      const device = await options.account.dialIdentity({ expectedAccount });
+      const [{ SignJWT }, device] = await Promise.all([
+        loadJose(),
+        options.account.dialIdentity({ expectedAccount }),
+      ]);
       const proof = await new SignJWT({ code })
         .setProtectedHeader({ alg: "ES256", typ: "synara-pairing-code+jwt" })
         .setIssuer("synara-device")
@@ -255,6 +386,11 @@ export function makeRemoteAccessManagement(
       const trusted = await Effect.runPromise(options.hosts.get(binding, request.environmentId));
       if (trusted) options.connections.remove(trusted.hostId);
       await Effect.runPromise(options.hosts.forget(binding, request.environmentId));
+      if (options.sshHosts) {
+        // An SSH host has no trust row; forgetting it removes its record and rotates its key.
+        options.connections.remove(sshHostId(request.environmentId));
+        await options.sshHosts.forget(request.environmentId, signal);
+      }
       return { kind: "done" };
     }
     if (request.operation === "pair" || request.operation === "confirm-code") {
@@ -380,15 +516,7 @@ export function makeRemoteAccessManagement(
           }
         }
         const invitation = await Effect.runPromise(options.control.remotePairing.create(scope));
-        const flavor = desktopFlavorFromBundleId(process.env.SYNARA_DESKTOP_BUNDLE_ID);
-        const channel: RemotePairingBundle["channel"] =
-          flavor === "beta"
-            ? "beta"
-            : flavor === "canary"
-              ? "canary"
-              : flavor === "production"
-                ? "stable"
-                : "dev";
+        const channel = remotePairingChannel();
         const bundle: RemotePairingBundle = {
           v: 2,
           ...anchor,

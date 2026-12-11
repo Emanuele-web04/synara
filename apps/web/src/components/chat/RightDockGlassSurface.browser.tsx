@@ -56,18 +56,22 @@ function mountDockPane(options: { glass: boolean; maximized?: boolean; editor?: 
   );
 }
 
+const findStandaloneEditor = () =>
+  monaco.editor
+    .getEditors()
+    .find(
+      (editor) =>
+        editor.getModel()?.uri.scheme === "synara-standalone" && editor.getDomNode()?.isConnected,
+    );
+
+const findDiffEditor = () =>
+  document.querySelector<HTMLElement>(".synara-code-editor .monaco-diff-editor");
+
 async function viewerParts() {
-  const find = () =>
-    monaco.editor
-      .getEditors()
-      .find(
-        (editor) =>
-          editor.getModel()?.uri.scheme === "synara-standalone" && editor.getDomNode()?.isConnected,
-      );
   // The first test must include cold loading of the lazy editor, unlike the
   // later parameterized cases. Bound the wait without relaxing any CSS check.
-  await expect.poll(find, { timeout: 10_000 }).toBeDefined();
-  const editor = find()!;
+  await expect.poll(findStandaloneEditor, { timeout: 10_000 }).toBeDefined();
+  const editor = findStandaloneEditor()!;
   const host = editor.getDomNode()!;
   const query = (selector: string) => {
     const element = host.querySelector<HTMLElement>(selector);
@@ -161,10 +165,8 @@ it.each([
         </div>
       </QueryClientProvider>,
     );
-    const find = () =>
-      document.querySelector<HTMLElement>(".synara-code-editor .monaco-diff-editor");
-    await expect.poll(find).not.toBeNull();
-    const diff = find()!;
+    await expect.poll(findDiffEditor).not.toBeNull();
+    const diff = findDiffEditor()!;
     const changedRows = () => [...diff.querySelectorAll<HTMLElement>(".line-insert, .line-delete")];
     await expect.poll(() => changedRows().length).toBeGreaterThan(0);
     const changes = changedRows();

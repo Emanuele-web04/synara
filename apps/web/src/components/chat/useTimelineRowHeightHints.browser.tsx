@@ -29,9 +29,10 @@ function messageRow(id: string): MessagesTimelineRow {
   };
 }
 
+const canRememberRow = (row: MessagesTimelineRow) => row.kind === "message";
+
 describe("useTimelineRowHeightHints", () => {
   it("ignores size reports for a row that already left the list data", async () => {
-    const canRememberRow = (row: MessagesTimelineRow) => row.kind === "message";
     const listRef = { current: null as LegendListRef | null };
     const { result } = await renderHook(() =>
       useTimelineRowHeightHints(listRef, 13, "stale-row-reports", canRememberRow),

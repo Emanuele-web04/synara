@@ -163,10 +163,11 @@ describe("createThreadLineageSelector", () => {
   });
 });
 
+const session = (status: ThreadSession["status"]) => ({ status }) as ThreadSession;
+const shell = (id: string, overrides: Partial<ThreadShell> = {}) =>
+  ({ id: ThreadId.makeUnsafe(id), title: id, error: null, ...overrides }) as ThreadShell;
+
 describe("createRunningChildThreadIdsSelector", () => {
-  const session = (status: ThreadSession["status"]) => ({ status }) as ThreadSession;
-  const shell = (id: string, overrides: Partial<ThreadShell> = {}) =>
-    ({ id: ThreadId.makeUnsafe(id), title: id, error: null, ...overrides }) as ThreadShell;
   const runningId = ThreadId.makeUnsafe("child-running");
   const settledId = ThreadId.makeUnsafe("child-settled");
   const archivedId = ThreadId.makeUnsafe("child-archived");

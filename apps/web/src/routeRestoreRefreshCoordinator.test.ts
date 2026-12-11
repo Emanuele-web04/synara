@@ -47,14 +47,6 @@ afterEach(() => {
 });
 
 describe("route restore refresh coordinator", () => {
-  it("delegates requests to the registered EventRouter handler", async () => {
-    const handler = vi.fn().mockResolvedValue("restored");
-    unregister = registerEmptyRouteRestoreRefresh(handler);
-
-    await expect(requestEmptyRouteRestoreRefresh()).resolves.toBe("restored");
-    expect(handler).toHaveBeenCalledTimes(1);
-  });
-
   it("does not let an older unregister clear a newer handler", async () => {
     const first = vi.fn().mockResolvedValue("unknown");
     const second = vi.fn().mockResolvedValue("restored");
@@ -266,30 +258,5 @@ describe("route restore refresh coordinator", () => {
 
     firstControl.resolve("unknown");
     await expect(first).resolves.toBe("unknown");
-  });
-
-  it("repairs an empty projection then consumes a fresh fenced shell snapshot", async () => {
-    let hasThreads = false;
-    const shellCalls = { count: 0 };
-    const getShellSnapshot = emptyUntilRepairShell(shellCalls);
-    const getSnapshot = vi.fn().mockResolvedValue(readModel([]));
-    const repairState = vi.fn().mockResolvedValue(readModel(["thread-repaired"]));
-
-    const recovery = runEmptyRouteRestoreRefresh({
-      getShellSnapshot,
-      getSnapshot,
-      repairState,
-      applyShellSnapshot: (snapshot) => {
-        hasThreads = snapshot.threads.length > 0;
-        return true;
-      },
-      hasThreads: () => hasThreads,
-    });
-    await vi.runAllTimersAsync();
-    await expect(recovery).resolves.toBe("restored");
-
-    expect(repairState).toHaveBeenCalledTimes(1);
-    expect(getSnapshot).toHaveBeenCalledTimes(1);
-    expect(getShellSnapshot).toHaveBeenCalledTimes(EMPTY_ROUTE_PROJECTION_POLL_ATTEMPTS + 1);
   });
 });

@@ -53,7 +53,7 @@ const DEBUG_VIEWS: ReadonlyArray<{ value: DebugView; labelKey: string }> = [
   { value: "console", labelKey: "workspace:debugConsole" },
 ];
 const CONSOLE_CLASS_NAME =
-  "whitespace-pre-wrap break-words px-1 font-chat-code text-chat-code leading-relaxed text-foreground/88";
+  "whitespace-pre-wrap break-words px-1 font-chat-code text-chat-code leading-relaxed text-foreground";
 
 /** A scope, variable or watch value: an explorer-style row that lazily expands its children. */
 function VariableRow({
@@ -346,9 +346,12 @@ export function EditorDebugPanel({
   const handleListKeyDown = useExplorerListNavigation();
   const paused = state.phase === "paused";
   const ended = state.phase === "ended";
-  useEffect(() => {
+  // A session that ends shows its console, switched during render so the stale view never paints.
+  const [seenEnded, setSeenEnded] = useState(false);
+  if (ended !== seenEnded) {
+    setSeenEnded(ended);
     if (ended) setView("console");
-  }, [ended]);
+  }
   if (state.phase === "idle" || state.phase === "starting") return null;
   const title = ended
     ? t("workspace:debugEnded")
@@ -390,13 +393,13 @@ export function EditorDebugPanel({
   return (
     <section
       aria-label={t("workspace:debugSession")}
-      className="flex max-h-80 min-h-0 shrink-0 flex-col border-t border-border/65"
+      className="flex max-h-80 min-h-0 shrink-0 flex-col border-t border-border"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 px-2">
         <button
           type="button"
           className={cn(
-            "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-ui font-medium text-foreground/86 transition-colors",
+            "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-ui font-medium text-foreground transition-colors",
             "hover:bg-[var(--color-background-button-secondary-hover)]",
           )}
           aria-expanded={!collapsed}
@@ -504,7 +507,7 @@ export function EditorDebugPanel({
                         }}
                       >
                         <span className="min-w-0 flex-1 truncate">{frame.name}</span>
-                        <span className="shrink-0 truncate text-ui-xs text-muted-foreground/70">
+                        <span className="shrink-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
                           {frame.relativePath ?? frame.sourceName}:{frame.line}
                         </span>
                       </button>
@@ -587,7 +590,7 @@ export function EditorDebugPanel({
         </div>
         {view === "watch" || (view === "console" && !ended) ? (
           <form
-            className="flex shrink-0 gap-2 border-t border-border/65 px-3 py-2"
+            className="flex shrink-0 gap-2 border-t border-border px-3 py-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (!expression.trim() || evaluating) return;

@@ -20,14 +20,16 @@ function deferred() {
   return { promise, resolve };
 }
 
+function TestRoot() {
+  usePreloadRouteChunks();
+  return <Outlet />;
+}
+
 it("warms the thread chunk while a different route navigates", async () => {
   const chunkStarted = deferred();
   const chunkReady = deferred();
   const root = createRootRoute({
-    component: function TestRoot() {
-      usePreloadRouteChunks();
-      return <Outlet />;
-    },
+    component: TestRoot,
   });
   const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
   const landing = createRoute({

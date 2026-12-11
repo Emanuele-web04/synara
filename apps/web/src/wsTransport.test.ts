@@ -11,6 +11,7 @@ import {
   CommandId,
   MessageId,
   type ClientOrchestrationCommand,
+  ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ThreadId,
   WS_CHANNELS,
@@ -25,6 +26,7 @@ import {
   WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY,
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
+  WS_MATES_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -63,6 +65,7 @@ import {
   WsTransport,
   RemoteConnectionUnavailableError,
   WsTransportRequestInterruptedError,
+  matesRefusalForHost,
   type WsThreadStreamFailure,
 } from "./wsTransport";
 import {
@@ -308,6 +311,7 @@ function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(),
     json: () => Promise.resolve(body),
   } as Response;
 }
@@ -388,6 +392,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
 
 it("keeps a silent open socket and RPC alive until a late response", async () => {
   vi.stubGlobal(
@@ -800,6 +807,23 @@ it("renews the overflow retry budget only after a stream remains alive for ten s
     await internals.stopStream(key);
     vi.useRealTimers();
   }
+});
+
+const flag = (url: string) => new URL(url).searchParams.get(WS_FEATURE_UNCOMPRESSED_QUERY.name);
+
+const turnStart = (commandId: string) => ({
+  command: {
+    type: "thread.turn.start",
+    commandId: CommandId.makeUnsafe(commandId),
+    threadId: ThreadId.makeUnsafe("thread-queued"),
+    message: {
+      messageId: MessageId.makeUnsafe(`message-${commandId}`),
+      role: "user",
+      text: "hello",
+      attachments: [],
+    },
+    createdAt: "2026-10-15T00:00:00.000Z",
+  },
 });
 
 describe("WsTransport", () => {
@@ -2107,6 +2131,45 @@ describe("WsTransport", () => {
     }
   });
 
+  it("offers the config boot snapshot only while it is recent", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-26T10:00:00.000Z"));
+    const { transport, internals } = makeBareTransport();
+    const config = { issues: [], providers: [] };
+    Object.assign(internals, {
+      latestServerConfigSnapshot: config,
+      latestServerConfigSnapshotAtMs: Date.now(),
+    });
+
+    expect(transport.getLatestServerConfigSnapshot()).toBe(config);
+    vi.setSystemTime(new Date("2026-07-26T10:00:11.000Z"));
+    // Past boot the snapshot is the server's state at subscribe time, not now.
+    expect(transport.getLatestServerConfigSnapshot()).toBeNull();
+  });
+
+  it("waits for the config snapshot only until the config stream has spoken", async () => {
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    const { transport, internals } = makeBareTransport();
+    Object.assign(internals, {
+      listeners: new Map([[WS_CHANNELS.serverConfigUpdated, new Set([() => undefined])]]),
+      initialServerConfigWaiters: new Set(),
+      latestServerConfigSnapshot: null,
+      serverConfigStreamSettled: false,
+    });
+
+    // Boot: the opening snapshot is still on its way.
+    const pending = transport.waitForInitialServerConfigSnapshot(1_500);
+    expect(pending).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1_500);
+    await expect(pending).resolves.toBeNull();
+
+    // After a configUpdated event no snapshot is coming: callers must not
+    // sit out the timeout before asking the server.
+    Object.assign(internals, { serverConfigStreamSettled: true });
+    expect(transport.waitForInitialServerConfigSnapshot(1_500)).toBeNull();
+  });
+
   it("preserves terminal closed state when an already scheduled stream requests reconnect", async () => {
     const { transport, internals } = makeBareTransport();
     const session = { id: 2, failed: false };
@@ -2400,20 +2463,6 @@ describe("WsTransport", () => {
       })),
       getClientRuntime: () => ({ runPromise }),
       settleTurnDispatch,
-    });
-    const turnStart = (commandId: string) => ({
-      command: {
-        type: "thread.turn.start",
-        commandId: CommandId.makeUnsafe(commandId),
-        threadId: ThreadId.makeUnsafe("thread-queued"),
-        message: {
-          messageId: MessageId.makeUnsafe(`message-${commandId}`),
-          role: "user",
-          text: "hello",
-          attachments: [],
-        },
-        createdAt: "2026-10-15T00:00:00.000Z",
-      },
     });
 
     void transport.request(ORCHESTRATION_WS_METHODS.dispatchCommand, turnStart("held"), {
@@ -2787,6 +2836,9 @@ describe("WsTransport", () => {
     });
 
     expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 0)).toBe(100);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 1)).toBe(200);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 4)).toBe(1600);
+    expect(getThreadSnapshotBootstrapRetryDelayMs(projectionLag, 6)).toBe(2000);
     expect(resolveStreamAdmissionRetry(projectionLag, 0, 0, 0)).toEqual({
       kind: "thread-bootstrap",
       attempt: 1,
@@ -2848,7 +2900,7 @@ describe("WsTransport", () => {
     const { transport, internals } = makeBareTransport();
     const threadId = "thread-release-order";
     const key = `orchestration.thread:${threadId}`;
-    let settleStream: () => void = () => undefined;
+    let settleStream: () => void = noop;
     const settled = new Promise<void>((resolve) => {
       settleStream = resolve;
     });
@@ -3089,11 +3141,195 @@ describe("WsTransport", () => {
     expect(startShellStream).toHaveBeenCalledWith(client, false);
   });
 
+  function makePrefetchTransport() {
+    bindWindowTimersToCurrentGlobals();
+    const { transport, internals } = makeBareTransport();
+    const streamListeners = new Map<string, (event: unknown) => void>();
+    const startStream = vi.fn(
+      (_client: unknown, key: string, _stream: unknown, listener: (event: unknown) => void) => {
+        streamListeners.set(key, listener);
+        internals.streamCleanups.set(key, () => undefined);
+      },
+    );
+    const client = {
+      [ORCHESTRATION_WS_METHODS.subscribeShell]: vi.fn(() => ({})),
+      [ORCHESTRATION_WS_METHODS.subscribeThread]: vi.fn(() => ({})),
+    };
+    Object.assign(internals, {
+      shellSubscribed: false,
+      shellSnapshotDelivered: false,
+      shellPrefetch: null,
+      threadPrefetch: null,
+      prefetchDeliveryTimer: null,
+      prefetchCoalesceTimer: null,
+      listeners: new Map(),
+      latestPushByChannel: new Map(),
+      productTurns: { observe: () => undefined },
+      sequence: 0,
+      analyticsMode: "local",
+      getClient: vi.fn(async () => client),
+      startStream,
+      startChannelStream: vi.fn(),
+      stopChannelStream: vi.fn(),
+      stopStream: vi.fn(async (key: string) => {
+        internals.streamCleanups.delete(key);
+      }),
+    });
+    const shellItems: unknown[] = [];
+    const threadItems: unknown[] = [];
+    const delivered: string[] = [];
+    transport.subscribe(ORCHESTRATION_WS_CHANNELS.shellEvent, (message) => {
+      shellItems.push(message.data);
+      delivered.push("shell");
+    });
+    transport.subscribe(ORCHESTRATION_WS_CHANNELS.threadEvent, (message) => {
+      threadItems.push(message.data);
+      delivered.push("thread");
+    });
+    return {
+      transport,
+      internals,
+      startStream,
+      streamListeners,
+      shellItems,
+      threadItems,
+      delivered,
+    };
+  }
+
+  it("holds prefetched startup streams until the app subscribes, then delivers them together", async () => {
+    const {
+      transport,
+      internals,
+      startStream,
+      streamListeners,
+      shellItems,
+      threadItems,
+      delivered,
+    } = makePrefetchTransport();
+    const threadId = "thread-startup";
+
+    transport.prefetchStartupStreams(threadId);
+    await waitUntil(() => expect(startStream).toHaveBeenCalledTimes(2));
+    const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 3 } };
+    const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 3 } };
+    streamListeners.get("orchestration.shell")!({ kind: "event", stale: true });
+    streamListeners.get("orchestration.shell")!(shellSnapshot);
+    streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+
+    // Nothing reaches listeners before the app's own subscribe calls.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(delivered).toEqual([]);
+
+    await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+    await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+    expect(delivered).toEqual([]);
+
+    await waitUntil(() => expect(delivered).toEqual(["shell", "thread"]));
+    // The held snapshot replaced the events before it; no stream was restarted.
+    expect(shellItems).toEqual([shellSnapshot]);
+    expect(threadItems).toEqual([threadSnapshot]);
+    expect(startStream).toHaveBeenCalledTimes(2);
+    expect(
+      (internals as unknown as { shellSnapshotDelivered: boolean }).shellSnapshotDelivered,
+    ).toBe(true);
+
+    // Later items flow live.
+    const live = { kind: "event", sequence: 4 };
+    streamListeners.get("orchestration.shell")!(live);
+    expect(shellItems).toEqual([shellSnapshot, live]);
+  });
+
+  it("coalesces prefetched shell and thread snapshots when claimed before arrival", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-coalesce";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      // App subscribes before either snapshot arrives over the wire.
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(delivered).toEqual([]);
+
+      // Shell arrives slightly before thread: hold briefly so both deliver in one tick.
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 5 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(5);
+      expect(delivered).toEqual([]);
+
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes a claimed shell snapshot after the coalesce window if the thread snapshot lags", async () => {
+    const { transport, startStream, streamListeners, shellItems, threadItems, delivered } =
+      makePrefetchTransport();
+    const threadId = "thread-startup-slow";
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams(threadId);
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+      await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+      await vi.advanceTimersByTimeAsync(1);
+
+      const shellSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get("orchestration.shell")!(shellSnapshot);
+      expect(delivered).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(60);
+      expect(delivered).toEqual(["shell"]);
+      expect(shellItems).toEqual([shellSnapshot]);
+
+      // Thread arrives later and delivers live.
+      const threadSnapshot = { kind: "snapshot", snapshot: { snapshotSequence: 6 } };
+      streamListeners.get(`orchestration.thread:${threadId}`)!(threadSnapshot);
+      expect(delivered).toEqual(["shell", "thread"]);
+      expect(threadItems).toEqual([threadSnapshot]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops a prefetched thread stream that the app never subscribes to", async () => {
+    const { transport, internals, startStream } = makePrefetchTransport();
+    vi.useFakeTimers();
+    bindWindowTimersToCurrentGlobals();
+    try {
+      transport.prefetchStartupStreams("thread-never-opened");
+      await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+      expect(internals.threadSubscriptions.has("thread-never-opened")).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(internals.threadSubscriptions.has("thread-never-opened")).toBe(false);
+      expect(internals.streamCleanups.has("orchestration.thread:thread-never-opened")).toBe(false);
+      expect(internals.streamCleanups.has("orchestration.shell")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("uses bounded exponential reconnect backoff", () => {
-    expect(getReconnectRetryDelayMs(0)).toBe(500);
-    expect(getReconnectRetryDelayMs(1)).toBe(1_000);
-    expect(getReconnectRetryDelayMs(3)).toBe(4_000);
-    expect(getReconnectRetryDelayMs(4)).toBe(5_000);
+    expect(getReconnectRetryDelayMs(0)).toBe(100);
+    expect(getReconnectRetryDelayMs(1)).toBe(200);
+    expect(getReconnectRetryDelayMs(3)).toBe(800);
+    expect(getReconnectRetryDelayMs(6)).toBe(5_000);
     expect(getReconnectRetryDelayMs(100)).toBe(5_000);
   });
 
@@ -3675,7 +3911,6 @@ describe("WsTransport", () => {
       serverInstanceId: "server-instance",
       capabilities: [],
     };
-    const flag = (url: string) => new URL(url).searchParams.get(WS_FEATURE_UNCOMPRESSED_QUERY.name);
     const local = "ws://127.0.0.1:53036/?token=old";
 
     expect(flag(makeFeatureSocketUrl(local, compatibility))).toBeNull();
@@ -3991,26 +4226,33 @@ describe("terminal remote recovery", () => {
     }
   });
 
-  it("does not park a late refusal after the controller already verified recovery", async () => {
-    useFakeClock();
-    let refuse!: (response: Response) => void;
-    const fetch = vi
-      .fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => (refuse = resolve)))
-      .mockResolvedValue(ready());
-    vi.stubGlobal("fetch", fetch);
-    const transport = new WsTransport(remoteUrl);
-    try {
-      transport.resumeRemoteConnection();
-      refuse(unavailable("revoked"));
-      await waitUntil(() => expect(sockets).toHaveLength(1), { timeout: 5_000 });
-      sockets[0]!.serveVoidRpc();
-      await waitUntil(() => expect(transport.getState()).toBe("open"));
-      expect(fetch).toHaveBeenCalledTimes(2);
-    } finally {
-      await transport.dispose();
-    }
-  });
+  it.each([409, 503])(
+    "ignores a stale %s after the controller verified recovery",
+    async (status) => {
+      useFakeClock();
+      let refuse!: (response: Response) => void;
+      const fetch = vi
+        .fn()
+        .mockImplementationOnce(() => new Promise<Response>((resolve) => (refuse = resolve)))
+        .mockResolvedValue(ready());
+      vi.stubGlobal("fetch", fetch);
+      const transport = new WsTransport(remoteUrl);
+      try {
+        transport.resumeRemoteConnection();
+        refuse(
+          status === 409
+            ? unavailable("revoked")
+            : new Response(null, { status: 503, headers: { "Retry-After": "30" } }),
+        );
+        await waitUntil(() => expect(sockets).toHaveLength(1), { timeout: 5_000 });
+        sockets[0]!.serveVoidRpc();
+        await waitUntil(() => expect(transport.getState()).toBe("open"));
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await transport.dispose();
+      }
+    },
+  );
 
   it("preserves the normal environment-read deadline on a connected but silent host", async () => {
     vi.useFakeTimers();
@@ -4126,21 +4368,62 @@ describe("terminal remote recovery", () => {
     }
   });
 
-  it("keeps retrying older controllers' generic offline responses", async () => {
-    vi.useFakeTimers();
-    bindWindowTimersToCurrentGlobals();
+  it("backs off during generic outages on older controllers and recovers when the host returns", async () => {
+    useFakeClock();
     const fetch = vi.fn().mockResolvedValue(jsonResponse(503, null));
     vi.stubGlobal("fetch", fetch);
     const transport = new WsTransport(remoteUrl);
     try {
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(fetch).toHaveBeenCalledTimes(15);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(fetch.mock.calls.length).toBeLessThanOrEqual(12);
       expect(sockets).toHaveLength(0);
+
+      fetch.mockResolvedValue(ready());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.serveVoidRpc();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
     } finally {
       await transport.dispose();
-      vi.useRealTimers();
     }
   });
+
+  it.each(["deadline", "manual retry"])(
+    "waits for the remote controller's retry deadline until the %s",
+    async (recovery) => {
+      useFakeClock();
+      const network = new EventTarget();
+      Object.assign(window, {
+        addEventListener: network.addEventListener.bind(network),
+        removeEventListener: network.removeEventListener.bind(network),
+      });
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(null, { status: 503, headers: { "Retry-After": "30" } }),
+        )
+        .mockResolvedValue(ready());
+      vi.stubGlobal("fetch", fetch);
+      const transport = new WsTransport(remoteUrl);
+      try {
+        await vi.advanceTimersByTimeAsync(1_000);
+        network.dispatchEvent(new Event("online"));
+        transport.resumeRemoteConnection({ automatic: true });
+        await vi.advanceTimersByTimeAsync(recovery === "deadline" ? 28_999 : 100);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(sockets).toHaveLength(0);
+
+        if (recovery === "manual retry") transport.resumeRemoteConnection();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets).toHaveLength(1);
+        sockets[0]!.serveVoidRpc();
+        await waitUntil(() => expect(transport.getState()).toBe("open"));
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await transport.dispose();
+      }
+    },
+  );
 });
 
 it.each(["accepted", "rejected", "typed-error"] as const)(
@@ -4250,3 +4533,22 @@ it.each(["accepted", "rejected", "typed-error"] as const)(
     }
   },
 );
+
+describe("matesRefusalForHost", () => {
+  it("refuses mates.* locally on a host that does not advertise SynMate", () => {
+    const refusal = matesRefusalForHost("mates.list", ["rpc.typed-errors"]);
+    expect(refusal).toMatchObject({
+      _tag: "WsRpcError",
+      code: "FEATURE_UNAVAILABLE",
+      retryable: false,
+      message: "Mates aren't available on this host.",
+    });
+    expect(matesRefusalForHost("mates.subscribe", undefined)?.code).toBe("FEATURE_UNAVAILABLE");
+  });
+
+  it("lets mates.* through to a host with SynMate and never touches other methods", () => {
+    expect(matesRefusalForHost("mates.list", [WS_MATES_CAPABILITY])).toBeNull();
+    expect(matesRefusalForHost(WS_METHODS.serverGetConfig, [])).toBeNull();
+    expect(matesRefusalForHost("matesLike.list", undefined)).toBeNull();
+  });
+});

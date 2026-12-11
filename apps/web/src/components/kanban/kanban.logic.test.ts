@@ -7,7 +7,6 @@ import {
   areKanbanComposerDraftSnapshotsEqual,
   buildKanbanComposerDraftSnapshot,
   buildKanbanBoard,
-  deriveKanbanCardAttention,
   deriveKanbanColumn,
   deriveKanbanColumnV2,
   isKanbanDraftOnlyCard,
@@ -1046,6 +1045,12 @@ describe("deriveKanbanColumnV2 (web adapter)", () => {
   });
 });
 
+const reviewMapFor = (threads: ReadonlyArray<SidebarThreadSummary>) => {
+  const map: Record<string, boolean> = {};
+  for (const thread of threads) map[thread.id] = true;
+  return map;
+};
+
 describe("buildKanbanBoard v2 mode", () => {
   const v2Options = (overrides: Partial<Parameters<typeof buildKanbanBoard>[1]> = {}) => ({
     now: FROZEN_NOW_MS,
@@ -1066,11 +1071,6 @@ describe("buildKanbanBoard v2 mode", () => {
         state: "open",
       },
     });
-  const reviewMapFor = (threads: ReadonlyArray<SidebarThreadSummary>) => {
-    const map: Record<string, boolean> = {};
-    for (const thread of threads) map[thread.id] = true;
-    return map;
-  };
 
   it("buckets awaitingYou cards separately from inProgress", () => {
     const awaiting = makeSidebarThreadSummary({
@@ -1163,7 +1163,7 @@ describe("buildKanbanBoard v2 mode", () => {
     const draftId = ThreadId.makeUnsafe("thread-local-draft");
     const dispatchedId = ThreadId.makeUnsafe("thread-dispatched");
     const gapId = ThreadId.makeUnsafe("thread-promoting");
-    const optimistic = (threadId: ThreadId): KanbanOptimisticDispatchSnapshot => ({
+    const optimistic = (_threadId: ThreadId): KanbanOptimisticDispatchSnapshot => ({
       projectId: PROJECT_1,
       title: "Dispatched",
       providerInstanceId: "cursor",

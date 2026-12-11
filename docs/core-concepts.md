@@ -34,7 +34,7 @@ decoration pauses while its chat is hidden.
 ## The main surfaces
 
 - **Sidebar** — projects, spaces, tasks, and activity requiring attention. The rail
-  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Automations, Hubs, and
+  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Canvas, Automations, Hubs, and
   Settings, with the thread panel beside it and the route shown as a card inset from the window.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
@@ -60,7 +60,7 @@ decoration pauses while its chat is hidden.
   that chat’s owning computer; disconnected rows cannot make changes.
 - **Code review** — pull requests and issues from the GitHub repositories of your projects, with a
   detail pane and three actions on every item (see [Code review](#code-review))
-- **Tasks** (Stable and Beta) — a to-do list for anything you need to do, with or without
+- **Tasks** — a to-do list for anything you need to do, with or without
   a project. Select a to-do to open its floating card, then hand it to an agent with **Start**: pick the
   provider, model, and effort, the project or folder it works in, and a new or existing chat. The
   agent receives the to-do's current title and note. The to-do then follows the chat's status — Running, Needs you, Review when the agent finishes, or
@@ -81,10 +81,10 @@ decoration pauses while its chat is hidden.
   ordinary project; local composer drafts remain client-only. Gateway draft creation uses
   the local checkout; isolated worktree callers can create a task instead. These tools do
   not change the Tasks to-do records; the `synara_*_todo` tools do.
-- **Inbox** (Stable and Beta) — chats needing attention, running and finished work, review
+- **Inbox** — chats needing attention, running and finished work, review
   requests, and the day’s agent recap, starting at 4am. Inbox also shows today’s due and overdue
   to-dos: add one due today, or select it to edit and delegate through the same card as Tasks.
-  **All tasks** opens the complete backlog in both Stable and Beta.
+  **All tasks** opens the complete backlog.
 - **Conversation** — user messages, agent responses, plans, tools, approvals, and subagent activity.
   The composer strip shows the live turn's subagents. The Environment panel's **Subagents** row
   summarizes all of them (running, queued, and done); clicking it opens the full list in the right dock,
@@ -180,6 +180,18 @@ Git repositories unlock the complete delivery workflow:
 Non-Git folders can still be useful for simpler work, but they do not provide the same isolation and
 review guarantees.
 
+When adding a project, type a source path, a **Clone into** destination, or an additional
+folder path on the selected computer to see matching folders. Tab completes a unique folder
+or the shared prefix; Shift+Tab moves focus back.
+In the host folder picker, Tab and **Go** resolve relative paths from the displayed folder.
+When available, **New folder** creates a child there. Creating that folder does not add a
+project until you confirm the project dialog. Paths that start or end with whitespace cannot
+be registered as project folders.
+The **GitHub** source clones and registers a project on the selected computer, using
+GitHub access configured there. An unavailable computer or a server without clone
+support shows an explanation instead of silently cloning on another computer.
+Cancellation recovery keeps an already registered project available; it does not open a chat.
+
 A project can also span several folders, such as a frontend, an API, and a shared package that
 change together. Add them under **Source folders** when you create the project, or later from
 **Edit project**. One folder is the primary folder: it is the project's working directory and keeps
@@ -189,7 +201,7 @@ Multi-folder projects have these limits for now:
 
 - Worktree mode isolates only the primary folder. The chat works in a worktree of the primary
   folder, while the other folders are edited directly.
-- Only Codex and Claude can be granted the extra folders. Other providers refuse the chat instead
+- Codex, Claude and Antigravity can be granted the extra folders. Other providers refuse the chat instead
   of silently working without them.
 - **Edit project** adds and removes the other folders; the primary folder moves only with
   **Change project path**. A running chat picks up the new folder set on its next turn.
@@ -214,7 +226,9 @@ task when the work needs a different owner, branch, or review boundary.
 
 Finished work folds into a compact **Worked for** disclosure above the final answer. Expand it
 to read the tools and full narration; turning off finished-turn folding keeps the work visible.
-Active turns show **Working for** with a live duration. These labels use the chat font size and
+Active turns show **Working for** with a live duration. The running call sits in the working
+indicator, while the rest of the current run stays in the transcript as a summary you can expand
+to read its commands, reasoning, and details. These labels use the chat font size and
 keep the divider below the label, without model badges or completion icons.
 **Stopped by you** requires a request explicitly marked as user Stop, followed by an interrupted
 outcome for that turn. Agent, automatic, steering, and historical interruptions without that actor
@@ -233,9 +247,52 @@ again. An assistant item that ends without any text does not add an empty respon
 Chat code blocks above 250,000 characters display their complete source as plain text,
 using the same highlighting limit as file previews. Find, Copy code, and soft wrap remain available.
 
+### Composer predictions
+
+Composer predictions show one predicted next message after a turn
+settles in the main chat view. The suggestion contains at most 320 characters of
+dimmed ghost text in the empty composer, followed by a `Tab` key chip. The ghost text wraps
+up to three rows and the composer grows to fit them, switching the single-row composer to
+its block layout like a draft that no longer fits one line; a longer suggestion ends with an
+ellipsis on the third row. Tab or an unmodified Right Arrow in the focused, empty composer
+inserts the full suggestion as an ordinary editable draft with the cursor at the end; Enter
+never accepts it, and nothing is ever sent automatically. Typing only hides the suggestion: it
+shows again when the composer is empty again for the same turn, and a request still running
+when the user starts typing keeps running. Accepting it, or a new turn, ends it.
+**Settings → Chat behavior → Show suggestions** (on by default) turns it off. The
+`server.generateComposerPrediction` RPC takes only the thread and turn ids and derives
+everything else from the read model: it reads the latest few exchanges of visible user and
+assistant text and generates through the isolated text-generation path on the chat's own
+provider instance. A Git-writing model on that instance takes precedence. Otherwise, Claude
+uses Sonnet 5.5 and Codex uses the default Git text-generation model. Other providers with
+text generation use the chat's model. The prediction uses the chosen model's lowest catalog
+effort. A chat without a stored provider instance id uses its provider's default instance, on
+the server and in the client.
+The result's `outcome` is `suggested`, `none` (the model had no suggestion), `unavailable`
+(a busy or moved-on thread or no usable route before generation), or `generation-unavailable`
+(generation may already have run without returning a usable result). The server logs one
+content-free reason code per miss. While the composer can show the suggestion, the client
+retries pre-generation misses after 2, 5, and 15 seconds. If generation may have run, a
+response was lost, or an older server omitted `outcome`, only the first request can be
+retried after 2 seconds. Unanswered turns can try again when the chat is reopened.
+Suggestions live in memory only. The window's session storage remembers when a suggestion
+was accepted or the model had none. Older session data also treated failed attempts as
+settled, so the new storage starts fresh. This can also make previously accepted turns eligible again.
+The `server.getEnvironment` descriptor advertises RPC support as
+`capabilities.composerPredictions`. Older servers may omit the capability.
+
+### Message trail sound
+
+Message trail sound is opt-in under **Settings → Chat → Message trail sound**
+on macOS desktop. It follows system audio (macOS 14.2+),
+the microphone, or both. The desktop IPC handler refuses other platforms,
+and the web hides the selector on hosts without a supported desktop bridge.
+Only loudness levels are sent to the trail, and the reader stops when the
+visible trail no longer subscribes. First use can request macOS audio access.
+
 ### Inline visuals
 
-In Synara and Synara Beta, an agent can answer with a visual inside its reply: headline numbers, a bar or
+In Synara, an agent can answer with a visual inside its reply: headline numbers, a bar or
 line chart, a table, a side-by-side comparison, a checklist or step list, a note, a small
 calculator, follow-up choices, or tabs that combine them. Ask for one ("show this as a chart") and
 the agent calls the `synara_show_visual` tool, then places the visual in its answer like a
@@ -269,7 +326,10 @@ pages, your session, or your files, or open windows or dialogs, and the page's f
 scripts, fonts, and images are blocked. WebRTC entry points are removed before page scripts.
 A visual that tries to navigate
 stops and offers **Reload**: the desktop app refuses the navigation before the request. HTML
-execution is disabled in plain browsers; use native component specs there instead. HTML pages
+execution also works in connected-computer chats inside the desktop app: the owning computer
+supplies the document, and the desktop controller's navigation guard protects its frame.
+Execution is disabled in plain browsers, including browser-hosted connected-computer chats;
+use native component specs there instead. HTML pages
 cannot open external links through the host. Hover
 a page to copy its source or reload it. Each page is limited to 256 KiB and each component spec to
 64 KiB, and a turn can show at most six visuals. A turn you stop after it showed a visual ends with the stop line below that
@@ -348,7 +408,7 @@ When due, the thread returns to recent activity and Synara shows a reminder usin
 your notification settings. If Synara and its server are closed, the overdue
 reminder is recovered when they start again.
 
-In Stable and Beta, **Auto-fix CI** in the Environment panel's pull request menu watches open PRs
+**Auto-fix CI** in the Environment panel's pull request menu watches open PRs
 for this chat, including other PRs in its stack. One chat can own the active watch for a
 PR. A paused watch releases ownership; resuming it requires that no other chat owns it.
 The server checks every minute and starts at most one fix turn for each failing commit,
@@ -362,6 +422,9 @@ If the head still has not changed and CI is not green, or a request has no accep
 command receipt after restart, it pauses with a transcript notice. Turn it
 on again to resume. Turning it off cancels pending watch decisions, and closed PRs stop
 being watched. Stable does not start this watcher or accept its RPC operations.
+
+Starting a Side chat copies the source chat’s completed user and assistant messages on the host,
+including attachment references and messages outside the current chat window.
 
 Sidechats keep the source chat's project, folder, branch, and Local/Worktree environment. Their
 empty view shows the composer without the new-chat welcome screen or independent project, folder,
@@ -408,6 +471,15 @@ Every item offers three actions:
   Code review. Asking again reopens the item's live sidechat; `mod+alt+s` toggles it and Escape closes
   it. In a chat thread's pull request panel, Ask uses that thread's own sidechat instead.
 - **Open on GitHub**.
+
+Projects whose preferred remote is on GitLab also list that project's issues, read-only, through
+the GitLab CLI (`glab`) and its saved login for the remote's host. Use
+`glab auth login --hostname <host>` to configure the login. A remote counts as GitLab on GitLab.com,
+on a host named after GitLab (`gitlab.example.com`), or on any other host `glab auth status` is
+signed in to. A GitLab issue shows its title, description, labels, and an **Open in GitLab** link.
+Comments stay in GitLab, and pinning is available for GitHub items. If a repository is unavailable,
+the inbox warns about it and continues to show available items. Use `gh auth login` to configure the
+GitHub CLI. GitLab merge requests remain in GitLab.
 
 ## Environments
 
@@ -656,6 +728,26 @@ complete current list.
 
 > **The rule that matters most:** a task is complete only after you understand and verify its result
 > — not when the provider reports that it is finished.
+
+## Canvas
+
+Open **Canvas** from the sidebar to browse named works, folders and Archive. Works
+exist independently of chats and can optionally reference a project. Each work has
+ordered pages, its own saved camera and a native chat panel. Continue an associated
+chat or start another; the normal composer, approvals and provider lifecycle apply.
+
+Ask an agent to **use Synara Design** to find or create a work. Agents publish HTML/CSS
+views and update individual child layers by persistent ID. Users edit them with a
+design editor (layers, inspector, comments, export) beside the chat. Changing a
+heading does not replace its siblings or reset frame placement. Designs are static and
+isolated from the host.
+
+Synara Design is part of Synara Alto (Pro), in Stable and Beta. Without Pro the Synara Design entry
+stays and opens **Upgrade to Alto (Pro)**; saved works are kept and return with Pro.
+
+The work stays on its execution computer and uses that app's separate Stable or Beta
+state home. Documents from the earlier canvas format are not migrated. See
+[Synara Design](design-canvas.md) for ownership, tools, persistence and verification.
 
 ## File previews
 

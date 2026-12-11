@@ -36,6 +36,9 @@ import {
  */
 import { deleteHostIdentity } from "./hostIdentity";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { HOST_USAGE_POLICY_FILE } from "@synara/shared/hostUsage";
 import OS from "node:os";
 
 import type {
@@ -63,12 +66,7 @@ import type {
   SyncKeyPairingCode,
   SyncKeyPairingRequest,
 } from "@synara/contracts";
-import {
-  AccountApiError,
-  DEFAULT_ACCOUNT_URL,
-  resolveAccountUrl,
-  type AccountClient,
-} from "@synara/shared/account";
+import { AccountApiError, resolveAccountUrl, type AccountClient } from "@synara/shared/account";
 
 import {
   accountApiIssuer,
@@ -105,6 +103,7 @@ import {
 import { createServerAccountClient } from "./accountHttp";
 import { createSignInTiming, type SignInTiming } from "./accountSignInTiming";
 import { nudgeAccountUsageReporter } from "./accountUsageReporterRegistry";
+import { nudgeProEntitlement } from "./proEntitlementRegistry";
 import { isAccountRefusal } from "./accountRefusal";
 import { exponentialBackoffMs, jitterMs } from "./backoff";
 import { noteRemoteAccessGranted, nudgeHostAuthorization } from "./hostConnectivitySignals";
@@ -226,7 +225,10 @@ export interface AccountSessionOptions {
 
 export interface AccountSession {
   status(): Promise<AccountStatus>;
+  recordOpening(): Promise<void>;
   billingStatus(): Promise<AccountBillingStatus>;
+  /** Remote access entitlement for desktop-managed SSH hosts (ADR 0017). */
+  remoteEntitlement(): Promise<{ readonly leaseSeconds: number }>;
   billingCheckout(input: AccountBillingCheckoutRequest): Promise<AccountBillingRedirect>;
   billingPortal(): Promise<AccountBillingRedirect>;
   /** Asks the account service to email a 6-digit sign-in code. */
@@ -435,6 +437,63 @@ export function createAccountSession(
 
   function clientFor(accountUrl: string): AccountClient {
     return options.client ?? createServerAccountClient(accountUrl);
+  }
+
+  let openingInFlight = false;
+  let lastOpening: { scope: string; nextAt: number } | undefined;
+
+  async function productConsentGeneration(): Promise<string | undefined> {
+    const directory = join(baseDir, "product-analytics");
+    const policy = await readFile(join(directory, HOST_USAGE_POLICY_FILE), "utf8")
+      .then(
+        (text) => JSON.parse(text),
+        () => null,
+      )
+      .catch(() => null);
+    if (policy?.enabled !== true || typeof policy.policyId !== "string") return undefined;
+    // The enabled policy is written only by desktop. A separately saved
+    // opt-out also wins when the desktop could not remove the policy file.
+    try {
+      const current = JSON.parse(await readFile(join(directory, "consent.json"), "utf8"));
+      if (current?.enabled !== true) return undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    }
+    return policy.policyId;
+  }
+
+  async function recordOpening(): Promise<void> {
+    if (openingInFlight) return;
+    openingInFlight = true;
+    try {
+      const consent = await productConsentGeneration();
+      if (!consent) return;
+      const credentials = await readAccountCredentials(credentialDir);
+      if (!credentials?.userId) return;
+      const scope = JSON.stringify([credentials.accountUrl, credentials.userId, consent]);
+      if (lastOpening?.scope === scope && Date.now() < lastOpening.nextAt) return;
+      lastOpening = { scope, nextAt: Date.now() + 60_000 };
+      const client = clientFor(credentials.accountUrl);
+      await withFreshAccessToken({ baseDir: credentialDir, client, credentials }, async (token) => {
+        const current = await readAccountCredentials(credentialDir);
+        if (
+          current?.accessToken !== token ||
+          current.accountUrl !== credentials.accountUrl ||
+          current.userId !== credentials.userId ||
+          (await productConsentGeneration()) !== consent
+        )
+          return;
+        await client.recordOpening(token);
+        lastOpening = {
+          scope,
+          nextAt: (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000,
+        };
+      });
+    } catch {
+      // The next foreground can retry. Analytics must never affect account or app use.
+    } finally {
+      openingInFlight = false;
+    }
   }
 
   /**
@@ -897,6 +956,8 @@ export function createAccountSession(
       // the reporter's first flush has no watermark and backfills everything.
       // Deferred so its synchronous SQLite cannot delay this sign-in's answer.
       setTimeout(nudgeAccountUsageReporter, SIGN_IN_USAGE_NUDGE_DELAY_MS).unref?.();
+      // And the Synara Pro decision (the design canvas) re-reads this account's subscription.
+      nudgeProEntitlement();
     }
   }
 
@@ -1210,6 +1271,7 @@ export function createAccountSession(
       return withSession((token, client) => client.getUsageSummary(token, input.utcOffsetMinutes));
     },
 
+    recordOpening,
     async billingStatus() {
       const status = await withBillingSession((token, client) => client.billingStatus(token));
       // A host refused for lack of access may retry its own authorization now.
@@ -1222,6 +1284,9 @@ export function createAccountSession(
       }
       billingAccessGranted = granted;
       return status;
+    },
+    remoteEntitlement() {
+      return withBillingSession((token, client) => client.remoteEntitlement(token));
     },
     billingCheckout(input) {
       return withBillingSession((token, client) => client.billingCheckout(token, input));
@@ -1300,24 +1365,19 @@ export function createAccountSession(
     async enrollment() {
       await afterEnrollment();
       const stored = await readAccountFile(credentialDir);
-      const { hosts, organizationMemberCount } = await withSession(async (token, client) => {
-        const [listed, memberCount] = await Promise.all([
-          client.listHosts(token),
-          client.countOrganizationMembers(token).catch(() => null),
-        ]);
-        return { hosts: listed.hosts, organizationMemberCount: memberCount };
+      const hostId = stored?.hostId;
+      const discoverabilityAcknowledged =
+        hostId !== undefined && stored?.discoverabilityAcknowledgedByHostId?.[hostId] === true;
+      return withSession(async (token, client) => {
+        const { hosts } = await client.listHosts(token);
+        const host = hostId ? (hosts.find((candidate) => candidate.id === hostId) ?? null) : null;
+        // The count only decides whether a linked host still needs sharing consent.
+        const organizationMemberCount =
+          host && !discoverabilityAcknowledged
+            ? await client.countOrganizationMembers(token).catch(() => null)
+            : null;
+        return { host, organizationMemberCount, discoverabilityAcknowledged };
       });
-      const host = stored?.hostId
-        ? (hosts.find((candidate) => candidate.id === stored.hostId) ?? null)
-        : null;
-      return {
-        host,
-        organizationMemberCount,
-        discoverabilityAcknowledged:
-          (stored?.hostId !== undefined &&
-            stored.discoverabilityAcknowledgedByHostId?.[stored.hostId] === true) ||
-          false,
-      };
     },
 
     unlinkLocalHost() {
@@ -1413,6 +1473,7 @@ export function createAccountSession(
         registrationRefusal = undefined;
         hostSecretsCoordinator = undefined;
       });
+      nudgeProEntitlement({ signedOut: true });
     },
 
     async signOut() {
@@ -1425,6 +1486,8 @@ export function createAccountSession(
       deviceRegistrationAttempt = undefined;
       registrationRefusal = undefined;
       hostSecretsCoordinator = undefined;
+      // Signed out always locks Pro features, before the refresh confirms it.
+      nudgeProEntitlement({ signedOut: true });
     },
 
     isVerificationUrlAllowed(url) {

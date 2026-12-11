@@ -36,7 +36,7 @@ export interface ReleaseArtifactCheckpointInput extends Pick<
   | "expectedWindowsPublisher"
   | "expectedWindowsSubjectDn"
 > {
-  readonly flavor: "production" | "beta" | "remote";
+  readonly flavor: "production" | "remote";
 }
 
 // Windows still ships one x64 installer; macOS and Linux package per architecture.
@@ -141,7 +141,7 @@ export async function verifyReleaseArtifactCheckpoint(
   if (
     input.target !== validTarget ||
     !SUPPORTED_ARCHES[input.platform].includes(input.arch as DesktopArtifactArch) ||
-    !["production", "beta", "remote"].includes(input.flavor) ||
+    !["production", "remote"].includes(input.flavor) ||
     (input.flavor === "remote" &&
       ((input.platform === "mac" && input.arch !== "arm64") ||
         (input.platform === "linux" && input.arch !== "x64") ||
@@ -173,9 +173,7 @@ export async function verifyReleaseArtifactCheckpoint(
 
   const arch = input.arch as DesktopArtifactArch;
   const fileArch = payloadArchLabel(input.platform, arch);
-  const productName = { production: "Synara", beta: "Synara-Beta", remote: "Synara-Remote" }[
-    input.flavor
-  ];
+  const productName = { production: "Synara", remote: "Synara-Remote" }[input.flavor];
   const stem = `${productName}-${input.version}-${fileArch}`;
   const payloads =
     input.platform === "mac"

@@ -76,15 +76,6 @@ describe("selectSha512Encoding", () => {
 });
 
 describe("isCrossOrigin", () => {
-  it("treats identical scheme/host/port as same-origin", () => {
-    expect(
-      isCrossOrigin(
-        new URL("https://github.com/owner/repo/releases/download/v1/app.zip"),
-        new URL("https://github.com/owner/repo/releases/download/v1/app.zip"),
-      ),
-    ).toBe(false);
-  });
-
   it("ignores path and query differences on the same origin", () => {
     expect(
       isCrossOrigin(

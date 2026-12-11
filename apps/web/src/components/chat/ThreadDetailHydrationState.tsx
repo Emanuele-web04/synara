@@ -26,9 +26,9 @@ export const ThreadDetailHydrationState = function ThreadDetailHydrationState({
         <div className="flex flex-col items-center gap-3 select-none">
           <Spinner
             aria-label={t("chat:loadingConversation")}
-            className="size-5 text-muted-foreground/50"
+            className="size-5 text-[var(--color-text-foreground-tertiary)]"
           />
-          <span className="text-ui leading-snug text-muted-foreground/50">
+          <span className="text-ui leading-snug text-[var(--color-text-foreground-tertiary)]">
             {t("chat:loadingConversation")}
           </span>
         </div>

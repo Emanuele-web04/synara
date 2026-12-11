@@ -56,6 +56,16 @@ export function topmostWindowAtPoint(
   );
 }
 
+/** Rectangle intersection in the desktop's global coordinate space. */
+export function rectsOverlap(first: ComputerRect, second: ComputerRect): boolean {
+  return (
+    first.x < second.x + second.width &&
+    second.x < first.x + first.width &&
+    first.y < second.y + second.height &&
+    second.y < first.y + first.height
+  );
+}
+
 export function rectContainsPoint(rect: ComputerRect | undefined, point: ComputerPoint): boolean {
   if (!rect) return false;
   return (

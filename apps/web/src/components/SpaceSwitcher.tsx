@@ -95,7 +95,7 @@ const TAB_STRIP_FADE_CLASS_NAME =
   "mask-l-from-[calc(100%-min(var(--fade-size),var(--space-overflow-start)))] mask-r-from-[calc(100%-min(var(--fade-size),var(--space-overflow-end)))] [--fade-size:1.25rem] [--space-overflow-end:0px] [--space-overflow-start:0px]";
 
 const SPACE_TAB_CLASS_NAME =
-  "relative flex size-6 shrink-0 cursor-pointer touch-none items-center justify-center rounded-md text-muted-foreground/70 outline-hidden transition-colors hover:bg-[var(--sidebar-accent)] hover:text-[var(--sidebar-accent-foreground)] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+  "relative flex size-6 shrink-0 cursor-pointer touch-none items-center justify-center rounded-md text-[var(--color-text-foreground-tertiary)] outline-hidden transition-colors hover:bg-[var(--sidebar-accent)] hover:text-[var(--sidebar-accent-foreground)] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
  * Hover and selection share one token (`--sidebar-accent`/`--sidebar-accent-active`
@@ -221,15 +221,20 @@ function SpaceTab(props: {
       </TooltipTrigger>
       <TooltipPopup side="bottom">
         {props.name}
-        {detail ? <span className="text-muted-foreground/70"> · {detail}</span> : null}
+        {detail ? (
+          <span className="text-[var(--color-text-foreground-tertiary)]"> · {detail}</span>
+        ) : null}
         {props.shortcutLabel ? (
-          <span className="text-muted-foreground/70"> · {props.shortcutLabel}</span>
+          <span className="text-[var(--color-text-foreground-tertiary)]">
+            {" "}
+            · {props.shortcutLabel}
+          </span>
         ) : null}
         {/* Renaming and reordering are pointer gestures with no visible affordance of their
             own, so the tooltip is the only place they can be discovered. It is a deliberate
             hover, and the line is muted and secondary, so it stays out of the way once known. */}
         {props.gestureHint ? (
-          <span className="mt-0.5 block text-[0.9em] text-muted-foreground/60">
+          <span className="mt-0.5 block text-[0.9em] text-[var(--color-text-foreground-tertiary)]">
             {props.gestureHint}
           </span>
         ) : null}
@@ -372,6 +377,9 @@ function SpaceNameLabel(props: {
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        // keyCode 229: Safari reports the composition-ending Enter after `isComposing` clears.
+        if (event.nativeEvent.isComposing) return;
+        if (event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           commit();
@@ -631,7 +639,7 @@ function SpaceSwitcherStrip(props: SpaceSwitcherProps) {
                 type="button"
                 aria-label={t("workspace:newSpace")}
                 onClick={props.onCreate}
-                className={cn(SPACE_TAB_CLASS_NAME, "text-muted-foreground/55")}
+                className={cn(SPACE_TAB_CLASS_NAME, "text-[var(--color-text-foreground-tertiary)]")}
               />
             }
           >

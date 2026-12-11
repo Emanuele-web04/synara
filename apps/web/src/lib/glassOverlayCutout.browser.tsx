@@ -40,6 +40,19 @@ afterEach(() => {
   delete document.documentElement.dataset.windowTranslucency;
 });
 
+function Panel() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <div data-content="" style={{ position: "absolute", inset: 0, background: "red" }} />
+      <button onClick={() => setOpen((value) => !value)}>Toggle panel</button>
+      <SidePanelOverlay open={open} variant="floating" cardClassName="h-60 w-72">
+        Panel
+      </SidePanelOverlay>
+    </>
+  );
+}
+
 describe("glass overlay content cutouts", () => {
   it("hides content under overlapping portals, including their shared area, and restores it on close", async () => {
     const root = glassRoot();
@@ -60,18 +73,6 @@ describe("glass overlay content cutouts", () => {
 
   it("retains a floating panel's cutout during its close transition and wakes after an idle reopen", async () => {
     const root = glassRoot();
-    function Panel() {
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <div data-content="" style={{ position: "absolute", inset: 0, background: "red" }} />
-          <button onClick={() => setOpen((value) => !value)}>Toggle panel</button>
-          <SidePanelOverlay open={open} variant="floating" cardClassName="h-60 w-72">
-            Panel
-          </SidePanelOverlay>
-        </>
-      );
-    }
     const screen = await render(<Panel />, { container: root });
     await frames();
     const content = root.querySelector<HTMLElement>("[data-content]")!;

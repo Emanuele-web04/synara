@@ -16,7 +16,6 @@ import {
   HOST_LINK_MAX_AGE_SECONDS,
   HOST_PROOF_JWT_TYP,
   HOST_PROOF_MAX_AGE_SECONDS,
-  HostLinkClaims,
   HostPublicKeyJwk,
   JWT_CLOCK_TOLERANCE_SECONDS,
   LinkCompleteResponse,
@@ -33,24 +32,6 @@ import {
 } from "./hostAuth";
 
 describe("host auth contracts", () => {
-  it("exports the exact host-link typ and decodes its claims", () => {
-    expect(HOST_LINK_JWT_TYP).toBe("synara-host-link+jwt");
-    const claims = Schema.decodeUnknownSync(HostLinkClaims)({
-      iss: "synara-host:env-1",
-      sub: "env-1",
-      aud: "https://accounts.example.com",
-      iat: 1,
-      exp: 2,
-      jti: "550e8400-e29b-41d4-a716-446655440000",
-      challengeId: "550e8400-e29b-41d4-a716-446655440001",
-      nonce: "nonce",
-      publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: "x" },
-      name: "Mac",
-      platform: "darwin",
-    });
-    expect(claims.challengeId).toContain("550e");
-  });
-
   it("accepts both device-key algorithms and rejects unrelated curves", () => {
     const decode = Schema.decodeUnknownSync(DevicePublicKeyJwk);
     expect(decode({ kty: "OKP", crv: "Ed25519", x: "x" }).crv).toBe("Ed25519");

@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthSessionId } from "@synara/contracts";
 import {
   ATTACHMENT_CANCEL_ROUTE_PATH,
+  ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
@@ -436,8 +437,8 @@ describe("authEffectRouteLayer", () => {
 
 describe("binaryUploadEffectRouteLayer", () => {
   it.each([
-    { origin: "synara-beta://app", authorized: true, status: 500 },
-    { origin: "synara-beta://app", authorized: false, status: 401 },
+    { origin: "synara-remote://app", authorized: true, status: 500 },
+    { origin: "synara-remote://app", authorized: false, status: 401 },
     { origin: "https://untrusted.example.test", authorized: true, status: 403 },
   ])(
     "preserves trusted CORS on failed uploads: $origin / $status",
@@ -707,6 +708,60 @@ describe("binaryUploadEffectRouteLayer", () => {
             });
           expect((await cancel()).status).toBe(200);
           expect((await cancel()).status).toBe(200);
+        },
+        binaryUploadEffectRouteLayer,
+      );
+    } finally {
+      fs.rmSync(attachmentsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("stores an uploaded image's thumbnail beside it and rejects non-image bytes", async () => {
+    const attachmentsDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-thumbnail-route-"));
+    const config = {
+      host: "0.0.0.0",
+      publicUrl: new URL("https://synara.example.test/"),
+      attachmentsDir,
+    } as ServerConfigShape;
+    try {
+      await withAuthEffectServer(
+        config,
+        makeServerAuth({ count: 0 }),
+        async (serverOrigin) => {
+          const authorization = { Authorization: "Bearer bearer-token" };
+          const uploadParams = new URLSearchParams({
+            type: "image",
+            threadId: "thread-1",
+            name: "screen.png",
+            mimeType: "image/png",
+          });
+          const upload = await fetch(
+            `${serverOrigin}${ATTACHMENT_UPLOAD_ROUTE_PATH}?${uploadParams}`,
+            { method: "POST", headers: authorization, body: Uint8Array.from([1, 2, 3]) },
+          );
+          const { id } = (await upload.json()) as { readonly id: string };
+          const thumbnailUrl = `${serverOrigin}${ATTACHMENT_THUMBNAIL_ROUTE_PATH}?${new URLSearchParams(
+            { threadId: "thread-1", attachmentId: id },
+          )}`;
+
+          const rejected = await fetch(thumbnailUrl, {
+            method: "POST",
+            headers: authorization,
+            body: Buffer.from("<svg/>"),
+          });
+          expect(rejected.status).toBe(415);
+
+          const stored = await fetch(thumbnailUrl, {
+            method: "POST",
+            headers: authorization,
+            body: Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64"),
+          });
+          expect(stored.status).toBe(204);
+          const objectFiles = fs
+            .readdirSync(path.join(attachmentsDir, "objects"), { recursive: true })
+            .map(String);
+          expect(objectFiles.some((entry) => entry.endsWith(`${id}.png.thumb`))).toBe(true);
+          expect(fs.readdirSync(path.join(attachmentsDir, ".staging"))).toEqual([]);
         },
         binaryUploadEffectRouteLayer,
       );

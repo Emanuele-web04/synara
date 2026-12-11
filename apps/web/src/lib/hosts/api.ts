@@ -52,7 +52,10 @@ export interface HostEnrollment {
  * account service directly.
  */
 export interface HostsApi {
-  remoteAccess?: (input: RemoteAccessRequest) => Promise<RemoteAccessResult>;
+  remoteAccess?: (
+    input: RemoteAccessRequest,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<RemoteAccessResult>;
   /** Owner rows plus discoverable rows of the active workspace. */
   listHosts: () => Promise<{ readonly hosts: readonly AccountHost[] }>;
   /** Owner-only. Rejects for a host the caller does not own. */

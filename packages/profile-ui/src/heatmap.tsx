@@ -45,6 +45,7 @@ export const CARD_HEATMAP_INTENSITY_CLASSES: readonly string[] = [
 
 /** Columns a short month name ("Feb") needs before the next label starts. */
 const MIN_MONTH_LABEL_COLUMNS = 4;
+const MONTH_LABEL_FORMAT = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
 
 interface ActivityHeatmapProps {
   readonly cells: ReadonlyArray<HeatmapCell>;
@@ -156,9 +157,7 @@ export function ActivityHeatmap({
     }
     previousMonth = monthIndex;
     return Number.isInteger(monthIndex) && monthIndex >= 0 && monthIndex <= 11
-      ? new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" }).format(
-          new Date(Date.UTC(2026, monthIndex, 1)),
-        )
+      ? MONTH_LABEL_FORMAT.format(new Date(Date.UTC(2026, monthIndex, 1)))
       : null;
   });
 

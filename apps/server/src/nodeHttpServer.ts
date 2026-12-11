@@ -1,14 +1,18 @@
 import http from "node:http";
 import type { ListenOptions, Socket } from "node:net";
 
-import { WS_FEATURE_PATH, WS_FEATURE_UNCOMPRESSED_QUERY } from "@synara/contracts";
+import {
+  MAX_WEBSOCKET_MESSAGE_BYTES,
+  WS_FEATURE_PATH,
+  WS_FEATURE_UNCOMPRESSED_QUERY,
+} from "@synara/contracts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { Effect, Scope } from "effect";
 import * as HttpServer from "effect/unstable/http/HttpServer";
 import { ServeError } from "effect/unstable/http/HttpServerError";
 import { WebSocketServer, type WebSocket } from "ws";
 
-export const MAX_WEBSOCKET_MESSAGE_BYTES = 2 * 1024 * 1024;
+export { MAX_WEBSOCKET_MESSAGE_BYTES };
 
 // A one-shot capability tied to the actual request, not a socket-shaped shim.
 // Only a route that has completed its admission checks may consume it.

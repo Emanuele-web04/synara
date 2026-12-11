@@ -2,7 +2,9 @@
 // Purpose: Reduces assistant Markdown to one line of readable plain text and caps it, so
 //          notification bodies and thread list previews never show Markdown syntax.
 // Layer: Shared runtime utility
-// Exports: markdownToPlainText, truncatePlainText
+//          markdownFirstLine and truncatePlainTextAtWord keep only a message's opening line
+//          (a mate's notification reads as the start of its reply).
+// Exports: markdownToPlainText, truncatePlainText, markdownFirstLine, truncatePlainTextAtWord
 
 const PROTECTED_CODE_START = "";
 const PROTECTED_CODE_END = "";
@@ -407,4 +409,59 @@ export function truncatePlainText(text: string, maxLength: number): string {
     end = boundary;
   }
   return `${text.slice(0, end).trimEnd()}…`;
+}
+
+const FENCE_LINE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+// Lines that carry no prose of their own: thematic breaks, setext underlines, table rows,
+// reference definitions and HTML comments.
+const NON_PROSE_LINE =
+  /^[ \t]{0,3}(?:(?:[-*_][ \t]*){3,}|=+[ \t]*|\|.*|\[[^\]]+\]:[ \t]*\S.*|<!--.*)$/;
+
+/**
+ * The first line of prose in `markdown` as plain text: code blocks, rules and tables are
+ * skipped, and a list item loses its bullet. Empty when the message has no prose line.
+ */
+export function markdownFirstLine(markdown: string): string {
+  let fence: string | null = null;
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const fenceMatch = FENCE_LINE.exec(rawLine);
+    if (fence !== null) {
+      if (fenceMatch && fenceMatch[1]!.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      fence = fenceMatch[1]!;
+      continue;
+    }
+    if (rawLine.trim().length === 0 || NON_PROSE_LINE.test(rawLine)) continue;
+    const line = markdownToPlainText(rawLine).replace(/^·\s*/, "");
+    if (line.length > 0) return line;
+  }
+  return "";
+}
+
+const SENTENCE_END = /[.!?。！？](?=\s)/g;
+
+/**
+ * Caps `text` at `maxLength` where it reads well: after the last whole sentence that keeps at
+ * least half the room, else at the last word boundary past 60% of it (ending in "…"), else at
+ * a grapheme boundary.
+ */
+export function truncatePlainTextAtWord(text: string, maxLength: number): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  let sentenceEnd = -1;
+  for (const match of text.slice(0, maxLength + 1).matchAll(SENTENCE_END)) {
+    sentenceEnd = match.index + 1;
+  }
+  if (sentenceEnd >= maxLength * 0.5) {
+    return text.slice(0, sentenceEnd);
+  }
+  const budget = maxLength - 1;
+  const lastSpace = text.slice(0, budget + 1).search(/\s\S*$/);
+  if (lastSpace >= maxLength * 0.6) {
+    return `${text.slice(0, lastSpace).replace(/[\s,;:—–-]+$/u, "")}…`;
+  }
+  return truncatePlainText(text, maxLength);
 }

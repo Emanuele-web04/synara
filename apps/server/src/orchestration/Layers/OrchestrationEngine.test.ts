@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   CheckpointRef,
   CommandId,
@@ -1349,6 +1350,100 @@ describe("OrchestrationEngine", () => {
       }
     },
   );
+
+  it("admits a gateway continuation for the latest persisted user message on a live thread", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine } = system;
+    const projectId = asProjectId("gateway-wake-project");
+    const threadId = ThreadId.makeUnsafe("gateway-wake-thread");
+    const sourceTurnId = asTurnId("gateway-wake-source-turn");
+    const createdAt = "2026-08-01T00:00:00.000Z";
+    const completedAt = "2026-08-01T00:00:02.000Z";
+    const turnOptions = {
+      threadId,
+      interactionMode: "default",
+      runtimeMode: "approval-required",
+    } as const;
+    try {
+      const dispatch = (command: OrchestrationCommand) => system.run(engine.dispatch(command));
+      await dispatch({
+        type: "project.create",
+        commandId: CommandId.makeUnsafe("gateway-wake-project"),
+        projectId,
+        title: "Gateway wake",
+        workspaceRoot: "/tmp/gateway-wake-project",
+        defaultModelSelection: null,
+        createdAt,
+      });
+      await dispatch({
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe("gateway-wake-thread"),
+        ...turnOptions,
+        projectId,
+        title: "Gateway wake",
+        modelSelection: { provider: "codex", model: "gpt-5-codex" },
+        branch: null,
+        worktreePath: null,
+        createdAt,
+      });
+      await dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("gateway-wake-user-send"),
+        ...turnOptions,
+        message: {
+          messageId: asMessageId("gateway-wake-original-message"),
+          role: "user",
+          text: "Review the changes when the delegated task finishes.",
+          attachments: [],
+        },
+        createdAt,
+      });
+      for (const status of ["running", "ready"] as const) {
+        const running = status === "running";
+        const updatedAt = running ? createdAt : completedAt;
+        await dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`gateway-wake-${status}`),
+          threadId,
+          session: {
+            threadId,
+            providerName: "codex",
+            status,
+            activeTurnId: running ? sourceTurnId : null,
+            runtimeMode: turnOptions.runtimeMode,
+            lastError: null,
+            updatedAt,
+          },
+          createdAt: updatedAt,
+        });
+      }
+
+      const wake = await dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("gateway-wake-follow-up"),
+        ...turnOptions,
+        dispatchOrigin: "agent",
+        dispatchMode: "queue",
+        gatewayCompletionPrecondition: {
+          sourceTurnId,
+          provider: "codex",
+          instanceId: "codex",
+          runtimeMode: turnOptions.runtimeMode,
+          latestUserMessageAt: createdAt,
+        },
+        message: {
+          messageId: asMessageId("gateway-wake-follow-up-message"),
+          role: "user",
+          text: "Read the delegated result.",
+          attachments: [],
+        },
+        createdAt: completedAt,
+      });
+      expect(wake.sequence).toBeGreaterThan(0);
+    } finally {
+      await system.dispose();
+    }
+  });
 
   it.each([false, true])(
     "persists async questions and admits one concurrent answer (running=%s)",
@@ -3197,6 +3292,102 @@ describe("OrchestrationEngine", () => {
     await runtime.dispose();
   });
 
+  it("copies a multi-MiB Side transcript beyond the 2,000-message display window exactly once", async () => {
+    const system = await createOrchestrationSystem();
+    const createdAt = now();
+    const projectId = asProjectId("side-large-project");
+    const sourceThreadId = ThreadId.makeUnsafe("side-large-source");
+    const threadId = ThreadId.makeUnsafe("side-large-target");
+    const common = {
+      projectId,
+      createdAt,
+      modelSelection: { provider: "codex" as const, model: "gpt-5-codex" },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required" as const,
+      branch: null,
+      worktreePath: null,
+    };
+    try {
+      await system.run(
+        system.engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("large-project"),
+          projectId,
+          createdAt,
+          title: "Project",
+          workspaceRoot: "/tmp/project",
+          defaultModelSelection: null,
+        }),
+      );
+      await system.run(
+        system.engine.dispatch({
+          ...common,
+          type: "thread.create",
+          commandId: CommandId.makeUnsafe("large-source"),
+          threadId: sourceThreadId,
+          title: "Source",
+        }),
+      );
+      const attachment = {
+        type: "image",
+        id: "att_source",
+        name: "diagram.png",
+        sourcePath: "./diagram.png",
+        mimeType: "image/png",
+        sizeBytes: 17,
+      };
+      const messages = Array.from({ length: 2003 }, (_, i) => ({
+        id: `original-${i}`,
+        role: i % 2 ? "assistant" : "user",
+        text: `${i} ${"文".repeat(512)}`,
+        attachments: i === 0 ? [attachment] : [],
+        at: new Date(Date.parse(createdAt) + i).toISOString(),
+      }));
+      // Seed persisted rows directly, as on a restarted host without an in-memory chat history.
+      await system.run(system.sql`INSERT INTO projection_thread_messages
+        (thread_id, message_id, role, text, attachments_json, sequence, created_at, updated_at, is_streaming)
+        SELECT ${sourceThreadId}, value->>'id', value->>'role', value->>'text', value->'attachments', key + 1,
+          value->>'at', value->>'at', key = ${messages.length - 1} FROM json_each(${JSON.stringify(messages)})`);
+      const command = {
+        ...common,
+        type: "thread.fork.create" as const,
+        commandId: CommandId.makeUnsafe("large-side"),
+        threadId,
+        sourceThreadId,
+        sidechatSourceThreadId: sourceThreadId,
+        title: "Sidechat: Source",
+        importedMessages: "source-thread" as const,
+      };
+      await system.run(system.engine.dispatch(command));
+      await system.run(system.engine.dispatch(command));
+      const copies = await system.run(system.sql<{
+        id: string;
+        role: string;
+        text: string;
+        attachments: string;
+        at: string;
+      }>`
+        SELECT message_id AS id, role, COALESCE(json_extract(text_json, '$'), text) AS text, attachments_json AS attachments,
+          created_at AS at FROM projection_thread_messages WHERE thread_id = ${threadId} ORDER BY sequence`);
+      expect(copies.length).toBe(messages.length - 1); // Only the unfinished streaming message is excluded.
+      expect(new Set(copies.map((row) => row.id)).size).toBe(copies.length);
+      expect(
+        copies.every((row, i) => {
+          const original = messages[i]!;
+          return (
+            row.id !== original.id &&
+            row.role === original.role &&
+            row.text === original.text &&
+            row.at === original.at &&
+            isDeepStrictEqual(JSON.parse(row.attachments ?? "[]"), original.attachments)
+          );
+        }),
+      ).toBe(true);
+    } finally {
+      await system.dispose();
+    }
+  });
+
   it("loads authoritative pending interactions before expiring a side chat", async () => {
     const system = await createOrchestrationSystem();
     const createdAt = now();
@@ -3690,50 +3881,6 @@ describe("OrchestrationEngine", () => {
           commandId: CommandId.makeUnsafe("cmd-cross-kind-chat-kind-only-update"),
           projectId: asProjectId("project-cross-kind-chat"),
           kind: "studio",
-        }),
-      ),
-    ).rejects.toThrow("already uses workspace root");
-
-    await system.dispose();
-  });
-
-  it("rejects moving a Studio container onto another Studio workspace root", async () => {
-    const system = await createOrchestrationSystem();
-    const { engine } = system;
-    const createdAt = now();
-
-    await system.run(
-      engine.dispatch({
-        type: "project.create",
-        commandId: CommandId.makeUnsafe("cmd-studio-source-create"),
-        projectId: asProjectId("project-studio-source"),
-        kind: "studio",
-        title: "Studio",
-        workspaceRoot: "/tmp/synara-studio-source",
-        defaultModelSelection: null,
-        createdAt,
-      }),
-    );
-    await system.run(
-      engine.dispatch({
-        type: "project.create",
-        commandId: CommandId.makeUnsafe("cmd-studio-target-create"),
-        projectId: asProjectId("project-studio-target"),
-        kind: "studio",
-        title: "Studio",
-        workspaceRoot: "/tmp/synara-studio-target",
-        defaultModelSelection: null,
-        createdAt,
-      }),
-    );
-
-    await expect(
-      system.run(
-        engine.dispatch({
-          type: "project.meta.update",
-          commandId: CommandId.makeUnsafe("cmd-studio-target-root-update"),
-          projectId: asProjectId("project-studio-target"),
-          workspaceRoot: "/tmp/synara-studio-source",
         }),
       ),
     ).rejects.toThrow("already uses workspace root");

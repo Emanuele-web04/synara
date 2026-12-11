@@ -93,7 +93,13 @@ export class RemoteTlsServer {
   readonly #ws = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_MESSAGE_BYTES,
-    perMessageDeflate: false,
+    // Bounded by maxConnections (32) with no per-connection sliding window retained
+    // across frames; older clients that do not advertise permessage-deflate stay uncompressed.
+    perMessageDeflate: {
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      threshold: 1024,
+    },
   });
   #identity: RemoteTlsIdentity;
   readonly #contexts = new WeakMap<Duplex, RemoteIngressContext>();
@@ -139,13 +145,15 @@ export class RemoteTlsServer {
         upgrade();
         return;
       }
-      void options.admit(request.url, context).then(
-        (admitted) => {
-          if (admitted && !socket.destroyed && !this.#closed) upgrade();
-          else socket.destroy();
-        },
-        () => socket.destroy(),
-      );
+      const refuse = () => {
+        if (!this.#closed) reportReliabilityIssue("remote.admission_refused");
+        socket.destroy();
+      };
+      void options.admit(request.url, context).then((admitted) => {
+        if (!admitted) refuse();
+        else if (!socket.destroyed && !this.#closed) upgrade();
+        else socket.destroy();
+      }, refuse);
     });
   }
 

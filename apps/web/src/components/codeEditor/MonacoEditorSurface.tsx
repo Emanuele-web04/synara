@@ -222,10 +222,10 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     if (action) await action.run();
     else editor.trigger("synara", id, undefined);
   }
-  const openFile = useEffectEvent(
-    (relativePath: string, beforeOpen: () => void) =>
-      opener?.openFile(relativePath, beforeOpen) ?? false,
-  );
+  // Handlers call the render's own functions; effects reach the latest through effect events.
+  const openFileNow = (relativePath: string, beforeOpen: () => void) =>
+    opener?.openFile(relativePath, beforeOpen) ?? false;
+  const openFile = useEffectEvent(openFileNow);
   const emitChange = useEffectEvent((value: string) => props.onChange(value));
   const emitHistory = useEffectEvent((history: { canUndo: boolean; canRedo: boolean }) =>
     props.onHistoryChange?.(history),
@@ -244,7 +244,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
       return;
     }
     const uri = editorUri(entry.client, entry.cwd, location.relativePath);
-    if (!openFile(location.relativePath, () => rememberEditorLocation(uri, range))) {
+    if (!openFileNow(location.relativePath, () => rememberEditorLocation(uri, range))) {
       forgetEditorLocation(uri);
       throw new Error(t("workspace:editorCannotOpenFile"));
     }
@@ -270,7 +270,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     const offset = entry.model.getOffsetAt(position);
     const start = entry.model.getOffsetAt(selection.getStartPosition());
     const length = entry.model.getOffsetAt(selection.getEndPosition()) - start;
-    const readOnly = isReadOnly();
+    const readOnly = props.readOnly ?? false;
     switch (id) {
       case "debugLaunch":
       case "debugAttach":
@@ -413,9 +413,10 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
         await engineAction(id);
     }
   }
-  const run = useEffectEvent((id: EditorCommand) => {
+  const runNow = (id: EditorCommand) => {
     void runCommand(id).catch(report);
-  });
+  };
+  const run = useEffectEvent(runNow);
   const shortcut = (command: EditorCommand) => {
     const binding = COMMAND_SHORTCUTS[command];
     return binding ? (shortcutLabelForCommand(keybindings, binding) ?? undefined) : undefined;
@@ -424,7 +425,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     const active = controllerRef.current;
     if (!active) return [];
     const intelligence = supportsProjectIntelligence(active.entry);
-    const editable = !isReadOnly();
+    const editable = !(props.readOnly ?? false);
     const phase = debugStore?.getSnapshot().phase;
     const action = (id: EditorCommand, label: string, detail?: string): EditorActionRow => ({
       id,
@@ -851,7 +852,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
             return [line, { ...point, line }];
           }),
         ).values(),
-      ].sort((a, b) => a.line - b.line);
+      ].toSorted((a, b) => a.line - b.line);
       void debugStore.replaceBreakpoints(entry.relativePath, adjusted).catch(debugStore.report);
     });
     return () => {
@@ -1009,7 +1010,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
     if (!command) return;
     event.preventDefault();
     event.stopPropagation();
-    run(SHORTCUT_COMMANDS[command]);
+    runNow(SHORTCUT_COMMANDS[command]);
   };
   const gotoLine = (() => {
     if (picker?.mode !== "gotoLine" || !controller) return null;
@@ -1080,7 +1081,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
         data-testid="synara-editor-surface"
       />
       {problemCount > 0 ? (
-        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-border/65 px-3 text-ui-sm text-muted-foreground">
+        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-border px-3 text-ui-sm text-muted-foreground">
           {problems.errors > 0 ? (
             <span className="flex items-center gap-1.5">
               <StatusDot className="bg-destructive" />
@@ -1097,7 +1098,7 @@ export default function MonacoEditorSurface(props: SurfaceProps) {
             variant="ghost"
             size="xs"
             className="ml-auto !h-5 px-1.5 text-ui-sm"
-            onClick={() => run("problems")}
+            onClick={() => runNow("problems")}
           >
             {t("workspace:showProblems")}
           </Button>

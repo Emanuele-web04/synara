@@ -31,7 +31,7 @@ function crossTaskOriginText(origin: CrossTaskOrigin): string {
 function OriginContent({ text }: { readonly text: string }): ReactNode {
   return (
     <>
-      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground/70">
+      <span className="flex size-4 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]">
         <SynaraLogo className="h-4 w-auto" aria-label="Synara" />
       </span>
       <span className="truncate">{text}</span>
@@ -50,9 +50,9 @@ export const CrossTaskOriginLabel = memo(function CrossTaskOriginLabel({
 
   const className = cn(
     "inline-flex max-w-full items-center gap-2 self-end rounded-md py-1",
-    "font-system-ui text-ui font-normal text-muted-foreground/72",
+    "font-system-ui text-ui font-normal text-[var(--color-text-foreground-tertiary)]",
     onOpenSourceThread &&
-      "cursor-pointer transition-colors duration-150 hover:text-foreground/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+      "cursor-pointer transition-colors duration-150 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
   );
 
   if (onOpenSourceThread) {

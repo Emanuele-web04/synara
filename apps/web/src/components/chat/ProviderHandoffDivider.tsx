@@ -5,7 +5,7 @@
 //      transcript boundary (like ForkSourceDivider) rather than a work row
 //      folded into the previous turn. Clicking it reveals the transferred context.
 
-import { memo, useMemo, useState } from "react";
+import { memo, useState } from "react";
 
 import { getProviderInstanceOptions, useAppSettings } from "~/appSettings";
 import type { FastModeNotice } from "~/lib/fastModeState";
@@ -61,14 +61,14 @@ export const ProviderHandoffDivider = memo(function ProviderHandoffDivider({
   const switchesAccount =
     source.provider === target.provider &&
     (source.instanceId ?? source.provider) !== (target.instanceId ?? target.provider);
-  const accountLabelFor = useMemo(() => {
-    if (!switchesAccount) return () => undefined;
-    const accounts = getProviderInstanceOptions(settings);
-    return (selection: typeof source) =>
-      accounts.find(
-        (account) => account.instanceId === (selection.instanceId ?? selection.provider),
-      )?.label ?? selection.instanceId;
-  }, [settings, switchesAccount]);
+  // React Compiler memoizes the account list; it is only read when the handoff switches accounts.
+  const accounts = switchesAccount ? getProviderInstanceOptions(settings) : null;
+  const accountLabelFor = (selection: typeof source) =>
+    accounts
+      ? (accounts.find(
+          (account) => account.instanceId === (selection.instanceId ?? selection.provider),
+        )?.label ?? selection.instanceId)
+      : undefined;
 
   return (
     <div data-provider-handoff-divider="true" className="w-full py-3 font-system-ui">
@@ -101,7 +101,7 @@ export const ProviderHandoffDivider = memo(function ProviderHandoffDivider({
             selection={target}
             accountLabel={accountLabelFor(target)}
             fastModeNotice={info.targetFastModeNotice}
-            className={failed ? "line-through" : "text-foreground/84"}
+            className={failed ? "line-through" : "text-foreground"}
           />
         </button>
         <TranscriptDividerRule />

@@ -147,6 +147,81 @@ it.each(["pending", "completed"] as const)(
   },
 );
 
+it("hides the native copy an import created once its history is durable", async () => {
+  const runtime = makeRuntime();
+  try {
+    const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+    const repository = await runtime.runPromise(makeProjectImportRepository);
+    const createdAt = "2026-09-16T00:00:00.000Z";
+    const session = {
+      id: "source-thread",
+      projectId: "source-project",
+      title: "Source conversation",
+      cwd: process.cwd(),
+      createdAt,
+      updatedAt: createdAt,
+      archived: false,
+    };
+    const sessions = [session];
+    const options = {
+      repository,
+      orchestrationEngine: engine,
+      providerService: {
+        importExternalThread: ({ threadId }: { threadId: string }) =>
+          Effect.succeed({ threadId, resumeCursor: { threadId: "source-thread-copy" } }),
+        stopRuntimeSession: () => Effect.void,
+      } as unknown as ProviderServiceShape,
+      providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
+      serverSettings: {
+        getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
+      } as unknown as ServerSettingsShape,
+      discover: async () => ({
+        sourceHome: "/codex",
+        projects: [{ id: "source-project", title: "Source project", roots: [process.cwd()] }],
+        sessions: [...sessions],
+      }),
+      readHistory: () =>
+        Effect.succeed({
+          nextCursor: null,
+          messages: [
+            {
+              messageId: MessageId.makeUnsafe("import:copy-ledger:message"),
+              role: "user" as const,
+              text: "Original conversation",
+              createdAt,
+              updatedAt: createdAt,
+            },
+          ],
+        }),
+    };
+    const handlers = makeProjectImportHandlers(options);
+    const project = (
+      await runtime.runPromise(handlers.listProjectImports({ providers: ["codex"] }))
+    ).projects[0]!;
+    await runtime.runPromise(
+      handlers.importProject({ projectKey: project.key, threadKey: project.threads[0]!.key }),
+    );
+    sessions.push({ ...session, id: "source-thread-copy", title: "Source conversation (fork)" });
+
+    // A restarted server reads the copy's identity from SQLite alone.
+    const restarted = makeProjectImportHandlers(options);
+    const preview = await runtime.runPromise(
+      restarted.listProjectImports({ providers: ["codex"] }),
+    );
+
+    expect(
+      preview.projects.flatMap((entry) =>
+        entry.threads.map((thread) => [thread.externalId, thread.alreadyImported]),
+      ),
+    ).toEqual([["source-thread", true]]);
+    expect(await runtime.runPromise(repository.listCopies())).toEqual([
+      { provider: "codex", nativeId: "source-thread-copy" },
+    ]);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it.each(["codex", "claudeAgent"] as const)(
   "keeps %s older pages durable and read-only across retries and restarts",
   async (provider) => {

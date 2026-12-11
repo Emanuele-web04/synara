@@ -2,7 +2,6 @@ import { loadavg } from "node:os";
 import { monitorEventLoopDelay, performance, type Histogram } from "node:perf_hooks";
 import { Effect, Layer, ServiceMap } from "effect";
 import type { ServerRuntimeStatus } from "@synara/contracts";
-import { reportBetaOperationalIssue } from "./betaOperationalIssue";
 import { reportReliabilityIssue } from "./reliability";
 
 const SAMPLE_MS = 1000;
@@ -272,8 +271,7 @@ export const ServerEventLoopMonitorLive = Layer.effect(
             log(Effect.logInfo(message, payload));
           },
         },
-        onStall: (durationMs) => {
-          reportBetaOperationalIssue({ code: "server.event-loop.stall", durationMs });
+        onStall: () => {
           reportReliabilityIssue("backend.event_loop_stall");
         },
       });

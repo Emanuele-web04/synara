@@ -7,9 +7,10 @@ import type { ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { SearchInput } from "~/components/ui/search-input";
 import { gitRemoveWorktreeMutationOptions } from "~/lib/gitReactQuery";
 import { ArchiveIcon } from "~/lib/icons";
 import { deleteArchivedThreadsFromClient } from "~/lib/archivedThreadDelete";
@@ -301,6 +302,22 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     return groups.filter((group) => group.threads.length > 0);
   }, [projects, threadShells]);
 
+  const [searchQuery, setSearchQuery] = useState("");
+  const trimmedSearchQuery = useDeferredValue(searchQuery).trim();
+  const isSearching = trimmedSearchQuery.length > 0;
+  const unknownProjectLabel = t("workspace:list_unknownProject");
+  // Match the text each row shows: a project-name hit keeps its whole group.
+  const visibleArchivedGroups = useMemo(() => {
+    const needle = trimmedSearchQuery.toLowerCase();
+    if (needle.length === 0) return archivedGroups;
+    return archivedGroups.flatMap((group) => {
+      const groupTitle = group.project?.name ?? unknownProjectLabel;
+      if (groupTitle.toLowerCase().includes(needle)) return [group];
+      const threads = group.threads.filter((thread) => thread.title.toLowerCase().includes(needle));
+      return threads.length > 0 ? [{ ...group, threads }] : [];
+    });
+  }, [archivedGroups, trimmedSearchQuery, unknownProjectLabel]);
+
   const unarchiveThread = useCallback(
     async (threadId: ThreadId) => {
       const api = readNativeApi();
@@ -372,6 +389,10 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     (count, group) => count + group.threads.length,
     0,
   );
+  const visibleArchivedThreadCount = visibleArchivedGroups.reduce(
+    (count, group) => count + group.threads.length,
+    0,
+  );
   const [isDeletingAll, setIsDeletingAll] = useState(false);
   const deleteAllArchivedThreads = useCallback(async () => {
     const api = readNativeApi();
@@ -388,30 +409,33 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
     );
     if (!confirmed) return;
     setIsDeletingAll(true);
-    try {
-      await deleteArchivedThreadsFromClient({
-        api: api.orchestration,
-        threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
-        removeDeletedThreadFromClientState,
-      });
-      toastManager.add({
-        type: "success",
-        title: t("settings:archivedThreadsDeleted"),
-        description: t("settings:archivedPermanentlyRemoved", {
-          value0: rootThreadIds.length,
-          value1: pluralize(rootThreadIds.length, "thread was", "threads were"),
-        }),
-      });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("settings:couldNotDeleteAllArchivedThreads"),
-        description:
-          error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
-      });
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips components that use it.
+    await (async () => {
+      try {
+        await deleteArchivedThreadsFromClient({
+          api: api.orchestration,
+          threadIds: rootThreadIds.flatMap(collectSubtreeDeletionOrder),
+          removeDeletedThreadFromClientState,
+        });
+        toastManager.add({
+          type: "success",
+          title: t("settings:archivedThreadsDeleted"),
+          description: t("settings:archivedPermanentlyRemoved", {
+            value0: rootThreadIds.length,
+            value1: pluralize(rootThreadIds.length, "thread was", "threads were"),
+          }),
+        });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("settings:couldNotDeleteAllArchivedThreads"),
+          description:
+            error instanceof Error ? error.message : t("settings:unableToDeleteTheThreads"),
+        });
+      }
+    })().finally(() => {
       setIsDeletingAll(false);
-    }
+    });
   }, [archivedGroups, collectSubtreeDeletionOrder, removeDeletedThreadFromClientState, t]);
 
   const handleContextMenu = useCallback(
@@ -439,7 +463,7 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
   if (archivedGroups.length === 0) {
     return (
       <SettingsEmptyState>
-        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border/70 bg-background/70 text-muted-foreground">
+        <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-background/70 text-muted-foreground">
           <ArchiveIcon className="size-5" />
         </div>
         <div className="text-ui-lg font-medium text-foreground">
@@ -454,24 +478,61 @@ export function ArchivedSettingsPanel({ active }: { readonly active: boolean }) 
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-ui-sm text-muted-foreground">
-          {archivedThreadCount} {t("workspace:archived")} {pluralize(archivedThreadCount, "thread")}
-        </span>
-        <Button
-          size="xs"
-          variant="destructive"
-          disabled={isDeletingAll}
-          onClick={() => void deleteAllArchivedThreads()}
-        >
-          {t("settings:deleteAll")}
-        </Button>
+      <div className="space-y-3">
+        <SearchInput
+          type="search"
+          nativeInput
+          placeholder={t("settings:searchArchivedThreads")}
+          aria-label={t("settings:searchArchivedThreads")}
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && searchQuery.length > 0) {
+              event.preventDefault();
+              event.stopPropagation();
+              setSearchQuery("");
+            }
+          }}
+        />
+        {/* min-h matches the xs button, so the row keeps its height while Delete all is hidden. */}
+        <div className="flex min-h-7 items-center justify-between gap-2 sm:min-h-6">
+          <span className="text-ui-sm text-muted-foreground">
+            {isSearching ? (
+              t("settings:archivedSearchMatches", {
+                matches: visibleArchivedThreadCount,
+                total: archivedThreadCount,
+                count: archivedThreadCount,
+              })
+            ) : (
+              <>
+                {archivedThreadCount} {t("workspace:archived")}{" "}
+                {pluralize(archivedThreadCount, "thread")}
+              </>
+            )}
+          </span>
+          {/* Delete all covers every archived thread, so hide it while the list is filtered. */}
+          {isSearching ? null : (
+            <Button
+              size="xs"
+              variant="destructive"
+              disabled={isDeletingAll}
+              onClick={() => void deleteAllArchivedThreads()}
+            >
+              {t("settings:deleteAll")}
+            </Button>
+          )}
+        </div>
       </div>
-      {archivedGroups.map(({ project, threads }) => (
+      {visibleArchivedGroups.length === 0 ? (
+        <SettingsEmptyState>
+          {t("settings:noArchivedThreadsMatchQuery", { query: trimmedSearchQuery })}
+        </SettingsEmptyState>
+      ) : null}
+      {visibleArchivedGroups.map(({ project, threads }) => (
         <SettingsSection
           key={project?.id ?? "unknown-project"}
           translateTitle={false}
-          title={project?.name ?? t("workspace:list_unknownProject")}
+          title={project?.name ?? unknownProjectLabel}
         >
           {threads.map((thread) => (
             <SettingsListRow

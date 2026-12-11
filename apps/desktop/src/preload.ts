@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type {
   BrowserAnnotationEvent,
   BrowserUseOpenPanelRequest,
@@ -15,21 +15,71 @@ import {
   parseQuitConfirmationRequest,
   parseQuitConfirmationResponse,
 } from "./runningChatsQuitGuard";
+import { createRendererIdleMemoryReclamation } from "./rendererIdleMemoryReclamation";
 
 const IPC = DESKTOP_IPC_CHANNELS;
 // Live computerPreview.onFrame listeners in this renderer.
 let computerPreviewListenerCount = 0;
 
+interface PreloadBootConfig {
+  readonly windowTranslucency: DesktopWindowTranslucency | null;
+  readonly betaDiagnosticsEnabled: boolean;
+  readonly hasStorageMigrationSnapshot: boolean;
+  readonly rendererIdleMemoryReclamationEnabled: boolean;
+}
+
+function readPreloadBootConfig(): PreloadBootConfig | null {
+  try {
+    const prefix = "--synara-boot-config=";
+    const rawArg = process.argv.find((arg) => arg.startsWith(prefix));
+    if (!rawArg) return null;
+    const base64 = rawArg.slice(prefix.length).replaceAll("-", "+").replaceAll("_", "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const parsed = JSON.parse(atob(padded)) as Record<string, unknown>;
+    const translucency =
+      parsed.windowTranslucency === "native" || parsed.windowTranslucency === "compositor"
+        ? parsed.windowTranslucency
+        : null;
+    return {
+      windowTranslucency: translucency,
+      betaDiagnosticsEnabled: parsed.betaDiagnosticsEnabled === true,
+      hasStorageMigrationSnapshot: parsed.hasStorageMigrationSnapshot === true,
+      rendererIdleMemoryReclamationEnabled: parsed.rendererIdleMemoryReclamationEnabled !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const preloadBootConfig = readPreloadBootConfig();
+// The backend URL carries its auth token, so it is never a process argument.
+// Read it once over IPC, then keep it current from the main process's pushes
+// whenever it reserves a new backend endpoint (e.g. after a backend restart).
+let cachedDesktopWsUrl: string | null = null;
+ipcRenderer.on(IPC.wsUrl, (_event, nextUrl: unknown) => {
+  cachedDesktopWsUrl = normalizeDesktopWsUrl(nextUrl);
+});
+
 function getDesktopWsUrl(): string | null {
+  if (cachedDesktopWsUrl !== null) {
+    return cachedDesktopWsUrl;
+  }
   try {
     const ipcWsUrl = normalizeDesktopWsUrl(ipcRenderer.sendSync(IPC.wsUrl));
-    return ipcWsUrl ?? resolveDesktopWsUrlFromEnv(process.env);
+    if (ipcWsUrl !== null) {
+      cachedDesktopWsUrl = ipcWsUrl;
+      return ipcWsUrl;
+    }
+    return resolveDesktopWsUrlFromEnv(process.env);
   } catch {
     return resolveDesktopWsUrlFromEnv(process.env);
   }
 }
 
 function getWindowTranslucency(): DesktopWindowTranslucency | undefined {
+  if (preloadBootConfig !== null) {
+    return preloadBootConfig.windowTranslucency ?? undefined;
+  }
   try {
     const value: unknown = ipcRenderer.sendSync(IPC.windowTranslucency);
     return value === "native" || value === "compositor" ? value : undefined;
@@ -42,7 +92,11 @@ const windowTranslucency = getWindowTranslucency();
 
 function getBetaDiagnosticsBridge(): DesktopBridge["betaDiagnostics"] {
   try {
-    if (ipcRenderer.sendSync(IPC.betaDiagnostics.enabled) !== true) return undefined;
+    const enabled =
+      preloadBootConfig !== null
+        ? preloadBootConfig.betaDiagnosticsEnabled
+        : ipcRenderer.sendSync(IPC.betaDiagnostics.enabled) === true;
+    if (!enabled) return undefined;
     return {
       rendererReady: () => ipcRenderer.send(IPC.betaDiagnostics.rendererReady),
       reportError: (error) => ipcRenderer.send(IPC.betaDiagnostics.reportError, error),
@@ -148,9 +202,88 @@ function recordBrowserActivity(activity: DesktopDiagnosticActivity): void {
   }
 }
 
+interface ChromiumPerformanceMemory {
+  readonly usedJSHeapSize: number;
+  readonly totalJSHeapSize: number;
+}
+
+function sampleRendererMemory() {
+  let jsHeapUsedBytes = 0;
+  let jsHeapTotalBytes = 0;
+  try {
+    const perfMemory = (
+      performance as Performance & { readonly memory?: ChromiumPerformanceMemory }
+    ).memory;
+    if (perfMemory) {
+      jsHeapUsedBytes = perfMemory.usedJSHeapSize;
+      jsHeapTotalBytes = perfMemory.totalJSHeapSize;
+    }
+  } catch {
+    // ignore
+  }
+  let blinkTotalBytes = 0;
+  try {
+    const blinkInfo = (
+      process as NodeJS.Process & {
+        readonly getBlinkMemoryInfo?: () => { readonly total: number };
+      }
+    ).getBlinkMemoryInfo?.();
+    if (blinkInfo && Number.isFinite(blinkInfo.total)) {
+      blinkTotalBytes = Math.max(0, blinkInfo.total * 1024);
+    }
+  } catch {
+    // ignore
+  }
+  let reclaimableWebCacheBytes = 0;
+  try {
+    const usage = webFrame.getResourceUsage();
+    for (const bucket of Object.values(usage)) {
+      if (bucket && typeof bucket.size === "number" && typeof bucket.liveSize === "number") {
+        reclaimableWebCacheBytes += Math.max(0, bucket.size - bucket.liveSize);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    jsHeapUsedBytes,
+    jsHeapTotalBytes,
+    blinkTotalBytes,
+    reclaimableWebCacheBytes,
+  };
+}
+
+const exposedGc =
+  typeof (globalThis as { readonly gc?: unknown }).gc === "function"
+    ? () => {
+        (globalThis as unknown as { gc: () => void }).gc();
+      }
+    : null;
+
+const rendererIdleReclamation = createRendererIdleMemoryReclamation({
+  enabled: preloadBootConfig?.rendererIdleMemoryReclamationEnabled ?? true,
+  sampleMemory: sampleRendererMemory,
+  clearCache: () => webFrame.clearCache(),
+  collectGarbage: exposedGc,
+  scheduleIdle: (run) => {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => run(), { timeout: 2_000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  },
+});
+
+const memoryReclamationBridge: NonNullable<DesktopBridge["memoryReclamation"]> = {
+  notifyCandidate: () => rendererIdleReclamation.notifyCandidate(),
+  setBusy: (busy) => rendererIdleReclamation.setBusy(busy),
+};
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   productAnalytics: productAnalyticsBridge,
   ...(betaDiagnosticsBridge ? { betaDiagnostics: betaDiagnosticsBridge } : {}),
+  memoryReclamation: memoryReclamationBridge,
   getWsUrl: getDesktopWsUrl,
   whenBackendReady: () => ipcRenderer.invoke(IPC.backendReady),
   remoteResourceUrl: (hostId, reference) =>
@@ -206,6 +339,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   customTitleBar: {
     getState: () => ipcRenderer.invoke(IPC.customTitleBarGetState),
     setPreference: (enabled) => ipcRenderer.invoke(IPC.customTitleBarSetPreference, enabled),
+    setRoundedCorners: (enabled) =>
+      ipcRenderer.invoke(IPC.customTitleBarSetRoundedCorners, enabled),
     relaunch: () => ipcRenderer.invoke(IPC.customTitleBarRelaunch),
   },
   keepAwake: {
@@ -270,6 +405,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   setMenuShortcuts: (shortcuts) => ipcRenderer.invoke(IPC.setMenuShortcuts, shortcuts),
+  setAttentionBadgeCount: (count) => ipcRenderer.send(IPC.setAttentionBadgeCount, count),
   onQuitConfirmationRequest: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
       const request = parseQuitConfirmationRequest(payload);
@@ -287,7 +423,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.send(IPC.quitConfirmationResponse, parsed);
   },
   getZoomFactor: () => {
-    const factor = ipcRenderer.sendSync(IPC.zoomFactor);
+    const factor = webFrame.getZoomFactor();
     return typeof factor === "number" && Number.isFinite(factor) && factor > 0 ? factor : 1;
   },
   onZoomFactorChange: (listener) => {
@@ -300,13 +436,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(IPC.zoomFactorChanged, wrappedListener);
     };
-  },
-  beta: {
-    getState: () => ipcRenderer.invoke(IPC.beta.getState),
-    install: () => ipcRenderer.invoke(IPC.beta.install),
-    launch: () => ipcRenderer.invoke(IPC.beta.launch),
-    importAndLaunch: () => ipcRenderer.invoke(IPC.beta.importAndLaunch),
-    leave: (input: { readonly moveToTrash: boolean }) => ipcRenderer.invoke(IPC.beta.leave, input),
   },
   getUpdateState: () => ipcRenderer.invoke(IPC.updateGetState),
   checkForUpdates: () => ipcRenderer.invoke(IPC.updateCheck),
@@ -381,7 +510,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
   storageMigration: {
-    readSnapshot: () => ipcRenderer.sendSync(IPC.storageMigration.read),
+    readSnapshot: () =>
+      preloadBootConfig !== null && !preloadBootConfig.hasStorageMigrationSnapshot
+        ? null
+        : ipcRenderer.sendSync(IPC.storageMigration.read),
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
   },
   server: {
@@ -485,3 +617,27 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
 } satisfies DesktopBridge);
+
+// Event-driven idle reclamation (V8/Oilpan GC + decoded Blink WebCache) when
+// settled after navigation/work or after the window stays hidden. Zero timers
+// remain armed at rest.
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    rendererIdleReclamation.onVisibilityChange(document.visibilityState === "hidden");
+  });
+}
+if (typeof window !== "undefined") {
+  const onRouteNavigation = () => rendererIdleReclamation.notifyCandidate();
+  window.addEventListener("hashchange", onRouteNavigation, { passive: true });
+  window.addEventListener("popstate", onRouteNavigation, { passive: true });
+  let lastInputSampleAt = Number.NEGATIVE_INFINITY;
+  const onUserInput = () => {
+    const now = Date.now();
+    if (now - lastInputSampleAt < 1_000) return;
+    lastInputSampleAt = now;
+    rendererIdleReclamation.recordUserInput();
+  };
+  window.addEventListener("keydown", onUserInput, { passive: true, capture: true });
+  window.addEventListener("pointerdown", onUserInput, { passive: true, capture: true });
+  window.addEventListener("wheel", onUserInput, { passive: true, capture: true });
+}

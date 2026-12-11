@@ -112,8 +112,10 @@ it("closes an in-flight bitmap without drawing it after the document hides", asy
 });
 
 it("bounds decoding to one active frame and the newest pending frame", async () => {
-  const first = await createImageBitmap(sourceCanvas());
-  const last = await createImageBitmap(sourceCanvas());
+  const [first, last] = await Promise.all([
+    createImageBitmap(sourceCanvas()),
+    createImageBitmap(sourceCanvas()),
+  ]);
   const firstClose = vi.spyOn(first, "close");
   const lastClose = vi.spyOn(last, "close");
   let finish!: (value: ImageBitmap) => void;

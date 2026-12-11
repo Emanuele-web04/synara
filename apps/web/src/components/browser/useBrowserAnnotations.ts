@@ -2,7 +2,7 @@
 // Purpose: Owns the continuous desktop annotation session and marker projection lifecycle.
 // Layer: BrowserPanel hook
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   BrowserAnnotationEvent,
   BrowserAnnotationMethods,
@@ -82,7 +82,11 @@ export function useBrowserAnnotations({
   const pendingRef = useRef<PendingBrowserAnnotationSession | null>(null);
   const requestIdRef = useRef(0);
   const currentScopeRef = useRef({ threadId, activeTabId, enabled, methods });
-  currentScopeRef.current = { threadId, activeTabId, enabled, methods };
+  // Read only from async callbacks and event listeners; refreshed at commit so
+  // those always see the scope that is actually on screen.
+  useLayoutEffect(() => {
+    currentScopeRef.current = { threadId, activeTabId, enabled, methods };
+  });
 
   const clearLocalSession = useCallback(() => {
     requestIdRef.current += 1;

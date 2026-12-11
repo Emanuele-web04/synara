@@ -22,10 +22,13 @@ export type RemoteHostState = Extract<RemoteAccessResult, { kind: "host-state" }
 export type RemotePairingCode = Extract<RemoteAccessResult, { kind: "pairing-code" }>;
 export type RemotePairingPreview = Extract<RemoteAccessResult, { kind: "pairing-preview" }>;
 
-export async function callRemoteAccess(request: RemoteAccessRequest): Promise<RemoteAccessResult> {
+export async function callRemoteAccess(
+  request: RemoteAccessRequest,
+  options?: { readonly signal?: AbortSignal },
+): Promise<RemoteAccessResult> {
   const access = readHostsApi()?.remoteAccess;
   if (!access) throw new Error("Update the local controller to manage device pairing.");
-  const result = await access(request);
+  const result = await (options ? access(request, options) : access(request));
   if (request.operation === "approve" && result.kind === "done") {
     trackProductAnalytics({ event: "remote.pairing-approved", outcome: "succeeded" });
   }

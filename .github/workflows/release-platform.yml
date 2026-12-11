@@ -50,6 +50,7 @@ env:
   # Keep the portable build fingerprint identical to its producer.
   AZURE_TRUSTED_SIGNING_SUBJECT_DN: ${{ secrets.AZURE_TRUSTED_SIGNING_SUBJECT_DN }}
   SYNARA_STABLE_ACCOUNT_URL: ${{ inputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_URL || '' }}
+  SYNARA_STABLE_ACCOUNT_ISSUER: ${{ inputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_ISSUER || '' }}
   VITE_SYNARA_BILLING_ENABLED: ${{ inputs.desktop_flavor == 'production' && vars.SYNARA_STABLE_ACCOUNT_URL != '' && vars.SYNARA_STABLE_BILLING_UI || '' }}
 
 jobs:
@@ -169,12 +170,11 @@ jobs:
         if: steps.restore_checkpoint.outcome != 'success'
         run: node scripts/report-build-runner.ts
 
-      - name: Import this candidate's verified Cua
+      - name: Provision verified Cua for this platform
         if: (inputs.platform == 'mac' || inputs.platform == 'linux') && steps.restore_checkpoint.outcome != 'success'
         uses: ./.github/actions/provision-cua
         with:
           arch: ${{ inputs.arch }}
-          prepared-artifact: prepared-cua-${{ inputs.platform }}-${{ inputs.arch }}
 
       - name: Restore portable outputs
         if: steps.restore_checkpoint.outcome != 'success'
@@ -226,6 +226,7 @@ jobs:
             --output-dir release
             --skip-build
             --keep-stage
+            --check-size-budget
             --verbose
           )
 
@@ -371,7 +372,7 @@ jobs:
             --platform "${{ inputs.platform }}" \
             --arch "${{ inputs.arch }}" \
             --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || inputs.desktop_flavor == 'beta' && 'synara-beta' || 'synara' }}"
+            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
 
       - name: Upload qualified artifacts
         uses: actions/upload-artifact@v7
@@ -427,17 +428,14 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  # Rosetta 2 ran the cross-built Intel app too slowly to qualify it (startup
-  # took 135s, then over 180s). Launch it on real Intel hardware instead. The
-  # caller's publishers await this job through the reusable workflow's result.
+  # Qualify the Intel app on real Intel hardware. The caller's publishers await
+  # this job through the reusable workflow's result.
   #
-  # This job starts with the packaging job instead of after it: the Intel
-  # runner's checkout and install (about 90 s) no longer extend the release.
-  # It then waits for this attempt's packaging job to succeed before it
-  # downloads that job's artifact, so it qualifies the same bytes as before and
-  # fails when packaging fails. The timeout covers the packaging job's own.
+  # GitHub's job API can return duplicate names for a queued packaging job.
+  # Use the workflow dependency to wait for the actual producer instead.
   qualify_intel:
     name: Qualify on Intel
+    needs: build
     if: inputs.platform == 'mac' && inputs.arch == 'x64'
     runs-on: macos-15-intel
     timeout-minutes: 100
@@ -462,14 +460,6 @@ jobs:
       # resolve the server's `effect` import.
       - name: Install verification dependencies
         run: bun install --frozen-lockfile --ignore-scripts --filter '@synara/scripts' --filter '@synara/cli'
-
-      # The run attempt's job list carries over jobs a partial rerun did not
-      # repeat, so a rerun waits for the job that produced this attempt's app.
-      - name: Wait for this attempt's packaged Intel app
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGING_JOB: Build ${{ inputs.label }} / Package and qualify
-        run: node scripts/wait-for-release-job.ts --job "$PACKAGING_JOB" --timeout-minutes 85
 
       - name: Find the packaged Intel artifact ID
         id: intel_package
@@ -502,7 +492,7 @@ jobs:
             --platform "${{ inputs.platform }}" \
             --arch "${{ inputs.arch }}" \
             --version "${{ inputs.version }}" \
-            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || inputs.desktop_flavor == 'beta' && 'synara-beta' || 'synara' }}"
+            --executable-name "${{ inputs.desktop_flavor == 'remote' && 'synara-remote' || 'synara' }}"
 
       # A packaging-only rerun can replace the artifact without rerunning this
       # job. The publisher can use only the immutable ID smoked here.

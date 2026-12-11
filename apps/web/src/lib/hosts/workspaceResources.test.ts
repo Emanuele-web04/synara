@@ -16,10 +16,13 @@ const image: RemoteResource = {
   mimeType: "image/png",
 };
 
+// Placeholder until the subscribed listener replaces it.
+function ignoreAvailabilityChange(): void {}
+
 function owner() {
   const frameLifetime = new AbortController();
   let available = true;
-  let listener = () => {};
+  let listener = ignoreAvailabilityChange;
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null));
   const resourceUrl = vi.fn(() => "synara-resource://owned/handle");
   const request = createWorkspaceResourceRequester({

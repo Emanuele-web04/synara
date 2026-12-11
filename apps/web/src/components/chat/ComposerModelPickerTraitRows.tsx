@@ -254,7 +254,7 @@ export function ComposerModelPickerTraitRows(props: {
       ) : null}
       {rows}
       {fastModeNotice ? (
-        <div className="px-2 pt-1 pb-1.5 text-muted-foreground/80 text-ui-sm leading-snug">
+        <div className="px-2 pt-1 pb-1.5 text-[var(--color-text-foreground-tertiary)] text-ui-sm leading-snug">
           {fastModeNotice.detail}
         </div>
       ) : null}

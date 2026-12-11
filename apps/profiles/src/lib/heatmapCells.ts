@@ -70,7 +70,7 @@ export function buildHeatmapCells(
   const activeCounts = days
     .filter((entry) => entry.tokens > 0 && utcMsOf(entry.day) >= startMs)
     .map((entry) => entry.tokens)
-    .sort((left, right) => left - right);
+    .toSorted((left, right) => left - right);
 
   const cells: HeatmapCell[] = [];
   for (let ms = startMs; ms <= endMs; ms += DAY_MS) {

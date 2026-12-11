@@ -23,12 +23,15 @@ import type { HostsAccountSession } from "./accountSession";
 import { requireOwnerRole } from "./wsOwnerOnly";
 import type { RemoteSessionRegistry } from "./remoteSessions/sessionRegistry";
 import type { HostConnectionsPort } from "./hostConnections/port";
+import type { SshHostRuntime } from "./hostConnections/sshHostRuntime";
 
 export interface HostsRpcHandlerDeps {
   readonly accountSession: HostsAccountSession;
   readonly remoteSessions: Pick<RemoteSessionRegistry, "list" | "end">;
   readonly hostConnections: HostConnectionsPort;
   readonly remoteAccess: RemoteAccessManagement;
+  /** Desktop-managed SSH hosts join the account's host list (ADR 0017). */
+  readonly sshHosts?: Pick<SshHostRuntime, "listHosts">;
 }
 
 const ownerHostsRpc = <A, E, R>(make: () => Effect.Effect<A, E, R>, fallbackMessage: string) =>
@@ -57,6 +60,7 @@ export function makeHostsRpcHandlers({
   remoteSessions,
   hostConnections,
   remoteAccess,
+  sshHosts,
 }: HostsRpcHandlerDeps) {
   return {
     [WS_METHODS.hostsRemoteAccess]: (input: { request: Parameters<RemoteAccessManagement>[0] }) =>
@@ -66,7 +70,14 @@ export function makeHostsRpcHandlers({
       ),
     [WS_METHODS.hostsList]: () =>
       ownerHostsRpc(
-        () => Effect.tryPromise(() => accountSession.listHosts()),
+        () =>
+          Effect.tryPromise(async () => {
+            const [account, ssh] = await Promise.all([
+              accountSession.listHosts(),
+              sshHosts?.listHosts().catch(() => []) ?? [],
+            ]);
+            return { ...account, hosts: [...account.hosts, ...ssh] };
+          }),
         "Failed to list hosts",
       ),
     [WS_METHODS.hostsUpdate]: (input: Parameters<HostsAccountSession["updateHost"]>[0]) =>

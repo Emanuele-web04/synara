@@ -14,8 +14,14 @@ import {
 
 import type { DeviceStreamFrame } from "./DeviceBackend.ts";
 
-export const DEVICE_FRAME_QUEUE_LIMIT = 8;
-export const DEVICE_FRAME_SOCKET_BUDGET_BYTES = 2 * 1024 * 1024;
+/**
+ * The encoder runs at up to 12 Mbps (1.5 MB/s), so the former 2 MB socket
+ * budget let a slow pane fall more than a second behind before anything was
+ * dropped. A smaller budget sheds stale frames sooner; the client asks for a
+ * keyframe once it notices the gap, so recovery stays quick.
+ */
+export const DEVICE_FRAME_QUEUE_LIMIT = 4;
+export const DEVICE_FRAME_SOCKET_BUDGET_BYTES = 512 * 1024;
 
 export type DeviceFrameSink = FrameSink;
 export type DeviceFrameSubscriberStats = FrameSubscriberStats;
@@ -29,6 +35,7 @@ export class DeviceFrameTransport extends FrameTransport<string, DeviceStreamFra
   constructor(options: DeviceFrameTransportOptions = {}) {
     super({
       encode: (deviceId, frame) =>
+        frame.encodedEnvelope ??
         encodeDeviceFrame({
           header: {
             deviceId,

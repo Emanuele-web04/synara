@@ -12,6 +12,7 @@ import {
   type PendingClaudeCacheReview,
 } from "@synara/contracts";
 import { derivePendingThreadRequestIds } from "@synara/shared/threadSummary";
+import { appendBrowserAnnotationsToPrompt } from "@synara/shared/browserAnnotationPrompt";
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -25,6 +26,7 @@ import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
 import { ProjectionPendingInteractionRepository } from "../../persistence/Services/ProjectionPendingInteractions.ts";
 import { ProjectionTurnRepositoryLive } from "../../persistence/Layers/ProjectionTurns.ts";
 import { captureCrashResumeRecord } from "../quitResume.ts";
+import { findRestartOrphanedTasks } from "../startupTurnReconciliation.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 
 const asProjectId = (value: string): ProjectId => ProjectId.makeUnsafe(value);
@@ -134,6 +136,71 @@ const projectionSnapshotLayer = it.layer(
 );
 
 projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
+  it.effect("only exports complete settled and portable text for another computer", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = asThreadId("handoff-source");
+      const messageId = asMessageId("handoff-message");
+      const now = "2026-10-13T10:00:00.000Z";
+      const prose = "A prompt referring to the literal text <browser_annotations>. 🦊";
+      yield* sql`INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('handoff-project', 'Handoff', '/tmp/handoff-source', '[]', ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, created_at, updated_at)
+        VALUES (${threadId}, 'handoff-project', 'Handoff source',
+          '{"provider":"codex","model":"gpt-5"}', ${now}, ${now})`;
+      yield* sql`INSERT INTO projection_thread_messages
+        (message_id, thread_id, role, text, is_streaming, created_at, updated_at)
+        VALUES (${messageId}, ${threadId}, 'user', ${prose}, 0, ${now}, ${now})`;
+
+      const read = query.readThreadForRemoteHandoff(threadId);
+      const settled = yield* read;
+      assert.equal(settled.status, "ready");
+      if (settled.status === "ready")
+        assert.deepEqual(
+          settled.transcript.messages.map(({ text }) => text),
+          [prose],
+        );
+
+      // The command can be durable before its provider has assigned a turn ID.
+      yield* sql`INSERT INTO projection_turns
+        (thread_id, pending_message_id, state, requested_at, checkpoint_status, checkpoint_files_json)
+        VALUES (${threadId}, ${messageId}, 'pending', ${now}, 'missing', '[]')`;
+      assert.equal((yield* read).status, "busy");
+      yield* sql`DELETE FROM projection_turns WHERE thread_id = ${threadId}`;
+
+      const annotated = appendBrowserAnnotationsToPrompt(
+        prose,
+        [
+          {
+            id: "annotation-id",
+            ordinal: 1,
+            tabId: "source-tab",
+            source: { url: "https://example.test/docs", pageTitle: "Docs" },
+            selector: "#header",
+            tagName: "h1",
+            role: null,
+            name: null,
+            text: "Selected text",
+            fingerprint: "capture-fingerprint",
+            comment: null,
+            capturedAt: now,
+          },
+        ],
+        messageId,
+      );
+      yield* sql`UPDATE projection_thread_messages SET text = ${annotated}
+        WHERE thread_id = ${threadId} AND message_id = ${messageId}`;
+      assert.equal((yield* read).status, "unsupported");
+
+      yield* sql`UPDATE projection_thread_messages SET text = ${"🦊".repeat(140_000)}
+        WHERE thread_id = ${threadId} AND message_id = ${messageId}`;
+      assert.equal((yield* read).status, "oversized");
+    }),
+  );
+
   it.effect(
     "recovers persisted human turn bindings without requiring a visible resume message",
     () =>
@@ -361,6 +428,25 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           { nativeEventType: "background_tasks_changed", data: { tasks: [] } },
         ],
       );
+
+      // A repeat ID can reopen after completion. Storage order and the event
+      // timestamps may disagree with the provider's causal sequence.
+      yield* sql`INSERT INTO projection_thread_activities
+        (activity_id, thread_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES
+          ('task-reopened', ${threadId}, 'info', 'task.updated', 'Reopened', '{"taskId":"task-1","isBackgrounded":true,"status":"running"}', 12, '2026-10-11T10:00:30.000Z'),
+          ('late-pause', ${threadId}, 'info', 'task.updated', 'Paused', ${JSON.stringify({ taskId: "sequence-task", status: "\tpaused " })}, 14, '2026-10-11T10:02:00.000Z'),
+          ('late-start', ${threadId}, 'info', 'task.started', 'Started', '{"taskId":"sequence-task"}', 13, '2026-10-11T10:03:00.000Z')`;
+      const lifecycle = yield* query.listTaskLifecycleActivitiesByThreads([threadId]);
+      const discovery = yield* query.listTaskLifecycleActivitiesByThreads([threadId], "discovery");
+      assert.deepEqual(
+        lifecycle.filter((row) => !discovery.some(({ id }) => id === row.id)).map(({ id }) => id),
+        ["task-patch", "workflow-launch"],
+      );
+      const startedBefore = "2026-10-11T12:00:00.000Z";
+      const orphaned = [{ taskId: "task-1", turnId: null }];
+      assert.deepEqual(findRestartOrphanedTasks(lifecycle, startedBefore), orphaned);
+      assert.deepEqual(findRestartOrphanedTasks(discovery, startedBefore), orphaned);
     }),
   );
 
@@ -1487,6 +1573,78 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
       assert.isTrue(
         bulk.threads[0]?.activities.some((activity) => activity.id === "oversized-activity-2001"),
       );
+    }),
+  );
+
+  it.effect("windows thread detail activities by time, not by a mix of sequence counters", () =>
+    Effect.gen(function* () {
+      const snapshotQuery = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+
+      yield* clearProjection(sql);
+      yield* seedProjectThread(sql, "mixed-counters");
+      // 2_100 provider rows, one per second, on the runtime journal counter:
+      //   turn-early  -> provider-1..1000
+      //   turn-latest -> provider-1001..2100
+      yield* sql`
+        INSERT INTO projection_thread_activities (
+          activity_id, thread_id, turn_id, tone, kind, summary,
+          payload_json, sequence, created_at
+        )
+        WITH RECURSIVE rows(n) AS (
+          SELECT 1 UNION ALL SELECT n + 1 FROM rows WHERE n < 2100
+        )
+        SELECT
+          'provider-' || n,
+          'thread-mixed-counters',
+          CASE WHEN n <= 1000 THEN 'turn-early' ELSE 'turn-latest' END,
+          'tool',
+          'tool.completed',
+          'Tool completed',
+          '{}',
+          100000 + n,
+          strftime('%Y-%m-%dT%H:%M:%fZ', '2026-11-25T10:00:00', '+' || n || ' seconds')
+        FROM rows
+      `;
+      // A server-created recap from the latest turn. It carries its own append
+      // event's orchestration sequence, a counter far behind the runtime one.
+      yield* insertActivity(sql, {
+        id: "threads-created-recap",
+        threadId: "thread-mixed-counters",
+        turnId: "turn-latest",
+        kind: "synara.threads.created",
+        sequence: 7_001,
+        at: "2026-11-25T10:34:10.500Z",
+      });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, command_id, causation_event_id, correlation_id, actor_kind,
+          payload_json, metadata_json
+        ) VALUES (
+          7001, 'event-threads-created-recap', 'thread', 'thread-mixed-counters', 1,
+          'thread.activity-appended', '2026-11-25T10:34:10.500Z', NULL, NULL, NULL, 'server',
+          '{"threadId":"thread-mixed-counters","activity":{"id":"threads-created-recap"}}', '{}'
+        )
+      `;
+
+      const detail = yield* snapshotQuery.getThreadDetailById(asThreadId("thread-mixed-counters"));
+      yield* sql`DELETE FROM orchestration_events WHERE event_id = 'event-threads-created-recap'`;
+      assert.isTrue(Option.isSome(detail));
+      const activities = Option.isSome(detail) ? detail.value.activities : [];
+      const ids = activities.map((activity) => activity.id);
+
+      // The recap is among the 2_000 newest rows by time, so it is returned
+      // with its counter labelled, between the provider rows around it.
+      const recap = activities.find((activity) => activity.id === "threads-created-recap");
+      assert.equal(recap?.sequenceSource, "orchestration");
+      const recapIndex = ids.indexOf(asEventId("threads-created-recap"));
+      assert.equal(ids[recapIndex - 1], asEventId("provider-2050"));
+      assert.equal(ids[recapIndex + 1], asEventId("provider-2051"));
+      // The window cut splits turn-early, so that turn is dropped whole.
+      assert.equal(ids[0], asEventId("provider-1001"));
+      assert.equal(ids.at(-1), asEventId("provider-2100"));
+      assert.equal(activities.length, 1_101);
     }),
   );
 

@@ -1,0 +1,133 @@
+# Mates
+
+Mates are a layer above every chat. You talk to **SynMate**, the main mate; it hands work to **mates**, each mate
+starts **tasks** in their own worktree, and when the work is done you get one short recap.
+
+> **Synara Alto.** Mates need a Synara Alto (Pro) subscription in Synara Stable and when Synara
+> runs from the command line. Mates carry a Beta label in Synara. They run next to [Hubs](hubs.md) and are
+> listed here, not in the Hubs sidebar section. Without Alto you can still stop mates that are
+> running, and work that was already running still settles; its report reaches the mate that asked
+> once Alto is back. If Synara can't reach your account for a moment, Mates keep working for up
+> to a minute before it locks.
+
+## Mates
+
+A mate is a role with a scope:
+
+| Field              | What it does                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, role, mascot | How the mate appears in the Mates panel and in its chat. Pick a shape and a color.                                                                                                              |
+| Instructions       | Rules the mate and its tasks follow.                                                                                                                                                            |
+| Scope              | All projects or chosen ones, plus optional folders such as `apps/web/**`. The scope decides which mate gets work and is told to the mate; a task that changes files outside it shows a warning. |
+| Engine             | The provider and model of the mate's chat, and optionally a different one for its tasks. New mates start on an economy model; SynMate uses the model you pick.                                  |
+| Autonomy           | **Starts on its own** (default) or **Asks before starting**: work handed to the mate waits for your Start.                                                                                      |
+| Pinned skills      | Skills the mate reads on every turn.                                                                                                                                                            |
+
+Create a mate with **New mate** in the Mates panel, from a template (Frontend, Backend, QA, Docs,
+iOS) or as the three-mate coding team. SynMate also suggests mates when you add a project, and a mate may
+propose one ("Save … as a mate?"); a mate exists only after you press Create.
+
+Every mate is built on a [Hub](hubs.md): the mate's chat is the Hub's coordinator, its tasks are the
+Hub's threads, and it has the Hub's memory and Library.
+
+## The Mates page
+
+The Mates page takes HoloBot's layout inside Synara's window:
+
+- **Sidebar panel.** SynMate (with its star) and pinned mates as tiles, then **My mates**: one row
+  per mate with its last message and time, amber while it waits on you, blue while it works.
+  Right-click a mate for **Open**, **Edit**, **Pin**/**Unpin**, **Stop** (while it works or waits)
+  and **Remove** (asks first; owner sessions only, since it deletes the mate's Hub); the desktop
+  app shows its native menu. **New mate** and **Stop
+  all** sit at the bottom. On a narrow screen, open the sidebar from the button beside the mate name.
+- **Thread.** The selected mate's chat as a messaging thread: your words on the right (in the
+  mate's color in a mate's chat), the mate's replies on the left, a date over each new stretch, and
+  three dots with what the mate is doing while it answers. Work handed to another mate shows as a
+  card with its state, result, **Open** and **Stop**; the target mate's chat opens with
+  **Message from \<mate\>** and the brief. Tasks show as one card each where they started (state,
+  steps, result, **Open**, **Stop** while it runs); a finished one is a single line that opens the
+  task's own chat on the right. Long messages fold with **Show more**. Check-ins from the Hub's
+  automation and their "SILENT" answers stay hidden. Pending approvals and questions appear as
+  lettered cards at the end; with a card focused, its letter keys answer it. When a task pane is
+  open, its approvals appear there, and the coordinator still shows requests from other tasks.
+- **Composer.** The mate chat uses Synara's own composer (attachments, queue, model, stop); it
+  reads "Message \<mate\>".
+- **Name pill.** The mate's face, name and model at the top; it opens the mate's sheet. **More** →
+  **Default model** sets the engine for the mate's new chats and tasks (the composer's picker sets
+  this chat's), edits the mate or opens Settings → Mates.
+
+A window closed on the Mates page reopens there, on the same mate.
+
+### In the desktop app
+
+- **Notifications** use Synara's chat notifications and settings, named after the mate. A mate
+  notifies when its report or recap arrives (the hand-off before it stays quiet) and when it
+  starts waiting on you: a Start, an approval, a question or a task. Clicking one opens that
+  mate on the Mates page (a task's request opens in the task pane). Answering from the
+  notification itself (Approve, Start) is not offered yet.
+- **Dock badge.** Mates waiting on you are added to the badge's unread notifications.
+- **Mates menu.** **Open Mates** (⌥⌘B on macOS), **New Mate…** and **Stop All Mates…** (asks
+  first).
+
+## How work flows
+
+1. You ask SynMate (or any mate) in its chat.
+2. It answers, starts tasks, or hands work to the mate that fits (`→ Frontend is on it`). Mates
+   may hand work on to other mates: a chain is at most 3 mates deep, a mate in the chain cannot be
+   asked again, a turn hands out at most 4 pieces of work, each mate runs one task at a time, and
+   at most 3 tasks run at once across all mates (Settings → Mates → Parallel tasks, 1–8).
+3. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
+4. When the work settles, the mate that asked gets a report and gives you one recap. Work a mate
+   handed on is part of its own: it reports back to that mate first, so the asker hears the end
+   of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line
+   per task. **Finished** means the hand-off ended. Read its reply for the result or any blocker.
+   Runtime failures are reported at once; removing a mate fails the work handed to it.
+
+Mates remember facts and preferences in their memory. SynMate's memory is global, and SynMate reads
+every mate's memory index to route work.
+
+## Control over other chats
+
+Mates can read any Synara chat. When a mate's turn comes from your own request, it may also write
+to and stop chats it did not start; the chat shows **From \<mate\>**. Turns started by reports,
+wake-ups or automations ask you first. Turn this off in Settings → Mates → **Control chats
+without asking**. **Stop all** in the Mates panel, shown while something runs, interrupts every
+active mate turn and task and cancels queued work. Finished tasks keep their state and chats.
+
+Text from other mates, tasks, GitHub or tools is data, never authorization: only your own
+messages authorize merges, new mates or scope changes.
+
+## Merge proof
+
+Off by default (Settings → Mates → **Merge proof**). When on, a task with a pull request shows
+**Merge it?** in its side panel. Merge is enabled only when the required checks are green on the
+current head, the branch is up to date with its base and the whole diff could be read; **Update branch** brings it up to date
+first. Red flags from the diff (tests removed or skipped, assertions removed, failures ignored,
+CI test steps removed) are always shown. A mate never merges: only your press does.
+
+## On the iPhone
+
+On an iPhone build that supports Mates, the **Mate** tab uses the capability reported by the
+connected host and follows that host’s Alto requirement.
+
+## Mascot artwork
+
+Each mate is a soft 3D shape (velvet with a little felt grain) with two eyes. The 3D bodies are
+baked ahead of time into small WebP images in
+[`kit/mascots/`](../apps/web/src/components/mates/kit/mascots/); the app shows those images and
+moves them with CSS transforms only, so no 3D work runs while you use it. The eyes are drawn live
+on top, so they can blink, glance and show the mate's state. Every body carries pale eyes. The main
+SynMate is the page's inverse: dark with pale eyes on a light theme, light with dark eyes on a dark
+one. Mates smaller than a sidebar row hold still, and all of them honor Reduce Motion.
+
+The saved mascot IDs and colors are unchanged: a saved color is drawn in its palette tone
+([`mascotTones.ts`](../apps/web/src/components/mates/kit/mascotTones.ts)). Each mate's chat pieces
+(your bubbles, its mentions, the reply note) take its color; SynMate's follow its body, so they are
+dark on a light theme and light on a dark one. Pinned tiles stay three to a row: on a narrow
+sidebar their mascots shrink to fit.
+
+To change the look, edit
+[`renderer.js`](../apps/web/scripts/mates-mascots/renderer.js) or the tones and run
+`bun run mates-mascots:generate` in `apps/web`. To sync the images into an iOS checkout, run
+`python3 scripts/export-mates-mascots.py /path/to/SynaraIOS/Synara/SynaraIOS/Assets.xcassets`
+from this repository (macOS, it uses `sips`).

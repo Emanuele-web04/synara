@@ -417,7 +417,7 @@ export function ComposerCommandMenu(props: {
             >
               {t("workspace:toolCallDetails_filesSection")}
             </p>
-            <p className="px-2 pt-0.5 text-ui-sm text-muted-foreground/55">
+            <p className="px-2 pt-0.5 text-ui-sm text-[var(--color-text-foreground-tertiary)]">
               {t("workspace:typeToSearchForFiles")}
             </p>
           </div>
@@ -427,7 +427,7 @@ export function ComposerCommandMenu(props: {
         props.items.length === 0 ? (
           <p
             className={cn(
-              "text-muted-foreground/50 text-ui-sm",
+              "text-[var(--color-text-foreground-tertiary)] text-ui-sm",
               props.isLoading
                 ? "flex h-[calc(1.625rem+0.5rem)] items-center px-2 text-left"
                 : "px-2 py-1.5",

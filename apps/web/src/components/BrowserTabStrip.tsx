@@ -70,8 +70,10 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
           const isActive = tab.id === activeTabId;
           const tabIsBlank = isBlankBrowserTabUrl(tab);
           return (
+            // Pointer-only middle-click close; the tab's buttons carry the keyboard path.
             <div
               key={tab.id}
+              role="presentation"
               data-browser-tab-active={isActive ? "true" : undefined}
               onMouseDown={(event) => {
                 // Suppress middle-button autoscroll/paste before auxclick closes the tab.
@@ -88,7 +90,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
                 "group flex h-7 min-w-0 max-w-[12rem] shrink-0 items-center pr-0.5 text-left text-ui transition-colors [-webkit-app-region:no-drag]",
                 isActive
                   ? cn(BROWSER_CHROME_CONTROL_FILLED_CLASS_NAME, "text-foreground")
-                  : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-background/40 hover:text-foreground",
+                  : "border-transparent text-muted-foreground hover:border-border hover:bg-background/40 hover:text-foreground",
                 tab.status === "suspended" && !tabIsBlank ? "opacity-75" : "",
               )}
             >
@@ -109,7 +111,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
                 type="button"
                 variant="ghost"
                 size="icon-chip"
-                className="rounded-md text-muted-foreground/60 hover:text-foreground"
+                className="rounded-md text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onCloseTab(tab.id);
@@ -145,7 +147,7 @@ export function BrowserTabStrip(props: BrowserTabStripProps) {
             "ml-auto max-w-[13rem] shrink-0 truncate rounded-full border px-2.5 py-1 text-ui-sm leading-none sm:max-w-[16rem]",
             props.status.tone === "error"
               ? "border-destructive/25 bg-destructive/8 text-destructive"
-              : "border-border/60 bg-background/80 text-muted-foreground",
+              : "border-border bg-background/80 text-muted-foreground",
           )}
           title={props.status.label}
         >

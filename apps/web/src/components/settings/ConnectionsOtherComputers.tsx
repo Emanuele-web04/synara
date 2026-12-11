@@ -26,6 +26,14 @@ import { ConnectionsAddComputerDialog } from "./ConnectionsAddComputerDialog";
 import { HostRow } from "./ConnectionsRows";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
 
+function fail(title: string, cause: unknown, fallback = "Try again in a moment.") {
+  return toastManager.add({
+    type: "error",
+    title,
+    description: accountErrorMessage(cause, fallback),
+  });
+}
+
 /** Rendered only when signed in with remote connections available. */
 export function ConnectionsOtherComputers() {
   const remote = useHosts({ enabled: true });
@@ -59,9 +67,6 @@ export function ConnectionsOtherComputers() {
     },
     [check],
   );
-
-  const fail = (title: string, cause: unknown, fallback = "Try again in a moment.") =>
-    toastManager.add({ type: "error", title, description: accountErrorMessage(cause, fallback) });
 
   /** Open a session to the host and add its projects alongside the local workspace. */
   const connectToHost = async (host: AccountHost) => {
@@ -197,7 +202,9 @@ export function ConnectionsOtherComputers() {
                         }
                       : { kind: "disconnected", busy: connections.connect.isPending }
                   }
-                  {...(check ? { onProbe: () => void probeHost(host) } : {})}
+                  {...(check && host.kind !== "ssh-managed"
+                    ? { onProbe: () => void probeHost(host) }
+                    : {})}
                   onToggleDiscoverable={(discoverable) =>
                     void remote.setDiscoverable
                       .mutateAsync({ hostId: host.id, discoverable })

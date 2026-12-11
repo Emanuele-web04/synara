@@ -1,0 +1,286 @@
+/* FILE: inboxChat.css
+   Purpose: The Inbox chat (InboxChatView.tsx) on the Mates page's pieces (kit/holobot.css,
+            shell/shell.css, thread/thread.css): the Inbox's face, the chats waiting on the user
+            pinned under the strip, the messages as mate bubbles with the chat's face, status,
+            recap and facts (a click opens the chat), Reply and Open under them, and the floating
+            reply composer. Kit tokens only, so text follows the app's font size. */
+
+/* ── Faces ─────────────────────────────────────────────────────────── */
+
+.hb .inbox-chat__face {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--hb-pill);
+  background: var(--hb-mate-bubble, color-mix(in srgb, var(--foreground) 8%, transparent));
+  color: var(--foreground);
+}
+.hb .inbox-chat__face svg {
+  width: 13px;
+  height: 13px;
+}
+.hb .inbox-chat__face--large {
+  width: 72px;
+  height: 72px;
+}
+.hb .inbox-chat__face--large svg {
+  width: 32px;
+  height: 32px;
+}
+/* The name pill is not a button here: nothing opens from it. */
+.hb .inbox-chat__pill,
+.hb .inbox-chat__pill:hover {
+  background: transparent;
+  cursor: default;
+}
+/* A chat's provider in the size a mate's mascot takes. */
+.hb .inbox-face {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+}
+.hb .inbox-face svg {
+  width: 16px;
+  height: 16px;
+}
+.hb .inbox-face--small {
+  width: 14px;
+  height: 14px;
+}
+.hb .inbox-face--small svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ── Waiting on you: pinned under the strip ────────────────────────── */
+
+/* The rows end at the pinned cards' lower edge, as in a chat under its pinned messages. */
+.hb.inbox-chat .thread,
+[data-sidebar-layout="rail"] .hb.inbox-chat .thread {
+  clip-path: inset(var(--thread-top) 0 0 0);
+}
+
+.hb .inbox-waiting {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--thread-column);
+  margin-inline: auto;
+  padding: 0 var(--thread-inline) var(--hb-gap-sm);
+}
+.hb .inbox-waiting__label {
+  margin: 0 0 var(--hb-gap-xs);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: var(--hb-weight-medium);
+  color: var(--warning);
+}
+.hb .inbox-waiting__cards {
+  display: flex;
+  gap: var(--hb-gap-sm);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hb .inbox-waiting__card {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  max-width: 320px;
+  padding: var(--hb-gap-sm) var(--hb-gap-sm) var(--hb-gap-sm) 10px;
+  border: var(--hb-hairline) solid color-mix(in srgb, var(--warning) 35%, var(--hb-border));
+  border-radius: var(--radius-2xl);
+  background: color-mix(in srgb, var(--warning) 8%, var(--hb-card));
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 150ms var(--hb-ease-out);
+}
+.hb .inbox-waiting__card:hover {
+  background: color-mix(in srgb, var(--warning) 14%, var(--hb-card));
+}
+.hb .inbox-waiting__card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.hb .inbox-waiting__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hb .inbox-waiting__title {
+  overflow: hidden;
+  font-size: var(--app-font-size-ui-sm);
+  font-weight: var(--hb-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .inbox-waiting__kind {
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
+}
+.hb .inbox-waiting__go {
+  flex: none;
+  padding: 2px 10px;
+  border-radius: var(--hb-pill);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: var(--app-font-size-ui-xs);
+  font-weight: var(--hb-weight-medium);
+}
+
+/* ── Messages ──────────────────────────────────────────────────────── */
+
+.hb .inbox-message-row {
+  gap: var(--hb-gap-xs);
+}
+/* A message is the mate's bubble, and a button: it opens the chat it is about. */
+.hb .inbox-message {
+  gap: 6px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 150ms var(--hb-ease-out);
+}
+.hb .inbox-message:hover {
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+.hb .inbox-message:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.hb .inbox-message__head {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  min-width: 0;
+  max-width: 100%;
+}
+.hb .inbox-message__title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--hb-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .inbox-message__text {
+  display: block;
+}
+.hb .inbox-message__facts {
+  font-size: var(--app-font-size-ui-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.hb .inbox-message__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-xs);
+  min-height: 24px;
+  padding-inline: var(--hb-bubble-pad-x);
+  font-size: var(--app-font-size-ui-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.hb .inbox-message__actions {
+  align-items: center;
+}
+.hb .inbox-message-row:hover .inbox-message__actions,
+.hb .inbox-message__actions:focus-within {
+  opacity: 1;
+}
+.hb .inbox-message__unread {
+  width: var(--hb-dot-sm);
+  height: var(--hb-dot-sm);
+  border-radius: var(--hb-pill);
+  background: var(--warning);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb .inbox-message,
+  .hb .inbox-waiting__card {
+    transition: none;
+  }
+}
+
+.hb .inbox-chat__earlier {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--hb-gap);
+}
+
+/* ── The reply composer, floating over the list's end ──────────────── */
+
+.hb .inbox-composer-frame {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--hb-z-strip);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--thread-column);
+  margin-inline: auto;
+  padding: 0 var(--thread-inline) var(--hb-gutter);
+  pointer-events: none;
+}
+.hb .inbox-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-xs);
+  padding: var(--hb-gap-sm) var(--hb-gap-sm) var(--hb-gap-sm) 14px;
+  pointer-events: auto;
+}
+.hb .inbox-composer__reply {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  font-size: var(--app-font-size-ui-xs);
+  color: var(--muted-foreground);
+}
+.hb .inbox-composer__reply svg {
+  width: 14px;
+  height: 14px;
+}
+.hb .inbox-composer__reply-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .inbox-composer__reply-text strong {
+  color: var(--foreground);
+  font-weight: var(--hb-weight-semibold);
+}
+.hb .inbox-composer__row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--hb-gap-sm);
+}
+.hb .inbox-composer__field {
+  flex: 1;
+  min-height: 28px;
+  max-height: 160px;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--app-font-size-chat);
+  line-height: 1.45;
+  resize: none;
+  field-sizing: content;
+}
+.hb .inbox-composer__field::placeholder {
+  color: var(--muted-foreground);
+}
+.hb .inbox-composer__field:disabled {
+  cursor: default;
+}

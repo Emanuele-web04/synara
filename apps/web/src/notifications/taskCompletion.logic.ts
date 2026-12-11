@@ -1,14 +1,20 @@
 // FILE: taskCompletion.logic.ts
 // Purpose: Detects new thread lifecycle notifications and builds alert copy.
 // Layer: Notification logic
-// Exports: lifecycle detection helpers and notification copy helpers
+// Exports: lifecycle detection helpers, notification copy helpers, summarizeAssistantText
 
+import { isSilentCoordinatorCheckinReply } from "@synara/shared/coordinatorCheckin";
 import {
   defaultTerminalTitleForCliKind,
   type TerminalCliKind,
   type TerminalVisualState,
 } from "@synara/shared/terminalThreads";
-import { markdownToPlainText, truncatePlainText } from "@synara/shared/markdownPlainText";
+import {
+  markdownFirstLine,
+  markdownToPlainText,
+  truncatePlainText,
+  truncatePlainTextAtWord,
+} from "@synara/shared/markdownPlainText";
 import { pendingRequestInstanceKey } from "@synara/shared/threadSummary";
 import { t } from "~/i18n";
 import type { Thread, ThreadSession } from "../types";
@@ -27,6 +33,8 @@ export interface CompletedThreadCandidate {
   turnId: NonNullable<Thread["latestTurn"]>["turnId"];
   completedAt: string;
   assistantSummary: string | null;
+  /** The reply's first prose line, without Markdown (a mate's done notification shows it). */
+  assistantFirstLine: string | null;
 }
 
 export interface ThreadAttentionCandidate {
@@ -113,29 +121,27 @@ function isRunningStatus(status: ThreadSessionStatus | null | undefined): boolea
 const NOTIFICATION_SUMMARY_MAX_LENGTH = 120;
 
 // Reduce rich assistant output to readable notification context. Toasts and OS
-// notifications should never expose Markdown syntax or turn into mini transcripts.
-function summarizeAssistantText(text: string): string | null {
+// notifications (and SynMate's sidebar rows) should never expose Markdown syntax or turn into
+// mini transcripts.
+export function summarizeAssistantText(text: string): string | null {
   const plainText = markdownToPlainText(text);
   return plainText.length === 0
     ? null
     : truncatePlainText(plainText, NOTIFICATION_SUMMARY_MAX_LENGTH);
 }
 
-// Build a short body from the turn's *final* assistant message — the end-of-turn reply
-// that lands after the work/compaction, not the opening preamble. Prefer the canonical
+// The turn's *final* assistant message — the end-of-turn reply that lands after the
+// work/compaction, not the opening preamble. Prefer the canonical
 // `latestTurn.assistantMessageId`; if it's missing/empty, fall back to the last non-empty
 // assistant message of that turn so we still surface the latest reply.
-function summarizeLatestAssistantMessage(thread: Thread): string | null {
+function latestAssistantMessageText(thread: Thread): string | null {
   const latestTurnId = thread.latestTurn?.turnId ?? null;
   const finalAssistantMessageId = thread.latestTurn?.assistantMessageId ?? null;
 
   if (finalAssistantMessageId) {
     const finalMessage = thread.messages.find((message) => message.id === finalAssistantMessageId);
-    if (finalMessage) {
-      const summary = summarizeAssistantText(finalMessage.text);
-      if (summary) {
-        return summary;
-      }
+    if (finalMessage && markdownToPlainText(finalMessage.text).length > 0) {
+      return finalMessage.text;
     }
   }
 
@@ -148,12 +154,31 @@ function summarizeLatestAssistantMessage(thread: Thread): string | null {
     if (latestTurnId && message.turnId !== latestTurnId) {
       continue;
     }
-    const summary = summarizeAssistantText(message.text);
-    if (summary) {
-      return summary;
+    if (markdownToPlainText(message.text).length > 0) {
+      return message.text;
     }
   }
   return null;
+}
+
+/** A finished reply's opening line, as a notification shows it (a mate's done notification). */
+export function summarizeAssistantFirstLine(text: string): string | null {
+  const line = markdownFirstLine(text);
+  return line.length === 0 ? null : truncatePlainTextAtWord(line, NOTIFICATION_SUMMARY_MAX_LENGTH);
+}
+
+/**
+ * The opening line of `thread`'s reply in turn `turnId`, or null while that reply has no text
+ * here yet (or a later turn has started). A turn can settle a moment before its reply's text
+ * reaches the store; a mate's done notification reads it again once it lands.
+ */
+export function latestReplyFirstLine(
+  thread: Thread,
+  turnId: CompletedThreadCandidate["turnId"],
+): string | null {
+  if (thread.latestTurn?.turnId !== turnId) return null;
+  const text = latestAssistantMessageText(thread);
+  return text === null ? null : summarizeAssistantFirstLine(text);
 }
 
 function hadUnsettledTurn(thread: Thread | undefined): boolean {
@@ -272,13 +297,22 @@ export function collectCompletedThreadCandidates(
       continue;
     }
 
+    const assistantText = latestAssistantMessageText(thread);
+    const assistantSummary = assistantText === null ? null : summarizeAssistantText(assistantText);
+    // A coordinator's background check-in that found nothing to report ("SILENT")
+    // never renders in its chat, so it must not notify either.
+    if (assistantSummary !== null && isSilentCoordinatorCheckinReply(assistantSummary)) {
+      continue;
+    }
     candidates.push({
       threadId: thread.id,
       projectId: thread.projectId,
       title: thread.title,
       turnId: latestTurn.turnId,
       completedAt,
-      assistantSummary: summarizeLatestAssistantMessage(thread),
+      assistantSummary,
+      assistantFirstLine:
+        assistantText === null ? null : summarizeAssistantFirstLine(assistantText),
     });
   }
 
@@ -546,6 +580,21 @@ export function buildTaskCompletionCopy(candidate: CompletedThreadCandidate): {
   return {
     title: threadLabel,
     body: candidate.assistantSummary || t("common:finishedWorking"),
+  };
+}
+
+/**
+ * A mate's finished turn (Mates, Beta): from the mate, reading as the start of its reply. Only
+ * the turn that closes its work notifies, so this is what the mate has to say at the end.
+ */
+export function buildMateCompletionCopy(
+  mate: { readonly name: string },
+  candidate: Pick<CompletedThreadCandidate, "assistantFirstLine" | "assistantSummary">,
+): { title: string; body: string } {
+  return {
+    title: mate.name,
+    // A reply with no prose line (only code, say) reads as the whole reply flattened.
+    body: candidate.assistantFirstLine ?? candidate.assistantSummary ?? t("common:finishedWorking"),
   };
 }
 

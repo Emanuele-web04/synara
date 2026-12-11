@@ -3,6 +3,7 @@
 // Layer: Shared web shell chrome
 // Depends on: Sidebar state plus AppNavigationButtons
 
+import { DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR } from "@synara/shared/desktopChrome";
 import {
   createContext,
   useCallback,
@@ -14,10 +15,14 @@ import {
   type ReactNode,
 } from "react";
 
+import {
+  DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+  RAIL_LAYOUT_TOP_BAR_CLASS,
+} from "~/hooks/useDesktopTopBarGutter";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { AppNavigationButtons } from "./AppNavigationButtons";
 import { SIDEBAR_OFFCANVAS_MOTION_CLASS, SidebarTrigger, useSidebar } from "./ui/sidebar";
-import { cn } from "~/lib/utils";
+import { cn, getNavigatorPlatform, isLinuxPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
 
 const LEADING_CONTROLS_CLASS = "flex shrink-0 items-center gap-0.5";
@@ -35,7 +40,7 @@ export function SidebarLeadingControls({ className }: { className?: string }) {
   return (
     <div className={cn(LEADING_CONTROLS_CLASS, className)}>
       <SidebarTrigger
-        className="size-7 shrink-0 text-muted-foreground/75 hover:text-foreground"
+        className="size-7 shrink-0 text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
         aria-label={t("workspace:sidebar_toggleThreadSidebar")}
       />
       <AppNavigationButtons className="ms-0" />
@@ -142,7 +147,34 @@ export function SidebarLeadingControlsDock({
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+
+    // The GNOME IPC reply can move the anchor through padding alone. The header class
+    // and root gutter width are written separately, so either can change the offset.
+    const topBar =
+      isDesktopPresentation && isLinuxPlatform(getNavigatorPlatform())
+        ? anchor.closest(`.app-shell-top-strip, .${RAIL_LAYOUT_TOP_BAR_CLASS}`)
+        : null;
+    let gutterObserver: MutationObserver | undefined;
+    if (topBar) {
+      const root = document.documentElement;
+      const readGutter = () =>
+        topBar.classList.contains(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS)
+          ? root.style.getPropertyValue(DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CSS_VAR)
+          : null;
+      let gutter = readGutter();
+      gutterObserver = new MutationObserver(() => {
+        const nextGutter = readGutter();
+        if (nextGutter === gutter) return;
+        gutter = nextGutter;
+        measure();
+      });
+      gutterObserver.observe(topBar, { attributeFilter: ["class"] });
+      gutterObserver.observe(root, { attributeFilter: ["style"] });
+    }
+    return () => {
+      gutterObserver?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, [anchor, railSlot, routeColumn]);
 
   // Phones keep the cluster inside the host header (the drawer floats over content).

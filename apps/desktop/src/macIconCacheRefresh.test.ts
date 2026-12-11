@@ -2,19 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   parseLastLaunchVersion,
-  resolveLaunchVersionRecordPath,
   resolveMacAppBundlePath,
   serializeLaunchVersionRecord,
   shouldRefreshIconCache,
 } from "./macIconCacheRefresh";
-
-describe("resolveLaunchVersionRecordPath", () => {
-  it("places the record file inside the userData directory", () => {
-    expect(resolveLaunchVersionRecordPath("/home/me/AppData/Synara")).toBe(
-      "/home/me/AppData/Synara/last-launch-version.json",
-    );
-  });
-});
 
 describe("parseLastLaunchVersion", () => {
   it("returns null for a missing record", () => {

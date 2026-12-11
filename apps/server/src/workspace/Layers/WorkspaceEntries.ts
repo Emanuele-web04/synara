@@ -3,11 +3,13 @@ import { Effect, Layer } from "effect";
 import {
   browseWorkspaceEntries,
   clearWorkspaceIndexCache,
+  createWorkspaceFolder,
   discoverProjectScripts,
   listWorkspaceDirectories,
   prewarmWorkspaceSearchIndex,
   resolveWorkspaceFileBySuffix,
   resolveWorkspaceFileReferences,
+  resolveWorkspaceEntry,
   searchLocalEntries,
   searchWorkspaceContent,
   searchWorkspaceEntries,
@@ -19,6 +21,11 @@ export const WorkspaceEntriesLive = Layer.succeed(WorkspaceEntries, {
     Effect.tryPromise({
       try: () => browseWorkspaceEntries(input),
       catch: (cause) => toWorkspaceEntriesError("browse filesystem", cause),
+    }),
+  createFolder: (input) =>
+    Effect.tryPromise({
+      try: () => createWorkspaceFolder(input),
+      catch: (cause) => toWorkspaceEntriesError("create folder", cause),
     }),
   search: (input) =>
     Effect.tryPromise({
@@ -55,6 +62,11 @@ export const WorkspaceEntriesLive = Layer.succeed(WorkspaceEntries, {
     Effect.tryPromise({
       try: () => resolveWorkspaceFileReferences(input),
       catch: (cause) => toWorkspaceEntriesError("resolve workspace file references", cause),
+    }),
+  resolveEntry: (input) =>
+    Effect.tryPromise({
+      try: () => resolveWorkspaceEntry(input),
+      catch: (cause) => toWorkspaceEntriesError("resolve workspace entry", cause),
     }),
   invalidate: (cwd) => Effect.sync(() => clearWorkspaceIndexCache(cwd)),
 });

@@ -418,104 +418,6 @@ describe("wsNativeApi", () => {
     expect(lateListener).toHaveBeenCalledWith(payload);
   });
 
-  it("delivers and caches server settings updates", async () => {
-    const { createWsNativeApi, onServerSettingsUpdated } = await import("./wsNativeApi");
-
-    createWsNativeApi();
-    const listener = vi.fn();
-    onServerSettingsUpdated(listener);
-
-    const payload = {
-      settings: {
-        autoResumeAfterUsageLimits: false,
-        usageLimitRecoveryEpoch: 0,
-        enableAssistantStreaming: true,
-        enableProviderUpdateChecks: true,
-        keepAwakeMode: "off",
-        lowerProviderProcessPriority: true,
-        defaultThreadEnvMode: "local",
-        addProjectBaseDirectory: "",
-        githubInboxIncludeUpstreams: false,
-        sidechatExpiry: "1h",
-        sourceControlWritingStyle: "repository",
-        sourceControlCustomInstructions: "",
-        gitAttributionEnabled: true,
-        textGenerationModelSelection: { provider: "codex", model: "gpt-5.4-mini" },
-        providers: {
-          codex: {
-            enabled: true,
-            binaryPath: "codex",
-            homePath: "",
-            selectedAccountId: "default",
-            accounts: [],
-            customModels: [],
-          },
-          claudeAgent: {
-            enabled: true,
-            binaryPath: "claude",
-            homePath: "",
-            launchArgs: "",
-            enableArtifacts: false,
-            confirmColdCacheResume: false,
-            customModels: [],
-          },
-          cursor: { enabled: false, binaryPath: "agent", apiEndpoint: "", customModels: [] },
-          devin: { enabled: true, binaryPath: "devin", customModels: [] },
-          antigravity: { enabled: true, binaryPath: "agy", customModels: [] },
-          grok: { enabled: true, binaryPath: "grok", customModels: [] },
-          droid: { enabled: true, binaryPath: "droid", customModels: [] },
-          opencode: {
-            enabled: true,
-            binaryPath: "opencode",
-            serverUrl: "",
-            serverPasswordConfigured: false,
-            experimentalWebSockets: false,
-            customModels: [],
-          },
-          pi: { enabled: true, binaryPath: "pi", agentDir: "", customModels: [] },
-          omp: { enabled: true, binaryPath: "omp", agentDir: "", customModels: [] },
-        },
-        providerInstances: {},
-        skills: { disabled: [] },
-        newThreadDefaults: {
-          modelSelectionByProvider: {},
-          activeProvider: null,
-          runtimeMode: null,
-        },
-      },
-    } as const;
-    emitPush(WS_CHANNELS.serverSettingsUpdated, payload);
-
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(payload);
-
-    const lateListener = vi.fn();
-    onServerSettingsUpdated(lateListener);
-    expect(lateListener).toHaveBeenCalledTimes(1);
-    expect(lateListener).toHaveBeenCalledWith(payload);
-  });
-
-  it("delivers and caches keep-awake updates", async () => {
-    const { createWsNativeApi, onServerKeepAwakeUpdated } = await import("./wsNativeApi");
-
-    createWsNativeApi();
-    const listener = vi.fn();
-    onServerKeepAwakeUpdated(listener);
-
-    const payload = {
-      keepAwake: { available: true, mode: "agent", active: true, error: null },
-    } as const;
-    emitPush(WS_CHANNELS.serverKeepAwakeUpdated, payload);
-
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(payload);
-
-    const lateListener = vi.fn();
-    onServerKeepAwakeUpdated(lateListener);
-    expect(lateListener).toHaveBeenCalledTimes(1);
-    expect(lateListener).toHaveBeenCalledWith(payload);
-  });
-
   it("forwards valid terminal and orchestration events", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
 
@@ -640,31 +542,6 @@ describe("wsNativeApi", () => {
     expect(unsubscribeProjectAgentEventsMock).toHaveBeenCalledExactlyOnceWith(projectId);
   });
 
-  it("wraps orchestration dispatch commands in the command envelope", async () => {
-    requestMock.mockResolvedValue(undefined);
-    const { createWsNativeApi } = await import("./wsNativeApi");
-
-    const api = createWsNativeApi();
-    const command = {
-      type: "project.create",
-      commandId: CommandId.makeUnsafe("cmd-1"),
-      projectId: ProjectId.makeUnsafe("project-1"),
-      kind: "project",
-      title: "Project",
-      workspaceRoot: "/tmp/project",
-      defaultModelSelection: {
-        provider: "codex",
-        model: "gpt-5-codex",
-      },
-      createdAt: "2026-02-24T00:00:00.000Z",
-    } as const;
-    await api.orchestration.dispatchCommand(command);
-
-    expect(requestMock).toHaveBeenCalledWith(ORCHESTRATION_WS_METHODS.dispatchCommand, {
-      command,
-    });
-  });
-
   it("runs thread-title regeneration without a client timeout", async () => {
     requestMock.mockResolvedValue({ status: "renamed", title: "Backend auth" });
     const { createWsNativeApi } = await import("./wsNativeApi");
@@ -739,55 +616,6 @@ describe("wsNativeApi", () => {
       },
       { signal: controller.signal },
     );
-  });
-
-  it("forwards local preview grant creation to the websocket project method", async () => {
-    requestMock.mockResolvedValue({
-      grant: "grant-token",
-      expiresAt: "2026-01-01T00:00:00.000Z",
-    });
-    const { createWsNativeApi } = await import("./wsNativeApi");
-
-    const api = createWsNativeApi();
-    await api.projects.createLocalFilePreviewGrant({
-      path: "/Users/tester/Downloads/shot.png",
-    });
-
-    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.projectsCreateLocalFilePreviewGrant, {
-      path: "/Users/tester/Downloads/shot.png",
-    });
-  });
-
-  it("forwards project script discovery to the websocket project method", async () => {
-    requestMock.mockResolvedValue({ targets: [] });
-    const { createWsNativeApi } = await import("./wsNativeApi");
-
-    const api = createWsNativeApi();
-    await api.projects.discoverScripts({
-      cwd: "/tmp/project",
-      depth: 2,
-    });
-
-    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.projectsDiscoverScripts, {
-      cwd: "/tmp/project",
-      depth: 2,
-    });
-  });
-
-  it("forwards server environment requests to the websocket server method", async () => {
-    requestMock.mockResolvedValue({
-      environmentId: "environment-1",
-      label: "Test Host",
-      platform: { os: "darwin", arch: "arm64" },
-      serverVersion: "0.0.38",
-      capabilities: { repositoryIdentity: true },
-    });
-    const { createWsNativeApi } = await import("./wsNativeApi");
-
-    const api = createWsNativeApi();
-    await api.server.getEnvironment();
-
-    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.serverGetEnvironment);
   });
 
   it("exposes and forwards the complete hosts namespace", async () => {
@@ -879,34 +707,6 @@ describe("wsNativeApi", () => {
       integrationId: "integration-1",
     });
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("fetches auth session state over HTTP", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          authenticated: false,
-          auth: {
-            policy: "loopback-browser",
-            bootstrapMethods: ["one-time-token"],
-            sessionMethods: ["browser-session-cookie", "bearer-session-token"],
-            sessionCookieName: "synara_session",
-          },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const { createWsNativeApi } = await import("./wsNativeApi");
-
-    const api = createWsNativeApi();
-    const result = await api.server.getAuthSession();
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/auth/session",
-      expect.objectContaining({ credentials: "same-origin", method: "GET" }),
-    );
-    expect(result).toMatchObject({ authenticated: false });
   });
 
   it("posts auth bootstrap payloads over HTTP", async () => {

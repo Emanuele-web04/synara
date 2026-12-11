@@ -12,6 +12,14 @@ describe("ServerListeningDetector", () => {
     await expect(detector.promise).resolves.toBeUndefined();
   });
 
+  it("resolves immediately when markReady is called out-of-band", async () => {
+    const detector = new ServerListeningDetector();
+
+    detector.markReady();
+
+    await expect(detector.promise).resolves.toBeUndefined();
+  });
+
   it("rejects when the detector is failed before readiness", async () => {
     const detector = new ServerListeningDetector();
 

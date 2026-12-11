@@ -141,6 +141,20 @@ function tierOf(thread: SidebarThreadSummary, dismissedStatusKey?: string) {
 }
 
 const ids = (threads: readonly SidebarThreadSummary[]) => threads.map((thread) => thread.id);
+const tid = (id: string) => ThreadId.makeUnsafe(id);
+const tiers =
+  (map: Record<string, ActivityPriorityTier | null>) => (thread: SidebarThreadSummary) =>
+    map[thread.id] ?? null;
+const runningTurn = (startedAt: string): SidebarThreadSummary["latestTurn"] =>
+  ({
+    turnId: `turn-${startedAt}`,
+    state: "running",
+    requestedAt: startedAt,
+    startedAt,
+    completedAt: null,
+  }) as SidebarThreadSummary["latestTurn"];
+const localIso = (year: number, month: number, day: number, hour: number) =>
+  new Date(year, month, day, hour).toISOString();
 
 describe("buildActivityViewModel", () => {
   it("keeps snoozed empty top-level threads accessible and restores them after expiry", () => {
@@ -284,14 +298,6 @@ describe("buildActivityViewModel", () => {
   });
 
   it("keeps two simultaneously running threads in a fixed order while they work", () => {
-    const runningTurn = (startedAt: string): SidebarThreadSummary["latestTurn"] =>
-      ({
-        turnId: `turn-${startedAt}`,
-        state: "running",
-        requestedAt: startedAt,
-        startedAt,
-        completedAt: null,
-      }) as SidebarThreadSummary["latestTurn"];
     const makeRunning = (id: string, startedAt: string, updatedAt: string) =>
       makeThread({
         id,
@@ -559,8 +565,6 @@ describe("date buckets", () => {
   // Fixed "now": 2026-08-01T15:00 local time.
   const now = new Date(2026, 7, 1, 15, 0, 0);
   const nowMs = now.getTime();
-  const localIso = (year: number, month: number, day: number, hour: number) =>
-    new Date(year, month, day, hour).toISOString();
 
   const threadAt = (iso: string) =>
     makeThread({ id: `thread-${iso}`, createdAt: iso, latestTurn: completedTurn(iso) });
@@ -698,25 +702,24 @@ describe("project filter", () => {
   it("orders projects by human sends without following reads or agent completions", () => {
     const OTHER_PROJECT_ID = ProjectId.makeUnsafe("project-2");
     // 01:30 local on Aug 2: the working day still started at 04:00 on Aug 1.
-    const localIso = (day: number, hour: number) => new Date(2026, 7, day, hour).toISOString();
 
     const touched = {
       ...makeThread({
         id: "touched",
-        latestHumanMessageAt: localIso(1, 22),
+        latestHumanMessageAt: localIso(2026, 7, 1, 22),
         projectId: PROJECT_ID,
-        latestTurn: completedTurn(localIso(1, 22)),
-        lastVisitedAt: localIso(1, 22),
+        latestTurn: completedTurn(localIso(2026, 7, 1, 22)),
+        lastVisitedAt: localIso(2026, 7, 1, 22),
       }),
     };
     // Newer agent output, but the user has not opened it since before the turnover.
     const untouched = {
       ...makeThread({
         id: "untouched",
-        latestHumanMessageAt: localIso(1, 3),
+        latestHumanMessageAt: localIso(2026, 7, 1, 3),
         projectId: OTHER_PROJECT_ID,
-        latestTurn: completedTurn(localIso(2, 1)),
-        lastVisitedAt: localIso(1, 3),
+        latestTurn: completedTurn(localIso(2026, 7, 2, 1)),
+        lastVisitedAt: localIso(2026, 7, 1, 3),
       }),
     };
 
@@ -1195,17 +1198,12 @@ describe("findNextThreadNeedingAttention", () => {
 });
 
 describe("agent-created child families", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const child = (id: string, sourceId: string) => ({
     ...makeThread({ id, latestTurn: completedTurn("2026-08-01T10:00:00.000Z") }),
     creationSource: "synara_mcp" as const,
     sourceThreadId: tid(sourceId),
   });
   const parent = makeThread({ id: "p", latestTurn: completedTurn("2026-08-01T10:00:00.000Z") });
-  const ids = (threads: readonly SidebarThreadSummary[]) => threads.map((thread) => thread.id);
-  const tiers =
-    (map: Record<string, ActivityPriorityTier | null>) => (thread: SidebarThreadSummary) =>
-      map[thread.id] ?? null;
 
   it("folds descendants under their top-most creator, depth-first", () => {
     const families = groupActivityChildFamilies([

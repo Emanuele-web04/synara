@@ -9,7 +9,7 @@
 
 import type { AutomationDefinition, ThreadId } from "@synara/contracts";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
 import { IconButton } from "~/components/ui/icon-button";
 import { Switch } from "~/components/ui/switch";
@@ -44,11 +44,15 @@ import { useTranslation } from "~/i18n";
 type ProjectAgent = ReturnType<typeof useProjectAgent>;
 type Automations = ReturnType<typeof useAutomations>;
 
-// The native context menu renders icons from SVG markup, so the same glyphs used
-// in React rows are rasterized once here.
-const RESOLVE_MENU_ICON = renderToStaticMarkup(<CheckIcon />);
-const SPLIT_VIEW_MENU_ICON = renderToStaticMarkup(<Columns2Icon />);
-const REOPEN_MENU_ICON = renderToStaticMarkup(<RotateCcwIcon />);
+// The native context menu renders icons from SVG markup; serialize lazily on
+// first menu open so module evaluation stays free during startup.
+let cachedResolveMenuIcon: string | undefined;
+let cachedSplitViewMenuIcon: string | undefined;
+let cachedReopenMenuIcon: string | undefined;
+const getResolveMenuIcon = () => (cachedResolveMenuIcon ??= renderStaticMarkup(<CheckIcon />));
+const getSplitViewMenuIcon = () =>
+  (cachedSplitViewMenuIcon ??= renderStaticMarkup(<Columns2Icon />));
+const getReopenMenuIcon = () => (cachedReopenMenuIcon ??= renderStaticMarkup(<RotateCcwIcon />));
 
 // Row titles use the same size and weight as Environment panel rows, never the
 // panel's ambient font size.
@@ -192,12 +196,16 @@ export function GroupThreadRow({
     const clicked = await api.contextMenu.show(
       [
         row.state === "resolved"
-          ? { id: "reopen" as const, label: t("git:reopen"), icon: REOPEN_MENU_ICON }
-          : { id: "resolve" as const, label: t("workspace:markResolved"), icon: RESOLVE_MENU_ICON },
+          ? { id: "reopen" as const, label: t("git:reopen"), icon: getReopenMenuIcon() }
+          : {
+              id: "resolve" as const,
+              label: t("workspace:markResolved"),
+              icon: getResolveMenuIcon(),
+            },
         {
           id: "split" as const,
           label: t("workspace:openInSplitView"),
-          icon: SPLIT_VIEW_MENU_ICON,
+          icon: getSplitViewMenuIcon(),
           separatorBefore: true,
         },
       ],

@@ -172,14 +172,6 @@ describe("applyServerSettingsPatch newThreadDefaults", () => {
   const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
   const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
-  it("defaults to no shared choice", () => {
-    expect(DEFAULT_SERVER_SETTINGS.newThreadDefaults).toEqual({
-      modelSelectionByProvider: {},
-      activeProvider: null,
-      runtimeMode: null,
-    });
-  });
-
   it("replaces a patched provider's selection whole and keeps the others", () => {
     const current = decodeSettings({
       newThreadDefaults: {

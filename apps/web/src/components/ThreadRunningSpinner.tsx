@@ -34,7 +34,7 @@ export function ThreadRunningSpinner({ className }: { className?: string }) {
       viewBox={`0 0 ${CANVAS} ${CANVAS}`}
       fill="none"
       className={cn(
-        "inline-block size-3 shrink-0 animate-spin-stepped text-muted-foreground/55 motion-reduce:animate-none",
+        "inline-block size-3 shrink-0 animate-spin-stepped text-[var(--color-text-foreground-tertiary)] motion-reduce:animate-none",
         className,
       )}
     >
@@ -74,7 +74,7 @@ export function ThreadBackgroundWorkSpinner({ className }: { className?: string 
       viewBox={`0 0 ${CANVAS} ${CANVAS}`}
       fill="none"
       className={cn(
-        "inline-block size-3 shrink-0 animate-spin-stepped-slow text-muted-foreground/65 motion-reduce:animate-none",
+        "inline-block size-3 shrink-0 animate-spin-stepped-slow text-[var(--color-text-foreground-tertiary)] motion-reduce:animate-none",
         className,
       )}
     >

@@ -10,6 +10,13 @@ afterEach(() => {
   }
 });
 
+const stepInterval = (element: Element, durationMs: number) => {
+  const timing = getComputedStyle(element).animationTimingFunction;
+  const steps = /^steps\((\d+)(?:, end)?\)$/.exec(timing)?.[1];
+  expect(steps).toBeDefined();
+  return durationMs / Number(steps);
+};
+
 describe("syncAnimationsToTimelineOrigin", () => {
   it("aligns production spinner and shimmer steps without changing their cycle lengths", async () => {
     const spinner = document.createElement("span");
@@ -32,12 +39,6 @@ describe("syncAnimationsToTimelineOrigin", () => {
     expect(spinnerAnimation.effect?.getTiming().duration).toBe(1300);
     expect(shimmerAnimation.effect?.getTiming().duration).toBe(2000);
 
-    const stepInterval = (element: Element, durationMs: number) => {
-      const timing = getComputedStyle(element).animationTimingFunction;
-      const steps = /^steps\((\d+)(?:, end)?\)$/.exec(timing)?.[1];
-      expect(steps).toBeDefined();
-      return durationMs / Number(steps);
-    };
     expect(stepInterval(spinner, 1300)).toBe(50);
     expect(stepInterval(shimmer, 2000)).toBe(50);
   });

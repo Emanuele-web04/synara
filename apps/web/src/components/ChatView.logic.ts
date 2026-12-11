@@ -322,6 +322,15 @@ export function shouldEnableComposerPastedTextCollapse(input: {
   );
 }
 
+// A pending approval takes the coding composer over ("Resolve this approval request…").
+// A mate chat answers it from its own approval card, so its composer keeps "Message <mate>".
+export function shouldShowResolveApprovalPlaceholder(input: {
+  isComposerApprovalState: boolean;
+  isMateChat: boolean;
+}): boolean {
+  return input.isComposerApprovalState && !input.isMateChat;
+}
+
 export function buildTranscriptAutoFollowSignal(input: {
   readonly messageCount: number;
   readonly tailKey: string;
@@ -1220,6 +1229,7 @@ const WORKTREE_SETUP_STEP_LABELS: Record<WorktreeSetupStepId, string> = {
   "create-branch": "Creating branch",
   "create-worktree": "Creating worktree",
   "copy-changes": "Copying local changes",
+  "copy-dependencies": "Copying dependencies",
   "prepare-thread": "Linking thread workspace",
   "run-setup-action": "Running setup action",
   "start-session": "Starting session",
@@ -1232,11 +1242,14 @@ export const WORKTREE_SETUP_STEP_ID_BY_PHASE: Record<GitWorktreeSetupPhase, Work
   branch: "create-branch",
   worktree: "create-worktree",
   "copy-changes": "copy-changes",
+  dependencies: "copy-dependencies",
 };
 
 export interface WorktreeSetupSnapshotOptions {
   setupScriptName?: string | null;
   copyLocalChanges?: boolean;
+  /** The server started cloning dependency trees; keeps that row once it is done. */
+  copyDependencies?: boolean;
 }
 
 export interface WorktreeSetupDispatchOptions extends WorktreeSetupSnapshotOptions {
@@ -1251,9 +1264,16 @@ function worktreeSetupStepDefinitions(
   const setupScriptName = options?.setupScriptName?.trim();
   const includeSetupStep = activeStepId === "run-setup-action" || Boolean(setupScriptName);
   const includeCopyStep = activeStepId === "copy-changes" || Boolean(options?.copyLocalChanges);
+  // The server reports this phase only when a clone actually starts (macOS, matching
+  // lockfiles), so the row appears then instead of being announced up front.
+  const includeDependenciesStep =
+    activeStepId === "copy-dependencies" || Boolean(options?.copyDependencies);
   const stepIds: WorktreeSetupStepId[] = ["create-branch", "create-worktree"];
   if (includeCopyStep) {
     stepIds.push("copy-changes");
+  }
+  if (includeDependenciesStep) {
+    stepIds.push("copy-dependencies");
   }
   stepIds.push("prepare-thread");
   if (includeSetupStep) {
@@ -1281,7 +1301,8 @@ export function createWorktreeSetupSnapshot(
   const activeIndex = stepDefinitions.findIndex((step) => step.id === activeStepId);
   return {
     steps: stepDefinitions.map((step, index) => ({
-      ...step,
+      id: step.id,
+      label: step.label,
       status: index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
     })),
   };
@@ -1327,9 +1348,12 @@ export interface WorktreeSetupResolution {
   resolve(action: WorktreeSetupResolutionAction): void;
 }
 
+// Placeholder until the Promise executor (which runs synchronously) installs the real resolver.
+function ignoreWorktreeSetupResolution(): void {}
+
 export function createWorktreeSetupResolution(): WorktreeSetupResolution {
   let action: WorktreeSetupResolutionAction | null = null;
-  let settle: (resolved: WorktreeSetupResolutionAction) => void = () => {};
+  let settle: (resolved: WorktreeSetupResolutionAction) => void = ignoreWorktreeSetupResolution;
   const promise = new Promise<WorktreeSetupResolutionAction>((resolve) => {
     settle = resolve;
   });

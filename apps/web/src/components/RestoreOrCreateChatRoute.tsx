@@ -89,6 +89,34 @@ export function RestoreOrCreateChatRoute({
       return;
     }
 
+    const lastThreadRoute = readSidebarUiState().lastThreadRoute;
+    const needsRecovery = shouldStartRememberedRouteRecovery({
+      lastThreadRoute,
+      availableThreadCount: threadIds.length,
+      recoveryState: emptyRestoreRecoveryState,
+    });
+    const holdsFallback = shouldHoldRememberedRouteFallback({
+      lastThreadRoute,
+      availableThreadCount: threadIds.length,
+      recoveryState: emptyRestoreRecoveryState,
+    });
+    if (!needsRecovery && !holdsFallback && errorMessage === null) {
+      const restorableRoute = resolveRestoreRoute({
+        availableSplitViewIds: new Set(splitViewIds),
+      });
+      if (restorableRoute) {
+        void navigate({
+          to: "/$threadId",
+          params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },
+          replace: true,
+          search: () => ({
+            splitViewId: restorableRoute.splitViewId,
+          }),
+        });
+        return;
+      }
+    }
+
     let cancelled = false;
 
     void (async () => {
@@ -99,14 +127,7 @@ export function RestoreOrCreateChatRoute({
         return;
       }
       setErrorMessage(null);
-      const lastThreadRoute = readSidebarUiState().lastThreadRoute;
-      if (
-        shouldStartRememberedRouteRecovery({
-          lastThreadRoute,
-          availableThreadCount: threadIds.length,
-          recoveryState: emptyRestoreRecoveryState,
-        })
-      ) {
+      if (needsRecovery) {
         const recoveryRun = (emptyRestoreRecoveryRunRef.current += 1);
         setEmptyRestoreRecoveryState("pending");
         const fallbackDelay = waitForEmptyRouteRestoreFallbackDelay();
@@ -120,13 +141,7 @@ export function RestoreOrCreateChatRoute({
         return;
       }
 
-      if (
-        shouldHoldRememberedRouteFallback({
-          lastThreadRoute,
-          availableThreadCount: threadIds.length,
-          recoveryState: emptyRestoreRecoveryState,
-        })
-      ) {
+      if (holdsFallback) {
         return;
       }
 
@@ -170,6 +185,7 @@ export function RestoreOrCreateChatRoute({
     attempt,
     createFreshChat,
     emptyRestoreRecoveryState,
+    errorMessage,
     navigate,
     resolveRestoreRoute,
     splitViewIds,

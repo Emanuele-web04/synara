@@ -144,9 +144,10 @@ export function SplitPaneLayout(props: {
   );
   const committedLayout = useMemo(() => layoutSplitPanes(props.pane), [props.pane]);
   // Keep chat content stable while only its containing boxes resize.
+  const renderLeaf = props.renderLeaf;
   const contentByPaneId = useMemo(
-    () => new Map(committedLayout.leaves.map(({ leaf }) => [leaf.id, props.renderLeaf({ leaf })])),
-    [committedLayout, props.renderLeaf],
+    () => new Map(committedLayout.leaves.map(({ leaf }) => [leaf.id, renderLeaf({ leaf })])),
+    [committedLayout, renderLeaf],
   );
   const layout = useMemo(() => {
     const node =

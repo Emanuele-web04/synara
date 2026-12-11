@@ -26,7 +26,7 @@ export function PullRequestTimelineTab({
   const events = buildPullRequestTimelineEvents(detail, noun);
   return (
     <div className="h-full overflow-y-auto px-5 py-5">
-      <div className="relative ml-2 border-l border-border/70 pl-5">
+      <div className="relative ml-2 border-l border-border pl-5">
         {events.map((event) => (
           <article key={event.id} className={cn(PR_BODY_TEXT_CLASS_NAME, "relative pb-5")}>
             <span className="absolute -left-[1.55rem] top-1 size-2 rounded-full border border-border bg-background" />

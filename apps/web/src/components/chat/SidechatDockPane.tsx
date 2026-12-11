@@ -23,31 +23,27 @@ import {
   type RightDockPane,
   type RightDockThreadState,
 } from "~/rightDockStore.logic";
-import type { SplitViewPanePanelState } from "~/splitViewStore";
-import { DeferredChatView, noopChatSurfaceAction } from "./ChatThreadSurfacePrimitives";
+import {
+  DeferredChatView,
+  EMBEDDED_CHAT_PANEL_STATE,
+  noopChatSurfaceAction,
+} from "./ChatThreadSurfacePrimitives";
 import { PanelStateMessage } from "./PanelStateMessage";
 import { getRightDockPaneMeta } from "./rightDockPaneMeta";
 import { useTranslation } from "~/i18n";
-
-// Embedded dock chats (side chats) manage their own panels through the dock, so the
-// nested ChatView always renders with a closed, inert panel state.
-const DOCK_EMBEDDED_PANEL_STATE: SplitViewPanePanelState = {
-  panel: null,
-  diffTurnId: null,
-  diffFilePath: null,
-  hasOpenedPanel: false,
-  lastOpenPanel: "browser",
-};
 
 export function SidechatDockPane({
   pane,
   runtimeMode,
   threadExists,
+  isFocusedPane = false,
 }: {
   pane: RightDockPane;
   runtimeMode: DockPaneRuntimeMode;
   /** Whether the embedded thread has reached the shell projection yet. */
   threadExists: boolean;
+  /** Canvas hosts a primary chat; other dock hosts retain their existing focus behavior. */
+  isFocusedPane?: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -71,8 +67,8 @@ export function SidechatDockPane({
       paneScopeId={dockSidechatPaneScopeId(pane.id)}
       deferMount={false}
       surfaceMode="split"
-      isFocusedPane={false}
-      panelState={DOCK_EMBEDDED_PANEL_STATE}
+      isFocusedPane={isFocusedPane}
+      panelState={EMBEDDED_CHAT_PANEL_STATE}
       onToggleDiff={noopChatSurfaceAction}
       onToggleBrowser={noopChatSurfaceAction}
       onOpenBrowserUrl={noopChatSurfaceAction}
@@ -113,9 +109,13 @@ export function useSidechatDockPanePruning(input: {
       return;
     }
 
+    const panesById = new Map<string, (typeof dockState.panes)[number]>();
+    for (const candidate of dockState.panes) {
+      if (!panesById.has(candidate.id)) panesById.set(candidate.id, candidate);
+    }
     const timerIds: number[] = [];
     for (const paneId of missingPaneIds) {
-      const pane = dockState.panes.find((candidate) => candidate.id === paneId);
+      const pane = panesById.get(paneId);
       const remainingGraceMs = pane?.threadId ? sidechatPaneRetentionRemainingMs(pane.threadId) : 0;
       if (remainingGraceMs === null) {
         continue;

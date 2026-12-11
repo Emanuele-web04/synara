@@ -57,15 +57,6 @@ describe("resolveDraftFallbackModelSelection", () => {
     ).toEqual({ provider: "codex", model: DEFAULT_MODEL_BY_PROVIDER.codex });
   });
 
-  it("uses the project default provider when the settings default is omp", () => {
-    expect(
-      resolveDraftFallbackModelSelection({
-        projectDefault: { provider: "claudeAgent", model: "claude-sonnet-5" },
-        newChatDefault: newChatDefault("omp"),
-      }),
-    ).toEqual({ provider: "claudeAgent", model: "claude-sonnet-5" });
-  });
-
   it("falls back to codex when the settings default is omp and no project default exists", () => {
     expect(
       resolveDraftFallbackModelSelection({

@@ -4,12 +4,39 @@
 // Layer: Web UI utility
 import { getFormatLocale, i18n, t } from "~/i18n";
 
+// Reuse Intl formatters per locale: constructing Intl.NumberFormat / Intl.RelativeTimeFormat
+// repeatedly for every sidebar thread row is measurably expensive during initial render.
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function getNumberFormat(locale: string | undefined): Intl.NumberFormat {
+  const key = locale ?? "";
+  let formatter = numberFormatCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    numberFormatCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function getRelativeTimeFormat(locale: string): Intl.RelativeTimeFormat {
+  let formatter = relativeTimeFormatCache.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, {
+      style: "short",
+      numeric: "auto",
+    });
+    relativeTimeFormatCache.set(locale, formatter);
+  }
+  return formatter;
+}
+
 export function formatRelativeTime(
   iso: string,
   nowMs = Date.now(),
   locale = getFormatLocale(),
 ): string {
-  const diff = Math.max(0, nowMs - new Date(iso).getTime());
+  const diff = Math.max(0, nowMs - Date.parse(iso));
   const minutes = Math.floor(diff / 60_000);
   if (minutes < 1) return t("chat:relativeTime_now");
   if (minutes < 60) return relativeAmount(minutes, "minute", "m", locale);
@@ -29,7 +56,7 @@ export function formatRelativeTimeAgo(
   locale = getFormatLocale(),
   translate: typeof t = t,
 ): string {
-  if (Math.max(0, nowMs - new Date(iso).getTime()) < 60_000) return translate("git:justNow");
+  if (Math.max(0, nowMs - Date.parse(iso)) < 60_000) return translate("git:justNow");
   const relative = formatRelativeTime(iso, nowMs, locale);
   return i18n.language === "en" ? translate("common:ago2", { value0: relative }) : relative;
 }
@@ -42,11 +69,8 @@ function relativeAmount(
 ): string {
   // Keep the established compact English list labels; Spanish uses its native relative phrases.
   return i18n.language === "en"
-    ? `${new Intl.NumberFormat(locale).format(amount)}${englishSuffix}`
-    : new Intl.RelativeTimeFormat(locale ?? i18n.language, {
-        style: "short",
-        numeric: "auto",
-      }).format(-amount, unit);
+    ? `${getNumberFormat(locale).format(amount)}${englishSuffix}`
+    : getRelativeTimeFormat(locale ?? i18n.language).format(-amount, unit);
 }
 
 /** Countdown label for a snoozed thread ("28 min left", "1 hr 28 min left", "2 days 1 hr left"). */
@@ -62,24 +86,19 @@ export function formatSnoozeRemainingTime(
   const days = Math.floor(totalMinutes / 1_440);
   const hours = Math.floor((totalMinutes % 1_440) / 60);
   const minutes = totalMinutes % 60;
+  const numberFormat = getNumberFormat(locale);
   const parts =
     days > 0
       ? [
           t(days === 1 ? "common:day" : "common:days", {
-            amount: new Intl.NumberFormat(locale).format(days),
+            amount: numberFormat.format(days),
             count: days,
           }),
-          hours > 0
-            ? t("common:hr", { amount: new Intl.NumberFormat(locale).format(hours) })
-            : null,
+          hours > 0 ? t("common:hr", { amount: numberFormat.format(hours) }) : null,
         ]
       : [
-          hours > 0
-            ? t("common:hr", { amount: new Intl.NumberFormat(locale).format(hours) })
-            : null,
-          minutes > 0
-            ? t("common:min", { amount: new Intl.NumberFormat(locale).format(minutes) })
-            : null,
+          hours > 0 ? t("common:hr", { amount: numberFormat.format(hours) }) : null,
+          minutes > 0 ? t("common:min", { amount: numberFormat.format(minutes) }) : null,
         ];
   return t("common:left2", { duration: parts.filter((part) => part !== null).join(" ") });
 }

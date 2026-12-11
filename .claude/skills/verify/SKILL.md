@@ -37,6 +37,8 @@ Then open http://localhost:5899/.
 
 ## Playwright driving
 
+When running inside Synara, drive the isolated instance with the in-app `browser_*` tools first. Fall back to Playwright only when `browser_status` reports `available: false`. A failed `browser_open` with `show:false` does not mean the browser is unavailable: that flag only reuses a tab already open in the thread, so open the first tab without it.
+
 Chrome extension may be unavailable; `playwright` is a devDependency of `apps/web` — import it by absolute path from `apps/web/node_modules/playwright/index.mjs` in a scratch script.
 
 ## Real provider feature verification

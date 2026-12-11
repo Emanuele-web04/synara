@@ -33,6 +33,11 @@ export const ACCOUNT_STATUS_WRITE_KEY = ["account", "status-write"] as const;
 const mutationGenerations = new WeakMap<QueryClient, number>();
 type StatusWriteFence = { generation: number; statusRevision: number };
 
+function openAccountVerificationUrl(url: string) {
+  const api = ensureNativeApi();
+  return api.account.openVerificationUrl({ url });
+}
+
 export function useAccount() {
   const queryClient = useQueryClient();
   const statusQuery = useQuery(accountStatusQueryOptions());
@@ -214,11 +219,6 @@ export function useAccount() {
     },
   });
 
-  const openVerificationUrl = (url: string) => {
-    const api = ensureNativeApi();
-    return api.account.openVerificationUrl({ url });
-  };
-
   const status = statusQuery.data ?? null;
 
   return {
@@ -238,6 +238,6 @@ export function useAccount() {
     deleteAvatar,
     signOut,
     deleteAccount,
-    openVerificationUrl,
+    openVerificationUrl: openAccountVerificationUrl,
   } as const;
 }

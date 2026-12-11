@@ -34,30 +34,40 @@ import {
 } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { settleAfter } from "~/lib/settle";
+
+/** Reads the catalog for the current key; a read failure leaves the dialog read-only. */
+function loadInitialCatalog(): {
+  key: string | null;
+  catalog: ProjectCatalog;
+  ready: boolean;
+  error: string | null;
+} {
+  const key = projectCatalogKey();
+  if (!key) return { key, catalog: emptyCatalog(), ready: false, error: null };
+  try {
+    return { key, catalog: readProjectCatalog(key), ready: true, error: null };
+  } catch (cause) {
+    return { key, catalog: emptyCatalog(), ready: false, error: String(cause) };
+  }
+}
 
 export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
   useQuery(accountStatusQueryOptions());
   const context = readExecutionContext();
   const projects = useStore((store) => store.projects);
   const hydrated = useStore((store) => store.threadsHydrated);
-  const [key] = useState(projectCatalogKey);
-  const [catalog, setCatalog] = useState<ProjectCatalog>(emptyCatalog);
-  const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  // The catalog is read once, with the key it belongs to, so the first render already shows it.
+  const [initial] = useState(loadInitialCatalog);
+  const key = initial.key;
+  const [catalog, setCatalog] = useState<ProjectCatalog>(initial.catalog);
+  const [error, setError] = useState<string | null>(initial.error);
+  const ready = initial.ready;
   const [state, setState] = useState<WsTransportState>("connecting");
   const [selected, setSelected] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => addWsTransportStateListener(setState, { replayCurrent: true }), []);
-  useEffect(() => {
-    if (!key) return;
-    try {
-      setCatalog(readProjectCatalog(key));
-      setReady(true);
-    } catch (cause) {
-      setError(String(cause));
-    }
-  }, [key]);
   const currentKey = projectCatalogKey();
   useEffect(() => {
     if (key !== currentKey) onClose();
@@ -101,45 +111,51 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
     if (!editable || !context || !key) return;
     setBusy(true);
     setError(null);
-    try {
-      // Only the selected execution host is queried, serially. No transcript subscriptions.
-      const updated = new Map<string, string[]>();
-      for (const checkout of catalog.checkouts.filter(
-        (item) => !item.missing && item.environmentId === context.execution.environmentId,
-      )) {
-        const result = await ensureNativeApi().git.githubRepository({ cwd: checkout.cwd });
-        updated.set(
-          checkoutKey(checkout),
-          result.repositories.map((repository) => repository.url),
-        );
-      }
-      const latest = readProjectCatalog(key);
-      const next = {
-        ...latest,
-        checkouts: latest.checkouts.map((item) => ({
-          ...item,
-          repositoryUrls: updated.get(checkoutKey(item)) ?? item.repositoryUrls,
-        })),
-      };
-      saveProjectCatalog(key, next);
-      setCatalog(next);
-    } catch (cause) {
-      setError(String(cause));
-    } finally {
-      setBusy(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          // Only the selected execution host is queried, serially. No transcript subscriptions.
+          const updated = new Map<string, string[]>();
+          for (const checkout of catalog.checkouts.filter(
+            (item) => !item.missing && item.environmentId === context.execution.environmentId,
+          )) {
+            const result = await ensureNativeApi().git.githubRepository({ cwd: checkout.cwd });
+            updated.set(
+              checkoutKey(checkout),
+              result.repositories.map((repository) => repository.url),
+            );
+          }
+          const latest = readProjectCatalog(key);
+          const next = {
+            ...latest,
+            checkouts: latest.checkouts.map((item) => ({
+              ...item,
+              repositoryUrls: updated.get(checkoutKey(item)) ?? item.repositoryUrls,
+            })),
+          };
+          saveProjectCatalog(key, next);
+          setCatalog(next);
+        } catch (cause) {
+          setError(String(cause));
+        }
+      },
+      () => setBusy(false),
+    );
   };
   const open = async (checkout: CatalogCheckout) => {
     if (!editable) return;
     setBusy(true);
-    try {
-      await openCatalogCheckout(checkout);
-      onClose();
-    } catch (cause) {
-      setError(String(cause));
-    } finally {
-      setBusy(false);
-    }
+    await settleAfter(
+      async () => {
+        try {
+          await openCatalogCheckout(checkout);
+          onClose();
+        } catch (cause) {
+          setError(String(cause));
+        }
+      },
+      () => setBusy(false),
+    );
   };
   const row = (checkout: CatalogCheckout) => (
     <div className="flex items-center gap-3 py-2" key={checkoutKey(checkout)}>
@@ -341,10 +357,11 @@ export function ProjectCatalogDialog({ onClose }: { onClose: () => void }) {
             <Button
               disabled={!editable || selected.length < 2 || !name.trim()}
               onClick={() => {
+                const selectedKeys = new Set(selected);
                 save(
                   linkCheckouts(
                     catalog,
-                    catalog.checkouts.filter((item) => selected.includes(checkoutKey(item))),
+                    catalog.checkouts.filter((item) => selectedKeys.has(checkoutKey(item))),
                     name,
                     crypto.randomUUID(),
                   ),

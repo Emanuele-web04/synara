@@ -337,6 +337,11 @@ async function mountLiveTurn(earlier: TimelineEntry[] = []) {
   return { frame, list, probes, settle };
 }
 
+// One reading block: Worked for, then the answer with the visual where it
+// placed it, inside the answer's own row.
+const paragraph = (text: string) =>
+  [...document.querySelectorAll("p")].find((element) => element.textContent === text)!;
+
 it("keeps a placed visual's page inside the answer when the turn settles", async () => {
   const { frame, probes, settle } = await mountLiveTurn();
   // The reader uses the visual while the answer still streams.
@@ -352,10 +357,6 @@ it("keeps a placed visual's page inside the answer when the turn settles", async
   frame.contentWindow!.postMessage({ ask: true }, "*");
   await expect.poll(() => probes.find((entry) => entry.probe === "value")?.value).toBe(7);
   expect(probes.filter((entry) => entry.probe === "visual-ready")).toHaveLength(1);
-  // One reading block: Worked for, then the answer with the visual where it
-  // placed it, inside the answer's own row.
-  const paragraph = (text: string) =>
-    [...document.querySelectorAll("p")].find((element) => element.textContent === text)!;
   expect(header.getBoundingClientRect().bottom).toBeLessThanOrEqual(
     paragraph(ANSWER_LEAD).getBoundingClientRect().top,
   );

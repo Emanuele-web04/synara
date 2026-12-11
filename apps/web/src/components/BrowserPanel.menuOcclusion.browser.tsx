@@ -23,6 +23,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "./ui/menu";
+import { SidebarProvider } from "./ui/sidebar";
 
 const api = vi.hoisted(() => ({
   browser: {
@@ -88,7 +89,7 @@ function lastBounds() {
 
 function DockFixture({ onAdd }: { onAdd: (kind: string) => void }) {
   return (
-    <div className="flex h-screen w-screen">
+    <SidebarProvider className="h-screen w-screen">
       <button className="flex-1" type="button">
         Outside menu
       </button>
@@ -123,7 +124,7 @@ function DockFixture({ onAdd }: { onAdd: (kind: string) => void }) {
           <BrowserPanel mode="sidebar" threadId={threadId} onClosePanel={() => {}} />
         )}
       />
-    </div>
+    </SidebarProvider>
   );
 }
 

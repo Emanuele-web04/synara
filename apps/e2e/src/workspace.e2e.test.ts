@@ -1,4 +1,5 @@
 import { verifyRemoteMcp } from "./harness/remoteMcp";
+import { verifyRemoteThreadHandoff } from "./harness/remoteThreadHandoff";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -11,6 +12,7 @@ import type {
 } from "@synara/contracts";
 import { workspaceRpc } from "./harness/rpc";
 import fs from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
@@ -21,7 +23,7 @@ import { requestLocalRemoteAccess } from "../../server/src/remotePairing/cli";
 // Explicit build-dependent qualification; the ordinary transport suite remains build-independent.
 it
   .skipIf(process.env.SYNARA_E2E_WORKSPACE !== "1")
-  .each(["chats", "automations", "surfaces"] as const)(
+  .each(["chats", "automations", "surfaces", "handoffs"] as const)(
   "keeps local and remote %s in one browser with independent execution and recovery",
   async (scenario) => {
     if (!process.env.TEST_DATABASE_URL)
@@ -211,6 +213,63 @@ it
       await page.getByText("REMOTE checkout", { exact: true }).first().waitFor();
       await page.getByText(/^Opening E2E host/).waitFor({ state: "hidden" });
       await page.getByText("LOCAL checkout", { exact: true }).first().waitFor();
+      if (scenario === "handoffs") {
+        await using local = await workspaceRpc(controller.origin);
+        const connection = await local.request<HostConnection>("hosts.connect", {
+          hostId: linked.row.id,
+        });
+        expect(connection.transport).toBe("cloudflare");
+        await using remote = await workspaceRpc(controller.origin, connection.wsPath);
+        const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');
+        await verifyRemoteThreadHandoff({
+          local,
+          remote,
+          controllerDir: controller.baseDir,
+          hostDir: host.baseDir,
+          openDestination: async () => {
+            await page
+              .getByRole("button", { name: /^Handoff source fixture, E2E host/ })
+              .first()
+              .click();
+            await remotePage.getByText("Handoff source fixture", { exact: true }).first().waitFor();
+            const evidence = process.env.SYNARA_E2E_EVIDENCE;
+            if (!evidence) return;
+            await page.getByText("Finished working.", { exact: true }).waitFor({ state: "hidden" });
+            await fs.mkdir(evidence, { recursive: true });
+            const privateText = [hostname(), fixture.baseDir].filter(Boolean);
+            await page.screenshot({
+              path: path.join(evidence, "handoff-destination.png"),
+              mask: privateText.flatMap((text) => [
+                page.getByText(text),
+                remotePage.getByText(text),
+              ]),
+              maskColor: "#f6f6f6",
+            });
+          },
+          sendContinuation: async (prompt) => {
+            await remotePage.locator('[contenteditable="true"]').first().fill(prompt);
+            await remotePage.getByRole("button", { name: "Send message", exact: true }).click();
+          },
+          handoffThroughMenu: async () => {
+            await page
+              .getByRole("button", { name: /^Handoff source fixture, E2E host/ })
+              .first()
+              .click({ button: "right" });
+            await page
+              .getByRole("menuitem", { name: "Continue on another computer", exact: true })
+              .hover();
+            await page.getByRole("menuitem", { name: /^Handoff source checkout on / }).click();
+            await page.getByRole("button", { name: "Send handoff", exact: true }).click();
+            await page.getByRole("button", { name: "Open destination chat", exact: true }).click();
+            await page
+              .getByText("Pick up the parser work from the transferred checkout.", { exact: true })
+              .first()
+              .waitFor();
+            return new URL(page.url()).pathname.slice(1);
+          },
+        });
+        return;
+      }
       if (scenario === "surfaces") {
         await using local = await workspaceRpc(controller.origin);
         const remotePage = page.frameLocator('iframe[title^="Synara workspace on"]');

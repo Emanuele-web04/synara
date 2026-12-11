@@ -102,6 +102,11 @@ function useSidebar() {
   return context;
 }
 
+/** Like {@link useSidebar}, but returns `null` outside a SidebarProvider instead of throwing. */
+function useOptionalSidebar(): SidebarContextProps | null {
+  return React.useContext(SidebarContext);
+}
+
 function SidebarProvider({
   defaultOpen: defaultOpenProp,
   open: openProp,
@@ -1171,6 +1176,7 @@ export {
   SidebarTrigger,
   SIDEBAR_OFFCANVAS_MOTION_CLASS,
   SIDEBAR_OFFCANVAS_MOTION_SUPPRESSED_CLASS,
+  useOptionalSidebar,
   useSidebar,
 };
 

@@ -24,6 +24,12 @@ installEditorWorkspaceFixture();
 
 const source = () => page.getByRole("radio", { name: "Source", exact: true });
 const preview = () => page.getByRole("radio", { name: "Preview", exact: true });
+const railItem = (label: string) => {
+  const item = useEditorRailStore.getState().items?.find((entry) => entry.label === label);
+  if (!item) throw new Error(`Rail item ${label} is not published`);
+  return item;
+};
+const railLabels = () => useEditorRailStore.getState().items?.map((entry) => entry.label) ?? [];
 
 it.each(["light", "dark"] as const)(
   "keeps editor surfaces glass-gated and view choices across navigation in %s",
@@ -59,13 +65,6 @@ it.each(["light", "dark"] as const)(
       await screen.rerender(view());
       await expect.element(source()).toHaveAttribute("aria-checked", "true");
       // Files / Diff / Search are published to the fixed rail while the view is mounted.
-      const railItem = (label: string) => {
-        const item = useEditorRailStore.getState().items?.find((entry) => entry.label === label);
-        if (!item) throw new Error(`Rail item ${label} is not published`);
-        return item;
-      };
-      const railLabels = () =>
-        useEditorRailStore.getState().items?.map((entry) => entry.label) ?? [];
       await expect.poll(railLabels).toContain("Hide files sidebar");
       railItem("Search files").onSelect();
       await page.getByPlaceholder("Search files...").fill("settings");

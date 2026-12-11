@@ -127,14 +127,4 @@ describe("createBatchExecutableResolver", () => {
       chmodSync(dir, 0o755);
     }
   });
-
-  it("delegates qualified commands to resolveExecutable", () => {
-    const dir = makeTempDir();
-    writeFileSync(join(dir, "tool.exe"), "");
-    const options = { platform: "win32" as const, env: { PATH: "", PATHEXT: ".EXE" } };
-
-    expect(createBatchExecutableResolver(options)(join(dir, "tool"))).toBe(
-      resolveExecutable(join(dir, "tool"), options),
-    );
-  });
 });

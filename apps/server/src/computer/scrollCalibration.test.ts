@@ -126,6 +126,20 @@ describe("decodePngLuma", () => {
     expect(Array.from(decoded?.luma ?? [])).toEqual([76, 149, 29, 255]);
   });
 
+  it("retains the previous scanline across repeated Up-filtered rows", async () => {
+    // Each row contains its filter and two gray samples. The middle rows repeat
+    // the first, and the final Up row adds one to 40 and subtracts one from 150.
+    const raw = Buffer.from([0, 40, 150, 2, 0, 0, 2, 0, 0, 2, 1, 255]);
+    const bytes = Buffer.concat([
+      PNG_SIGNATURE,
+      ihdr(2, 4, 8, 0),
+      chunk("IDAT", deflateSync(raw)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    const decoded = await decodePngLuma(bytes);
+    expect(decoded?.luma).toEqual(Uint8Array.of(40, 150, 40, 150, 40, 150, 41, 149));
+  });
+
   it("survives every scanline filter", async () => {
     // Filters are chosen per row by the encoder in the wild; the decoder has to
     // undo all five, and Paeth is the one with a spec-exact tie rule.

@@ -6,7 +6,7 @@
 // Exports: ConnectorIcon, createConnectorIconElement
 
 import { defaultMcpConnectorName, MCP_CONNECTOR_PRESETS } from "@synara/shared/mcpConnectors";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "~/lib/renderStaticMarkup";
 
 import {
   type BrandArtwork,
@@ -80,7 +80,7 @@ export function createConnectorIconElement(name: string, className: string): HTM
   host.ariaHidden = "true";
   const brand = connectorBrand(name);
   const renderBrand = (artwork: BrandArtwork) => {
-    host.innerHTML = renderToStaticMarkup(<BrandGlyph artwork={artwork} className="size-full" />);
+    host.innerHTML = renderStaticMarkup(<BrandGlyph artwork={artwork} className="size-full" />);
   };
   if (brand) {
     renderBrand(brand);

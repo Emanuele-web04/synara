@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { Hono } from "hono";
 import type pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPerfRecorder, isPerfEnabled } from "./perf";
+import { createPerfRecorder } from "./perf";
 
 /** The two pg surfaces the recorder touches: the `connect` event and `connect()`. */
 function fakePool() {
@@ -35,12 +35,6 @@ describe("account API perf recorder", () => {
   const restore: (() => void)[] = [];
   afterEach(() => {
     for (const undo of restore.splice(0)) undo();
-  });
-
-  it("is off unless the flag is exactly 1", () => {
-    expect(isPerfEnabled({})).toBe(false);
-    expect(isPerfEnabled({ SYNARA_API_PERF: "true" })).toBe(false);
-    expect(isPerfEnabled({ SYNARA_API_PERF: "1" })).toBe(true);
   });
 
   it("groups by route pattern and counts database and outbound work per request", async () => {

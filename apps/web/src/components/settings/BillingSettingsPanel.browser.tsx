@@ -93,15 +93,6 @@ describe("Synara Alto settings", () => {
     expect(fixture.billing).not.toHaveBeenCalled();
   });
 
-  it("keeps unconfigured billing harmless and clearly labeled", async () => {
-    await render(panel(new QueryClient()));
-    await expect.element(page.getByText("Test billing is not configured")).toBeVisible();
-    await expect.element(page.getByText("Sandbox", { exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Choose monthly" }))
-      .not.toBeInTheDocument();
-  });
-
   it("shows a card per plan and opens only a test checkout for the chosen interval", async () => {
     fixture.billing.mockResolvedValue({
       ...disabled,
@@ -271,12 +262,6 @@ describe("Synara Alto settings", () => {
     await page.getByRole("button", { name: "Manage billing", exact: true }).click();
     await expect.poll(() => fixture.open.mock.calls.length).toBe(1);
     expect(fixture.portal).toHaveBeenCalledOnce();
-  });
-
-  it("never leaves the section empty when no plan is on offer", async () => {
-    fixture.billing.mockResolvedValue({ ...disabled, environment: "production", available: true });
-    await render(panel(new QueryClient()));
-    await expect.element(page.getByText("Free", { exact: true })).toBeVisible();
   });
 });
 

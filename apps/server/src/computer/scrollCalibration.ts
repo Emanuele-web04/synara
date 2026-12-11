@@ -125,7 +125,7 @@ function concat(parts: readonly Uint8Array[], totalBytes: number): Uint8Array {
  * filter but None and Sub refers back to it.
  */
 async function unfilterToLuma(
-  raw: Uint8Array,
+  raw: Buffer,
   width: number,
   height: number,
   channels: number,
@@ -133,6 +133,7 @@ async function unfilterToLuma(
   const stride = width * channels;
   if (raw.length < (stride + 1) * height) return undefined;
   const luma = new Uint8Array(width * height);
+  const zeroRow = Buffer.alloc(stride);
   let previous = new Uint8Array(stride);
   let current = new Uint8Array(stride);
   let at = 0;
@@ -143,8 +144,16 @@ async function unfilterToLuma(
     if (row > 0 && row % rowsPerSlice === 0) await yieldToIO();
     const filter = raw[at]!;
     at += 1;
-    current.set(raw.subarray(at, at + stride));
+    const filtered = raw.subarray(at, at + stride);
     at += stride;
+    const rowStart = row * width;
+    // Up-filtered rows with zero differences repeat the previous pixels exactly.
+    // Retain the reconstructed row for the next predictor and copy its luma.
+    if (filter === 2 && row > 0 && filtered.equals(zeroRow)) {
+      luma.copyWithin(rowStart, rowStart - width, rowStart);
+      continue;
+    }
+    current.set(filtered);
     for (let index = 0; index < stride; index += 1) {
       const left = index >= channels ? current[index - channels]! : 0;
       const up = previous[index]!;
@@ -169,7 +178,6 @@ async function unfilterToLuma(
           return undefined;
       }
     }
-    const rowStart = row * width;
     for (let column = 0; column < width; column += 1) {
       const sample = column * channels;
       luma[rowStart + column] =

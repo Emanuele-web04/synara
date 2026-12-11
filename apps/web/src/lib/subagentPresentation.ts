@@ -507,7 +507,7 @@ export function subagentStatusTextToneClassName(
     case "failed":
       return "text-rose-600 dark:text-rose-300/85";
     default:
-      return "text-muted-foreground/55";
+      return "text-[var(--color-text-foreground-tertiary)]";
   }
 }
 

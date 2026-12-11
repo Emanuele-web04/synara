@@ -96,7 +96,7 @@ export function ComposerGoalHeader({
                 {stateLabel}
               </ComposerStackedPanelRowLabel>
               {elapsedLabel ? (
-                <span className="shrink-0 tabular-nums text-muted-foreground/80">
+                <span className="shrink-0 tabular-nums text-[var(--color-text-foreground-tertiary)]">
                   {elapsedLabel}
                 </span>
               ) : null}
@@ -141,7 +141,7 @@ export function ComposerGoalHeader({
           >
             <p
               data-testid="composer-goal-text"
-              className="whitespace-pre-wrap break-words text-ui text-muted-foreground/80"
+              className="whitespace-pre-wrap break-words text-ui text-[var(--color-text-foreground-tertiary)]"
             >
               {goal}
             </p>

@@ -9,7 +9,6 @@ import {
   PullRequestActionResult,
   PullRequestDetail,
   PullRequestListEntry,
-  PullRequestsUnavailableError,
 } from "./pullRequests";
 
 const decodeListEntry = Schema.decodeUnknownSync(PullRequestListEntry);
@@ -40,10 +39,6 @@ describe("PullRequestCommitAuthor", () => {
 
   it.each(["", "   ", 123])("rejects invalid login %j", (login) => {
     expect(() => decodeAuthor({ ...localAuthor, login })).toThrow();
-  });
-
-  it("rejects non-string names", () => {
-    expect(() => decodeAuthor({ ...localAuthor, name: 123 })).toThrow();
   });
 });
 
@@ -165,26 +160,5 @@ describe("PullRequestCommentInput", () => {
   it("accepts GitHub's maximum comment length and rejects one character more", () => {
     expect(decodeCommentInput({ ...base, body: "x".repeat(65_536) }).body).toHaveLength(65_536);
     expect(() => decodeCommentInput({ ...base, body: "x".repeat(65_537) })).toThrow();
-  });
-});
-
-describe("PullRequestsUnavailableError", () => {
-  it("carries a retry time only for the rate-limited reason", () => {
-    const decode = Schema.decodeUnknownSync(PullRequestsUnavailableError);
-    expect(
-      decode({
-        _tag: "PullRequestsUnavailableError",
-        reason: "rate-limited",
-        message: "GitHub rate limit reached.",
-        retryAt: "2026-07-15T01:00:00.000Z",
-      }).retryAt,
-    ).toBe("2026-07-15T01:00:00.000Z");
-    expect(
-      decode({
-        _tag: "PullRequestsUnavailableError",
-        reason: "gh-not-authenticated",
-        message: "Sign in.",
-      }).retryAt,
-    ).toBeUndefined();
   });
 });

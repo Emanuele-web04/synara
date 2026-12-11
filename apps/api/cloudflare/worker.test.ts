@@ -35,8 +35,7 @@ afterEach(() => {
 
 function setup() {
   const fetch = vi.fn(async (_request: Request) => new Response("upstream", { status: 201 }));
-  const stub = {} as DurableObjectStub<AccountApi>;
-  const getByName = vi.fn(() => Object.assign(stub, { fetch }));
+  const getByName = vi.fn(() => ({ fetch }) as unknown as DurableObjectStub<AccountApi>);
   const namespace = {} as Cloudflare.Env["ACCOUNT_API"];
   const env = {
     ACCOUNT_BASE_URL: "https://synara-account-api-trial.synara-orgs.workers.dev",
@@ -97,18 +96,122 @@ describe("Cloudflare account API ingress", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("retry-after")).toBe("5");
     expect(await response.text()).not.toContain("secret");
-    expect(log).toHaveBeenCalledExactlyOnceWith("[account-api] Container unavailable");
+    expect(log).toHaveBeenCalledExactlyOnceWith("[account-api] Container unavailable", {
+      failure: "durable_object_error",
+    });
   });
 
-  it.each([500, 429])("hides raw SDK transport errors returned with status %s", async (status) => {
+  it.each([500, 429, 503])(
+    "hides raw SDK transport errors returned with status %s",
+    async (status) => {
+      const { env, fetch } = setup();
+      fetch.mockResolvedValue(
+        new Response("Failed to start container: synthetic-private-startup-detail", { status }),
+      );
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const response = await worker.fetch(new Request("https://api.example/api/v1/me"), env);
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain("synthetic-private");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["/api/v1/auth/refresh", "/api/v1/usage"])(
+    "does not replay a POST to %s after the SDK loses the container",
+    async (path) => {
+      const { env, fetch } = setup();
+      fetch.mockResolvedValue(
+        new Response("Error proxying request to container: synthetic-private-detail", {
+          status: 500,
+        }),
+      );
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const response = await worker.fetch(refresh("POST", path), env);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: "internal_error" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["durable object", "container socket"] as const)(
+    "recovers a host authorization read after a transient %s failure",
+    async (transport) => {
+      const { env, fetch, getByName } = setup();
+      const request = new Request<unknown, IncomingRequestCfProperties>(
+        "https://api.example/api/v1/hosts/test-host/authorization",
+        {
+          headers: {
+            authorization: "Bearer synthetic-host-key",
+            "cf-connecting-ip": "192.0.2.1",
+            "x-forwarded-for": "forged",
+          },
+        },
+      );
+      if (transport === "durable object") {
+        fetch.mockRejectedValueOnce(
+          Object.assign(new Error("synthetic-private-detail"), {
+            retryable: true,
+          }),
+        );
+      } else {
+        fetch.mockResolvedValueOnce(
+          new Response("Container suddenly disconnected, try again", { status: 500 }),
+        );
+      }
+      const upstream = Response.json({ authorized: true });
+      fetch.mockResolvedValueOnce(upstream);
+      const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      expect(await worker.fetch(request, env)).toBe(upstream);
+      expect(getByName.mock.calls).toEqual([["account-api"], ["account-api"]]);
+      expect(getByName.mock.results[0]?.value).not.toBe(getByName.mock.results[1]?.value);
+      expect(
+        fetch.mock.calls.map(([forwarded]) => [
+          forwarded.url,
+          forwarded.headers.get("authorization"),
+          forwarded.headers.get("x-forwarded-for"),
+        ]),
+      ).toEqual(
+        Array.from({ length: 2 }, () => [request.url, "Bearer synthetic-host-key", "192.0.2.1"]),
+      );
+      expect(log).toHaveBeenCalledExactlyOnceWith("[account-api] Retrying container request", {
+        failure:
+          transport === "durable object" ? "durable_object_retryable" : "container_disconnected",
+      });
+    },
+  );
+
+  it.each([
+    { name: "persistent failure", attempts: 2, upgrade: false, overloaded: false },
+    { name: "overload", attempts: 1, upgrade: false, overloaded: true },
+    {
+      name: "a WebSocket upgrade",
+      attempts: 1,
+      upgrade: true,
+      overloaded: false,
+    },
+  ])("bounds requests during $name", async ({ attempts, upgrade, overloaded }) => {
     const { env, fetch } = setup();
-    fetch.mockResolvedValue(
-      new Response("Failed to start container: synthetic-private-startup-detail", { status }),
+    fetch.mockRejectedValue(
+      Object.assign(new Error("synthetic-private-detail"), {
+        retryable: true,
+        overloaded,
+      }),
     );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const response = await worker.fetch(new Request("https://api.example/api/v1/me"), env);
+
+    const response = await worker.fetch(
+      new Request(
+        "https://api.example/api/v1/hosts",
+        upgrade ? { headers: { upgrade: "websocket" } } : undefined,
+      ),
+      env,
+    );
     expect(response.status).toBe(503);
-    expect(await response.text()).not.toContain("synthetic-private");
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(fetch).toHaveBeenCalledTimes(attempts);
   });
 
   it.each([400, 401, 403, 429, 500, 503])(
@@ -121,6 +224,7 @@ describe("Cloudflare account API ingress", () => {
       );
       fetch.mockResolvedValue(upstream);
       expect(await worker.fetch(new Request("https://api.example/api/v1/me"), env)).toBe(upstream);
+      expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -366,6 +470,72 @@ describe("Cloudflare account API container configuration", () => {
     expect(state.forward).toHaveBeenCalledTimes(2);
   });
 
+  it("shares a readiness check before replaying reads after the SDK proxy fails", async () => {
+    const { env, fetch } = setup();
+    const state = runtime();
+    const container = new AccountApi(state.context, env);
+    fetch.mockImplementation(async (request) => {
+      const response = await container.fetch(request);
+      return request.method === "HEAD" ? new Response(null, response) : response;
+    });
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await worker.fetch(new Request("https://api.example/api/v1/hosts"), env);
+    expect(state.start).toHaveBeenCalledTimes(1);
+    state.forward.mockClear();
+
+    let finishReadiness: (() => void) | undefined;
+    const readiness = new Promise<void>((resolve) => {
+      finishReadiness = resolve;
+    });
+    state.start.mockImplementationOnce(() => readiness);
+    for (let failure = 0; failure < 2; failure += 1) {
+      state.forward.mockResolvedValueOnce(
+        new Response("Error proxying request to container: synthetic-private-detail", {
+          status: 500,
+        }),
+      );
+    }
+    const reads = [
+      ["GET", "/api/v1/hosts"],
+      ["HEAD", "/api/v1/hosts/test-host/authorization"],
+    ] as const;
+    const pending = reads.map(([method, path]) =>
+      worker.fetch(new Request(`https://api.example${path}`, { method }), env),
+    );
+    try {
+      await vi.waitFor(() => expect(state.start).toHaveBeenCalledTimes(2));
+      expect(state.process.running).toBe(true);
+      expect(state.forward).toHaveBeenCalledTimes(2);
+    } finally {
+      finishReadiness?.();
+    }
+
+    const responses = await Promise.all(pending);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const routed = state.forward.mock.calls.map(
+      ([request]) => `${request.method} ${new URL(request.url).pathname}`,
+    );
+    expect(routed).toHaveLength(4);
+    for (const [method, path] of reads)
+      expect(routed.filter((entry) => entry === `${method} ${path}`)).toHaveLength(2);
+    expect(
+      state.forward.mock.calls.every(
+        ([request]) => !request.headers.has("x-synara-container-retry"),
+      ),
+    ).toBe(true);
+
+    await worker.fetch(
+      new Request("https://api.example/api/v1/hosts", {
+        headers: { "x-synara-container-retry": "1" },
+      }),
+      env,
+    );
+    expect(state.forward.mock.lastCall?.[0].headers.has("x-synara-container-retry")).toBe(false);
+    expect(state.start).toHaveBeenCalledTimes(2);
+  });
+
   it("returns retryable 503 without forwarding or marking a stalled handover ready", async () => {
     vi.useFakeTimers();
     const { env, fetch } = setup();
@@ -386,7 +556,9 @@ describe("Cloudflare account API container configuration", () => {
     expect(state.forward).not.toHaveBeenCalled();
     expect(state.start).not.toHaveBeenCalled();
     expect(state.put).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledExactlyOnceWith("[account-api] Container unavailable");
+    expect(log).toHaveBeenCalledExactlyOnceWith("[account-api] Container unavailable", {
+      failure: "durable_object_error",
+    });
   });
 
   it.each([false, true])(
@@ -487,10 +659,18 @@ describe("Cloudflare account API container configuration", () => {
 
     // Once forwarded, the API may have spent the token: that outcome is unknown.
     it.each([
-      ["throws", () => Promise.reject(new Error("synthetic-private-transport-detail"))],
       [
-        "returns a raw transport error",
-        async () => new Response("synthetic-private-transport-detail", { status: 500 }),
+        "throws a transient error",
+        () =>
+          Promise.reject(
+            Object.assign(new Error("synthetic-private-transport-detail"), {
+              retryable: true,
+            }),
+          ),
+      ],
+      [
+        "loses the container connection",
+        async () => new Response("Container suddenly disconnected, try again", { status: 500 }),
       ],
     ] as const)("stays a retryable 503 when forwarding %s", async (_name, forward) => {
       const { env, fetch } = setup();

@@ -11,6 +11,7 @@ import {
   IconAlertTriangle,
   IconArchive,
   IconArrowBackUp,
+  IconMoodSmile,
   IconArrowForwardUp,
   IconArrowDown,
   IconArrowLeft,
@@ -28,6 +29,7 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconCircleCheck,
+  IconCircleDashed,
   IconCoffee,
   IconColumns2,
   IconDots,
@@ -141,6 +143,7 @@ export const ChevronsUpDownIcon = adaptIcon(IconSelector);
 export const CircleAlertIcon = adaptIcon(IconAlertCircle);
 export const OctagonAlertIcon = adaptIcon(IconAlertOctagon);
 export const CircleCheckIcon = adaptIcon(IconCircleCheck);
+export const CircleDashedIcon = adaptIcon(IconCircleDashed);
 // User-input rows: a question-mark circle while the agent waits for an answer,
 // and an up-arrow circle once the answer is submitted. Sourced from the Central
 // set so they sit visually beside the other timeline glyphs (robot, search, …).
@@ -155,7 +158,9 @@ export const ChangesIcon = centralIconWrapper("changes");
 export const KEYBINDINGS_ICON_NAME = "shortcut";
 export const KeyboardIcon: LucideIcon = centralIconWrapper(KEYBINDINGS_ICON_NAME);
 export const COPY_ICON_NAME = "square-behind-square-6";
-export const CopyIcon = centralIconWrapper(COPY_ICON_NAME);
+// The in-app copy glyph is the mirrored Hugeicons copy; COPY_ICON_NAME stays the Central name
+// native context menus resolve by name.
+export { Copy01MirroredIcon as CopyIcon } from "./hugeicons";
 export const LightbulbIcon = adaptIcon(IconBulb);
 export const LinkIcon = centralIconWrapper("chain-link-3");
 // Pull request menu glyphs: a text page for "View PR", the Central GitHub mark for the
@@ -169,6 +174,7 @@ export const BELL_ICON_NAME = "notes";
 export const BellIcon: LucideIcon = centralIconWrapper(BELL_ICON_NAME);
 export const EllipsisIcon = adaptIcon(IconDots);
 export const EyeIcon = adaptIcon(IconEye);
+export const LayersIcon: LucideIcon = centralIconWrapper("layers-three");
 // Markdown Source/Preview toggle glyphs, sourced from the Central set so the
 // file-preview header controls share one visual language with the rest of the
 // chrome (raw source = code brackets, rendered preview = open eye).
@@ -308,6 +314,8 @@ export const TextWrapIcon = adaptIcon(IconTextWrap);
 export const Trash2 = adaptIcon(IconTrash);
 export const TriangleAlertIcon = adaptIcon(IconAlertTriangle);
 export const Undo2Icon = adaptIcon(IconArrowBackUp);
+export const ReplyIcon = adaptIcon(IconArrowBackUp);
+export const SmileIcon = adaptIcon(IconMoodSmile);
 // Single source for every "reset / restore default / revert" affordance (settings
 // row resets, Restore defaults, effort-slider reset, space reset, file revert):
 // the Central reversed counter-clockwise arrow, never a Tabler/Lucide rotate glyph.
@@ -371,8 +379,12 @@ export {
   FolderAddIcon,
   FolderClosedIcon as FolderIcon,
   BookOpen01Icon as BookIcon,
-  // Transcript file reads (rows and collapsed read groups) wear the open book.
-  BookOpen01Icon as FileReadIcon,
+  // Transcript file reads (rows and collapsed read groups) wear the page.
+  File01Icon as FileReadIcon,
+  // A transcript tool-call group that mixes kinds.
+  Layers01Icon as ToolGroupMixedIcon,
+  // Generic (dynamic) tool-call rows in the transcript.
+  ToolsIcon as ToolCallIcon,
   GiftIcon,
   MessageEdit01Icon as FeedbackIcon,
   SlidersHorizontalIcon as CustomizeIcon,
@@ -410,4 +422,108 @@ export {
   SquareTerminalIcon as TerminalIcon,
   // Merged pull requests (the PR-state glyph); merge *actions* keep GitMergeIcon.
   WorkflowCircle06Icon as GitMergedSimpleIcon,
+} from "./hugeicons";
+
+// The design canvas: its glyph wherever the canvas is named (rail, sidebar, /design, dock tab,
+// library, chat cards), the toolbar's tools, the layers panel's rows and flags, the inspector's
+// field labels and actions, comments, the library's views, and the page icons. Concepts the app
+// already draws with a Hugeicon (folder, plus, more, expand/collapse, the side-panel toggles) use
+// those exports above (Hugeicons, inlined).
+export {
+  PaintBoardIcon as CanvasIcon,
+  Cursor01Icon as CursorIcon,
+  HandIcon,
+  FrameIcon as FrameToolIcon,
+  RectangularIcon as RectangleIcon,
+  TextIcon as TextToolIcon,
+  Image01Icon as ImageIcon,
+  Comment01Icon as CommentIcon,
+  Undo03Icon as UndoIcon,
+  Redo03Icon as RedoIcon,
+  // Inline SVG layers and the Vector page icon.
+  PenTool03Icon as VectorIcon,
+  ViewIcon as VisibleIcon,
+  ViewOffSlashIcon as HiddenIcon,
+  SquareLock02Icon as LockIcon,
+  SquareUnlock02Icon as UnlockIcon,
+  ArrowShrinkIcon as ResizeToFitIcon,
+  ArrowExpandIcon as ResizeToFillIcon,
+  AlignLeftIcon,
+  AlignHorizontalCenterIcon,
+  AlignRightIcon,
+  AlignTopIcon,
+  AlignVerticalCenterIcon,
+  AlignBottomIcon,
+  Rotate01Icon as RotationIcon,
+  Rotate360Icon as Rotate90Icon,
+  ArrowRight02Icon as FlexRowIcon,
+  ArrowDown02Icon as FlexColumnIcon,
+  ArrowDown02Icon as UnderlineOffsetIcon,
+  CornerDownLeftIcon as FlexWrapIcon,
+  SeparatorVerticalIcon as GapHorizontalIcon,
+  SeparatorHorizontalIcon as GapVerticalIcon,
+  ArrowHorizontalIcon as PaddingHorizontalIcon,
+  // The cursor while a number field's label is dragged to scrub its value.
+  ArrowHorizontalIcon as ScrubCursorIcon,
+  ArrowVerticalIcon as PaddingVerticalIcon,
+  ArrowLeftToLineIcon as PaddingLeftIcon,
+  ArrowUpToLineIcon as PaddingTopIcon,
+  ArrowRightToLineIcon as PaddingRightIcon,
+  ArrowDownToLineIcon as PaddingBottomIcon,
+  // Per-side padding, shadow spread and outline offset.
+  ArrowAllDirectionIcon as AllSidesIcon,
+  SquareRoundCornerIcon as CornerRadiusIcon,
+  BorderNone02Icon as IndividualCornersIcon,
+  SolidLine01Icon as StrokeWidthIcon,
+  TextFontIcon as FontSizeIcon,
+  ParagraphSpacingIcon as LineHeightIcon,
+  LetterSpacingIcon,
+  TextAlignLeftIcon,
+  TextAlignCenterIcon,
+  TextAlignRightIcon,
+  TextAlignJustifyCenterIcon as TextAlignJustifyIcon,
+  AlignBoxTopCenterIcon as TextAlignTopIcon,
+  AlignBoxMiddleCenterIcon as TextAlignMiddleIcon,
+  AlignBoxBottomCenterIcon as TextAlignBottomIcon,
+  ParagraphIcon as TextFormattingIcon,
+  BlurIcon,
+  ColorPickerIcon as EyedropperIcon,
+  Cancel01Icon,
+  Copy01Icon,
+  Tick02Icon,
+  CheckmarkCircle02Icon as ResolveIcon,
+  // Restore a turn's changes, reopen a resolved comment.
+  UndoIcon as RestoreIcon,
+  MinusSignIcon,
+  DragDropVerticalIcon,
+  StarIcon as FavoriteIcon,
+  ArrowUp02Icon as SendIcon,
+  ArrowLeft02Icon as BackIcon,
+  FilterIcon as FunnelIcon,
+  UserIcon as PersonIcon,
+  BotIcon as AgentBotIcon,
+  GridViewIcon,
+  LeftToRightListBulletIcon as ListViewIcon,
+  PencilLineIcon,
+  TableIcon,
+  Presentation01Icon as SlidesIcon,
+  Route01Icon as PlanIcon,
+  ColorsIcon as SwatchIcon,
+  ChartColumnIcon as BarChartIcon,
+  ChartLineData01Icon as LineChartIcon,
+  PieChartIcon,
+  SmartPhone01Icon as PhoneIcon,
+  DashboardSquare01Icon as DashboardIcon,
+  ComponentIcon as ComponentsIcon,
+  SparklesIcon,
+  Archive02Icon as ArchiveBoxIcon,
+  File02Icon as PageIcon,
+  // Attached files and pasted-text cards in the composer and transcript.
+  File02Icon as AttachedFileIcon,
+  Delete02Icon as DeleteIcon,
+  PencilEdit02Icon as RenameIcon,
+  // Open the docked canvas at full size, and back to the chat's pane: diagonal arrows, unlike
+  // the dock's own maximize (PanelExpandIcon).
+  ArrowExpand01Icon as OpenFullSizeIcon,
+  ArrowShrink02Icon as CollapseToPaneIcon,
 } from "./hugeicons";

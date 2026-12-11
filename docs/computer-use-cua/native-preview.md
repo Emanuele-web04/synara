@@ -38,8 +38,12 @@ if a preview subscriber remains attached.
 
 The native helper is owned by thread, turn, PID and window identity. Socket
 permissions and bounded frames isolate its transport. On macOS, ordinary
-retirement waits for ScreenCaptureKit to stop the stream before the helper
-exits. A reported failure also retires the helper, and a new target waits for
+retirement and loss of the Electron parent both request an explicit
+ScreenCaptureKit stop. Closing the frame socket releases a blocked JPEG write,
+so a slow preview reader cannot hold up the stop. The helper waits up to six
+seconds for macOS to confirm closure and reports a timeout if the callback
+does not arrive. The host allows eight seconds before forcing termination.
+A reported failure also retires the helper, and a new target waits for
 process exit. Helper lifecycle output and image bytes use separate channels.
 These implementation boundaries are
 covered by host, store and renderer tests; they do not replace packaged testing.

@@ -2,6 +2,7 @@ import { createBillingService } from "./billing/service";
 import { decideRemoteBillingAccess } from "./billing/accessPolicy";
 import { createPolarBillingProvider } from "./billing/polar";
 import { createApnsSender } from "./liveActivities/apns";
+import { createAccountActivity, pruneAccountActivity } from "./accountActivity";
 import { createAccountDeletionService } from "./accountDeletion";
 import { createLiveActivityService } from "./liveActivities/service";
 import { createCloudflareClient } from "./remote/cloudflare";
@@ -66,7 +67,11 @@ export async function createApp(
     await pool.end();
     throw error;
   }
+  const accountActivity = config.accountActivityHmacKey
+    ? createAccountActivity(db, config.accountActivityHmacKey)
+    : undefined;
   const accountDeletion = createAccountDeletionService({
+    ...(accountActivity ? { accountActivity } : {}),
     ...(billing ? { billing } : {}),
     db,
     verifier: identity.verifier,
@@ -134,6 +139,7 @@ export async function createApp(
     "/api/v1",
     createV1Routes({
       accountDeletion,
+      ...(accountActivity ? { accountActivity } : {}),
       ...(billing ? { billing } : {}),
       ...(config.polarBilling
         ? { webCheckoutOrigin: new URL(config.polarBilling.checkoutSuccessUrl).origin }
@@ -213,11 +219,18 @@ export async function createApp(
       try {
         await accountDeletion.flush();
         await createPairingRendezvous(db, config.apiPublicUrl).cleanup();
+        // Before tunnel cleanup, so a host unlinked here retires its tunnel in the same pass.
+        const retired = await identity.hostKeys.retireStaleHosts();
+        if (retired.superseded > 0 || retired.abandoned > 0) {
+          console.log(
+            `[api] unlinked stale hosts: ${retired.superseded} superseded, ${retired.abandoned} abandoned`,
+          );
+        }
         await tunnels?.cleanup();
       } finally {
         // Retention used to run with every push sweep; a failing sweep above
         // must not stop it.
-        await liveActivities?.prune();
+        await Promise.all([liveActivities?.prune(), pruneAccountActivity(db)]);
       }
     },
   };

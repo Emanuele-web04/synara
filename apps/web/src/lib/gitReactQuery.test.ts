@@ -39,10 +39,11 @@ function deferredVoid() {
   return { promise, resolve };
 }
 
+const query = (filePath?: string) => gitWorkingTreeDiffQueryOptions({ cwd: "/repo", filePath });
+
 describe("file-scoped working tree diffs", () => {
   it("keeps each file separate from other files and the repository-wide cache", async () => {
     const client = new QueryClient();
-    const query = (filePath?: string) => gitWorkingTreeDiffQueryOptions({ cwd: "/repo", filePath });
     expect(await client.fetchQuery(query())).toEqual({ patch: "all", truncated: false });
     expect(await client.fetchQuery(query("src/a.ts"))).toEqual({
       patch: "src/a.ts",
@@ -69,13 +70,6 @@ describe("gitMutationKeys", () => {
 });
 
 describe("git mutation options", () => {
-  const queryClient = new QueryClient();
-
-  it("attaches cwd-scoped mutation key for runStackedAction", () => {
-    const options = gitRunStackedActionMutationOptions({ cwd: "/repo/a", queryClient });
-    expect(options.mutationKey).toEqual(gitMutationKeys.runStackedAction("/repo/a"));
-  });
-
   it("does not keep a completed stacked action pending while Git queries refresh", async () => {
     const queryClient = new QueryClient();
     const cwd = "/repo/non-blocking";
@@ -534,27 +528,27 @@ describe("activity-driven git refresh", () => {
   });
 });
 
-describe("local-only git refresh", () => {
-  const observeAll = (queryClient: QueryClient, cwd: string, calls: string[]) => {
-    const observe = (queryKey: readonly unknown[], label: string) => {
-      queryClient.setQueryData(queryKey, {});
-      return new QueryObserver(queryClient, {
-        queryKey,
-        queryFn: async () => {
-          calls.push(label);
-          return {};
-        },
-        staleTime: Number.POSITIVE_INFINITY,
-      }).subscribe(() => undefined);
-    };
-    return [
-      observe(gitQueryKeys.githubRepository(cwd), "github-repository"),
-      observe(gitQueryKeys.status(cwd), "status"),
-      observe([...gitQueryKeys.pullRequest(cwd), "feature"], "pull-request"),
-      observe(gitQueryKeys.workingTreeDiffStats(cwd, "unstaged"), "stats"),
-    ];
+const observeAll = (queryClient: QueryClient, cwd: string, calls: string[]) => {
+  const observe = (queryKey: readonly unknown[], label: string) => {
+    queryClient.setQueryData(queryKey, {});
+    return new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: async () => {
+        calls.push(label);
+        return {};
+      },
+      staleTime: Number.POSITIVE_INFINITY,
+    }).subscribe(() => undefined);
   };
+  return [
+    observe(gitQueryKeys.githubRepository(cwd), "github-repository"),
+    observe(gitQueryKeys.status(cwd), "status"),
+    observe([...gitQueryKeys.pullRequest(cwd), "feature"], "pull-request"),
+    observe(gitQueryKeys.workingTreeDiffStats(cwd, "unstaged"), "stats"),
+  ];
+};
 
+describe("local-only git refresh", () => {
   it("leaves GitHub repository and pull-request reads to turn-level refreshes", async () => {
     const queryClient = new QueryClient();
     const cwd = "/repo/local-only";

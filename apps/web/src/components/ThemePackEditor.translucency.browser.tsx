@@ -47,6 +47,10 @@ function setSliderValue(label: string, value: number) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function bodyAlpha() {
+  return Number(getComputedStyle(document.body).backgroundColor.match(/[\d.]+(?=\)$)/)?.[0]);
+}
+
 it("tunes opacity, desktop blur, and scope, then switches to a solid window", async () => {
   localStorage.setItem("synara:theme", JSON.stringify({ ...DEFAULT_THEME_STATE, mode: "dark" }));
   await render(<ThemePackEditor variant="dark" />);
@@ -79,8 +83,6 @@ it("tunes opacity, desktop blur, and scope, then switches to a solid window", as
     .poll(() => root.style.getPropertyValue("--app-window-background"))
     .toMatch(/ 15%, transparent\)$/);
   // The coat has to actually paint on the body, not only exist as a variable.
-  const bodyAlpha = () =>
-    Number(getComputedStyle(document.body).backgroundColor.match(/[\d.]+(?=\)$)/)?.[0]);
   await expect.poll(bodyAlpha).toBeCloseTo(0.15, 2);
   setSliderValue("Dark theme translucency opacity", 60);
   await expect.poll(bodyAlpha).toBeCloseTo(0.6, 2);

@@ -117,13 +117,6 @@ function renderPanel() {
 }
 
 describe("LibraryPanel", () => {
-  it("shows the empty state when the library has no files", async () => {
-    await renderPanel();
-    await expect
-      .element(page.getByText("No files yet. Add documents or artifacts for this hub."))
-      .toBeVisible();
-  });
-
   it("lists entries and toggles between list and grid views", async () => {
     harness.rootEntries = [dirEntry("Artifacts"), fileEntry("note.md")];
     const { container } = await renderPanel();

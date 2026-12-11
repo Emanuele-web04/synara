@@ -132,6 +132,61 @@
 }
 
 @layer components {
+  /* Tool calls a group summary discloses (WORK_ROW_DISCLOSED_CLASS_NAME): one unbroken trunk
+     drops from under the summary's 16px icon and a rounded branch curves off it to each row.
+     Every row draws the straight trunk (::after) from the 14px gap above it down to the next
+     row; the last row stops it where its branch starts. The branch (::before) is a quarter
+     curve plus a short run into the row's first 24px line, painted through an SVG mask: a
+     1px rounded border antialiases lighter than the straight trunk, so the curve's stroke is
+     a touch heavier to read as the same gray and weight. */
+  .work-row-branches {
+    --work-branch-gap: 0.875rem;
+    --work-branch-x: calc(0.5rem - 0.5px - 1.25rem);
+    /* Opaque, so the trunk and a branch curving off it never darken where they meet. */
+    --work-branch-color: var(--color-border-opaque, var(--color-border));
+    padding-left: 1.25rem;
+  }
+  .work-row-branches > * {
+    position: relative;
+  }
+  .work-row-branches > *::before,
+  .work-row-branches > *::after {
+    content: "";
+    position: absolute;
+    left: var(--work-branch-x);
+    pointer-events: none;
+  }
+  .work-row-branches > *::after {
+    top: calc(-1 * var(--work-branch-gap));
+    bottom: 0;
+    border-left: 1px solid var(--work-branch-color);
+  }
+  .work-row-branches > :first-child::after {
+    top: calc(-1 * var(--work-branch-gap) + 0.25rem);
+  }
+  .work-row-branches > :last-child::after {
+    bottom: calc(100% - 0.25rem);
+  }
+  .work-row-branches > *::before {
+    top: 0.25rem;
+    width: 0.5625rem;
+    height: 0.5rem;
+    background: var(--work-branch-color);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 8'%3E%3Cpath d='M0.5 0A7.5 7.5 0 0 0 8 7.5' fill='none' stroke='black' stroke-width='1.35'/%3E%3Cpath d='M7.5 7.5H9' fill='none' stroke='black'/%3E%3C/svg%3E")
+      0 0 / 100% 100% no-repeat;
+  }
+
+  /* Empty chat landing over the dithered backdrop (EmptyChatBackdrop.tsx): a soft halo in
+     the page background keeps the heading and banner legible over the dots. */
+  [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] {
+    text-shadow:
+      0 0 1px var(--background),
+      0 0 2px var(--background),
+      0 0 4px var(--background),
+      0 0 8px var(--background),
+      0 0 14px var(--background);
+  }
+
   /* Inline visual blocks: the same data tokens agent HTML pages get (inlineVisual.ts), so a
      native chart and a page chart read alike. Series 2-6 are set inline per appearance. */
   .inline-visual-blocks {
@@ -809,7 +864,11 @@
   /* Depth of the fade where scrolling content meets an edge (transcript, sidebar
      panel, ScrollArea `scrollFade`). */
   --scroll-edge-fade-size: 1.5rem;
-  --radius-user-message: 1rem;
+  /* User bubbles (chatTypography.ts). One line: half the bubble height (chat line height +
+     py-2.5 + 1px border on each side), a capsule. Wrapped: a softer squircle corner. Both
+     scale with the chat font size. */
+  --radius-user-message: calc(var(--app-font-size-chat, 13px) * 1.625 / 2 + 0.625rem + 1px);
+  --radius-user-message-multiline: calc(var(--app-font-size-chat, 13px) * 1.45);
   --font-ui-family: var(
     --theme-font-ui-family,
     -apple-system,
@@ -912,14 +971,6 @@
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --claude: #d97757;
-  /* Beta brand: vivid Xcode-blue tile, black Synara mark, white BETA pill.
-     The update pill uses the gradient with white text; the Beta badge
-     uses the white pill with blue ink, mirroring the pill baked into
-     the desktop icon. Stable uses only the pill tokens, on its Beta card. */
-  --beta-gradient: linear-gradient(135deg, #63b3ff 0%, #2e7ff2 55%, #0f5cd6 100%);
-  --beta-accent: #2e7ff2;
-  --beta-pill: #ffffff;
-  --beta-pill-ink: #2e7ff2;
 
   @variant dark {
     color-scheme: dark;
@@ -1147,6 +1198,22 @@ input {
   background-color: rgb(255 255 255 / 0.24);
 }
 
+/* Text selection: a light tint of the theme accent with the text keeping its own color, the
+   way native macOS selections look, instead of the system blue. Same accent and strength as
+   the code editor's selection (editorRuntime.ts), so both read as one. It turns neutral grey
+   while the window is in the background, as native selections do. */
+::selection {
+  background-color: color-mix(
+    in srgb,
+    var(--color-text-accent, var(--color-blue-500)) 24%,
+    transparent
+  );
+}
+
+::selection:window-inactive {
+  background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
 .turn-chip-strip {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -1263,9 +1330,9 @@ label:has(> select#reasoning-effort) select {
   cursor: pointer;
 }
 
-/* Transcript markdown opts into native bidi ownership per prose block. Keep
-   list gutters on both inline edges so mixed-direction items cannot push a
-   checkbox or marker outside the message bubble. */
+/* Transcript markdown takes one base direction for the whole message, so lists,
+   blockquotes, and tables inherit it. Keep list gutters on both inline edges so
+   a checkbox or marker cannot be pushed outside the message bubble. */
 .chat-markdown[data-direction-mode="auto-blocks"] ul,
 .chat-markdown[data-direction-mode="auto-blocks"] ol {
   padding-inline: 1.25rem;
@@ -1449,8 +1516,8 @@ label:has(> select#reasoning-effort) select {
   font-family: var(--font-chat-code-family);
 }
 
-/* User-bubble markdown (sent messages). The bubble tint IS the code surface
-   color, so code needs its own contrast step against the bubble, and block
+/* User-bubble markdown (sent messages). The bubble is already a grey tint, so
+   code needs its own contrast step against the bubble, and block
    margins tighten to read well inside the compact bubble padding. */
 .chat-markdown--user p,
 .chat-markdown--user ul,
@@ -3363,15 +3430,61 @@ diffs-container {
 }
 
 /* Single-row composer (started threads, one-line draft): a true pill. Squircle smoothing at a
-   full radius pulls the ends toward a box, so this layout keeps round corners. */
-.chat-composer-shell[data-composer-layout="row"],
+   full radius pulls the ends toward a box, so this layout keeps round corners. Inside the
+   composer tray only the input surface is the pill; the tray keeps its squircle corners. */
+.chat-composer-shell[data-composer-layout="row"]:not([data-composer-tray]),
 .chat-composer-shell[data-composer-layout="row"] .chat-composer-surface {
   --composer-radius: 9999px;
   corner-shape: round;
 }
 
-/* macOS Electron: leading inset for sidebar toggle + route nav past native traffic lights.
-   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom). */
+/* Composer tray: a soft, opaque grey background behind the unchanged composer and the chips
+   around it: the project / branch strip above it on the new chat, the permission / branch /
+   model row below it in started threads. The composer inside keeps its own surface, border,
+   shadow and radius; the tray only follows its corners. */
+:root {
+  --composer-tray-tone: color-mix(in oklab, var(--foreground) 2%, var(--background));
+  --composer-tray-border: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  /* Resolved here, from the block composer's radius, so the tray keeps rounded corners when
+     a started thread's one-line composer turns into a pill inside it. */
+  --composer-tray-radius: calc(var(--composer-radius) + 0.25rem + 1px);
+}
+
+.dark {
+  --composer-tray-tone: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  --composer-tray-border: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+/* The queued follow-up rail above the tray reads as a tab of it: the tray's grey and hairline
+   instead of the composer glass, so the stack does not draw a third outline. Whole-window
+   glass keeps the rail's raised tint, which the tray takes there too (see below). */
+:root:not([data-window-translucency="window"])
+  [data-composer-tray-host]
+  .chat-composer-stacked-top {
+  background: var(--composer-tray-tone);
+  border-color: var(--composer-tray-border);
+}
+
+:root:not([data-window-translucency="window"])
+  [data-composer-tray-host]
+  .chat-composer-stacked-top::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Corners come from the shell's `squircle` utility, the same continuous shape as the composer
+   inside; only the radius is the tray's own. */
+.chat-composer-shell[data-composer-tray] {
+  border-radius: var(--composer-tray-radius);
+  padding: 0.25rem;
+  border: 1px solid var(--composer-tray-border);
+  background: var(--composer-tray-tone);
+}
+
+/* Electron: leading inset for sidebar toggle + route nav past the window controls at the
+   top-left: macOS traffic lights, or Linux caption buttons a GNOME button layout puts there.
+   Value is driven by --desktop-top-bar-traffic-light-gutter (inverse-scaled on View zoom
+   for the traffic lights). */
 :root[data-runtime="electron"] .desktop-top-bar-traffic-light-gutter {
   padding-left: var(--desktop-top-bar-traffic-light-gutter, 90px) !important;
 }
@@ -3817,6 +3930,20 @@ diffs-container {
   background: color-mix(in srgb, var(--app-glass-raised-surface) 50%, transparent);
 }
 
+/* The composer tray on whole-window glass: an opaque grey would sit on the window's coat as a
+   solid slab, so it takes the stacked rail's lighter continuation of the raised tint. Over the
+   empty-chat backdrop it takes a firm grey tint instead, so the dots stay out of the
+   composer's sheer glass. */
+:root[data-window-translucency="window"] .chat-composer-shell[data-composer-tray] {
+  background: color-mix(in srgb, var(--app-glass-raised-surface) 50%, transparent);
+}
+
+:root[data-window-translucency="window"]
+  [data-empty-chat-backdrop-host]
+  .chat-composer-shell[data-composer-tray] {
+  background: color-mix(in srgb, var(--composer-tray-tone) 88%, transparent);
+}
+
 /* Interactive raised surfaces (cards, selects) lift one more step on hover. */
 :root[data-window-translucency="window"] .app-glass-raised:is(button, [role="button"]):hover {
   background:
@@ -4157,4 +4284,68 @@ diffs-container {
 /* Expanded document panes retain a readable line length while using more space. */
 [data-dock-maximized="true"] .editor-markdown-preview__body {
   max-width: 1120px;
+}
+
+/* Design canvas: the backdrop behind the frames (the app's background with the muted tint, so
+   white frames keep their edges; a page's own colour replaces it), the selection blue for
+   selection and hover outlines, handles, the size badge and the marquee,
+   the agent's colour for frames an agent is writing, and dark neutral chips, measure lines
+   and the drop bar. Everything drawn on the user's frame content keeps the same colours in light
+   and dark themes, whatever accent the user picked: the selection blue reads 4.9:1 on white and
+   4.3:1 on black, and stands out from mid-grey frames by its hue. */
+:root {
+  --canvas-backdrop: color-mix(in srgb, var(--background) 96%, var(--foreground));
+  --canvas-accent: #1e66f5;
+  --canvas-hover: color-mix(in srgb, var(--canvas-accent) 55%, var(--color-white));
+  --canvas-agent: var(--claude);
+  --canvas-chip: #0e0e0e;
+  --canvas-chip-foreground: #f5f5f5;
+  --canvas-chip-muted: #8a8a8a;
+  --canvas-measure: #525252;
+  --canvas-drop: #171717;
+  /* The Comment tool's cursor: a comment pin's shape (round, its anchor corner square), white
+     with a dark edge so it reads on any frame, the hotspot on the corner the pin anchors to. */
+  --canvas-comment-cursor:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M2.5 21.5V12a9.5 9.5 0 1 1 9.5 9.5z' fill='white' stroke='%230e0e0e' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E")
+      2 22,
+    crosshair;
+}
+
+/* Comment pins keep their screen size down to 50% zoom, then shrink with the canvas (half size
+   at 25%), so a pin never covers the small frame it points at. Driven by the camera's live
+   variable, so a zoom renders nothing. */
+[data-canvas-viewport] {
+  --canvas-pin-scale: clamp(0.5, calc(var(--canvas-zoom, 1) * 2), 1);
+}
+
+/* Agent activity: the frame outline pulses and the label row's dots fall. */
+@keyframes canvas-agent-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes canvas-agent-rain {
+  0% {
+    opacity: 0;
+    transform: translateY(-1px);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+}
+
+/* Light themes with soft grey text (Solarized, Notion) lose the landing heading and banner
+   labels in the dithered backdrop (EmptyChatBackdrop.tsx); push them toward black while it
+   shows. Unlayered so it beats the text color utilities. Dark mode is unchanged. */
+:root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet],
+:root:not(.dark) [data-empty-chat-backdrop-host] [data-empty-chat-backdrop-quiet] * {
+  color: color-mix(in oklab, var(--foreground) 35%, black);
 }

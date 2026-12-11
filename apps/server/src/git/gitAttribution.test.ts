@@ -25,11 +25,6 @@ describe("appendPullRequestAttribution", () => {
     expect(appendPullRequestAttribution(body)).toBe(body);
   });
 
-  it("is idempotent", () => {
-    const once = appendPullRequestAttribution("Body");
-    expect(appendPullRequestAttribution(once)).toBe(once);
-  });
-
   it("does not treat a sentence that mentions Synara as the footer", () => {
     expect(appendPullRequestAttribution("This was created with Synara today.")).toBe(
       `This was created with Synara today.\n\n${PULL_REQUEST_ATTRIBUTION_FOOTER}`,

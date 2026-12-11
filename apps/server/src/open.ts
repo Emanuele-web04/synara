@@ -6,7 +6,7 @@
  *
  * @module Open
  */
-import { createBatchExecutableResolver, resolveExecutable } from "@synara/shared/executable";
+import { resolveExecutable } from "@synara/shared/executable";
 import { spawnProcess } from "@synara/shared/processRuntime";
 import { statSync } from "node:fs";
 import { dirname, extname } from "node:path";
@@ -18,10 +18,10 @@ import { resolveWindowsSystemRoot } from "@synara/shared/platformEnvironment";
 import { ServiceMap, Schema, Effect, Layer } from "effect";
 import {
   getEditorMacApplications,
-  getEditorWindowsStorePackages,
+  fileManagerCommandForPlatform,
   getEditorWindowsUriScheme,
   resolveAvailableMacApplication,
-  resolveWindowsStorePackageInstallLocation,
+  resolveAvailableCommand,
   type EditorDefinition,
 } from "./editorAppDiscovery";
 
@@ -122,30 +122,6 @@ function resolveMacOpenArgs(
   }
 
   return ["-a", appName, ...resolveMacApplicationArgs(editor, target)];
-}
-
-function resolveAvailableCommand(
-  commands: ReadonlyArray<string>,
-  resolve: (command: string) => string | null,
-): string | null {
-  for (const command of commands) {
-    if (resolve(command) !== null) {
-      return command;
-    }
-  }
-
-  return null;
-}
-
-function fileManagerCommandForPlatform(platform: NodeJS.Platform): string {
-  switch (platform) {
-    case "darwin":
-      return "open";
-    case "win32":
-      return "explorer";
-    default:
-      return "xdg-open";
-  }
 }
 
 // `open` launches an app bundle like a double-click, so reveal those as well as files.
@@ -285,49 +261,6 @@ function resolveWindowsEditorUriLaunch(
 
 function isCommandAvailable(command: string, options: CommandAvailabilityOptions = {}): boolean {
   return resolveExecutable(command, options) !== null;
-}
-
-export function resolveAvailableEditors(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): ReadonlyArray<EditorId> {
-  const available: EditorId[] = [];
-  // One PATH scan for every editor: per-command probing is seconds of sync IO on Windows.
-  const resolve = createBatchExecutableResolver({ platform, env });
-
-  for (const editor of EDITORS) {
-    if (editor.commands !== null) {
-      if (resolveAvailableCommand(editor.commands, resolve) !== null) {
-        available.push(editor.id);
-        continue;
-      }
-    }
-
-    if (resolveAvailableMacApplication(getEditorMacApplications(editor), platform, env) !== null) {
-      available.push(editor.id);
-      continue;
-    }
-
-    if (
-      resolveWindowsStorePackageInstallLocation(
-        getEditorWindowsStorePackages(editor),
-        platform,
-        env,
-      ) !== null
-    ) {
-      available.push(editor.id);
-      continue;
-    }
-
-    if (editor.id === "file-manager") {
-      const command = fileManagerCommandForPlatform(platform);
-      if (resolve(command) !== null) {
-        available.push(editor.id);
-      }
-    }
-  }
-
-  return available;
 }
 
 /**
@@ -478,28 +411,36 @@ export const launchDetached = (launch: EditorLaunch) =>
     });
   });
 
-const make = Effect.gen(function* () {
-  const open = yield* Effect.tryPromise({
-    try: () => import("open"),
-    catch: (cause) => new OpenError({ message: "failed to load browser opener", cause }),
-  });
+const make = Effect.sync(() => {
+  // Defer loading `open` until a browser/system-default launch is requested (~10 ms saved on boot).
+  let openModulePromise: Promise<typeof import("open")> | null = null;
+  const loadOpen = () =>
+    Effect.tryPromise({
+      try: () => (openModulePromise ??= import("open")),
+      catch: (cause) => new OpenError({ message: "failed to load browser opener", cause }),
+    });
 
   return {
     openBrowser: (target) =>
-      Effect.tryPromise({
-        try: () => open.default(target),
-        catch: (cause) => new OpenError({ message: "Browser auto-open failed", cause }),
-      }),
+      Effect.flatMap(loadOpen(), (open) =>
+        Effect.tryPromise({
+          try: () => open.default(target),
+          catch: (cause) => new OpenError({ message: "Browser auto-open failed", cause }),
+        }),
+      ),
     openInEditor: (input) =>
       // The "system-default" pseudo-editor opens the target with the OS default
       // application (Preview for PDFs on macOS, the registered viewer elsewhere).
-      // Reuse the already-loaded cross-platform `open` package instead of guessing
+      // Reuse the cross-platform `open` package instead of guessing
       // per-platform launch commands.
       input.editor === "system-default"
-        ? Effect.tryPromise({
-            try: () => open.default(input.cwd),
-            catch: (cause) => new OpenError({ message: "Failed to open with default app", cause }),
-          })
+        ? Effect.flatMap(loadOpen(), (open) =>
+            Effect.tryPromise({
+              try: () => open.default(input.cwd),
+              catch: (cause) =>
+                new OpenError({ message: "Failed to open with default app", cause }),
+            }),
+          )
         : Effect.flatMap(resolveEditorLaunch(input), (launch) =>
             launchDetachedWithEditorFallback(input, launch),
           ),

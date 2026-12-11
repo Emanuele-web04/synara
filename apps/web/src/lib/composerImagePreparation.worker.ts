@@ -6,6 +6,7 @@ interface OptimizeRequest {
   readonly file: File;
   readonly width: number;
   readonly height: number;
+  readonly preserveOrientation?: boolean;
   readonly mimeType: "image/jpeg" | "image/webp";
   readonly quality: number;
   readonly targetBytes: number;
@@ -81,17 +82,36 @@ async function encodeRendered(
   return blob;
 }
 
+async function decode(request: OptimizeRequest): Promise<ImageBitmap> {
+  const { file, width, height } = request;
+  const options = { imageOrientation: "from-image", resizeQuality: "high" } as const;
+  if (!request.preserveOrientation || width === height) {
+    return createImageBitmap(file, { ...options, resizeWidth: width, resizeHeight: height });
+  }
+
+  // Bound the first decode by the header's short axis. If EXIF swaps the axes,
+  // that axis is actually the long edge and the result will be undersized.
+  const bitmap = await createImageBitmap(file, {
+    ...options,
+    ...(width < height ? { resizeWidth: width } : { resizeHeight: height }),
+  });
+  const axesSwapped = width < height ? bitmap.width > bitmap.height : bitmap.height > bitmap.width;
+  if (!axesSwapped && bitmap.width <= width && bitmap.height <= height) return bitmap;
+
+  bitmap.close();
+  return createImageBitmap(file, {
+    ...options,
+    resizeWidth: axesSwapped ? height : width,
+    resizeHeight: axesSwapped ? width : height,
+  });
+}
+
 workerScope.addEventListener("message", (event) => {
   void (async () => {
     const request = event.data;
-    const bitmap = await createImageBitmap(request.file, {
-      imageOrientation: "from-image",
-      resizeWidth: request.width,
-      resizeHeight: request.height,
-      resizeQuality: "high",
-    });
+    const bitmap = await decode(request);
     try {
-      const canvas = new OffscreenCanvas(request.width, request.height);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       let width = bitmap.width;
       let height = bitmap.height;
       const context = render(bitmap, canvas, width, height, request.mimeType);

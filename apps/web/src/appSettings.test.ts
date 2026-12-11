@@ -69,6 +69,36 @@ describe("retired interface language preference", () => {
   });
 });
 
+describe("retired Synara Beta app icon", () => {
+  it("decodes a stored beta icon as the default icon without resetting other settings", () => {
+    const settings = Schema.decodeSync(Schema.fromJsonString(AppSettingsSchema))(
+      JSON.stringify({ desktopAppIcon: "beta", chatFontSizePx: 15, autoOpenDevicePane: false }),
+    );
+
+    expect(settings.desktopAppIcon).toBe("default");
+    expect(settings.chatFontSizePx).toBe(15);
+    expect(settings.autoOpenDevicePane).toBe(false);
+  });
+
+  it("keeps the icons this build still offers", () => {
+    for (const desktopAppIcon of ["default", "icon", "dark"] as const) {
+      expect(Schema.decodeSync(AppSettingsSchema)({ desktopAppIcon }).desktopAppIcon).toBe(
+        desktopAppIcon,
+      );
+    }
+  });
+});
+
+describe("turn inactivity settings", () => {
+  it.each(["off", "15", "default"] as const)("round trips %s", (turnIdleTimeout) => {
+    expect(appSettingsPatchToServerSettingsPatch({ turnIdleTimeout })).toEqual({ turnIdleTimeout });
+    expect(
+      serverSettingsToAppSettings({ ...DEFAULT_SERVER_SETTINGS_VIEW, turnIdleTimeout })
+        .turnIdleTimeout,
+    ).toBe(turnIdleTimeout);
+  });
+});
+
 describe("provider process priority settings", () => {
   it("defaults on and forwards explicit opt-out and reset to the server", () => {
     expect(Schema.decodeSync(AppSettingsSchema)({}).lowerProviderProcessPriority).toBe(true);

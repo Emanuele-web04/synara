@@ -169,6 +169,57 @@ describe("agent gateway target resolver", () => {
     }),
   );
 
+  it.effect("stores the concrete id Claude Code resolved for a discovered alias", () =>
+    Effect.gen(function* () {
+      // Claude Code resolves `fable` to its newest release while Synara's static
+      // alias table can still name an older one. A thread that kept the alias
+      // ran the first turn on one model and later turns on the other.
+      const claudeDiscovery = {
+        listModels: () =>
+          Effect.succeed({
+            models: [
+              { slug: "default", name: "Default", resolvedModel: "claude-opus-6[1m]" },
+              {
+                slug: "fable",
+                name: "Fable 5.2",
+                resolvedModel: "claude-fable-5-2",
+                supportsAutoMode: true,
+                supportedReasoningEfforts: [{ value: "high", label: "High" }],
+              },
+              { slug: "opus[1m]", name: "Opus", resolvedModel: "claude-opus-6" },
+              { slug: "claude-fable-5-1", name: "Fable 5.1", resolvedModel: "claude-fable-5-1" },
+              { slug: "team-sonnet", name: "Team Sonnet" },
+            ],
+          }),
+      } as unknown as ProviderDiscoveryServiceShape;
+      const resolveModel = (model: string) =>
+        resolveAgentGatewayTarget({
+          target: { provider: "claudeAgent", model },
+          discovery: claudeDiscovery,
+        }).pipe(Effect.map((target) => target.model));
+
+      assert.deepEqual(
+        yield* resolveAgentGatewayTarget({
+          target: { provider: "claudeAgent", model: "fable", options: { effort: "high" } },
+          discovery: claudeDiscovery,
+        }),
+        {
+          provider: "claudeAgent",
+          model: "claude-fable-5-2",
+          options: { effort: "high" },
+          supportsAutoMode: true,
+        },
+      );
+      // The requested context qualifier survives when the resolved id lacks one.
+      assert.equal(yield* resolveModel("opus[1m]"), "claude-opus-6[1m]");
+      // Concrete ids, aliases discovery did not resolve, and the account default stay as sent.
+      assert.equal(yield* resolveModel("claude-fable-5-2"), "claude-fable-5-2");
+      assert.equal(yield* resolveModel("claude-fable-5-1"), "claude-fable-5-1");
+      assert.equal(yield* resolveModel("team-sonnet"), "team-sonnet");
+      assert.equal(yield* resolveModel("default"), "default");
+    }),
+  );
+
   it.effect("rejects an ambiguous Claude resolved id", () =>
     Effect.gen(function* () {
       const result = yield* resolveAgentGatewayTarget({
@@ -524,28 +575,26 @@ describe("agent gateway target resolver", () => {
     }),
   );
 
-  it.effect("keeps Devin modelVariant custom instead of suggesting effort labels", () =>
-    Effect.gen(function* () {
-      const descriptor = makeEffortDescriptor("devin-model", "low");
-      const guidance = agentGatewayTargetOptionGuidance({
-        provider: "devin",
-        defaultModel: descriptor.slug,
-        enabled: true,
-        available: true,
-        models: [descriptor],
-      });
-      assert.deepEqual(
-        guidance.optionsByModel[descriptor.slug]?.find((option) => option.key === "modelVariant"),
-        {
-          key: "modelVariant",
-          valueType: "string",
-          allowedValues: [],
-          allowedValuesSource: "model-discovery",
-          allowsCustomValue: true,
-        },
-      );
-    }),
-  );
+  it("keeps Devin modelVariant custom instead of suggesting effort labels", () => {
+    const descriptor = makeEffortDescriptor("devin-model", "low");
+    const guidance = agentGatewayTargetOptionGuidance({
+      provider: "devin",
+      defaultModel: descriptor.slug,
+      enabled: true,
+      available: true,
+      models: [descriptor],
+    });
+    assert.deepEqual(
+      guidance.optionsByModel[descriptor.slug]?.find((option) => option.key === "modelVariant"),
+      {
+        key: "modelVariant",
+        valueType: "string",
+        allowedValues: [],
+        allowedValuesSource: "model-discovery",
+        allowsCustomValue: true,
+      },
+    );
+  });
 
   it.effect("uses registry rules for model capability and context-window options", () =>
     Effect.gen(function* () {

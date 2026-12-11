@@ -15,6 +15,12 @@ import {
 import { readNativeApi } from "../nativeApi";
 import { useTranslation } from "~/i18n";
 
+async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessage: string) {
+  const api = readNativeApi();
+  if (!api) throw new Error(notConnectedMessage);
+  return unblockThreadFromClient(api.orchestration, threadId);
+}
+
 /**
  * Reconciles the blocking deliveries of `threadId` and reports the outcome.
  * `onUnblocked` clears the thread-level error the quarantine left behind: the
@@ -49,11 +55,14 @@ export function useThreadUnblock(input: {
       if (!resolvedThreadId || inFlightThreadIdRef.current !== null) return;
       inFlightThreadIdRef.current = resolvedThreadId;
       setUnblockingThreadId(resolvedThreadId);
+      // `.finally` instead of try/finally, and the throwing call at module scope:
+      // React Compiler skips hooks that use either inside a try.
       void (async () => {
         try {
-          const api = readNativeApi();
-          if (!api) throw new Error(t("common:notConnectedToTheSynaraServer"));
-          const result = await unblockThreadFromClient(api.orchestration, resolvedThreadId);
+          const result = await unblockThreadWithNativeApi(
+            resolvedThreadId,
+            t("common:notConnectedToTheSynaraServer"),
+          );
           onUnblocked(resolvedThreadId);
           toastManager.add(describeThreadUnblockResult(result));
         } catch (error) {
@@ -65,11 +74,11 @@ export function useThreadUnblock(input: {
                 ? error.message
                 : t("common:anUnexpectedErrorOccurredWhileClearingTheProviderFailure"),
           });
-        } finally {
-          inFlightThreadIdRef.current = null;
-          if (mountedRef.current) setUnblockingThreadId(null);
         }
-      })();
+      })().finally(() => {
+        inFlightThreadIdRef.current = null;
+        if (mountedRef.current) setUnblockingThreadId(null);
+      });
     },
     [onUnblocked, threadId, t],
   );

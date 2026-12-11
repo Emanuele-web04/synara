@@ -30,7 +30,6 @@ const clients: QueryClient[] = [];
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.removeItem("synara:onboarding:v2");
-  localStorage.removeItem("synara:app-tour:v1");
   mocks.getConfig.mockReset().mockResolvedValue({ worktreesDir: "/a/worktrees" });
   // Keep the server marker absent to exercise the failed-write fallback.
   mocks.save.mockReset().mockResolvedValue(false);
@@ -45,7 +44,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   for (const client of clients.splice(0)) client.clear();
   localStorage.removeItem("synara:onboarding:v2");
-  localStorage.removeItem("synara:app-tour:v1");
 });
 
 async function renderOnboarding() {
@@ -65,7 +63,6 @@ describe("onboarding installation identity", () => {
     await vi.waitFor(() => expect(hook.result.current.isOpen).toBe(true));
     expect(useOnboardingDialogStore.getState().openReason).toBe("first-run");
     await act(async () => hook.result.current.complete());
-    expect(localStorage.getItem("synara:app-tour:v1")).toBeNull();
     await hook.unmount();
     const remounted = await renderOnboarding();
     await vi.waitFor(() => expect(remounted.hook.result.current.isOpen).toBe(false));
@@ -96,7 +93,6 @@ describe("onboarding installation identity", () => {
       });
     });
     await vi.waitFor(() => expect(hook.result.current.isOpen).toBe(false));
-    expect(localStorage.getItem("synara:app-tour:v1")).toBeNull();
     await hook.unmount();
   });
 
@@ -124,7 +120,6 @@ describe("onboarding installation identity", () => {
     );
     await hook.rerender();
     expect(hook.result.current.isOpen).toBe(false);
-    expect(localStorage.getItem("synara:app-tour:v1")).toBeNull();
     expect(
       JSON.parse(localStorage.getItem("synara:onboarding:v2") ?? "null")?.completedAt ?? null,
     ).toBeNull();

@@ -315,7 +315,11 @@ export function findVisualBrandAssetViolations(
 }
 
 export function readTrackedFiles(cwd = process.cwd()): BrandIdentityBinaryFile[] {
-  const entries = execFileSync("git", ["ls-files", "--stage", "-z"], { cwd, encoding: "utf8" })
+  const entries = execFileSync("git", ["ls-files", "--stage", "-z"], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .split("\0")
     .filter(Boolean);
   // Gitlinks name another repository, not a file owned by this checkout. They may

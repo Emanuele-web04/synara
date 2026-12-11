@@ -313,6 +313,13 @@ describe("collectNeedsYouItems", () => {
   });
 });
 
+const pillKey = (thread: SidebarThreadSummary) =>
+  resolveThreadStatusPill({
+    thread,
+    hasPendingApprovals: thread.hasPendingApprovals,
+    hasPendingUserInput: thread.hasPendingUserInput,
+  })?.dismissalKey ?? "";
+
 describe("dismissed status pills", () => {
   it("drops what the user dismissed in the sidebar from the badge and the lists", () => {
     const unseen = { lastVisitedAt: "2026-09-30T08:00:00.000Z" };
@@ -328,12 +335,6 @@ describe("dismissed status pills", () => {
       } as SidebarThreadSummary["latestTurn"],
     });
     const threads = [approval, failed];
-    const pillKey = (thread: SidebarThreadSummary) =>
-      resolveThreadStatusPill({
-        thread,
-        hasPendingApprovals: thread.hasPendingApprovals,
-        hasPendingUserInput: thread.hasPendingUserInput,
-      })?.dismissalKey ?? "";
     const dismissed = { approval: pillKey(approval), failed: pillKey(failed) };
 
     expect(countNeedsYouActions(threads, null)).toBe(1);
@@ -374,29 +375,31 @@ describe("groupInboxThreads", () => {
   });
 });
 
+const due = (month: number, date: number) => toLocalDueDate(new Date(2026, month - 1, date));
+
+const row = (id: string, kind: TaskStatusKind, overrides: Partial<Todo> = {}): TaskRowModel => ({
+  todo: {
+    id: TodoId.makeUnsafe(id),
+    title: id,
+    notes: "",
+    priority: "none",
+    projectId: null,
+    dueDate: null,
+    threadId: null,
+    delegationBaseTurnId: null,
+    linkedAt: null,
+    completedAt: null,
+    createdAt: "2026-09-27T10:00:00.000Z",
+    updatedAt: "2026-09-27T10:00:00.000Z",
+    ...overrides,
+  },
+  thread: null,
+  status: { kind, label: kind } as TaskRowModel["status"],
+});
+
 describe("selectInboxTasks", () => {
   const nowMs = local(9, 30, 13);
   const day = resolveInboxDay(nowMs);
-  const due = (month: number, date: number) => toLocalDueDate(new Date(2026, month - 1, date));
-  const row = (id: string, kind: TaskStatusKind, overrides: Partial<Todo> = {}): TaskRowModel => ({
-    todo: {
-      id: TodoId.makeUnsafe(id),
-      title: id,
-      notes: "",
-      priority: "none",
-      projectId: null,
-      dueDate: null,
-      threadId: null,
-      delegationBaseTurnId: null,
-      linkedAt: null,
-      completedAt: null,
-      createdAt: "2026-09-27T10:00:00.000Z",
-      updatedAt: "2026-09-27T10:00:00.000Z",
-      ...overrides,
-    },
-    thread: null,
-    status: { kind, label: kind } as TaskRowModel["status"],
-  });
 
   it("keeps what counts today and leaves the backlog out", () => {
     const tasks = selectInboxTasks(

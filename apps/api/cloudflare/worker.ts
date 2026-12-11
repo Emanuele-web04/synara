@@ -26,6 +26,9 @@ const POLAR_BINDINGS = [
 ] as const;
 const RUNTIME_CONFIG_KEY = "account-api-runtime-config-sha256";
 const RUNTIME_STOP_TIMEOUT_MS = 15_000;
+const CONTAINER_RETRY_HEADER = "x-synara-container-retry";
+const CONTAINER_FAILURE_HEADER = "x-synara-container-failure";
+const CONTAINER_RETRY_READINESS_TIMEOUT_MS = 2_500;
 const INSTANCE_PATH = "/api/v1/instance";
 
 // Optional API features use the same secret names as the existing Bun service.
@@ -35,6 +38,7 @@ type OptionalSecrets = Partial<
     | "API_SIGNING_KEY_PREVIOUS"
     | "WORKOS_IDENTITY_MAP"
     | "PROFILE_PROXY_SECRET"
+    | "ACCOUNT_ACTIVITY_HMAC_KEY"
     | "CLOUDFLARE_ACCOUNT_ID"
     | "CLOUDFLARE_ZONE_ID"
     | "CLOUDFLARE_API_TOKEN"
@@ -96,6 +100,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
           "API_SIGNING_KEY_PREVIOUS",
           "WORKOS_IDENTITY_MAP",
           "PROFILE_PROXY_SECRET",
+          "ACCOUNT_ACTIVITY_HMAC_KEY",
           "CLOUDFLARE_ACCOUNT_ID",
           "CLOUDFLARE_ZONE_ID",
           "CLOUDFLARE_API_TOKEN",
@@ -134,6 +139,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
   };
 
   private runtimeConfiguration: Promise<void> | undefined;
+  private retryReadiness: Promise<void> | undefined;
   private fingerprint: string | undefined;
   /**
    * `GET /api/v1/instance` is a pure function of the running process's
@@ -201,12 +207,34 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     return this.runtimeConfiguration;
   }
 
+  private checkRetryReadiness(): Promise<void> {
+    // The old instance can still be marked running while its port is being replaced.
+    // Concurrent retries share the check, which has its own deadline.
+    this.retryReadiness ??= this.startAndWaitForPorts({
+      cancellationOptions: {
+        abort: AbortSignal.timeout(CONTAINER_RETRY_READINESS_TIMEOUT_MS),
+      },
+    }).finally(() => {
+      this.retryReadiness = undefined;
+    });
+    return this.retryReadiness;
+  }
+
   override async fetch(request: Request): Promise<Response> {
+    const retrying = request.headers.has(CONTAINER_RETRY_HEADER);
+    if (retrying) {
+      const headers = new Headers(request.headers);
+      headers.delete(CONTAINER_RETRY_HEADER);
+      request = new Request(request, { headers });
+    }
     try {
       await this.ensureRuntimeConfiguration();
-      // A matching stored config does not prove a process survived sleep or a crash.
-      // Use the SDK's throwing readiness path before its fetch can expose startup errors.
-      if (!this.ctx.container?.running) {
+      if (retrying) {
+        request.signal.throwIfAborted();
+        await this.checkRetryReadiness();
+        request.signal.throwIfAborted();
+      } else if (!this.ctx.container?.running) {
+        // A matching stored config does not prove a process survived sleep or a crash.
         try {
           await this.startAndWaitForPorts();
         } catch (error) {
@@ -220,7 +248,21 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
       if (isRefreshRequest(request)) return refreshNotAttempted();
       throw error;
     }
-    if (!isInstanceRequest(request)) return super.fetch(request);
+    if (!isInstanceRequest(request)) {
+      if (request.method !== "HEAD") return super.fetch(request);
+      const response = await super.fetch(request);
+      // Workerd drops HEAD response bodies when forwarding across the stub.
+      if (response.status === 500 && isPlainText(response)) {
+        return new Response(null, {
+          status: 500,
+          headers: {
+            "Content-Type": "text/plain",
+            [CONTAINER_FAILURE_HEADER]: await classifySdk500(response),
+          },
+        });
+      }
+      return response;
+    }
 
     const fingerprint = this.runtimeFingerprint();
     const cached = this.instanceCache;
@@ -273,11 +315,69 @@ function refreshNotAttempted(): Response {
   );
 }
 
+function isPlainText(response: Response): boolean {
+  return (
+    response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() === "text/plain"
+  );
+}
+
+async function classifySdk500(response: Response) {
+  // @cloudflare/containers 0.3.7 wraps exceptions from the TCP proxy in these responses.
+  const detail = await response.text().catch(() => undefined);
+  if (detail === "Container suddenly disconnected, try again") return "container_disconnected";
+  if (detail?.startsWith("Failed to start container:")) return "container_startup_error";
+  if (detail?.startsWith("Error proxying request to container:")) return "container_proxy_error";
+  return "container_http_error";
+}
+
+async function forwardToContainer(
+  request: Request,
+  headers: Headers,
+  namespace: Cloudflare.Env["ACCOUNT_API"],
+) {
+  let response: Response;
+  try {
+    // Keep the process-local rate limits shared and create a fresh stub after a failure.
+    response = await namespace.getByName("account-api").fetch(new Request(request, { headers }));
+  } catch (error) {
+    if (typeof error === "object" && error !== null) {
+      if ("overloaded" in error && error.overloaded === true) return "durable_object_overloaded";
+      if ("retryable" in error && error.retryable === true) return "durable_object_retryable";
+    }
+    return "durable_object_error";
+  }
+
+  // The SDK can return raw errors. Preserve application JSON, streams and upgrades.
+  if (!isPlainText(response)) return response;
+  switch (response.status) {
+    case 429:
+    case 503:
+      void response.body?.cancel().catch(() => {});
+      return response.status === 429 ? "container_throttled" : "container_unavailable";
+    case 500: {
+      if (request.method === "HEAD") {
+        const failure = response.headers.get(CONTAINER_FAILURE_HEADER);
+        switch (failure) {
+          case "container_disconnected":
+          case "container_startup_error":
+          case "container_proxy_error":
+          case "container_http_error":
+            return failure;
+        }
+      }
+      return classifySdk500(response);
+    }
+    default:
+      return response;
+  }
+}
+
 export default {
   async fetch(request, env) {
     const headers = new Headers(request.headers);
     // Replace caller-supplied proxy chains at the Cloudflare ingress boundary.
     headers.delete("x-forwarded-for");
+    headers.delete(CONTAINER_RETRY_HEADER);
     // Cross-account subrequests have a shared Cloudflare IP. Only our legacy
     // relay may supply the original client address, for rate limiting only.
     const expected = new TextEncoder().encode(env.MIGRATION_PROXY_SECRET ?? "");
@@ -291,28 +391,27 @@ export default {
     headers.delete("x-synara-migration-secret");
     headers.delete("x-synara-client-ip");
     if (ip && isIP(ip)) headers.set("x-forwarded-for", ip);
-    try {
-      // One instance preserves the API's existing process-local rate limits.
-      const response = await env.ACCOUNT_API.getByName("account-api").fetch(
-        new Request(request, { headers }),
-      );
-      // The SDK can return raw transport/startup errors instead of throwing.
-      // Preserve application JSON errors, streams and WebSocket upgrades verbatim.
-      const contentType = response.headers
-        .get("content-type")
-        ?.split(";", 1)[0]
-        ?.trim()
-        .toLowerCase();
-      if ((response.status === 500 || response.status === 429) && contentType === "text/plain")
-        throw new Error("Account container transport is unavailable");
-      return response;
-    } catch {
-      // Startup failures can contain connection details; never log raw errors.
-      console.error("[account-api] Container unavailable");
-      return Response.json(
-        { error: "internal_error", message: "Account service temporarily unavailable" },
-        { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
-      );
+    let result = await forwardToContainer(request, headers, env.ACCOUNT_API);
+    // Delivery can be uncertain. Replay only reads, and keep upgrades single-attempt.
+    if (
+      (result === "durable_object_retryable" ||
+        result === "container_disconnected" ||
+        result === "container_proxy_error") &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      !request.headers.has("upgrade") &&
+      !request.signal.aborted
+    ) {
+      console.warn("[account-api] Retrying container request", { failure: result });
+      if (result === "container_proxy_error") headers.set(CONTAINER_RETRY_HEADER, "1");
+      result = await forwardToContainer(request, headers, env.ACCOUNT_API);
     }
+    if (typeof result !== "string") return result;
+
+    // Startup and proxy failures can contain connection details.
+    console.error("[account-api] Container unavailable", { failure: result });
+    return Response.json(
+      { error: "internal_error", message: "Account service temporarily unavailable" },
+      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" } },
+    );
   },
 } satisfies ExportedHandler<Cloudflare.Env & { MIGRATION_PROXY_SECRET?: string }>;

@@ -32,6 +32,15 @@ import {
 } from "./pullRequestReactQuery";
 import { deferred } from "./pullRequestReactQuery.testUtils";
 
+const snapshot = (pullRequest: GitResolvedPullRequest) =>
+  ({
+    pullRequest,
+    checks: [],
+    comments: [],
+    commentsTruncated: false,
+    commentsError: null,
+  }) satisfies GitPullRequestSnapshotResult;
+
 describe("pullRequestActionMutationOptions", () => {
   beforeEach(() => {
     getGitStatus.mockReset();
@@ -271,14 +280,6 @@ describe("pullRequestActionMutationOptions", () => {
       ...matchingPullRequest,
       url: "https://github.com/other/repository/pull/42",
     };
-    const snapshot = (pullRequest: GitResolvedPullRequest) =>
-      ({
-        pullRequest,
-        checks: [],
-        comments: [],
-        commentsTruncated: false,
-        commentsError: null,
-      }) satisfies GitPullRequestSnapshotResult;
     const matchingRequest = deferred<GitPullRequestSnapshotResult>();
     const otherNumberRequest = deferred<GitPullRequestSnapshotResult>();
     const otherRepositoryRequest = deferred<GitPullRequestSnapshotResult>();

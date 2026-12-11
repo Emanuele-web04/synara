@@ -81,6 +81,8 @@ beforeEach(() => {
   listSummaries.mockReset().mockResolvedValue({ summaries: [] });
 });
 
+const state = () => useProjectAgentSummariesStore.getState();
+
 describe("useProjectAgentSummaries store", () => {
   it("applies hasGoal on goal-upserted so the goal chip hides", async () => {
     vi.useFakeTimers();
@@ -252,7 +254,6 @@ describe("useProjectAgentSummaries store", () => {
       updatedAt: now,
       disabledAt: null,
     };
-    const state = () => useProjectAgentSummariesStore.getState();
     state().applyEvent({ type: "config-upserted", config });
     // `loaded` flips on the first row, so it cannot stand in for "members known".
     expect(state().loaded).toBe(true);
@@ -379,7 +380,6 @@ describe("list membership race regressions", () => {
     });
     let pending: Promise<void> | undefined;
     try {
-      const state = () => useProjectAgentSummariesStore.getState();
       state().setSummaries([
         makeSummary({
           needsYouThreadIds: [],
@@ -410,7 +410,6 @@ describe("list membership race regressions", () => {
   });
 
   it("accepts the initial members after a config event races the request", () => {
-    const state = () => useProjectAgentSummariesStore.getState();
     const requestBaseline = state().summariesByProjectId;
     state().applyEvent({
       type: "config-upserted",
@@ -441,7 +440,6 @@ describe("list membership race regressions", () => {
   });
 
   it("accepts member removal despite an unrelated metadata patch during the request", () => {
-    const state = () => useProjectAgentSummariesStore.getState();
     state().setSummaries([makeSummary({ memberThreadIds: [coordinatorThreadId, memberThreadId] })]);
     const requestBaseline = state().summariesByProjectId;
     state().applySummary(
@@ -461,7 +459,6 @@ describe("list membership race regressions", () => {
   });
 
   it("keeps members pending when a racing new row was absent from the list", () => {
-    const state = () => useProjectAgentSummariesStore.getState();
     const requestBaseline = state().summariesByProjectId;
     state().applySummary(makeSummary());
     state().setSummaries([], requestBaseline);

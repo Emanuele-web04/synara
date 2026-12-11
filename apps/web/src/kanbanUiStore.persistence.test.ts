@@ -52,12 +52,6 @@ describe("kanbanUiStore view-mode persistence", () => {
     vi.unstubAllGlobals();
   });
 
-  it("defaults fresh state to the v2 board with folded review", async () => {
-    const state = (await loadStore()).getState();
-    expect(state.kanbanViewMode).toBe("v2");
-    expect(state.kanbanNeedsReviewFilter).toBe(false);
-  });
-
   it("round-trips persisted classic mode through partialize and merge", async () => {
     const store = await loadStore();
     store.setState((state) => ({

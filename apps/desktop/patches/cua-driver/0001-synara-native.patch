@@ -17811,7 +17811,29 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_sta
              )
          })
  }
-@@ -633,7 +650,10 @@
+@@ -567,5 +584,21 @@
+                 AX walk on apps with very large trees."
+         });
++        // Read-only labels are omitted from the indexed action targets.
++        if let Some(tree) = tree_result.as_ref().filter(|_| scope_matched && query.is_none()) {
++            let read_only_text: Vec<String> = tree
++                .nodes
++                .iter()
++                .filter(|node| node.role == "AXStaticText" && node.element_index.is_none())
++                .filter_map(|node| node.value.as_deref().or(node.title.as_deref()))
++                .map(str::trim)
++                .filter(|text| !text.is_empty())
++                .take(12)
++                .map(|text| text.chars().take(120).collect())
++                .collect();
++            if !read_only_text.is_empty() {
++                structured["read_only_text"] = serde_json::json!(read_only_text);
++            }
++        }
+         if query.is_some() {
+             structured["filtered_element_count"] = serde_json::json!(filtered_element_count);
+         }
+@@ -633,7 +666,10 @@
          {
              let capture_available = screenshot_dims.is_some();
              let report = tokio::task::spawn_blocking(move || {
@@ -17823,7 +17845,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_sta
                  cua_driver_core::background_input::background_input_capability_report(
                      cua_driver_core::background_input::ExactWindowTarget { pid, window_id },
                      &facts,
-@@ -678,12 +698,27 @@
+@@ -678,12 +714,27 @@
          // names the surface even on the capture-only path, where no AX tree is
          // present to identify it. Omitted per-field when WindowServer reports an
          // empty string.
@@ -17852,7 +17874,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_sta
              }
          }
          cua_driver_core::window_inspection::mark_browser_chrome_capture_coverage(
-@@ -1095,6 +1130,19 @@
+@@ -1095,6 +1146,19 @@
      use cua_driver_core::element_query::project_elements_for_query;
      use serde_json::json;
 
@@ -26983,3 +27005,2545 @@ diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driv
          let wire = r#"{"method":"call","name":"click","expected_input_epoch":7,"args":{"expected_input_epoch":99}}"#;
          assert_eq!(parse(wire, true, true).unwrap(), Some(7));
          assert!(parse(wire, true, false).is_err());
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs
+@@ -432,6 +432,12 @@
+         "confirm" | "axconfirm" => "AXConfirm",
+         "cancel" | "axcancel" => "AXCancel",
+         "open" | "axopen" => "AXOpen",
++        "axincrement" => "AXIncrement",
++        "axdecrement" => "AXDecrement",
++        "axscrollupbypage" => "AXScrollUpByPage",
++        "axscrolldownbypage" => "AXScrollDownByPage",
++        "axscrollleftbypage" => "AXScrollLeftByPage",
++        "axscrollrightbypage" => "AXScrollRightByPage",
+         _ => "AXPress",
+     }
+ }
+@@ -440,6 +446,20 @@
+ mod tests {
+     use super::*;
+     use std::cell::Cell;
++
++    #[test]
++    fn advertised_scroll_actions_reach_ax_with_their_original_names() {
++        for action in [
++            "AXIncrement",
++            "AXDecrement",
++            "AXScrollUpByPage",
++            "AXScrollDownByPage",
++            "AXScrollLeftByPage",
++            "AXScrollRightByPage",
++        ] {
++            assert_eq!(map_action(action), action);
++        }
++    }
+ 
+     #[test]
+     fn action_error_preserves_numeric_ax_failure_without_content_in_diagnostics() {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -1357,6 +1357,7 @@
+     ticks: usize,
+     flags: CGEventFlags,
+     pixel_units: bool,
++    verify_point: impl Fn() -> anyhow::Result<()>,
+ ) -> anyhow::Result<()> {
+     use core_graphics::event::ScrollEventUnit;
+ 
+@@ -1366,6 +1367,7 @@
+     // the event is successfully posted to the target pid.
+     let primer_source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
++    verify_point()?;
+     post_mouse_moved_primer(
+         pid,
+         &primer_source,
+@@ -1435,6 +1437,9 @@
+         // The public per-PID queue preserves window routing without SkyLight's
+         // global activity tickle. Submit exactly once; queue availability is not
+         // evidence that a second transport is safe to replay.
++        // The primer or an earlier tick may already have affected the application.
++        // A changed hit stops the gesture and cannot be reported as cleanly refused.
++        verify_point().map_err(super::ax_actions::AxActionFailure::after_dispatch)?;
+         super::cancellation::gate().post(|| event.post_to_pid(pid))?;
+ 
+         super::cancellation::gate().pause(std::time::Duration::from_millis(30))?;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll.rs
+@@ -19,6 +19,14 @@
+ 
+ use super::ToolState;
+ 
++#[path = "scroll_viewport.rs"]
++mod scroll_viewport;
++
++fn viewport_refusal() -> ToolResult {
++    ToolResult::error("Cannot verify the visible text area in the observed window. Observe the window again and use coordinates inside the intended area if it is visible.")
++        .with_structured(serde_json::json!({"code":"stale_geometry", "effect":"refused"}))
++}
++
+ /// Per-notch pixel step for the wheel path. `page` rolls a screenful-ish chunk,
+ /// `line` a few text lines — tuned to feel like a real wheel notch. Runtime
+ /// tuning deferred (host is screen-recording); centralized here for one-line edits.
+@@ -27,6 +35,7 @@
+ 
+ /// Resolved pixel-wheel target in screen space, plus optional window-local
+ /// stamp + window id for backgrounded delivery.
++#[derive(Clone, Copy)]
+ struct WheelTarget {
+     screen_x: f64,
+     screen_y: f64,
+@@ -92,6 +101,7 @@
+             // schema — keeps the contract consistent across platforms.
+             "required": ["direction"],
+             "properties": {
++                "require_visible_scroll_area": {"type":"boolean","description":"Verify the retained AppKit text area, its scroll viewports and the window before a single vertical scroll."},
+                 "expected_window_bounds": {"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}},"required":["x","y","width","height"]},
+                 "coordinate_space": {"type":"string","enum":["screenshot_pixels","window_points"],"description":"Internal logical window points require expected_window_bounds and exact pid/window_id; default screenshot pixels."},
+                 "session": { "type": "string", "description": "For multi-call work, prefer a short public session label and repeat it on every call that accepts it. Omit it to use the authenticated transport's implicit lifecycle session." },
+@@ -155,6 +165,40 @@
+ 
+     async fn invoke(&self, args: Value) -> ToolResult {
+         use cua_driver_core::tool_args::ArgsExt;
++        let strict_viewport = args
++            .get("require_visible_scroll_area")
++            .and_then(Value::as_bool)
++            == Some(true);
++        let expected_frame = if strict_viewport {
++            if args.opt_str("scope").as_deref() == Some("desktop")
++                || args.get("window_id").is_none()
++                || args.opt_str("element_token").is_none()
++                || !matches!(
++                    args.get("amount").map(Value::as_u64),
++                    None | Some(Some(1..=50))
++                )
++                || !matches!(
++                    args.get("direction").and_then(Value::as_str),
++                    Some("up" | "down")
++                )
++                || ["x", "y", "element_index", "delta_x", "delta_y", "modifiers"]
++                    .iter()
++                    .any(|key| args.get(key).is_some())
++            {
++                return viewport_refusal();
++            }
++            let Some(bounds) = args.get("expected_window_bounds") else {
++                return viewport_refusal();
++            };
++            let [Some(x), Some(y), Some(w), Some(h)] =
++                ["x", "y", "width", "height"].map(|k| bounds.get(k).and_then(Value::as_f64))
++            else {
++                return viewport_refusal();
++            };
++            Some([x, y, w, h])
++        } else {
++            None
++        };
+         if args.opt_str("scope").as_deref() == Some("desktop")
+             && args.get("pid").is_none()
+             && args.get("window_id").is_none()
+@@ -242,6 +286,11 @@
+         };
+         let pre_focus_ptr: Option<usize> = pre_focus_guard.as_ref().map(|g| g.as_ptr());
+ 
++        let mut visible_target = None;
++        if strict_viewport && (pre_focus_guard.is_none() || window_id.is_none()) {
++            return viewport_refusal();
++        }
++
+         let mut _mutation_lease: Option<super::BackgroundMutationLease> = None;
+ 
+         // AppKit exposes vertical scroll-bar buttons beneath the text area's
+@@ -256,7 +305,7 @@
+         );
+         if let Some((semantic_direction, semantic_amount)) = semantic_axis {
+             if let (Some(element_guard), Some(wid)) = (pre_focus_guard.clone(), window_id) {
+-                if !delivery_mode.is_foreground() {
++                if strict_viewport || !delivery_mode.is_foreground() {
+                     if let Some(lease) = _mutation_lease.as_ref() {
+                         if let Err(refusal_result) = lease
+                             .gate_again(
+@@ -284,45 +333,62 @@
+                 }
+                 let direction_for_ax = semantic_direction.to_owned();
+                 let by_for_ax = by.clone();
+-                let foreground = delivery_mode.is_foreground();
+-                let ax_result =
+-                    tokio::task::spawn_blocking(move || -> anyhow::Result<(bool, bool)> {
+-                        if foreground {
+-                            let mut delivered = false;
+-                            let fronted = crate::input::skylight::with_foreground_assist(
+-                                pid as libc::pid_t,
+-                                wid,
+-                                || {
+-                                    delivered = unsafe {
+-                                        scroll_native_text_area(
+-                                            element_guard.as_ptr() as AXUIElementRef,
+-                                            &direction_for_ax,
+-                                            &by_for_ax,
+-                                            semantic_amount,
+-                                        )?
+-                                    };
+-                                    std::thread::sleep(std::time::Duration::from_millis(100));
+-                                    Ok(())
+-                                },
+-                            )?;
+-                            Ok((delivered, fronted))
+-                        } else {
+-                            Ok((
+-                                unsafe {
++                // An advertised AX scroll needs no activation. The strict route only
++                // uses foreground assistance for an explicitly authorized wheel.
++                let foreground = !strict_viewport && delivery_mode.is_foreground();
++                let ax_result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
++                    if let Some(frame) = expected_frame {
++                        let verified =
++                            unsafe { scroll_viewport::resolve(pid, wid, &element_guard, frame) }
++                                .ok_or_else(scroll_viewport::refusal)?;
++                        let sent = unsafe {
++                            scroll_advertised_action(
++                                verified.area.as_ptr() as AXUIElementRef,
++                                &direction_for_ax,
++                                &by_for_ax,
++                                semantic_amount,
++                                Some(&verified),
++                            )?
++                        };
++                        return Ok((sent, false, Some(verified)));
++                    }
++                    if foreground {
++                        let mut delivered = false;
++                        let fronted = crate::input::skylight::with_foreground_assist(
++                            pid as libc::pid_t,
++                            wid,
++                            || {
++                                delivered = unsafe {
+                                     scroll_native_text_area(
+                                         element_guard.as_ptr() as AXUIElementRef,
+                                         &direction_for_ax,
+                                         &by_for_ax,
+                                         semantic_amount,
+                                     )?
+-                                },
+-                                false,
+-                            ))
+-                        }
+-                    })
+-                    .await;
++                                };
++                                std::thread::sleep(std::time::Duration::from_millis(100));
++                                Ok(())
++                            },
++                        )?;
++                        Ok((delivered, fronted, None))
++                    } else {
++                        Ok((
++                            unsafe {
++                                scroll_native_text_area(
++                                    element_guard.as_ptr() as AXUIElementRef,
++                                    &direction_for_ax,
++                                    &by_for_ax,
++                                    semantic_amount,
++                                )?
++                            },
++                            false,
++                            None,
++                        ))
++                    }
++                })
++                .await;
+                 match ax_result {
+-                    Ok(Ok((true, fronted))) => {
++                    Ok(Ok((true, fronted, _))) => {
+                         return ToolResult::text(format!(
+                         "Submitted native macOS scroll {semantic_direction} by {by} × {semantic_amount} through AX; inspect the returned state to verify movement."
+                     ))
+@@ -332,7 +398,7 @@
+                         "effect": "unverifiable"
+                     }));
+                     }
+-                    Ok(Ok((false, _))) => {}
++                    Ok(Ok((false, _, target))) => visible_target = target,
+                     Ok(Err(error)) => {
+                         return crate::input::ax_actions::action_failure_result(
+                             error,
+@@ -405,7 +471,12 @@
+         };
+ 
+         // Resolve a screen-space wheel target, if a target was supplied.
+-        let wheel_target: Option<WheelTarget> = if let Some(element_ptr) = pre_focus_ptr {
++        let wheel_target: Option<WheelTarget> = if strict_viewport {
++            let Some(verified) = visible_target.as_ref() else {
++                return viewport_refusal();
++            };
++            Some(verified.point)
++        } else if let Some(element_ptr) = pre_focus_ptr {
+             // Revealing an element is itself an AX mutation. Prove that the
+             // cached element still belongs to the exact requested window before
+             // AXScrollToVisible for every direction, then keep the lease for the
+@@ -617,6 +688,11 @@
+                                 ticks,
+                                 scroll_flags,
+                                 pixel_units,
++                                || {
++                                    visible_target
++                                        .as_ref()
++                                        .map_or(Ok(()), scroll_viewport::Verified::recheck)
++                                },
+                             )
+                         };
+                         // Foreground rung: brief front → wheel → restore prior frontmost.
+@@ -664,6 +740,14 @@
+                             "restore_status": if fg { "unobservable" } else { "not-needed" } }
+                     }))
+                 }
++                Ok(Err(error))
++                    if !fg
++                        && error
++                            .downcast_ref::<crate::input::ax_actions::AxActionFailure>()
++                            .is_some_and(|e| !e.attempted) =>
++                {
++                    viewport_refusal()
++                }
+                 Ok(Err(_)) => wheel_failure_result("pixel_dispatch_failed", fg),
+                 Err(_) => wheel_failure_result("action_task_failed", fg),
+             };
+@@ -804,6 +888,7 @@
+     direction: &str,
+     by: &str,
+     amount: usize,
++    viewport: Option<&scroll_viewport::Verified>,
+ ) -> anyhow::Result<bool> {
+     let (attribute, action, page_action) = match direction {
+         "down" => ("AXVerticalScrollBar", "AXIncrement", "AXScrollDownByPage"),
+@@ -857,15 +942,48 @@
+             {
+                 return Ok(false);
+             }
+-            for _ in 0..amount.max(1) {
+-                crate::input::ax_actions::perform_ax_action(target.as_ptr(), action)?;
+-                crate::input::cancellation::gate().pause(std::time::Duration::from_millis(30))?;
++            for index in 0..amount.max(1) {
++                let check_and_send = || -> anyhow::Result<()> {
++                    if let Some(viewport) = viewport {
++                        viewport.recheck()?;
++                        if action == page_action && !viewport.owns_page_action(&target) {
++                            return Err(scroll_viewport::refusal().into());
++                        }
++                    }
++                    if action != page_action
++                        && !scroll_viewport::is_owned_scrollbar(
++                            element,
++                            ptr,
++                            attribute,
++                            target.as_ptr() as AXUIElementRef,
++                        )
++                    {
++                        return Err(
++                            crate::input::ax_actions::AxActionFailure::refused_with_code(
++                                "stale_target",
++                                "The scrollbar does not belong to the addressed scroll area.",
++                            )
++                            .into(),
++                        );
++                    }
++                    crate::input::ax_actions::perform_ax_action(target.as_ptr(), action)
++                };
++                check_and_send().map_err(|error| {
++                    if index == 0 {
++                        error
++                    } else {
++                        crate::input::ax_actions::AxActionFailure::after_dispatch(error).into()
++                    }
++                })?;
++                crate::input::cancellation::gate()
++                    .pause(std::time::Duration::from_millis(30))
++                    .map_err(crate::input::ax_actions::AxActionFailure::after_dispatch)?;
+             }
+             return Ok(true);
+         }
+         // A nested scroll area without a semantic actuator must use a wheel
+         // at its own point; never replace it with an outer area's scrollbar.
+-        if role.as_deref() == Some("AXScrollArea") {
++        if viewport.is_some() || role.as_deref() == Some("AXScrollArea") {
+             return Ok(false);
+         }
+         let Some(parent) = copy_element_attr(ptr, "AXParent") else {
+@@ -883,7 +1001,7 @@
+     by: &str,
+     amount: usize,
+ ) -> anyhow::Result<bool> {
+-    if scroll_advertised_action(element, direction, by, amount)? {
++    if scroll_advertised_action(element, direction, by, amount, None)? {
+         return Ok(true);
+     }
+     if !matches!(direction, "up" | "down")
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll_viewport.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll_viewport.rs
+new file mode 100644
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/scroll_viewport.rs
+@@ -0,0 +1,259 @@
++use crate::ax::bindings::{
++    ax_get_window_id, copy_element_attr, copy_string_attr, element_at_screen_position,
++    element_screen_rect, AXUIElementRef,
++};
++use crate::ax::cache::RetainedElement;
++use core_foundation::base::{CFEqual, CFRelease, CFTypeRef};
++
++#[derive(Clone, Copy)]
++struct Clip {
++    left: f64,
++    top: f64,
++    right: f64,
++    bottom: f64,
++}
++
++impl Clip {
++    fn from_frame([x, y, w, h]: [f64; 4]) -> Option<Self> {
++        let right = x + w;
++        let bottom = y + h;
++        ([x, y, right, bottom].into_iter().all(f64::is_finite) && x < right && y < bottom)
++            .then_some(Self {
++                left: x,
++                top: y,
++                right,
++                bottom,
++            })
++    }
++
++    fn intersect(self, other: Self) -> Option<Self> {
++        let clip = Self {
++            left: self.left.max(other.left),
++            top: self.top.max(other.top),
++            right: self.right.min(other.right),
++            bottom: self.bottom.min(other.bottom),
++        };
++        (clip.left < clip.right && clip.top < clip.bottom).then_some(clip)
++    }
++
++    fn hit_point(self) -> Option<(f64, f64)> {
++        // AX hit-testing accepts f32. Post at exactly the point it tested,
++        // and reject a midpoint rounded onto the edge of a very thin clip.
++        let x = f64::from(self.left.midpoint(self.right) as f32);
++        let y = f64::from(self.top.midpoint(self.bottom) as f32);
++        (self.left < x && x < self.right && self.top < y && y < self.bottom).then_some((x, y))
++    }
++}
++
++enum Ancestor<T> {
++    ScrollArea(T, [f64; 4]),
++    Window(u32),
++    Layout,
++}
++
++fn viewport_hit<T>(
++    wid: u32,
++    window: [f64; 4],
++    document: [f64; 4],
++    ancestors: impl Iterator<Item = Ancestor<T>>,
++    hits_document: impl FnOnce(f64, f64) -> bool,
++) -> Option<((f64, f64), T)> {
++    let mut clip = Clip::from_frame(window)?.intersect(Clip::from_frame(document)?)?;
++    let mut nearest_area = None;
++    for ancestor in ancestors.take(32) {
++        match ancestor {
++            Ancestor::ScrollArea(area, frame) => {
++                nearest_area.get_or_insert(area);
++                clip = clip.intersect(Clip::from_frame(frame)?)?;
++            }
++            Ancestor::Window(actual) => {
++                let nearest = nearest_area?;
++                let (x, y) = clip.hit_point()?;
++                return (actual == wid && hits_document(x, y)).then_some(((x, y), nearest));
++            }
++            Ancestor::Layout => {}
++        }
++    }
++    None
++}
++
++unsafe fn adopt(element: AXUIElementRef) -> RetainedElement {
++    let retained = RetainedElement::retain(element as usize);
++    CFRelease(element as CFTypeRef);
++    retained
++}
++
++unsafe fn same_element(left: &RetainedElement, right: &RetainedElement) -> bool {
++    CFEqual(left.as_ptr() as CFTypeRef, right.as_ptr() as CFTypeRef) != 0
++}
++
++unsafe fn nearest_area(element: AXUIElementRef) -> Option<RetainedElement> {
++    let mut current = RetainedElement::retain(element as usize);
++    for _ in 0..32 {
++        let ptr = current.as_ptr() as AXUIElementRef;
++        match copy_string_attr(ptr, "AXRole")?.as_str() {
++            "AXScrollArea" => return Some(current),
++            "AXWindow" | "AXSheet" | "AXApplication" => return None,
++            _ => current = adopt(copy_element_attr(ptr, "AXParent")?),
++        }
++    }
++    None
++}
++
++pub(super) unsafe fn is_owned_scrollbar(
++    origin: AXUIElementRef,
++    attribute_owner: AXUIElementRef,
++    attribute: &str,
++    bar: AXUIElementRef,
++) -> bool {
++    copy_string_attr(bar, "AXRole").as_deref() == Some("AXScrollBar")
++        && copy_element_attr(attribute_owner, attribute)
++            .is_some_and(|live| CFEqual(adopt(live).as_ptr() as CFTypeRef, bar as CFTypeRef) != 0)
++        && nearest_area(origin)
++            .zip(nearest_area(bar))
++            .is_some_and(|(owner, area)| same_element(&owner, &area))
++}
++
++pub(super) struct Verified {
++    pub(super) point: super::WheelTarget,
++    pub(super) area: RetainedElement,
++    document: RetainedElement,
++    pid: i32,
++    wid: u32,
++    bounds: [f64; 4],
++}
++
++impl Verified {
++    pub(super) fn owns_page_action(&self, target: &RetainedElement) -> bool {
++        unsafe { same_element(&self.area, target) }
++    }
++
++    pub(super) fn recheck(&self) -> anyhow::Result<()> {
++        let same = unsafe {
++            resolve(self.pid, self.wid, &self.document, self.bounds).is_some_and(|live| {
++                live.point.screen_x == self.point.screen_x
++                    && live.point.screen_y == self.point.screen_y
++                    && same_element(&self.area, &live.area)
++            })
++        };
++        if !same {
++            return Err(refusal().into());
++        }
++        Ok(())
++    }
++}
++
++pub(super) fn refusal() -> crate::input::ax_actions::AxActionFailure {
++    crate::input::ax_actions::AxActionFailure::refused_with_code("stale_geometry", "Cannot verify the visible text area in the observed window. Observe the window again and use coordinates inside the intended area if visible.")
++}
++
++/// Resolve an AppKit document through its real AX parents, irrespective of
++/// which layout nodes the public snapshot elided. A PID-scoped hit can still
++/// be a sibling window or a different view over the same frame. Require the
++/// hit to be this exact document, and never reveal or focus it to get a hit.
++pub(super) unsafe fn resolve(
++    pid: i32,
++    wid: u32,
++    document: &RetainedElement,
++    expected: [f64; 4],
++) -> Option<Verified> {
++    let window = crate::windows::input_window_info_by_id(wid)?;
++    let b = window.bounds;
++    let live = [b.x, b.y, b.width, b.height];
++    if window.pid != pid
++        || window.on_screen_evidence != Some(true)
++        || window.on_current_space != Some(true)
++        || live != expected
++    {
++        return None;
++    }
++    let target = document.as_ptr() as AXUIElementRef;
++    if copy_string_attr(target, "AXRole").as_deref() != Some("AXTextArea")
++        || crate::ax::exact_target::element_window_id(target) != Some(wid)
++    {
++        return None;
++    }
++    let mut current = document.clone();
++    let parents = std::iter::from_fn(|| {
++        current = adopt(copy_element_attr(
++            current.as_ptr() as AXUIElementRef,
++            "AXParent",
++        )?);
++        let ptr = current.as_ptr() as AXUIElementRef;
++        Some(match copy_string_attr(ptr, "AXRole")?.as_str() {
++            "AXScrollArea" => Ancestor::ScrollArea(current.clone(), element_screen_rect(ptr)?),
++            "AXWindow" | "AXSheet" => Ancestor::Window(ax_get_window_id(ptr)?),
++            "AXApplication" | "AXWebArea" => return None,
++            _ => Ancestor::Layout,
++        })
++    });
++    let ((x, y), area) = viewport_hit(wid, live, element_screen_rect(target)?, parents, |x, y| {
++        element_at_screen_position(pid, x, y)
++            .is_some_and(|hit| CFEqual(adopt(hit).as_ptr() as CFTypeRef, target as CFTypeRef) != 0)
++    })?;
++    Some(Verified {
++        point: super::WheelTarget {
++            screen_x: x,
++            screen_y: y,
++            win_local: Some((x - b.x, y - b.y)),
++            wid: Some(wid),
++        },
++        area,
++        document: document.clone(),
++        pid,
++        wid,
++        bounds: live,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn document_midpoint_below_window_uses_intersection_of_all_viewports() {
++        let window = [20.0, 508.0, 440.0, 482.0];
++        let document = [40.0, 715.0, 395.0, 1680.0];
++        assert_eq!(
++            Clip::from_frame(document).unwrap().hit_point(),
++            Some((237.5, 1555.0))
++        );
++        let parents = [
++            Ancestor::ScrollArea("inner", [35.5, 721.0, 390.0, 220.0]),
++            Ancestor::Layout,
++            Ancestor::ScrollArea("outer", [32.0, 700.0, 406.0, 150.5]),
++            Ancestor::Window(12),
++        ];
++        let route = viewport_hit(12, window, document, parents.into_iter(), |x, y| {
++            (x, y) == (232.75, 785.75)
++        });
++        assert_eq!(route, Some(((232.75, 785.75), "inner")));
++    }
++
++    #[test]
++    fn require_true_scroll_ancestry_exact_window_and_corresponding_hit() {
++        let window = [0.0, 0.0, 300.0, 200.0];
++        let doc = [10.0, 50.0, 200.0, 3000.0];
++        let area = || Ancestor::ScrollArea(1, [10.0, 50.0, 200.0, 70.0]);
++        for (parents, hit) in [
++            (vec![Ancestor::Layout, Ancestor::Window(12)], true),
++            (vec![area(), Ancestor::Window(13)], true),
++            (vec![area()], true),
++            (vec![area(), Ancestor::Window(12)], false),
++        ] {
++            assert!(viewport_hit(12, window, doc, parents.into_iter(), |_, _| hit).is_none());
++        }
++    }
++
++    #[test]
++    fn empty_or_unrepresentable_clips_never_supply_a_point() {
++        let viewport = Clip::from_frame([-300.5, 100.25, 20.0, 10.0]).unwrap();
++        for y in [110.25, 111.0] {
++            let document = Clip::from_frame([-300.5, y, 20.0, 500.0]).unwrap();
++            assert!(viewport.intersect(document).is_none());
++        }
++        let thin = Clip::from_frame([-300.5, 106.0, 1e-12, 1.0]).unwrap();
++        assert!(thin.hit_point().is_none());
++        assert!(Clip::from_frame([f64::NAN, 0.0, 2.0, 4.0]).is_none());
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+--- a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+@@ -720,7 +720,7 @@
+         .expect("daemon metadata is serializable");
+     #[cfg(target_os = "macos")]
+     {
+-        metadata["synara_native_revision"] = serde_json::json!(40);
++        metadata["synara_native_revision"] = serde_json::json!(49);
+     }
+     DaemonResponse::ok(metadata)
+ }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -141,7 +141,176 @@
+     order.iter().copied().find(|action| supports(action))
+ }
+ 
+-unsafe fn invoke_path(pid: i32, path: &[String]) -> Result<(), String> {
++/// Return true only for a readable AX element, false only for explicit AXNoValue.
++/// Timeout, revoked permission, an unsupported attribute or a malformed value
++/// cannot authorize a foreground excursion.
++fn menu_bar_available(pid: i32) -> Result<bool, String> {
++    use crate::ax::bindings::{AXUIElementCopyAttributeValue, AXUIElementGetTypeID};
++    use core_foundation::{
++        base::{CFGetTypeID, TCFType},
++        string::CFString,
++    };
++    unsafe {
++        let app = AXUIElementCreateApplication(pid);
++        if app.is_null() {
++            return Err("invoke_menu: inaccessible target process".into());
++        }
++        let mut value: CFTypeRef = std::ptr::null();
++        let setup = AXUIElementSetMessagingTimeout(app, 0.12);
++        let code = if setup == kAXErrorSuccess {
++            let attribute = CFString::new("AXMenuBar");
++            AXUIElementCopyAttributeValue(app, attribute.as_concrete_TypeRef(), &mut value)
++        } else {
++            setup
++        };
++        let valid = !value.is_null() && CFGetTypeID(value) == AXUIElementGetTypeID();
++        if !value.is_null() {
++            CFRelease(value);
++        }
++        CFRelease(app as CFTypeRef);
++        root_available(code, !value.is_null(), valid)
++    }
++}
++
++fn root_available(code: i32, has_value: bool, is_element: bool) -> Result<bool, String> {
++    use crate::ax::bindings::kAXErrorNoValue;
++    if code == kAXErrorSuccess && is_element {
++        return Ok(true);
++    }
++    if code == kAXErrorNoValue && !has_value {
++        return Ok(false);
++    }
++    Err(format!(
++        "invoke_menu: AXMenuBar read inconclusive (AX error {code})"
++    ))
++}
++
++extern "C" {
++    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
++}
++
++struct MenuOwner {
++    pid: i32,
++    bundle: String,
++}
++impl MenuOwner {
++    fn check(&self) -> Result<(), String> {
++        if crate::apps::bundle_id_for_pid(self.pid).as_deref() == Some(self.bundle.as_str()) {
++            Ok(())
++        } else {
++            Err("invoke_menu: menu process identity changed".into())
++        }
++    }
++}
++
++type MenuRestore = crate::input::skylight::BackgroundFocusRestore;
++
++/// Select a restoration anchor, never an execution window. With no key window,
++/// the sole owned window or an explicitly windowless process can be proven.
++fn menu_restore_anchor(key: Option<u32>, owned: &[u32]) -> Option<u32> {
++    match (key, owned) {
++        (Some(window), windows) if windows.contains(&window) => Some(window),
++        (None, [only]) => Some(*only),
++        (None, []) => Some(0),
++        _ => None,
++    }
++}
++
++fn capture_menu_restore(
++    target: &MenuOwner,
++    expected: Option<&str>,
++    owned: &[u32],
++) -> Result<MenuRestore, String> {
++    let unavailable =
++        || "invoke_menu: cannot prove foreground ownership before the menu".to_owned();
++    target.check()?;
++    let key = crate::ax::bindings::focused_window_id_for_restore(
++        target.pid,
++        std::time::Instant::now() + Duration::from_millis(100),
++    )
++    .map_err(|_| unavailable())?;
++    let anchor = menu_restore_anchor(key, owned).ok_or_else(unavailable)?;
++    let guard = MenuRestore::capture(target.pid, anchor).ok_or_else(unavailable)?;
++    if expected != Some(format!("cua:{}:{}", guard.prior_pid, guard.prior_window_id).as_str())
++        || !guard.menu_prior_is_current()
++    {
++        return Err(unavailable());
++    }
++    Ok(guard)
++}
++
++#[derive(Debug, PartialEq, Eq)]
++enum RootPlan {
++    Invoke,
++    Wait,
++    Activate,
++}
++fn root_plan(readable: bool, already_frontmost: bool) -> RootPlan {
++    if readable {
++        RootPlan::Invoke
++    } else if already_frontmost {
++        RootPlan::Wait
++    } else {
++        RootPlan::Activate
++    }
++}
++
++fn wait_for_root(target: &MenuOwner) -> Result<(), String> {
++    let deadline = std::time::Instant::now() + Duration::from_millis(400);
++    loop {
++        crate::input::cancellation::gate()
++            .ensure_active()
++            .map_err(|e| e.to_string())?;
++        target.check()?;
++        if crate::apps::frontmost_pid() == Some(target.pid) && menu_bar_available(target.pid)? {
++            return Ok(());
++        }
++        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
++        if remaining.is_zero() {
++            return Err("invoke_menu: no readable menu bar after preparation".into());
++        }
++        std::thread::sleep(remaining.min(Duration::from_millis(25)));
++    }
++}
++
++fn activate_for_menu(target: &MenuOwner, restore: &mut MenuRestore) -> Result<(), String> {
++    crate::input::cancellation::gate()
++        .post(|| {
++            target.check()?;
++            if !restore.menu_prior_is_current() {
++                return Err("invoke_menu: foreground owner changed before activation".to_owned());
++            }
++            restore.arm();
++            if !crate::apps::activate_pid(target.pid) {
++                return Err("invoke_menu: activation was not accepted".into());
++            }
++            Ok(())
++        })
++        .map_err(|e| e.to_string())?
++}
++
++fn menu_failure(message: String, submitted: bool, restore_failed: bool) -> ToolResult {
++    if !submitted && !restore_failed {
++        return refusal(message);
++    }
++    let code = if restore_failed {
++        "focus_restore_failed"
++    } else {
++        "menu_dispatch_uncertain"
++    };
++    ToolResult::error(message.clone()).with_structured(serde_json::json!({
++        "effect":"dispatched-unknown", "code":code, "message":message
++    }))
++}
++
++unsafe fn invoke_path(
++    pid: i32,
++    path: &[String],
++    target_owner: Option<&MenuOwner>,
++    needs_front: bool,
++    submitted: &AtomicBool,
++    mut restore: Option<&mut MenuRestore>,
++) -> Result<(), String> {
+     let app = AXUIElementCreateApplication(pid);
+     if app.is_null() {
+         return Err("invoke_menu: target application is unavailable".into());
+@@ -175,8 +344,38 @@
+                     return Err(error);
+                 }
+             };
+-            let error = perform_action(target, action);
++            let verdict = crate::input::cancellation::gate().post_ax(target as usize, || {
++                if let Some(owner) = target_owner {
++                    owner.check()?;
++                    let mut actual_pid = 0;
++                    if AXUIElementGetPid(target, &mut actual_pid) != kAXErrorSuccess
++                        || actual_pid != owner.pid
++                    {
++                        return Err(
++                            "invoke_menu: menu element belongs to another process".to_owned()
++                        );
++                    }
++                    if needs_front && crate::apps::frontmost_pid() != Some(owner.pid) {
++                        return Err(
++                            "invoke_menu: foreground owner changed before action".to_owned()
++                        );
++                    }
++                }
++                if let Some(guard) = restore.as_deref_mut() {
++                    if needs_front && !guard.menu_focus_owned(true) {
++                        return Err("invoke_menu: foreground handoff before the menu action".into());
++                    }
++                    // A readable background menu has no mandatory restoration anchor.
++                    // Arm its optional cleanup only while the proven prior owner holds focus.
++                    if needs_front || guard.menu_prior_is_current() {
++                        guard.arm();
++                    }
++                }
++                submitted.store(true, Ordering::Release);
++                Ok(perform_action(target, action))
++            });
+             CFRelease(target as CFTypeRef);
++            let error = verdict.map_err(|e| e.to_string())??;
+             if error != kAXErrorSuccess {
+                 return Err(format!(
+                     "invoke_menu: native action for path segment {depth} failed with AX error {error}"
+@@ -448,6 +647,12 @@
+             Err(error) => return refusal(error),
+         };
+ 
++        let expected_bundle = input.foreground_menu_bundle;
++        let expected_window = input.foreground_restore_window;
++        let submitted = Arc::new(AtomicBool::new(false));
++        let progress = Arc::clone(&submitted);
++        let lost_restore = Arc::new(AtomicBool::new(false));
++        let restore_status = Arc::clone(&lost_restore);
+         let outcome = tokio::task::spawn_blocking(move || {
+             let result = match scope {
+                 MenuScope::ExactWindow(window_id) => {
+@@ -456,8 +661,9 @@
+                         prior_frontmost.and_then(crate::ax::bindings::focused_window_id_of_pid);
+                     let needs_activation = prior_frontmost != Some(pid);
+ 
+-                    let result = focus_exact_window(pid, window_id)
+-                        .and_then(|()| unsafe { invoke_path(pid, &path) });
++                    let result = focus_exact_window(pid, window_id).and_then(|()| unsafe {
++                        invoke_path(pid, &path, None, false, &progress, None)
++                    });
+ 
+                     // Restore the exact prior key window when one was
+                     // observable, including across applications. Falling back
+@@ -478,12 +684,59 @@
+                     }
+                     result
+                 }
+-                // Application-level path: resolve the live AXMenuBar from the
+-                // application element for every hop and invoke without any
+-                // window focus, raise, or activation. This is the only
+-                // route for an app that has no windows; the earlier refusal
+-                // ("window_id does not belong to pid") is not reachable here.
+-                MenuScope::Application => unsafe { invoke_path(pid, &path) },
++                MenuScope::Application => {
++                    let owner = expected_bundle.map(|bundle| MenuOwner { pid, bundle });
++                    let Some(owner) = owner else {
++                        return unsafe { invoke_path(pid, &path, None, false, &progress, None) };
++                    };
++                    owner.check()?;
++                    let frontmost = crate::apps::frontmost_pid() == Some(owner.pid);
++                    let plan = root_plan(menu_bar_available(owner.pid)?, frontmost);
++                    let mut guard = match plan {
++                        RootPlan::Activate => Some(capture_menu_restore(
++                            &owner,
++                            expected_window.as_deref(),
++                            &owned_window_ids,
++                        )?),
++                        RootPlan::Invoke | RootPlan::Wait if expected_window.is_some() => capture_menu_restore(
++                            &owner,
++                            expected_window.as_deref(),
++                            &owned_window_ids,
++                        )
++                        .ok(),
++                        _ => None,
++                    };
++                    let prepared = match plan {
++                        RootPlan::Invoke => Ok(false),
++                        RootPlan::Wait => wait_for_root(&owner).map(|()| true),
++                        RootPlan::Activate => activate_for_menu(
++                            &owner,
++                            guard.as_mut().expect("required restoration guard"),
++                        )
++                        .and_then(|()| wait_for_root(&owner))
++                        .map(|()| true),
++                    };
++                    let result = prepared.and_then(|required_front| unsafe {
++                        invoke_path(
++                            pid,
++                            &path,
++                            Some(&owner),
++                            required_front,
++                            &progress,
++                            guard.as_mut(),
++                        )
++                    });
++                    if let Some(mut guard) = guard {
++                        let status = guard.restore_menu();
++                        if !matches!(status, "restored" | "not-needed") {
++                            restore_status.store(true, Ordering::Release);
++                            return Err(format!(
++                                "invoke_menu: original foreground restoration {status}"
++                            ));
++                        }
++                    }
++                    result
++                }
+             };
+             result
+         })
+@@ -507,8 +760,8 @@
+                 .build()
+                 .expect("invoke_menu record is valid"),
+             ),
+-            Ok(Err(error)) => refusal(error),
+-            Err(error) => refusal(format!("invoke_menu: blocking task failed: {error}")),
++            Ok(Err(error)) => menu_failure(error,submitted.load(Ordering::Acquire),lost_restore.load(Ordering::Acquire)),
++            Err(error) => menu_failure(format!("invoke_menu: blocking task failed: {error}"),true,false),
+         }
+     }
+ }
+@@ -516,6 +769,52 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn only_explicit_missing_root_permits_an_excursion() {
++        use crate::ax::bindings::{
++            kAXErrorAttributeUnsupported, kAXErrorCannotComplete, kAXErrorNoValue,
++        };
++        assert_eq!(root_available(kAXErrorSuccess, true, true), Ok(true));
++        assert_eq!(root_available(kAXErrorNoValue, false, false), Ok(false));
++        for (code, valid) in [
++            (kAXErrorNoValue, true),
++            (kAXErrorSuccess, false),
++            (kAXErrorCannotComplete, false),
++            (kAXErrorAttributeUnsupported, false),
++        ] {
++            assert!(root_available(code, valid, valid).is_err());
++        }
++    }
++    #[test]
++    fn readable_application_menus_need_no_restoration_anchor() {
++        for (key, windows, front) in [(None, vec![], true), (None, vec![1, 2], false)] {
++            assert_eq!(root_plan(true, front), RootPlan::Invoke);
++            assert!(key.is_none_or(|w| windows.contains(&w)));
++        }
++        assert_eq!(root_plan(false, true), RootPlan::Wait);
++        assert_eq!(root_plan(false, false), RootPlan::Activate);
++    }
++    #[test]
++    fn restoration_anchors_are_unique_and_never_select_a_menu_window() {
++        assert_eq!(menu_restore_anchor(Some(2), &[1, 2]), Some(2));
++        assert_eq!(menu_restore_anchor(None, &[1, 2]), None);
++        assert_eq!(menu_restore_anchor(None, &[]), Some(0));
++        assert_eq!(menu_restore_anchor(Some(3), &[1, 2]), None);
++        assert_eq!(menu_restore_anchor(None, &[7]), Some(7));
++    }
++    #[test]
++    fn partial_menu_and_restoration_failures_are_uncertain() {
++        for (posted, restore, code) in [
++            (true, false, "menu_dispatch_uncertain"),
++            (false, true, "focus_restore_failed"),
++        ] {
++            let result =
++                serde_json::to_value(menu_failure("fixture".into(), posted, restore)).unwrap();
++            assert_eq!(result["structuredContent"]["code"], code);
++            assert_eq!(result["structuredContent"]["effect"], "dispatched-unknown");
++        }
++    }
+ 
+     #[test]
+     fn path_normalization_rejects_empty_segments() {
+diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/inputs.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/inputs.rs
+--- a/libs/cua-driver/rust/crates/cua-driver-contract/src/inputs.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/inputs.rs
+@@ -556,6 +556,12 @@
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     #[schemars(schema_with = "optional_positive_integer_schema")]
+     pub window_id: Option<u64>,
++    /// Host-proven, explicitly foreground application target. Omitted by older hosts.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub foreground_menu_bundle: Option<String>,
++    /// Prior front window captured by the foreground manager, re-proven natively.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub foreground_restore_window: Option<String>,
+     #[schemars(schema_with = "menu_path_schema")]
+     pub path: Vec<String>,
+     /// For multi-call work, prefer a short public session label and repeat it on every call that
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+@@ -722,7 +722,13 @@
+         let mut prior_psn = [0u8; 8];
+         let mut target_psn = [0u8; 8];
+         if !get_process_psn_for_window(prior_window_id, prior_pid, &mut prior_psn)
+-            || !get_process_psn_for_window(target_window_id, target_pid, &mut target_psn)
++            || !(if target_window_id == 0 {
++                // An explicitly windowless app has no WindowServer window to resolve.
++                let lookup = get_process_for_pid_fn()?;
++                unsafe { lookup(target_pid, target_psn.as_mut_ptr().cast()) == 0 }
++            } else {
++                get_process_psn_for_window(target_window_id, target_pid, &mut target_psn)
++            })
+         {
+             return None;
+         }
+@@ -743,6 +749,32 @@
+             target_psn,
+             armed: false,
+         })
++    }
++
++    pub(crate) fn menu_prior_is_current(&self) -> bool {
++        let deadline = std::time::Instant::now() + BACKGROUND_FOCUS_BUDGET;
++        self.observe(deadline).is_ok_and(|o| {
++            o.stamp.process == self.prior_psn && o.focused_window == Some(self.prior_window_id)
++        })
++    }
++
++    pub(crate) fn menu_focus_owned(&self, target_must_be_front: bool) -> bool {
++        let deadline = std::time::Instant::now() + BACKGROUND_FOCUS_BUDGET;
++        self.observe(deadline).is_ok_and(|o| {
++            (!target_must_be_front
++                && o.stamp.process == self.prior_psn
++                && o.focused_window == Some(self.prior_window_id))
++                || (o.stamp.process == self.target_psn
++                    && o.focused_window.unwrap_or(0) == self.target_window_id)
++        })
++    }
++
++    pub(crate) fn restore_menu(&mut self) -> &'static str {
++        if self.armed && self.menu_prior_is_current() {
++            self.armed = false;
++            return "not-needed";
++        }
++        self.restore()
+     }
+ 
+     pub fn needs_activation(&self) -> bool {
+diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/desktop.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/desktop.rs
+--- a/libs/cua-driver/rust/crates/cua-driver-contract/src/desktop.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/desktop.rs
+@@ -229,7 +229,7 @@
+ fn invoke_menu() -> ToolContract {
+     contract::<InvokeMenuInput, ActionResult>(
+         "invoke_menu",
+-        "Resolve an exact application-menu path one live native level at a time and invoke its final item through accessibility APIs. Pass window_id to validate one exact window's focus-sensitive menu state first; omit it to resolve from the application-level menu bar without targeting, focusing or raising any window (this is the path for an application that has no windows). Missing, ambiguous, disabled, or structurally mismatched segments fail closed; this tool never falls back to pixels.",
++        "Resolve an exact application-menu path one live native level at a time and invoke its final item through accessibility APIs. Pass window_id to validate one exact window's focus-sensitive menu state first; omit it to resolve from the application-level menu bar without selecting a window (including windowless apps). An explicitly authorized foreground host may activate the exact process to acquire a missing menu bar and restore the previous focus. Missing, ambiguous, disabled, or structurally mismatched segments fail closed; this tool never falls back to pixels.",
+         &["menu.path.invoke", "accessibility.menu.native"],
+         ToolAnnotations {
+             read_only: false,
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+@@ -207,13 +207,21 @@
+ /// Observed application keyboard window. Missing AX metadata stays unknown.
+ /// The caller must cross-check the id against the same PID's WindowServer rows.
+ pub fn keyboard_focused_window_id(pid: i32) -> Option<u32> {
++    app_window_id(pid, "AXFocusedWindow")
++}
++
++pub(crate) fn main_window_id(pid: i32) -> Option<u32> {
++    app_window_id(pid, "AXMainWindow")
++}
++
++fn app_window_id(pid: i32, attribute: &str) -> Option<u32> {
+     unsafe {
+         let app = AXUIElementCreateApplication(pid);
+         if app.is_null() {
+             return None;
+         }
+         super::bindings::AXUIElementSetMessagingTimeout(app, 0.05);
+-        let window = copy_element_attr(app, "AXFocusedWindow");
++        let window = copy_element_attr(app, attribute);
+         CFRelease(app as CFTypeRef);
+         window.and_then(|window| {
+             let id = ax_get_window_id(window);
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs
+@@ -37,6 +37,10 @@
+                     "type": "boolean",
+                     "description": "When true, drop windows not on the current Space. Default false."
+                 },
++                "app_window_bundle_id": {
++                    "type": "string",
++                    "description": "With pid, resolve that bundle’s focused or main window without activating it."
++                },
+                 "include_keyboard_focus": {
+                     "type": "boolean",
+                     "default": false,
+@@ -63,6 +67,13 @@
+         let pid_filter: Option<i32> = args.opt_i64("pid").map(|v| v as i32);
+         let on_screen_only = args.bool_or("on_screen_only", false);
+         let include_keyboard_focus = args.bool_or("include_keyboard_focus", false);
++        let app_window_bundle = args
++            .get("app_window_bundle_id")
++            .and_then(Value::as_str)
++            .map(str::to_owned);
++        if app_window_bundle.is_some() && !pid_filter.is_some_and(|pid| pid > 0) {
++            return ToolResult::error("app_window_bundle_id requires a positive pid.");
++        }
+ 
+         let enumeration = if on_screen_only {
+             crate::windows::visible_windows_with_space_snapshot()
+@@ -74,6 +85,37 @@
+ 
+         if let Some(pid) = pid_filter {
+             windows.retain(|w| w.pid == pid);
++        }
++
++        let mut app_window_id = None;
++        if let (Some(pid), Some(bundle)) = (pid_filter, app_window_bundle) {
++            let overlay = crate::cursor::overlay::overlay_window_id();
++            let candidates: Vec<_> = windows
++                .iter()
++                .filter(|window| Some(window.window_id) != overlay)
++                .map(|window| window.window_id)
++                .collect();
++            let read = tokio::task::spawn_blocking(move || {
++                let same_app = || {
++                    crate::apps::bundle_id_for_pid(pid)
++                        .is_some_and(|id| id.eq_ignore_ascii_case(&bundle))
++                };
++                if !same_app() {
++                    return None;
++                }
++                let id = choose_app_window(
++                    &candidates,
++                    crate::ax::exact_target::keyboard_focused_window_id(pid),
++                    || crate::ax::exact_target::main_window_id(pid),
++                );
++                if same_app() { id } else { None }
++            });
++            app_window_id = match read.await {
++                Ok(id) => id,
++                Err(error) => {
++                    return ToolResult::error(format!("App window observation failed: {error}"))
++                }
++            };
+         }
+ 
+         let windows_json = if include_keyboard_focus {
+@@ -101,13 +143,26 @@
+             )
+         };
+ 
+-        ToolResult::text(format!("Found {} window(s).", windows_json.len())).with_structured(
+-            serde_json::json!({
+-                "windows": windows_json,
+-                "current_space_id": current_space_id
+-            }),
+-        )
+-    }
++        let mut result = serde_json::json!({
++            "windows": windows_json,
++            "current_space_id": current_space_id
++        });
++        if let Some(id) = app_window_id {
++            result["app_window_id"] = Value::from(id);
++        }
++        ToolResult::text(format!("Found {} window(s).", windows_json.len()))
++            .with_structured(result)
++    }
++}
++
++fn choose_app_window(
++    candidates: &[u32],
++    focused: Option<u32>,
++    read_main: impl FnOnce() -> Option<u32>,
++) -> Option<u32> {
++    focused
++        .filter(|id| candidates.contains(id))
++        .or_else(|| read_main().filter(|id| candidates.contains(id)))
+ }
+ 
+ fn window_records_with_keyboard_focus(
+@@ -195,6 +250,17 @@
+             on_current_space: Some(true),
+             space_ids: Some(vec![1]),
+         }
++    }
++
++    #[test]
++    fn app_window_prefers_known_focus_then_known_main() {
++        let ids = [42, 43];
++        assert_eq!(
++            choose_app_window(&ids, Some(43), || panic!("main should not be read")),
++            Some(43)
++        );
++        assert_eq!(choose_app_window(&ids, Some(99), || Some(42)), Some(42));
++        assert_eq!(choose_app_window(&ids, None, || Some(99)), None);
+     }
+ 
+     #[test]
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -308,6 +308,7 @@
+     path: &[String],
+     target_owner: Option<&MenuOwner>,
+     needs_front: bool,
++    exact_window: Option<u32>,
+     submitted: &AtomicBool,
+     mut restore: Option<&mut MenuRestore>,
+ ) -> Result<(), String> {
+@@ -345,16 +346,17 @@
+                 }
+             };
+             let verdict = crate::input::cancellation::gate().post_ax(target as usize, || {
++                let mut actual_pid = 0;
++                if AXUIElementGetPid(target, &mut actual_pid) != kAXErrorSuccess || actual_pid != pid {
++                    return Err("invoke_menu: menu element belongs to another process".to_owned());
++                }
++                // Each hop can outlive the previous focus sample. A window menu
++                // must still belong to the exact key window at dispatch.
++                if exact_window.is_some_and(|window_id| !observe_exact_menu_focus(pid, window_id)) {
++                    return Err("invoke_menu: exact menu window lost focus before action".to_owned());
++                }
+                 if let Some(owner) = target_owner {
+                     owner.check()?;
+-                    let mut actual_pid = 0;
+-                    if AXUIElementGetPid(target, &mut actual_pid) != kAXErrorSuccess
+-                        || actual_pid != owner.pid
+-                    {
+-                        return Err(
+-                            "invoke_menu: menu element belongs to another process".to_owned()
+-                        );
+-                    }
+                     if needs_front && crate::apps::frontmost_pid() != Some(owner.pid) {
+                         return Err(
+                             "invoke_menu: foreground owner changed before action".to_owned()
+@@ -504,7 +506,9 @@
+ }
+
+ fn focus_exact_window(pid: i32, window_id: u32) -> Result<(), String> {
+-    let native_key_requested = crate::input::skylight::make_exact_window_key(pid, window_id);
++    let already_focused = observe_exact_menu_focus(pid, window_id);
++    let native_key_requested =
++        already_focused || crate::input::skylight::make_exact_window_key(pid, window_id);
+     if !native_key_requested {
+         // No raising fallback: the Cocoa `activate_pid` path would bring the
+         // whole target app forward (visible z-order churn) for what is meant
+@@ -527,7 +531,9 @@
+         std::thread::sleep(Duration::from_millis(120));
+     }
+
+-    focus_ax_window_with_thread_affinity(pid, window_id)?;
++    if !already_focused {
++        focus_ax_window_with_thread_affinity(pid, window_id)?;
++    }
+
+     // AXFocusedWindow can lead AppKit's native `isKeyWindow` state while the
+     // WindowServer activation is still settling. Menu validation observes the
+@@ -537,12 +543,7 @@
+     let mut stable_since = None;
+     loop {
+         let now = std::time::Instant::now();
+-        if exact_window_is_ready(
+-            crate::apps::frontmost_pid(),
+-            pid,
+-            crate::ax::bindings::focused_window_id_of_pid(pid),
+-            window_id,
+-        ) {
++        if observe_exact_menu_focus(pid, window_id) {
+             let since = stable_since.get_or_insert(now);
+             if now.duration_since(*since) >= Duration::from_millis(120) {
+                 return Ok(());
+@@ -559,13 +560,25 @@
+     }
+ }
+
++// WindowServer can confirm the new front process before AppKit delivers its
++// notification to the host. Prefer its answer and still require exact AX focus.
++fn observe_exact_menu_focus(pid: i32, window_id: u32) -> bool {
++    exact_window_is_ready(
++        crate::input::skylight::front_process_matches(pid, window_id),
++        || crate::apps::frontmost_pid() == Some(pid),
++        || crate::ax::exact_target::keyboard_focused_window_id(pid),
++        window_id,
++    )
++}
++
+ fn exact_window_is_ready(
+-    frontmost_pid: Option<i32>,
+-    target_pid: i32,
+-    focused_window_id: Option<u32>,
++    native_frontmost: Option<bool>,
++    workspace_frontmost: impl FnOnce() -> bool,
++    focused_window: impl FnOnce() -> Option<u32>,
+     target_window_id: u32,
+ ) -> bool {
+-    frontmost_pid == Some(target_pid) && focused_window_id == Some(target_window_id)
++    native_frontmost.unwrap_or_else(workspace_frontmost)
++        && focused_window() == Some(target_window_id)
+ }
+
+ /// Where a menu invocation resolves its path from.
+@@ -662,7 +675,7 @@
+                     let needs_activation = prior_frontmost != Some(pid);
+
+                     let result = focus_exact_window(pid, window_id).and_then(|()| unsafe {
+-                        invoke_path(pid, &path, None, false, &progress, None)
++                        invoke_path(pid, &path, None, false, Some(window_id), &progress, None)
+                     });
+
+                     // Restore the exact prior key window when one was
+@@ -687,7 +700,7 @@
+                 MenuScope::Application => {
+                     let owner = expected_bundle.map(|bundle| MenuOwner { pid, bundle });
+                     let Some(owner) = owner else {
+-                        return unsafe { invoke_path(pid, &path, None, false, &progress, None) };
++                        return unsafe { invoke_path(pid, &path, None, false, None, &progress, None) };
+                     };
+                     owner.check()?;
+                     let frontmost = crate::apps::frontmost_pid() == Some(owner.pid);
+@@ -722,6 +735,7 @@
+                             &path,
+                             Some(&owner),
+                             required_front,
++                            None,
+                             &progress,
+                             guard.as_mut(),
+                         )
+@@ -835,10 +849,12 @@
+
+     #[test]
+     fn menu_focus_requires_the_exact_frontmost_app_and_window() {
+-        assert!(exact_window_is_ready(Some(7), 7, Some(42), 42));
+-        assert!(!exact_window_is_ready(Some(8), 7, Some(42), 42));
+-        assert!(!exact_window_is_ready(Some(7), 7, Some(41), 42));
+-        assert!(!exact_window_is_ready(Some(7), 7, None, 42));
++        assert!(exact_window_is_ready(Some(true), || false, || Some(42), 42));
++        assert!(!exact_window_is_ready(Some(false), || true, || Some(42), 42));
++        assert!(exact_window_is_ready(None, || true, || Some(42), 42));
++        assert!(!exact_window_is_ready(None, || false, || Some(42), 42));
++        assert!(!exact_window_is_ready(Some(true), || true, || Some(41), 42));
++        assert!(!exact_window_is_ready(Some(true), || true, || None, 42));
+     }
+
+     #[test]
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/compact_cursor.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/compact_cursor.rs
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/compact_cursor.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/compact_cursor.rs
+@@ -1,47 +1,79 @@
+-//! Compact pointer artwork: a crisp layered arrow drawn as a vector path at
+-//! the actual input hotspot.
++//! Compact pointer artwork: a crisp rounded arrowhead drawn as a vector path
++//! at the actual input hotspot.
+ //!
+ //! Three layers, painted back to front:
+-//! 1. a soft blurred drop shadow so the arrow reads on light backgrounds,
+-//! 2. a light rim so it reads on dark backgrounds,
+-//! 3. a near-black fill.
++//! 1. a wide, soft halo centred on the arrowhead so it reads on light art,
++//! 2. a light rim so it reads on dark art,
++//! 3. a graphite fill.
+ //!
+-//! The silhouette is a generic pointer with a short tail — original artwork,
+-//! no third-party asset. The paint call takes the spring channels (uniform
+-//! scale, stretch/squash, pivot, lean) so the rebuilt motion is what the user
+-//! sees.
+-
+-use std::sync::OnceLock;
+-use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+-
++//! The silhouette is a generic tailless arrowhead with rounded corners —
++//! original artwork, no third-party asset. The paint call takes the spring
++//! channels (uniform scale, stretch/squash, pivot, lean) so the rebuilt motion
++//! is what the user sees.
++
++use std::sync::{Mutex, OnceLock};
++use tiny_skia::{
++    Color, FillRule, FilterQuality, GradientStop, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
++    Point, RadialGradient, SpreadMode, Stroke, Transform,
++};
++
++/// Arrowhead vertices in artwork points, with each corner's rounding radius:
++/// tip (the hotspot), lower wing, inner notch, right wing.
++const ARROW_CORNERS: [(f32, f32, f32); 4] = [
++    (0.0, 0.0, 1.1),
++    (2.6, 20.6, 2.2),
++    (6.9, 13.3, 1.4),
++    (15.9, 10.0, 2.2),
++];
+ /// Artwork-local width used to normalize the stretch pivot.
+-const ART_WIDTH: f64 = 18.4;
++const ART_WIDTH: f64 = 15.9;
+ /// Artwork-local vertical centre used as the pivot's y coordinate.
+-const ART_PIVOT_Y: f64 = 14.6;
+-/// Drop-shadow offset in logical points, down-right of the silhouette.
+-const SHADOW_OFFSET_POINTS: (f64, f64) = (1.2, 1.8);
+-/// Blur radius of the drop shadow in logical points. The arrow itself keeps
+-/// its crisp rim; only the shadow is soft.
+-const SHADOW_BLUR_POINTS: f64 = 2.0;
+-/// Peak opacity of the fully-overlapped soft shadow. Low enough that the rim
+-/// and the fill always dominate the composite.
+-const SHADOW_PEAK_ALPHA: f64 = 0.42;
+-/// Separable box-blur passes. Three boxes approximate a Gaussian closely
+-/// enough that the shadow reads soft rather than banded.
+-const SHADOW_BLUR_PASSES: usize = 3;
++const ART_PIVOT_Y: f64 = 10.3;
++/// Rim stroke width in logical points; half of it sits outside the fill.
++const RIM_WIDTH_POINTS: f32 = 3.0;
++/// Halo centre in artwork points: the arrowhead's visual centre.
++const HALO_CENTER: (f32, f32) = (6.4, 10.2);
++/// Halo reach in logical points. The falloff is Gaussian with σ = reach / 3,
++/// so the outer edge is already transparent and never shows a ring.
++const HALO_RADIUS_POINTS: f64 = 48.0;
++/// Peak halo opacity at the centre. Low enough that the rim and the fill
++/// always dominate the composite.
++const HALO_PEAK_ALPHA: f64 = 0.3;
++/// Gradient stops sampled along the Gaussian falloff.
++const HALO_STOPS: usize = 12;
+ 
+ fn arrow() -> &'static Path {
+     static PATH: OnceLock<Path> = OnceLock::new();
+     PATH.get_or_init(|| {
++        // Each corner is cut back by its radius along both edges and rejoined
++        // with a quadratic through the original vertex.
++        let n = ARROW_CORNERS.len();
++        let toward = |from: (f32, f32), to: (f32, f32), distance: f32| {
++            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
++            let length = dx.hypot(dy);
++            (
++                from.0 + dx / length * distance,
++                from.1 + dy / length * distance,
++            )
++        };
++        let corner = |index: usize| {
++            let (x, y, radius) = ARROW_CORNERS[index];
++            let (px, py, _) = ARROW_CORNERS[(index + n - 1) % n];
++            let (nx, ny, _) = ARROW_CORNERS[(index + 1) % n];
++            let enter = toward((x, y), (px, py), radius);
++            let leave = toward((x, y), (nx, ny), radius);
++            (enter, (x, y), leave)
++        };
+         let mut p = PathBuilder::new();
+-        // Tip at the hotspot, tail down-right; a classic pointer silhouette.
+-        p.move_to(0.0, 0.0);
+-        p.line_to(0.0, 24.8);
+-        p.line_to(6.1, 18.9);
+-        p.line_to(10.3, 28.2);
+-        p.line_to(14.5, 26.2);
+-        p.line_to(10.5, 16.8);
+-        p.line_to(18.4, 16.8);
++        for index in 0..n {
++            let (enter, vertex, leave) = corner(index);
++            if index == 0 {
++                p.move_to(enter.0, enter.1);
++            } else {
++                p.line_to(enter.0, enter.1);
++            }
++            p.quad_to(vertex.0, vertex.1, leave.0, leave.1);
++        }
+         p.close();
+         p.finish().expect("static compact cursor path")
+     })
+@@ -68,13 +100,13 @@ pub struct CompactPaint {
+     /// Idle-fade alpha, 0..1.
+     pub alpha: f64,
+     pub pressed: bool,
+-    /// Arrow body color (stock near-black by default).
++    /// Arrow body color (stock graphite by default).
+     pub fill: [u8; 3],
+     /// Arrow body color while pressed.
+     pub fill_pressed: [u8; 3],
+     /// Outline color (stock light rim by default).
+     pub rim: [u8; 3],
+-    /// Drop-shadow color (stock black by default).
++    /// Halo color (stock black by default).
+     pub shadow: [u8; 3],
+ }
+ 
+@@ -84,19 +116,16 @@ pub struct CompactPaint {
+ /// visual rotation × stretch/squash. The authored tip (art-local `0,0`) sits
+ /// exactly on the anchor at rest; scale and lean pivot about the artwork
+ /// centre so the shape deforms symmetrically, while the device scale maps
+-/// logical points to pixmap pixels without moving the tip. The shadow is a
+-/// device-space offset under the whole thing.
+-fn affine(paint: &CompactPaint, shadow_offset: (f64, f64)) -> Transform {
++/// logical points to pixmap pixels without moving the tip.
++fn affine(paint: &CompactPaint) -> Transform {
+     let sx = paint.scale * paint.stretch;
+     let sy = paint.scale * paint.squash;
+     let (sin, cos) = paint.rotation.sin_cos();
+     let (v00, v01, v10, v11) = (cos * sx, -sin * sy, sin * sx, cos * sy);
+     let pivot = (paint.pivot_x.clamp(0.0, 1.0) * ART_WIDTH, ART_PIVOT_Y);
+     let device = paint.device_scale.max(0.0);
+-    let tx =
+-        paint.x + shadow_offset.0 * device + device * (pivot.0 - (v00 * pivot.0 + v01 * pivot.1));
+-    let ty =
+-        paint.y + shadow_offset.1 * device + device * (pivot.1 - (v10 * pivot.0 + v11 * pivot.1));
++    let tx = paint.x + device * (pivot.0 - (v00 * pivot.0 + v01 * pivot.1));
++    let ty = paint.y + device * (pivot.1 - (v10 * pivot.0 + v11 * pivot.1));
+     // Column-major: from_row(sx, ky, kx, sy, tx, ty) with
+     // x' = x*sx + y*kx + tx and y' = x*ky + y*sy + ty.
+     Transform::from_row(
+@@ -109,159 +138,128 @@ fn affine(paint: &CompactPaint, shadow_offset: (f64, f64)) -> Transform {
+     )
+ }
+ 
+-/// Device-space bounding box of the arrow after `ts` is applied.
+-fn transformed_arrow_bounds(ts: Transform) -> Option<(f64, f64, f64, f64)> {
+-    let bounds = arrow().bounds();
+-    let corners = [
+-        tiny_skia::Point::from_xy(bounds.left(), bounds.top()),
+-        tiny_skia::Point::from_xy(bounds.right(), bounds.top()),
+-        tiny_skia::Point::from_xy(bounds.left(), bounds.bottom()),
+-        tiny_skia::Point::from_xy(bounds.right(), bounds.bottom()),
+-    ];
+-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+-    for mut corner in corners {
+-        ts.map_point(&mut corner);
+-        if !corner.x.is_finite() || !corner.y.is_finite() {
+-            return None;
+-        }
+-        min_x = min_x.min(corner.x as f64);
+-        min_y = min_y.min(corner.y as f64);
+-        max_x = max_x.max(corner.x as f64);
+-        max_y = max_y.max(corner.y as f64);
+-    }
+-    Some((min_x, min_y, max_x, max_y))
++/// The halo rendered once at full opacity for one color and backing scale.
++struct HaloSprite {
++    color: [u8; 3],
++    device_bits: u64,
++    pixmap: Pixmap,
+ }
+ 
+-/// Kernel support (device pixels) of the multi-pass box blur.
+-fn shadow_support_px(blur_radius: i64) -> i64 {
+-    blur_radius * SHADOW_BLUR_PASSES as i64 + 2
++/// Sprites kept for concurrent cursors with different halo colors or scales.
++const HALO_SPRITE_CACHE: usize = 4;
++
++/// Render the halo sprite: a radial Gaussian falloff (σ = reach / 3) whose
++/// last stop is fully transparent, so its edge never shows a ring.
++fn render_halo_sprite(color: [u8; 3], device: f64) -> Option<HaloSprite> {
++    let radius = (HALO_RADIUS_POINTS * device) as f32;
++    if !radius.is_finite() || radius < 1.0 {
++        return None;
++    }
++    let side = (radius * 2.0).ceil() as u32 + 2;
++    let mut pixmap = Pixmap::new(side, side)?;
++    let centre = Point::from_xy(side as f32 / 2.0, side as f32 / 2.0);
++    let [r, g, b] = color;
++    let stops = (0..HALO_STOPS)
++        .map(|index| {
++            let t = index as f32 / (HALO_STOPS - 1) as f32;
++            let falloff = if index + 1 == HALO_STOPS {
++                0.0
++            } else {
++                (-4.5 * f64::from(t * t)).exp()
++            };
++            let a = (HALO_PEAK_ALPHA * falloff * 255.0).round() as u8;
++            GradientStop::new(t, Color::from_rgba8(r, g, b, a))
++        })
++        .collect();
++    let shader = RadialGradient::new(
++        centre,
++        centre,
++        radius,
++        stops,
++        SpreadMode::Pad,
++        Transform::identity(),
++    )?;
++    let disc = PathBuilder::from_circle(centre.x, centre.y, radius)?;
++    pixmap.fill_path(
++        &disc,
++        &Paint {
++            shader,
++            anti_alias: true,
++            ..Default::default()
++        },
++        FillRule::Winding,
++        Transform::identity(),
++        None,
++    );
++    Some(HaloSprite {
++        color,
++        device_bits: device.to_bits(),
++        pixmap,
++    })
+ }
+ 
+-/// Paint the soft drop shadow: the arrow silhouette, offset down-right,
+-/// blurred and faint. Rendered into a small scratch pixmap and composited, so
+-/// the blur can never smear the rim, the fill, or the click-pulse ring —
+-/// everything else is painted after this layer.
+-fn paint_soft_shadow(pm: &mut Pixmap, paint: &CompactPaint, alpha: f64) {
++/// Paint the halo centred on the arrowhead. It follows the arrow's position
++/// and uniform scale but stays round, so lean and stretch never smear it. The
++/// gradient renders once per color and backing scale; each frame only blits
++/// the cached sprite with the idle-fade opacity.
++fn paint_halo(pm: &mut Pixmap, paint: &CompactPaint, alpha: f64) {
++    static SPRITES: Mutex<Vec<HaloSprite>> = Mutex::new(Vec::new());
+     let device = paint.device_scale.max(0.0);
+-    if device <= 0.0 {
++    let scale = paint.scale as f32;
++    let mut centre = Point::from_xy(HALO_CENTER.0, HALO_CENTER.1);
++    affine(paint).map_point(&mut centre);
++    if !centre.x.is_finite() || !centre.y.is_finite() || !scale.is_finite() || scale <= 0.0 {
+         return;
+     }
+-    let ts = affine(paint, SHADOW_OFFSET_POINTS);
+-    let Some((min_x, min_y, max_x, max_y)) = transformed_arrow_bounds(ts) else {
+-        return;
++    let mut sprites = SPRITES
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    let matches = |sprite: &HaloSprite| {
++        sprite.color == paint.shadow && sprite.device_bits == device.to_bits()
+     };
+-    let blur_radius = (SHADOW_BLUR_POINTS * device).round().max(1.0) as i64;
+-    let support = shadow_support_px(blur_radius);
+-    let x0 = (min_x.floor() as i64 - support).max(0);
+-    let y0 = (min_y.floor() as i64 - support).max(0);
+-    let x1 = (max_x.ceil() as i64 + support).min(pm.width() as i64 - 1);
+-    let y1 = (max_y.ceil() as i64 + support).min(pm.height() as i64 - 1);
+-    if x1 < x0 || y1 < y0 {
+-        return;
++    if !sprites.iter().any(matches) {
++        let Some(sprite) = render_halo_sprite(paint.shadow, device) else {
++            return;
++        };
++        if sprites.len() == HALO_SPRITE_CACHE {
++            sprites.remove(0);
++        }
++        sprites.push(sprite);
+     }
+-    let (w, h) = ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
+-    let Some(mut scratch) = Pixmap::new(w, h) else {
++    let Some(sprite) = sprites.iter().find(|sprite| matches(sprite)) else {
+         return;
+     };
+-    let [sr, sg, sb] = paint.shadow;
+-    let shadow = Paint {
+-        shader: tiny_skia::Shader::SolidColor(Color::from_rgba8(
+-            sr,
+-            sg,
+-            sb,
+-            (alpha * SHADOW_PEAK_ALPHA * 255.0) as u8,
+-        )),
+-        anti_alias: true,
+-        ..Default::default()
+-    };
+-    scratch.fill_path(
+-        arrow(),
+-        &shadow,
+-        FillRule::Winding,
+-        ts.post_translate(-(x0 as f32), -(y0 as f32)),
+-        None,
+-    );
+-    box_blur_rgba(scratch.data_mut(), w, h, blur_radius as u32);
++    let half = sprite.pixmap.width() as f32 / 2.0;
+     pm.draw_pixmap(
+-        x0 as i32,
+-        y0 as i32,
+-        scratch.as_ref(),
+-        &tiny_skia::PixmapPaint::default(),
+-        Transform::identity(),
++        0,
++        0,
++        sprite.pixmap.as_ref(),
++        &PixmapPaint {
++            opacity: alpha as f32,
++            quality: FilterQuality::Bilinear,
++            ..Default::default()
++        },
++        Transform::from_row(
++            scale,
++            0.0,
++            0.0,
++            scale,
++            centre.x - half * scale,
++            centre.y - half * scale,
++        ),
+         None,
+     );
+ }
+ 
+-/// Separable three-pass box blur over premultiplied RGBA bytes. Box blurs of
+-/// premultiplied components preserve the color/coverage ratio of a solid
+-/// silhouette, which is all this shadow needs.
+-fn box_blur_rgba(data: &mut [u8], width: u32, height: u32, radius: u32) {
+-    if radius == 0 {
+-        return;
+-    }
+-    let (w, h) = (width as usize, height as usize);
+-    if w == 0 || h == 0 || data.len() < w * h * 4 {
+-        return;
+-    }
+-    let mut scratch = vec![0u8; w * h * 4];
+-    for _ in 0..SHADOW_BLUR_PASSES {
+-        box_blur_pass(data, &mut scratch, w, h, radius as usize);
+-    }
+-}
+-
+-/// One separable box-blur pass (horizontal into `scratch`, vertical back).
+-/// Samples clamp at the edges, so the border keeps its value instead of
+-/// darkening.
+-fn box_blur_pass(data: &mut [u8], scratch: &mut [u8], w: usize, h: usize, radius: usize) {
+-    let window = radius * 2 + 1;
+-    let half = window as u32 / 2;
+-    let clamp = |value: i64, max: i64| value.clamp(0, max) as usize;
+-
+-    for y in 0..h {
+-        let row = y * w * 4;
+-        for c in 0..4 {
+-            let mut sum = 0u32;
+-            for k in 0..window {
+-                sum += u32::from(data[row + clamp(k as i64 - radius as i64, w as i64 - 1) * 4 + c]);
+-            }
+-            for x in 0..w {
+-                scratch[row + x * 4 + c] = ((sum + half) / window as u32) as u8;
+-                let drop = clamp(x as i64 - radius as i64, w as i64 - 1);
+-                let add = clamp(x as i64 + radius as i64 + 1, w as i64 - 1);
+-                sum =
+-                    sum - u32::from(data[row + drop * 4 + c]) + u32::from(data[row + add * 4 + c]);
+-            }
+-        }
+-    }
+-
+-    for x in 0..w {
+-        for c in 0..4 {
+-            let mut sum = 0u32;
+-            for k in 0..window {
+-                sum += u32::from(
+-                    scratch[(clamp(k as i64 - radius as i64, h as i64 - 1) * w + x) * 4 + c],
+-                );
+-            }
+-            for y in 0..h {
+-                data[(y * w + x) * 4 + c] = ((sum + half) / window as u32) as u8;
+-                let drop = clamp(y as i64 - radius as i64, h as i64 - 1);
+-                let add = clamp(y as i64 + radius as i64 + 1, h as i64 - 1);
+-                sum = sum - u32::from(scratch[(drop * w + x) * 4 + c])
+-                    + u32::from(scratch[(add * w + x) * 4 + c]);
+-            }
+-        }
+-    }
+-}
+-
+ pub fn paint(pm: &mut Pixmap, paint: &CompactPaint) {
+     if paint.alpha <= 0.0 || paint.scale <= 0.0 || !paint.scale.is_finite() {
+         return;
+     }
+     let alpha = paint.alpha.clamp(0.0, 1.0);
+ 
+-    // Soft shadow: the same silhouette, offset down-right, blurred, and faint.
+-    // The stock shadow color is black; a session style can repaint it.
+-    paint_soft_shadow(pm, paint, alpha);
++    // Halo: a wide, faint glow centred under the arrowhead. The stock color
++    // is black; a session style's shadow channel can repaint it.
++    paint_halo(pm, paint, alpha);
+ 
+     // Light rim: keeps the arrow visible on dark backgrounds.
+     let [rr, rg, rb] = paint.rim;
+@@ -270,7 +268,7 @@ pub fn paint(pm: &mut Pixmap, paint: &CompactPaint) {
+             rr,
+             rg,
+             rb,
+-            (alpha * 0.95 * 255.0) as u8,
++            (alpha * 0.97 * 255.0) as u8,
+         )),
+         anti_alias: true,
+         ..Default::default()
+@@ -279,12 +277,12 @@ pub fn paint(pm: &mut Pixmap, paint: &CompactPaint) {
+         arrow(),
+         &rim,
+         &Stroke {
+-            width: 2.3,
++            width: RIM_WIDTH_POINTS,
+             line_join: tiny_skia::LineJoin::Round,
+             line_cap: tiny_skia::LineCap::Round,
+             ..Default::default()
+         },
+-        affine(paint, (0.0, 0.0)),
++        affine(paint),
+         None,
+     );
+ 
+@@ -306,13 +304,7 @@ pub fn paint(pm: &mut Pixmap, paint: &CompactPaint) {
+         anti_alias: true,
+         ..Default::default()
+     };
+-    pm.fill_path(
+-        arrow(),
+-        &fill,
+-        FillRule::Winding,
+-        affine(paint, (0.0, 0.0)),
+-        None,
+-    );
++    pm.fill_path(arrow(), &fill, FillRule::Winding, affine(paint), None);
+ }
+ 
+ /// The click landmark: a soft violet ring that expands from the press point
+@@ -720,39 +712,31 @@ mod tests {
+         assert!(frame.pixels().iter().all(|p| p.alpha() == 0));
+     }
+ 
+-    fn ink_bounds(pm: &Pixmap) -> Option<(u32, u32, u32, u32)> {
+-        let mut min_x = u32::MAX;
+-        let mut min_y = u32::MAX;
+-        let mut max_x = 0;
+-        let mut max_y = 0;
+-        for (index, pixel) in pm.pixels().iter().enumerate() {
+-            if pixel.alpha() == 0 {
+-                continue;
+-            }
+-            let x = index as u32 % pm.width();
+-            let y = index as u32 / pm.width();
+-            min_x = min_x.min(x);
+-            min_y = min_y.min(y);
+-            max_x = max_x.max(x);
+-            max_y = max_y.max(y);
+-        }
+-        (min_x != u32::MAX).then_some((min_x, min_y, max_x, max_y))
+-    }
+-
+     #[test]
+-    fn paint_layers_a_shadow_rim_and_fill_at_the_anchor() {
+-        let mut frame = Pixmap::new(64, 64).unwrap();
+-        paint(&mut frame, &stationary_paint());
+-        // The tip occupies the anchor; the rim/shadow cover more pixels below
+-        // and to the right of it.
++    fn paint_layers_a_halo_rim_and_fill_at_the_anchor() {
++        let mut frame = Pixmap::new(160, 160).unwrap();
++        paint(
++            &mut frame,
++            &CompactPaint {
++                x: 64.0,
++                y: 64.0,
++                ..stationary_paint()
++            },
++        );
++        // The tip occupies the anchor; the arrowhead is solidly painted and
++        // the faint halo reaches past it on every side.
+         let opaque = frame
+             .pixels()
+             .iter()
+             .filter(|pixel| pixel.alpha() > 200)
+             .count();
+-        assert!(opaque > 40, "the arrow must be solidly painted: {opaque}");
+-        assert!(frame.pixel(32, 32).unwrap().alpha() >= 200);
+-        assert_eq!(frame.pixel(56, 8).unwrap().alpha(), 0);
++        assert!(opaque > 80, "the arrow must be solidly painted: {opaque}");
++        assert!(frame.pixel(64, 64).unwrap().alpha() >= 200);
++        for (x, y) in [(40, 74), (90, 74), (70, 50), (70, 98)] {
++            let alpha = frame.pixel(x, y).unwrap().alpha();
++            assert!(alpha > 10 && alpha < 100, "halo at ({x}, {y}): {alpha}");
++        }
++        assert_eq!(frame.pixel(159, 0).unwrap().alpha(), 0);
+     }
+ 
+     /// Every pixel at or above `threshold` alpha, as `(x, y)` pairs.
+@@ -768,8 +752,8 @@ mod tests {
+     #[test]
+     fn paint_anchors_the_tip_on_every_device_scale() {
+         for device in [1.0_f64, 2.0, 3.0] {
+-            let size = (64.0 * device) as u32;
+-            let anchor = (32.0 * device).round() as u32;
++            let size = (160.0 * device) as u32;
++            let anchor = (64.0 * device).round() as u32;
+             let mut frame = Pixmap::new(size, size).unwrap();
+             paint(
+                 &mut frame,
+@@ -782,100 +766,53 @@ mod tests {
+             );
+ 
+             // The crisp rim + fill stay anchored: no opaque ink starts
+-            // farther than the round-join margin above or left of the tip.
+-            let rim_margin = (1.6 * device).ceil() as i64;
++            // farther than the rim's outer half above or left of the tip.
++            let rim_margin = (f64::from(RIM_WIDTH_POINTS) / 2.0 * device + 1.0).ceil() as i64;
+             let opaque = ink_with_alpha(&frame, 200);
+             assert!(!opaque.is_empty(), "device {device}: no opaque ink painted");
+-            let opaque_min_x = opaque.iter().map(|(x, _)| *x).min().unwrap();
+-            let opaque_min_y = opaque.iter().map(|(_, y)| *y).min().unwrap();
+-            assert!(
+-                i64::from(opaque_min_x) >= i64::from(anchor) - rim_margin,
+-                "device {device}: opaque ink starts left of the tip at {opaque_min_x}"
+-            );
+-            assert!(
+-                i64::from(opaque_min_y) >= i64::from(anchor) - rim_margin,
+-                "device {device}: opaque ink starts above the tip at {opaque_min_y}"
+-            );
+-
+-            // The faint blurred shadow trails the offset and the blur support,
+-            // and the whole footprint stays inside that bounded envelope.
+-            let blur = (SHADOW_BLUR_POINTS * device).round().max(1.0) as i64;
+-            let support = shadow_support_px(blur);
+-            let offset_x = (SHADOW_OFFSET_POINTS.0 * device).ceil() as i64;
+-            let offset_y = (SHADOW_OFFSET_POINTS.1 * device).ceil() as i64;
+-            let (min_x, min_y, max_x, max_y) = ink_bounds(&frame).expect("ink");
++            let (min_x, min_y, max_x, max_y) = opaque
++                .iter()
++                .fold((u32::MAX, u32::MAX, 0, 0), |(a, b, c, d), (x, y)| {
++                    (a.min(*x), b.min(*y), c.max(*x), d.max(*y))
++                });
+             assert!(
+-                i64::from(min_x) >= i64::from(anchor) + offset_x - support - 2,
+-                "device {device}: shadow leaks left of the tip: {min_x}"
++                i64::from(min_x) >= i64::from(anchor) - rim_margin,
++                "device {device}: opaque ink starts left of the tip at {min_x}"
+             );
+             assert!(
+-                i64::from(min_y) >= i64::from(anchor) + offset_y - support - 2,
+-                "device {device}: shadow leaks above the tip: {min_y}"
++                i64::from(min_y) >= i64::from(anchor) - rim_margin,
++                "device {device}: opaque ink starts above the tip at {min_y}"
+             );
+-            let art = arrow().bounds();
++            // The arrowhead extends down-right of its tip.
+             assert!(
+-                i64::from(max_x)
+-                    <= i64::from(anchor)
+-                        + (f64::from(art.right() + 1.2) * device) as i64
+-                        + offset_x
+-                        + support
+-                        + 2,
+-                "device {device}: ink leaks right: {max_x}"
+-            );
+-            assert!(
+-                i64::from(max_y)
+-                    <= i64::from(anchor)
+-                        + (f64::from(art.bottom() + 1.2) * device) as i64
+-                        + offset_y
+-                        + support
+-                        + 2,
+-                "device {device}: ink leaks down: {max_y}"
+-            );
+-
+-            // The silhouette extends down-right and nothing is painted past
+-            // its bounded footprint in the bottom-right corner.
+-            assert!(
+-                max_x > anchor + (10.0 * device) as u32,
++                max_x > anchor + (12.0 * device) as u32,
+                 "art must extend right"
+             );
+             assert!(
+-                max_y > anchor + (20.0 * device) as u32,
++                max_y > anchor + (18.0 * device) as u32,
+                 "art must extend down"
+             );
+-            let corner = (size - 1, size - 1);
+-            assert_eq!(
+-                frame.pixel(corner.0, corner.1).unwrap().alpha(),
+-                0,
+-                "device {device}: paint must not leak past the artwork"
+-            );
+-        }
+-    }
+ 
+-    #[test]
+-    fn box_blur_turns_a_hard_edge_into_a_ramp() {
+-        // One full-alpha row on an empty mask; three 2-px box passes must
+-        // leave a multi-pixel falloff above and below instead of a step.
+-        let mut data = vec![0u8; 21 * 21 * 4];
+-        for x in 0..21 {
+-            data[(10 * 21 + x) * 4 + 3] = 255;
++            // The faint halo stays inside its round reach around the centre.
++            let centre = (
++                f64::from(anchor) + f64::from(HALO_CENTER.0) * device,
++                f64::from(anchor) + f64::from(HALO_CENTER.1) * device,
++            );
++            let reach = HALO_RADIUS_POINTS * device + 2.0;
++            for (x, y) in ink_with_alpha(&frame, 1) {
++                let distance = (f64::from(x) - centre.0).hypot(f64::from(y) - centre.1);
++                assert!(
++                    distance <= reach,
++                    "device {device}: paint leaks past the halo at ({x}, {y})"
++                );
++            }
+         }
+-        box_blur_rgba(&mut data, 21, 21, 2);
+-        let column: Vec<u8> = (0..21).map(|y| data[(y * 21 + 10) * 4 + 3]).collect();
+-        let lit = column.iter().filter(|alpha| **alpha > 0).count();
+-        assert!(lit >= 8, "the kernel must spread the row: {column:?}");
+-        assert_eq!(column[0], 0, "the kernel support is bounded: {column:?}");
+-        assert_eq!(column[20], 0, "the kernel support is bounded: {column:?}");
+-        let ramp = column
+-            .windows(2)
+-            .filter(|pair| pair[0] > pair[1] && pair[0] - pair[1] < 60)
+-            .count();
+-        assert!(ramp >= 3, "the falloff must be gradual: {column:?}");
+     }
+ 
+     #[test]
+-    fn soft_shadow_is_blurred_faint_and_offset_below_right() {
+-        let anchor = 40.0_f64;
+-        let mut frame = Pixmap::new(128, 128).unwrap();
++    fn halo_is_soft_faint_and_centred_on_the_arrowhead() {
++        let anchor = 80.0_f64;
++        let mut frame = Pixmap::new(200, 200).unwrap();
+         paint(
+             &mut frame,
+             &CompactPaint {
+@@ -884,54 +821,44 @@ mod tests {
+                 ..stationary_paint()
+             },
+         );
+-
+-        let art = arrow().bounds();
+-        let blur = (SHADOW_BLUR_POINTS).round().max(1.0) as i64;
+-        let support = shadow_support_px(blur);
+-        // The blur tail below the silhouette: from the arrow's bottom edge to
+-        // the full kernel reach of the offset shadow.
+-        let top = (anchor + f64::from(art.bottom())) as u32 + 1;
+-        let bottom = top + support as u32;
+-        let mut alphas = Vec::new();
+-        for y in top..=bottom {
+-            for x in 24..=72 {
+-                let alpha = frame.pixel(x, y).unwrap().alpha();
+-                if alpha > 0 {
+-                    alphas.push(alpha);
+-                }
+-            }
+-        }
+-        assert!(
+-            alphas.len() >= 40,
+-            "the drop shadow must paint a visible tail: {alphas:?}"
++        let centre = (
++            anchor + f64::from(HALO_CENTER.0),
++            anchor + f64::from(HALO_CENTER.1),
+         );
+-
+-        let peak = *alphas.iter().max().unwrap();
+-        assert!(peak > 10, "the drop shadow must be visible: {peak}");
++        // Sample a ring well outside the arrowhead: the halo is the only ink
++        // there, equally strong in every direction.
++        let ring: Vec<u8> = (0..16)
++            .map(|step| {
++                let angle = f64::from(step) * std::f64::consts::TAU / 16.0;
++                // Pixel (x, y) covers [x, x + 1); sample the one centred on the ring.
++                let x = (centre.0 + 26.0 * angle.cos() - 0.5).round() as u32;
++                let y = (centre.1 + 26.0 * angle.sin() - 0.5).round() as u32;
++                frame.pixel(x, y).unwrap().alpha()
++            })
++            .collect();
++        let (low, high) = (*ring.iter().min().unwrap(), *ring.iter().max().unwrap());
++        assert!(low > 10, "the halo must surround the arrow: {ring:?}");
++        assert!(high - low <= 5, "the halo must be round: {ring:?}");
++        assert!(high < 100, "the halo must stay faint: {ring:?}");
++
++        // The falloff is a gradual ramp from the centre outwards.
++        let profile: Vec<u8> = (20..=50)
++            .step_by(2)
++            .map(|offset| {
++                frame
++                    .pixel((centre.0 + f64::from(offset)) as u32, centre.1 as u32)
++                    .unwrap()
++                    .alpha()
++            })
++            .collect();
+         assert!(
+-            peak < 140,
+-            "the drop shadow must stay faint (fill/rim dominate): {peak}"
++            profile.windows(2).all(|pair| pair[0] >= pair[1]),
++            "the halo must fade outwards: {profile:?}"
+         );
+-
+-        // The blur produces a gradual alpha ramp, not a hard silhouette edge.
+-        let mut levels = alphas.clone();
+-        levels.sort_unstable();
++        let mut levels = profile.clone();
+         levels.dedup();
+-        assert!(
+-            levels.len() >= 5,
+-            "the shadow edge must be soft, found levels {levels:?}"
+-        );
+-
+-        // The shadow sits down-right: at the same distance up-left of the
+-        // tip the sheet stays empty.
+-        let up_left = frame
+-            .pixel(
+-                (anchor as u32).saturating_sub(support as u32 + 2),
+-                (anchor as u32).saturating_sub(support as u32 + 2),
+-            )
+-            .unwrap()
+-            .alpha();
+-        assert_eq!(up_left, 0, "the stock shadow is down-right only");
++        assert!(levels.len() >= 8, "the halo edge must be soft: {profile:?}");
++        assert_eq!(*profile.last().unwrap(), 0, "the halo reach is bounded");
+     }
+ 
+     #[test]
+@@ -986,7 +913,7 @@ mod tests {
+     #[test]
+     fn stock_paint_is_monochrome_and_matches_the_authored_ink() {
+         // The stock default must stay byte-identical to the authored
+-        // near-black/white artwork: a session style with every channel
++        // graphite/white artwork: a session style with every channel
+         // omitted paints the same pixels as the hardcoded defaults.
+         let mut stock = Pixmap::new(64, 64).unwrap();
+         paint(&mut stock, &stationary_paint());
+@@ -1004,7 +931,7 @@ mod tests {
+         );
+         assert_eq!(stock.data(), explicit.data());
+ 
+-        // Near-black body ink and near-white rim ink are both present in the
++        // Graphite body ink and near-white rim ink are both present in the
+         // stock pointer (premultiplied pixels are demultiplied first).
+         assert!(has_color(&stock, crate::STOCK_CURSOR_FILL, 3, 200));
+         assert!(has_color(&stock, crate::STOCK_CURSOR_RIM, 3, 100));
+@@ -1029,12 +956,12 @@ mod tests {
+         assert_ne!(baseline.data(), styled.data(), "the style must repaint");
+         assert!(has_color(&styled, [0xE8, 0x6C, 0x00], 3, 200));
+         assert!(has_color(&styled, [0x10, 0x20, 0x30], 3, 100));
+-        // The shadow is the faintest layer; it is offset below-right of the
+-        // tip where nothing else paints.
++        // The halo is the faintest layer; it reaches past the arrowhead
++        // where nothing else paints.
+         assert!(has_color(&styled, [0x40, 0x00, 0x80], 6, 20));
+         assert!(
+             !has_color(&styled, crate::STOCK_CURSOR_FILL, 2, 200),
+-            "the stock near-black body ink must be fully replaced"
++            "the stock graphite body ink must be fully replaced"
+         );
+     }
+ }
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+@@ -1181,7 +1181,7 @@ pub fn paint_cursor(
+     if let Some(theme) = core.theme.as_deref() {
+         // Only the checked-in default theme carries the replaceable palette
+         // key; custom themes keep their authored colors. The stock style maps
+-        // that key to the near-black pointer fill and the white ink to the
++        // that key to the graphite pointer fill and the white ink to the
+         // style rim, so the default is a plain monochrome pointer with no
+         // session-derived tint.
+         let (tint, rim) = (theme.id == crate::DEFAULT_THEME_ID)
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
+@@ -53,13 +53,13 @@ pub fn session_fill_hex(session_id: &str) -> String {
+ 
+ // ── Agent cursor style (stock monochrome + optional session overrides) ───────
+ 
+-/// Stock fill: the near-black arrow body of a normal pointer.
+-pub const STOCK_CURSOR_FILL: [u8; 3] = [18, 20, 26];
++/// Stock fill: the graphite arrowhead body.
++pub const STOCK_CURSOR_FILL: [u8; 3] = [112, 115, 122];
+ /// Stock fill while a button is held (a touch lighter so the press reads).
+-pub const STOCK_CURSOR_FILL_PRESSED: [u8; 3] = [44, 47, 56];
++pub const STOCK_CURSOR_FILL_PRESSED: [u8; 3] = [138, 142, 152];
+ /// Stock rim: the light outline that keeps the arrow readable on dark art.
+ pub const STOCK_CURSOR_RIM: [u8; 3] = [255, 255, 255];
+-/// Stock shadow color; the paint applies its own alpha.
++/// Stock halo color; the paint applies its own alpha.
+ pub const STOCK_CURSOR_SHADOW: [u8; 3] = [0, 0, 0];
+ 
+ /// Per-session cursor color channels.
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/theme_artifact.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/theme_artifact.rs
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/theme_artifact.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/theme_artifact.rs
+@@ -812,7 +812,7 @@ pub fn paint_compiled_theme_with_tint(
+ /// The default theme paints in exactly two palette colors: the Cua blue body
+ /// fill and pure white ink. `fill` replaces the blue, `rim` replaces the
+ /// white; both `None` leaves the artwork byte-identical. Session-style
+-/// callers pass the stock monochrome values (near-black fill, white rim), so
++/// callers pass the stock monochrome values (graphite fill, white rim), so
+ /// the default pointer carries no session-derived color at all.
+ #[allow(clippy::too_many_arguments)]
+ pub fn paint_compiled_theme_with_style(
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/cursor_tools.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/cursor_tools.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/cursor_tools.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/cursor_tools.rs
+@@ -170,8 +170,8 @@ fn style_def() -> &'static ToolDef {
+     STYLE_DEF.get_or_init(|| ToolDef {
+         name: "set_agent_cursor_style".into(),
+         description: "Set the session cursor's color channels (fill, rim, shadow). \
+-                      Omitted channels keep the stock monochrome pointer (near-black fill, \
+-                      light rim, soft black shadow). Hex \"#rrggbb\" only; invalid values are \
++                      Omitted channels keep the stock monochrome pointer (graphite fill, \
++                      light rim, soft black halo). Hex \"#rrggbb\" only; invalid values are \
+                       rejected. Session-scoped exactly like set_agent_cursor_motion."
+             .into(),
+         input_schema: serde_json::json!({
+@@ -183,7 +183,7 @@ fn style_def() -> &'static ToolDef {
+                 },
+                 "fill": {
+                     "type": "string",
+-                    "description": "Arrow body color, \"#rrggbb\". Omit for the stock near-black."
++                    "description": "Arrow body color, \"#rrggbb\". Omit for the stock graphite."
+                 },
+                 "rim": {
+                     "type": "string",
+@@ -191,7 +191,7 @@ fn style_def() -> &'static ToolDef {
+                 },
+                 "shadow": {
+                     "type": "string",
+-                    "description": "Drop-shadow color, \"#rrggbb\". Omit for the stock black."
++                    "description": "Halo color, \"#rrggbb\". Omit for the stock black."
+                 }
+             },
+             "additionalProperties": false
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -114,6 +114,13 @@
+     } else {
+         ControlState::default()
+     }
++}
++
++pub(crate) fn is_text_entry_role(role: &str) -> bool {
++    matches!(
++        role,
++        "AXTextField" | "AXSecureTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
++    )
+ }
+
+ fn role_supports_value_addressing(role: &str) -> bool {
+@@ -739,7 +746,7 @@
+     let value = copied_value
+         .as_ref()
+         .and_then(|copied| copied.string_value.clone());
+-    // AXPlaceholderValue as fallback for empty text fields.
++    // Keep placeholder text available for the display label and markdown.
+     let value = value.filter(|v| !v.trim().is_empty()).or(placeholder_value);
+     let help = help.filter(|h| !h.trim().is_empty());
+     // `actions` and `value_settable` were resolved alongside the batch fetch
+@@ -790,12 +797,17 @@
+     // Structured `elements` only contains actionable nodes. Keep all new AX
+     // round-trips behind that same gate so display-only rows pay no cost.
+     let control_state = read_control_state_if_actionable(is_actionable, || ControlState {
+-        value_state: copied_value
+-            .map(|copied| copied.state_value)
+-            .filter(|v| !v.trim().is_empty())
+-            .or_else(|| value.clone())
+-            .map(|v| v.trim().to_owned())
+-            .filter(|v| !v.is_empty()),
++        value_state: if is_text_entry_role(&role) {
++            // An empty or whitespace-only AXValue is real editable content.
++            copied_value.and_then(|copied| copied.string_value)
++        } else {
++            copied_value
++                .map(|copied| copied.state_value)
++                .filter(|v| !v.trim().is_empty())
++                .or_else(|| value.clone())
++                .map(|v| v.trim().to_owned())
++                .filter(|v| !v.is_empty())
++        },
+         value_description: attr_value_description
+             .map(|v| v.trim().to_owned())
+             .filter(|v| !v.is_empty()),
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -909,15 +909,18 @@
+             // `value_state` widens the string-only AXValue read to all CF
+             // types (CFNumber sliders → "8", CFBoolean checkboxes/radios →
+             // "1"/"0") — controls whose state was previously invisible here.
+-            // Falls back to `value` so the field never regresses for
+-            // string-valued elements.
+-            if let Some(value) = node
+-                .value_state
+-                .clone()
+-                .or_else(|| node.value.clone())
+-                .filter(|v| !v.is_empty())
+-            {
+-                entry["value"] = serde_json::Value::String(value);
++            // The display value can be a placeholder. Text entry fields report
++            // only the edited value from AX, including a real empty string.
++            let value = if crate::ax::tree::is_text_entry_role(&node.role) {
++                node.value_state.as_deref()
++            } else {
++                node.value_state
++                    .as_deref()
++                    .or(node.value.as_deref())
++                    .filter(|value| !value.is_empty())
++            };
++            if let Some(value) = value {
++                entry["value"] = serde_json::Value::String(value.to_owned());
+             }
+             if let Some(desc) = node.value_description.clone() {
+                 entry["value_description"] = serde_json::Value::String(desc);
+@@ -1368,7 +1371,7 @@
+             None,
+             vec![],
+         )];
+-        nodes[0].value = Some("i love u".into());
++        nodes[0].value_state = Some("i love u".into());
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+         assert_eq!(entry["label"], "Compose message", "label stays the title");
+         assert_eq!(
+@@ -1474,10 +1477,35 @@
+     #[test]
+     fn elements_value_state_falls_back_to_string_value() {
+         // String-valued elements keep their `value` even with no value_state.
+-        let mut nodes = vec![node(Some(0), "AXComboBox", None, 0, None, None, vec![])];
++        let mut nodes = vec![node(Some(0), "AXPopUpButton", None, 0, None, None, vec![])];
+         nodes[0].value = Some("Search".into());
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+         assert_eq!(entry["value"], "Search");
++    }
++
++    #[test]
++    fn text_elements_emit_only_the_real_ax_value() {
++        for role in [
++            "AXTextField",
++            "AXSecureTextField",
++            "AXTextArea",
++            "AXSearchField",
++            "AXComboBox",
++        ] {
++            for actual in [Some(""), Some("  "), Some("Search"), None] {
++                let mut field = node(Some(0), role, None, 0, None, None, vec![]);
++                field.value = Some("Search".into());
++                field.value_state = actual.map(str::to_owned);
++
++                let entries = build_elements_array_with_token(&[field], None);
++                assert_eq!(entries[0]["label"], "Search", "{role}");
++                assert_eq!(
++                    entries[0].get("value").and_then(serde_json::Value::as_str),
++                    actual,
++                    "{role}",
++                );
++            }
++        }
+     }
+
+     #[test]
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+@@ -32,7 +32,8 @@
+ 
+ use crate::apps;
+ use crate::ax::bindings::{
+-    copy_string_attr, focused_element_of_pid, kAXErrorSuccess, set_string_attr, AXUIElementRef,
++    copy_range_attr, copy_string_attr, focused_element_of_pid, kAXErrorSuccess, set_string_attr,
++    AXUIElementRef,
+ };
+ use crate::focus_guard;
+ use crate::window_change_detector::WindowChangeDetector;
+@@ -203,10 +204,17 @@
+             Ok(v) => v,
+             Err(e) => return e,
+         };
+-        // Strip trailing agent-protocol closing tags — see
+-        // cua_driver_core::text_sanitize docs for rationale.
+-        let text = cua_driver_core::text_sanitize::strip_trailing_agent_protocol_tags(&text_raw)
+-            .into_owned();
++        let semantic_only = args
++            .get("semantic_only")
++            .and_then(Value::as_bool)
++            .unwrap_or(false);
++        // Exact semantic typing verifies the literal payload supplied by the caller.
++        let text = if semantic_only {
++            text_raw.to_owned()
++        } else {
++            cua_driver_core::text_sanitize::strip_trailing_agent_protocol_tags(&text_raw)
++                .into_owned()
++        };
+         // Surface 6: element_token / element_index precedence resolution.
+         let element_token_arg = args.opt_str("element_token");
+         let window_id_arg = args.opt_u64("window_id");
+@@ -229,10 +237,6 @@
+         };
+         let delay_ms = args.u64_or("delay_ms", 30);
+         let delivery_mode = super::DeliveryMode::parse(args.opt_str("delivery_mode").as_deref());
+-        let semantic_only = args
+-            .get("semantic_only")
+-            .and_then(Value::as_bool)
+-            .unwrap_or(false);
+         if let Some(error) = screen_sharing_delivery_error(
+             crate::input::keyboard::is_screen_sharing_pid(pid),
+             delivery_mode.is_foreground(),
+@@ -1096,6 +1100,58 @@
+     }
+ }
+ 
++// AX selections use UTF-16 offsets; reject positions inside a surrogate pair.
++fn byte_offset_at_utf16(s: &str, units: i64) -> Option<usize> {
++    let mut consumed = 0;
++    for (offset, ch) in s.char_indices() {
++        if consumed == units {
++            return Some(offset);
++        }
++        consumed += ch.len_utf16() as i64;
++        if consumed > units {
++            return None;
++        }
++    }
++    (consumed == units).then_some(s.len())
++}
++
++// Compare the text inserted at the original selection, even if a substring
++// formed from surrounding text would otherwise look like a complete edit.
++fn semantic_typed_progress(
++    before: Option<&str>,
++    after: Option<&str>,
++    text: &str,
++    selection: Option<(i64, i64)>,
++) -> TypedProgress {
++    let (Some(before), Some(after), Some((start, length))) = (before, after, selection) else {
++        return TypedProgress::Unverifiable;
++    };
++    let offsets = start
++        .checked_add(length)
++        .filter(|end| *end >= start)
++        .and_then(|end| {
++            Some((
++                byte_offset_at_utf16(before, start)?,
++                byte_offset_at_utf16(before, end)?,
++            ))
++        });
++    let Some((start, end)) = offsets else {
++        return TypedProgress::Unverifiable;
++    };
++    let inserted = after
++        .strip_prefix(&before[..start])
++        .and_then(|tail| tail.strip_suffix(&before[end..]));
++    match inserted {
++        Some(inserted) if inserted == text && before == after => TypedProgress::Unverifiable,
++        Some(inserted) if inserted == text => TypedProgress::Complete,
++        _ if before == after => TypedProgress::Unchanged,
++        Some(inserted) if !inserted.is_empty() && text.starts_with(inserted) => {
++            TypedProgress::Partial(inserted.chars().count())
++        }
++        _ => TypedProgress::Unverifiable,
++    }
++}
++
+ /// Read the focused/target field's `AXValue`, for before/after read-back.
+ /// Re-fetches the focused element each call when no explicit element is given
+ /// (cheap, and focus is stable across our own keystrokes).
+@@ -1477,6 +1533,14 @@
+         let title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
+         let semantic_progressive =
+             matches!(&keyboard_policy, BackgroundKeyboardPolicy::SemanticOnly(_));
++        let mut selection = None;
++        if semantic_progressive {
++            let subrole = unsafe { copy_string_attr(element, "AXSubrole") };
++            if role != "AXSecureTextField" && subrole.as_deref() != Some("AXSecureTextField") {
++                selection = unsafe { copy_range_attr(element, "AXSelectedTextRange") }
++                    .or_else(|| (before.as_deref() == Some("")).then_some((0, 0)));
++            }
++        }
+         let mut accepted_chars = 0usize;
+         let mut interruption = None;
+         let err = if semantic_progressive {
+@@ -1532,7 +1596,11 @@
+         // safely and unreadable AX state is reported as indeterminate.
+         let after = unsafe { copy_string_attr(element, "AXValue") };
+         let ax_progress = if err == kAXErrorSuccess {
+-            Some(typed_progress(before.as_deref(), after.as_deref(), text))
++            Some(if semantic_progressive {
++                semantic_typed_progress(before.as_deref(), after.as_deref(), text, selection)
++            } else {
++                typed_progress(before.as_deref(), after.as_deref(), text)
++            })
+         } else {
+             None
+         };
+@@ -1709,6 +1777,26 @@
+     fn synthesis_preflight_accepts_the_exact_transport_safe_boundary() {
+         assert!(synthesis_preflight(TextDeliveryRoute::UnicodeSynthesis, 6_125, 0).is_none());
+         assert!(synthesis_preflight(TextDeliveryRoute::UnicodeSynthesis, 6_126, 0).is_some());
++    }
++
++    #[test]
++    fn semantic_readback_verifies_the_original_selection() {
++        use TypedProgress::{Complete, Partial, Unverifiable};
++        let cases = [
++            ("b", "ab", "ab", Some((0, 0)), Partial(1)),
++            ("b", "abb", "ab", Some((0, 0)), Complete),
++            ("🦀old!", "🦀new!", "new", Some((2, 3)), Complete),
++            ("🦀old!", "🦀new!", "new", Some((1, 3)), Unverifiable),
++            ("b", "abb", "ab", None, Unverifiable),
++            ("abc", "abc", "b", Some((1, 1)), Unverifiable),
++            ("", "word</text>", "word</text>", Some((0, 0)), Complete),
++        ];
++        for (before, after, text, selection, expected) in cases {
++            assert_eq!(
++                semantic_typed_progress(Some(before), Some(after), text, selection),
++                expected
++            );
++        }
+     }
+ 
+     #[test]

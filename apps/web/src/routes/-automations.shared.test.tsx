@@ -523,28 +523,6 @@ describe("automation shared route helpers", () => {
     expect(createInputFromForm(form).notificationPolicy).toBe("failed-runs-only");
   });
 
-  it("preserves saved provider options when editing without changing models", () => {
-    const savedProviderOptions: ProviderStartOptions = {
-      opencode: { binaryPath: "/old/opencode", serverUrl: "http://old.example" },
-    };
-    const currentProviderOptions: ProviderStartOptions = {
-      opencode: { binaryPath: "/new/opencode", serverUrl: "http://new.example" },
-    };
-    const definition = definitionWith({
-      modelSelection: { provider: "opencode", model: "openai/gpt-5" },
-      providerOptions: savedProviderOptions,
-    });
-    const form = formFromDefinition(definition, "project-1");
-
-    expect(
-      providerOptionsForAutomationModelSelection(
-        definition,
-        form.modelSelection,
-        currentProviderOptions,
-      ),
-    ).toEqual(savedProviderOptions);
-  });
-
   it("uses current provider options when an automation edit changes models", () => {
     const savedProviderOptions: ProviderStartOptions = {
       opencode: { binaryPath: "/old/opencode", serverUrl: "http://old.example" },

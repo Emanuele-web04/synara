@@ -5,7 +5,7 @@ not a release certification. Results belong to the exact application, driver
 revision, platform and provider named in each report; an older passing fixture
 does not qualify the current branch.
 
-The current driver is Cua 0.28.2 with Synara native revision 40. The
+The current driver is Cua 0.28.2 with Synara native revision 49. The
 [release manifest](../../packages/shared/src/cuaDriverRelease.json) is the source
 of truth for source, patch checksum and Rust version. Packaging must verify the
 staged artifact against that manifest. The checked-in
@@ -123,6 +123,11 @@ the chat ends the task.
   are validated before dispatch and retain targeting, consent and refusal
   checks. It stops on failure by default. It accepts no browser steps or
   per-step screenshots; a final screenshot can cover the affected window.
+- On macOS, `computer_run` can resolve a known form by `form_bundle_id`. Pass
+  exact field labels and roles, then one named submit button when authorized.
+  The batch verifies every requested value before pressing the button. An
+  app-wide menu step by bundle ID includes a closing observation of that app's
+  window. See the [native interaction benchmark](../../scripts/computer-use-fixtures/interaction-bench.md).
 - `computer_paste` accepts exactly one `text`, `image_path` or `file_path`.
   Native image/file paths must be regular files inside the task workspace;
   every batch payload is checked before its first action. On macOS revision
@@ -147,6 +152,15 @@ the chat ends the task.
   text-field readback disables screenshot capture. Unknown dispatch
   remains unknown until there is action-specific evidence. Successful dispatch
   or a changed tree alone is not proof that the requested task succeeded.
+- On macOS, `computer_type_text` accepts a known app bundle and an exact
+  field label without a preceding state read. An observed writable ref is
+  also sufficient. A text receipt confirms typing when native readback matches
+  the value expected at the original selection. Request
+  `include_screenshot: true` when you need pixels. Unconfirmed delivery
+  still gets the usual observation.
+- macOS text fields expose the actual accessibility value. Empty fields
+  return an empty string, while an unavailable value is omitted. A
+  placeholder can still label the control.
 - Stable, satisfied `computer_verify_state` predicates clear the repetition
   guard for their exact window. Nonzero measured scroll travel also counts as
   progress; an unknown delivery verdict remains unknown. Observation-only

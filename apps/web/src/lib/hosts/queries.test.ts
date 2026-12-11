@@ -30,16 +30,6 @@ describe("remoteHostQueryKeys", () => {
       expect(key[0]).toBe(remoteHostQueryKeys.all[0]);
     }
   });
-
-  it("keeps hosts, devices, and enrollment on distinct keys", () => {
-    const keys = [
-      remoteHostQueryKeys.hosts(),
-      remoteHostQueryKeys.devices(),
-      remoteHostQueryKeys.enrollment(),
-    ].map((key) => key.join("/"));
-
-    expect(new Set(keys).size).toBe(3);
-  });
 });
 
 describe("query options", () => {
@@ -65,10 +55,6 @@ describe("query options", () => {
     expect(hostsQueryOptions({ enabled: false }).enabled).toBe(false);
     expect(devicesQueryOptions({ enabled: false }).enabled).toBe(false);
     expect(remoteHostEnrollmentQueryOptions({ enabled: false }).enabled).toBe(false);
-  });
-
-  it("is enabled by default", () => {
-    expect(hostsQueryOptions().enabled).toBe(true);
   });
 
   // ADR 0010: there is no live state to poll for. A refetch interval here

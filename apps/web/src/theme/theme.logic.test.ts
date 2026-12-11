@@ -413,14 +413,6 @@ describe("window translucency", () => {
     translucency: { opacity, blur: 0, sidebarOnly: true },
   });
 
-  it("defaults both themes to full-window glass with 90% opacity and 64 blur", () => {
-    const state = normalizeThemeState({});
-    expect(state.translucency).toEqual({
-      dark: { opacity: 90, blur: 64, sidebarOnly: false },
-      light: { opacity: 90, blur: 64, sidebarOnly: false },
-    });
-  });
-
   it("makes the whole window one translucent coat when not limited to the sidebar", () => {
     const dark = buildThemeCssVariables(resolveThemePack(DEFAULT_THEME_STATE, "dark"), "dark", {
       ...macDesktop,

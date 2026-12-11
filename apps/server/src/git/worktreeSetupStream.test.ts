@@ -60,6 +60,72 @@ describe("makeDetachedWorktreeSetupStream", () => {
     }).pipe(Effect.runPromise);
   });
 
+  it("rolls back a provisional checkout after interrupting the unfinished dependency seed", async () => {
+    await Effect.gen(function* () {
+      const seedStarted = yield* Deferred.make<void>();
+      const steps: string[] = [];
+      const consumer = yield* makeDetachedWorktreeSetupStream({
+        progressId: null,
+        create: (onPhase, armRollback) =>
+          armRollback(
+            Effect.sync(() => {
+              steps.push("rollback");
+            }),
+          ).pipe(
+            Effect.andThen(onPhase("dependencies")),
+            Effect.andThen(Deferred.succeed(seedStarted, undefined)),
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                steps.push("seed cancelled");
+              }),
+            ),
+          ),
+        refreshStatusInBackground: Effect.sync(() => {
+          steps.push("refresh");
+        }),
+        toError,
+      }).pipe(Stream.runDrain, Effect.forkChild);
+
+      yield* Deferred.await(seedStarted);
+      yield* Fiber.interrupt(consumer);
+
+      expect(steps).toEqual(["seed cancelled", "rollback"]);
+    }).pipe(Effect.runPromise);
+  });
+
+  it("keeps the checkout once completion has reached the stream consumer", async () => {
+    await Effect.gen(function* () {
+      const steps: string[] = [];
+      const completed = yield* Deferred.make<void>();
+      const consumer = yield* makeDetachedWorktreeSetupStream({
+        progressId: null,
+        create: (_onPhase, armRollback) =>
+          armRollback(
+            Effect.sync(() => {
+              steps.push("rollback");
+            }),
+          ).pipe(Effect.as(result)),
+        refreshStatusInBackground: Effect.sync(() => {
+          steps.push("refresh");
+        }),
+        toError,
+      }).pipe(
+        Stream.runForEach((event) =>
+          event.kind === "completed"
+            ? Deferred.succeed(completed, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.void,
+        ),
+        Effect.forkChild,
+      );
+
+      yield* Deferred.await(completed);
+      yield* Fiber.interrupt(consumer);
+
+      expect(steps).toEqual(["refresh"]);
+    }).pipe(Effect.runPromise);
+  });
+
   it("fails the stream and skips the refresh when creation fails", async () => {
     await Effect.gen(function* () {
       let refreshes = 0;

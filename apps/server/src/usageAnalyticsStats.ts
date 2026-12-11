@@ -7,7 +7,7 @@
 // Code and Codex from their own session files instead (transcriptUsage.ts), so
 // sessions run outside Synara count too. The client buckets the rows into its
 // own local days and hours. Shares the token SQL with profileStats.ts and the
-// model naming with recapStats.ts. Available in Stable and Beta.
+// model naming with recapStats.ts. Available in all builds.
 // Layer: server stats query service (SqlClient).
 
 import {

@@ -8,6 +8,7 @@ import {
   LiveActivityHostSnapshot,
 } from "@synara/contracts";
 import type { LiveActivityService } from "../liveActivities/service";
+import type { AccountActivity } from "../accountActivity";
 import { createAccountDeletionService, type AccountDeletionService } from "../accountDeletion";
 import { DeleteAccountRequest } from "@synara/contracts";
 import {
@@ -24,8 +25,6 @@ import {
   RemoteTunnelRequest,
   type AccountErrorBody,
   type AccountErrorCode,
-  ACCOUNT_HOST_ENDPOINTS_MAX,
-  AccountHostEndpoint,
   AuthorizeTokenRequest,
   AuthorizeUrlRequest,
   type AuthorizeUrlResponse,
@@ -71,6 +70,7 @@ import {
   SESSION_CREDENTIAL_MAX_AGE_SECONDS,
   RefreshTokenRequest,
   type RefreshTokenResponse,
+  ReplaceHostEndpointsRequest,
   UpdateHostRequest,
   UpdateOrganizationRequest,
   UpdateProfileRequest,
@@ -118,7 +118,6 @@ import {
   type DeviceRegistry,
   type HostGrantIssuer,
   type HostKeyRegistry,
-  type HostRecord,
   type HostSecretStore,
   type IdentityUser,
   type OrganizationRef,
@@ -244,12 +243,6 @@ function secretHeaderMatches(expected: string, presented: string | undefined): b
     expectedBytes.length === presentedBytes.length && timingSafeEqual(expectedBytes, presentedBytes)
   );
 }
-
-const ReplaceHostEndpointsRequest = Schema.Struct({
-  endpoints: Schema.Array(AccountHostEndpoint).check(
-    Schema.isMaxLength(ACCOUNT_HOST_ENDPOINTS_MAX),
-  ),
-});
 
 type ProfileRow = typeof profiles.$inferSelect;
 
@@ -380,6 +373,7 @@ function authTokensBody(auth_: AuthTokens): AuthTokensResponse {
 
 export function createV1Routes(deps: {
   accountDeletion?: AccountDeletionService;
+  accountActivity?: AccountActivity;
   billing?: BillingService;
   webCheckoutOrigin?: string;
   liveActivities?: LiveActivityService;
@@ -453,6 +447,7 @@ export function createV1Routes(deps: {
       db,
       verifier,
       ...(deps.billing ? { billing: deps.billing } : {}),
+      ...(deps.accountActivity ? { accountActivity: deps.accountActivity } : {}),
       ...(avatarStorage ? { avatarStorage } : {}),
     });
   const scheduleDeferred =
@@ -1013,6 +1008,18 @@ export function createV1Routes(deps: {
     if (user instanceof Response) return user;
 
     return c.json(await accountMe(user, session.organization));
+  });
+
+  v1.post("/account-activity/open", async (c) => {
+    if (!deps.accountActivity) return c.notFound();
+    const session = await requireUserSession(c);
+    if (session instanceof Response) return session;
+    try {
+      await deps.accountActivity.recordOpening(session.userId);
+      return c.json({ recorded: true as const });
+    } catch {
+      return errorResponse(c, 503, "internal_error", "Account activity is temporarily unavailable");
+    }
   });
 
   // The target is derived solely from the verified session. Erasure is
@@ -1928,7 +1935,12 @@ export function createV1Routes(deps: {
       );
     try {
       return c.json({
-        host: await hostKeys.replaceEndpoints(c.req.header("authorization"), id, parsed.endpoints),
+        host: await hostKeys.replaceEndpoints(
+          c.req.header("authorization"),
+          id,
+          parsed.endpoints,
+          parsed.appVersion,
+        ),
       });
     } catch (error) {
       return hostDomainError(c, error);
@@ -1960,6 +1972,17 @@ export function createV1Routes(deps: {
         "The host owner no longer belongs to this workspace",
       );
   }
+
+  // Desktop-managed SSH hosts never contact this API, so the controlling desktop asks here
+  // before each SSH dial and every lease while connected (ADR 0017). Same policy as host
+  // authorization: Alto when enforced, otherwise the remote beta allowlist.
+  v1.get("/remote/entitlement", async (c) => {
+    const session = await requireOrgSession(c, { freshMembership: true });
+    if (session instanceof Response) return session;
+    const denied = await requireRemoteAccess(c, session.userId);
+    if (denied) return denied;
+    return c.json({ admitted: true, leaseSeconds: 60 });
+  });
 
   const liveActivityLimiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
   v1.put("/live-activities", async (c) => {
@@ -3541,6 +3564,13 @@ export function createV1Routes(deps: {
         ...(parsed.organizationId ? { organizationId: parsed.organizationId } : {}),
         context: authContext(c),
       });
+      // The provider can still rotate a session while sign-out delivery is pending.
+      // Check the verified session identity before returning either credential.
+      const session = await verifier.verifyAccessToken(refreshed.accessToken);
+      if (session.userId !== refreshed.user.id)
+        throw new IdentityProviderError(502, "Refreshed account identity did not match");
+      if (await accountDeletion.isSessionFenced(session.userId, session.sessionId))
+        throw new RefreshRejectedError();
       const body: RefreshTokenResponse = {
         ...authTokensBody(refreshed),
         ...(refreshed.organizationId ? { organizationId: refreshed.organizationId } : {}),

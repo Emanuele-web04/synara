@@ -37,13 +37,14 @@ describe("computerToolName", () => {
   });
 });
 
+const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
+
 describe("describeComputerToolCall", () => {
   it("describes a requested English source through a source translator", () => {
     const input = {
       toolName: "computer_wait",
       args: { duration_ms: 2_000, app: "Settings", text: "/repo/Settings" },
     };
-    const sourceTranslate: typeof t = (message, values) => t(message, { ...values, lng: "en" });
     const source = describeComputerToolCall(input, sourceTranslate);
     expect(source?.summary).toBe("Wait for 2 seconds in Settings");
     expect(source?.tool).toBe("computer_wait");

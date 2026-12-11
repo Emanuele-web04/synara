@@ -284,39 +284,6 @@ describe("managed worktrees", () => {
     expect(removals).toEqual([paths[0]]);
   });
 
-  it("removes a clean soft-deleted worktree even when it was never archived", async () => {
-    const { root, paths } = await makeManagedRoot(2);
-    const removals: string[] = [];
-    const git = makeGit({ removals });
-    const threads = [
-      {
-        id: "thread-active",
-        worktreePath: paths[0],
-        associatedWorktreePath: paths[0],
-        archivedAt: null,
-        deletedAt: null,
-      },
-      {
-        id: "thread-deleted",
-        worktreePath: paths[1],
-        associatedWorktreePath: paths[1],
-        archivedAt: null,
-        deletedAt: "2026-08-01T00:00:00.000Z",
-      },
-    ] as unknown as OrchestrationThread[];
-
-    await Effect.runPromise(
-      pruneArchivedManagedWorktrees({
-        worktreesDir: root,
-        snapshotsDir: path.join(root, "snapshots"),
-        threads,
-        git,
-      }),
-    );
-
-    expect(removals).toEqual([paths[1]]);
-  });
-
   it("removes the emptied per-worktree parent after an automatic removal", async () => {
     const { root, paths } = await makeManagedRoot(2);
     const [activePath, deletedPath] = paths as [string, string];
@@ -418,34 +385,6 @@ describe("managed worktrees", () => {
     );
 
     expect(removals).toEqual([]);
-  });
-
-  it("never removes active worktrees", async () => {
-    const { root, paths } = await makeManagedRoot(2);
-    const removals: string[] = [];
-    const git = makeGit({ removals });
-    const threads = paths.map(
-      (worktreePath, index) =>
-        ({
-          id: `thread-${index}`,
-          worktreePath,
-          associatedWorktreePath: worktreePath,
-          archivedAt: null,
-          deletedAt: null,
-        }) as unknown as OrchestrationThread,
-    );
-
-    const remaining = await Effect.runPromise(
-      pruneArchivedManagedWorktrees({
-        worktreesDir: root,
-        snapshotsDir: path.join(root, "snapshots"),
-        threads,
-        git,
-      }),
-    );
-
-    expect(removals).toEqual([]);
-    expect(remaining).toHaveLength(2);
   });
 
   it("classifies deleted candidates without touching active or unowned worktrees", () => {

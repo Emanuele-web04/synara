@@ -7,13 +7,18 @@
 // profile are embedded there), so the modal waits for it to close.
 // Layer: Web account feature (rendered once from the root route).
 
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useAccount } from "~/hooks/useAccount";
 import { useProfileThemeAccentSync } from "~/hooks/useProfileThemeAccentSync";
 import { useOnboardingDialogStore } from "~/onboarding/onboardingDialogStore";
 import { useAccountDialogStore } from "./accountDialogStore";
-import { OnboardingDialog } from "./OnboardingDialog";
-import { SignInDialog } from "./SignInDialog";
+
+const OnboardingDialog = lazy(() =>
+  import("./OnboardingDialog").then((module) => ({ default: module.OnboardingDialog })),
+);
+const SignInDialog = lazy(() =>
+  import("./SignInDialog").then((module) => ({ default: module.SignInDialog })),
+);
 
 export function GlobalAccountDialogs() {
   const account = useAccount();
@@ -53,27 +58,42 @@ export function GlobalAccountDialogs() {
     }
   }, [view, signedInProfile, openOnboarding, close, account.profileSyncEnabled]);
 
+  const [hasOpenedSignIn, setHasOpenedSignIn] = useState(false);
+  const [hasOpenedOnboarding, setHasOpenedOnboarding] = useState(false);
+  useEffect(() => {
+    if (view === "sign-in") setHasOpenedSignIn(true);
+    if (view === "onboarding") setHasOpenedOnboarding(true);
+  }, [view]);
+
   return (
     <>
-      <SignInDialog
-        open={view === "sign-in"}
-        onOpenChange={(open) => {
-          if (!open) close();
-        }}
-        onSignedIn={(status) => {
-          if (
-            account.profileSyncEnabled &&
-            status.state === "signed-in" &&
-            (status.me.profile ?? null) === null
-          ) {
-            openOnboarding();
-          } else {
-            close();
-          }
-        }}
-      />
-      {account.profileSyncEnabled && account.me ? (
-        <OnboardingDialog open={view === "onboarding"} me={account.me} onFinished={close} />
+      {view === "sign-in" || hasOpenedSignIn ? (
+        <Suspense fallback={null}>
+          <SignInDialog
+            open={view === "sign-in"}
+            onOpenChange={(open) => {
+              if (!open) close();
+            }}
+            onSignedIn={(status) => {
+              if (
+                account.profileSyncEnabled &&
+                status.state === "signed-in" &&
+                (status.me.profile ?? null) === null
+              ) {
+                openOnboarding();
+              } else {
+                close();
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
+      {account.profileSyncEnabled &&
+      account.me &&
+      (view === "onboarding" || hasOpenedOnboarding) ? (
+        <Suspense fallback={null}>
+          <OnboardingDialog open={view === "onboarding"} me={account.me} onFinished={close} />
+        </Suspense>
       ) : null}
     </>
   );

@@ -225,7 +225,7 @@ it("does not call a refetch of the same bindings a change", async () => {
 });
 
 it("does not close a newer dialog when an earlier save finishes late", async () => {
-  let finishSave: (applied: boolean) => void = () => {};
+  let finishSave: ((applied: boolean) => void) | undefined;
   const onApply = vi.fn(
     () =>
       new Promise<boolean>((resolve) => {
@@ -245,7 +245,7 @@ it("does not close a newer dialog when an earlier save finishes late", async () 
   await screen.rerender(
     <ShortcutRecorderDialog open target={targetFor("sidebar.toggle")} {...props} />,
   );
-  finishSave(true);
+  finishSave?.(true);
   await new Promise((resolve) => setTimeout(resolve, 50));
 
   expect(onOpenChange).not.toHaveBeenCalled();

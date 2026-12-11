@@ -742,7 +742,12 @@ export function makeAgentGatewayKanbanTools(input: KanbanToolsInput): ReadonlyAr
                 projectId: String(callerShell.projectId),
               };
               const result = yield* runCreateThreads(
-                decodeCreateThreadsInput({ requestId, threads: [spec] }),
+                // A board task is tracked on the board; it never resumes its creator.
+                decodeCreateThreadsInput({
+                  requestId,
+                  resumeCreatorOnComplete: false,
+                  threads: [spec],
+                }),
                 {
                   kind: "provider-session",
                   callerThreadId: caller,

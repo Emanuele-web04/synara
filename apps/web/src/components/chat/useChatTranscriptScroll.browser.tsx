@@ -207,24 +207,24 @@ describe("transcript follow after switching threads", () => {
   });
 });
 
-describe("transcript detach on reader gestures", () => {
-  function createOverflowingList() {
-    // Detached nodes have no layout, so model an overflowing viewport directly.
-    const node = document.createElement("div");
-    Object.defineProperties(node, {
-      scrollHeight: { value: 1_000 },
-      clientHeight: { value: 200 },
-      scrollTop: { value: 800, writable: true },
-    });
-    return {
-      current: {
-        scrollToEnd: vi.fn(async () => {}),
-        getScrollableNode: () => node,
-        getState: () => ({ isAtEnd: false }),
-      } as unknown as LegendListRef,
-    };
-  }
+function createOverflowingList() {
+  // Detached nodes have no layout, so model an overflowing viewport directly.
+  const node = document.createElement("div");
+  Object.defineProperties(node, {
+    scrollHeight: { value: 1_000 },
+    clientHeight: { value: 200 },
+    scrollTop: { value: 800, writable: true },
+  });
+  return {
+    current: {
+      scrollToEnd: vi.fn(async () => {}),
+      getScrollableNode: () => node,
+      getState: () => ({ isAtEnd: false }),
+    } as unknown as LegendListRef,
+  };
+}
 
+describe("transcript detach on reader gestures", () => {
   it("commits the detached follow state before an already queued frame runs", async () => {
     const listRef = createOverflowingList();
     let controls: ReturnType<typeof useChatTranscriptScroll> | undefined;

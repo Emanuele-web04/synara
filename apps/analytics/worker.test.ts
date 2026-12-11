@@ -23,8 +23,8 @@ const baseEvent = {
   id: "11111111-2222-3333-4444-555555555555",
   ts: new Date().toISOString(),
   installId: "00000000-0000-4000-8000-000000000000",
-  appVersion: "9.9.9-beta.1",
-  flavor: "beta",
+  appVersion: "9.9.9-remote.1",
+  flavor: "remote",
   platform: "darwin",
   arch: "arm64",
   event: "app.start",
@@ -39,7 +39,7 @@ describe("normalizeEvent", () => {
       event: "app.start",
       kind: "lifecycle",
       installId: baseEvent.installId,
-      appVersion: "9.9.9-beta.1",
+      appVersion: "9.9.9-remote.1",
       message: null,
       stack: null,
       logTail: null,
@@ -78,7 +78,6 @@ describe("normalizeEvent", () => {
   ])("bounds update reasons for %s/%s/%s", (event, outcome, reason, expected) => {
     const row = normalizeEvent({
       ...baseEvent,
-      flavor: "remote",
       event,
       payload: {
         kind: "update",
@@ -97,7 +96,6 @@ describe("normalizeEvent", () => {
   it.each(["crash", "error"])("rejects a mismatched update.error/%s reason", (kind) => {
     const row = normalizeEvent({
       ...baseEvent,
-      flavor: "remote",
       event: "update.error",
       payload: { kind, outcome: "error", reason: "customer-secret" },
     });
@@ -121,7 +119,8 @@ describe("normalizeEvent", () => {
 
   it.each([
     ["unknown event", { ...baseEvent, event: "chat.message" }],
-    ["non-beta flavor", { ...baseEvent, flavor: "production" }],
+    ["production flavor", { ...baseEvent, flavor: "production" }],
+    ["retired beta flavor", { ...baseEvent, flavor: "beta", appVersion: "9.9.9-beta.1" }],
     ["bad version", { ...baseEvent, appVersion: "not-semver" }],
     ["overlong version", { ...baseEvent, appVersion: "1.2.3-" + "a".repeat(64) }],
     ["bad install id", { ...baseEvent, installId: "not-a-uuid" }],
@@ -261,6 +260,76 @@ describe("normalizeProductEvent", () => {
     ).toBeNull();
   });
 
+  it("accepts a fixed connection failure, network and route only on connection events", () => {
+    const now = Date.parse(productEvent.ts);
+    const attempt = {
+      ...productEvent,
+      surface: "ios",
+      platform: "ios",
+      event: "connection.reconnect",
+      feature: undefined,
+      mode: "remote",
+    };
+    expect(
+      normalizeProductEvent(
+        {
+          ...attempt,
+          outcome: "failed",
+          failure: "route_upgrade",
+          httpStatus: 502,
+          network: "cellular",
+          route: "tunnel",
+        },
+        now,
+      ),
+    ).toMatchObject({
+      failure: "route_upgrade",
+      httpStatus: 502,
+      network: "cellular",
+      route: "tunnel",
+    });
+    for (const event of ["connection.pair", "connection.connect"]) {
+      expect(
+        normalizeProductEvent(
+          { ...attempt, event, outcome: "failed", failure: "subscription_required" },
+          now,
+        ),
+      ).toMatchObject({ event, failure: "subscription_required", network: null, route: null });
+    }
+    // Network and route also describe attempts that started or succeeded.
+    expect(
+      normalizeProductEvent(
+        { ...attempt, outcome: "succeeded", network: "wifi", route: "local" },
+        now,
+      ),
+    ).toMatchObject({ failure: null, network: "wifi", route: "local" });
+    expect(normalizeProductEvent(attempt, now)).toMatchObject({ network: null, route: null });
+    for (const patch of [
+      { outcome: "failed", failure: "connection refused by 203.0.113.7" },
+      // Each event family keeps its own category set.
+      { outcome: "failed", failure: "edge_blocked" },
+      { outcome: "succeeded", failure: "timeout" },
+      { outcome: "cancelled", failure: "timeout" },
+      { outcome: "failed", httpStatus: 502 },
+      { outcome: "failed", failure: "route_upgrade", httpStatus: 600 },
+      { network: "5g" },
+      { network: null },
+      { route: "relay" },
+      { route: "host.example.test" },
+    ]) {
+      expect(normalizeProductEvent({ ...attempt, ...patch }, now)).toBeNull();
+    }
+    const turn = { ...productEvent, event: "turn.completed", feature: undefined };
+    for (const patch of [
+      { outcome: "failed", failure: "tls_handshake" },
+      { network: "wifi" },
+      { route: "direct" },
+    ]) {
+      expect(normalizeProductEvent({ ...turn, ...patch }, now)).toBeNull();
+    }
+    expect(normalizeProductEvent({ ...productEvent, network: "wifi" }, now)).toBeNull();
+  });
+
   it("rejects timestamps outside the 7-day and 5-minute ingest window", () => {
     const now = Date.parse(productEvent.ts);
     expect(
@@ -280,38 +349,38 @@ describe("normalizeProductEvent", () => {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describe("trusted forwarder rate-limit keys", () => {
-  async function capturedRateLimitKey(
-    forwardedIp: string,
-    proof: string,
-    cloudflareIp = "198.51.100.7",
-  ) {
-    const keys: string[] = [];
-    const env = {
-      FORWARDER_SECRET: "forwarder-secret",
-      INGEST_RATE_LIMITER: {
-        limit: async ({ key }: { key: string }) => {
-          keys.push(key);
-          return { success: true };
-        },
+async function capturedRateLimitKey(
+  forwardedIp: string,
+  proof: string,
+  cloudflareIp = "198.51.100.7",
+) {
+  const keys: string[] = [];
+  const env = {
+    FORWARDER_SECRET: "forwarder-secret",
+    INGEST_RATE_LIMITER: {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: true };
       },
-    } as unknown as Env;
-    const response = await worker.fetch(
-      new Request("https://worker.invalid/v1/events", {
-        method: "POST",
-        headers: {
-          "cf-connecting-ip": cloudflareIp,
-          "x-synara-client-ip": forwardedIp,
-          "x-synara-forwarder-secret": proof,
-        },
-        body: "not-json\n",
-      }),
-      env,
-    );
-    expect(response.status).toBe(200);
-    return keys[0];
-  }
+    },
+  } as unknown as Env;
+  const response = await worker.fetch(
+    new Request("https://worker.invalid/v1/events", {
+      method: "POST",
+      headers: {
+        "cf-connecting-ip": cloudflareIp,
+        "x-synara-client-ip": forwardedIp,
+        "x-synara-forwarder-secret": proof,
+      },
+      body: "not-json\n",
+    }),
+    env,
+  );
+  expect(response.status).toBe(200);
+  return keys[0];
+}
 
+describe("trusted forwarder rate-limit keys", () => {
   it("uses a valid forwarded IP only with a valid bounded proof", async () => {
     await expect(capturedRateLimitKey("2001:db8::1234", "forwarder-secret")).resolves.toBe(
       "2001:db8::1234",
@@ -327,7 +396,72 @@ describe("trusted forwarder rate-limit keys", () => {
   });
 });
 
-describe("usage + beta events", () => {
+describe("retired Beta diagnostics ingest", () => {
+  // Installed Beta apps keep uploading; any 2xx clears their queue, so the worker
+  // acknowledges these batches and discards the Beta-flavor lines.
+  const betaLine = (event: Record<string, unknown>) =>
+    JSON.stringify({
+      ...baseEvent,
+      id: crypto.randomUUID(),
+      flavor: "beta",
+      appVersion: "9.9.9-beta.1",
+      ...event,
+    });
+
+  async function post(body: string) {
+    const batches: unknown[][] = [];
+    const prepared: string[] = [];
+    const env = {
+      DB: {
+        prepare: (sql: string) => {
+          prepared.push(sql);
+          return { bind: (...binds: unknown[]) => ({ sql, binds }) };
+        },
+        batch: async (statements: unknown[]) => {
+          batches.push(statements);
+          return statements.map(() => ({ meta: { changes: 1 } }));
+        },
+      },
+    } as unknown as Env;
+    const response = await worker.fetch(
+      new Request("https://worker.invalid/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/x-ndjson" },
+        body,
+      }),
+      env,
+    );
+    return { response, batches, prepared };
+  }
+
+  it("acknowledges an all-Beta batch with 200 and stores nothing", async () => {
+    const body = `${[
+      betaLine({}),
+      betaLine({ event: "beta.installed", payload: { kind: "beta", outcome: "imported" } }),
+      betaLine({ event: "beta.left", payload: { kind: "beta", outcome: "keep" } }),
+      betaLine({ event: "app.error", payload: { kind: "error", source: "main" } }),
+    ].join("\n")}\n`;
+    const { response, batches, prepared } = await post(body);
+    expect(response.status).toBe(200);
+    expect(response.ok).toBe(true);
+    expect(await response.json()).toEqual({ accepted: 0, received: 4 });
+    expect(batches).toEqual([]);
+    expect(prepared).toEqual([]);
+  });
+
+  it("stores only the Remote events of a mixed batch", async () => {
+    const remote = JSON.stringify({ ...baseEvent, id: crypto.randomUUID() });
+    const { response, batches } = await post(`${betaLine({})}\n${remote}\n${betaLine({})}\n`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 1, received: 3 });
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toHaveLength(1);
+    expect(JSON.stringify(batches[0])).toContain('"remote"');
+    expect(JSON.stringify(batches[0])).not.toContain('"beta"');
+  });
+});
+
+describe("usage + install events", () => {
   it("stores valid osVersion/locale on app.start, drops invalid ones", () => {
     const ok = normalizeEvent({
       ...baseEvent,
@@ -347,41 +481,38 @@ describe("usage + beta events", () => {
     expect(win!.osVersion).toBe("");
   });
 
-  it("validates beta outcomes per event and drops invalid events", () => {
+  it("accepts Remote installs only as fresh and drops the retired Beta leave event", () => {
     expect(
       normalizeEvent({
         ...baseEvent,
         event: "beta.installed",
-        payload: { kind: "beta", outcome: "imported" },
+        payload: { kind: "beta", outcome: "fresh" },
       }),
-    ).toMatchObject({ outcome: "imported" });
+    ).toMatchObject({ event: "beta.installed", flavor: "remote", outcome: "fresh" });
+    // Remote never imports, so the former Beta import outcomes are rejected.
+    for (const outcome of ["imported", "import-failed", undefined]) {
+      expect(
+        normalizeEvent({
+          ...baseEvent,
+          event: "beta.installed",
+          payload: { kind: "beta", outcome },
+        }),
+      ).toBeNull();
+    }
     expect(
       normalizeEvent({
         ...baseEvent,
         event: "beta.left",
         payload: { kind: "beta", outcome: "keep" },
       }),
-    ).toMatchObject({ outcome: "keep" });
-    // Outcomes are not interchangeable across the two events.
-    expect(
-      normalizeEvent({
-        ...baseEvent,
-        event: "beta.installed",
-        payload: { kind: "beta", outcome: "trash" },
-      }),
     ).toBeNull();
     expect(
       normalizeEvent({
         ...baseEvent,
-        event: "beta.left",
-        payload: { kind: "beta", outcome: "imported" },
-      }),
-    ).toBeNull();
-    expect(
-      normalizeEvent({
-        ...baseEvent,
+        flavor: "beta",
+        appVersion: "9.9.9-beta.1",
         event: "beta.installed",
-        payload: { kind: "beta" },
+        payload: { kind: "beta", outcome: "fresh" },
       }),
     ).toBeNull();
   });
@@ -418,41 +549,41 @@ describe("releaseHealth bands", () => {
   });
 });
 
+// Records every query; canned results keep the handler paths exercised.
+const makeEnv = (allResults: { match: string; results: Record<string, unknown>[] }[] = []) => {
+  const calls: { sql: string; binds: unknown[] }[] = [];
+  const db = {
+    prepare: (sql: string) => {
+      const methods = (binds: unknown[]) => ({
+        run: async () => {
+          calls.push({ sql, binds });
+          return { meta: { changes: 1 } };
+        },
+        all: async () => {
+          calls.push({ sql, binds });
+          const hit = allResults.find((r) => sql.includes(r.match));
+          return { results: hit?.results ?? [] };
+        },
+        first: async () => {
+          calls.push({ sql, binds });
+          return null;
+        },
+      });
+      return { bind: (...binds: unknown[]) => methods(binds), ...methods([]) };
+    },
+  };
+  return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+};
+
+const authed = async () => {
+  const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
+  return { cookie: `synara_beta_dash=${token}` };
+};
+
 describe("dashboard API", () => {
-  const authed = async (env: Env) => {
-    const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
-    return { cookie: `synara_beta_dash=${token}` };
-  };
-
-  // Records every query; canned results keep the handler paths exercised.
-  const makeEnv = (allResults: { match: string; results: Record<string, unknown>[] }[] = []) => {
-    const calls: { sql: string; binds: unknown[] }[] = [];
-    const db = {
-      prepare: (sql: string) => {
-        const methods = (binds: unknown[]) => ({
-          run: async () => {
-            calls.push({ sql, binds });
-            return { meta: { changes: 1 } };
-          },
-          all: async () => {
-            calls.push({ sql, binds });
-            const hit = allResults.find((r) => sql.includes(r.match));
-            return { results: hit?.results ?? [] };
-          },
-          first: async () => {
-            calls.push({ sql, binds });
-            return null;
-          },
-        });
-        return { bind: (...binds: unknown[]) => methods(binds), ...methods([]) };
-      },
-    };
-    return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
-  };
-
   it("overview queries the equal-length previous window and returns the new shape", async () => {
     const { calls, env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=7", { headers }), env);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Record<string, unknown>;
@@ -492,7 +623,7 @@ describe("dashboard API", () => {
 
   it("overview hides the previous window entirely for the All range", async () => {
     const { calls, env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=365", { headers }), env);
     const body = (await res.json()) as {
       previous: Record<string, number | null>;
@@ -519,7 +650,7 @@ describe("dashboard API", () => {
         results: [{ day: today, event: "app.error", n: 3 }],
       },
     ]);
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/overview?days=30", { headers }), env);
     const body = (await res.json()) as {
       timeseries: { day: string; errors: number }[];
@@ -532,7 +663,7 @@ describe("dashboard API", () => {
 
   it("overview suppresses the new-issues delta under a version filter", async () => {
     const { env } = makeEnv();
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(
       new Request("http://x/api/overview?days=30&version=1.0.0-beta.1", { headers }),
       env,
@@ -592,7 +723,7 @@ describe("dashboard API", () => {
     ];
     const { calls, env } = makeEnv([{ match: "beta.installed", results: rows }]);
     expect((await worker.fetch(new Request("http://x/api/activity", {}), env)).status).toBe(401);
-    const headers = await authed(env);
+    const headers = await authed();
     const res = await worker.fetch(new Request("http://x/api/activity", { headers }), env);
     const body = (await res.json()) as { activity: Record<string, unknown>[] };
     expect(body.activity).toHaveLength(2);
@@ -637,21 +768,21 @@ describe("session cookie", () => {
   });
 });
 
+const postLogin = (e: Env, password: string) =>
+  worker.fetch(
+    new Request("http://x/api/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+    e,
+  );
+
 describe("password login", () => {
   const env = {
     DASHBOARD_PASSWORD: "primary-pw",
     DASHBOARD_PASSWORD_2: "secondary-pw",
     DASHBOARD_SESSION_KEY: "k",
   } as unknown as Env;
-
-  const postLogin = (e: Env, password: string) =>
-    worker.fetch(
-      new Request("http://x/api/login", {
-        method: "POST",
-        body: JSON.stringify({ password }),
-      }),
-      e,
-    );
 
   it("accepts either configured password and issues a session cookie", async () => {
     for (const password of ["primary-pw", "secondary-pw"]) {
@@ -668,15 +799,19 @@ describe("password login", () => {
   });
 });
 
+const b64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+const failingKeySource = async () => {
+  throw new Error("should not fetch");
+};
+
 describe("verifyAccessJwt", () => {
   const TEAM = "https://synara.cloudflareaccess.com";
   const AUD = "test-aud-tag";
-
-  const b64url = (bytes: Uint8Array) =>
-    btoa(String.fromCharCode(...bytes))
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replaceAll("=", "");
 
   async function makeJwt(
     overrides: Record<string, unknown> = {},
@@ -761,12 +896,9 @@ describe("verifyAccessJwt", () => {
   });
 
   it("rejects malformed and unsigned input without touching the key source", async () => {
-    const getKeys = async () => {
-      throw new Error("should not fetch");
-    };
-    expect(await verifyAccessJwt("not-a-jwt", env, undefined, getKeys)).toBe(false);
-    expect(await verifyAccessJwt("", env, undefined, getKeys)).toBe(false);
-    expect(await verifyAccessJwt("a.b.c", env, undefined, getKeys)).toBe(false);
+    expect(await verifyAccessJwt("not-a-jwt", env, undefined, failingKeySource)).toBe(false);
+    expect(await verifyAccessJwt("", env, undefined, failingKeySource)).toBe(false);
+    expect(await verifyAccessJwt("a.b.c", env, undefined, failingKeySource)).toBe(false);
   });
 });
 
@@ -845,9 +977,13 @@ describe("parseApiFilters", () => {
 
 describe("compareVersionsDesc", () => {
   it("sorts semver-desc, prerelease digits numerically", () => {
-    const sorted = ["0.9.3-beta.9", "0.9.3-beta.10", "0.9.4-beta.1", "0.9.3-beta.2", "1.0.0"].sort(
-      compareVersionsDesc,
-    );
+    const sorted = [
+      "0.9.3-beta.9",
+      "0.9.3-beta.10",
+      "0.9.4-beta.1",
+      "0.9.3-beta.2",
+      "1.0.0",
+    ].toSorted(compareVersionsDesc);
     expect(sorted).toEqual([
       "1.0.0",
       "0.9.4-beta.1",
@@ -858,32 +994,27 @@ describe("compareVersionsDesc", () => {
   });
 });
 
-describe("issue key + status endpoint validation", () => {
-  const makeEnv = () => {
-    const calls: { sql: string; binds: unknown[] }[] = [];
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...binds: unknown[]) => ({
-          run: async () => {
-            calls.push({ sql, binds });
-            return { meta: { changes: 1 } };
-          },
-          all: async () => ({ results: [] }),
-          first: async () => null,
-        }),
+const makeIssueEnv = () => {
+  const calls: { sql: string; binds: unknown[] }[] = [];
+  const db = {
+    prepare: (sql: string) => ({
+      bind: (...binds: unknown[]) => ({
+        run: async () => {
+          calls.push({ sql, binds });
+          return { meta: { changes: 1 } };
+        },
+        all: async () => ({ results: [] }),
+        first: async () => null,
       }),
-    };
-    return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+    }),
   };
+  return { calls, env: { DB: db, DASHBOARD_SESSION_KEY: "k" } as unknown as Env };
+};
 
-  const authed = async (env: Env) => {
-    const token = await signSession("k", Math.floor(Date.now() / 1000) + 3600);
-    return { cookie: `synara_beta_dash=${token}` };
-  };
-
+describe("issue key + status endpoint validation", () => {
   it("accepts valid keys, rejects traversal, overlong, and bad prefixes", async () => {
-    const { env } = makeEnv();
-    const headers = await authed(env);
+    const { env } = makeIssueEnv();
+    const headers = await authed();
     const get = (key: string) =>
       worker.fetch(new Request(`http://x/api/issues/${key}`, { headers }), env);
     expect((await get(encodeURIComponent("err:abcdef12"))).status).toBe(404);
@@ -899,7 +1030,7 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("requires a session for status writes", async () => {
-    const { env } = makeEnv();
+    const { env } = makeIssueEnv();
     const res = await worker.fetch(
       new Request("http://x/api/issues/err%3Aabcdef12/status", {
         method: "POST",
@@ -912,8 +1043,8 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("rejects wrong content-type and bad status values", async () => {
-    const { env } = makeEnv();
-    const headers = await authed(env);
+    const { env } = makeIssueEnv();
+    const headers = await authed();
     const post = (contentType: string, body: string) =>
       worker.fetch(
         new Request("http://x/api/issues/err%3Aabcdef12/status", {
@@ -929,8 +1060,8 @@ describe("issue key + status endpoint validation", () => {
   });
 
   it("deletes the row for open and upserts otherwise", async () => {
-    const { env, calls } = makeEnv();
-    const headers = await authed(env);
+    const { env, calls } = makeIssueEnv();
+    const headers = await authed();
     const post = (status: string) =>
       worker.fetch(
         new Request("http://x/api/issues/err%3Aabcdef12/status", {

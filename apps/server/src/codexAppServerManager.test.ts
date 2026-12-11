@@ -363,6 +363,107 @@ const fullAccessTurnOverrides = {
   sandboxPolicy: { type: "dangerFullAccess" },
 } as const;
 
+it("dispatches eager Codex desktop tools only for the exact active gateway turn", async () => {
+  const fake = createSyntheticCodexAppServer();
+  const cwd = mkdtempSync(path.join(os.tmpdir(), "synara-codex-eager-desktop-"));
+  const endpoint = "http://127.0.0.1:48123/mcp";
+  const { manager } = createSyntheticCodexManager(fake, undefined, {
+    endpointUrl: () => endpoint,
+    acquireSessionLease: () => ({
+      connection: { url: endpoint, bearerToken: "test-lease" },
+      cancelTurn: () => Promise.resolve(),
+      retireTurn: () => Promise.resolve(),
+      release: () => undefined,
+    }),
+  });
+  vi.spyOn(
+    manager as unknown as { assertSupportedCodexCliVersion: () => Promise<string> },
+    "assertSupportedCodexCliVersion",
+  ).mockResolvedValue("0.172.0");
+  const forwarded: unknown[] = [];
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    expect(url).toBe(endpoint);
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-lease");
+    const call = JSON.parse(String(init?.body));
+    if (call.method === "tools/list") {
+      const tools = ["get_state", "launch_app", "run", "scroll", "type_text", "kill_app"].map(
+        (name) => ({
+          name: `computer_${name}`,
+          description: name,
+          inputSchema: { type: "object" },
+        }),
+      );
+      return Response.json({ jsonrpc: "2.0", id: call.id, result: { tools } });
+    }
+    forwarded.push(call.params);
+    return Response.json({
+      jsonrpc: "2.0",
+      id: call.id,
+      result: { isError: true, content: [{ type: "text", text: "Gateway refused" }] },
+    });
+  });
+  const threadId = asThreadId("eager-desktop");
+  function toolRequest(id: number, turnId: string, tool: string) {
+    fake.children[0]!.stdout.emit(
+      "data",
+      Buffer.from(
+        JSON.stringify({
+          id,
+          method: "item/tool/call",
+          params: {
+            namespace: "synara",
+            threadId: "fresh-provider-thread",
+            turnId,
+            tool,
+            callId: `call-${id}`,
+            arguments: { bundle_id: "owned.fixture" },
+          },
+        }) + "\n",
+      ),
+    );
+  }
+  try {
+    await manager.startSession({
+      threadId,
+      provider: "codex",
+      cwd,
+      runtimeMode: "approval-required",
+      agentGatewayCapabilityInput: { enableComputerControl: true },
+    });
+    const start = fake.requests.find((request) => request.method === "thread/start");
+    expect(start?.params?.dynamicTools).toEqual([
+      expect.objectContaining({
+        name: "synara",
+        tools: ["get_state", "launch_app", "run", "scroll", "type_text"].map((name) =>
+          expect.objectContaining({ name: `computer_${name}`, deferLoading: false }),
+        ),
+      }),
+    ]);
+    const turn = await manager.sendTurn({ threadId, input: "Read the fixture" });
+    toolRequest(100, "stale-turn", "computer_get_state");
+    toolRequest(101, turn.turnId!, "computer_kill_app");
+    toolRequest(102, turn.turnId!, "computer_get_state");
+    await vi.waitFor(() => {
+      expect(fake.requests.find((request) => request.id === 100)).toMatchObject({
+        result: { success: false },
+      });
+      expect(fake.requests.find((request) => request.id === 101)).toMatchObject({
+        result: { success: false },
+      });
+      expect(fake.requests.find((request) => request.id === 102)).toMatchObject({
+        result: { success: false, contentItems: [{ type: "inputText", text: "Gateway refused" }] },
+      });
+    });
+    expect(forwarded).toEqual([
+      { name: "computer_get_state", arguments: { bundle_id: "owned.fixture" } },
+    ]);
+  } finally {
+    fetch.mockRestore();
+    await manager.stopAll();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 it.each(["global", "project"] as const)(
   "does not overlay a connector onto the user's same-named Codex MCP server (%s)",
   async (layer) => {
@@ -651,6 +752,7 @@ describe("Codex Synara harness policy", () => {
       })?.settings.developer_instructions;
       expect(enabled).toContain("## Synara computer use");
       expect(enabled).toContain("The computer_* tools are live on this session");
+      expect(enabled).toContain("tools.mcp__synara__computer_get_state");
     }
     for (const instructions of disabledInstructions) {
       expect(instructions).not.toContain("Use `Computer Use`");
@@ -659,6 +761,29 @@ describe("Codex Synara harness policy", () => {
       expect(instructions).not.toContain("computer_");
     }
   });
+
+  it.each(["default", "plan"] as const)(
+    "keeps enabled %s routing scoped to the requested target",
+    (interactionMode) => {
+      const instructions = buildCodexCollaborationMode({
+        interactionMode,
+        enableComputerControl: true,
+      })!.settings.developer_instructions;
+      const start = instructions.indexOf("## Browser tool routing");
+      expect(start).toBeGreaterThan(0);
+      const routing = instructions.slice(start, instructions.indexOf(SYNARA_HARNESS_POLICY_MARKER));
+      expect(routing).toContain(
+        "plain HTTP(S) open in the integrated browser with no explicit target",
+      );
+      expect(routing).toContain("tools.mcp__synara__browser_open");
+      expect(routing).toContain("browser_navigate({tabId,url})");
+      expect(routing).toContain("browser_navigate({annotationId})");
+      expect(routing).toContain("with its tabId when available");
+      expect(routing).toContain("requested desktop browser or iOS device and its permissions");
+      expect(routing).toContain("If unavailable, report it");
+      expect(Buffer.byteLength(routing)).toBeLessThanOrEqual(2_300);
+    },
+  );
 
   it("keeps the same host policy exactly once in default and plan instructions", () => {
     for (const instructions of [
@@ -670,7 +795,7 @@ describe("Codex Synara harness policy", () => {
       expect(instructions).toContain("Synara is the host and harness");
       expect(instructions).toContain("Final responses must restate every needed scope");
       expect(instructions).toContain("include all decision context");
-      expect(instructions).toContain("one exact synara_create_threads plan");
+      expect(instructions).toContain("Use synara_create_threads for each exact batch");
       expect(instructions).toContain("tools.mcp__synara__browser_open");
       for (const name of BROWSER_TOOL_NAMES) {
         expect(instructions, name).toContain(`\`${name.slice("browser_".length)}\``);
@@ -4093,25 +4218,6 @@ describe("CodexAppServerManager discovery", () => {
 });
 
 describe("thread checkpoint control", () => {
-  it("uses the requested binary and archive for stopped external history reads", async () => {
-    const { manager, context, sendRequest } = createThreadControlHarness();
-    const discovery = vi
-      .spyOn(
-        manager as unknown as {
-          getOrCreateDiscoverySession: (...args: unknown[]) => Promise<unknown>;
-        },
-        "getOrCreateDiscoverySession",
-      )
-      .mockResolvedValue(context);
-    const codexOptions = { binaryPath: "/custom/codex", homePath: "/custom/archive" };
-    sendRequest.mockResolvedValue({ thread: { id: "external", turns: [] } });
-    await manager.readExternalThread({
-      externalThreadId: "external",
-      cwd: "/repo",
-      codexOptions,
-    });
-    expect(discovery).toHaveBeenCalledWith("/repo", codexOptions);
-  });
   it("does not spawn a fork runtime after cancellation during priority policy loading", async () => {
     const fake = createSyntheticCodexAppServer();
     const settings = await Effect.runPromise(

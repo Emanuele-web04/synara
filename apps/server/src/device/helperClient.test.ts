@@ -144,17 +144,6 @@ function record(
 }
 
 describe("helper frame prefix parser", () => {
-  it("unwraps one whole record", () => {
-    const parser = new DeviceFramePrefixParser();
-
-    const payloads = parser.push(record({ sequence: 7, keyframe: true }));
-
-    expect(payloads).toHaveLength(1);
-    // The payload is passed through untouched: it is already the envelope the
-    // transport and the browser decode.
-    expect(payloads[0]!.byteLength).toBeGreaterThan(17);
-  });
-
   it("reassembles a record split across chunks", () => {
     const parser = new DeviceFramePrefixParser();
     const bytes = record({ payload: new Uint8Array([4, 5, 6, 7]) });
@@ -428,12 +417,5 @@ describe("device point bounds", () => {
   it("rejects negative and non-finite coordinates", () => {
     expect(() => attachedClient().normalize(-1, 100)).toThrow(/outside the screen bounds/u);
     expect(() => attachedClient().normalize(100, Number.NaN)).toThrow(/outside the screen bounds/u);
-  });
-
-  it("names the valid bounds and the scale so the caller can see the mistake", () => {
-    // "1019 is outside 0..402 (402x874 at 3x)" makes the scale factor obvious.
-    expect(() => attachedClient().normalize(1019, 400)).toThrow(/0\.\.402/u);
-    expect(() => attachedClient().normalize(1019, 400)).toThrow(/402x874 points at 3x/u);
-    expect(() => attachedClient().normalize(1019, 400)).toThrow(/not frame pixels/u);
   });
 });

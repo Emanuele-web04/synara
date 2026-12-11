@@ -11,6 +11,7 @@ export class ProviderAdapterValidationError extends Schema.TaggedErrorClass<Prov
     provider: Schema.String,
     operation: Schema.String,
     issue: Schema.String,
+    reason: Schema.optional(Schema.Literal("session-busy")),
     cause: Schema.optional(Schema.Defect),
   },
 ) {
@@ -97,7 +98,12 @@ export class ProviderValidationError extends Schema.TaggedErrorClass<ProviderVal
     operation: Schema.String,
     issue: Schema.String,
     reason: Schema.optional(
-      Schema.Literals(["runtime-unavailable", "stale-interaction", "active-turn-unavailable"]),
+      Schema.Literals([
+        "runtime-unavailable",
+        "stale-interaction",
+        "active-turn-unavailable",
+        "lifecycle-busy",
+      ]),
     ),
     cause: Schema.optional(Schema.Defect),
   },

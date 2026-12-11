@@ -149,9 +149,12 @@ export function truncateChatThreadTitle(
   return `${trimmed.slice(0, maxLength)}...`;
 }
 
-// Build a short deterministic title while the model-generated rename is pending.
-export function buildPromptThreadTitleFallback(message: string): string {
-  const words = titleWords(message).slice(0, MAX_CHAT_THREAD_TITLE_WORDS);
+// Build the deterministic title used by chat drafts and when title generation is unavailable.
+export function buildPromptThreadTitleFallback(
+  message: string,
+  maxWords = MAX_CHAT_THREAD_TITLE_WORDS,
+): string {
+  const words = titleWords(message).slice(0, maxWords);
   if (words.length === 0) {
     return GENERIC_CHAT_THREAD_TITLE;
   }
@@ -159,9 +162,12 @@ export function buildPromptThreadTitleFallback(message: string): string {
 }
 
 // Keep generated titles compact so the sidebar never renders sentence-length prompts.
-export function sanitizeGeneratedThreadTitle(raw: string): string {
+export function sanitizeGeneratedThreadTitle(
+  raw: string,
+  maxWords = MAX_CHAT_THREAD_TITLE_WORDS,
+): string {
   const unquoted = firstGeneratedTitleLine(raw).replace(/^['"`]+|['"`]+$/g, "");
-  const words = titleWords(unquoted).slice(0, MAX_CHAT_THREAD_TITLE_WORDS);
+  const words = titleWords(unquoted).slice(0, maxWords);
   if (words.length === 0) {
     return GENERIC_CHAT_THREAD_TITLE;
   }

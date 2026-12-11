@@ -6,7 +6,7 @@
 // Note: raw <button>s for autocomplete-suggestion rows and tab-title activate
 // regions are intentional — list-row and tab semantics, not shadcn Buttons.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -99,6 +99,7 @@ import { Skeleton } from "./ui/skeleton";
 import { toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
+import { settleAttempt } from "~/lib/settle";
 
 interface BrowserPanelProps {
   mode: DiffPanelMode;
@@ -119,7 +120,7 @@ const BROWSER_ACTION_MENU_PANEL_CLASS_NAME = "w-52 min-w-52";
 const BROWSER_ACTION_MENU_ITEM_CLASS_NAME =
   "text-[var(--color-text-foreground)] data-highlighted:text-[var(--color-text-foreground)]";
 const BROWSER_ACTION_MENU_ICON_CLASS_NAME =
-  "inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--color-text-foreground-secondary)] [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
+  "inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-3.5 [&>[data-slot=central-icon]]:size-3.5";
 const EMPTY_BROWSER_ANNOTATIONS: readonly BrowserAnnotationDraft[] = [];
 const NATIVE_BROWSER_OBSCURING_OVERLAY_SELECTOR = [
   NATIVE_SURFACE_MENU_OVERLAY_SELECTOR,
@@ -255,6 +256,39 @@ function ignoreBrowserBoundsSyncError(): void {
 
 function ignoreBrowserWebviewDetachError(): void {
   // Renderer webview detach is best-effort cleanup; a stale/destroyed guest is already gone.
+}
+
+// Kept outside the component: React Compiler cannot lower try/finally inside a hook callback.
+function removeBrowserWebviewThen(webview: BrowserWebviewElement, onRemoved: () => void): void {
+  try {
+    webview.remove();
+  } catch {
+    ignoreBrowserWebviewDetachError();
+  } finally {
+    onRemoved();
+  }
+}
+
+// NUL never appears in a tab id, so it separates the ids without escaping.
+const POPUP_OPENER_TAB_ID_SEPARATOR = "\u0000";
+
+function resolvePopupOpenerTabIdsKey(
+  tabs: ReadonlyArray<{ readonly openerTabId?: string | undefined }> | undefined,
+): string {
+  const openerTabIds = new Set<string>();
+  for (const tab of tabs ?? []) {
+    if (tab.openerTabId) {
+      openerTabIds.add(tab.openerTabId);
+    }
+  }
+  return [...openerTabIds].toSorted().join(POPUP_OPENER_TAB_ID_SEPARATOR);
+}
+
+function popupOpenerTabIdsKeyHas(key: string, tabId: string | undefined): boolean {
+  if (!tabId || key.length === 0) {
+    return false;
+  }
+  return key.split(POPUP_OPENER_TAB_ID_SEPARATOR).includes(tabId);
 }
 
 function setBrowserWebviewOverlayOcclusion(
@@ -402,7 +436,7 @@ function BrowserRuntimePreview(props: { title: string; detail: string }) {
       role="status"
       aria-live="polite"
     >
-      <div className="w-full max-w-sm rounded-xl border border-border/60 bg-card/70 p-4 shadow-sm">
+      <div className="w-full max-w-sm rounded-xl border border-border bg-card/70 p-4 shadow-sm">
         <div className="mb-4 flex items-center gap-3">
           <Skeleton className="size-9 rounded-lg" />
           <div className="min-w-0 flex-1 space-y-2">
@@ -644,7 +678,6 @@ export function BrowserPanel({
   // the in-flight key here prevents that render from issuing another bind for
   // the same physical guest and starving its compositor with IPC churn.
   const browserWebviewAttachInFlightKeyRef = useRef<string | null>(null);
-  const activeTabInitialUrlRef = useRef(BROWSER_BLANK_URL);
   const copyScreenshotButtonRef = useRef<HTMLButtonElement>(null);
   const addressDraftsByTabIdRef = useRef(new Map<string, string>());
   const lastSyncedAddressByTabIdRef = useRef(new Map<string, string>());
@@ -687,13 +720,12 @@ export function BrowserPanel({
     null;
   const activeTabId = activeTab?.id ?? null;
   const usesNativeRuntime = activeTab?.runtimeSurface === "native";
-  const rendererHasPopup =
-    threadBrowserState?.tabs.some(
-      (tab) =>
-        Boolean(tab.openerTabId) && tab.openerTabId === browserWebviewRef.current?.dataset.tabId,
-    ) ?? false;
+  // Tabs that opened a popup, as a stable key. The layout effect matches it against the
+  // renderer-owned webview's tab, which lives in a ref and cannot be read during render.
+  const popupOpenerTabIdsKey = resolvePopupOpenerTabIdsKey(threadBrowserState?.tabs);
   const activeTabInitialUrl = activeTab?.lastCommittedUrl ?? activeTab?.url ?? BROWSER_BLANK_URL;
-  activeTabInitialUrlRef.current = activeTabInitialUrl;
+  // Read when the webview first loads a tab, without re-running the attach effect per URL.
+  const readActiveTabInitialUrl = useEffectEvent(() => activeTabInitialUrl);
   const loading = activeTab?.isLoading ?? false;
   const activeTabIsBlank = isBlankBrowserTabUrl(activeTab);
   const showLocalServersHome = isLiveRuntime && workspaceReady && (!activeTab || activeTabIsBlank);
@@ -774,7 +806,9 @@ export function BrowserPanel({
       if (api && isLiveRuntime && tabId) {
         let webContentsId = browserWebviewWebContentsIdRef.current ?? undefined;
         try {
-          webContentsId ??= webview.getWebContentsId?.();
+          if (webContentsId == null) {
+            webContentsId = webview.getWebContentsId?.();
+          }
         } catch {
           // A destroyed guest can no longer answer getWebContentsId(). Retain the
           // id captured during attachment so main can still discard its lease.
@@ -790,11 +824,7 @@ export function BrowserPanel({
         }
       }
 
-      try {
-        webview.remove();
-      } catch {
-        ignoreBrowserWebviewDetachError();
-      } finally {
+      removeBrowserWebviewThen(webview, () => {
         if (browserWebviewRef.current === webview) {
           browserWebviewRef.current = null;
           browserWebviewTabIdRef.current = null;
@@ -807,7 +837,7 @@ export function BrowserPanel({
           stage.remove();
           browserWebviewStageRef.current = null;
         }
-      }
+      });
     },
     [api, isLiveRuntime, threadId],
   );
@@ -895,6 +925,10 @@ export function BrowserPanel({
     }
 
     if (showLocalServersHome || usesNativeRuntime) {
+      const rendererHasPopup = popupOpenerTabIdsKeyHas(
+        popupOpenerTabIdsKey,
+        browserWebviewRef.current?.dataset.tabId,
+      );
       if (rendererHasPopup && browserWebviewStageRef.current) {
         // Keep the renderer-owned opener alive while its native popup is shown.
         browserWebviewStageRef.current.style.visibility = "hidden";
@@ -955,7 +989,7 @@ export function BrowserPanel({
       slotHeight: host.clientHeight,
     });
 
-    const initialUrl = activeTabInitialUrlRef.current;
+    const initialUrl = readActiveTabInitialUrl();
     const shouldLoadInitialUrl = browserWebviewTabIdRef.current !== activeTabId;
     if (shouldLoadInitialUrl) {
       browserWebviewTabIdRef.current = activeTabId;
@@ -1115,7 +1149,7 @@ export function BrowserPanel({
     threadId,
     upsertThreadState,
     usesNativeRuntime,
-    rendererHasPopup,
+    popupOpenerTabIdsKey,
     workspaceReady,
   ]);
 
@@ -1364,19 +1398,21 @@ export function BrowserPanel({
       return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const capture = async () => {
-      try {
-        if (!document.hidden) {
-          const src = await api.browser.capturePreview({ threadId, tabId: activeTabId });
-          if (!cancelled && src) setPreviewFrame({ tabId: activeTabId, src });
-        }
-      } catch {
+    const capture = (): Promise<void> =>
+      settleAttempt(
+        async () => {
+          if (!document.hidden) {
+            const src = await api.browser.capturePreview({ threadId, tabId: activeTabId });
+            if (!cancelled && src) setPreviewFrame({ tabId: activeTabId, src });
+          }
+        },
         // A navigation or closing tab can invalidate a frame; retry without
         // disturbing the live page or surfacing a transient capture error.
-      } finally {
-        if (!cancelled) timer = setTimeout(capture, 500);
-      }
-    };
+        () => undefined,
+        () => {
+          if (!cancelled) timer = setTimeout(capture, 500);
+        },
+      );
     void capture();
     return () => {
       cancelled = true;
@@ -1576,24 +1612,27 @@ export function BrowserPanel({
       if (!screenshot) {
         return;
       }
+      let inserted: boolean;
       try {
-        const inserted = addComposerDraftImage(
+        inserted = addComposerDraftImage(
           threadId,
           await prepareComposerImageFromBrowserScreenshot(screenshot),
         );
-        if (!inserted) {
-          throw new Error(
-            `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
-          );
-        }
-        setLocalError(null);
       } catch (cause) {
         setLocalError(
           cause instanceof Error
             ? cause.message
             : t("computer:theBrowserScreenshotCouldNotBePrepared"),
         );
+        return;
       }
+      if (!inserted) {
+        setLocalError(
+          `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} references per message.`,
+        );
+        return;
+      }
+      setLocalError(null);
     });
   }, [
     activeTab,

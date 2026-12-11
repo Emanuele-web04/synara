@@ -25,10 +25,39 @@ import { SQLiteD1 } from "./testing/sqliteD1.mjs";
 function applyMigrations(database, through = "9999") {
   const files = readdirSync(new URL("./migrations/", import.meta.url))
     .filter((name) => /^\d{4}_.*\.sql$/.test(name) && name.slice(0, 4) <= through)
-    .sort();
+    .toSorted();
   for (const name of files)
     database.exec(readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"));
 }
+
+const releaseFixture = (tag, assets = []) => ({ tag_name: tag, draft: false, assets });
+
+const isoDate = (at) => new Date(at).toISOString();
+
+const sourceAssetFixture = (
+  id,
+  downloads,
+  name = "Synara.dmg",
+  createdAt = "2026-01-01T00:00:00Z",
+) => ({
+  id,
+  name,
+  download_count: downloads,
+  created_at: createdAt,
+  browser_download_url: "https://example.invalid/never-fetch-installer",
+  uploader: { login: "unused-public-profile" },
+});
+
+const pairFailureRow = (pairingMode, failureStage, httpStatus, events = 1) => ({
+  event: "connection.pair",
+  reason: "rejected",
+  surface: "ios",
+  pairingMode,
+  failureStage,
+  httpStatus,
+  events,
+  installations: 1,
+});
 
 describe("analytics ingest and D1 storage", () => {
   let db;
@@ -153,6 +182,48 @@ describe("analytics ingest and D1 storage", () => {
     url.searchParams.set("version", "1.5.1+private-build");
     expect((await dashboard(url)).status).toBe(400);
     expect(db.database.prepare("SELECT count(*) AS n FROM product_events").get().n).toBe(0);
+  });
+
+  it("stores new host reliability codes only for Beta and keeps legacy Stable ingress totals", async () => {
+    const codes = [
+      "remote.admission_refused",
+      "remote.pairing_invitation_failed",
+      "remote.pairing_proof_rejected",
+      "remote.pairing_clock_skew",
+      "remote.pairing_approval_failed",
+      "remote.pairing_handshake_timeout",
+      "remote.authorization_failed",
+      "remote.authorization_denied",
+      "remote.authorization_subscription_required",
+      "remote.tunnel_provision_failed",
+      "remote.connector_exited",
+    ];
+    for (const channel of ["stable", "remote"]) {
+      const events = codes.map((code) => reliabilityRecord({ channel, code }));
+      expect((await postReliability({ events })).status).toBe(400);
+    }
+    const stable = reliabilityRecord({ code: "remote.ingress_socket_error" });
+    const events = [
+      stable,
+      ...codes.map((code) =>
+        reliabilityRecord({ channel: "beta", appVersion: "1.6.4-beta.1", code }),
+      ),
+    ];
+    const response = await postReliability({ events });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      stored: true,
+      acknowledged: events.map((event) => event.id),
+    });
+    expect(
+      db.database
+        .prepare(
+          "SELECT code, count FROM reliability_daily WHERE code LIKE 'remote.%' ORDER BY code",
+        )
+        .all(),
+    ).toEqual([...codes, stable.code].toSorted().map((code) => ({ code, count: 1 })));
+    const invalid = reliabilityRecord({ code: "remote.authorization_failed: 503 from host" });
+    expect((await postReliability({ events: [invalid] })).status).toBe(400);
   });
 
   it("rejects private, invalid, oversize or conflicting reliability batches without partial writes", async () => {
@@ -350,12 +421,13 @@ describe("analytics ingest and D1 storage", () => {
     }
   });
 
-  it("excludes diagnostic content from Beta queues, legacy uploads and stored rows", async () => {
+  it("excludes diagnostic content from Remote queues, legacy uploads and stored rows", async () => {
     const root = mkdtempSync(join(tmpdir(), "diagnostic-canary-"));
     const canary = "violet kettle private draft";
     const diagnostics = new BetaDiagnostics({
       homeDir: root,
-      appVersion: "1.2.3-beta.1",
+      appVersion: "1.2.3-remote.1",
+      flavor: "remote",
       platform: "darwin",
       arch: "arm64",
       env: {},
@@ -383,8 +455,8 @@ describe("analytics ingest and D1 storage", () => {
         id: crypto.randomUUID(),
         ts: new Date(now).toISOString(),
         installId: diagnostics.installId,
-        appVersion: "1.2.3-beta.1",
-        flavor: "beta",
+        appVersion: "1.2.3-remote.1",
+        flavor: "remote",
         platform: "darwin",
         arch: "arm64",
         event: "app.error",
@@ -435,7 +507,7 @@ describe("analytics ingest and D1 storage", () => {
         id: crypto.randomUUID(),
         ts: new Date(now).toISOString(),
         installId: "00000000-0000-4000-8000-000000000001",
-        appVersion: "1.2.3-beta.1",
+        appVersion: flavor === "remote" ? "1.2.3-remote.1" : "1.2.3-beta.1",
         flavor,
         platform: "darwin",
         arch: "arm64",
@@ -449,13 +521,25 @@ describe("analytics ingest and D1 storage", () => {
           fingerprint: "1234567812345678",
         },
       };
-      await worker.fetch(
+      const ingest = await worker.fetch(
         new Request("https://worker.invalid/v1/events", {
           method: "POST",
           body: JSON.stringify(event),
         }),
         env,
       );
+      expect(ingest.status).toBe(200);
+      if (flavor === "beta") {
+        // Retired Beta uploads are acknowledged but never stored; seed a deployed Beta row instead.
+        expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
+        const ts = new Date(now).toISOString();
+        db.database
+          .prepare(`INSERT INTO events
+          (ts, received_at, install_id, app_version, platform, arch, event, kind, source, flavor)
+          VALUES (?, ?, '00000000-0000-4000-8000-000000000001', '1.2.3-beta.1',
+           'darwin', 'arm64', 'app.error', 'error', 'renderer', 'beta')`)
+          .run(ts, ts);
+      }
       const stored = db.database.prepare("SELECT * FROM events").get();
       expect(JSON.stringify(stored)).not.toMatch(/violet|private draft/);
       // Existing deployed rows must stay safe before the cleanup migration is applied.
@@ -781,13 +865,12 @@ describe("analytics ingest and D1 storage", () => {
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      // The current receiver also writes the turn-failure columns (0014 deploys first).
-      legacy.database.exec(
-        readFileSync(
-          new URL("./migrations/0014_product_turn_failures.sql", import.meta.url),
-          "utf8",
-        ),
-      );
+      // The current receiver also writes the turn-failure and connection-detail columns
+      // (0014 and 0015 deploy first).
+      for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
+        legacy.database.exec(
+          readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
+        );
       const at = new Date(now).toISOString();
       const installId = "00000000-0000-4000-8000-0000000000f1";
       const eventId = Number(
@@ -981,13 +1064,12 @@ describe("analytics ingest and D1 storage", () => {
       legacy.database.exec(
         readFileSync(new URL("./migrations/0008_product_cohorts.sql", import.meta.url), "utf8"),
       );
-      // The current receiver also writes the turn-failure columns (0014 deploys first).
-      legacy.database.exec(
-        readFileSync(
-          new URL("./migrations/0014_product_turn_failures.sql", import.meta.url),
-          "utf8",
-        ),
-      );
+      // The current receiver also writes the turn-failure and connection-detail columns
+      // (0014 and 0015 deploy first).
+      for (const name of ["0014_product_turn_failures.sql", "0015_product_connection_detail.sql"])
+        legacy.database.exec(
+          readFileSync(new URL(`./migrations/${name}`, import.meta.url), "utf8"),
+        );
       const send = () =>
         worker.fetch(
           new Request("https://worker.invalid/v1/product-events", {
@@ -1229,6 +1311,9 @@ describe("analytics ingest and D1 storage", () => {
           event: "connection.connect",
           reason: "not_accepting",
           surface: "ios",
+          pairingMode: null,
+          failureStage: null,
+          httpStatus: null,
           events: 1,
           installations: 1,
         },
@@ -1236,6 +1321,9 @@ describe("analytics ingest and D1 storage", () => {
           event: "chat.request",
           reason: "timeout",
           surface: "desktop",
+          pairingMode: null,
+          failureStage: null,
+          httpStatus: null,
           events: 1,
           installations: 1,
         },
@@ -1348,6 +1436,162 @@ describe("analytics ingest and D1 storage", () => {
     expect(body.turnFailures[0].lastSeen).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
+  it("adds connection network and route columns to a populated product table without changing its rows", () => {
+    const deployed = new SQLiteD1();
+    try {
+      applyMigrations(deployed.database, "0014");
+      const columns = () =>
+        deployed.database
+          .prepare("PRAGMA table_info(product_events)")
+          .all()
+          .map((column) => column.name);
+      expect(columns()).not.toContain("network");
+      deployed.database
+        .prepare(
+          `INSERT INTO product_events (event_id, ts, received_at, install_id, channel, surface,
+             platform, app_version, event, outcome, mode, failure)
+           VALUES (?, ?, ?, ?, 'stable', 'ios', 'ios', '1.0.0', 'connection.connect', 'failed',
+             'remote', 'timeout')`,
+        )
+        .run(
+          crypto.randomUUID(),
+          new Date(now).toISOString(),
+          new Date(now).toISOString(),
+          "00000000-0000-4000-8000-0000000000c2",
+        );
+      const before = deployed.database.prepare("SELECT * FROM product_events").get();
+      deployed.database.exec(
+        readFileSync(
+          new URL("./migrations/0015_product_connection_detail.sql", import.meta.url),
+          "utf8",
+        ),
+      );
+      expect(columns()).toEqual(expect.arrayContaining(["network", "route"]));
+      expect(deployed.database.prepare("SELECT * FROM product_events").get()).toEqual({
+        ...before,
+        network: null,
+        route: null,
+      });
+      // The columns hold only the fixed values.
+      for (const [column, value] of [
+        ["network", "5g"],
+        ["route", "relay"],
+      ])
+        expect(() =>
+          deployed.database.prepare(`UPDATE product_events SET ${column} = ?`).run(value),
+        ).toThrow(/CHECK/);
+    } finally {
+      deployed.close();
+    }
+  });
+
+  it("stores connection failure detail and serves it grouped behind dashboard auth", async () => {
+    const attempt = (patch) =>
+      envelope({
+        id: crypto.randomUUID(),
+        surface: "ios",
+        platform: "ios",
+        event: "connection.connect",
+        outcome: "failed",
+        mode: "remote",
+        feature: undefined,
+        durationMs: undefined,
+        ...patch,
+      });
+    const first = "00000000-0000-4000-8000-0000000000e1";
+    const second = "00000000-0000-4000-8000-0000000000e2";
+    const tunnelUpgrade = {
+      failure: "route_upgrade",
+      httpStatus: 502,
+      network: "cellular",
+      route: "tunnel",
+    };
+    const response = await postEvents([
+      attempt({ installId: first, ...tunnelUpgrade }),
+      attempt({ installId: second, event: "connection.reconnect", ...tunnelUpgrade }),
+      attempt({ installId: second, ...tunnelUpgrade }),
+      attempt({ installId: first, failure: "no_route", network: "cellular" }),
+      // An older client without detail still counts as a failure.
+      attempt({ installId: first }),
+      attempt({ installId: first, outcome: "succeeded", network: "wifi", route: "local" }),
+      // Free text, a category on a success, a turn category or a stray dimension is dropped.
+      attempt({ installId: first, failure: "getaddrinfo ENOTFOUND host.example.test" }),
+      attempt({ installId: first, outcome: "succeeded", failure: "timeout" }),
+      attempt({ installId: first, failure: "edge_blocked" }),
+      attempt({ installId: first, route: "relay" }),
+      envelope({ id: crypto.randomUUID(), network: "wifi" }),
+    ]);
+    expect(await response.json()).toEqual({ accepted: 6, received: 11 });
+
+    const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
+    const dashboard = await worker.fetch(
+      new Request(`https://worker.invalid/api/product?from=${day}&to=${day}`, {
+        headers: { cookie: `synara_beta_dash=${token}` },
+      }),
+      env,
+    );
+    const body = await dashboard.json();
+    const row = (patch) => ({
+      day,
+      surface: "ios",
+      appVersion: "1.2.3",
+      mode: "remote",
+      route: null,
+      network: null,
+      failure: null,
+      httpStatus: null,
+      ...patch,
+    });
+    expect(body.connectionFailures).toEqual([
+      row({ ...tunnelUpgrade, attempts: 3, installations: 2 }),
+      row({ failure: null, attempts: 1, installations: 1 }),
+      row({ failure: "no_route", network: "cellular", attempts: 1, installations: 1 }),
+    ]);
+  });
+
+  it("reports remote pairing failures separately by stage and status", async () => {
+    const pair = (details) =>
+      envelope({
+        id: crypto.randomUUID(),
+        channel: "remote",
+        surface: "ios",
+        platform: "ios",
+        event: "connection.pair",
+        outcome: "failed",
+        reason: "rejected",
+        feature: undefined,
+        durationMs: undefined,
+        ...details,
+      });
+    await postEvents([
+      pair({ mode: "remote", failure: "route_upgrade", httpStatus: 403 }),
+      pair({ mode: "remote", failure: "route_upgrade", httpStatus: 403 }),
+      pair({ mode: "remote", failure: "other", httpStatus: 400 }),
+      pair({ mode: "remote", failure: "other" }),
+      pair({ mode: "local" }),
+      pair({}),
+      pair({ mode: "remote", outcome: "cancelled", reason: undefined }),
+    ]);
+    const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
+    const response = await worker.fetch(
+      new Request(`https://worker.invalid/api/product?from=${day}&to=${day}&surface=ios`, {
+        headers: { cookie: `synara_beta_dash=${token}` },
+      }),
+      env,
+    );
+    const { failureReasons } = await response.json();
+    expect(failureReasons).toHaveLength(5);
+    expect(failureReasons).toEqual(
+      expect.arrayContaining([
+        pairFailureRow("remote", "route_upgrade", 403, 2),
+        pairFailureRow("remote", "other", 400),
+        pairFailureRow("remote", "other", null),
+        pairFailureRow("local", null, null),
+        pairFailureRow(null, null, null),
+      ]),
+    );
+  });
+
   it("discards valid and malformed legacy account identifiers without linking installations", async () => {
     const desktop = "00000000-0000-4000-8000-0000000000d1";
     const phone = "00000000-0000-4000-8000-0000000000d2";
@@ -1394,7 +1638,7 @@ describe("analytics ingest and D1 storage", () => {
     });
   });
 
-  it("accepts Remote diagnostics and filters them apart from Beta", async () => {
+  it("accepts Remote diagnostics, discards retired Beta uploads and keeps Beta history filterable", async () => {
     const diagnostic = (flavor, installId) => ({
       v: 1,
       id: crypto.randomUUID(),
@@ -1407,13 +1651,15 @@ describe("analytics ingest and D1 storage", () => {
       event: "app.start",
       payload: { kind: "lifecycle" },
     });
+    const remoteId = "00000000-0000-4000-8000-0000000000b1";
+    const betaId = "00000000-0000-4000-8000-0000000000b2";
     const response = await worker.fetch(
       new Request("https://worker.invalid/v1/events", {
         method: "POST",
         headers: { "content-type": "application/x-ndjson" },
         body: [
           {
-            ...diagnostic("remote", "00000000-0000-4000-8000-0000000000b1"),
+            ...diagnostic("remote", remoteId),
             event: "app.error",
             payload: {
               kind: "error",
@@ -1424,7 +1670,23 @@ describe("analytics ingest and D1 storage", () => {
               fingerprint: "12345678",
             },
           },
-          diagnostic("beta", "00000000-0000-4000-8000-0000000000b2"),
+          {
+            ...diagnostic("remote", remoteId),
+            event: "beta.installed",
+            payload: { kind: "beta", outcome: "fresh" },
+          },
+          // beta.left belonged to the retired leave-Beta flow and is dropped for every flavor.
+          {
+            ...diagnostic("remote", remoteId),
+            event: "beta.left",
+            payload: { kind: "beta", outcome: "keep" },
+          },
+          diagnostic("beta", betaId),
+          {
+            ...diagnostic("beta", betaId),
+            event: "beta.installed",
+            payload: { kind: "beta", outcome: "imported" },
+          },
           { ...diagnostic("stable", "00000000-0000-4000-8000-0000000000b3") },
         ]
           .map((event) => JSON.stringify(event))
@@ -1432,21 +1694,27 @@ describe("analytics ingest and D1 storage", () => {
       }),
       env,
     );
-    expect(response.status).toBeLessThan(300);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 2, received: 6 });
     expect(
-      db.database
-        .prepare("SELECT flavor, COUNT(*) AS n FROM events GROUP BY flavor ORDER BY flavor")
-        .all(),
+      db.database.prepare("SELECT flavor, event, outcome FROM events ORDER BY id").all(),
     ).toEqual([
-      { flavor: "beta", n: 1 },
-      { flavor: "remote", n: 1 },
+      { flavor: "remote", event: "app.error", outcome: "ok" },
+      { flavor: "remote", event: "beta.installed", outcome: "fresh" },
     ]);
     expect(
       db.database
-        .prepare("SELECT message, stack, log_tail FROM events WHERE flavor = 'remote'")
+        .prepare("SELECT message, stack, log_tail FROM events WHERE event = 'app.error'")
         .get(),
     ).toEqual({ message: "Error at renderer:10:5", stack: "at renderer:10:5", log_tail: null });
 
+    // Already-stored Beta rows stay readable and filterable.
+    const ts = new Date(now).toISOString();
+    db.database
+      .prepare(`INSERT INTO events (ts, received_at, install_id, app_version, platform, arch,
+        event, kind, flavor) VALUES (?, ?, ?, '1.0.6-beta.1', 'darwin', 'arm64', 'app.start',
+        'lifecycle', 'beta')`)
+      .run(ts, ts, betaId);
     const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
     const filters = await worker.fetch(
       new Request("https://worker.invalid/api/filters", {
@@ -1455,6 +1723,48 @@ describe("analytics ingest and D1 storage", () => {
       env,
     );
     expect((await filters.json()).flavors).toEqual(["beta", "remote"]);
+  });
+
+  it("acknowledges an all-Beta diagnostics batch with 200 and stores nothing", async () => {
+    const installId = "00000000-0000-4000-8000-0000000000c1";
+    const event = (overrides) => ({
+      v: 1,
+      id: crypto.randomUUID(),
+      ts: new Date(now).toISOString(),
+      installId,
+      appVersion: "1.0.6-beta.1",
+      flavor: "beta",
+      platform: "darwin",
+      arch: "arm64",
+      event: "app.start",
+      payload: { kind: "lifecycle" },
+      ...overrides,
+    });
+    const response = await worker.fetch(
+      new Request("https://worker.invalid/v1/events", {
+        method: "POST",
+        headers: { "content-type": "application/x-ndjson" },
+        body: `${[
+          event({}),
+          event({
+            event: "usage.daily",
+            payload: { kind: "usage", projects: 3, activeThreads: 1 },
+          }),
+          event({ event: "beta.left", payload: { kind: "beta", outcome: "trash" } }),
+        ]
+          .map((line) => JSON.stringify(line))
+          .join("\n")}\n`,
+      }),
+      env,
+    );
+    // Installed Beta apps treat any 2xx as delivered and clear their queue.
+    expect(response.ok).toBe(true);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ accepted: 0, received: 3 });
+    expect(db.database.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 0 });
+    expect(db.database.prepare("SELECT COUNT(*) AS n FROM usage_providers").get()).toEqual({
+      n: 0,
+    });
   });
 
   it("preserves Remote updater reasons from the desktop queue through ingest into D1 aggregates", async () => {
@@ -1712,21 +2022,6 @@ describe("analytics ingest and D1 storage", () => {
 
   describe("public installer download observations", () => {
     const DAY = 86_400_000;
-    const release = (tag, assets = []) => ({ tag_name: tag, draft: false, assets });
-    const date = (at) => new Date(at).toISOString();
-    const sourceAsset = (
-      id,
-      downloads,
-      name = "Synara.dmg",
-      createdAt = "2026-01-01T00:00:00Z",
-    ) => ({
-      id,
-      name,
-      download_count: downloads,
-      created_at: createdAt,
-      browser_download_url: "https://example.invalid/never-fetch-installer",
-      uploader: { login: "unused-public-profile" },
-    });
     const snapshot = async (at, releases) => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(at);
@@ -1737,7 +2032,7 @@ describe("analytics ingest and D1 storage", () => {
       const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
       const response = await worker.fetch(
         new Request(
-          `https://worker.invalid/api/product?from=${date(now - 7 * DAY).slice(0, 10)}&to=${day}${query}`,
+          `https://worker.invalid/api/product?from=${isoDate(now - 7 * DAY).slice(0, 10)}&to=${day}${query}`,
           { headers: { cookie: `synara_beta_dash=${token}` } },
         ),
         env,
@@ -1755,20 +2050,20 @@ describe("analytics ingest and D1 storage", () => {
       });
       const at = now - 3 * DAY;
       await snapshot(at, [
-        release("v1.2.3", [
-          sourceAsset(1, 100),
-          sourceAsset(2, 50, "Synara.exe"),
-          sourceAsset(3, 999, "latest.yml"),
+        releaseFixture("v1.2.3", [
+          sourceAssetFixture(1, 100),
+          sourceAssetFixture(2, 50, "Synara.exe"),
+          sourceAssetFixture(3, 999, "latest.yml"),
         ]),
-        release("v1.2.4-beta.1", [sourceAsset(4, 20, "Synara.AppImage")]),
-        release("v1.2.4-remote.1", [sourceAsset(5, 5)]),
-        release("historic-custom-tag", [sourceAsset(6, 2)]),
+        releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(4, 20, "Synara.AppImage")]),
+        releaseFixture("v1.2.4-remote.1", [sourceAssetFixture(5, 5)]),
+        releaseFixture("historic-custom-tag", [sourceAssetFixture(6, 2)]),
       ]);
       expect(await readDownloads()).toEqual({
         status: "available",
-        observedAt: date(at),
+        observedAt: isoDate(at),
         total: 177,
-        history: [{ from: null, to: date(at), total: 177, downloads: null }],
+        history: [{ from: null, to: isoDate(at), total: 177, downloads: null }],
       });
       expect((await readDownloads("&channel=stable&surface=desktop")).total).toBe(150);
       expect((await readDownloads("&channel=beta")).total).toBe(20);
@@ -1803,21 +2098,21 @@ describe("analytics ingest and D1 storage", () => {
     it("records changes between successful observations, including newly created assets, without daily interpolation", async () => {
       const first = now - 6 * DAY;
       const second = now - 3 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       await snapshot(second, [
-        release("v1.2.3", [
-          sourceAsset(1, 107),
-          sourceAsset(2, 3, "Synara.exe", date(first + DAY).slice(0, 19) + "Z"),
+        releaseFixture("v1.2.3", [
+          sourceAssetFixture(1, 107),
+          sourceAssetFixture(2, 3, "Synara.exe", isoDate(first + DAY).slice(0, 19) + "Z"),
         ]),
       ]);
       expect((await readDownloads()).history).toEqual([
-        { from: date(first), to: date(second), total: 110, downloads: 10 },
-        { from: null, to: date(first), total: 100, downloads: null },
+        { from: isoDate(first), to: isoDate(second), total: 110, downloads: 10 },
+        { from: null, to: isoDate(first), total: 100, downloads: null },
       ]);
       const token = await signSession("test-session-key", Math.floor(Date.now() / 1000) + 3600);
       const response = await worker.fetch(
         new Request(
-          `https://worker.invalid/api/product?from=${date(first + DAY).slice(0, 10)}&to=${date(first + DAY).slice(0, 10)}`,
+          `https://worker.invalid/api/product?from=${isoDate(first + DAY).slice(0, 10)}&to=${isoDate(first + DAY).slice(0, 10)}`,
           { headers: { cookie: `synara_beta_dash=${token}` } },
         ),
         env,
@@ -1832,24 +2127,25 @@ describe("analytics ingest and D1 storage", () => {
         const second = now - 4 * DAY;
         const third = now - 3 * DAY;
         await snapshot(first, [
-          release("v1.2.3", [sourceAsset(1, 100)]),
-          release("v1.2.4-beta.1", [sourceAsset(2, 10)]),
+          releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)]),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 10)]),
         ]);
-        const current = kind === "missing" ? [] : [sourceAsset(1, kind === "reset" ? 5 : 105)];
-        if (kind === "older-discovery") current.push(sourceAsset(3, 50));
+        const current =
+          kind === "missing" ? [] : [sourceAssetFixture(1, kind === "reset" ? 5 : 105)];
+        if (kind === "older-discovery") current.push(sourceAssetFixture(3, 50));
         await snapshot(second, [
-          release(kind === "reclassified" ? "historic-tag" : "v1.2.3", current),
-          release("v1.2.4-beta.1", [sourceAsset(2, 12)]),
+          releaseFixture(kind === "reclassified" ? "historic-tag" : "v1.2.3", current),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 12)]),
         ]);
         expect((await readDownloads()).history[0].downloads).toBeNull();
         expect((await readDownloads("&channel=stable")).history[0].downloads).toBeNull();
         expect((await readDownloads("&channel=beta")).history[0].downloads).toBe(2);
         await snapshot(third, [
-          release(
+          releaseFixture(
             kind === "reclassified" ? "historic-tag" : "v1.2.3",
             current.map((asset) => ({ ...asset, download_count: asset.download_count + 1 })),
           ),
-          release("v1.2.4-beta.1", [sourceAsset(2, 13)]),
+          releaseFixture("v1.2.4-beta.1", [sourceAssetFixture(2, 13)]),
         ]);
         expect((await readDownloads()).history[0].downloads).toBe(current.length + 1);
       },
@@ -1857,16 +2153,16 @@ describe("analytics ingest and D1 storage", () => {
 
     it("paginates fully and leaves the last good snapshot/head untouched after partial or malformed source failures", async () => {
       const first = now - 3 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       const fullPage = [
-        release("v1.2.3", [sourceAsset(1, 105)]),
-        ...Array.from({ length: 99 }, () => release("v1.0.0")),
+        releaseFixture("v1.2.3", [sourceAssetFixture(1, 105)]),
+        ...Array.from({ length: 99 }, () => releaseFixture("v1.0.0")),
       ];
       vi.setSystemTime(now - 2 * DAY);
       fetch
         .mockResolvedValueOnce(Response.json(fullPage))
         .mockResolvedValueOnce(
-          Response.json([release("v1.2.3", [sourceAsset(2, 50, "Synara.exe")])]),
+          Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(2, 50, "Synara.exe")])]),
         );
       await captureInstallerDownloads(db);
       expect(
@@ -1879,11 +2175,17 @@ describe("analytics ingest and D1 storage", () => {
         .all();
       const badResponses = [
         [Response.json(fullPage), new Response(null, { status: 429 })],
-        [Response.json([release("v1.2.3", [sourceAsset(1, -1)])])],
-        [Response.json([release("v1.2.3", [sourceAsset(1, 3), sourceAsset(1, 4)])])],
+        [Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(1, -1)])])],
         [
           Response.json([
-            release("v1.2.3", [{ ...sourceAsset(1, 4), created_at: "2026-02-30T00:00:00Z" }]),
+            releaseFixture("v1.2.3", [sourceAssetFixture(1, 3), sourceAssetFixture(1, 4)]),
+          ]),
+        ],
+        [
+          Response.json([
+            releaseFixture("v1.2.3", [
+              { ...sourceAssetFixture(1, 4), created_at: "2026-02-30T00:00:00Z" },
+            ]),
           ]),
         ],
         [new Response("[]", { headers: { "content-length": String(8 * 1024 * 1024 + 1) } })],
@@ -1913,39 +2215,41 @@ describe("analytics ingest and D1 storage", () => {
     });
 
     it("preserves a newer completed writer when an older source traversal finishes later", async () => {
-      await snapshot(now - 5 * DAY, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(now - 5 * DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       vi.setSystemTime(now - 4 * DAY);
       fetch.mockImplementationOnce(async () => {
-        await snapshot(now - 3 * DAY, [release("v1.2.3", [sourceAsset(1, 110)])]);
+        await snapshot(now - 3 * DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 110)])]);
         vi.setSystemTime(now - 2 * DAY);
-        return Response.json([release("v1.2.3", [sourceAsset(1, 105)])]);
+        return Response.json([releaseFixture("v1.2.3", [sourceAssetFixture(1, 105)])]);
       });
       await expect(captureInstallerDownloads(db)).rejects.toThrow("Overlapping GitHub snapshot");
       expect(await readDownloads()).toMatchObject({
-        observedAt: date(now - 3 * DAY),
+        observedAt: isoDate(now - 3 * DAY),
         total: 110,
         history: [
-          { from: date(now - 5 * DAY), to: date(now - 3 * DAY), total: 110, downloads: 10 },
-          { from: null, to: date(now - 5 * DAY), total: 100, downloads: null },
+          { from: isoDate(now - 5 * DAY), to: isoDate(now - 3 * DAY), total: 110, downloads: 10 },
+          { from: null, to: isoDate(now - 5 * DAY), total: 100, downloads: null },
         ],
       });
     });
 
     it("rejects duplicate/older observations atomically and prunes history after 90 days", async () => {
       const first = now - 95 * DAY;
-      await snapshot(first, [release("v1.2.3", [sourceAsset(1, 100)])]);
+      await snapshot(first, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 100)])]);
       for (const at of [first, first - DAY]) {
-        await expect(snapshot(at, [release("v1.2.3", [sourceAsset(1, 999)])])).rejects.toThrow();
+        await expect(
+          snapshot(at, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 999)])]),
+        ).rejects.toThrow();
         expect(
           db.database.prepare("SELECT downloads FROM installer_download_assets").get().downloads,
         ).toBe(100);
       }
-      await snapshot(now - DAY, [release("v1.2.3", [sourceAsset(1, 120)])]);
+      await snapshot(now - DAY, [releaseFixture("v1.2.3", [sourceAssetFixture(1, 120)])]);
       expect(db.database.prepare("SELECT * FROM installer_download_snapshots").all()).toEqual([
-        { observed_at: date(now - DAY), previous_observed_at: date(first) },
+        { observed_at: isoDate(now - DAY), previous_observed_at: isoDate(first) },
       ]);
       expect((await readDownloads()).history).toEqual([
-        { from: date(first), to: date(now - DAY), total: 120, downloads: 20 },
+        { from: isoDate(first), to: isoDate(now - DAY), total: 120, downloads: 20 },
       ]);
       await expect(
         db.batch([
@@ -1953,7 +2257,7 @@ describe("analytics ingest and D1 storage", () => {
             .prepare(
               "INSERT INTO installer_download_snapshots (observed_at, previous_observed_at) VALUES (?, ?)",
             )
-            .bind(date(now), date(first)),
+            .bind(isoDate(now), isoDate(first)),
           db.prepare("DELETE FROM installer_download_assets"),
         ]),
       ).rejects.toThrow("stale installer download snapshot");

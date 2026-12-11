@@ -68,6 +68,14 @@ function renderUseAccount(queryClient: QueryClient) {
   return captured;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 describe("useAccount", () => {
   it("requires both the server capability and a non-Stable UI", () => {
     const queryClient = new QueryClient();
@@ -303,14 +311,6 @@ describe("useAccount", () => {
   // mutations cancel the in-flight query up front and invalidate after
   // settlement, so the stale answer is discarded in both orderings.
   describe("status-query vs mutation races", () => {
-    function deferred<T>() {
-      let resolve!: (value: T) => void;
-      const promise = new Promise<T>((res) => {
-        resolve = res;
-      });
-      return { promise, resolve };
-    }
-
     it("a slow signed-out status resolving after sign-in does not overwrite it", async () => {
       const queryClient = new QueryClient();
       const me = makeMe();

@@ -209,13 +209,35 @@ export function capOpenWorkEntryRenderChunks(
   };
 }
 
-// Entries a standalone work row lists. Thread-creation milestones belong to the
-// end-of-turn recap; handoff dividers and turn failures render on their own.
+// The thread creations among a row's work entries, once per operation. Each renders as a
+// live card in the row that holds it: while the turn runs, after it stops, and in a
+// standalone work row when no assistant message follows the call.
+export function synaraThreadCreationsOf(
+  entries: ReadonlyArray<WorkLogEntry>,
+): NonNullable<WorkLogEntry["synaraThreadCreation"]>[] {
+  return [
+    ...new Map(
+      entries.flatMap((entry) =>
+        entry.synaraThreadCreation
+          ? [[entry.synaraThreadCreation.operationId, entry.synaraThreadCreation] as const]
+          : [],
+      ),
+    ).values(),
+  ];
+}
+
+// Entries a standalone work row lists. Thread-creation milestones render as their card;
+// canvas milestones belong to the end-of-turn recap; handoff dividers and turn failures
+// render on their own.
 export function standaloneWorkGroupListEntries(
   entries: ReadonlyArray<WorkLogEntry>,
 ): WorkLogEntry[] {
   return entries.filter(
-    (entry) => !entry.synaraThreadCreation && !entry.providerHandoff && !entry.turnFailure,
+    (entry) =>
+      !entry.synaraThreadCreation &&
+      !entry.canvasTurn &&
+      !entry.providerHandoff &&
+      !entry.turnFailure,
   );
 }
 
@@ -227,7 +249,9 @@ function isGenericFileChangeEntry(entry: WorkLogEntry): boolean {
 // A file change without file names is dropped once the group holds one: the
 // turn's edited-files list names those files instead.
 export function inlineWorkGroupListEntries(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[] {
-  const displayEntries = entries.filter((entry) => !entry.synaraThreadCreation);
+  const displayEntries = entries.filter(
+    (entry) => !entry.synaraThreadCreation && !entry.canvasTurn,
+  );
   const hasGenericFileChangeEntry = displayEntries.some(
     (entry) => entry.tone === "tool" && isGenericFileChangeEntry(entry),
   );
@@ -246,9 +270,9 @@ export interface LiveToolCallDisplay {
   tone: LiveToolCallTone;
 }
 
-// The work claimed by the working row. `chunkId` identifies either the start
-// of the run or a single entry when the rest stays visible in history.
-// `display` is what the indicator shows for the run; null reads "Thinking".
+// The work claimed by the working row. `chunkId` identifies the single entry
+// the indicator wears; every other entry of its run stays visible in history.
+// `display` is what the indicator shows for that entry; null reads "Thinking".
 export interface LiveToolCallTarget {
   groupId: string;
   chunkId: string;
@@ -300,19 +324,18 @@ function trailingToolRunTarget(
   }
 
   let start = entries.length;
-  let hasCodexReasoning = false;
   while (start > 0) {
     const entry = entries[start - 1]!;
     if (!entry.codexReasoning && !isSummarizableToolCallEntry(entry)) break;
-    hasCodexReasoning ||= entry.codexReasoning === true;
     start -= 1;
   }
   if (start === entries.length) return null;
   const display = pickLiveToolCallDisplay(entries.slice(start));
-  if (hasCodexReasoning) {
-    return display ? { groupId, chunkId: display.entry.id, entryOnly: true, display } : null;
-  }
-  return { groupId, chunkId: entries[start]!.id, display };
+  // The indicator wears only the call of the moment. The rest of the run stays
+  // in the transcript so its summary, details and reasoning remain one click
+  // away while the work runs; with nothing to wear the run stays whole and the
+  // indicator reads "Thinking".
+  return display ? { groupId, chunkId: display.entry.id, entryOnly: true, display } : null;
 }
 
 // Resolves the run the working row claims, or null when there is none. Only a
@@ -349,8 +372,9 @@ export function findLiveToolCallTarget(
   return null;
 }
 
-// A normal live run takes the tail. A command claimed after approval leaves
-// the intervening approval rows in history.
+// Removes the single entry the working indicator wears, so its group keeps the
+// rest of the run in history. `entryOnly` false keeps the old whole-run scope
+// for callers that need to hide an entire tail.
 export function withoutLiveToolCallRun(
   entries: WorkLogEntry[],
   chunkId: string | null,
@@ -377,7 +401,7 @@ export function resolveLiveTailClaim(
 }
 
 // True when a standalone work row has nothing left to render because the
-// working indicator wears its only run: it must not leave an empty padded gap.
+// working indicator wears its only entry: it must not leave an empty padded gap.
 export function isWorkRowYieldedToLiveToolCall(
   row: MessagesTimelineRow,
   liveToolCall: Pick<LiveToolCallTarget, "groupId" | "chunkId" | "entryOnly"> | null,
@@ -386,7 +410,9 @@ export function isWorkRowYieldedToLiveToolCall(
     row.kind === "work" &&
     liveToolCall !== null &&
     row.id === liveToolCall.groupId &&
-    row.groupedEntries.every((entry) => !entry.providerHandoff && !entry.turnFailure) &&
+    row.groupedEntries.every(
+      (entry) => !entry.providerHandoff && !entry.turnFailure && !entry.synaraThreadCreation,
+    ) &&
     withoutLiveToolCallRun(
       standaloneWorkGroupListEntries(row.groupedEntries),
       liveToolCall.chunkId,
@@ -1041,27 +1067,28 @@ export function buildTurnDiffSummaryByAssistantMessageId(input: {
   return byMessageId;
 }
 
+const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
+  if (
+    summary.files.length === 0 ||
+    summary.status === "missing" ||
+    summary.status === "error" ||
+    summary.checkpointRef === undefined ||
+    summary.checkpointRef.startsWith("provider-diff:")
+  ) {
+    return [];
+  }
+  return (
+    summary.checkpointTurnCounts ??
+    (summary.checkpointTurnCount === undefined ? [] : [summary.checkpointTurnCount])
+  );
+};
+
 // Keeps multi-turn provider responses from losing earlier "Files changed" rows
 // when several turn-diff summaries anchor to the same final assistant message.
 function mergeTurnDiffSummaries(
   existing: TurnDiffSummary | undefined,
   next: TurnDiffSummary,
 ): TurnDiffSummary {
-  const checkpointTurnCountsFor = (summary: TurnDiffSummary): number[] => {
-    if (
-      summary.files.length === 0 ||
-      summary.status === "missing" ||
-      summary.status === "error" ||
-      summary.checkpointRef === undefined ||
-      summary.checkpointRef.startsWith("provider-diff:")
-    ) {
-      return [];
-    }
-    return (
-      summary.checkpointTurnCounts ??
-      (summary.checkpointTurnCount === undefined ? [] : [summary.checkpointTurnCount])
-    );
-  };
   if (!existing) {
     const checkpointTurnCounts = checkpointTurnCountsFor(next);
     return { ...next, checkpointTurnCounts };
@@ -1197,7 +1224,9 @@ export function isStandaloneWorkEntry(
   entry: Pick<
     WorkLogEntry,
     | "connectorProposalId"
+    | "secretRequest"
     | "synaraWorkerNotice"
+    | "matesNotice"
     | "providerHandoff"
     | "turnFailure"
     | "subagentRun"
@@ -1208,7 +1237,9 @@ export function isStandaloneWorkEntry(
 ): boolean {
   return Boolean(
     entry.connectorProposalId ||
+    entry.secretRequest ||
     entry.synaraWorkerNotice ||
+    entry.matesNotice ||
     entry.providerHandoff ||
     entry.turnFailure ||
     entry.subagentRun ||
@@ -1218,10 +1249,12 @@ export function isStandaloneWorkEntry(
   );
 }
 
-// Derives transcript rows from timeline entries while keeping live narration and
-// tool rows in visual chronology. Work already waiting when assistant text
-// arrives renders above that text; trailing work renders below it.
-export function deriveMessagesTimelineRows(input: {
+const groupedEntriesEqual = (
+  left: ReadonlyArray<WorkLogEntry>,
+  right: ReadonlyArray<WorkLogEntry>,
+) => left.length === right.length && left.every((entry, index) => entry === right[index]);
+
+type DeriveMessagesTimelineRowsInput = {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   isWorking: boolean;
   worktreeSetup: WorktreeSetupSnapshot | null;
@@ -1237,9 +1270,77 @@ export function deriveMessagesTimelineRows(input: {
   // timestamps for turns missing here.
   turnTimingByTurnId?: ReadonlyMap<TurnId, TurnTiming>;
   conversationOnly?: boolean;
-}): MessagesTimelineRow[] {
+  embeddedVisualOwners?: ReadonlyMap<string, string>;
+};
+
+interface CachedTimelineRowsDerivation {
+  readonly input: DeriveMessagesTimelineRowsInput;
+  readonly result: MessagesTimelineRow[];
+}
+
+// Keyed weakly by the derived timeline entries, so rows live exactly as long
+// as the thread detail they were built from.
+const timelineRowsDerivationCache = new WeakMap<
+  ReadonlyArray<TimelineEntry>,
+  CachedTimelineRowsDerivation
+>();
+
+function mapsSameOrBothEmpty<K, V>(
+  left: ReadonlyMap<K, V> | undefined,
+  right: ReadonlyMap<K, V> | undefined,
+): boolean {
+  if (left === right) return true;
+  return (left?.size ?? 0) === 0 && (right?.size ?? 0) === 0;
+}
+
+function sameTimelineRowsInput(
+  left: DeriveMessagesTimelineRowsInput,
+  right: DeriveMessagesTimelineRowsInput,
+): boolean {
+  return (
+    left.timelineEntries === right.timelineEntries &&
+    left.isWorking === right.isWorking &&
+    left.worktreeSetup === right.worktreeSetup &&
+    left.worktreeSetupOpen === right.worktreeSetupOpen &&
+    left.activeTurnInProgress === right.activeTurnInProgress &&
+    left.collapseFinishedTurns === right.collapseFinishedTurns &&
+    left.activeTurnId === right.activeTurnId &&
+    left.activeTurnStartedAt === right.activeTurnStartedAt &&
+    left.conversationOnly === right.conversationOnly &&
+    mapsSameOrBothEmpty(
+      left.turnDiffSummaryByAssistantMessageId,
+      right.turnDiffSummaryByAssistantMessageId,
+    ) &&
+    mapsSameOrBothEmpty(
+      left.revertTurnCountByUserMessageId,
+      right.revertTurnCountByUserMessageId,
+    ) &&
+    mapsSameOrBothEmpty(left.turnTimingByTurnId, right.turnTimingByTurnId) &&
+    mapsSameOrBothEmpty(left.embeddedVisualOwners, right.embeddedVisualOwners)
+  );
+}
+
+function rememberTimelineRowsDerivation(
+  input: DeriveMessagesTimelineRowsInput,
+  result: MessagesTimelineRow[],
+): MessagesTimelineRow[] {
+  timelineRowsDerivationCache.set(input.timelineEntries, { input, result });
+  return result;
+}
+
+// Derives transcript rows from timeline entries while keeping live narration and
+// tool rows in visual chronology. Work already waiting when assistant text
+// arrives renders above that text; trailing work renders below it.
+export function deriveMessagesTimelineRows(
+  input: DeriveMessagesTimelineRowsInput,
+): MessagesTimelineRow[] {
+  const cached = timelineRowsDerivationCache.get(input.timelineEntries);
+  if (cached && sameTimelineRowsInput(cached.input, input)) {
+    return cached.result;
+  }
   const nextRows: MessagesTimelineRow[] = [];
-  const embeddedVisualOwners = collectInlineVisualEmbedOwners(input.timelineEntries);
+  const embeddedVisualOwners =
+    input.embeddedVisualOwners ?? collectInlineVisualEmbedOwners(input.timelineEntries);
   // A finished background task wakes the agent into a new response, so it ends
   // the previous response and starts the next one's clock like a user message.
   const wakeIds = new Set<string>();
@@ -1268,11 +1369,6 @@ export function deriveMessagesTimelineRows(input: {
   const lastUserMessageEntryIndex = input.timelineEntries.findLastIndex(
     (entry) => entry.kind === "message" && entry.message.role === "user",
   );
-
-  const groupedEntriesEqual = (
-    left: ReadonlyArray<WorkLogEntry>,
-    right: ReadonlyArray<WorkLogEntry>,
-  ) => left.length === right.length && left.every((entry, index) => entry === right[index]);
 
   const appendWorkEntriesToPreviousAssistant = (
     groupedEntries: WorkLogEntry[],
@@ -1571,7 +1667,7 @@ export function deriveMessagesTimelineRows(input: {
   }
 
   if (input.conversationOnly === true) {
-    return nextRows;
+    return rememberTimelineRowsDerivation(input, nextRows);
   }
   // A finished background task already shows on its own row and in the header
   // of the turn it woke ("Resumed: … finished"), so its completion line goes.
@@ -1586,7 +1682,7 @@ export function deriveMessagesTimelineRows(input: {
       rows[workingIndex] = { ...workingRow, liveToolCall };
     }
   }
-  return rows;
+  return rememberTimelineRowsDerivation(input, rows);
 }
 
 // A stopped turn opens with a "Stopped by you after Xs" header when it has a
@@ -1758,6 +1854,12 @@ function findTailTerminalAssistantMessageId(
   return null;
 }
 
+const collectWorkItems = (entries: ReadonlyArray<WorkLogEntry>, into: CollapsedTurnItem[]) => {
+  for (const entry of entries) {
+    into.push({ kind: "work", id: entry.id, entry });
+  }
+};
+
 // Post-pass: collapse each *settled* turn into a single turn header
 // disclosure on the turn's terminal assistant message. Unlike a per-message
 // collapse, this folds every non-terminal assistant narration (preambles) AND
@@ -1780,12 +1882,6 @@ function collapseSettledTurns(
   const lastTerminalAssistantMessageId = activeTurnInProgress
     ? findTailTerminalAssistantMessageId(rows, terminalAssistantMessageIds)
     : null;
-
-  const collectWorkItems = (entries: ReadonlyArray<WorkLogEntry>, into: CollapsedTurnItem[]) => {
-    for (const entry of entries) {
-      into.push({ kind: "work", id: entry.id, entry });
-    }
-  };
 
   for (let pass = rows.length - 1; pass >= 0; pass -= 1) {
     const row = rows[pass]!;
@@ -2027,7 +2123,7 @@ function collapseSettledTurns(
     }
 
     if (connectorProposalIds.length > 0) {
-      row.connectorProposalIds = [...new Set(connectorProposalIds.reverse())];
+      row.connectorProposalIds = [...new Set(connectorProposalIds.toReversed())];
     }
 
     if (!options.collapseWork) {
@@ -2271,6 +2367,7 @@ function workLogToolDetailsEqual(a: WorkLogEntry["toolDetails"], b: WorkLogEntry
     a.title === b.title &&
     a.command === b.command &&
     a.diff === b.diff &&
+    a.diffUnavailable === b.diffUnavailable &&
     a.content === b.content &&
     stringArraysEqual(a.files, b.files) &&
     workLogToolOutputsEqual(a.output, b.output) &&
@@ -2321,6 +2418,8 @@ function workLogEntryContentEqual(a: WorkLogEntry, b: WorkLogEntry): boolean {
     workLogSubagentRunsEqual(a.subagentRun, b.subagentRun) &&
     workLogAutomationsEqual(a.automation, b.automation) &&
     a.connectorProposalId === b.connectorProposalId &&
+    a.secretRequest?.requestId === b.secretRequest?.requestId &&
+    a.secretRequest?.status === b.secretRequest?.status &&
     workLogSynaraThreadCreationsEqual(a.synaraThreadCreation, b.synaraThreadCreation) &&
     workLogLiveActivitiesEqual(a.liveActivity, b.liveActivity) &&
     workLogToolDetailsEqual(a.toolDetails, b.toolDetails) &&
@@ -2512,29 +2611,40 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   }
 }
 
+const EMPTY_INLINE_VISUALS: ReadonlyMap<string, InlineVisualActivityPayload> = new Map();
+const EMPTY_INLINE_VISUAL_OWNERS: ReadonlyMap<string, string> = new Map();
+
 /** Every visual the transcript holds, by id, for replies that place them in their text. */
 export function collectInlineVisuals(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, InlineVisualActivityPayload> {
-  const visuals = new Map<string, InlineVisualActivityPayload>();
+  let visuals: Map<string, InlineVisualActivityPayload> | null = null;
   for (const entry of timelineEntries) {
     if (entry.kind === "work" && entry.entry.inlineVisual) {
+      visuals ??= new Map();
       visuals.set(entry.entry.inlineVisual.visualId, entry.entry.inlineVisual);
     }
   }
-  return visuals;
+  return visuals ?? EMPTY_INLINE_VISUALS;
 }
 
 /** Only the last visible assistant reply in the publishing turn can place its visual. */
 export function collectInlineVisualEmbedOwners(
   entries: ReadonlyArray<TimelineEntry>,
 ): ReadonlyMap<string, string> {
-  const turnByVisual = new Map<string, string>();
-  const replyByTurn = new Map<string, { id: string; text: string }>();
+  let turnByVisual: Map<string, string> | null = null;
   for (const entry of entries) {
     if (entry.kind === "work" && entry.entry.inlineVisual && entry.entry.turnId) {
+      turnByVisual ??= new Map();
       turnByVisual.set(entry.entry.inlineVisual.visualId, entry.entry.turnId);
-    } else if (
+    }
+  }
+  if (!turnByVisual) {
+    return EMPTY_INLINE_VISUAL_OWNERS;
+  }
+  const replyByTurn = new Map<string, { id: string; text: string }>();
+  for (const entry of entries) {
+    if (
       (entry.kind === "message" || entry.kind === "message-segment") &&
       entry.message.role === "assistant" &&
       entry.message.turnId

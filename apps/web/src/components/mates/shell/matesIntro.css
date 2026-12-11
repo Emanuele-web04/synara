@@ -1,0 +1,87 @@
+/* FILE: matesIntro.css
+   Purpose: The "Say hi to your mates" hero: SynMate in the middle of a soft band, six mates
+            ringed around it. They hop in a wave, clockwise, SynMate last: each crouches, jumps and
+            lands with a squash. The six keep their idle eyes, blinking and glancing about;
+            SynMate turns its eyes to ^ ^ at the top and settles into the happy bounce from
+            holobot.css. Transforms and opacity only; nothing moves under reduced
+            motion. */
+
+.mates-intro {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--muted) 80%, var(--background)) 0%,
+    var(--background) 100%
+  );
+}
+/* Each mate is placed by its centre (left/top come from the component). */
+.mates-intro__mate {
+  --mates-intro-lift: 16px;
+  position: absolute;
+  display: flex;
+  translate: -50% -50%;
+}
+.mates-intro__mate[data-lead] {
+  --mates-intro-lift: 22px;
+}
+.mates-intro__hop {
+  transform-origin: 50% 100%;
+  animation: mates-intro-hop 900ms cubic-bezier(0.33, 0, 0.25, 1) var(--mates-intro-delay) both;
+}
+/* SynMate: the round eyes hold until the top of the jump, then give way to the ^ ^ arcs. */
+.mates-intro .hb-mate[data-mood="happy"] .hb-mate__eye {
+  animation: mates-intro-eyes-out 900ms linear var(--mates-intro-delay) both;
+}
+.mates-intro .hb-mate[data-mood="happy"] .hb-mate__smile {
+  animation: mates-intro-eyes-in 900ms linear var(--mates-intro-delay) both;
+}
+
+@keyframes mates-intro-hop {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  16% {
+    transform: translateY(0) scale(1.08, 0.9);
+  }
+  45% {
+    transform: translateY(calc(var(--mates-intro-lift) * -1)) scale(0.96, 1.05);
+  }
+  74% {
+    transform: translateY(0) scale(1.07, 0.93);
+  }
+  87% {
+    transform: translateY(-4px) scale(0.99, 1.01);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+@keyframes mates-intro-eyes-out {
+  0%,
+  42% {
+    opacity: 1;
+  }
+  48%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes mates-intro-eyes-in {
+  0%,
+  42% {
+    opacity: 0;
+  }
+  48%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mates-intro__hop,
+  .mates-intro .hb-mate[data-mood="happy"] .hb-mate__eye,
+  .mates-intro .hb-mate[data-mood="happy"] .hb-mate__smile {
+    animation: none;
+  }
+}

@@ -82,6 +82,9 @@ function makeQueuedPlanFollowUp(): QueuedComposerTurn {
 beforeEach(stubComposerDraftBrowserStorage);
 afterEach(() => vi.unstubAllGlobals());
 
+// Placeholder until a test's promise hands over its real resolver.
+const noop = () => undefined;
+
 describe("dispatchQueuedComposerTurnHeadless", () => {
   beforeEach(() => {
     resetComposerDraftStore();
@@ -241,7 +244,7 @@ describe("dispatchQueuedComposerTurnHeadless", () => {
     );
     useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, queuedTurn);
 
-    let finishPreparation: () => void = () => undefined;
+    let finishPreparation: () => void = noop;
     const preparation = new Promise<undefined>((resolve) => {
       finishPreparation = () => resolve(undefined);
     });

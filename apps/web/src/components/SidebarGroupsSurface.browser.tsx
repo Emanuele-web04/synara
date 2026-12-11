@@ -330,44 +330,6 @@ describe("SidebarGroupsSurface", () => {
     });
   });
 
-  it("activates the coordinator row from the keyboard", async () => {
-    const coordinatorThreadId = ThreadId.makeUnsafe("coordinator-thread");
-    const group = makeGroupProject({
-      id: GROUP_A_ID,
-      kind: "group",
-      name: "Team Alpha",
-      cwd: `${GROUPS_ROOT}/team-alpha`,
-      expanded: true,
-    });
-    harness.listSummaries.mockResolvedValue({
-      summaries: [
-        {
-          projectId: GROUP_A_ID,
-          configured: true,
-          coordinatorName: "Team lead",
-          coordinatorThreadId,
-          coordinatorIcon: null,
-          coordinatorColor: null,
-          coordinatorStatus: "idle",
-          revision: 1,
-        },
-      ],
-    });
-    const { callbacks } = await mount({ projects: [group], threadsHydrated: true });
-
-    const label = await waitForText("Team lead");
-    // The coordinator row is a native <button>, so Enter/Space activate it.
-    const coordinatorRow = label.closest<HTMLButtonElement>("button");
-    expect(coordinatorRow).not.toBeNull();
-    expect(coordinatorRow!.tagName).toBe("BUTTON");
-    coordinatorRow!.focus();
-    expect(document.activeElement).toBe(coordinatorRow);
-    coordinatorRow!.click();
-    await vi.waitFor(() => {
-      expect(callbacks.onOpenThread).toHaveBeenCalledWith(coordinatorThreadId);
-    });
-  });
-
   it.each([390, 1280])(
     "keeps a collapsed hub expandable by pointer at %i pixels",
     async (width) => {

@@ -43,7 +43,7 @@ const ROW_TONE_CLASS_NAME: Record<ComposerChoiceTone, string> = {
 
 const CHIP_TONE_CLASS_NAME: Record<ComposerChoiceTone, string> = {
   neutral:
-    "border border-[color:var(--color-border)] text-[var(--color-text-foreground-secondary)] group-hover:text-[var(--color-text-foreground)]",
+    "border border-[color:var(--color-border)] text-muted-foreground group-hover:text-[var(--color-text-foreground)]",
   primary:
     "border border-[color:color-mix(in_srgb,var(--color-accent-blue)_50%,var(--color-border))] text-[var(--color-accent-blue)] group-hover:border-[color:color-mix(in_srgb,var(--color-accent-blue)_78%,var(--color-border))]",
   destructive:
@@ -102,7 +102,7 @@ export function ComposerChoiceRow({
           {chip ? <span className="flex h-5 shrink-0 items-center">{chip}</span> : null}
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
-              <span className="text-ui font-medium leading-5 text-foreground/90">{label}</span>
+              <span className="text-ui font-medium leading-5 text-foreground">{label}</span>
               {badge}
             </div>
             {showDescription ? (
@@ -114,9 +114,11 @@ export function ComposerChoiceRow({
         <>
           {chip}
           <div className="min-w-0 flex-1 leading-snug">
-            <span className="text-ui-lg font-medium text-foreground/90">{label}</span>
+            <span className="text-ui-lg font-medium text-foreground">{label}</span>
             {showDescription ? (
-              <span className="ml-1.5 text-ui text-muted-foreground/55">{description}</span>
+              <span className="ml-1.5 text-ui text-[var(--color-text-foreground-tertiary)]">
+                {description}
+              </span>
             ) : null}
           </div>
         </>

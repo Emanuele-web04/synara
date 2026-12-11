@@ -7,7 +7,6 @@ import {
   LOCAL_DISPATCH_TURN_TAKEOVER_TIMEOUT_MS,
   type LocalDispatchSnapshot,
   resolveQueuedComposerAutoDispatchHold,
-  shouldHoldQueuedComposerAutoDispatch,
 } from "./ChatView.logic";
 
 const localDispatch: LocalDispatchSnapshot = {
@@ -74,38 +73,6 @@ function resolveHold(overrides: {
     ...(overrides.now === undefined ? {} : { now: overrides.now }),
   });
 }
-
-describe("shouldHoldQueuedComposerAutoDispatch", () => {
-  const idleRelease = {
-    hasQueueableLiveTurn: false,
-    phase: "ready" as const,
-    isSendBusy: false,
-    isConnecting: false,
-    isAwaitingTurnStart: false,
-    queuedSteerGate: null,
-    hasPendingApproval: false,
-    hasPendingProgress: false,
-    hasPendingUserInput: false,
-    queuedTurnCount: 1,
-  };
-
-  it("holds while a live turn is queueable, the steer gate is armed, or the queue is empty", () => {
-    expect(
-      shouldHoldQueuedComposerAutoDispatch({ ...idleRelease, hasQueueableLiveTurn: true }),
-    ).toBe(true);
-    expect(
-      shouldHoldQueuedComposerAutoDispatch({
-        ...idleRelease,
-        queuedSteerGate: {
-          sawInterruptGap: true,
-          gapStartedAt: 1_000,
-          armedActiveTurnId: "turn-original",
-        },
-      }),
-    ).toBe(true);
-    expect(shouldHoldQueuedComposerAutoDispatch({ ...idleRelease, queuedTurnCount: 0 })).toBe(true);
-  });
-});
 
 describe("resolveQueuedComposerAutoDispatchHold", () => {
   it("does not drain remaining queued turns after message-sent / turn-start-requested", () => {

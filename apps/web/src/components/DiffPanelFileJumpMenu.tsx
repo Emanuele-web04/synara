@@ -25,7 +25,7 @@ import {
 import { useTranslation } from "~/i18n";
 
 const DIFF_FILE_JUMP_ICON_SLOT_CLASS_NAME =
-  "flex size-4 shrink-0 items-center justify-center text-muted-foreground/60";
+  "flex size-4 shrink-0 items-center justify-center text-[var(--color-text-foreground-tertiary)]";
 
 const DIFF_FILE_JUMP_FILE_ICON_CLASS_NAME =
   "size-3.5 text-[var(--color-text-foreground)] opacity-70 dark:opacity-80";
@@ -60,8 +60,12 @@ function DiffFileJumpRow(props: {
       </span>
       <div className="min-w-0 flex flex-1 items-center gap-2 overflow-hidden">
         <div className="min-w-0 flex flex-1 items-baseline gap-1.5 overflow-hidden">
-          <span className="shrink-0 text-ui-sm font-medium text-foreground/85">{name}</span>
-          {dir ? <span className="truncate text-ui-sm text-muted-foreground/55">{dir}</span> : null}
+          <span className="shrink-0 text-ui-sm font-medium text-foreground">{name}</span>
+          {dir ? (
+            <span className="truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+              {dir}
+            </span>
+          ) : null}
         </div>
         <DiffStat
           additions={stat.additions}

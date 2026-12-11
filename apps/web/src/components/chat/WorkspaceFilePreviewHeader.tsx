@@ -45,6 +45,8 @@ interface WorkspaceFilePreviewHeaderProps {
   filePath: string;
   /** Markdown files get an inline Source/Preview segmented switcher. */
   isMarkdown: boolean;
+  /** Optional generalized preview kind; overrides `isMarkdown` when provided. */
+  previewKind?: "markdown" | "html" | null;
   /** True while the rendered preview is shown; false for the source view. */
   markdownPreviewEnabled: boolean;
   onMarkdownPreviewChange: (rendered: boolean) => void;
@@ -180,7 +182,7 @@ function CollapsingPathBreadcrumb(props: {
   const crumbChevron = (
     <ChevronRightIcon
       aria-hidden="true"
-      className="mx-0.5 size-3 shrink-0 text-muted-foreground/40"
+      className="mx-0.5 size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]"
     />
   );
 
@@ -212,13 +214,13 @@ function CollapsingPathBreadcrumb(props: {
 
       {showEllipsisCrumb ? (
         <span className="flex shrink-0 items-center" title={filePath}>
-          <span className="text-muted-foreground/80">…</span>
+          <span className="text-[var(--color-text-foreground-tertiary)]">…</span>
           {crumbChevron}
         </span>
       ) : null}
       {visiblePrefix.map((segment) => (
         <Fragment key={segment.key}>
-          <span className="shrink-0 whitespace-nowrap text-muted-foreground/80">
+          <span className="shrink-0 whitespace-nowrap text-[var(--color-text-foreground-tertiary)]">
             {segment.name}
           </span>
           {crumbChevron}
@@ -304,12 +306,12 @@ export const WorkspaceFilePreviewHeader = function WorkspaceFilePreviewHeader(
       />
 
       {props.truncated ? (
-        <span className="hidden shrink-0 text-ui-xs text-muted-foreground/70 @sm/header-actions:inline">
+        <span className="hidden shrink-0 text-ui-xs text-[var(--color-text-foreground-tertiary)] @sm/header-actions:inline">
           {t("workspace:workspaceFilePreviewHeader_shownPartially")}
         </span>
       ) : props.readOnlyReason ? (
         <span
-          className="hidden max-w-32 shrink-0 truncate text-ui-xs text-muted-foreground/70 @sm/header-actions:inline"
+          className="hidden max-w-32 shrink-0 truncate text-ui-xs text-[var(--color-text-foreground-tertiary)] @sm/header-actions:inline"
           title={props.readOnlyReason}
         >
           {t("workspace:readOnly")}
@@ -332,36 +334,51 @@ export const WorkspaceFilePreviewHeader = function WorkspaceFilePreviewHeader(
             {t("computer:form_save")}
           </button>
         ) : null}
-        {props.isMarkdown ? (
-          <div
-            role="radiogroup"
-            aria-label={t("workspace:workspaceFilePreviewHeader_markdownView")}
-            className="flex h-7 shrink-0 items-center rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
-          >
-            {MARKDOWN_VIEW_SEGMENTS.map((segment) => {
-              const selected = segment.rendered === props.markdownPreviewEnabled;
-              return (
-                <button
-                  key={segment.labelKey}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  title={t(segment.titleKey)}
-                  className={cn(
-                    "flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors",
-                    selected
-                      ? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-background dark:shadow-none"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => props.onMarkdownPreviewChange(segment.rendered)}
-                >
-                  <segment.Icon className="size-3.5 shrink-0" />
-                  <span className="sr-only">{t(segment.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        {(() => {
+          const previewKind = props.previewKind ?? (props.isMarkdown ? "markdown" : null);
+          if (previewKind === null) {
+            return null;
+          }
+          const groupLabel =
+            previewKind === "html"
+              ? t("workspace:workspaceFilePreviewHeader_htmlView")
+              : t("workspace:workspaceFilePreviewHeader_markdownView");
+          const previewTitle =
+            previewKind === "html"
+              ? t("workspace:workspaceFilePreviewHeader_htmlPreviewTitle")
+              : t("workspace:workspaceFilePreviewHeader_previewTitle");
+          return (
+            <div
+              role="radiogroup"
+              aria-label={groupLabel}
+              className="flex h-7 shrink-0 items-center rounded-full bg-black/[0.05] p-0.5 dark:bg-white/[0.07]"
+            >
+              {MARKDOWN_VIEW_SEGMENTS.map((segment) => {
+                const selected = segment.rendered === props.markdownPreviewEnabled;
+                const title = segment.rendered ? previewTitle : t(segment.titleKey);
+                return (
+                  <button
+                    key={segment.labelKey}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    title={title}
+                    className={cn(
+                      "flex h-6 w-7 cursor-pointer items-center justify-center rounded-full transition-colors",
+                      selected
+                        ? "bg-white text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.12)] dark:bg-background dark:shadow-none"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    onClick={() => props.onMarkdownPreviewChange(segment.rendered)}
+                  >
+                    <segment.Icon className="size-3.5 shrink-0" />
+                    <span className="sr-only">{t(segment.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {props.onEditFile ? (
           <ChatHeaderIconButton

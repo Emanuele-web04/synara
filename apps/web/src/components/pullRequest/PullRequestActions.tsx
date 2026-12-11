@@ -137,10 +137,7 @@ export function PullRequestPrimaryButton({
               size={size}
               variant="subtle"
               aria-disabled="true"
-              className={cn(
-                "cursor-not-allowed text-[var(--color-text-foreground-secondary)]",
-                className,
-              )}
+              className={cn("cursor-not-allowed text-muted-foreground", className)}
             />
           }
         >

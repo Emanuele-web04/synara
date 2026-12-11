@@ -1223,10 +1223,11 @@ export function partializeComposerDraftStoreState(
         if (queuedTurn.files.length > 0) {
           continue;
         }
-        const images = persistQueuedComposerImages(queuedTurn.images);
-        if (images.length !== queuedTurn.images.length) {
+        const hydratedImages = persistQueuedComposerImages(queuedTurn.images);
+        if (hydratedImages.length !== queuedTurn.images.length) {
           continue;
         }
+        const images = [...hydratedImages, ...(queuedTurn.pendingBlobImages ?? [])];
         persistedQueuedTurns.push({
           id: queuedTurn.id,
           kind: "chat",
@@ -1622,9 +1623,14 @@ function hydrateQueuedTurnsFromPersisted(
   }
   return queuedTurns.map((queuedTurn) => {
     if (queuedTurn.kind === "chat") {
+      // Blob-backed bytes load asynchronously; the turn waits until they are back.
+      const pendingBlobImages = queuedTurn.images.filter(
+        (image) => !image.dataUrl && Boolean(image.blobKey),
+      );
       return {
         ...queuedTurn,
         images: hydrateImagesFromPersisted(queuedTurn.images),
+        ...(pendingBlobImages.length > 0 ? { pendingBlobImages: [...pendingBlobImages] } : {}),
         files: [],
         assistantSelections: normalizeAssistantSelections(queuedTurn.assistantSelections ?? []),
         browserAnnotations: normalizeBrowserAnnotations(queuedTurn.browserAnnotations ?? []),

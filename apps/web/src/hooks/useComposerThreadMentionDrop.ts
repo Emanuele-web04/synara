@@ -3,7 +3,7 @@
 // Layer: Web composer hook
 // Exports: useComposerThreadMentionDrop, canDropThreadMention
 
-import { useEffect, useState, type DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 import { type ThreadId } from "@synara/contracts";
 
 import { isComposerDropzoneInternalDragTransition } from "./useComposerDropzone";
@@ -69,9 +69,8 @@ export function useComposerThreadMentionDrop(input: {
     onDropThread(payload.threadId);
   };
 
-  useEffect(() => {
-    if (disabled) setIsThreadDragOverComposer(false);
-  }, [disabled]);
+  // Adjusted during render (not in an effect) so a disabled composer never paints the hover.
+  if (disabled && isThreadDragOverComposer) setIsThreadDragOverComposer(false);
 
   return {
     isThreadDragOverComposer,

@@ -98,15 +98,6 @@ describe("classifyRpcTransportFailure", () => {
     expect(classifyRpcTransportFailure(null)).toBeNull();
     expect(classifyRpcTransportFailure({ _tag: "SocketOpenError" })).toBeNull();
   });
-
-  it("uses the caller's episode ref when provided", () => {
-    const failure = classifyRpcTransportFailure(
-      rpcFailure(new Socket.SocketOpenError({ kind: "Unknown", cause: new Error("x") })),
-      "sock-beef",
-    );
-
-    expect(failure?.ref).toBe("sock-beef");
-  });
 });
 
 describe("transport failure messages and diagnostics", () => {

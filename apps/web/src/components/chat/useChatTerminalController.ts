@@ -116,16 +116,20 @@ export function useChatTerminalController({
       useBottomTerminalStore.getState().toggleDrawer(activeThreadId);
       return;
     }
-    if (!terminalState.terminalOpen) setTerminalPresentationMode("workspace");
-    setTerminalOpen(!terminalState.terminalOpen);
+    // Returning to chat keeps the terminal workspace open with the chat tab selected.
+    if (terminalWorkspaceTerminalTabActive) {
+      setTerminalOpen(false);
+    } else {
+      setTerminalPresentationMode("workspace");
+    }
   }, [
     activeThreadId,
     compactBottomTerminal,
     setTerminalOpen,
     setTerminalPresentationMode,
     terminalState.entryPoint,
-    terminalState.terminalOpen,
     terminalWorkspaceOpen,
+    terminalWorkspaceTerminalTabActive,
   ]);
   const createTerminalFromShortcut = useCallback(() => {
     if (!activeThreadId) return;

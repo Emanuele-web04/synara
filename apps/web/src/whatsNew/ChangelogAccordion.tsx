@@ -79,7 +79,7 @@ function ChangelogAccordionRow({
   });
 
   return (
-    <li className={cn(!isLast && "border-b border-border/40")}>
+    <li className={cn(!isLast && "border-b border-[color:var(--color-border-light)]")}>
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger className="group flex w-full items-center gap-3 py-3 text-left">
           <DisclosureChevron open={open} />

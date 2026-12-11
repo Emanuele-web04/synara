@@ -112,7 +112,7 @@ export function ComposerClaudeCacheReviewPanel({
       aria-busy={submittedReview === review}
       className={cn(COMPOSER_INPUT_SURFACE_CLASS_NAME, "overflow-hidden px-3.5 py-3")}
     >
-      <p className="text-ui-lg font-medium leading-snug text-foreground/90">{title}</p>
+      <p className="text-ui-lg font-medium leading-snug text-foreground">{title}</p>
       <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
         {review.status === "uncertain"
           ? t("chat:claudeMayHaveAcceptedTheRequestSendingIsPaused")

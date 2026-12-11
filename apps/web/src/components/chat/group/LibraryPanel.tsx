@@ -97,6 +97,10 @@ const TYPE_FILTER_OPTIONS: ReadonlyArray<{
   { value: "other", labelKey: "chat:other" },
 ];
 
+const TYPE_FILTER_LABEL_KEY_BY_VALUE = new Map(
+  TYPE_FILTER_OPTIONS.map((option) => [option.value, option.labelKey]),
+);
+
 const VIEW_MODE_OPTIONS = [
   { value: "list" as const, labelKey: "workspace:list" },
   { value: "grid" as const, labelKey: "workspace:grid" },
@@ -403,7 +407,7 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
             aria-label={t("workspace:type")}
           >
             <SelectValue>
-              {t(TYPE_FILTER_OPTIONS.find((option) => option.value === typeFilter)!.labelKey)}
+              {t(TYPE_FILTER_LABEL_KEY_BY_VALUE.get(typeFilter) ?? "workspace:all")}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup surface="composer">
@@ -739,7 +743,8 @@ function LibraryListRow(props: {
             className="h-6 flex-1 text-ui"
             onChange={(event) => props.onRenameDraftChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") props.onRenameCommit();
+              // An IME composing text owns Enter.
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
               if (event.key === "Escape") props.onRenameCancel();
             }}
             onBlur={props.onRenameCommit}
@@ -765,7 +770,7 @@ function LibraryListRow(props: {
           <span className="min-w-0 truncate font-medium">{entry.name}</span>
         </button>
       )}
-      <span className="pr-1 text-ui-xs text-muted-foreground/80">
+      <span className="pr-1 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
         {entry.kind === "file"
           ? t("common:symbol9", {
               value0: formatBytes(entry.sizeBytes),
@@ -800,7 +805,8 @@ function LibraryGridTile(props: {
           className="h-6 flex-1 text-ui"
           onChange={(event) => props.onRenameDraftChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") props.onRenameCommit();
+            // An IME composing text owns Enter.
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) props.onRenameCommit();
             if (event.key === "Escape") props.onRenameCancel();
           }}
           onBlur={props.onRenameCommit}
@@ -824,7 +830,7 @@ function LibraryGridTile(props: {
       <span className="flex min-w-0 flex-1 flex-col items-start overflow-hidden">
         <span className="w-full truncate font-medium">{entry.name}</span>
         {depth > 0 ? (
-          <span className="w-full truncate text-ui-xs text-muted-foreground/70">
+          <span className="w-full truncate text-ui-xs text-[var(--color-text-foreground-tertiary)]">
             {entry.relativePath}
           </span>
         ) : null}

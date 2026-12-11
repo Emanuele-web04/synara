@@ -22,14 +22,14 @@ const SURFACE_CLASSES: Record<
     row: "flex items-center justify-between gap-2 text-ui leading-snug",
     label: "font-medium text-foreground",
     value: "text-right tabular-nums text-muted-foreground",
-    subtitle: "text-ui-sm text-muted-foreground/80",
+    subtitle: "text-ui-sm text-[var(--color-text-foreground-tertiary)]",
   },
   popover: {
     item: "space-y-0.5",
     row: "flex items-center justify-between gap-2 leading-tight",
     label: "text-ui-sm font-medium text-foreground",
     value: "text-right text-chat-meta text-muted-foreground",
-    subtitle: "text-chat-meta leading-tight text-muted-foreground/80",
+    subtitle: "text-chat-meta leading-tight text-[var(--color-text-foreground-tertiary)]",
   },
 };
 

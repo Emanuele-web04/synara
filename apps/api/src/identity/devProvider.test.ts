@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiConfigError, assertDevIdentityAllowed, loadApiConfig } from "../config";
+import { ApiConfigError, loadApiConfig } from "../config";
 import { createDevIdentityProvider } from "./devProvider";
 
 const devEnv = {
@@ -33,12 +33,6 @@ describe("the dev identity safety gate", () => {
   it("is enforced by the provider factory, not only by config loading", async () => {
     vi.stubEnv("NODE_ENV", "production");
     await expect(createDevIdentityProvider()).rejects.toThrow(ApiConfigError);
-  });
-
-  it("is a plain predicate over the environment", () => {
-    expect(() => assertDevIdentityAllowed({})).not.toThrow();
-    expect(() => assertDevIdentityAllowed({ NODE_ENV: "production" })).toThrow(ApiConfigError);
-    expect(() => assertDevIdentityAllowed({ WORKOS_API_KEY: "sk_x" })).toThrow(ApiConfigError);
   });
 
   it("parses a dev config without any WorkOS variables", () => {

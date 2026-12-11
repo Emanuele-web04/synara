@@ -5,6 +5,8 @@ import { beginComputerTurnCall } from "../computer/computerTurnTiming.ts";
 import {
   bindComputerTargetRef,
   computerElementRefIdentity,
+  computerRefNeedsScrollCoordinates,
+  observedScrollViewport,
 } from "../computer/computerElementIdentity.ts";
 import { makeComputerSpaceTools } from "./computerSpaceTools.ts";
 import { cursorToolActivity } from "../computer/cursorActivity.ts";
@@ -22,13 +24,13 @@ import {
   COMPUTER_DRAG_MAX_DURATION_MS,
   COMPUTER_HOTKEY_MAX_KEYS,
   COMPUTER_KEY_NAME_MAX_LENGTH,
+  COMPUTER_LABEL_MAX_LENGTH,
   COMPUTER_MODIFIERS_MAX_ITEMS,
   COMPUTER_SELECT_TEXT_RANGE_MAX,
   COMPUTER_SEMANTIC_ACTION_MAX_LENGTH,
   COMPUTER_TEXT_MAX_LENGTH,
   COMPUTER_WAIT_MAX_MS,
   type ComputerActionResult,
-  type ComputerApp,
   type ComputerAvailability,
   type ComputerBuildSignature,
   type ComputerInputModifier,
@@ -37,7 +39,6 @@ import {
   type ComputerRect,
   type ComputerScreenshot,
   type ComputerTarget,
-  type ComputerWindow,
 } from "@synara/contracts";
 
 import {
@@ -77,6 +78,7 @@ import {
 } from "../computer/computerAuditLog.ts";
 import {
   ScreenshotFrameRegistry,
+  type ScreenshotFrame,
   screenshotDeltaToDesktop,
   screenshotPointToDesktop,
   screenshotRectToDesktop,
@@ -95,9 +97,11 @@ import {
 import { PROVIDERS_WITHOUT_APPROVAL_GATE } from "./approvalGate.ts";
 export { computerToolInstructions } from "./computerGuidance.ts";
 import {
+  COMPUTER_FORM_BATCH_GUIDANCE,
   COMPUTER_HELP_INDEX,
   COMPUTER_HELP_SECTIONS,
   COMPUTER_HELP_TOPICS,
+  MACOS_MENU_TARGETING,
   type ComputerHelpTopic,
 } from "./computerGuidance.ts";
 import { mcpToolResultError, type McpToolCallResult } from "./protocol.ts";
@@ -134,8 +138,7 @@ export const COMPUTER_CONTROL_CAPABILITY = "computer:control" as const;
 export const COMPUTER_CONTROL_FIRST_MUTATION_DISCLOSURE =
   "Computer control ON for this turn: the agent is driving the desktop and the user can switch it off in Settings.";
 
-const COMPUTER_TOOL_REFRESH_GUIDANCE =
-  "Computer routing reminder: observe with computer_get_state and exact window_id before acting; prefer element refs; computer_invoke_menu activates the app, so only with visible-use consent. Use coordinates only for controls absent from elements. computer_type_text with window_id alone inserts the whole string into the focused field; never spell text through computer_press_key. Background text is focus-neutral only when Cua proves one writable Accessibility target. Foreground delivery requires the user's visible-use authorization; never replay uncertain delivery; off-Space pixels are not live.";
+const COMPUTER_TOOL_REFRESH_GUIDANCE = `Computer routing reminder: inspect unknown controls with computer_get_state. On macOS, type into a known field with bundle_id and label or an observed writable ref, even in a partial tree. Use background typing when it can reach the field. ${MACOS_MENU_TARGETING} Use screenshot coordinates for an unlisted control or when scroll guidance requests them. computer_type_text with window_id alone inserts the whole string into the focused field; never spell text through computer_press_key. Background text is focus-neutral only when Cua proves one writable Accessibility target. Foreground delivery requires the user's visible-use authorization; never replay uncertain delivery; off-Space pixels are not live.`;
 
 /**
  * Attached to every null-window launch result, always rather than on
@@ -149,15 +152,18 @@ const LAUNCH_NULL_WINDOW_GUIDANCE =
   "No usable window was established. The launch may already have started the app; never launch again automatically. Inspect computer_list_windows once using the returned app identity. If no usable target exists, report the limitation instead of looping. An isolated browser via computer_browser_prepare is an alternative only when compatible with the requested task; do not silently replace a requested personal browser or incognito window.";
 
 function withLaunchGuidance(result: ComputerLaunchAppResult) {
+  const windowGuidance = result.visibleWindowObserved
+    ? "A window of the requested app was visible on the current Space. If the task only required opening the app and confirming a visible window, it is complete. For further interaction, first observe the exact target window. Never launch again automatically."
+    : LAUNCH_NULL_WINDOW_GUIDANCE;
   if (result.focusChangedDuringLaunch === true) {
     return {
       ...result,
       toolGuidance:
         "The app changed desktop focus during launch despite the background request. Do not relaunch or continue input from the previous observation. Read fresh state and respect the user's visible-use permission." +
-        (result.window === null ? ` ${LAUNCH_NULL_WINDOW_GUIDANCE}` : ""),
+        (result.window === null ? ` ${windowGuidance}` : ""),
     };
   }
-  return result.window === null ? { ...result, toolGuidance: LAUNCH_NULL_WINDOW_GUIDANCE } : result;
+  return result.window === null ? { ...result, toolGuidance: windowGuidance } : result;
 }
 
 /**
@@ -237,11 +243,16 @@ function computerAuditTarget(
       : undefined;
   const app =
     typeof args.app === "string" && args.app.trim().length > 0 ? args.app : [...drivenApps][0];
-  if (windowId === undefined && pid === undefined && app === undefined) return undefined;
+  const declaredBundle = args.bundle_id ?? args.form_bundle_id;
+  const bundleId =
+    typeof declaredBundle === "string" ? declaredBundle.trim() || undefined : undefined;
+  if (windowId === undefined && pid === undefined && app === undefined && bundleId === undefined)
+    return undefined;
   return {
     ...(windowId !== undefined ? { windowId } : {}),
     ...(pid !== undefined ? { pid } : {}),
     ...(app !== undefined ? { app } : {}),
+    ...(bundleId !== undefined ? { bundleId } : {}),
   };
 }
 
@@ -260,6 +271,11 @@ function computerAuditResultWindowId(value: unknown): string | undefined {
 }
 
 const READ_ONLY_RUN_STEP_TYPES = new Set(["get_state", "wait", "verify_state"]);
+
+function verificationSatisfied(value: unknown): boolean {
+  const result = value as { status?: unknown; stable?: unknown } | null | undefined;
+  return result?.status === "satisfied" && result.stable === true;
+}
 
 /** Attribute only completed mutations; a closing observation is not their target. */
 function computerRunProgress(value: unknown): {
@@ -290,9 +306,8 @@ function computerRunProgress(value: unknown): {
   const resolvedTargetKey = targetsKnown ? mutationWindowId : undefined;
   const verifiedWindowIds = steps.flatMap((step, index) => {
     if (step.type !== "verify_state" || !step.ok || step.skipped) return [];
-    const result = step.result as { status?: unknown; stable?: unknown } | null | undefined;
-    const windowId = computerAuditResultWindowId(result);
-    if (result?.status !== "satisfied" || result.stable !== true || !windowId) return [];
+    const windowId = computerAuditResultWindowId(step.result);
+    if (!verificationSatisfied(step.result) || !windowId) return [];
     // A verification before later input cannot establish that later input's
     // effect. Mixed/unknown mutations need independent explicit verification.
     return lastMutationIndex === -1 || (index > lastMutationIndex && resolvedTargetKey === windowId)
@@ -509,15 +524,11 @@ const POINTER_COORDINATE_HINT =
  */
 const SEMANTIC_TARGETING_NOTE = "Prefer label and role from computer_get_state over estimated x/y.";
 
-/** The short form the action tools carry. */
-const ACTION_SCREENSHOT_HINT =
-  "Returns a screenshot of the affected window unless include_screenshot:false.";
-
 const INCLUDE_ACTION_SCREENSHOT_PROPERTY = {
   include_screenshot: {
     type: "boolean",
     description:
-      "Post-action screenshot, default true. For a short sequence, use false then verify with fresh state or a final screenshot.",
+      "Capture the affected window after input (default true). If false, verify with fresh state or a final screenshot.",
   },
 } as const;
 
@@ -526,11 +537,11 @@ const WINDOW_FOCUS_NOTE =
 
 /** The short form the keyboard tools carry. */
 const KEYBOARD_TARGET_HINT =
-  "Pass window_id or use the last aimed window; hover does not aim keys. Use a field ref or label to disambiguate text targets.";
+  "Pass window_id or use the last aimed window. Hover does not aim keys.";
 
 /** The short form the input tools carry. */
 const DELIVERY_HINT =
-  "delivery.verified and delivery.effect report evidence, not retry permission — never replay an uncertain action.";
+  "Read delivery.verified and delivery.effect; never replay an uncertain action.";
 
 /** Longest step list one computer_run accepts. */
 const COMPUTER_RUN_MAX_STEPS = 25;
@@ -606,8 +617,7 @@ function keyboardTargetProperty(): Record<string, unknown> {
   return {
     window_id: {
       type: "string",
-      description:
-        "Exact target window from computer_list_windows; does not activate it. Screenshot is scoped to it.",
+      description: "Exact window from computer_list_windows; targeting does not activate it.",
     },
   };
 }
@@ -654,15 +664,18 @@ const MODIFIERS_PROPERTY = {
   },
 } as const;
 
-function withActionScreenshotSchema(schema: Record<string, unknown>): Record<string, unknown> {
+function withActionScreenshotSchema(
+  schema: Record<string, unknown>,
+  description: string = INCLUDE_ACTION_SCREENSHOT_PROPERTY.include_screenshot.description,
+): Record<string, unknown> {
   return {
     ...schema,
     properties: {
       ...(schema.properties as Record<string, unknown>),
-      ...INCLUDE_ACTION_SCREENSHOT_PROPERTY,
+      include_screenshot: { type: "boolean", description },
       wait_for_label: {
         type: "string",
-        description: "Wait up to 2 seconds for this label in the affected window before capturing.",
+        description: "Wait up to 2s for this label in the affected window before capture.",
       },
     },
   };
@@ -689,7 +702,7 @@ const TARGET_PROPERTIES = {
   label: {
     type: "string",
     description:
-      "Exact label from computer_get_state; matched verbatim against fresh state, including surrounding spaces.",
+      "Exact computer_get_state label, including surrounding spaces; matched against fresh state.",
   },
   role: {
     type: "string",
@@ -698,13 +711,12 @@ const TARGET_PROPERTIES = {
   ref: {
     type: "integer",
     minimum: 0,
-    description:
-      "Ref from computer_get_state; distinguishes duplicates and stays bound to that element, never another.",
+    description: "Element-bound computer_get_state ref; distinguishes duplicates.",
   },
   ref_ordinal: {
     type: "integer",
     minimum: 0,
-    description: "With label: zero-based index among same-labelled controls, when no ref is given.",
+    description: "With label and no ref: zero-based duplicate index.",
   },
 } as const;
 
@@ -714,8 +726,7 @@ function targetProperties(): Record<string, unknown> {
     ...TARGET_PROPERTIES,
     window_id: {
       type: "string",
-      description:
-        "Exact window for label or x/y targeting; outside coordinates are refused. For computer_scroll, window_id alone targets the window.",
+      description: "Exact window for label or x/y targeting. Coordinates must be inside it.",
     },
   };
 }
@@ -822,7 +833,7 @@ function readWindowIdArg(args: Record<string, unknown>): string | undefined {
 
 /**
  * The target a menu invocation names — `window_id` (one exact window, with
- * the driver's focus-sensitive exact-window semantics), or `app`/`pid` (the
+ * the driver's focus-sensitive exact-window semantics), or `bundle_id`/`app`/`pid` (the
  * application-level menu bar of a running process, no window needed, the
  * only route for an app that has none). Exactly one form is required: they
  * are different routes, so mixing them is refused rather than silently
@@ -830,20 +841,20 @@ function readWindowIdArg(args: Record<string, unknown>): string | undefined {
  */
 function readMenuTargetArg(args: Record<string, unknown>): ComputerMenuTarget {
   const windowId = readWindowIdArg(args);
+  const bundleId = readStringArg(args, "bundle_id");
   const app = readStringArg(args, "app");
   const pid = readNumberArg(args, "pid");
-  const forms = [windowId !== undefined, app !== undefined, pid !== undefined].filter(Boolean);
+  const forms = [windowId, bundleId, app, pid].filter((value) => value !== undefined);
   if (forms.length === 0) {
     throw new ToolInputError(
-      'Name the target one way: "window_id" (one exact window), or "app"/"pid" (that running app\'s menu bar, no window needed).',
+      'Name the target one way: "window_id" for an exact window, or "bundle_id", "app" or "pid" for a running app.',
     );
   }
   if (forms.length > 1) {
-    throw new ToolInputError(
-      'Pass exactly one of "window_id", "app", or "pid" — they name different menu routes.',
-    );
+    throw new ToolInputError('Pass exactly one of "window_id", "bundle_id", "app" or "pid".');
   }
   if (windowId !== undefined) return { windowId };
+  if (bundleId !== undefined) return { bundleId };
   if (app !== undefined) return { app };
   if (pid !== undefined && Number.isSafeInteger(pid) && pid > 0) return { pid };
   throw new ToolInputError('"pid" must be a positive integer.');
@@ -1393,6 +1404,7 @@ function hoistElementWindowId<T extends { readonly windowId?: string | null }>(
 function withGuidanceOnResult(
   result: McpToolCallResult,
   guidance: string | undefined,
+  preferReceiptGuidance = false,
 ): McpToolCallResult {
   if (guidance === undefined) return result;
   const content = [...result.content];
@@ -1408,6 +1420,7 @@ function withGuidanceOnResult(
       // launch, a refusal with a branch) keeps it: the generic reminder
       // appends instead of overwriting, or the targeted fix dies here.
       const existing = typeof record.toolGuidance === "string" ? record.toolGuidance : undefined;
+      if (existing && preferReceiptGuidance) return result;
       content[index] = {
         type: "text",
         text: JSON.stringify({
@@ -1435,6 +1448,8 @@ export function makeAgentGatewayComputerTools(
    * and the pane keep speaking desktop coordinates.
    */
   const frames = new ScreenshotFrameRegistry();
+  // Keyed by the region object owned by the original AX-and-pixels packet.
+  const deliveredWindowFrames = new WeakMap<ComputerRect, ScreenshotFrame>();
 
   /**
    * Consecutive unchanged scrolls per thread, with the window they were on.
@@ -1474,6 +1489,7 @@ export function makeAgentGatewayComputerTools(
    */
   interface ElementRefTable {
     next: number;
+    generation: string | undefined;
     readonly byKey: Map<string, number>;
     readonly entries: Map<number, ComputerActionableElementRef>;
   }
@@ -1490,7 +1506,7 @@ export function makeAgentGatewayComputerTools(
   ): ComputerActionableElements => {
     let table = elementRefTables.get(threadId);
     if (table === undefined) {
-      table = { next: 0, byKey: new Map(), entries: new Map() };
+      table = { next: 0, generation: undefined, byKey: new Map(), entries: new Map() };
       elementRefTables.set(threadId, table);
     }
     // Clear before stamping the listing, so every ref returned in this digest
@@ -1502,11 +1518,14 @@ export function makeAgentGatewayComputerTools(
     const items = elements.items.map((item, index) => {
       const id = elements.refIndex[index]!;
       const nativeIdentity = computerElementRefIdentity(id);
+      if (nativeIdentity) table.generation = nativeIdentity.generation;
       const key = JSON.stringify([
         id.windowId,
         id.role,
         id.label,
-        nativeIdentity === undefined ? ["ordinal", id.ordinal] : ["native", nativeIdentity],
+        nativeIdentity === undefined
+          ? ["ordinal", id.ordinal]
+          : ["native", nativeIdentity.generation, nativeIdentity.token],
       ]);
       let ref = table.byKey.get(key);
       if (ref === undefined) {
@@ -1659,6 +1678,7 @@ export function makeAgentGatewayComputerTools(
     if (cuaCaptureReuseEnabled()) {
       const reused = frames.matchLatest(threadId, screenshot, windowId);
       if (reused) {
+        if (screenshot.region) deliveredWindowFrames.set(screenshot.region, reused);
         return {
           content: [
             {
@@ -1684,6 +1704,7 @@ export function makeAgentGatewayComputerTools(
     }
     const { bytesBase64, ...metadata } = screenshot;
     const frame = frames.record(threadId, screenshot, windowId);
+    if (frame && screenshot.region) deliveredWindowFrames.set(screenshot.region, frame);
     return {
       content: [
         {
@@ -1743,6 +1764,11 @@ export function makeAgentGatewayComputerTools(
             : `ref ${target.ref} does not match any element this thread has observed. Observe again with computer_get_state.`,
         );
       }
+      const identity = computerElementRefIdentity(entry);
+      if (identity && identity.generation !== table?.generation)
+        throw new ToolInputError(
+          "This ref belongs to an earlier driver process. Observe the window again before acting.",
+        );
       // Long labels reach the model truncated at the ellipsis, so a claim
       // only has to match what the listing actually showed.
       const claim = normalizeLabelSpaces(target.label ?? "").replace(/…$/, "");
@@ -1790,6 +1816,25 @@ export function makeAgentGatewayComputerTools(
       ...(frame.windowId ? { windowId: frame.windowId, observedWindowBounds: frame.region } : {}),
     };
     return resolved;
+  };
+
+  const resolveScrollTarget = (
+    raw: ScreenshotTarget,
+    threadId: string,
+    frame: ScreenshotFrame,
+  ): ComputerTarget => {
+    const resolved = resolveTarget(raw, threadId);
+    const viewport = observedScrollViewport(resolved);
+    if (
+      viewport &&
+      (frame.windowId !== resolved.windowId || deliveredWindowFrames.get(viewport.bounds) !== frame)
+    )
+      throw new ToolInputError(
+        "Use the screenshot and element ref from the same window observation to scroll this text area.",
+      );
+    return !hasTargetFields(resolved) && frame.windowId !== undefined
+      ? { ...resolved, windowId: frame.windowId }
+      : resolved;
   };
 
   const readTarget = (args: Record<string, unknown>, context: ToolContext): ComputerTarget =>
@@ -1884,7 +1929,7 @@ export function makeAgentGatewayComputerTools(
     const result = await manager.verifyState(windowId, predicates);
     assertDesktopOperationActive();
     const scope = progressScope(context);
-    if (recordProgress && scope && result.status === "satisfied" && result.stable) {
+    if (recordProgress && scope && verificationSatisfied(result)) {
       progressGuard.recordVerifiedProgress(scope, windowId);
     }
     return result;
@@ -1970,12 +2015,13 @@ export function makeAgentGatewayComputerTools(
               typeof args.ref === "number"
                 ? elementRefTables.get(context.callerThreadId)?.entries.get(args.ref)?.windowId
                 : undefined;
+            const appTarget = args.bundle_id ?? args.form_bundle_id ?? args.app;
             progressAction = {
               scope,
               targetKey:
                 typeof requestedWindow === "string"
                   ? requestedWindow
-                  : (refWindow ?? (typeof args.app === "string" ? args.app : "selected-window")),
+                  : (refWindow ?? (typeof appTarget === "string" ? appTarget : "selected-window")),
               actionKey,
             };
             const blocked = progressGuard.check(progressAction);
@@ -2341,7 +2387,9 @@ export function makeAgentGatewayComputerTools(
             }),
           );
         }),
-        Effect.map((result) => withGuidanceOnResult(result, guidance)),
+        Effect.map((result) =>
+          withGuidanceOnResult(result, guidance, name === "computer_type_text"),
+        ),
       );
     };
 
@@ -2358,30 +2406,42 @@ export function makeAgentGatewayComputerTools(
      * a look as a change.
      */
     annotations: Record<string, unknown> = WRITE_TOOL_ANNOTATIONS,
-  ): ToolEntry => ({
-    requiredCapability: COMPUTER_CONTROL_CAPABILITY,
-    requiresActiveTurn: true,
-    definition: {
-      name,
-      description,
-      inputSchema: {
-        ...inputSchema,
-        properties: {
-          ...(inputSchema.properties as Record<string, unknown>),
-          delivery_mode: {
-            type: "string",
-            enum: name === "computer_invoke_menu" ? ["foreground"] : ["background", "foreground"],
+  ): ToolEntry => {
+    const deliveryMode =
+      name === "computer_invoke_menu"
+        ? {
+            enum: ["foreground"],
             description:
-              name === "computer_invoke_menu"
-                ? "This menu route is always foreground and requires the user's explicit visible-use request."
-                : "Background by default. Foreground requires the user's own task to ask to see the screen. Never replay uncertain input.",
+              "This menu route is always foreground and requires the user's explicit visible-use request.",
+          }
+        : name === "computer_launch_app" && manager.agentDialect === "macos"
+          ? {
+              enum: ["background"],
+              description: "macOS launches without requesting activation.",
+            }
+          : {
+              enum: ["background", "foreground"],
+              description:
+                "Default background. Foreground needs the user's request to see the screen or their visible-use approval. Never replay uncertain input.",
+            };
+    return {
+      requiredCapability: COMPUTER_CONTROL_CAPABILITY,
+      requiresActiveTurn: true,
+      definition: {
+        name,
+        description,
+        inputSchema: {
+          ...inputSchema,
+          properties: {
+            ...(inputSchema.properties as Record<string, unknown>),
+            delivery_mode: { type: "string", ...deliveryMode },
           },
         },
+        annotations: { title, ...annotations },
       },
-      annotations: { title, ...annotations },
-    },
-    handler: handle(name, run),
-  });
+      handler: handle(name, run),
+    };
+  };
 
   /**
    * Direct gateway clients may call these tools by name; provider models use
@@ -2511,8 +2571,13 @@ export function makeAgentGatewayComputerTools(
     actionEntry(
       name,
       title,
-      `${description} ${ACTION_SCREENSHOT_HINT}`,
-      withActionScreenshotSchema(inputSchema),
+      description,
+      withActionScreenshotSchema(
+        inputSchema,
+        name === "computer_type_text" && dialect === "macos"
+          ? "Capture after typing. Confirmed background field edits omit it by default."
+          : undefined,
+      ),
       async (args, context) => {
         if (args.wait_for_label !== undefined) {
           if (!readStringArg(args, "wait_for_label")?.trim())
@@ -2532,9 +2597,32 @@ export function makeAgentGatewayComputerTools(
         ].includes(name)
           ? await withActionElementChanges(result, context)
           : result;
+        const confirmedFieldEdit =
+          name === "computer_type_text" &&
+          dialect === "macos" &&
+          args.delivery_mode !== "foreground" &&
+          (typeof args.label === "string" || typeof args.ref === "number") &&
+          result.delivery?.path === "cua-accessibility-background" &&
+          result.delivery.verified === "confirmed" &&
+          result.delivery.effect === "verified";
+        // Keep the receipt's next step consistent with the driver's readback.
+        const receipt = confirmedFieldEdit
+          ? {
+              ...observed,
+              toolGuidance:
+                "The macOS driver read back the requested text in the exact writable field. This verifies the edit. For a typing-only task, report it complete without another state read or screenshot.",
+            }
+          : observed;
+        if (
+          confirmedFieldEdit &&
+          args.include_screenshot === undefined &&
+          args.wait_for_label === undefined
+        ) {
+          return receipt;
+        }
         return "result" in outcome && args.wait_for_label === undefined
-          ? withObservation(context, observed, outcome.observation)
-          : observeAfterAction(args, observed, context);
+          ? withObservation(context, receipt, outcome.observation)
+          : observeAfterAction(args, receipt, context);
       },
       annotations,
     );
@@ -2662,12 +2750,12 @@ export function makeAgentGatewayComputerTools(
     write_clipboard: ["text"],
     paste: ["text", "image_path", "file_path", "window_id", "windowId"],
     set_window_frame: ["window_id", "windowId", "x", "y", "width", "height"],
-    invoke_menu: ["window_id", "windowId", "app", "pid", "path"],
+    invoke_menu: ["window_id", "windowId", "bundle_id", "app", "pid", "path"],
     kill_app: ["window_id", "windowId"],
     set_window_minimized: ["window_id", "windowId", "minimized"],
     set_app_visibility: ["pid", "hidden"],
-    get_state: ["window_id", "windowId", "label_contains", "labelContains"],
-    verify_state: ["window_id", "windowId", "expect"],
+    get_state: ["window_id", "windowId", "bundle_id", "label_contains", "labelContains"],
+    verify_state: ["window_id", "windowId", "expect", "require_satisfied"],
   };
 
   /**
@@ -2684,6 +2772,7 @@ export function makeAgentGatewayComputerTools(
     readonly ifElement: ComputerTarget | undefined;
     readonly unlessElement: ComputerTarget | undefined;
     readonly continueOnError: boolean;
+    readonly requireSatisfied: boolean;
     readonly run: () => Promise<unknown>;
   }
 
@@ -2698,6 +2787,7 @@ export function makeAgentGatewayComputerTools(
     type: string,
     step: Record<string, unknown>,
     context: ToolContext,
+    exactLabel = false,
   ): Promise<() => Promise<unknown>> => {
     const threadId = context.callerThreadId;
     switch (type) {
@@ -2723,11 +2813,7 @@ export function makeAgentGatewayComputerTools(
         // nothing, so there is no travel to measure the streak from.
         const raw = readScreenshotTarget(step);
         const frame = frames.resolve(threadId, raw.screenshotId);
-        const resolved = resolveTarget(raw, threadId);
-        const target =
-          !hasTargetFields(resolved) && frame.windowId !== undefined
-            ? { ...resolved, windowId: frame.windowId }
-            : resolved;
+        const target = resolveScrollTarget(raw, threadId, frame);
         const requestedDelta = readScrollDelta(step);
         const delta = screenshotDeltaToDesktop(frame, requestedDelta.deltaX, requestedDelta.deltaY);
         const limited = {
@@ -2781,12 +2867,12 @@ export function makeAgentGatewayComputerTools(
       case "set_value": {
         const target = readTarget(step, context);
         const value = readSetValueValue(step);
-        return () => manager.setValue(threadId, target, value);
+        return () => manager.setValue(threadId, target, value, { exactLabel });
       }
       case "perform_action": {
         const target = readTarget(step, context);
         const action = readActionName(step);
-        return () => manager.performAction(threadId, target, action);
+        return () => manager.performAction(threadId, target, action, { exactLabel });
       }
       case "select_text": {
         const target = resolveTarget(readSelectTextTarget(step), threadId);
@@ -2943,7 +3029,11 @@ export function makeAgentGatewayComputerTools(
         return () => manager.setAppVisibility(threadId, pid, hidden);
       }
       case "get_state": {
-        const windowId = readWindowIdArg(step);
+        const explicitWindowId = readWindowIdArg(step);
+        const bundleId = readStringArg(step, "bundle_id");
+        if (bundleId !== undefined && (dialect !== "macos" || explicitWindowId !== undefined)) {
+          throw new ToolInputError("bundle_id selects a macOS window. Omit window_id.");
+        }
         const labelContains =
           readVerbatimStringArg(step, "label_contains") ??
           readVerbatimStringArg(step, "labelContains");
@@ -2951,6 +3041,10 @@ export function makeAgentGatewayComputerTools(
         // elements' refs for later steps and the model's next calls, and
         // reports the listing back in the step's own result.
         return async () => {
+          const windowId =
+            bundleId === undefined
+              ? explicitWindowId
+              : await manager.resolveBundleWindow(bundleId, undefined, true);
           const state = await manager.getState({
             includeTree: true,
             ...(windowId ? { windowId } : {}),
@@ -2973,6 +3067,9 @@ export function makeAgentGatewayComputerTools(
           return {
             ...(windowId !== undefined ? { windowId } : {}),
             elements: wire?.items ?? [],
+            ...(windowId !== undefined && labelContains === undefined && state.readOnlyText
+              ? { readOnlyText: state.readOnlyText }
+              : {}),
             ...(wire?.elementWindowId === undefined
               ? {}
               : { elementWindowId: wire.elementWindowId }),
@@ -2994,7 +3091,9 @@ export function makeAgentGatewayComputerTools(
           !Array.isArray(raw) ||
           raw.length === 0 ||
           raw.length > 8 ||
-          !raw.every((entry) => typeof entry === "object" && entry !== null)
+          !raw.every(
+            (entry) => typeof entry === "object" && entry !== null && !Array.isArray(entry),
+          )
         ) {
           throw new ToolInputError(
             'Step "verify_state" needs "expect" as an array of one to eight predicates.',
@@ -3115,22 +3214,116 @@ export function makeAgentGatewayComputerTools(
                     : {}),
                 };
 
+  const prepareNamedForm = async (args: Record<string, unknown>, entries: unknown[]) => {
+    const bundleId = readStringArg(args, "form_bundle_id");
+    if (bundleId === undefined) return undefined;
+    if (dialect !== "macos" || args.delivery_mode === "foreground") {
+      throw new ToolInputError("form_bundle_id requires macOS background control.");
+    }
+    if (entries.length < 2 || entries.length > 9) {
+      throw new ToolInputError("A named form needs one to eight field writes and a final submit.");
+    }
+    const named = (entry: unknown, type: "set_value" | "click", payload?: "value") => {
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        !("type" in entry) ||
+        entry.type !== type ||
+        Object.keys(entry).some(
+          (key) => key !== "type" && key !== "label" && key !== "role" && key !== payload,
+        )
+      ) {
+        throw new ToolInputError(`A named form expects an exact ${type} step with label and role.`);
+      }
+      const step: Record<string, unknown> = entry;
+      const label = readStringArg(step, "label", { required: true })!;
+      const role = readStringArg(step, "role", { required: true })!;
+      if (!label.trim() || label.length > COMPUTER_LABEL_MAX_LENGTH) {
+        throw new ToolInputError("A named form needs a complete control label.");
+      }
+      return { label, role, step };
+    };
+    const fields = entries.slice(0, -1).map((entry) => {
+      const { label, role, step } = named(entry, "set_value", "value");
+      if (role !== "AXTextField" && role !== "AXTextArea" && role !== "AXComboBox") {
+        throw new ToolInputError(
+          "Named form fields need an AXTextField, AXTextArea or AXComboBox role.",
+        );
+      }
+      return { label, role, value: readSetValueValue(step) };
+    });
+    if (
+      new Set(fields.map(({ label, role }) => JSON.stringify([role, normalizeLabelSpaces(label)])))
+        .size !== fields.length
+    ) {
+      throw new ToolInputError("Named form field labels must be distinct within each role.");
+    }
+    const { label, role } = named(entries.at(-1), "click");
+    if (role !== "AXButton") throw new ToolInputError("A named form submits through AXButton.");
+    const windowId = await manager.resolveBundleWindow(bundleId, undefined, true);
+    const submit = { windowId, label, role };
+    const assertTargets = async (checkValues: boolean) => {
+      const state = await manager.getState({ windowId, includeTree: true });
+      if (
+        !state.root ||
+        state.accessibility?.status === "unavailable" ||
+        state.accessibility?.unavailableWindowIds?.includes(windowId)
+      ) {
+        throw new ToolInputError("The named form could not read the window's controls.");
+      }
+      for (const field of fields) {
+        const { node } = resolveComputerSemanticTarget(
+          state.root,
+          { ...field, windowId },
+          false,
+          true,
+        );
+        if (node.editable === false || (checkValues && node.value !== field.value)) return false;
+      }
+      resolveComputerSemanticTarget(state.root, submit, false, true);
+      return true;
+    };
+    // Cua reports partial AX coverage even when it sees each requested control.
+    // Resolve all exact names in the same scope, and refuse missing or ambiguous targets.
+    if (!(await assertTargets(false)))
+      throw new ToolInputError("A named form field is not writable.");
+    return {
+      windowId,
+      assertValues: () => assertTargets(true),
+      steps: [
+        ...fields.map((field) => ({ ...field, type: "set_value", window_id: windowId })),
+        {
+          type: "verify_state",
+          window_id: windowId,
+          require_satisfied: true,
+          expect: fields.map(({ label, role, value }) => ({
+            element: { selector: { role, label_contains: label }, value_equals: value },
+          })),
+        },
+        { type: "perform_action", window_id: windowId, label, role, action: "press" },
+      ],
+    };
+  };
+
   const runComputerBatch = async (
     args: Record<string, unknown>,
     context: ToolContext,
   ): Promise<unknown> => {
     const threadId = context.callerThreadId;
-    const rawSteps = args.steps;
-    if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+    const entries = args.steps;
+    if (!Array.isArray(entries) || entries.length === 0) {
       throw new ToolInputError('"steps" must be a nonempty array of step objects.');
     }
-    if (rawSteps.length > COMPUTER_RUN_MAX_STEPS) {
+    if (entries.length > COMPUTER_RUN_MAX_STEPS) {
       throw new ToolInputError(
-        `"steps" accepts at most ${COMPUTER_RUN_MAX_STEPS} steps; got ${rawSteps.length}. Split the sequence into multiple computer_run calls.`,
+        `"steps" accepts at most ${COMPUTER_RUN_MAX_STEPS} steps; got ${entries.length}. Split the sequence into multiple computer_run calls.`,
       );
     }
     // Validate everything before anything dispatches: a batch that cannot
     // parse is refused whole rather than running its good half.
+    const form = await prepareNamedForm(args, entries);
+    const rawSteps = form?.steps ?? entries;
     const prepared: PreparedRunStep[] = await Promise.all(
       rawSteps.map(async (entry, index) => {
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -3157,13 +3350,37 @@ export function makeAgentGatewayComputerTools(
               .join(", ")}.`,
           );
         }
+        const requireSatisfied = readBooleanArg(step, "require_satisfied") === true;
+        const continueOnError = readBooleanArg(step, "continue_on_error") === true;
+        if (
+          requireSatisfied &&
+          (step.if_element != null || step.unless_element != null || continueOnError)
+        ) {
+          throw new ToolInputError(
+            `Step ${index}: require_satisfied needs an unconditional verify_state step that stops on error. Omit if_element, unless_element and continue_on_error:true.`,
+          );
+        }
+        const run = await prepareRunStep(type, step, context, form !== undefined);
         return {
           type,
           step,
           ifElement: readStepElementCondition(step, "if_element", threadId),
           unlessElement: readStepElementCondition(step, "unless_element", threadId),
-          continueOnError: readBooleanArg(step, "continue_on_error") === true,
-          run: await prepareRunStep(type, step, context),
+          continueOnError,
+          requireSatisfied,
+          run:
+            form && requireSatisfied
+              ? async () => {
+                  const result = await run();
+                  return verificationSatisfied(result) && !(await form.assertValues())
+                    ? {
+                        ...(result as Record<string, unknown>),
+                        status: "unsatisfied",
+                        reason: "exact_value_readback_changed",
+                      }
+                    : result;
+                }
+              : run,
         };
       }),
     );
@@ -3172,7 +3389,8 @@ export function makeAgentGatewayComputerTools(
     let stopped = false;
     let stoppedReason: "no_usable_window" | undefined;
     // The window the last step touched scopes the closing state read.
-    let lastWindowId: string | undefined;
+    let lastWindowId = form?.windowId;
+    let menuObservationBundle: string | undefined;
     for (const [index, preparedStep] of prepared.entries()) {
       // Between steps, not just around the batch: a revocation or a dead turn
       // stops the run before the next dispatch, not after it.
@@ -3207,6 +3425,8 @@ export function makeAgentGatewayComputerTools(
         });
         continue;
       }
+      const isMacMenu = preparedStep.type === "invoke_menu" && dialect === "macos";
+      const stepMenuBundle = isMacMenu ? readStringArg(preparedStep.step, "bundle_id") : undefined;
       try {
         const value = await manager.cursorActivity.during(
           threadId,
@@ -3219,16 +3439,26 @@ export function makeAgentGatewayComputerTools(
           typeof (value as { windowId?: unknown }).windowId === "string"
         ) {
           lastWindowId = (value as { windowId: string }).windowId;
+          menuObservationBundle = undefined;
+        } else if (isMacMenu) {
+          menuObservationBundle = stepMenuBundle;
+          if (stepMenuBundle !== undefined) lastWindowId = undefined;
         }
+        const verificationFailed = preparedStep.requireSatisfied && !verificationSatisfied(value);
         steps.push({
           step: index,
           type: preparedStep.type,
-          ok: true,
+          ok: !verificationFailed,
+          ...(verificationFailed ? { error: { code: "verification_not_satisfied" } } : {}),
           result:
             typeof value === "object" && value !== null
               ? (({ computerId: _omitted, ...rest }) => rest)(value as Record<string, unknown>)
               : value,
         });
+        if (verificationFailed) {
+          stopped = true;
+          break;
+        }
         if (
           preparedStep.type === "launch_app" &&
           (value as ComputerLaunchAppResult).windowStatus === "no_usable_window"
@@ -3246,6 +3476,16 @@ export function makeAgentGatewayComputerTools(
         await Effect.runPromise(context.assertCallerTurnActive(), {
           signal: desktopOperationSignal(),
         });
+        // A menu that may have dispatched can still open a window. Observe
+        // that app without replaying the action or taking ownership of focus.
+        if (
+          stepMenuBundle !== undefined &&
+          error instanceof CuaActionError &&
+          error.effect === "dispatched-unknown"
+        ) {
+          menuObservationBundle = stepMenuBundle;
+          lastWindowId = undefined;
+        }
         steps.push({
           step: index,
           type: preparedStep.type,
@@ -3267,6 +3507,11 @@ export function makeAgentGatewayComputerTools(
     const stateFields = await (async (): Promise<Record<string, unknown>> => {
       try {
         assertDesktopOperationActive();
+        if (menuObservationBundle !== undefined) {
+          // App-wide menu dispatch has no window identity. Resolve the app's
+          // current window after it finishes, since the menu may have opened one.
+          lastWindowId = await manager.resolveBundleWindow(menuObservationBundle, undefined, true);
+        }
         const state = await manager.getState({
           includeTree: true,
           includeText: false,
@@ -3324,6 +3569,7 @@ export function makeAgentGatewayComputerTools(
       ...stateFields,
     };
     if (readBooleanArg(args, "include_screenshot") !== true) return payload;
+    if (menuObservationBundle !== undefined && lastWindowId === undefined) return payload;
     try {
       const screenshot =
         lastWindowId === undefined
@@ -3392,7 +3638,7 @@ export function makeAgentGatewayComputerTools(
       requiresActiveTurn: true,
       definition: {
         name: "computer_list_windows",
-        description: `List windows topmost-first with bounds, stackingIndex and occludedBy. Use app to avoid returning unrelated windows. Pass window_id to scope input; selection does not activate it. ${WINDOW_FOCUS_NOTE} Use computer_activate_window within task consent when needed; never replay uncertain input.${windowListCompletenessNote(dialect)}`,
+        description: `List windows topmost-first with bounds, stackingIndex and occludedBy. Use app to avoid returning unrelated windows. Use its window_id for subsequent input without activation. ${WINDOW_FOCUS_NOTE} Use computer_activate_window within task consent when needed; never replay uncertain input.${windowListCompletenessNote(dialect)}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -3426,7 +3672,7 @@ export function makeAgentGatewayComputerTools(
       requiresActiveTurn: true,
       definition: {
         name: "computer_get_state",
-        description: `Read labeled controls and values before acting; prefer semantic targets. ${WINDOW_FOCUS_NOTE} Returns elements by default, without an image or duplicate text. Stable refs distinguish duplicates and remain bound to their original elements; use ref on later actions. A one-window listing hoists its id to elementWindowId. window_id scopes inspection; include_screenshot adds ${overviewScope} (or that window). ${SCREENSHOT_FRAME_NOTE} Use window_id or label_contains to narrow results marked elementsTruncated/elementsOmitted.`,
+        description: `Read controls and values for discovery.${dialect === "macos" ? " For typing into a known app and field, start with computer_type_text (bundle_id and label). A partial tree still provides usable refs for the listed fields." : ""} ${WINDOW_FOCUS_NOTE} Stable refs name individual elements for later actions. elementWindowId scopes a single-window listing. readOnlyText can contain labels. include_screenshot adds ${overviewScope} or the scoped window. ${SCREENSHOT_FRAME_NOTE} Narrow elementsTruncated/elementsOmitted with window_id or label_contains.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -3443,9 +3689,30 @@ export function makeAgentGatewayComputerTools(
               type: "string",
               description:
                 dialect === "macos"
-                  ? "Select this exact window for accessibility inspection and any requested screenshot. Without window_id, Cua returns window metadata but no application accessibility tree."
+                  ? "Exact window for controls and any requested screenshot. An unscoped read returns window metadata only unless an image is requested."
                   : "Restrict the elements list to controls in this window (from computer_list_windows). The windows, screen size and screenshot are unaffected.",
             },
+            ...(dialect === "macos"
+              ? {
+                  bundle_id: {
+                    type: "string",
+                    description:
+                      "Running app's exact bundle ID. Reads its sole, focused or main window. Add window_title for a named window. Omit window_id.",
+                  },
+                  window_title: {
+                    type: "string",
+                    minLength: 1,
+                    maxLength: COMPUTER_LABEL_MAX_LENGTH - 1,
+                    description:
+                      "Exact, case-sensitive title within bundle_id. Must match exactly one window.",
+                  },
+                  prefer_app_window: {
+                    type: "boolean",
+                    description:
+                      "Defaults to true for bundle alone. Set false to require one window. With true, omit window_title.",
+                  },
+                }
+              : {}),
             label_contains: {
               type: "string",
               description:
@@ -3471,7 +3738,44 @@ export function makeAgentGatewayComputerTools(
         // is now only *rendered* when asked for, rather than rendered on every
         // read and discarded here.
         const wantText = readBooleanArg(args, "include_text") ?? false;
-        const windowId = readWindowIdArg(args);
+        let windowId = readWindowIdArg(args);
+        const bundleId = readStringArg(args, "bundle_id") ?? readStringArg(args, "bundleId");
+        if (
+          args.window_title !== undefined &&
+          args.windowTitle !== undefined &&
+          args.window_title !== args.windowTitle
+        ) {
+          throw new ToolInputError("Conflicting window_title and windowTitle arguments.");
+        }
+        const titleKey = args.window_title === undefined ? "windowTitle" : "window_title";
+        const windowTitle = readVerbatimStringArg(args, titleKey);
+        const preferAppWindow = readBooleanArg(args, "prefer_app_window");
+        if (
+          args[titleKey] !== undefined &&
+          (!bundleId || !windowTitle || windowTitle.length >= COMPUTER_LABEL_MAX_LENGTH)
+        ) {
+          throw new ToolInputError(
+            `window_title requires bundle_id and a nonblank title shorter than ${COMPUTER_LABEL_MAX_LENGTH} characters. Use window_id for longer titles.`,
+          );
+        }
+        if (bundleId !== undefined) {
+          if (windowId !== undefined || dialect !== "macos") {
+            throw new ToolInputError(
+              "bundle_id selects a macOS window and cannot be combined with window_id.",
+            );
+          }
+          if (preferAppWindow && windowTitle !== undefined)
+            throw new ToolInputError("prefer_app_window cannot be combined with window_title.");
+          // A bundle-only selector asks for app state. Named windows and explicit
+          // strict reads still require a unique match before reading controls.
+          windowId = await manager.resolveBundleWindow(
+            bundleId,
+            windowTitle,
+            preferAppWindow ?? windowTitle === undefined,
+          );
+        } else if (preferAppWindow) {
+          throw new ToolInputError("prefer_app_window requires a macOS bundle_id.");
+        }
         const labelContains =
           readVerbatimStringArg(args, "label_contains") ??
           readVerbatimStringArg(args, "labelContains");
@@ -3481,8 +3785,22 @@ export function makeAgentGatewayComputerTools(
           includeText: wantText,
           includeTree: true,
           ...(windowId ? { windowId } : {}),
+          ...(windowTitle !== undefined ? { expectedWindowTitle: windowTitle } : {}),
         });
         const { text, root, screenshot, ...rest } = state;
+        if (bundleId !== undefined) {
+          if (state.availability?.kind !== "available")
+            return { computerId: state.computerId, availability: state.availability, windows: [] };
+          if (
+            state.windows.length !== 1 ||
+            state.windows[0]?.id !== windowId ||
+            (windowTitle !== undefined && state.windows[0]?.title !== windowTitle)
+          ) {
+            throw new ToolInputError(
+              "The scoped observation did not confirm the requested window_id.",
+            );
+          }
+        }
         const elements = root
           ? actionableElements(root, {
               ...(windowId === undefined ? {} : { windowId }),
@@ -3511,6 +3829,12 @@ export function makeAgentGatewayComputerTools(
           appHintsSeen.add(seenKey);
           return note;
         })();
+        const clippedScrollRefs =
+          windowId && screenshot?.windowId === windowId && manager.agentDialect === "macos"
+            ? stable?.items
+                .filter((_, index) => computerRefNeedsScrollCoordinates(stable.refIndex[index]!))
+                .map((item) => item.ref)
+            : undefined;
         const payload = {
           ...rest,
           ...(wantText && text !== undefined ? { text } : {}),
@@ -3538,6 +3862,11 @@ export function makeAgentGatewayComputerTools(
                 })()
             : {}),
           ...(appHint !== undefined ? { appHint } : {}),
+          ...(clippedScrollRefs?.length
+            ? {
+                toolGuidance: `For computer_scroll, refs [${clippedScrollRefs.join(", ")}] have centers outside this window. Only if the intended scroll area is identifiable in this screenshot, use x/y inside it with this screenshot_id. Omit ref, label and role.`,
+              }
+            : {}),
         };
         if (!screenshot) return mcpToolResultJson(payload);
         return deliverScreenshot(context.callerThreadId, payload, screenshot);
@@ -3585,7 +3914,7 @@ export function makeAgentGatewayComputerTools(
               type: "integer",
               minimum: 1,
               maximum: DEFAULT_COMPUTER_CAPTURE_MAX_DIMENSION,
-              description: `Longest screenshot side in pixels before downscaling. Defaults to and is capped at ${DEFAULT_COMPUTER_CAPTURE_MAX_DIMENSION}, which is the largest image that reaches you unaltered — ask for more and the picture you see would no longer be the picture your coordinates are mapped against. ${dialect === "macos" ? "Use computer_get_state with window_id and include_text for accessible text that is too small to read." : "To read finer detail, capture a smaller region rather than a bigger image."}`,
+              description: `Longest image side in pixels; default and maximum ${DEFAULT_COMPUTER_CAPTURE_MAX_DIMENSION}. ${dialect === "macos" ? "Use computer_get_state with window_id and include_text for accessible text that is too small to read." : "To read finer detail, capture a smaller region rather than a bigger image."}`,
             },
           },
           additionalProperties: false,
@@ -3640,7 +3969,8 @@ export function makeAgentGatewayComputerTools(
       requiresActiveTurn: true,
       definition: {
         name: "computer_wait",
-        description: `Wait for delayed content without sending input or changing focus. Prefer label plus window_id when you know the next control: duration_ms is then a maximum, and the tool returns as soon as that unique control appears, with a screenshot by default. Target it by label afterward so a layout change cannot leave stale coordinates. An unavailable accessibility tree returns immediately; use the screenshot and do not repeat semantic waits until the environment changes. Or pass settle:true plus window_id to return as soon as the window's accessibility surface stops changing — duration_ms is again the maximum — or after a fixed pause reported as mode:"fixed" when it cannot be watched. Without label or settle this is a fixed pause with no screenshot. Never repeat the preceding action merely because a page is still loading. Waiting is capped at ${COMPUTER_WAIT_MAX_MS} ms; one accessibility read may finish after the deadline.`,
+        description:
+          'Wait without input or focus changes. With window_id and label, return when the unique control appears or duration_ms expires. Target it by label after layout changes. If the accessibility tree is unavailable, label waits return immediately: use the screenshot; wait again only after the environment changes. With window_id and settle:true, wait up to duration_ms for quiet or use a fixed pause (mode:"fixed") when observation is unavailable. Without label or settle, pause without an image. One accessibility read can outlast the deadline. Never repeat input just because loading continues.',
         inputSchema: {
           type: "object",
           properties: {
@@ -3667,7 +3997,10 @@ export function makeAgentGatewayComputerTools(
               description:
                 "Wait for the window's accessibility surface to go quiet instead of for a named control. Requires window_id; cannot combine with label.",
             },
-            ...INCLUDE_ACTION_SCREENSHOT_PROPERTY,
+            include_screenshot: {
+              type: "boolean",
+              description: "Label waits capture the affected window by default unless it closed.",
+            },
           },
           required: ["duration_ms"],
           additionalProperties: false,
@@ -3849,7 +4182,7 @@ export function makeAgentGatewayComputerTools(
       definition: {
         name: "computer_verify_state",
         description:
-          "Assert what the exact window looks like right now without changing anything: element exists / enabled / selected / value_equals matched by role or label_contains, or window bounds within a pixel tolerance. Pass one to eight predicates, combined with AND. Returns a tri-state status — satisfied, unsatisfied, or unknown — plus the per-predicate evidence; unknown means the check could not be proven either way, not that it failed. Use it to prove an action's effect before continuing, or to check a control's state without touching it.",
+          "Check one to eight predicates together in an exact window. Match element exists, enabled, selected or value_equals by role or label_contains, or check window bounds with a pixel tolerance. Returns satisfied, unsatisfied or unknown with stability and per-predicate evidence. In a computer_run verify_state step, require_satisfied:true stops subsequent steps unless the result is stable and satisfied.",
         inputSchema: {
           type: "object",
           properties: {
@@ -4176,7 +4509,7 @@ export function makeAgentGatewayComputerTools(
       actionEntry(
         "computer_invoke_menu",
         "Invoke menu item",
-        'Invoke an exact menu-bar path, e.g. ["File", "Save"]. This native route activates the app: it requires the user\'s explicit visible-use request, like computer_activate_window, even in computer_run. Name window_id or app/pid (for an app with no windows). One to six levels; missing or disabled items refuse. Observe afterwards; dispatch does not prove the command succeeded.',
+        'Invoke an exact menu-bar path, e.g. ["File", "Save"]. This activates the app and requires visible-use consent, including in computer_run. Select one target: window_id for a window-specific command, or bundle_id, app or pid for an app-wide command. One to six levels; missing or disabled items refuse. Observe afterwards; dispatch does not prove the command succeeded.',
         {
           type: "object",
           properties: {
@@ -4184,15 +4517,19 @@ export function makeAgentGatewayComputerTools(
               type: "string",
               description: "A window owned by the app whose menu to invoke.",
             },
+            bundle_id: {
+              type: "string",
+              description:
+                "Exact bundle identifier of one running app. Matches only bundle identifiers.",
+            },
             app: {
               type: "string",
               description:
-                "App name or bundle id, from computer_list_apps. Invokes the app's own menu bar without a window; pass either app or pid, not both.",
+                "Running app name or bundle identifier. Prefer bundle_id for a known identifier.",
             },
             pid: {
               type: "number",
-              description:
-                "Running app's process id, from computer_list_apps. Invokes the app's own menu bar without a window; pass either app or pid, not both.",
+              description: "Observed process ID of the running app whose menu bar to invoke.",
             },
             path: {
               type: "array",
@@ -4386,7 +4723,7 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_scroll",
       "Scroll",
-      `Scroll with delta_x and delta_y in screenshot pixels; omitted axes default to 0, e.g. {delta_y:300}. amount/direction are not supported. Requires a screenshot even without coordinates. Capped at half its width/height for overlap; scroll.limitedTo reports reductions. scroll.traveledY measures vertical movement; 0 may mean an edge or dropped input. Inspect the returned image before another scroll; use computer_get_state to find controls. ${POINTER_COORDINATE_HINT}`,
+      `Scroll with delta_x and delta_y in screenshot pixels; omitted axes default to 0, e.g. {delta_y:300}. amount/direction are not supported. Requires a screenshot; window_id alone targets that window. Capped at half its width/height for overlap; scroll.limitedTo reports reductions. scroll.traveledY measures vertical movement; 0 may mean an edge or dropped input. Inspect the returned image before another scroll; use computer_get_state to find controls. ${POINTER_COORDINATE_HINT}`,
       {
         type: "object",
         properties: {
@@ -4409,11 +4746,7 @@ export function makeAgentGatewayComputerTools(
         const threadId = context.callerThreadId;
         const raw = readScreenshotTarget(args);
         const frame = frames.resolve(threadId, raw.screenshotId);
-        const resolved = resolveTarget(raw, threadId);
-        const target =
-          !hasTargetFields(resolved) && frame.windowId !== undefined
-            ? { ...resolved, windowId: frame.windowId }
-            : resolved;
+        const target = resolveScrollTarget(raw, threadId, frame);
         // The distance is in the same picture's pixels as the point, so a
         // scroll needs a frame even when it names no point at all.
         const requestedDelta = readScrollDelta(args);
@@ -4533,7 +4866,9 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_type_text",
       "Type text",
-      `Insert text through an exact writable ref or label in window_id; this focus-neutral route can run in different windows concurrently. Use computer_set_value to replace the whole field. window_id alone types into the app's focused field. Semantic writes do not send keydown/keyup: verify autocomplete or submission separately. Background physical keys may refuse on multi-window apps. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
+      dialect === "macos"
+        ? `Insert text. Use bundle_id and exact label for a known field, or window_id and an observed writable ref. Background is the default even when foreground is allowed. A confirmed receipt completes the field check. window_id alone uses the focused field. Use computer_set_value for replacement. ${DELIVERY_HINT}`
+        : `Insert text. window_id alone uses the focused field. Use computer_set_value for replacement. ${KEYBOARD_TARGET_HINT} ${DELIVERY_HINT}`,
       {
         type: "object",
         properties: {
@@ -4542,11 +4877,54 @@ export function makeAgentGatewayComputerTools(
             description: "The exact text to insert at the caret.",
           },
           ...textTargetProperties,
+          ...(dialect === "macos"
+            ? {
+                label: {
+                  type: "string",
+                  description: "Exact field label. With bundle_id, no prior observation is needed.",
+                },
+                bundle_id: {
+                  type: "string",
+                  description:
+                    "Exact running app. Use with label for background typing in one call.",
+                },
+              }
+            : {}),
         },
         required: ["text"],
         additionalProperties: false,
       },
       async (args, context) => {
+        const bundleId = readStringArg(args, "bundle_id");
+        if (bundleId !== undefined) {
+          const label = readStringArg(args, "label", { required: true })!;
+          if (!label.trim() || label.length > COMPUTER_LABEL_MAX_LENGTH) {
+            throw new ToolInputError("Named macOS typing needs a complete field label.");
+          }
+          if (
+            dialect !== "macos" ||
+            readWindowIdArg(args) !== undefined ||
+            args.ref != null ||
+            args.ref_ordinal != null ||
+            args.refOrdinal != null ||
+            args.x != null ||
+            args.y != null ||
+            args.delivery_mode === "foreground"
+          ) {
+            throw new ToolInputError(
+              "bundle_id with label requires macOS background typing. Omit window_id, ref and ref_ordinal.",
+            );
+          }
+          const role = readStringArg(args, "role");
+          const value = readRequiredText(args);
+          const windowId = await manager.resolveBundleWindow(bundleId, undefined, true);
+          return manager.typeTextAt(
+            context.callerThreadId,
+            value,
+            { windowId, label, ...(role !== undefined ? { role } : {}) },
+            { exactLabel: true },
+          );
+        }
         const target = readTarget(args, context);
         return target.label !== undefined || target.role !== undefined
           ? manager.typeTextAt(context.callerThreadId, readRequiredText(args), target)
@@ -4660,7 +5038,7 @@ export function makeAgentGatewayComputerTools(
     observedActionEntry(
       "computer_set_value",
       "Set computer value",
-      "Replace an accessible control's complete value atomically through its exact AX element. Use an observed ref or label from computer_get_state. Rich web editors may ignore AX writes or omit input events: inspect the returned screenshot before continuing; never replay an uncertain write. Prefer computer_type_text for insertion.",
+      "Replace a control's whole value by observed ref or label. For forms use computer_run. Use its returned refs if present, otherwise inspect again. Rich web editors may ignore AX writes or input events. Inspect the result before continuing. Never replay an uncertain write. Use computer_type_text for insertion.",
       {
         type: "object",
         properties: {
@@ -4744,10 +5122,18 @@ export function makeAgentGatewayComputerTools(
     actionEntry(
       "computer_run",
       "Run computer actions",
-      'Batch up to 25 known desktop steps in one call, such as {"steps":[{"type":"press_key","key":"tab","window_id":"..."}]}. Each step uses type plus the matching computer_ tool fields; computer_help({tool:"computer_" + type}) lists exact fields. All steps are validated before dispatch and keep targeting, consent and refusal checks. Read state before acting; use get_state or if_element/unless_element for changes between steps. Stops on failure unless continue_on_error:true. No per-step screenshots or browser steps; an optional final screenshot covers the affected window.',
+      `Up to 25 desktop steps. ${MACOS_MENU_TARGETING} Stops on error unless continue_on_error:true. Use computer_help({tool:"computer_" + type}) for step fields.`,
       {
         type: "object",
         properties: {
+          ...(dialect === "macos"
+            ? {
+                form_bundle_id: {
+                  type: "string",
+                  description: "Running macOS app bundle.",
+                },
+              }
+            : {}),
           steps: {
             type: "array",
             minItems: 1,
@@ -4763,12 +5149,13 @@ export function makeAgentGatewayComputerTools(
               // and malformed values for the entire batch before dispatch.
               additionalProperties: true,
             },
-            description:
-              "Ordered steps; read computer_help with the matching tool for allowed fields.",
+            // Advertise the full guard shape so known forms need no schema lookup.
+            description: COMPUTER_FORM_BATCH_GUIDANCE,
           },
           include_screenshot: {
             type: "boolean",
-            description: "Attach a final screenshot of the affected window. Defaults to false.",
+            description:
+              "Final screenshot of the affected window for a visual receipt. Defaults to false.",
           },
         },
         required: ["steps"],
@@ -4844,7 +5231,7 @@ function keyArgumentNote(dialect: ComputerAgentDialect): string {
 
 function launchAppNote(dialect: ComputerAgentDialect): string {
   return dialect === "macos"
-    ? "Names an application the way macOS does. A normal launch requests no foreground activation and keeps its windows available for background input. hidden:true explicitly hides the app and may create no usable window. Reuse the returned process/window; never kill or relaunch it merely because readiness is delayed."
+    ? "Names an app the way macOS does. A normal launch requests no foreground activation. Omit delivery_mode. hidden:true may prevent a usable window. Reuse the returned process; delayed readiness is not permission to relaunch."
     : "Names an executable on PATH or a desktop application id.";
 }
 

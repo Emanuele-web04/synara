@@ -91,6 +91,11 @@ it("recomputes calculator outputs as the reader edits an input", async () => {
   await expect.element(screen.getByText("$24.75")).toBeVisible();
 });
 
+const change = (label: string) =>
+  [...document.querySelectorAll('[role="listitem"]')]
+    .find((item) => item.textContent?.startsWith(label))
+    ?.textContent?.replace(/\s+/g, " ");
+
 it("draws a before/after bar as one item with its change", async () => {
   const { screen } = await mountBlocks({
     blocks: [
@@ -108,10 +113,6 @@ it("draws a before/after bar as one item with its change", async () => {
     ],
   });
   await expect.element(screen.getByText("Prima")).toBeVisible();
-  const change = (label: string) =>
-    [...document.querySelectorAll('[role="listitem"]')]
-      .find((item) => item.textContent?.startsWith(label))!
-      .textContent?.replace(/\s+/g, " ");
   expect(change("Cold open")).toContain("329 → 279 ms");
   expect(change("Cold open")).toContain("-15%");
   expect(change("Scripting")).toContain("+47%");
@@ -135,6 +136,9 @@ it("sends one follow-up choice and then holds the others", async () => {
   expect(onSendChoice).toHaveBeenCalledExactlyOnceWith("Please fix the regression now.");
   await expect.element(screen.getByRole("button", { name: /Explain more/ })).toBeDisabled();
 });
+
+const firstColumn = () =>
+  [...document.querySelectorAll("tbody tr td:first-child")].map((cell) => cell.textContent);
 
 it("switches tabs and sorts a table by a numeric column", async () => {
   const { screen } = await mountBlocks({
@@ -161,8 +165,6 @@ it("switches tabs and sorts a table by a numeric column", async () => {
       },
     ],
   });
-  const firstColumn = () =>
-    [...document.querySelectorAll("tbody tr td:first-child")].map((cell) => cell.textContent);
   await expect.element(screen.getByText("shared")).toBeVisible();
   expect(firstColumn()).toEqual(["shared", "web", "server"]);
 

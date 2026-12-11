@@ -24,6 +24,7 @@ const blobColumns = (sql: SqlClient.SqlClient) => sql`
   mime_type AS "mimeType",
   reserved_bytes AS "reservedBytes",
   size_bytes AS "sizeBytes",
+  thumbnail_bytes AS "thumbnailBytes",
   sha256,
   relative_path AS "relativePath",
   state,
@@ -36,6 +37,11 @@ const blobColumns = (sql: SqlClient.SqlClient) => sql`
   deleted_at AS "deletedAt",
   created_at AS "createdAt",
   updated_at AS "updatedAt"
+`;
+
+const storedBytes = (sql: SqlClient.SqlClient) => sql`
+  (CASE WHEN state = 'uploading' THEN reserved_bytes ELSE COALESCE(size_bytes, reserved_bytes) END)
+  + thumbnail_bytes
 `;
 
 const makeRepository = (limits: ManagedAttachmentLimits) =>
@@ -63,8 +69,7 @@ const makeRepository = (limits: ManagedAttachmentLimits) =>
           WHERE ${input.reservedBytes} >= 0
             AND (
               SELECT COALESCE(SUM(
-                CASE WHEN state = 'uploading' THEN reserved_bytes
-                     ELSE COALESCE(size_bytes, reserved_bytes) END
+                ${storedBytes(sql)}
               ), 0)
               FROM managed_attachment_blobs
               WHERE state <> 'deleted'
@@ -76,8 +81,7 @@ const makeRepository = (limits: ManagedAttachmentLimits) =>
             ) + 1 <= ${limits.homeCount}
             AND (
               SELECT COALESCE(SUM(
-                CASE WHEN state = 'uploading' THEN reserved_bytes
-                     ELSE COALESCE(size_bytes, reserved_bytes) END
+                ${storedBytes(sql)}
               ), 0)
               FROM managed_attachment_blobs
               WHERE owner_kind = ${input.ownerKind}
@@ -149,6 +153,34 @@ const makeRepository = (limits: ManagedAttachmentLimits) =>
       `.pipe(
         Effect.map((rows) => Option.fromNullishOr(rows[0])),
         Effect.mapError(toPersistenceSqlError("ManagedAttachment.findServerOwned")),
+      );
+
+    const setThumbnailBytes: ManagedAttachmentRepositoryShape["setThumbnailBytes"] = (input) =>
+      sql<{ readonly attachmentId: string }>`
+        UPDATE managed_attachment_blobs
+        SET thumbnail_bytes = ${input.bytes}
+        WHERE attachment_id = ${input.attachmentId}
+          AND owner_thread_id = ${input.ownerThreadId}
+          AND owner_kind = ${input.ownerKind}
+          AND owner_id = ${input.ownerId}
+          AND kind = 'image'
+          AND (state = 'claimed' OR (state = 'staged' AND staging_expires_at > ${input.now}))
+          AND (${input.bytes} <= thumbnail_bytes OR (
+            (SELECT COALESCE(SUM(${storedBytes(sql)}), 0)
+             FROM managed_attachment_blobs WHERE state <> 'deleted'
+            ) - thumbnail_bytes + ${input.bytes} <= ${limits.homeBytes}
+            AND (state = 'claimed' OR (
+              (SELECT COALESCE(SUM(${storedBytes(sql)}), 0)
+               FROM managed_attachment_blobs
+               WHERE owner_kind = ${input.ownerKind} AND owner_id = ${input.ownerId}
+                 AND state IN ('uploading', 'staged')
+              ) - thumbnail_bytes + ${input.bytes} <= ${limits.principalStagingBytes}
+            ))
+          ))
+        RETURNING attachment_id AS "attachmentId"
+      `.pipe(
+        Effect.map((rows) => rows.length === 1),
+        Effect.mapError(toPersistenceSqlError("ManagedAttachment.setThumbnailBytes")),
       );
 
     const findClaimedById: ManagedAttachmentRepositoryShape["findClaimedById"] = (input) =>
@@ -571,16 +603,14 @@ const makeRepository = (limits: ManagedAttachmentLimits) =>
       sql<ManagedAttachmentUsage>`
         SELECT
           COALESCE(SUM(CASE WHEN state <> 'deleted' THEN
-            CASE WHEN state = 'uploading' THEN reserved_bytes
-                 ELSE COALESCE(size_bytes, reserved_bytes) END
+            ${storedBytes(sql)}
           ELSE 0 END), 0) AS "homeBytes",
           SUM(CASE WHEN state <> 'deleted' THEN 1 ELSE 0 END) AS "homeCount",
           COALESCE(SUM(CASE
             WHEN owner_kind = ${input.ownerKind}
              AND owner_id = ${input.ownerId}
              AND state IN ('uploading', 'staged')
-            THEN CASE WHEN state = 'uploading' THEN reserved_bytes
-                      ELSE COALESCE(size_bytes, reserved_bytes) END
+            THEN ${storedBytes(sql)}
             ELSE 0 END), 0) AS "principalStagingBytes",
           SUM(CASE
             WHEN owner_kind = ${input.ownerKind}
@@ -605,6 +635,7 @@ const makeRepository = (limits: ManagedAttachmentLimits) =>
       reserve,
       finalizeStaged,
       findServerOwned,
+      setThumbnailBytes,
       findClaimedById,
       findClaimedForCommand,
       cancelStaged,

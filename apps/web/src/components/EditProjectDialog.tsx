@@ -178,7 +178,7 @@ function EditProjectForm({
             <InputGroup className={PROJECT_DIALOG_FIELD_CONTROL_CLASS_NAME}>
               {/* Rounded and clipped like the field: the button's hover / open fill would otherwise
                 square off past the field's corners. */}
-              <InputGroupAddon className="w-10 self-stretch overflow-hidden rounded-s-[inherit] border-e border-foreground/12 ps-0 has-[>button]:ms-0">
+              <InputGroupAddon className="w-10 self-stretch overflow-hidden rounded-s-[inherit] border-e border-border ps-0 has-[>button]:ms-0">
                 <PopoverTrigger
                   render={
                     <button
@@ -228,6 +228,7 @@ function EditProjectForm({
             onRemove={removeFolder}
             addRow={
               <ProjectFolderAddRow
+                browse={isElectron ? undefined : readNativeApi()?.filesystem.browse}
                 picker={isElectron}
                 disabled={saving || isPickingFolder}
                 picking={isPickingFolder}

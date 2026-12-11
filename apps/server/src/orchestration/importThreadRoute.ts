@@ -1,16 +1,10 @@
 // FILE: importThreadRoute.ts
 // Purpose: Imports provider-native sessions and binds them to Synara thread projections.
+//          Serves Cursor, Droid, OpenCode and Oh My Pi; Codex and Claude Code go
+//          through project import (projectImportRoute.ts).
 // Layer: Orchestration command handler
 // Exports: makeImportThreadHandler.
 
-import { execFile } from "node:child_process";
-import { promises as fsPromises } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import nodePath from "node:path";
-import { pathToFileURL } from "node:url";
-
-import type { SDKSessionInfo, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   CommandId,
   OMP_THINKING_LEVEL_OPTIONS,
@@ -39,10 +33,6 @@ import type { FileSystem, Path } from "effect";
 import { Data, Effect, Option } from "effect";
 
 import { resolveThreadWorkspaceCwd } from "../checkpointing/Utils";
-import type { ServerConfigShape } from "../config";
-import { loadClaudeAgentSdk } from "../provider/claudeAgentSdk.ts";
-import { selectClaudeHistoryPage, type ClaudeHistoryPage } from "../provider/claudeHistoryPage.ts";
-import { buildClaudeInstanceProcessEnv } from "../provider/claudeEnvironment.ts";
 import { ensureProviderEnabled } from "../provider/enabledProviderAdapter";
 import type { OrchestrationEngineShape } from "./Services/OrchestrationEngine";
 import type { ProjectionSnapshotQueryShape } from "./Services/ProjectionSnapshotQuery";
@@ -52,8 +42,6 @@ import type { ProviderServiceShape } from "../provider/Services/ProviderService"
 import type { ServerSettingsShape } from "../serverSettings";
 import { parseManagedWorktreeWorkspaceRoot } from "../workspace/managedWorktree";
 import {
-  mapClaudeSessionMessages,
-  mapCodexSnapshotMessages,
   mapFactorySnapshotMessages,
   mapOmpSnapshotMessages,
   mapOpenCodeSnapshotMessages,
@@ -71,8 +59,6 @@ function importMessagesError(message: string): ImportThreadError {
 
 function providerResumeCursorForImport(provider: ProviderKind, externalId: string): unknown {
   switch (provider) {
-    case "claudeAgent":
-      return { resume: externalId };
     case "droid":
     case "omp":
       return { schemaVersion: 1, sessionId: externalId };
@@ -81,173 +67,6 @@ function providerResumeCursorForImport(provider: ProviderKind, externalId: strin
     default:
       return { threadId: externalId };
   }
-}
-
-// The Claude agent SDK resolves its config dir from the process environment
-// (HOME/CLAUDE_CONFIG_DIR). Imports for instances with a custom home must not
-// mutate the server's process.env — concurrent health checks, text generation,
-// or session startups would observe the wrong Claude account — so the session
-// query runs in a short-lived child process that gets the custom environment.
-const CLAUDE_SESSION_QUERY_SCRIPT = `const [moduleUrl, method, sessionId, optionsJson] = process.argv.slice(2);
-const sdk = await import(moduleUrl);
-const options = JSON.parse(optionsJson);
-const selectPage = ${selectClaudeHistoryPage.toString()};
-const result =
-  method === "listSessions"
-    ? await sdk.listSessions(options ?? undefined)
-    : method === "getSessionMessagePage"
-      ? selectPage(await sdk.getSessionMessages(sessionId, options?.dir ? { dir: options.dir } : undefined), options?.before)
-    : await sdk[method](sessionId, options ?? undefined);
-process.stdout.write(JSON.stringify(result ?? null));
-`;
-
-type ClaudeSessionQueryMethod =
-  | "getSessionInfo"
-  | "getSessionMessages"
-  | "listSessions"
-  | "getSessionMessagePage";
-
-export function claudeHistoricalSessionChildEnvironment(
-  environment: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  // Provider environments strip native capabilities. This trusted helper runs
-  // our script through process.execPath, which is Electron in packaged apps.
-  return process.env.ELECTRON_RUN_AS_NODE === "1"
-    ? { ...environment, ELECTRON_RUN_AS_NODE: "1" }
-    : environment;
-}
-
-async function runClaudeSessionQueryInChildProcess<T>(input: {
-  readonly method: ClaudeSessionQueryMethod;
-  readonly sessionId: string;
-  readonly dir: string | undefined;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly before?: string;
-}): Promise<T> {
-  const moduleUrl = pathToFileURL(
-    createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk"),
-  ).href;
-  const scriptDir = await fsPromises.mkdtemp(nodePath.join(tmpdir(), "synara-claude-import-"));
-  const scriptPath = nodePath.join(scriptDir, "claudeSessionQuery.mjs");
-  try {
-    await fsPromises.writeFile(scriptPath, CLAUDE_SESSION_QUERY_SCRIPT, "utf8");
-    const stdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        process.execPath,
-        [
-          scriptPath,
-          moduleUrl,
-          input.method,
-          input.sessionId,
-          JSON.stringify({
-            ...(input.dir ? { dir: input.dir } : {}),
-            ...(input.before ? { before: input.before } : {}),
-          }),
-        ],
-        {
-          env: claudeHistoricalSessionChildEnvironment(input.environment),
-          maxBuffer: 64 * 1024 * 1024,
-        },
-        (error, childStdout, childStderr) => {
-          if (error) {
-            const detail = childStderr.toString().trim();
-            reject(detail.length > 0 ? new Error(detail) : error);
-            return;
-          }
-          resolve(childStdout.toString());
-        },
-      );
-    });
-    return JSON.parse(stdout) as T;
-  } finally {
-    await fsPromises.rm(scriptDir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
-export function readClaudeSessionMessagePageInEnvironment(input: {
-  readonly sessionId: string;
-  readonly dir: string | undefined;
-  readonly environment: NodeJS.ProcessEnv | undefined;
-  readonly before?: string;
-}): Promise<ClaudeHistoryPage> {
-  return queryClaudeHistoricalSession<ClaudeHistoryPage>({
-    method: "getSessionMessagePage",
-    ...input,
-  });
-}
-
-/** Lists one Claude account's sessions without touching the server's process.env. */
-export function listClaudeSessionsInEnvironment(
-  environment: NodeJS.ProcessEnv,
-): Promise<ReadonlyArray<SDKSessionInfo>> {
-  return runClaudeSessionQueryInChildProcess<ReadonlyArray<SDKSessionInfo>>({
-    method: "listSessions",
-    sessionId: "",
-    dir: undefined,
-    environment,
-  });
-}
-
-/** Reads one Claude account's session messages, in a child process when needed. */
-export function readClaudeSessionMessagesInEnvironment(input: {
-  readonly sessionId: string;
-  readonly dir: string | undefined;
-  readonly environment: NodeJS.ProcessEnv | undefined;
-}): Promise<ReadonlyArray<SessionMessage>> {
-  return queryClaudeHistoricalSession<ReadonlyArray<SessionMessage>>({
-    method: "getSessionMessages",
-    ...input,
-  });
-}
-
-async function queryClaudeHistoricalSession<T>(input: {
-  readonly method: ClaudeSessionQueryMethod;
-  readonly sessionId: string;
-  readonly dir: string | undefined;
-  readonly environment: NodeJS.ProcessEnv | undefined;
-  readonly before?: string;
-}): Promise<T> {
-  if (input.environment && Object.keys(input.environment).length > 0) {
-    return runClaudeSessionQueryInChildProcess<T>({
-      method: input.method,
-      sessionId: input.sessionId,
-      dir: input.dir,
-      environment: input.environment,
-      ...(input.before ? { before: input.before } : {}),
-    });
-  }
-  const options = input.dir ? { dir: input.dir } : undefined;
-  const sdk = await loadClaudeAgentSdk();
-  return (
-    input.method === "listSessions"
-      ? sdk.listSessions(options)
-      : input.method === "getSessionInfo"
-        ? sdk.getSessionInfo(input.sessionId, options)
-        : input.method === "getSessionMessagePage"
-          ? sdk
-              .getSessionMessages(input.sessionId, options)
-              .then((messages) => selectClaudeHistoryPage(messages, input.before))
-          : sdk.getSessionMessages(input.sessionId, options)
-  ) as Promise<T>;
-}
-
-export function claudeHistoricalSessionEnvironment(
-  providerOptions: ProviderStartOptions | undefined,
-  input?: {
-    readonly homeDir?: string;
-    readonly isolationRootDir?: string;
-    readonly providerInstanceId?: ProviderInstanceId;
-  },
-): NodeJS.ProcessEnv | undefined {
-  const claudeOptions = providerOptions?.claudeAgent;
-  if (!claudeOptions && !input?.homeDir && !input?.isolationRootDir && !input?.providerInstanceId) {
-    return undefined;
-  }
-  return buildClaudeInstanceProcessEnv(claudeOptions?.homePath, claudeOptions?.environment, {
-    ...(input?.homeDir ? { homeDir: input.homeDir } : {}),
-    ...(input?.isolationRootDir ? { isolationRootDir: input.isolationRootDir } : {}),
-    ...(input?.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
-  });
 }
 
 function mapProviderSessionStatusToOrchestrationStatus(
@@ -294,7 +113,6 @@ export interface ImportThreadHandlerOptions {
   readonly projectionSnapshotQuery: ProjectionSnapshotQueryShape;
   readonly providerAdapterRegistry: ProviderAdapterRegistryShape;
   readonly providerService: ProviderServiceShape;
-  readonly serverConfig: Pick<ServerConfigShape, "homeDir" | "stateDir">;
   readonly serverSettings: ServerSettingsShape;
 }
 
@@ -314,57 +132,8 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
           createdAt: input.createdAt,
         });
 
-  const ensureClaudeThreadImportable = Effect.fn(function* (input: {
-    readonly cwd: string | undefined;
-    readonly externalId: string;
-    readonly providerInstanceId: ProviderInstanceId;
-    readonly providerOptions?: ProviderStartOptions;
-  }) {
-    const historicalEnv = claudeHistoricalSessionEnvironment(input.providerOptions, {
-      homeDir: options.serverConfig.homeDir,
-      isolationRootDir: options.serverConfig.stateDir,
-      providerInstanceId: input.providerInstanceId,
-    });
-    const claudeSessionInfo = yield* Effect.tryPromise({
-      try: () =>
-        queryClaudeHistoricalSession<SDKSessionInfo | null | undefined>({
-          method: "getSessionInfo",
-          sessionId: input.externalId,
-          dir: input.cwd,
-          environment: historicalEnv,
-        }),
-      catch: (cause) =>
-        importMessagesError(
-          cause instanceof Error && cause.message.length > 0
-            ? cause.message
-            : "Failed to inspect Claude session metadata.",
-        ),
-    });
-
-    if (claudeSessionInfo) return;
-
-    const sessionFoundElsewhere = yield* Effect.tryPromise({
-      try: () =>
-        queryClaudeHistoricalSession<SDKSessionInfo | null | undefined>({
-          method: "getSessionInfo",
-          sessionId: input.externalId,
-          dir: undefined,
-          environment: historicalEnv,
-        }),
-      catch: () => undefined,
-    });
-
-    return yield* Effect.fail(
-      importMessagesError(
-        sessionFoundElsewhere && input.cwd
-          ? `Claude session '${input.externalId}' exists, but not for this workspace. Claude resume only works when the session file is stored for '${input.cwd}'.`
-          : `Claude session '${input.externalId}' was not found on this machine for this workspace. Claude import only works with a locally persisted Claude session ID.`,
-      ),
-    );
-  });
-
   const resolveImportedProviderThreadContext = Effect.fn(function* (input: {
-    readonly provider: "codex" | "droid" | "opencode" | "omp";
+    readonly provider: "droid" | "opencode" | "omp";
     readonly externalId: string;
     readonly providerInstanceId: ProviderInstanceId;
     readonly projectWorkspaceRoot: string;
@@ -454,74 +223,6 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
       if (parentPath === currentPath) return null;
       currentPath = parentPath;
     }
-  });
-
-  const importCodexThreadHistory = Effect.fn(function* (input: {
-    readonly importedAt: string;
-    readonly threadId: ThreadId;
-  }) {
-    const adapter = yield* options.providerAdapterRegistry.getByProvider("codex");
-    const snapshot = yield* adapter
-      .readThread(input.threadId)
-      .pipe(
-        Effect.mapError((cause) =>
-          importMessagesError(
-            cause instanceof Error && cause.message.length > 0
-              ? cause.message
-              : "Failed to read Codex thread history.",
-          ),
-        ),
-      );
-
-    yield* dispatchImportedMessages({
-      threadId: input.threadId,
-      messages: mapCodexSnapshotMessages({
-        threadId: input.threadId,
-        turns: snapshot.turns,
-        importedAt: input.importedAt,
-      }),
-      createdAt: input.importedAt,
-    });
-  });
-
-  const importClaudeThreadHistory = Effect.fn(function* (input: {
-    readonly cwd: string | undefined;
-    readonly externalId: string;
-    readonly importedAt: string;
-    readonly providerInstanceId: ProviderInstanceId;
-    readonly providerOptions?: ProviderStartOptions;
-    readonly threadId: ThreadId;
-  }) {
-    const historicalEnv = claudeHistoricalSessionEnvironment(input.providerOptions, {
-      homeDir: options.serverConfig.homeDir,
-      isolationRootDir: options.serverConfig.stateDir,
-      providerInstanceId: input.providerInstanceId,
-    });
-    const sessionMessages = yield* Effect.tryPromise({
-      try: () =>
-        queryClaudeHistoricalSession<SessionMessage[]>({
-          method: "getSessionMessages",
-          sessionId: input.externalId,
-          dir: input.cwd,
-          environment: historicalEnv,
-        }),
-      catch: (cause) =>
-        importMessagesError(
-          cause instanceof Error && cause.message.length > 0
-            ? cause.message
-            : "Failed to read Claude session history.",
-        ),
-    });
-
-    yield* dispatchImportedMessages({
-      threadId: input.threadId,
-      messages: mapClaudeSessionMessages({
-        threadId: input.threadId,
-        messages: sessionMessages,
-        importedAt: input.importedAt,
-      }),
-      createdAt: input.importedAt,
-    });
   });
 
   const importOpenCodeCompatibleThreadHistory = Effect.fn(function* (input: {
@@ -658,6 +359,15 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
     });
     const provider = resolvedProvider.instance.driver;
     const providerOptions = resolvedProvider.providerOptions;
+    // Codex and Claude Code conversations enter Synara only as independent
+    // copies through project import, never by resuming the original here.
+    if (provider === "codex" || provider === "claudeAgent") {
+      return yield* Effect.fail(
+        importMessagesError(
+          "Codex and Claude Code conversations are imported through project import.",
+        ),
+      );
+    }
 
     // OMP sessions are file-backed JSONL transcripts. Read the session file
     // once up front: it supplies the transcript, the stored cwd for env
@@ -710,11 +420,7 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
         : thread.modelSelection;
 
     const importedProviderContext =
-      (provider === "codex" ||
-        provider === "droid" ||
-        provider === "opencode" ||
-        provider === "omp") &&
-      project
+      (provider === "droid" || provider === "opencode" || provider === "omp") && project
         ? yield* resolveImportedProviderThreadContext({
             provider,
             externalId,
@@ -744,15 +450,6 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
       });
     }
 
-    if (provider === "claudeAgent") {
-      yield* ensureClaudeThreadImportable({
-        cwd,
-        externalId,
-        providerInstanceId: resolvedProvider.instance.instanceId,
-        ...(providerOptions ? { providerOptions } : {}),
-      });
-    }
-
     const importResumeCursor = providerResumeCursorForImport(provider, externalId);
     const session = yield* options.providerService.startSession(thread.id, {
       threadId: thread.id,
@@ -761,28 +458,12 @@ export function makeImportThreadHandler(options: ImportThreadHandlerOptions) {
         ? { cwd: importedProviderContext?.runtimeCwd ?? cwd }
         : {}),
       modelSelection: effectiveModelSelection,
-      ...(provider === "codex"
-        ? { forkSourceResumeCursor: importResumeCursor }
-        : { resumeCursor: importResumeCursor }),
+      resumeCursor: importResumeCursor,
       runtimeMode: thread.runtimeMode,
     });
 
     yield* Effect.gen(function* () {
-      if (provider === "codex") {
-        yield* importCodexThreadHistory({
-          threadId: thread.id,
-          importedAt: session.updatedAt,
-        });
-      } else if (provider === "claudeAgent") {
-        yield* importClaudeThreadHistory({
-          threadId: thread.id,
-          externalId,
-          cwd,
-          providerInstanceId: resolvedProvider.instance.instanceId,
-          ...(providerOptions ? { providerOptions } : {}),
-          importedAt: session.updatedAt,
-        });
-      } else if (provider === "droid") {
+      if (provider === "droid") {
         yield* importDroidThreadHistory({
           threadId: thread.id,
           externalId,

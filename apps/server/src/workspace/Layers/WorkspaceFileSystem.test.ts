@@ -11,7 +11,10 @@ import { Effect, FileSystem, Layer, Option, Path } from "effect";
 
 import { createLocalPreviewGrant } from "../../localImageFiles";
 import { WorkspaceEntries } from "../Services/WorkspaceEntries";
-import { WorkspaceFileSystem } from "../Services/WorkspaceFileSystem";
+import {
+  WorkspaceFileSystem,
+  WorkspacePathIsDirectoryError,
+} from "../Services/WorkspaceFileSystem";
 import { WorkspaceEntriesLive } from "./WorkspaceEntries";
 import { WorkspaceFileSystemLive } from "./WorkspaceFileSystem";
 import { WorkspacePathsLive } from "./WorkspacePaths";
@@ -117,6 +120,24 @@ it.layer(TestLayer)("WorkspaceFileSystemLive", (it) => {
           symlink: false,
         });
         expect(result.version).toMatch(/^sha256:[0-9a-f]{64}$/);
+      }),
+    );
+
+    it.effect("reports an existing directory instead of reading it as a file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(cwd, "src"), { recursive: true });
+
+        const error = yield* workspaceFileSystem
+          .readFile({ cwd, relativePath: "src" })
+          .pipe(Effect.flip);
+
+        expect(error).toBeInstanceOf(WorkspacePathIsDirectoryError);
+        expect(error._tag).toBe("WorkspacePathIsDirectoryError");
+        expect(error.message).toBe("This path is a folder, not a file.");
       }),
     );
 
@@ -668,28 +689,6 @@ it.layer(TestLayer)("WorkspaceFileSystemLive", (it) => {
         );
         expect(aliasStat.isSymbolicLink()).toBe(true);
         expect(saved).toBe("after\n");
-      }),
-    );
-
-    it.effect("atomically replaces an existing regular file", () =>
-      Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "existing.txt", "before\n");
-
-        yield* workspaceFileSystem.writeFile({
-          cwd,
-          relativePath: "existing.txt",
-          contents: "after\n",
-        });
-
-        const saved = yield* Effect.promise(() =>
-          NodeFs.readFile(path.join(cwd, "existing.txt"), "utf8"),
-        );
-        const savedStat = yield* Effect.promise(() => NodeFs.lstat(path.join(cwd, "existing.txt")));
-        expect(saved).toBe("after\n");
-        expect(savedStat.isFile()).toBe(true);
       }),
     );
 

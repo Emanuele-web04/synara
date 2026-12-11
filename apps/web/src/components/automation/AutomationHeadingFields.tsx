@@ -60,7 +60,7 @@ export function AutomationNameField({
       }}
       className={cn(
         HEADING_FIELD_CLASS,
-        "py-1 font-heading text-2xl font-normal text-foreground placeholder:text-muted-foreground/50",
+        "py-1 font-heading text-2xl font-normal text-foreground placeholder:text-[var(--color-text-foreground-tertiary)]",
       )}
     />
   );
@@ -108,7 +108,7 @@ export function AutomationPromptField({
       }}
       className={cn(
         HEADING_FIELD_CLASS,
-        "field-sizing-content resize-none whitespace-pre-wrap py-1.5 text-[0.9375rem] leading-relaxed text-muted-foreground placeholder:text-muted-foreground/50 focus-visible:text-foreground",
+        "field-sizing-content resize-none whitespace-pre-wrap py-1.5 text-[0.9375rem] leading-relaxed text-muted-foreground placeholder:text-[var(--color-text-foreground-tertiary)] focus-visible:text-foreground",
       )}
     />
   );
@@ -139,7 +139,10 @@ export function AutomationSaveStatus({
     return () => clearTimeout(timer);
   }, [saving, failed]);
   return (
-    <p aria-live="polite" className="h-4 text-ui leading-snug text-muted-foreground/70">
+    <p
+      aria-live="polite"
+      className="h-4 text-ui leading-snug text-[var(--color-text-foreground-tertiary)]"
+    >
       {saving ? t("common:saving") : showSaved ? t("workspace:saved") : ""}
     </p>
   );

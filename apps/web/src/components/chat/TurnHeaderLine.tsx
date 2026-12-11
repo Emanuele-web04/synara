@@ -62,7 +62,10 @@ export function TurnHeaderLine(
     <span className="inline-flex min-w-0 items-center gap-1">
       <span>{formatTurnHeaderLabel(header, t)}</span>
       {disclosure ? (
-        <DisclosureChevron open={disclosure.open} className="text-muted-foreground/70" />
+        <DisclosureChevron
+          open={disclosure.open}
+          className="text-[var(--color-text-foreground-tertiary)]"
+        />
       ) : null}
     </span>
   );

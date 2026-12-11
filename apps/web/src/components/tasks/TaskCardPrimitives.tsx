@@ -15,7 +15,7 @@ import type { TaskMetaTone } from "./tasks.logic";
 /** Text colour of a task's status word, in the list and on the card. */
 export const TASK_META_TONE_CLASS: Record<TaskMetaTone, string> = {
   muted: "text-muted-foreground",
-  strong: "text-foreground/80",
+  strong: "text-muted-foreground",
   attention: "text-warning",
   review: "text-status-merged",
   failure: "text-status-failure",

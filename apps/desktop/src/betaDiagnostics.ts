@@ -1,14 +1,15 @@
 // FILE: betaDiagnostics.ts
-// Purpose: Diagnostics queue for Synara Beta and Synara Remote desktop builds.
-// Layer: Desktop telemetry (runs only when the baked build flavor is "beta" or
-// "remote"; Remote follows the user's usage-sharing switch).
+// Purpose: Diagnostics queue for Synara Remote desktop builds. The "Beta" names
+//          are historical (the retired Synara Beta app introduced this queue).
+// Layer: Desktop telemetry (runs only when the baked build flavor is "remote" and
+// follows the user's usage-sharing switch).
 //
 // Privacy contract (also documented in docs/diagnostics.md):
 // - Only the fixed event names and payload fields declared in BetaDiagnosticsEvent
 //   are ever written. There is no generic "metadata" bag.
 // - Every flavor sends technical categories and numeric frames only. Neither regex
-//   redaction nor a Beta label is permission to send work content or raw dumps.
-// - The install id is a random UUID generated on first launch of a beta or remote
+//   redaction nor a flavor label is permission to send work content or raw dumps.
+// - The install id is a random UUID generated on first launch of a Remote
 //   install; it identifies an install, not a person.
 // - Stable/production builds never construct this object, so the stable binary
 //   has no live diagnostics code path.
@@ -102,8 +103,8 @@ export type BetaDiagnosticsEventName =
   | "update.installed"
   | "update.error"
   | "usage.daily"
-  | "beta.installed"
-  | "beta.left";
+  // Historical name: Remote's one-time first-launch event (outcome "fresh").
+  | "beta.installed";
 
 /** Finished turns of the last 24h sharing one set of fixed categories. */
 /** One provider's anonymous 24h counts inside a usage.daily event. */
@@ -156,10 +157,10 @@ export type BetaDiagnosticsPayload =
     }
   | {
       readonly kind: "beta";
-      readonly outcome: "imported" | "import-failed" | "fresh" | "trash" | "keep";
+      readonly outcome: "fresh";
     };
 
-export type DiagnosticsFlavor = "beta" | "remote";
+export type DiagnosticsFlavor = "remote";
 
 export interface BetaDiagnosticsEvent {
   readonly v: 1;
@@ -199,8 +200,7 @@ const sanitizeLocale = (value: unknown): string | undefined => {
 };
 
 const BETA_OUTCOMES_BY_EVENT: Partial<Record<BetaDiagnosticsEventName, ReadonlySet<string>>> = {
-  "beta.installed": new Set(["imported", "import-failed", "fresh"]),
-  "beta.left": new Set(["trash", "keep"]),
+  "beta.installed": new Set(["fresh"]),
 };
 
 /**
@@ -262,7 +262,7 @@ export function sanitizeBetaDiagnosticsPayload(
       activeThreads: clampUsageCount(payload.activeThreads),
     };
   }
-  // kind === "beta"
+  // kind === "beta" (the install event); queued records with a retired outcome lose it and drop.
   const allowedOutcomes = event === undefined ? undefined : BETA_OUTCOMES_BY_EVENT[event];
   return {
     kind: "beta",
@@ -292,7 +292,7 @@ export function resolveBetaDiagnosticsEndpoint(env: NodeJS.ProcessEnv): string {
 }
 
 export class BetaDiagnostics {
-  /** Random UUID identifying this beta install; generated on first launch. */
+  /** Random UUID identifying this install; generated on first launch. */
   readonly installId: string;
   private readonly queuePath: string;
   private readonly usageSnapshotPath: string;
@@ -337,7 +337,7 @@ export class BetaDiagnostics {
     this.arch = input.arch;
     this.homeDir = input.homeDir;
     this.sampleMemory = input.sampleMemory;
-    this.flavor = input.flavor ?? "beta";
+    this.flavor = input.flavor ?? "remote";
     this.isEnabled = input.isEnabled ?? (() => true);
     // Scrub legacy telemetry on startup; a saved opt-out revokes pending uploads.
     try {
@@ -381,7 +381,7 @@ export class BetaDiagnostics {
       renameSync(`${idPath}.tmp-${process.pid}`, idPath);
       try {
         // Durable marker so a first launch whose backend never comes up still
-        // reports beta.installed on the next launch.
+        // reports its install event on the next launch.
         const pendingTmp = `${this.installPendingPath}.tmp-${process.pid}`;
         writeFileSync(pendingTmp, `${new Date().toISOString()}\n`, {
           encoding: "utf8",
@@ -397,7 +397,7 @@ export class BetaDiagnostics {
     }
   }
 
-  /** True while this install still owes a beta.installed event. */
+  /** True while this install still owes its beta.installed (first-launch) event. */
   hasInstallPending(): boolean {
     return existsSync(this.installPendingPath);
   }
@@ -450,7 +450,7 @@ export class BetaDiagnostics {
           ? { ...payload, stack: this.attachContext(payload.stack, DIAGNOSTICS_STACK_MAX_LENGTH) }
           : payload;
     const sanitized = sanitizeBetaDiagnosticsPayload(withContext, this.homeDir, event);
-    // A beta lifecycle event without a valid outcome is meaningless — drop it.
+    // An install event without a valid outcome is meaningless — drop it.
     if (sanitized.kind === "beta" && !("outcome" in sanitized)) return;
     const record: BetaDiagnosticsEvent = {
       v: 1,
@@ -588,7 +588,7 @@ export class BetaDiagnostics {
         .map((entry) => `${new Date(entry.at).toISOString()} ${entry.activity} ${entry.phase}`),
     ];
     if (!lines.length) return text;
-    const context = `\n[Beta diagnostic context]\n${lines.join("\n")}`;
+    const context = `\n[Diagnostic context]\n${lines.join("\n")}`;
     const available = Math.max(0, limit - context.length);
     const original = redactDiagnosticText(text ?? "", { homeDir: this.homeDir, maxLength: limit });
     return (
@@ -1056,7 +1056,7 @@ export class BetaDiagnostics {
     const deadline = Date.now() + timeoutMs;
     try {
       // Let an in-flight flush finish within the budget, then send whatever
-      // was queued while it ran (usage snapshot, beta.left, app.exit).
+      // was queued while it ran (usage snapshot, app.exit).
       const inFlight = this.flushPromise;
       if (inFlight) {
         await Promise.race([

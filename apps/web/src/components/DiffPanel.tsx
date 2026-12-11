@@ -10,7 +10,6 @@ import { Columns2Icon, CopyIcon, EllipsisIcon, FolderIcon, Rows3Icon } from "~/l
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   gitBranchesQueryOptions,
-  gitQueryKeys,
   refreshGitAfterFileWrite,
   gitStatusQueryOptions,
   gitWorkingTreeDiffQueryOptions,
@@ -130,6 +129,7 @@ import {
 } from "./ui/menu";
 import { REPO_DIFF_SCOPE_LABELS, resolveRepoDiffScopeLabel } from "../repoDiffScopeStore";
 import { PanelStateMessage } from "./chat/PanelStateMessage";
+import { CountBadge } from "./ui/count-badge";
 import { type SplitViewPanePanelState } from "../splitViewStore";
 import { formatShortTimestamp } from "../timestampFormat";
 import type { TurnDiffSummary } from "../types";
@@ -137,17 +137,8 @@ import { useTranslation } from "~/i18n";
 
 const EDITOR_DIFF_OPTIONS_MENU_ICON_CLASS_NAME = "size-3.5 shrink-0 text-muted-foreground";
 const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
-
-function EditorDiffOptionsCountBadge(props: { count: number | undefined }) {
-  if (typeof props.count !== "number" || props.count <= 0) {
-    return null;
-  }
-  return (
-    <span className="ml-auto rounded-full bg-muted px-1.5 text-ui-xs font-medium text-muted-foreground tabular-nums">
-      {props.count}
-    </span>
-  );
-}
+// Stable fallback so memos keyed on the summaries survive renders without a thread.
+const EMPTY_TURN_DIFF_SUMMARIES: TurnDiffSummary[] = [];
 
 function EditorDiffOptionsMenu(props: {
   scopePickerValue: string | null;
@@ -232,7 +223,7 @@ function EditorDiffOptionsMenu(props: {
             {DIFF_PANEL_PICKER_SCOPE_OPTIONS.map((scope) => (
               <MenuRadioItem key={scope} value={scope}>
                 <span className="min-w-0 flex-1 truncate">{REPO_DIFF_SCOPE_LABELS[scope]}</span>
-                <EditorDiffOptionsCountBadge count={props.scopeFileCounts[scope]} />
+                <CountBadge count={props.scopeFileCounts[scope]} className="ml-auto" />
               </MenuRadioItem>
             ))}
             <MenuRadioItem value="allTurns">
@@ -640,7 +631,7 @@ export default function DiffPanel({
         ? "Failed to check git repository."
         : null;
   const isGitRepo = gitRepoStatus === true;
-  const turnDiffSummaries = activeThreadContext?.turnDiffSummaries ?? [];
+  const turnDiffSummaries = activeThreadContext?.turnDiffSummaries ?? EMPTY_TURN_DIFF_SUMMARIES;
   const inferredCheckpointTurnCountByTurnId = useMemo(
     () => inferCheckpointTurnCountByTurnId(turnDiffSummaries),
     [turnDiffSummaries],
@@ -1135,11 +1126,10 @@ export default function DiffPanel({
   // checkpoint snapshots, and index-backed scopes number lines by the index.
   const blameEnabled =
     diffViewKind === "repo" && repoDiffScope !== "staged" && repoDiffScope !== "unstaged";
-  useEffect(() => {
-    if (!blameEnabled) {
-      setBlameTarget(null);
-    }
-  }, [blameEnabled]);
+  // Adjusted during render: leaving a blame-capable view drops the open blame target.
+  if (!blameEnabled && blameTarget !== null) {
+    setBlameTarget(null);
+  }
   const referenceBlameLineInChat = useMemo(
     () =>
       activeThreadId
@@ -1519,6 +1509,8 @@ export default function DiffPanel({
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={patchViewportRef}
+            // Not a control: mouseup only detects the end of a text selection in the diff.
+            role="presentation"
             className="diff-panel-viewport relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             onMouseUp={diffSelectionAction.onContainerMouseUp}
           >

@@ -312,34 +312,85 @@ it("shows adjacent live launches as one compact row at the end of the folded tur
   expect(onNavigate).toHaveBeenCalled();
 });
 
-it("renders the child brief, parent link and delivery note together in the transcript", async () => {
-  const onOpenThread = vi.fn();
-  const subagent = {
-    parentThreadId: parent,
-    parentTitle: "Parallel checks",
-    role: "general-purpose",
-    modelLabel: "GPT-6-Luna",
-    provider: "codex" as const,
-    statusKind: "completed" as const,
-    startedAt: launchedAt,
-    endedAt: answer.completedAt,
+it("keeps a long model label from painting over the live status and command", async () => {
+  // A real provider/model id is far wider than the row's identity column at
+  // transcript widths. When role and model were `shrink-0`, the model kept its
+  // full intrinsic width, overflowed the flex line, and rendered on top of
+  // "Running" and the current command in the next flex item (SYN-142 follow-up).
+  const command = "cat /home/mohamad/.synara/worktrees/88e6/synara/server/src/connectors.rs";
+  const wideEntry: WorkLogEntry = {
+    ...entry,
+    subagents: [
+      {
+        threadId: "outer",
+        resolvedThreadId: outer,
+        nickname: "Review PR 24",
+        role: "general",
+        model: "spider/deepseek/deepseek-v4.1-flash",
+        rawStatus: "running",
+        isActive: true,
+      },
+    ],
+    subagentRun: {
+      members: [
+        {
+          key: "outer",
+          launchedAt,
+          latestStep: `running ${command}`,
+          outcome: null,
+          failure: null,
+          settledAt: null,
+        },
+      ],
+    },
   };
   const screen = await render(
-    <div style={{ width: 850, height: 500 }}>
-      <Timeline
-        subagentThread={subagent}
-        historyHeader={<SubagentThreadIntro subagent={subagent} onOpenThread={onOpenThread} />}
-        timelineEntries={[
-          { id: "brief", kind: "message", createdAt: brief.createdAt, message: brief },
-          { id: "answer", kind: "message", createdAt: answer.createdAt, message: answer },
-        ]}
-      />
+    <div style={{ width: 760 }}>
+      <SubagentRunContext.Provider
+        value={context({
+          // Only the launched child: a nested "inner" thread would turn the row
+          // into "Waiting for its subagent" and hide the live command.
+          threads: [
+            makeThread({
+              id: outer,
+              parentThreadId: parent,
+              sourceThreadId: parent,
+              createdAt: launchedAt,
+              session: {
+                status: "running",
+              } as SubagentRunContextValue["threads"][number]["session"],
+            }),
+          ],
+        })}
+      >
+        <SubagentRunCard workEntry={wideEntry} />
+      </SubagentRunContext.Provider>
     </div>,
   );
-  await expect.element(screen.getByText("Brief from", { exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByText("Delivered to Parallel checks", { exact: true }))
-    .toBeVisible();
-  await screen.getByRole("button", { name: "Open parent thread Parallel checks" }).click();
-  expect(onOpenThread).toHaveBeenCalledWith(parent);
+  await screen.getByTestId("subagent-run-card").element().querySelector("button")!.click();
+  const row = screen.container.querySelector<HTMLElement>('[data-testid="subagent-run-row"]')!;
+  await vi.waitFor(() => expect(row).not.toBeNull());
+
+  const paintRects = Array.from(row.querySelectorAll<HTMLElement>("*"))
+    .filter((element) => Boolean(element.textContent?.trim()) && element.children.length === 0)
+    .map((element) => ({
+      text: (element.textContent ?? "").trim(),
+      rect: element.getBoundingClientRect(),
+    }));
+  // The row still shows every part of the line, not a truncated stand-in.
+  expect(paintRects.map((paint) => paint.text)).toEqual(
+    expect.arrayContaining(["Review PR 24", "general", "Running", command]),
+  );
+  const overlaps = paintRects.flatMap((left, leftIndex) =>
+    paintRects.slice(leftIndex + 1).flatMap((right) => {
+      const overlapX =
+        Math.min(left.rect.right, right.rect.right) - Math.max(left.rect.left, right.rect.left);
+      const overlapY =
+        Math.min(left.rect.bottom, right.rect.bottom) - Math.max(left.rect.top, right.rect.top);
+      return overlapX > 1 && overlapY > 1
+        ? [`"${left.text}" overlaps "${right.text}" by ${Math.round(overlapX)}px`]
+        : [];
+    }),
+  );
+  expect(overlaps).toEqual([]);
 });

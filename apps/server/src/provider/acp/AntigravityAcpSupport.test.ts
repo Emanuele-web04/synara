@@ -1,11 +1,14 @@
 import type * as Acp from "@agentclientprotocol/sdk";
 import { Effect, Exit } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  antigravityUpdateStepsPlan,
   buildAntigravityAcpSpawnInput,
   chooseAntigravityAcpModel,
+  isAntigravityUpdateStepsCall,
   normalizeAntigravityToolCallUpdate,
+  presentAntigravityToolCall,
   readAntigravityAcpModels,
   resolveAntigravityAcpAuthMethodId,
   resolveAntigravityAcpModelId,
@@ -21,12 +24,37 @@ const toolUpdate = (update: Record<string, unknown>) => ({
 const updateOf = (message: unknown) =>
   (message as { params: { update: Record<string, unknown> } }).params.update;
 
+const exited = (code: number) => ({
+  output: `Command exited with code ${code}.\n\nCommand output:\nerror`,
+});
+
+const updateStepsCall = (rawInput: Record<string, unknown>) => ({
+  toolCallId: "call-9",
+  kind: "other",
+  title: "update_steps",
+  data: { rawInput: { ...rawInput, _toolName: "update_steps" } },
+});
+
 describe("Antigravity ACP support", () => {
-  it("starts agy in ACP mode with full access", () => {
-    const spawn = buildAntigravityAcpSpawnInput({ binaryPath: "/opt/agy" }, "/repo");
-    expect(spawn.command).toBe("/opt/agy");
-    expect(spawn.args).toEqual(["acp", "--dangerously-skip-permissions"]);
-    expect(spawn.cwd).toBe("/repo");
+  it("passes guest paths to agy while retaining the WSL cwd for process launch", () => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    try {
+      const cwd = "\\\\wsl.localhost\\Ubuntu\\repos\\primary";
+      const spawn = buildAntigravityAcpSpawnInput(undefined, cwd, [
+        "\\\\wsl$\\Ubuntu\\repos\\api",
+        "\\\\wsl.localhost\\Ubuntu\\repos\\shared package",
+      ]);
+      expect(spawn.args).toEqual([
+        "acp",
+        "--add-dir",
+        "/repos/api",
+        "--add-dir",
+        "/repos/shared package",
+      ]);
+      expect(spawn.cwd).toBe(cwd);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("names MCP calls server__tool using the session's server names", () => {
@@ -121,6 +149,89 @@ describe("Antigravity ACP support", () => {
     expect(withAntigravityToolSummary({ ...base, detail: "3 results" }).detail).toBe("3 results");
   });
 
+  it("shows a command that exited non-zero as failed, only once it has finished", () => {
+    const command = (
+      status: "inProgress" | "completed",
+      output: unknown,
+      toolName = "run_command",
+    ) =>
+      presentAntigravityToolCall({
+        toolCallId: "call-7",
+        kind: "execute",
+        title: "bun run build",
+        status,
+        data: {
+          rawInput: { CommandLine: "bun run build", _toolName: toolName },
+          rawOutput: output,
+        },
+      }).status;
+    expect(command("completed", exited(1))).toBe("failed");
+    expect(command("completed", exited(0))).toBe("completed");
+    expect(command("completed", { exitCode: 2 })).toBe("failed");
+    expect(command("completed", { output: "Command is running in the background" })).toBe(
+      "completed",
+    );
+    expect(command("inProgress", exited(1))).toBe("inProgress");
+    // Another tool's output quoting that line is not a command result.
+    expect(command("completed", exited(1), "read_file")).toBe("completed");
+  });
+
+  it("titles manage_task by what it does to the background task", () => {
+    const manage = (Action: string, status: "inProgress" | "completed" | "failed") =>
+      presentAntigravityToolCall({
+        toolCallId: "call-8",
+        kind: "other",
+        title: "manage_task",
+        detail: "manage_task",
+        status,
+        data: { rawInput: { Action, TaskId: "conv/task-1", _toolName: "manage_task" } },
+      });
+    expect(manage("status", "completed")).toEqual(
+      expect.objectContaining({ title: "Checked background task" }),
+    );
+    expect(manage("status", "completed")).not.toHaveProperty("detail");
+    expect(manage("status", "inProgress").title).toBe("Checking background task");
+    expect(manage("list", "completed").title).toBe("Listed background tasks");
+    expect(manage("KILL", "failed").title).toBe("Stopped background task");
+    expect(manage("send_input", "completed").title).toBe("Managed background task");
+    expect(manage("constructor", "completed").title).toBe("Managed background task");
+    expect(manage("__proto__", "inProgress").title).toBe("Managing background task");
+  });
+
+  it("reads agy's update_steps checklist as a plan", () => {
+    const call = updateStepsCall({
+      steps: [
+        { title: "Read the code", status: "done" },
+        { title: " Fix the bug ", status: "in_progress" },
+        { title: "Run the tests", status: "pending" },
+        { title: "Update docs", status: "skipped" },
+        { title: "Deploy", status: "failed" },
+        { title: "  ", status: "pending" },
+        "not a step",
+      ],
+    });
+    expect(isAntigravityUpdateStepsCall(call)).toBe(true);
+    expect(antigravityUpdateStepsPlan(call)).toEqual({
+      plan: [
+        { step: "Read the code", status: "completed" },
+        { step: "Fix the bug", status: "inProgress" },
+        { step: "Run the tests", status: "pending" },
+        { step: "Update docs (skipped)", status: "completed" },
+        { step: "Deploy (failed)", status: "completed" },
+      ],
+    });
+    expect(
+      antigravityUpdateStepsPlan(
+        updateStepsCall({ Steps: [{ Title: "Ship it", Status: "DONE" }] }),
+      ),
+    ).toEqual({ plan: [{ step: "Ship it", status: "completed" }] });
+    expect(antigravityUpdateStepsPlan(updateStepsCall({}))).toBeUndefined();
+    expect(antigravityUpdateStepsPlan(updateStepsCall({ steps: [] }))).toBeUndefined();
+    expect(
+      isAntigravityUpdateStepsCall({ toolCallId: "c", data: { rawInput: { _toolName: "x" } } }),
+    ).toBe(false);
+  });
+
   it("reads the session model list and resolves CLI labels to model ids", () => {
     const models = readAntigravityAcpModels({
       sessionId: "s1",
@@ -163,6 +274,17 @@ describe("Antigravity ACP support", () => {
     });
     expect(chooseAntigravityAcpModel(models, "Gemini 9 Ultra", undefined)).toEqual({
       kind: "unavailable",
+    });
+  });
+
+  it("resolves a saved Orchestrator selection without substituting another planner", () => {
+    const models = [{ modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }];
+    expect(chooseAntigravityAcpModel(models, "Orchestrator (Carbon)", models[0]!.modelId)).toEqual({
+      kind: "unavailable",
+    });
+    expect(chooseAntigravityAcpModel(models, "Orchestrator", undefined)).toEqual({
+      kind: "model",
+      modelId: "gemini-pro-orchestrator-neon",
     });
   });
 

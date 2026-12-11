@@ -8,7 +8,12 @@ const ResourceThreadId = boundedTrimmedNonEmptyString(1024);
 const ResourcePath = boundedTrimmedNonEmptyString(4096);
 const ResourceText = boundedTrimmedNonEmptyString(256);
 export const RemoteResource = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("attachment"), attachmentId: ResourceId }),
+  Schema.Struct({
+    kind: Schema.Literal("attachment"),
+    attachmentId: ResourceId,
+    // Hosts without thumbnail support ignore the field and serve the original.
+    variant: Schema.optional(Schema.Literal("thumbnail")),
+  }),
   Schema.Struct({
     kind: Schema.Literal("attachment-upload"),
     threadId: ResourceThreadId,
@@ -17,6 +22,11 @@ export const RemoteResource = Schema.Union([
     mimeType: ResourceText,
   }),
   Schema.Struct({ kind: Schema.Literal("attachment-cancel") }),
+  Schema.Struct({
+    kind: Schema.Literal("attachment-thumbnail-upload"),
+    threadId: ResourceThreadId,
+    attachmentId: ResourceId,
+  }),
   Schema.Struct({
     kind: Schema.Literal("workspace-preview"),
     cwd: Schema.optional(ResourcePath),

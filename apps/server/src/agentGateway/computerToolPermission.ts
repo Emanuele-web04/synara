@@ -194,8 +194,31 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_create_todo",
   "synara_list_todos",
   "synara_update_todo",
-  // Inline visuals (inlineVisualTools.ts; available in Stable and Beta)
+  // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
+  // Canvas (canvasLibraryTools.ts; Stable and Beta with Synara Pro)
+  "synara_canvas_guide",
+  "synara_list_canvases",
+  "synara_create_canvas",
+  "synara_open_canvas",
+  "synara_read_canvas",
+  "synara_create_canvas_folder",
+  "synara_update_canvas",
+  "synara_duplicate_canvas",
+  "synara_update_canvas_pages",
+  "synara_put_canvas_view",
+  "synara_read_design_layers",
+  "synara_find_design_layers",
+  "synara_read_design_code",
+  "synara_read_design_styles",
+  "synara_read_canvas_selection",
+  "synara_edit_design_layers",
+  "synara_update_canvas_layout",
+  "synara_screenshot_canvas",
+  "synara_add_canvas_font",
+  "synara_import_canvas_asset",
+  "synara_list_canvas_comments",
+  "synara_reply_canvas_comment",
   // Turn plan (turnPlanTools.ts; Claude sessions only)
   "synara_update_plan",
   // Thread write tools (Layers/AgentGateway.ts)
@@ -208,6 +231,8 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_unlink_thread_pull_request",
   "synara_set_thread_archived",
   "synara_set_thread_goal",
+  // Secret requests (secretTools.ts)
+  "synara_request_secret",
   // Thread diagnostics (threadDiagnosticTools.ts)
   "synara_read_thread_activity",
   "synara_diagnose_thread",
@@ -234,6 +259,17 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_project_remember",
   "synara_project_report_result",
   "synara_project_write_document",
+  // Hub work tools (hubWorkGateway.ts): a coordinator's own queue, scoped server-side
+  "synara_hub_list_work",
+  "synara_hub_update_progress",
+  "synara_hub_cancel_work",
+  // SynMate tools (mateTools.ts; Beta, mate chats only)
+  "synara_mates_list",
+  "synara_mate_delegate",
+  "synara_mate_delegations",
+  "synara_mate_propose",
+  "synara_mate_suggest",
+  "synara_mate_add_project",
   // Browser review tool (browserTools.ts)
   "synara_e2e_review",
   // Capability-gated device tools (deviceTools.ts — not in contracts)
@@ -327,6 +363,13 @@ export function isSynaraGatewayToolCall(input: {
     "tool_name",
   ]);
   if (metadataToolName !== undefined) return isSynaraGatewayToolName(metadataToolName);
+
+  // Devin ACP can omit rawInput entirely on reverse permission requests and
+  // carry only its stable permission rule in `_meta`. The rule is still just a
+  // claimed name, so it must pass the same exact-catalog check as any other
+  // field; non-MCP rules such as `Exec(python3)` fail closed here.
+  const permissionRule = recordString(input.metadata, "cognition.ai/permissionRule");
+  if (permissionRule !== undefined) return isSynaraGatewayToolName(permissionRule);
 
   return false;
 }

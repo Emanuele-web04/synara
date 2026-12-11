@@ -9,7 +9,7 @@ import { parseDiffFromFile } from "@pierre/diffs";
 import type { EditorOptions } from "@pierre/diffs/edit";
 import { File, FileDiff } from "@pierre/diffs/react";
 import { normalizeLineEndings } from "@synara/shared/text";
-import { useMemo, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { buildDiffPanelUnsafeCSS, resolveDiffThemeName } from "~/lib/diffRendering";
 import { CodeEditBoundary } from "./CodeEditBoundary";
@@ -28,17 +28,22 @@ export function usePierreEditorSessionOptions(input: {
   onHistoryChange?: ((history: CodeEditHistoryState) => void) | undefined;
   historyControlsRef?: RefObject<CodeEditHistoryControls | null> | undefined;
 }): EditorOptions<undefined> {
-  const onChangeRef = useRef(input.onChange);
-  onChangeRef.current = input.onChange;
-  const onHistoryChangeRef = useRef(input.onHistoryChange);
-  onHistoryChangeRef.current = input.onHistoryChange;
-  const historyControlsRef = input.historyControlsRef;
+  const { onChange, onHistoryChange, historyControlsRef } = input;
+  const onChangeRef = useRef(onChange);
+  const onHistoryChangeRef = useRef(onHistoryChange);
+  // Latest callbacks for the editor's events, published after each commit.
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange;
+    onHistoryChangeRef.current = onHistoryChange;
+  });
   const editorRef = useRef<PierreEditor | null>(null);
+  // The availability last published; an attach starts over so its first state is sent.
+  const previousHistoryRef = useRef<CodeEditHistoryState | undefined>(undefined);
 
   return useMemo(() => {
-    let previousHistory: CodeEditHistoryState | undefined;
     const publishHistory = (editor: PierreEditor) => {
       const history = readCodeEditHistoryState(editor);
+      const previousHistory = previousHistoryRef.current;
       // Most keystrokes change the buffer without changing toolbar availability.
       if (
         history.canUndo === previousHistory?.canUndo &&
@@ -46,12 +51,13 @@ export function usePierreEditorSessionOptions(input: {
       ) {
         return;
       }
-      previousHistory = history;
+      previousHistoryRef.current = history;
       onHistoryChangeRef.current?.(history);
     };
     return {
       onAttach: (editor: PierreEditor) => {
         editorRef.current = editor;
+        previousHistoryRef.current = undefined;
         if (historyControlsRef) {
           historyControlsRef.current = createCodeEditHistoryControls(editor);
         }
@@ -69,16 +75,17 @@ export function usePierreEditorSessionOptions(input: {
 }
 
 export function PierreCodeEditorPane(props: CodeEditorPaneProps) {
-  const valueRef = useRef(props.value);
-  valueRef.current = props.value;
-  const file = useMemo(
-    () => ({
-      name: props.fileName,
-      contents: valueRef.current,
-      cacheKey: `edit:${props.fileName}:${props.valueVersion}`,
-    }),
-    [props.fileName, props.valueVersion],
-  );
+  // Pierre owns live edits: the file is re-read from the value only when the file or its
+  // version changes, captured during render instead of through a ref.
+  const cacheKey = `edit:${props.fileName}:${props.valueVersion}`;
+  const [file, setFile] = useState(() => ({
+    name: props.fileName,
+    contents: props.value,
+    cacheKey,
+  }));
+  if (file.cacheKey !== cacheKey) {
+    setFile({ name: props.fileName, contents: props.value, cacheKey });
+  }
   const editorOptions = usePierreEditorSessionOptions({
     onChange: props.onChange,
     onHistoryChange: props.onHistoryChange,
@@ -115,18 +122,14 @@ export function PierreCodeEditorPane(props: CodeEditorPaneProps) {
 export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
   // The base revision carries no version of its own; count its changes here so
   // the parsed diff re-reads it when it moves.
-  const originalVersionRef = useRef({ contents: props.original, version: 0 });
-  if (originalVersionRef.current.contents !== props.original) {
-    originalVersionRef.current = {
-      contents: props.original,
-      version: originalVersionRef.current.version + 1,
-    };
+  const [originalTracker, setOriginalTracker] = useState({
+    contents: props.original,
+    version: 0,
+  });
+  if (originalTracker.contents !== props.original) {
+    setOriginalTracker({ contents: props.original, version: originalTracker.version + 1 });
   }
-  const originalVersion = originalVersionRef.current.version;
-  const originalRef = useRef(props.original);
-  originalRef.current = props.original;
-  const modifiedRef = useRef(props.modified);
-  modifiedRef.current = props.modified;
+  const originalVersion = originalTracker.version;
   // A layout switch remounts FileDiff (below), and the remount must start from
   // the buffer as it is now, not from the snapshot parsed at the last load or
   // reload. Bump a parse generation whenever the layout changes so the memo
@@ -136,21 +139,44 @@ export function PierreCodeDiffEditorPane(props: CodeDiffEditorPaneProps) {
   if (parseGeneration.layout !== layout) {
     setParseGeneration({ layout, version: parseGeneration.version + 1 });
   }
+  // Pierre owns live edits: both buffers are re-read only when a version, the file or the
+  // parse generation moves, captured during render instead of through refs.
+  const parseKey = `${props.fileName}\0${originalVersion}\0${props.modifiedVersion}\0${parseGeneration.version}`;
+  const [parseSource, setParseSource] = useState(() => ({
+    key: parseKey,
+    fileName: props.fileName,
+    original: props.original,
+    modified: props.modified,
+    originalVersion,
+    modifiedVersion: props.modifiedVersion,
+    parseVersion: parseGeneration.version,
+  }));
+  if (parseSource.key !== parseKey) {
+    setParseSource({
+      key: parseKey,
+      fileName: props.fileName,
+      original: props.original,
+      modified: props.modified,
+      originalVersion,
+      modifiedVersion: props.modifiedVersion,
+      parseVersion: parseGeneration.version,
+    });
+  }
   const fileDiff = useMemo(
     () =>
       parseDiffFromFile(
         {
-          name: props.fileName,
-          contents: normalizeLineEndings(originalRef.current),
-          cacheKey: `diff-edit:${props.fileName}:old:${originalVersion}:${parseGeneration.version}`,
+          name: parseSource.fileName,
+          contents: normalizeLineEndings(parseSource.original),
+          cacheKey: `diff-edit:${parseSource.fileName}:old:${parseSource.originalVersion}:${parseSource.parseVersion}`,
         },
         {
-          name: props.fileName,
-          contents: normalizeLineEndings(modifiedRef.current),
-          cacheKey: `diff-edit:${props.fileName}:new:${props.modifiedVersion}:${parseGeneration.version}`,
+          name: parseSource.fileName,
+          contents: normalizeLineEndings(parseSource.modified),
+          cacheKey: `diff-edit:${parseSource.fileName}:new:${parseSource.modifiedVersion}:${parseSource.parseVersion}`,
         },
       ),
-    [props.fileName, props.modifiedVersion, originalVersion, parseGeneration.version],
+    [parseSource],
   );
   const editorOptions = usePierreEditorSessionOptions({
     onChange: props.onChange,

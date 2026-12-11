@@ -24,6 +24,10 @@ import {
   type ComposerImageAttachment,
   type PersistedComposerImageAttachment,
 } from "../composerDraftDomain";
+import {
+  ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS,
+  createAttachmentThumbnailUploader,
+} from "./attachmentThumbnailUploads";
 import { readComposerImageBlob } from "./composerImageBlobStore";
 import {
   ComposerImagePreparationError,
@@ -181,7 +185,7 @@ export function readFileAsDataUrl(file: File): Promise<string> {
       ) {
         reject(
           new Error(
-            `Could not read '${file.name || "item"}'. Paths with spaces or special characters may need a path mention (@\"…\") instead of a file attachment.`,
+            `Could not read '${file.name || "item"}'. Paths with spaces or special characters may need a path mention (@"…") instead of a file attachment.`,
           ),
         );
         return;
@@ -313,6 +317,7 @@ export async function stageUploadComposerAttachments(input: {
   // Upload sequentially so selecting several maximum-size files never creates a
   // burst of concurrent body buffers. The RPC turn then carries only short ids.
   const managedAttachmentIds: string[] = [];
+  const thumbnailsToUpload: { readonly file: File; readonly attachmentId: string }[] = [];
   try {
     for (const attachment of [...input.images, ...(input.files ?? [])]) {
       const appSnapSource =
@@ -358,16 +363,28 @@ export async function stageUploadComposerAttachments(input: {
       }
       managedAttachmentIds.push(payload.id);
       attachments.push(payload);
+      if (attachment.type === "image") {
+        thumbnailsToUpload.push({ file: uploadFile, attachmentId: payload.id });
+      }
     }
   } catch (error) {
     await cancelManagedAttachments(managedAttachmentIds, requestResource);
     throw error;
   }
 
+  // Optional thumbnails share the managed quota. Reserve every original first.
+  const thumbnails = createAttachmentThumbnailUploader({
+    threadId: input.threadId,
+    requestResource,
+  });
+  for (const { file, attachmentId } of thumbnailsToUpload) thumbnails.enqueue(file, attachmentId);
+  await thumbnails.settle(ATTACHMENT_THUMBNAIL_DISPATCH_WAIT_MS);
+
   let disposition: "pending" | "committed" | "cleaned" | "unsettled" = "pending";
   const cleanup = async () => {
     if (disposition !== "pending") return;
     disposition = "cleaned";
+    thumbnails.cancel();
     await cancelManagedAttachments(managedAttachmentIds, requestResource);
   };
   const commit = () => {
@@ -406,12 +423,13 @@ export function findPendingBlobComposerAttachments(input: {
   );
 }
 
+export const SAVED_COMPOSER_IMAGE_RESTORE_ERROR = "Could not restore saved images.";
+
 /**
  * Reads pending blob-backed persisted attachments (see
  * `findPendingBlobComposerAttachments`) from IndexedDB and reconstructs them
  * as live `ComposerImageAttachment`s so a send in flight can include them.
- * An attachment whose blob is missing or fails to read is skipped rather than
- * failing the whole send — the caller keeps sending whatever did hydrate.
+ * Missing or unreadable blobs are omitted so callers can refuse a partial send.
  */
 export async function hydratePendingBlobComposerAttachments(
   pending: ReadonlyArray<PersistedComposerImageAttachment>,

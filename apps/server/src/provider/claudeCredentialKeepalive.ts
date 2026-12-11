@@ -82,8 +82,8 @@ export function resolveClaudeCredentialKeepaliveIntervalMs(env: NodeJS.ProcessEn
 // Held under the shared lock (see claudeAuthStatusLock.ts): the refresh token this probe
 // may redeem is single-use, so it must never race another `claude auth status` invocation
 // (e.g. the provider-health check or a concurrent keepalive tick) started elsewhere in
-// this process.
-async function nudgeClaudeTokenRefresh(
+// this process. The Claude adapter also calls it to recover a turn that hit an expired token.
+export async function nudgeClaudeTokenRefresh(
   binaryPath: string,
   homeDir: string | undefined,
   signal: AbortSignal,

@@ -4,12 +4,11 @@
 
 import { useState } from "react";
 
-import type { DesktopAppIcon } from "@synara/contracts";
-import { desktopFlavorFromProtocol } from "@synara/shared/betaFeatures";
-import type { SynaraDesktopFlavor } from "@synara/shared/desktopIdentity";
+import type { RendererDesktopAppIcon } from "~/appSettings";
 import { Spinner } from "~/components/ui/spinner";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useTranslation } from "~/i18n";
+import { settleAfter } from "~/lib/settle";
 
 interface AppIconOption {
   readonly label: string;
@@ -17,24 +16,17 @@ interface AppIconOption {
 }
 
 const APP_ICON_OPTIONS = {
-  default: { label: "settings:defaultIcon", src: "/app-icons/default.png" },
+  default: { label: "settings:lightIcon", src: "/app-icons/default.png" },
   icon: { label: "workspace:icon", src: "/app-icons/icon-group-600-macos.png" },
   dark: { label: "settings:darkIcon", src: "/app-icons/dark.png" },
-  beta: { label: "settings:betaIcon", src: "/app-icons/beta.png" },
-} as const satisfies Record<DesktopAppIcon, AppIconOption>;
+} as const satisfies Record<RendererDesktopAppIcon, AppIconOption>;
 
 const MAC_DESKTOP_APP_ICONS = ["default", "icon", "dark"] as const;
-const MAC_BETA_DESKTOP_APP_ICONS = ["default", "icon", "dark", "beta"] as const;
 const OTHER_DESKTOP_APP_ICONS = ["default", "icon"] as const;
-const OTHER_BETA_DESKTOP_APP_ICONS = ["default", "icon", "beta"] as const;
 
 export function desktopAppIconsForPlatform(
   platform: string,
-  flavor: SynaraDesktopFlavor | "unknown" = "unknown",
-): ReadonlyArray<DesktopAppIcon> {
-  if (flavor === "beta") {
-    return isMacPlatform(platform) ? MAC_BETA_DESKTOP_APP_ICONS : OTHER_BETA_DESKTOP_APP_ICONS;
-  }
+): ReadonlyArray<RendererDesktopAppIcon> {
   return isMacPlatform(platform) ? MAC_DESKTOP_APP_ICONS : OTHER_DESKTOP_APP_ICONS;
 }
 
@@ -44,12 +36,12 @@ export function AppIconPicker({
   onValueChange,
 }: {
   readonly platform: string;
-  readonly value: DesktopAppIcon;
-  readonly onValueChange: (value: DesktopAppIcon) => void | Promise<void>;
+  readonly value: RendererDesktopAppIcon;
+  readonly onValueChange: (value: RendererDesktopAppIcon) => void | Promise<void>;
 }) {
   const { t } = useTranslation();
 
-  const [pendingIcon, setPendingIcon] = useState<DesktopAppIcon | null>(null);
+  const [pendingIcon, setPendingIcon] = useState<RendererDesktopAppIcon | null>(null);
   const busy = pendingIcon !== null;
 
   return (
@@ -59,13 +51,7 @@ export function AppIconPicker({
       aria-label={t("settings:appIcon")}
       aria-busy={busy}
     >
-      {desktopAppIconsForPlatform(
-        platform,
-        desktopFlavorFromProtocol(
-          typeof window === "undefined" ? undefined : window.location?.protocol,
-          import.meta.env.DEV,
-        ),
-      ).map((icon) => {
+      {desktopAppIconsForPlatform(platform).map((icon) => {
         const option = APP_ICON_OPTIONS[icon];
         const selected = value === icon;
         const applying = pendingIcon === icon;
@@ -85,21 +71,22 @@ export function AppIconPicker({
               "disabled:pointer-events-none",
               selected || applying
                 ? "border-foreground"
-                : "border-transparent hover:border-foreground/25",
+                : "border-transparent hover:border-[color:var(--color-border-heavy)]",
             )}
             onClick={() => {
               if (busy) return;
               setPendingIcon(icon);
-              void (async () => {
-                try {
-                  await onValueChange(icon);
-                } catch {
-                  // Native preference synchronization owns rollback. The picker
-                  // only owns its transient loading state.
-                } finally {
-                  setPendingIcon((current) => (current === icon ? null : current));
-                }
-              })();
+              void settleAfter(
+                async () => {
+                  try {
+                    await onValueChange(icon);
+                  } catch {
+                    // Native preference synchronization owns rollback. The picker
+                    // only owns its transient loading state.
+                  }
+                },
+                () => setPendingIcon((current) => (current === icon ? null : current)),
+              );
             }}
           >
             <img

@@ -22,6 +22,16 @@ normal launch. A local qualification can set `SYNARA_ACCOUNT_URL` and
 only after verifying the canonical authority, issuer continuity, WorkOS, and
 tunnel provisioning. An empty setting leaves ordinary Stable packaging gated.
 
+The hosted API answers at `https://api.trysynara.com` but keeps the issuer
+`https://synara-account-api-trial.synara-orgs.workers.dev/api/v1`, which every
+existing sign-in, host link, device registration and pairing names. Moving
+`SYNARA_STABLE_ACCOUNT_URL` to the new address therefore requires the
+`SYNARA_STABLE_ACCOUNT_ISSUER` repository variable set to that issuer in the
+same release; the build then stores the issuer's origin and sends requests to
+the new address. Changing the URL alone makes new sign-ins derive an issuer the
+API never signs, so Remote pairing fails for them. The workers.dev address must
+stay reachable for already-installed versions.
+
 Use `VITE_SYNARA_BILLING_SANDBOX=1` for the sandbox renderer. The release
 workflow exposes the existing desktop Subscription panel in Stable when the
 account origin is set and `SYNARA_STABLE_BILLING_UI=1`. Checkout activation and

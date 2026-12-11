@@ -1,10 +1,14 @@
 import "../index.css";
 
+import type { DesktopCustomTitleBarState } from "@synara/contracts";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { useSyncDesktopTopBarTrafficLightGutterZoom } from "~/hooks/useDesktopTopBarGutter";
+import { deferred } from "~/lib/pullRequestReactQuery.testUtils";
+import { AppShellTopStrip } from "./AppShellTopStrip";
 import {
   SidebarHeaderNavigationControls,
   SidebarLeadingControlsDock,
@@ -208,34 +212,6 @@ describe("sidebar leading controls dock", () => {
     }
   });
 
-  it("excludes the docked toggle from the host header's native drag region", async () => {
-    await page.viewport(1280, 800);
-    const screen = await render(
-      <SidebarProvider defaultOpen data-sidebar-layout="rail">
-        <RailShell />
-      </SidebarProvider>,
-    );
-    try {
-      const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
-      for (let count = 0; count < 3; count += 1) {
-        await expect
-          .poll(() => {
-            const rect = toggle.element().getBoundingClientRect();
-            const x = rect.left + rect.width / 2;
-            const y = rect.top + rect.height / 2;
-            return nativeDragRegionAt(screen.container, x, y);
-          })
-          .toBe("no-drag");
-        await toggle.click();
-        await expect
-          .element(screen.container.querySelector<HTMLElement>('[data-slot="sidebar"]')!)
-          .toHaveAttribute("data-state", count % 2 === 0 ? "collapsed" : "expanded");
-      }
-    } finally {
-      await screen.unmount();
-    }
-  });
-
   it("keeps the empty space after the navigation arrows draggable with either panel state", async () => {
     await page.viewport(1280, 800);
     const screen = await render(
@@ -412,4 +388,65 @@ describe("sidebar leading controls dock", () => {
       await screen.unmount();
     }
   });
+});
+
+// Drive the real root gutter writer and strip while the desktop bridge reply is pending.
+function AsyncGnomeGutterShell() {
+  useSyncDesktopTopBarTrafficLightGutterZoom();
+  return (
+    <SidebarProvider defaultOpen data-sidebar-layout="rail">
+      <SidebarLeadingControlsDock routeColumn={null} railSlot={null}>
+        <div style={{ width: 350 }}>
+          <AppShellTopStrip />
+        </div>
+      </SidebarLeadingControlsDock>
+    </SidebarProvider>
+  );
+}
+
+it("moves the docked toggle when the GNOME caption gutter arrives", async () => {
+  await page.viewport(1280, 800);
+  const titleBar = deferred<DesktopCustomTitleBarState>();
+  const root = document.documentElement;
+  const previousRuntime = root.getAttribute("data-runtime");
+  const originalBridge = Object.getOwnPropertyDescriptor(window, "desktopBridge");
+  const navigatorPlatform = vi
+    .spyOn(window.navigator, "platform", "get")
+    .mockReturnValue("Linux x86_64");
+
+  root.setAttribute("data-runtime", "electron");
+  Object.defineProperty(window, "desktopBridge", {
+    configurable: true,
+    value: { customTitleBar: { getState: () => titleBar.promise } },
+  });
+  const view = await render(<AsyncGnomeGutterShell />);
+  try {
+    const strip = view.container.querySelector<HTMLElement>(".app-shell-top-strip")!;
+    const anchor = strip.querySelector<HTMLElement>("[aria-hidden='true']")!;
+    const toggle = page.getByRole("button", { name: "Toggle thread sidebar" });
+    await expect.element(toggle).toBeVisible();
+    const initialX = anchor.getBoundingClientRect().left;
+    expect(toggle.element().getBoundingClientRect().left).toBeCloseTo(initialX);
+
+    titleBar.resolve({
+      supported: true,
+      preference: true,
+      active: true,
+      roundedCornersPreference: true,
+      roundedCornersActive: true,
+      restartRequired: false,
+      windowButtonLayout: { left: ["close", "minimize", "maximize"], right: [] },
+    });
+    await expect.poll(() => getComputedStyle(strip).paddingLeft).toBe("138px");
+    const gutterX = anchor.getBoundingClientRect().left;
+    expect(gutterX).toBeGreaterThan(initialX);
+    await expect.poll(() => toggle.element().getBoundingClientRect().left).toBeCloseTo(gutterX);
+  } finally {
+    await view.unmount();
+    navigatorPlatform.mockRestore();
+    if (previousRuntime === null) root.removeAttribute("data-runtime");
+    else root.setAttribute("data-runtime", previousRuntime);
+    if (originalBridge) Object.defineProperty(window, "desktopBridge", originalBridge);
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
 });

@@ -182,15 +182,37 @@ describe("remote negotiation failures", () => {
     });
   });
 
-  it("keeps transient failures and cooldown responses retryable without exposing error text", async () => {
-    await withRemoteNegotiation(new Error("private transport detail"), async ({ url, dials }) => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await fetch(url, { headers: ownerHeaders });
-        expect(response.status).toBe(503);
-        expect(await response.text()).toBe("Remote host unavailable");
-      }
-      expect(dials()).toBe(1);
-    });
+  it("advertises the host cooldown and avoids redialing before it expires", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await withRemoteNegotiation(new Error("private transport detail"), async ({ url, dials }) => {
+        const negotiate = () => fetch(url, { headers: ownerHeaders });
+        for (const seconds of [1, 2, 4, 8, 16, 32, 60]) {
+          const response = await negotiate();
+          expect(response.status).toBe(503);
+          expect(response.headers.get("retry-after")).toBe(String(seconds));
+          expect(response.headers.get("access-control-expose-headers")).toBe("Retry-After");
+          expect(await response.text()).toBe("Remote host unavailable");
+          if (seconds < 60) vi.setSystemTime(Date.now() + seconds * 1_000);
+        }
+        expect(dials()).toBe(7);
+
+        vi.setSystemTime(Date.now() + 59_000);
+        const coolingDown = await negotiate();
+        expect(coolingDown.status).toBe(503);
+        expect(coolingDown.headers.get("retry-after")).toBe("1");
+        expect(await coolingDown.text()).toBe("Remote host unavailable");
+        expect(dials()).toBe(7);
+
+        vi.setSystemTime(Date.now() + 1_000);
+        const retried = await negotiate();
+        expect(retried.headers.get("retry-after")).toBe("60");
+        expect(await retried.text()).toBe("Remote host unavailable");
+        expect(dials()).toBe(8);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("pauses the real renderer transport at this HTTP route and resumes through a fresh authenticated stream", async () => {

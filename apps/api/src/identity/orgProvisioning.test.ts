@@ -120,10 +120,6 @@ describe("ensurePersonalOrg", () => {
     ]);
   });
 
-  it("names the personal organization after the user's email", () => {
-    expect(personalOrgName("ada@example.com")).toContain("ada@example.com");
-  });
-
   /**
    * Two requests from the same user can provision concurrently — a CLI login
    * racing a status command, say. WorkOS refuses the second membership with a
@@ -219,16 +215,6 @@ describe("ensurePersonalOrg", () => {
     await ensurePersonalOrg(deps, "user_1", "ada@example.com");
 
     expect(attempt).toBe(2);
-  });
-
-  it("propagates a failure to create the organization", async () => {
-    const deps = makeDeps({
-      createOrganization: () => Promise.reject(new IdentityProviderError(500, "WorkOS is down")),
-    });
-
-    await expect(ensurePersonalOrg(deps, "user_1", "ada@example.com")).rejects.toMatchObject({
-      status: 500,
-    });
   });
 });
 

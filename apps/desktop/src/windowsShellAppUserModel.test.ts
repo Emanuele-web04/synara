@@ -3,16 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   nativeWindowHandleToHwnd,
   windowsShellAppUserModelHelperName,
-  windowsShellIconResource,
   WINDOWS_SHELL_APPUSERMODEL_SOURCE,
   WINDOWS_SHELL_HELPER_TIMEOUT_MS,
 } from "./windowsShellAppUserModel";
 
 describe("windowsShellAppUserModel", () => {
-  it("formats a shell icon resource with an explicit index", () => {
-    expect(windowsShellIconResource("C:\\icons\\app.ico", 0)).toBe("C:\\icons\\app.ico,0");
-  });
-
   it("reads a 64-bit HWND from Electron's native handle buffer", () => {
     const handle = Buffer.alloc(8);
     handle.writeBigUInt64LE(0x00000000ffff1234n, 0);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   INLINE_VISUAL_CONTENT_SECURITY_POLICY,
+  buildHtmlFilePreviewDocument,
   buildInlineVisualDocument,
   clampInlineVisualHeight,
   readInlineVisualEmbedIds,
@@ -63,6 +64,34 @@ describe("buildInlineVisualDocument", () => {
     expect(style).toContain("--foreground:red/stylescriptalert(1)/script;");
     expect(style).not.toContain("--Bad Name");
     expect(document.match(/<\/style>/g)).toHaveLength(1);
+  });
+});
+
+describe("buildHtmlFilePreviewDocument", () => {
+  it.each([
+    ["a leading script", "<script>fetch('https://example.com')</script><p>page</p>"],
+    [
+      "its own doctype",
+      "<!DOCTYPE html><html><head><title>Demo</title></head><body><h1>Hi</h1></body></html>",
+    ],
+    ["a UTF-8 BOM and doctype", "\uFEFF<!doctype html><p>bom</p>"],
+    ["a bare fragment", "<div>fragment</div>"],
+  ])("puts the CSP before every file byte when the HTML has %s", (_case, html) => {
+    const document = buildHtmlFilePreviewDocument(html);
+    const policyAt = document.indexOf(
+      `<meta http-equiv="Content-Security-Policy" content="${INLINE_VISUAL_CONTENT_SECURITY_POLICY}">`,
+    );
+    const bodyWithoutDoctype = html.replace(/^\uFEFF?\s*<!doctype[^>]*>/i, "");
+    const fileAt = document.lastIndexOf(bodyWithoutDoctype);
+
+    expect(document.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
+      true,
+    );
+    expect(policyAt).toBeGreaterThan(-1);
+    expect(fileAt).toBeGreaterThan(policyAt);
+    expect(document.match(/<!doctype/gi)).toHaveLength(1);
+    // Standalone file previews preserve the document's own styling without chat theme CSS.
+    expect(document).not.toContain("synara-visual-theme");
   });
 });
 

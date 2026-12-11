@@ -2,7 +2,7 @@
 // Purpose: Time-window recap for the Inbox from Synara's local projection DB:
 // prompts, chats, turns, agent run time and token deltas per slot, plus the
 // window's top projects and models. Shares the token SQL with profileStats.ts.
-// Layer: server stats query service (SqlClient). Available in Stable and Beta.
+// Layer: server stats query service (SqlClient). Available in all builds.
 
 import {
   type ProviderKind,

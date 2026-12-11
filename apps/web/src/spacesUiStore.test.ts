@@ -3,6 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSpacesUiStore } from "./spacesUiStore";
 
+const reconcile = (snapshotSequence: number, activeSpaceIds: ReadonlySet<SpaceId>) =>
+  useSpacesUiStore.getState().reconcile({
+    activeSpaceIds,
+    snapshotSequence,
+    projectSpaceById: new Map(),
+    threadProjectById: new Map(),
+  });
+
 describe("spacesUiStore", () => {
   beforeEach(() => {
     const entries = new Map<string, string>();
@@ -70,14 +78,6 @@ describe("spacesUiStore", () => {
   it("keeps an optimistic selection until a non-lagging snapshot can judge it", () => {
     const createdSpaceId = SpaceId.makeUnsafe("space-created");
     useSpacesUiStore.getState().setOptimisticActiveSpaceId(createdSpaceId, 12);
-
-    const reconcile = (snapshotSequence: number, activeSpaceIds: ReadonlySet<SpaceId>) =>
-      useSpacesUiStore.getState().reconcile({
-        activeSpaceIds,
-        snapshotSequence,
-        projectSpaceById: new Map(),
-        threadProjectById: new Map(),
-      });
 
     reconcile(11, new Set());
     expect(useSpacesUiStore.getState().activeSpaceId).toBe(createdSpaceId);

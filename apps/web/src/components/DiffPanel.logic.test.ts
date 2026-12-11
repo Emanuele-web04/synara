@@ -10,12 +10,9 @@ import {
   resolveDiffChangeMarkers,
   DIFF_CHANGE_MARKER_HEIGHT_PX,
   isStaleDiffTurnSelection,
-  resolveDiffPanelGitStatusQueriesEnabled,
   resolveDiffPanelPickerLabel,
-  resolveDiffPanelQueriesEnabled,
   resolveDiffPanelRepoLiveRefresh,
   resolveDiffPanelRepoLiveRefetchIntervalMs,
-  resolveDiffPanelScopeCountQueriesEnabled,
   resolveDiffPanelScopeFileCounts,
   resolveDiffPanelScopePickerValue,
   resolveDiffPanelThread,
@@ -127,42 +124,6 @@ describe("resolveDiffPanelThread", () => {
 });
 
 describe("diff panel view source helpers", () => {
-  it("gates diff queries when the pane is hidden or collapsed", () => {
-    expect(resolveDiffPanelQueriesEnabled({ diffOpen: true, queriesEnabled: true })).toBe(true);
-    expect(resolveDiffPanelQueriesEnabled({ diffOpen: true, queriesEnabled: false })).toBe(false);
-    expect(resolveDiffPanelQueriesEnabled({ diffOpen: false, queriesEnabled: true })).toBe(false);
-    expect(
-      resolveDiffPanelScopeCountQueriesEnabled({ queriesEnabled: true, scopePickerOpen: false }),
-    ).toBe(false);
-    expect(
-      resolveDiffPanelScopeCountQueriesEnabled({ queriesEnabled: true, scopePickerOpen: true }),
-    ).toBe(true);
-  });
-
-  it("only enables git status work for repo diffs with a cwd", () => {
-    expect(
-      resolveDiffPanelGitStatusQueriesEnabled({
-        queriesEnabled: true,
-        activeCwd: "/repo",
-        diffViewKind: "repo",
-      }),
-    ).toBe(true);
-    expect(
-      resolveDiffPanelGitStatusQueriesEnabled({
-        queriesEnabled: true,
-        activeCwd: "/repo",
-        diffViewKind: "turn",
-      }),
-    ).toBe(false);
-    expect(
-      resolveDiffPanelGitStatusQueriesEnabled({
-        queriesEnabled: true,
-        activeCwd: null,
-        diffViewKind: "repo",
-      }),
-    ).toBe(false);
-  });
-
   it("only surfaces scope file counts for the active scope until the picker opens", () => {
     expect(
       resolveDiffPanelScopeFileCounts({
@@ -309,17 +270,6 @@ describe("diff panel view source helpers", () => {
         "0123456789abcdef0123456789abcdef01234567",
       ),
     ).toBe("vs 0123456");
-  });
-
-  it("surfaces a ref scope file count in the picker badges", () => {
-    expect(
-      resolveDiffPanelScopeFileCounts({
-        viewSource: { kind: "repo", scope: "ref" },
-        activeScopeFileCount: 4,
-        scopePickerOpen: false,
-        pickerScopeCounts: {},
-      }),
-    ).toEqual({ ref: 4 });
   });
 
   it("detects stale turn selections and resolves summaries without fallback", () => {

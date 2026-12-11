@@ -29,7 +29,6 @@ import {
   ServerSettings as ServerSettingsSchema,
   ServerSettingsPatch as ServerSettingsPatchSchema,
   ServerUpdateSettingsInput,
-  MAX_SOURCE_CONTROL_CUSTOM_INSTRUCTIONS_LENGTH,
 } from "@synara/contracts";
 
 const serverConfigLayer = ServerConfig.layerTest(process.cwd(), {
@@ -103,8 +102,27 @@ describe("ServerSettingsService", () => {
     },
   );
 
-  it("defaults keep awake to off", () => {
-    expect(Schema.decodeSync(ServerSettingsSchema)({}).keepAwakeMode).toBe("off");
+  it("persists the turn inactivity policy across restart", async () => {
+    const value = await runWithSettings(
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsService;
+        const config = yield* ServerConfig;
+        yield* service.start;
+        yield* service.updateSettings({ turnIdleTimeout: "off" });
+        return yield* Effect.gen(function* () {
+          const fresh = yield* ServerSettingsService;
+          yield* fresh.start;
+          return (yield* fresh.getSettingsView).turnIdleTimeout;
+        }).pipe(
+          Effect.provide(
+            ServerSettingsLive.pipe(
+              Layer.provide(Layer.merge(NodeServices.layer, Layer.succeed(ServerConfig, config))),
+            ),
+          ),
+        );
+      }),
+    );
+    expect(value).toBe("off");
   });
 
   it("defaults provider priority on and persists an opt-out across restart", async () => {
@@ -130,57 +148,6 @@ describe("ServerSettingsService", () => {
     );
     expect(settings.lowerProviderProcessPriority).toBe(false);
   });
-  it("defaults legacy writing settings and validates style and instruction length", () => {
-    expect(Schema.decodeSync(ServerSettingsSchema)({})).toMatchObject({
-      sourceControlWritingStyle: "repository",
-      sourceControlCustomInstructions: "",
-    });
-    expect(() =>
-      Schema.decodeUnknownSync(ServerSettingsPatchSchema)({ sourceControlWritingStyle: "unknown" }),
-    ).toThrow();
-    expect(() =>
-      Schema.decodeSync(ServerSettingsPatchSchema)({
-        sourceControlCustomInstructions: "x".repeat(
-          MAX_SOURCE_CONTROL_CUSTOM_INSTRUCTIONS_LENGTH + 1,
-        ),
-      }),
-    ).toThrow();
-  });
-
-  it("enables git attribution by default and validates its patch", () => {
-    expect(Schema.decodeSync(ServerSettingsSchema)({}).gitAttributionEnabled).toBe(true);
-    expect(
-      Schema.decodeSync(ServerSettingsSchema)({ gitAttributionEnabled: false })
-        .gitAttributionEnabled,
-    ).toBe(false);
-    expect(() =>
-      Schema.decodeUnknownSync(ServerSettingsPatchSchema)({ gitAttributionEnabled: "no" }),
-    ).toThrow();
-  });
-
-  it("persists a disabled git attribution setting across a service restart", async () => {
-    const result = await runWithSettings(
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsService;
-        const config = yield* ServerConfig;
-        yield* service.start;
-        yield* service.updateSettings({ gitAttributionEnabled: false });
-        return yield* Effect.gen(function* () {
-          const restarted = yield* ServerSettingsService;
-          yield* restarted.start;
-          return yield* restarted.getSettings;
-        }).pipe(
-          Effect.provide(
-            ServerSettingsLive.pipe(
-              Layer.provide(Layer.merge(NodeServices.layer, Layer.succeed(ServerConfig, config))),
-            ),
-          ),
-        );
-      }),
-    );
-    expect(result.gitAttributionEnabled).toBe(false);
-  });
-
   it("persists writing style and custom instructions across a service restart", async () => {
     const result = await runWithSettings(
       Effect.gen(function* () {
@@ -211,22 +178,6 @@ describe("ServerSettingsService", () => {
     });
   });
 
-  it("persists keepAwakeMode and reloads it", async () => {
-    const result = await runWithSettings(
-      Effect.gen(function* () {
-        const service = yield* ServerSettingsService;
-        const { settingsPath } = yield* ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        yield* service.start;
-        const updated = yield* service.updateSettings({ keepAwakeMode: "agent" });
-        const raw = yield* fs.readFileString(settingsPath);
-        return { updated, parsed: JSON.parse(raw) as unknown };
-      }),
-    );
-
-    expect(result.updated.keepAwakeMode).toBe("agent");
-    expect(result.parsed).toMatchObject({ settings: { keepAwakeMode: "agent" } });
-  });
   it("persists updates and reloads them", async () => {
     const result = await runWithSettings(
       Effect.gen(function* () {
@@ -1182,16 +1133,5 @@ describe("gateBetaOnlyProviders", () => {
     };
     const projected = resolveTextGenerationProvider(gateBetaOnlyProviders(settings, ompGatedOff));
     expect(projected.textGenerationModelSelection.provider).not.toBe("omp");
-  });
-});
-
-describe("providerDisabledSettingsMessage", () => {
-  it("points Beta-only providers at Synara Beta instead of Settings", () => {
-    expect(providerDisabledSettingsMessage("omp", () => false)).toBe(
-      "Oh My Pi is available in Synara Beta.",
-    );
-    expect(providerDisabledSettingsMessage("codex", (f) => f !== "omp")).toBe(
-      "Codex is disabled in Settings > Providers.",
-    );
   });
 });

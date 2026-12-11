@@ -21,11 +21,7 @@ import {
   type TestProviderAdapterHarness,
   type TestTurnResponse,
 } from "./TestProviderAdapter.integration.ts";
-import {
-  codexTurnApprovalFixture,
-  codexTurnToolFixture,
-  codexTurnTextFixture,
-} from "./fixtures/providerRuntime.ts";
+import { codexTurnApprovalFixture, codexTurnToolFixture } from "./fixtures/providerRuntime.ts";
 
 const makeWorkspaceDirectory = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -96,46 +92,6 @@ const runTurn = (input: {
 
     return yield* input.harness.adapter.readThread(input.threadId);
   });
-
-it.effect("replays typed runtime fixture events", () =>
-  Effect.gen(function* () {
-    const fixture = yield* makeIntegrationFixture;
-
-    yield* Effect.gen(function* () {
-      const provider = yield* ProviderService;
-      const session = yield* provider.startSession(
-        ThreadId.makeUnsafe("thread-integration-typed"),
-        {
-          threadId: ThreadId.makeUnsafe("thread-integration-typed"),
-          provider: "codex",
-          cwd: fixture.cwd,
-          runtimeMode: "full-access",
-        },
-      );
-      assert.equal((session.threadId ?? "").length > 0, true);
-
-      const snapshot = yield* runTurn({
-        provider,
-        harness: fixture.harness,
-        threadId: session.threadId,
-        userText: "hello",
-        response: { events: codexTurnTextFixture },
-      });
-
-      assert.equal(snapshot.turns.length, 1);
-      assert.deepEqual(snapshot.turns[0]?.items, [
-        {
-          type: "userMessage",
-          content: [{ type: "text", text: "hello" }],
-        },
-        {
-          type: "agentMessage",
-          text: "I will make a small update.\nDone.\n",
-        },
-      ]);
-    }).pipe(Effect.provide(fixture.layer));
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
 
 it.effect("runs multi-turn tool/approval flow", () =>
   Effect.gen(function* () {

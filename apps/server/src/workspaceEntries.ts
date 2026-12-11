@@ -7,6 +7,8 @@ import { runProcess } from "./processRunner";
 import {
   FilesystemBrowseInput,
   FilesystemBrowseResult,
+  FilesystemCreateFolderInput,
+  FILESYSTEM_PATH_MAX_LENGTH,
   ProjectDiscoverScriptsInput,
   ProjectDiscoverScriptsResult,
   ProjectDirectoryEntry,
@@ -20,6 +22,8 @@ import {
   ProjectPrewarmSearchIndexResult,
   ProjectResolveWorkspaceFileReferencesInput,
   ProjectResolveWorkspaceFileReferencesResult,
+  ProjectResolveEntryInput,
+  ProjectResolveEntryResult,
   ProjectSearchContentInput,
   ProjectSearchContentResult,
   ProjectSearchEntriesInput,
@@ -35,6 +39,7 @@ import {
   isWindowsAbsolutePath,
   isWorkspaceRelativePathSafe,
 } from "@synara/shared/path";
+import { normalizeProjectDirectoryName } from "@synara/shared/projectDirectoryName";
 import { normalizeWorkspaceEntrySearchQuery } from "@synara/shared/searchQuery";
 import { resolveRealPathWithinRoot } from "./workspace/realPathContainment";
 
@@ -165,7 +170,11 @@ function scoreSubsequenceMatch(value: string, query: string): number | null {
   return null;
 }
 
-function scoreEntry(entry: SearchableWorkspaceEntry, query: string): number | null {
+function scoreEntry(
+  entry: SearchableWorkspaceEntry,
+  query: string,
+  slashQuery = query ? `/${query}` : "",
+): number | null {
   if (!query) {
     return entry.kind === "directory" ? 0 : 1;
   }
@@ -187,7 +196,7 @@ function scoreEntry(entry: SearchableWorkspaceEntry, query: string): number | nu
   }
 
   if (normalizedPath.startsWith(query)) return 1000;
-  if (normalizedPath.includes(`/${query}`)) return 1001;
+  if (normalizedPath.includes(slashQuery)) return 1001;
   if (normalizedPath.includes(query)) return 1002;
 
   const pathFuzzyScore = scoreSubsequenceMatch(normalizedPath, query);
@@ -242,6 +251,22 @@ function insertRankedEntry(
 ): void {
   if (limit <= 0) {
     return;
+  }
+
+  // O(1) fast-reject when the top-K buffer is already full and the candidate
+  // cannot beat the current worst kept entry (avoids binary search + localeCompare).
+  if (rankedEntries.length >= limit) {
+    const worst = rankedEntries[limit - 1]!;
+    if (candidate.score > worst.score) return;
+    if (candidate.score === worst.score) {
+      if (candidate.entry.depth > worst.entry.depth) return;
+      if (
+        candidate.entry.depth === worst.entry.depth &&
+        candidate.entry.path.localeCompare(worst.entry.path) >= 0
+      ) {
+        return;
+      }
+    }
   }
 
   const insertionIndex = findInsertionIndex(rankedEntries, candidate);
@@ -574,42 +599,39 @@ async function buildWorkspaceIndexFromGit(cwd: string): Promise<WorkspaceIndex |
     return null;
   }
 
-  const listedFiles = await runProcess(
-    "git",
-    [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      "ls-files",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "-z",
-    ],
-    {
+  // `--cached` keeps listing tracked files that were deleted from disk but not
+  // staged (e.g. an agent's `rm`), so they would show up in search and open to
+  // ENOENT. Run both `git ls-files` queries concurrently to halve subprocess latency.
+  const [listedFiles, deletedFiles] = await Promise.all([
+    runProcess(
+      "git",
+      [
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+      ],
+      {
+        cwd,
+        allowNonZeroExit: true,
+        timeoutMs: 20_000,
+        maxBufferBytes: 16 * 1024 * 1024,
+        outputMode: "truncate",
+      },
+    ).catch(() => null),
+    runProcess("git", [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--deleted", "-z"], {
       cwd,
       allowNonZeroExit: true,
       timeoutMs: 20_000,
       maxBufferBytes: 16 * 1024 * 1024,
       outputMode: "truncate",
-    },
-  ).catch(() => null);
+    }).catch(() => null),
+  ]);
   if (!listedFiles || listedFiles.code !== 0) {
     return null;
   }
-
-  // `--cached` keeps listing tracked files that were deleted from disk but not
-  // staged (e.g. an agent's `rm`), so they would show up in search and open to
-  // ENOENT. Drop them, and fall back to the filesystem walk if this listing fails.
-  const deletedFiles = await runProcess(
-    "git",
-    [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--deleted", "-z"],
-    {
-      cwd,
-      allowNonZeroExit: true,
-      timeoutMs: 20_000,
-      maxBufferBytes: 16 * 1024 * 1024,
-      outputMode: "truncate",
-    },
-  ).catch(() => null);
   if (!deletedFiles || deletedFiles.code !== 0 || deletedFiles.stdoutTruncated) {
     return null;
   }
@@ -840,15 +862,30 @@ function resolveBrowseTarget(input: FilesystemBrowseInput): string {
     throw new Error("Windows-style paths are only supported on Windows.");
   }
 
-  if (!isExplicitRelativePath(input.partialPath)) {
-    return path.resolve(expandHomePath(input.partialPath));
-  }
-
-  if (!input.cwd) {
+  if (!input.cwd && isExplicitRelativePath(input.partialPath)) {
     throw new Error("Relative filesystem browse paths require a current project.");
   }
 
-  return path.resolve(expandHomePath(input.cwd), input.partialPath);
+  return path.resolve(
+    input.cwd ? expandHomePath(input.cwd) : "",
+    expandHomePath(input.partialPath),
+  );
+}
+
+/** Picker mutation: one new child of an existing absolute parent, never mkdir -p. */
+export async function createWorkspaceFolder({
+  parentPath,
+  name,
+}: FilesystemCreateFolderInput): Promise<string> {
+  if (!path.isAbsolute(parentPath) || normalizeProjectDirectoryName(name) !== name) {
+    throw new Error("Choose an absolute parent folder and a valid folder name.");
+  }
+  const fullPath = path.join(parentPath, name);
+  if (fullPath.length + 1 > FILESYSTEM_PATH_MAX_LENGTH) {
+    throw new Error("The folder path is too long to browse.");
+  }
+  await fs.mkdir(fullPath);
+  return fullPath;
 }
 
 export async function browseWorkspaceEntries(
@@ -886,6 +923,7 @@ export async function searchWorkspaceEntries(
 ): Promise<ProjectSearchEntriesResult> {
   const index = await getWorkspaceIndex(input.cwd);
   const normalizedQuery = normalizeWorkspaceEntrySearchQuery(input.query);
+  const slashQuery = normalizedQuery ? `/${normalizedQuery}` : "";
   const limit = Math.max(0, Math.floor(input.limit));
   const rankedEntries: RankedWorkspaceEntry[] = [];
   let matchedEntryCount = 0;
@@ -895,7 +933,7 @@ export async function searchWorkspaceEntries(
       continue;
     }
 
-    const score = scoreEntry(entry, normalizedQuery);
+    const score = scoreEntry(entry, normalizedQuery, slashQuery);
     if (score === null) {
       continue;
     }
@@ -918,7 +956,7 @@ const CONTENT_SEARCH_MIN_QUERY_LENGTH = PROJECT_SEARCH_CONTENT_MIN_QUERY_LENGTH;
 const CONTENT_SEARCH_MAX_FILE_BYTES = 512 * 1024;
 const CONTENT_SEARCH_MAX_MATCHES_PER_FILE = 5;
 const CONTENT_SEARCH_TIME_BUDGET_MS = 4_000;
-const CONTENT_SEARCH_LINE_READ_CONCURRENCY = 8;
+const CONTENT_SEARCH_LINE_READ_CONCURRENCY = 24;
 const CONTENT_SEARCH_MAX_LINE_LENGTH = PROJECT_SEARCH_CONTENT_MAX_LINE_LENGTH;
 
 // A file is treated as binary when its first 8 KiB contains a null byte.
@@ -962,37 +1000,36 @@ async function searchFileContent(
       return null;
     }
 
-    const sniffLength = Math.min(stats.size, CONTENT_SEARCH_BINARY_SNIFF_BYTES);
-    const sniffBuffer = Buffer.alloc(sniffLength);
-    await fileHandle.read(sniffBuffer, 0, sniffLength, 0);
-    if (sniffBuffer.includes(0)) {
+    // Read the bounded file in one pre-sized buffer using the size we already
+    // stat'd, avoiding fileHandle.readFile()'s redundant internal fstat + chunk
+    // concatenation, and sniff its prefix in memory.
+    const buffer = Buffer.allocUnsafe(stats.size);
+    let bytesRead = 0;
+    while (bytesRead < stats.size) {
+      const result = await fileHandle.read(buffer, bytesRead, stats.size - bytesRead, bytesRead);
+      if (result.bytesRead === 0) break;
+      bytesRead += result.bytesRead;
+    }
+    const contentBuffer = bytesRead === stats.size ? buffer : buffer.subarray(0, bytesRead);
+    const sniffEnd = Math.min(contentBuffer.length, CONTENT_SEARCH_BINARY_SNIFF_BYTES);
+    if (contentBuffer.subarray(0, sniffEnd).includes(0)) {
       return null;
     }
 
-    const contents = await fileHandle.readFile("utf8");
-    // Whole-file miss check before the line split: most files don't contain
-    // the query at all, and skipping the split + per-line scan cuts 50-68% off
-    // scan cost for typical queries (measured on this repo). The pathological
-    // case — a query matching a third of all files — pays ~36% extra on the
-    // files it hits, but the overall collect limit stops the scan after a
-    // handful of such files anyway.
+    const contents = contentBuffer.toString("utf8");
     if (!contents.toLowerCase().includes(normalizedQuery)) {
       return [];
     }
     const lines = contents.split("\n");
     const matches: ContentSearchMatch[] = [];
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      if (!line) continue;
+    for (const [index, line] of lines.entries()) {
       if (!line.toLowerCase().includes(normalizedQuery)) continue;
       matches.push({
         path: relativePath,
         lineNumber: index + 1,
         lineText: buildContentLineText(line),
       });
-      if (matches.length >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) {
-        break;
-      }
+      if (matches.length >= CONTENT_SEARCH_MAX_MATCHES_PER_FILE) break;
     }
     return matches;
   } catch {
@@ -1172,6 +1209,45 @@ export async function resolveWorkspaceFileBySuffix(input: {
     relativePaths: [input.relativePath],
   });
   return result.relativePaths[0] ?? null;
+}
+
+// Stat-only probe used before the dock opens a file tab. Absolute references
+// are probed directly (the preview grant already stats them); relative ones
+// stay contained by the workspace root returning "missing" when they escape.
+export async function resolveWorkspaceEntry(
+  input: ProjectResolveEntryInput,
+): Promise<ProjectResolveEntryResult> {
+  const requestedPath = input.path.trim();
+  if (requestedPath.length === 0) {
+    return { kind: "missing" };
+  }
+
+  let absolutePath: string;
+  if (path.isAbsolute(requestedPath) || isWindowsAbsolutePath(requestedPath)) {
+    absolutePath = requestedPath;
+  } else {
+    if (!input.cwd) {
+      throw new Error("A workspace is required to resolve a relative entry.");
+    }
+    const workspaceRoot = path.resolve(input.cwd);
+    try {
+      const target = resolveDirectoryWithinRoot(workspaceRoot, requestedPath);
+      const realTarget = await resolveRealPathWithinRoot(workspaceRoot, target);
+      if (realTarget === null) return { kind: "missing" };
+      absolutePath = realTarget;
+    } catch {
+      return { kind: "missing" };
+    }
+  }
+
+  const stat = await fs.stat(absolutePath).catch(() => null);
+  if (!stat) {
+    return { kind: "missing" };
+  }
+  if (stat.isDirectory()) {
+    return { kind: "directory" };
+  }
+  return stat.isFile() ? { kind: "file" } : { kind: "missing" };
 }
 
 export async function discoverProjectScripts(

@@ -14,6 +14,7 @@ const required = [
   "apps/server/dist/compactDatabase.mjs",
   "apps/server/dist/runtimeDependencySmoke.mjs",
   "apps/server/dist/languageWorker.mjs",
+  "apps/server/dist/editorDiscoveryWorker.mjs",
   "apps/server/dist/client/index.html",
   "apps/server/dist/device-helper/build.sh",
 ];
@@ -23,6 +24,7 @@ const buildVariables = [
   "SYNARA_SERVER_SOURCEMAP",
   "SYNARA_DESKTOP_SOURCEMAP",
   "SYNARA_STABLE_ACCOUNT_URL",
+  "SYNARA_STABLE_ACCOUNT_ISSUER",
   "VITE_WS_URL",
 ];
 export const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");

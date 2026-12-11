@@ -182,7 +182,7 @@ export function ShareProfileButton({ handle, title }: { handle: string; title: s
               <img
                 key={choice}
                 src={imagePath(choice)}
-                alt={`${selected.label} image of @${handle}`}
+                alt={`${selected.label} for @${handle}`}
                 className="max-h-full max-w-full rounded-lg object-contain shadow-sm"
               />
             )}

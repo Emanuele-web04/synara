@@ -1,24 +1,83 @@
 ---
 title: Import Codex and Claude projects
-description: Bring local Codex and Claude Code projects and conversation history into Synara while preserving the source sessions.
+description: Bring local Codex and Claude Code projects and conversations into Synara without changing the originals.
 ---
 
-Synara 0.9.0 can discover projects and conversations from local Codex and Claude Code data. Open **Import projects** from the project-import entry point on the landing page or introductory announcement.
+Synara can import your local Codex and Claude Code projects and conversations. Open the command palette and choose **Import projects from…** for many projects, or **Import thread** for one chat. When Codex or Claude Code is connected during first-run setup, Synara also offers an import step.
 
-## Choose the source and conversations
+## What happens when you import
 
-Select Codex, Claude Code or both. Every enabled account of the selected providers is scanned; conversations from an additional account show its name and are copied into that same account. Scan the available local history, search the results and review the selected projects and sessions. Discovered selectable items start selected; deselect anything you do not want. Enable the archived-session option if those conversations should be included.
+- A project links its existing folder. Nothing is moved or created on disk.
+- Each conversation becomes an independent copy in Synara. Source history is preserved: the original is never resumed, changed, moved or deleted.
+- The copy continues with the account it was found in, unless you choose another one.
+- Imported chats start in approval-required mode.
+- Importing the same conversation again opens the chat Synara already has.
 
-The scan depends on accessible local provider data. A provider being authenticated does not guarantee that another machine's history is available locally. Review source errors before treating an empty result as an empty account.
+## Continue with another account
 
-## Confirm the project folder
+A Claude Code chat can continue with any enabled Claude Code account: Synara makes the copy next to the original and then moves it into that account's history. Synara saves new Codex copies in its own storage, so they do not appear in the source Codex history. A Codex chat can only continue with an account that reads the same source history folder. The original is never moved, and the first-run import step always keeps the account a chat was found in.
 
-Use the original project folder when it still exists. If the repository moved or the original folder is missing, choose the current workspace folder. Synara preserves the imported task context while assigning the destination; this is not a Git clone or a request to overwrite repository files.
+## Import projects
 
-## Import and recover
+Scanning starts when the dialog opens. Choose **Refresh** to scan again.
 
-Choose **Import selected** and watch the per-item progress. You can stop the remaining queue and retry failed items. Completed imports keep their recorded identity so retry does not duplicate successful work.
+### Accounts
 
-Synara copies provider-session state for continuation instead of resuming directly into the original source session. Source history is preserved, including completed legacy turns. This does not promise that every historical attachment or provider-internal artifact can be reconstructed.
+The left side lists each Codex and Claude Code account with its history folder and conversation count. Uncheck an account to hide its conversations and leave them out of the import.
 
-Open an imported conversation, review its history and workspace, and check the chosen provider before continuing. See [Providers](/docs/getting-started/providers) for executable/authentication setup and [Organize & navigate](/docs/features/organize) for arranging imported tasks.
+- A disabled account shows **Account disabled · Enable**.
+- Scan errors show on the account's row.
+- Accounts that read the same history show **same history as …**. Their conversations are listed once.
+- When another account can continue the copies from an account's history, its row shows **Continues with …**. Pick an account there and every chat imported from that history in this run continues with it.
+- For very large histories, only the newest 2,000 conversations are read. The row says so.
+
+### Projects
+
+Search by project name or folder. You can also paste a conversation ID, `claude --resume <id>`, `codex resume <id>` or a transcript path to jump to the project that holds it.
+
+| View     | Shows                                                       |
+| -------- | ----------------------------------------------------------- |
+| Recent   | Projects active in the last 30 days                         |
+| All      | Every project. Older ones appear under an **Older** divider |
+| Archived | Also includes archived conversations                        |
+
+Projects are sorted by most recent activity. Synara preselects projects active in the last 30 days that hold at least one conversation not yet imported.
+
+Each project shows **New project**, **Adds to** an existing Synara project, or **Already imported**. If the folder moved, the project shows **folder moved** and a **Locate folder** button. Synara suggests a folder only when it finds exactly one likely match. Without a new location, the history still imports with the original folder.
+
+Expand a project to see its conversations, 20 at a time. Selecting a whole project imports all of its conversations, including ones not shown yet. You can uncheck single conversations.
+
+### Run the import
+
+Choose **Import N projects**. Progress shows as **Importing X of Y**, and **Stop after current** ends the run after the current item. The dialog stays open until the run finishes. Failed items are listed afterwards, and **Retry failed** retries only those.
+
+## Import one chat
+
+Open the command palette and choose **Import thread**. Type or paste any of these:
+
+- a session or thread ID
+- `claude --resume <id>`, `claude -r <id>` or `codex resume <id>`
+- the full path to a transcript file
+- words from the conversation title
+
+Leave the field empty to see recent conversations. When one conversation matches, a card shows its account, folder and project. If another account can continue the copy, the account row shows **Continues with …**. Choose **Change** to put it in another Synara project whose folder contains the conversation. Press Enter to import it and open the chat.
+
+- If the same ID exists in several accounts, each account gets its own row.
+- If the folder moved, choose **Locate folder** or **History only**.
+- If the conversation is already imported, choose **Open chat**.
+
+You don't need a project open first, and you never need to pick an account.
+
+For Cursor, Droid, OpenCode and Oh My Pi, choose **Other agents** on the same page. There you pick an account and paste a session ID. The chat is created in the active project and resumes that session.
+
+## First-run setup
+
+When Codex or Claude Code is connected, a step after **Agents** shows your accounts and the recommended projects. Choose **Import N recent projects**, **Choose which** to open the full dialog, or **Not now**. The step is skipped when no projects are found. Failed imports can be retried and don't stop you from continuing.
+
+## Limits
+
+- Cloud-only conversations can't be imported.
+- Imported history shows text messages. Choose **Load earlier messages** at the top of the chat to read older ones. Tool activity and attachments are not rebuilt.
+- Import reads history on the machine that runs the Synara server.
+
+See [Providers](/docs/getting-started/providers) to set up executables and sign-in, and [Organize & navigate](/docs/features/organize) to arrange imported chats.

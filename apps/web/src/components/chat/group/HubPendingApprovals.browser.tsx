@@ -105,17 +105,25 @@ describe("HubPendingApprovals", () => {
     }
   });
 
-  it("includes a new thread in the hub before the member index refreshes", async () => {
-    const screen = await render(
+  it("finds a new worker before indexing, and hands its approval display to the open pane", async () => {
+    const onOpenThread = vi.fn();
+    const section = (openWorkerThreadId: ThreadId | null) => (
       <HubPendingApprovals
         threadIds={[]}
         hubProjectId={worker.projectId}
         coordinatorThreadId={ThreadId.makeUnsafe("coordinator")}
-        onOpenThread={vi.fn()}
-      />,
+        openWorkerThreadId={openWorkerThreadId}
+        onOpenThread={onOpenThread}
+      />
     );
+    const screen = await render(section(null));
+    const approval = page.getByText("pwd", { exact: true });
     try {
-      await expect.element(page.getByText("pwd", { exact: true })).toBeInTheDocument();
+      await expect.element(approval).toBeInTheDocument();
+      await screen.rerender(section(workerId));
+      await expect.element(approval).not.toBeInTheDocument();
+      await screen.rerender(section(null));
+      await expect.element(approval).toBeInTheDocument();
     } finally {
       await screen.unmount();
     }

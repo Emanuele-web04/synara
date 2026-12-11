@@ -217,8 +217,6 @@ describe("createActiveTrailStore", () => {
   });
 });
 
-const allFinite = (values: readonly number[]) => values.every((v) => Number.isFinite(v));
-
 describe("computeTrailWindow", () => {
   it("bounds frame work to the viewport with overscan across long histories", () => {
     const geometry = computeTrailGeometry({ count: 1_000 })!;

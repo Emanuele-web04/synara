@@ -1,7 +1,9 @@
 "use client";
 
+import { canvasDockHostId } from "~/rightDockStore.logic";
+
 import { Toast, type ToastObject } from "@base-ui/react/toast";
-import { useMemo, useEffect, useState, type CSSProperties } from "react";
+import { useMemo, useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 import { useParams } from "@tanstack/react-router";
 import { ThreadId, type DesktopDiagnosticIssue } from "@synara/contracts";
 import { reportHandledIssue } from "~/lib/rendererErrorDiagnostics";
@@ -154,6 +156,7 @@ function shouldRenderForActiveThread(
 }
 
 function useVisibleThreadIdsFromRoute(): ReadonlySet<ThreadId> {
+  const canvasWorkId = useParams({ strict: false, select: (params) => params.workId ?? null });
   const activeThreadId = useParams({
     strict: false,
     select: (params) =>
@@ -164,7 +167,10 @@ function useVisibleThreadIdsFromRoute(): ReadonlySet<ThreadId> {
     useMemo(() => selectSplitView(routeSearch.splitViewId ?? null), [routeSearch.splitViewId]),
   );
   const rightDockState = useRightDockStore(
-    useMemo(() => selectRightDockState(activeThreadId), [activeThreadId]),
+    useMemo(
+      () => selectRightDockState(canvasWorkId ? canvasDockHostId(canvasWorkId) : activeThreadId),
+      [activeThreadId, canvasWorkId],
+    ),
   );
 
   return resolveVisibleToastThreadIds({
@@ -188,7 +194,8 @@ function ThreadToastVisibleAutoDismiss({
 }) {
   const paused = pausedProp ?? false;
   const toastId = toast.id;
-  const toastRef = toast.ref;
+  // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
+  const readToastElement = useEffectEvent(() => toast.ref?.current);
   const onNoUndo = toast.data?.archiveUndo?.onNoUndo;
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
@@ -207,7 +214,7 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     const toastHasFocus = () => {
-      const toastElement = toastRef?.current;
+      const toastElement = readToastElement();
       const activeElement = document.activeElement;
       return Boolean(toastElement && activeElement && toastElement.contains(activeElement));
     };
@@ -280,7 +287,7 @@ function ThreadToastVisibleAutoDismiss({
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, toastRef, paused]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused]);
 
   return null;
 }

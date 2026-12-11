@@ -770,3 +770,46 @@ admission policy; 14 exact-target tests, 57 input tests and three tree tests pas
 with the clipping repair. The live serial/parallel tree comparison stays ignored.
 The overlay enumeration regression fails before filtering; all four window-list
 tests and the exact foreground-classification tests pass afterwards.
+
+### Revision 41 verifies the visible AppKit scroll area
+
+The macOS `scroll` tool accepts `require_visible_scroll_area: true` for a
+vertical scroll on a retained `AXTextArea`. The caller supplies its
+`element_token`, exact `pid` and `window_id`, and observed `expected_window_bounds`.
+The driver checks the current Space and window geometry, intersects the document
+with each enclosing `AXScrollArea`, then hit-tests the visible intersection.
+The hit must resolve to the retained text area. Missing or conflicting evidence
+refuses the request before scroll input.
+
+The nearest scroll area gets the first opportunity to perform an advertised AX
+scroll action. A directional scrollbar must still be the area's current
+`AXScrollBar` and belong to that area. Advertised increment, decrement and page
+actions reach AX under their original names. If the area offers no semantic
+action, the wheel route checks the hit before its hover primer and every wheel
+event. A change after possible input stops the gesture with an uncertain effect.
+Confirm movement using a fresh observation.
+
+The arm64 native release tests cover an AppKit document centered below its
+window, nested viewport clipping, fractional coordinates, a missing ancestor,
+a different window, a different hit and the advertised AX action names.
+Run `cargo test --release --locked --target aarch64-apple-darwin -p platform-macos --lib scroll`
+from the patched Rust workspace.
+
+### Revision 42 acquires the foreground application menu
+
+An authorized app-wide bundle invocation can activate its verified process when Accessibility explicitly reports an absent menu bar. The driver verifies the process, bundle and Accessibility element before each menu action. Timeouts and ambiguous ownership refuse the action. The native focus guard owns restoration on this route and preserves user app or Space changes. After any submitted menu action, an error reports uncertain delivery.
+
+### Compact cursor artwork
+
+The stock compact pointer is a tailless arrowhead with rounded corners, a
+graphite fill, a 3-point light rim and a wide, soft halo centred on the
+arrowhead. The halo is a radial gradient with a Gaussian falloff (48-point
+reach, 30% peak opacity), rendered once per color and backing scale and then
+blitted each frame, so it needs no per-frame blur and stays round while the
+arrow leans or stretches. A 2× release paint measured 0.245 ms per frame
+against 0.262 ms for the previous arrow. Synara pushes the theme accent as the
+`fill` and `shadow` channels. A custom fill from Settings replaces the accent
+fill, and a custom rim replaces the white rim. The pressed fill keeps the earlier
+lightening delta. This is an artwork change only and does not bump the native
+protocol revision. Run
+`cargo test --locked -p cursor-overlay --lib` from the patched Rust workspace.

@@ -2,7 +2,7 @@
 // Purpose: Searchable bulk assignment flow for populating an empty Space.
 
 import type { ProjectId } from "@synara/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { Project, Space } from "~/types";
 import { CheckIcon } from "~/lib/icons";
@@ -27,6 +27,18 @@ import {
 import { SearchInput } from "./ui/search-input";
 import { useTranslation } from "~/i18n";
 
+/**
+ * Runs `reset` when the dialog opens or its key changes while open. Adjusted during
+ * render (not in an effect) so no frame shows the previous session's state.
+ */
+function useResetOnOpen(open: boolean, key: string | null, reset: () => void): void {
+  const [seen, setSeen] = useState({ open, key });
+  if (seen.open !== open || seen.key !== key) {
+    setSeen({ open, key });
+    if (open) reset();
+  }
+}
+
 export function SpaceProjectPickerDialog(props: {
   open: boolean;
   targetSpace: Space | null;
@@ -50,15 +62,15 @@ export function SpaceProjectPickerDialog(props: {
   const studioWorkspaceRoot = useWorkspacePathsStore((state) => state.studioWorkspaceRoot);
   const groupsWorkspaceRoot = useWorkspacePathsStore((state) => state.groupsWorkspaceRoot);
 
-  useEffect(() => {
-    if (!props.open) return;
+  const targetSpaceId = props.targetSpace?.id ?? null;
+  // Opening the picker, or retargeting it while open, starts from a clean slate.
+  useResetOnOpen(props.open, targetSpaceId, () => {
     setQuery("");
     setSelectedIds(new Set());
     setSubmitting(false);
     setError(null);
-  }, [props.open, props.targetSpace?.id]);
+  });
 
-  const targetSpaceId = props.targetSpace?.id ?? null;
   /**
    * Everything that could move — i.e. every ordinary project not already in the target.
    * Membership goes through `isOrdinarySpaceProject` (the one rule for what a Space can
@@ -166,13 +178,13 @@ export function SpaceProjectPickerDialog(props: {
           />
           <div className="max-h-72 space-y-3 overflow-y-auto">
             {candidates.length === 0 ? (
-              <p className="px-2 py-8 text-center text-ui text-muted-foreground/60">
+              <p className="px-2 py-8 text-center text-ui text-[var(--color-text-foreground-tertiary)]">
                 {emptyMessage}
               </p>
             ) : (
               candidateGroups.map((group) => (
                 <section key={group.key}>
-                  <p className="mb-1 flex items-center gap-1.5 px-2 text-ui-xs font-medium text-muted-foreground/55">
+                  <p className="mb-1 flex items-center gap-1.5 px-2 text-ui-xs font-medium text-[var(--color-text-foreground-tertiary)]">
                     <SpaceIcon icon={group.icon} className="size-3" />
                     <span className="min-w-0 truncate">{group.label}</span>
                   </p>
@@ -205,7 +217,7 @@ export function SpaceProjectPickerDialog(props: {
                               appearance={project.appearance}
                             />
                           </span>
-                          <span className="min-w-0 flex-1 truncate text-ui text-foreground/88">
+                          <span className="min-w-0 flex-1 truncate text-ui text-foreground">
                             {project.name}
                           </span>
                           {/* Presentational: the row itself is the checkbox, so this must not

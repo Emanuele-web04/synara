@@ -5,7 +5,6 @@ import { ThreadId } from "@synara/contracts";
 import {
   coordinatorWelcomeDisplayName,
   coordinatorWelcomeMessageId,
-  coordinatorWelcomeText,
   isGroupCoordinatorHostProject,
 } from "./groupCoordinatorHost.ts";
 
@@ -71,10 +70,6 @@ describe("coordinator welcome copy", () => {
       }),
     ).toBe("dilipreddy");
     expect(coordinatorWelcomeDisplayName({ homeDir: "/" })).toBe("there");
-  });
-
-  it("substitutes the name into the greeting", () => {
-    expect(coordinatorWelcomeText("Dilip")).toContain("Hi Dilip, welcome to your new hub.");
   });
 
   it("derives a stable welcome message id from the coordinator thread", () => {

@@ -296,15 +296,29 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
             if (Schema.is(WsCompatibilityError)(error)) {
               return Effect.succeed(HttpServerResponse.jsonUnsafe(error, { status: 426, headers }));
             }
+            const { state, nextRetryAt } = registry.status(hostId);
             // Terminal relationship state is safe metadata; provider/account error text is not.
-            const unavailable = {
-              code: "REMOTE_CONNECTION_REQUIRES_ATTENTION",
-              state: registry.status(hostId).state,
-            };
+            const unavailable = { code: "REMOTE_CONNECTION_REQUIRES_ATTENTION", state };
+            if (Schema.is(RemoteConnectionUnavailable)(unavailable)) {
+              return Effect.succeed(
+                HttpServerResponse.jsonUnsafe(unavailable, { status: 409, headers }),
+              );
+            }
+            const retryAfterSeconds = nextRetryAt
+              ? Math.ceil((Date.parse(nextRetryAt) - Date.now()) / 1_000)
+              : 0;
             return Effect.succeed(
-              Schema.is(RemoteConnectionUnavailable)(unavailable)
-                ? HttpServerResponse.jsonUnsafe(unavailable, { status: 409, headers })
-                : HttpServerResponse.text("Remote host unavailable", { status: 503, headers }),
+              HttpServerResponse.text("Remote host unavailable", {
+                status: 503,
+                headers:
+                  retryAfterSeconds > 0
+                    ? {
+                        ...headers,
+                        "Retry-After": String(retryAfterSeconds),
+                        "Access-Control-Expose-Headers": "Retry-After",
+                      }
+                    : headers,
+              }),
             );
           }),
         );

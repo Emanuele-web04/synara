@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { generateKeyPair, exportJWK, calculateJwkThumbprint } from "jose";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EnvironmentId, type RemotePairingBundle } from "@synara/contracts";
 import { AccountApiError } from "@synara/shared/account";
 import { AccountDeviceKeyRevokedError } from "../accountDeviceRegistration";
@@ -33,8 +33,14 @@ vi.mock("../remoteFeaturePolicy", () => ({ requireRemoteConnections: () => {} })
 vi.mock("./client", () => ({ pairRemoteHost: mocks.pair }));
 
 beforeEach(() => vi.resetAllMocks());
+const fixtureDirectories: string[] = [];
+afterEach(async () => {
+  for (const dir of fixtureDirectories.splice(0)) await rm(dir, { recursive: true, force: true });
+});
 
 async function harness() {
+  const directory = await mkdtemp(path.join(tmpdir(), "synara-pairing-management-"));
+  fixtureDirectories.push(directory);
   const key = await generateKeyPair("ES256", { extractable: true });
   const publicJwk = await exportJWK(key.publicKey);
   const jkt = await calculateJwkThumbprint(publicJwk);
@@ -76,7 +82,7 @@ async function harness() {
   }));
   const closeAll = vi.fn();
   const manage = makeRemoteAccessManagement({
-    config: { baseDir: "/unused", stateDir: "/unused" },
+    config: { baseDir: directory, stateDir: directory, secretsDir: directory },
     environment: {
       getDescriptor: Effect.succeed({
         environmentId: EnvironmentId.makeUnsafe("controller"),

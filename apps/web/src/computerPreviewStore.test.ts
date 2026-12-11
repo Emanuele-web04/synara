@@ -46,11 +46,6 @@ beforeEach(() => {
 });
 
 describe("computerPreviewStore surface requests", () => {
-  it("arms the owning thread's session on a pane request", () => {
-    useComputerPreviewStore.getState().requestPreviewSurface(THREAD_A);
-    expect(session()?.phase).toBe("armed");
-  });
-
   it("re-arms a dismissed session when a new lease requests the surface", () => {
     const store = useComputerPreviewStore.getState();
     store.requestPreviewSurface(THREAD_A);
@@ -189,10 +184,10 @@ describe("notePreviewLayout", () => {
   });
 });
 
-describe("preview floating", () => {
-  const floatingOf = (threadId: ThreadId) =>
-    useComputerPreviewStore.getState().floatingByThreadId[threadId];
+const floatingOf = (threadId: ThreadId) =>
+  useComputerPreviewStore.getState().floatingByThreadId[threadId];
 
+describe("preview floating", () => {
   it("detaches, drags, and re-docks per thread", () => {
     const store = useComputerPreviewStore.getState();
     store.setPreviewFloating(THREAD_A, { x: 100, y: 60 });

@@ -1,0 +1,240 @@
+/* FILE: mates.css
+   Purpose: The mate sheet (ported from HoloBot's mates/mates.css): templates, the look pickers,
+            the paired fields, a mate's default rows (MateFields.tsx, shared with New mate), the
+            coding team list, the instructions box and the footer. Every value is a kit token
+            (kit/holobot.css). */
+
+.hb .mate-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gutter);
+}
+.hb .mate-sheet__templates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  padding-bottom: var(--hb-gap);
+  border-bottom: var(--hb-hairline) solid var(--hb-border);
+}
+.hb .mate-sheet__look {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gutter);
+}
+.hb .mate-sheet__pickers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hb-gap-sm);
+}
+.hb .mate-sheet__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hb-gap-sm);
+}
+.hb .mate-sheet__swatch,
+.hb .mate-sheet__color {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hb-control-sm);
+  height: var(--hb-control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--hb-pill);
+  background: var(--hb-card-hover);
+  cursor: pointer;
+}
+.hb .mate-sheet__color {
+  width: 20px;
+  height: 20px;
+}
+/* Hit areas: each swatch's target reaches halfway into the gap on every side, so neighbors
+   never share one; on touch the swatches grow to 32 px, 12 px apart, a 44 px target each. */
+.hb .mate-sheet__swatch,
+.hb .mate-sheet__color {
+  position: relative;
+}
+.hb .mate-sheet__swatch::before,
+.hb .mate-sheet__color::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--hb-gap-sm) / 2);
+}
+.hb .mate-sheet__color::before {
+  inset: -6px calc(-1 * var(--hb-gap-sm) / 2);
+}
+@media (pointer: coarse) {
+  .hb .mate-sheet__row {
+    gap: var(--hb-gap);
+  }
+  .hb .mate-sheet__swatch,
+  .hb .mate-sheet__color {
+    width: 32px;
+    height: 32px;
+  }
+  .hb .mate-sheet__swatch::before,
+  .hb .mate-sheet__color::before {
+    inset: calc(-1 * var(--hb-gap) / 2);
+  }
+}
+/* The New mate step's picker: the look is the choice there, so faces and colors are bigger. */
+.hb .mate-sheet__pickers--large {
+  gap: var(--hb-gap);
+}
+.hb .mate-sheet__pickers--large .mate-sheet__row {
+  gap: 10px;
+}
+.hb .mate-sheet__pickers--large .mate-sheet__swatch {
+  width: 40px;
+  height: 40px;
+}
+.hb .mate-sheet__pickers--large .mate-sheet__color {
+  width: 26px;
+  height: 26px;
+}
+.hb .mate-sheet__pickers--large .mate-sheet__swatch::before,
+.hb .mate-sheet__pickers--large .mate-sheet__color::before {
+  inset: -5px;
+}
+.hb .mate-sheet__swatch[aria-checked="true"],
+.hb .mate-sheet__color[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--popover, var(--hb-card)),
+    0 0 0 3.5px var(--foreground);
+}
+.hb .mate-sheet__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--hb-gap);
+}
+@container (max-width: 420px) {
+  .hb .mate-sheet__pair {
+    grid-template-columns: 1fr;
+  }
+}
+.hb .mate-sheet__engine {
+  align-self: flex-start;
+  max-width: 100%;
+}
+/* A mate's defaults (MateFields.tsx): a row per setting, its name, its value and a chevron; a
+   hairline above each row (a shadow, so the rows' own `border: 0` cannot drop it). */
+.hb .mate-rows {
+  display: flex;
+  flex-direction: column;
+}
+.hb .mate-rows > * + * {
+  box-shadow: inset 0 1px 0 var(--hb-border);
+}
+.hb .mate-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap);
+  width: 100%;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hb .mate-row__label {
+  width: 112px;
+  flex-shrink: 0;
+  font-size: var(--app-font-size-ui);
+  color: var(--muted-foreground);
+}
+.hb .mate-row__value {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--hb-gap);
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--app-font-size-ui-lg);
+  font-weight: var(--hb-weight-medium);
+}
+.hb .mate-row__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  min-width: 0;
+}
+.hb .mate-row__item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hb .mate-row__more,
+.hb .mate-row__placeholder {
+  font-weight: normal;
+  color: var(--muted-foreground);
+}
+.hb .mate-row__chevron {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.hb .mate-sheet__crew {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--hb-border);
+  border-radius: var(--hb-radius-md);
+  background: var(--background);
+}
+.hb .mate-sheet__crew-row {
+  display: flex;
+  align-items: center;
+  gap: var(--hb-gap);
+  padding: var(--hb-gap-sm) var(--hb-gap);
+}
+.hb .mate-sheet__crew-row + .mate-sheet__crew-row {
+  border-top: 1px solid var(--hb-border);
+}
+.hb .mate-sheet__crew-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hb .mate-sheet__crew-name {
+  font-size: var(--app-font-size-ui);
+  font-weight: var(--hb-weight-medium);
+}
+/* A rule's command: exactly what runs, in the monospace face, wrapped anywhere. */
+.hb .mate-sheet__rule {
+  font-family: var(--font-mono-family);
+  font-size: var(--app-font-size-ui-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-height: 6lh;
+  overflow: auto;
+}
+.hb .mate-sheet__error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  margin: 0;
+  color: var(--hb-tone-bad-text);
+  font-size: var(--app-font-size-ui-sm);
+}
+.hb .mate-sheet__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hb-gap-sm);
+  width: 100%;
+}
+.hb .mate-sheet__spacer {
+  flex: 1;
+}
+.hb-dialog .mate-sheet {
+  container-type: inline-size;
+}
+.hb .mate-sheet__grow {
+  flex: 1;
+}

@@ -6,7 +6,7 @@
 
 import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
 
-import { ChevronRightIcon, FileIcon } from "~/lib/icons";
+import { ChevronRightIcon, AttachedFileIcon } from "~/lib/icons";
 import { formatPastedTextCountLabel, pastedTextTitle } from "~/lib/composerPastedText";
 import { AttachmentCard } from "./AttachmentCard";
 import { useTranslation } from "~/i18n";
@@ -46,9 +46,8 @@ function PastedTextCardShell({
   const { t, formatLocale } = useTranslation();
   return (
     <AttachmentCard
-      size="sm"
       className={className}
-      icon={<FileIcon className="size-3" />}
+      icon={<AttachedFileIcon />}
       title={pastedTextTitle(text, t("chat:pastedText"))}
       subtitle={action}
       onRemove={onRemove}

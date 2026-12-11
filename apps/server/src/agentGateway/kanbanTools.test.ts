@@ -432,6 +432,8 @@ describe("synara_create_kanban_task", () => {
     });
     expect(result.threadId).toBe("thread-created");
     expect(result.card.column).toBe("done");
+    // The board tracks the task; finishing it must not start a turn on its creator.
+    expect(created[0]).toMatchObject({ resumeCreatorOnComplete: false });
   });
 
   it("rejects an over-long title", async () => {

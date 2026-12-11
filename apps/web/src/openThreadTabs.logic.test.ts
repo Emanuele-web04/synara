@@ -343,26 +343,26 @@ describe("resolveOpenThreadTabsInCloseScope", () => {
   });
 });
 
-describe("closeOpenThreadTabs", () => {
-  // A route that follows successful navigations, unless a guard blocks leaving it.
-  function harness(input: { active: string; blocked?: boolean }) {
-    let route: string = input.active;
-    const closeTabs = vi.fn();
-    const openTab = vi.fn(async (threadId: string) => {
-      if (!input.blocked) route = threadId;
+// A route that follows successful navigations, unless a guard blocks leaving it.
+function harness(input: { active: string; blocked?: boolean }) {
+  let route: string = input.active;
+  const closeTabs = vi.fn();
+  const openTab = vi.fn(async (threadId: string) => {
+    if (!input.blocked) route = threadId;
+  });
+  const close = (closed: readonly string[], kept: string) =>
+    closeOpenThreadTabs({
+      closedThreadIds: closed.map((id) => ThreadId.makeUnsafe(id)),
+      keptThreadId: ThreadId.makeUnsafe(kept),
+      activeThreadId: ThreadId.makeUnsafe(input.active),
+      closeTabs,
+      openTab,
+      readRouteThreadId: () => route,
     });
-    const close = (closed: readonly string[], kept: string) =>
-      closeOpenThreadTabs({
-        closedThreadIds: closed.map((id) => ThreadId.makeUnsafe(id)),
-        keptThreadId: ThreadId.makeUnsafe(kept),
-        activeThreadId: ThreadId.makeUnsafe(input.active),
-        closeTabs,
-        openTab,
-        readRouteThreadId: () => route,
-      });
-    return { close, closeTabs, openTab };
-  }
+  return { close, closeTabs, openTab };
+}
 
+describe("closeOpenThreadTabs", () => {
   it("closes background tabs together without navigating", async () => {
     const { close, closeTabs, openTab } = harness({ active: "a" });
 

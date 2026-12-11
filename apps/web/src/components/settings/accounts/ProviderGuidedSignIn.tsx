@@ -6,7 +6,7 @@
 // Layer: Shared provider UI
 // Exports: ProviderGuidedSignIn
 
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useAppSettings } from "~/appSettings";
 
@@ -19,7 +19,9 @@ export function ProviderGuidedSignIn(props: {
 }) {
   const { updateSettingsAndWait } = useAppSettings();
   const onClosedRef = useRef(props.onClosed);
-  onClosedRef.current = props.onClosed;
+  useLayoutEffect(() => {
+    onClosedRef.current = props.onClosed;
+  });
   const { startSignIn, signInDialog } = useProviderAccountSignIn(updateSettingsAndWait, {
     closeWhenAuthenticated: true,
     onClosed: () => onClosedRef.current(),

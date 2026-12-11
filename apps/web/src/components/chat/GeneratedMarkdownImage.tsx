@@ -62,6 +62,13 @@ export function GeneratedMarkdownImage(props: GeneratedMarkdownImageProps) {
   );
 }
 
+const retryGrant = (failureCount: number, error: unknown) =>
+  failureCount < 2 &&
+  typeof error === "object" &&
+  error !== null &&
+  "retryable" in error &&
+  error.retryable === true;
+
 function GeneratedMarkdownImageContent(
   props: GeneratedMarkdownImageProps & {
     cacheKey: number | undefined;
@@ -100,12 +107,6 @@ function GeneratedMarkdownImageContent(
     // An HTTP denial must not reuse a token invalidated by a server restart.
     staleTime: 0,
   });
-  const retryGrant = (failureCount: number, error: unknown) =>
-    failureCount < 2 &&
-    typeof error === "object" &&
-    error !== null &&
-    "retryable" in error &&
-    error.retryable === true;
   const grantQuery = useQuery({
     ...grantOptions,
     retry: retryGrant,

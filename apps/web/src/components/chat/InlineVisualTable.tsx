@@ -114,7 +114,7 @@ export function InlineVisualTable({
                       "py-2 align-top",
                       index > 0 && "ps-4",
                       numeric[index] ? "text-right whitespace-nowrap" : "text-left",
-                      index === 0 ? "text-foreground" : "text-foreground/90",
+                      index === 0 ? "text-foreground" : "text-foreground",
                     )}
                   >
                     {formatCell(row.cells[index] ?? null, column.format, formatLocale)}

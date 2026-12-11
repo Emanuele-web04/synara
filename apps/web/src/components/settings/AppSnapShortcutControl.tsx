@@ -44,12 +44,13 @@ interface CaptureState {
 const IDLE_CAPTURE: CaptureState = { capturing: false, heldModifierCodes: [], hint: null };
 
 function heldModifiers(codes: readonly string[]): readonly DesktopAppSnapShortcutModifier[] {
-  const modifiers: DesktopAppSnapShortcutModifier[] = [];
+  // A Set keeps the first-seen order while dropping repeats.
+  const modifiers = new Set<DesktopAppSnapShortcutModifier>();
   for (const code of codes) {
     const modifier = appSnapModifierFromEventCode(code);
-    if (modifier && !modifiers.includes(modifier)) modifiers.push(modifier);
+    if (modifier) modifiers.add(modifier);
   }
-  return modifiers;
+  return [...modifiers];
 }
 
 export function AppSnapShortcutControl({

@@ -105,6 +105,9 @@ interface DeleteProjectThreadsOptions {
   readonly worktreeCleanupMode?: "prompt" | "skip";
 }
 
+const hiddenCoordinatorThreadIds = () =>
+  coordinatorThreadIdSet(useProjectAgentSummariesStore.getState().summariesByProjectId.values());
+
 export function useSidebarThreadActions(input: {
   readonly activeSplitView: SplitView | null | undefined;
   readonly appSettings: Pick<
@@ -145,8 +148,6 @@ export function useSidebarThreadActions(input: {
     sidebarThreadSummaryById,
     threadsHydrated,
   } = input;
-  const hiddenCoordinatorThreadIds = () =>
-    coordinatorThreadIdSet(useProjectAgentSummariesStore.getState().summariesByProjectId.values());
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const removeWorktreeMutation = useMutation(gitRemoveWorktreeMutationOptions({ queryClient }));

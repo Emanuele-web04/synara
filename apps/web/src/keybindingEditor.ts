@@ -344,10 +344,11 @@ function collidingRules(
   ignored: readonly ResolvedKeybindingRule[],
 ): ResolvedKeybindingRule[] {
   const facts = platformFacts(source.platform);
+  const ignoredRules = new Set(ignored);
   return source.keybindings.filter(
     (existing) =>
       !isUnassignedKeybinding(existing) &&
-      !ignored.includes(existing) &&
+      !ignoredRules.has(existing) &&
       candidates.some(
         (candidate) =>
           shortcutConflictKey(candidate.shortcut, source.platform) ===
@@ -438,7 +439,8 @@ export function evaluateRecordedShortcut(input: {
   if (fixed) return { status: "problem", message: `${fixed}. Try another.` };
 
   const colliding = collidingRules(source, candidates, replaced);
-  if (colliding.some((rule) => row.commands.includes(rule.command))) {
+  const rowCommands = new Set(row.commands);
+  if (colliding.some((rule) => rowCommands.has(rule.command))) {
     return { status: "problem", message: `${label} is already a shortcut for this command.` };
   }
   const script = colliding.find((rule) => isProjectScriptCommand(rule.command));
@@ -499,10 +501,11 @@ export function shortcutResetTakeovers(
   source: ShortcutEditorSource,
   row: ShortcutEditorRow,
 ): ShortcutEditorConflict[] {
+  const rowCommands = new Set(row.commands);
   const shipped = (source.defaultKeybindings ?? []).filter(
-    (rule) => row.commands.includes(rule.command) && appliesOnPlatform(source, rule),
+    (rule) => rowCommands.has(rule.command) && appliesOnPlatform(source, rule),
   );
-  const ownRules = source.keybindings.filter((rule) => row.commands.includes(rule.command));
+  const ownRules = source.keybindings.filter((rule) => rowCommands.has(rule.command));
   return collidingRules(source, shipped, ownRules)
     .filter((rule) => !isProjectScriptCommand(rule.command))
     .map((rule) => ({ rule, label: commandLabel(rule.command) }));

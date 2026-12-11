@@ -5,7 +5,8 @@
 // Why: Native menus cannot render React components, so Central glyphs are passed by basename and
 //      other icon sets are rendered to SVG markup from the same components the app shows.
 
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderStaticMarkup } from "./renderStaticMarkup";
+import type { ReactElement } from "react";
 
 import { THREAD_ARCHIVE_ICON } from "~/components/ThreadArchiveActionButton";
 import {
@@ -24,25 +25,63 @@ import {
   WorktreeIcon,
 } from "./icons";
 
+function lazyIconMarkup(render: () => ReactElement): () => string {
+  let cached: string | undefined;
+  return () => {
+    cached ??= renderStaticMarkup(render());
+    return cached;
+  };
+}
+
+// Memoized getters keep SVG serialization off the cold-boot import path until a
+// context menu actually opens.
+const getHandoffIcon = lazyIconMarkup(() => <HandoffIcon />);
+const getForkIcon = lazyIconMarkup(() => <GitBranchIcon />);
+const getForkLocalIcon = lazyIconMarkup(() => <DeviceLaptopIcon />);
+const getForkWorktreeIcon = lazyIconMarkup(() => <WorktreeIcon />);
+const getGroupIcon = lazyIconMarkup(() => <FolderOpenIcon />);
+const getSnoozeIcon = lazyIconMarkup(() => <ClockIcon />);
+const getOpenInTerminalIcon = lazyIconMarkup(() => <TerminalIcon />);
+const getArchiveIcon = lazyIconMarkup(() => <THREAD_ARCHIVE_ICON size={24} />);
+const getDeleteIcon = lazyIconMarkup(() => <Trash2 />);
+
 export const THREAD_CONTEXT_MENU_ICONS = {
   rename: PENCIL_ICON_NAME,
   pin: PIN_ICON_NAME,
   clearNotification: BELL_ICON_NAME,
   markUnread: EYE_OPEN_ICON_NAME,
   // Same glyph as the chat header's Hand off button.
-  handoff: renderToStaticMarkup(<HandoffIcon />),
+  get handoff(): string {
+    return getHandoffIcon();
+  },
   // Fork shares the branch glyph (see GitForkIcon); its targets match the env-mode glyphs.
-  fork: renderToStaticMarkup(<GitBranchIcon />),
-  forkLocal: renderToStaticMarkup(<DeviceLaptopIcon />),
-  forkWorktree: renderToStaticMarkup(<WorktreeIcon />),
+  get fork(): string {
+    return getForkIcon();
+  },
+  get forkLocal(): string {
+    return getForkLocalIcon();
+  },
+  get forkWorktree(): string {
+    return getForkWorktreeIcon();
+  },
   // Same glyph as the project rows' open folder.
-  group: renderToStaticMarkup(<FolderOpenIcon />),
+  get group(): string {
+    return getGroupIcon();
+  },
   // Same glyph as the composer's snooze notice.
-  snooze: renderToStaticMarkup(<ClockIcon />),
+  get snooze(): string {
+    return getSnoozeIcon();
+  },
   copy: COPY_ICON_NAME,
-  openInTerminal: renderToStaticMarkup(<TerminalIcon />),
+  get openInTerminal(): string {
+    return getOpenInTerminalIcon();
+  },
   // Same glyph as the thread row's hover archive button.
-  archive: renderToStaticMarkup(<THREAD_ARCHIVE_ICON size={24} />),
+  get archive(): string {
+    return getArchiveIcon();
+  },
   // Same glyph as the delete rows in the sidebar project and space menus.
-  delete: renderToStaticMarkup(<Trash2 />),
+  get delete(): string {
+    return getDeleteIcon();
+  },
 } as const;

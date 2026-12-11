@@ -19,10 +19,14 @@ function makeHome() {
   };
 }
 
-function makeReporter(homeDir: string, fetcher: typeof fetch) {
+function makeReporter(
+  homeDir: string,
+  fetcher: typeof fetch,
+  channel: ReliabilityRecord["channel"] = "stable",
+) {
   const reporter = new ReliabilityReporter({
     homeDir,
-    channel: "stable",
+    channel,
     appVersion: "1.5.1",
     platform: "darwin",
     fetcher,
@@ -106,6 +110,27 @@ it("requires consent, rejects private input fields, and deletes unsent data on o
   await reporter.flush();
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ["stable", ["remote.ingress_socket_error"]],
+  ["remote", ["remote.ingress_socket_error"]],
+  ["beta", ["remote.ingress_socket_error", "remote.admission_refused"]],
+] as const)(
+  "queues and uploads new host failure reports only in Beta, channel %s",
+  async (channel, codes) => {
+    const { homeDir, path } = makeHome();
+    const fetcher = vi.fn(acknowledgeBatch);
+    const reporter = makeReporter(homeDir, fetcher, channel);
+
+    reporter.setEnabled(true);
+    reporter.track({ code: "remote.ingress_socket_error" });
+    reporter.track({ code: "remote.admission_refused" });
+    expect(readQueue(path).map(({ code }) => code)).toEqual(codes);
+    await reporter.flush();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(readBatch(fetcher.mock.calls[0]?.[1]).map(({ code }) => code)).toEqual(codes);
+  },
+);
 
 it("replays persisted receipts after restart and retains only unacknowledged records", async () => {
   vi.useFakeTimers();
@@ -269,6 +294,7 @@ it("drops invalid, expired, future, and cross-channel records from persisted dat
     { ...valid, id: randomUUID(), appVersion: "1.5.1+private" },
     { ...valid, id: randomUUID(), code: "private description" },
     { ...valid, id: randomUUID(), channel: "beta" },
+    { ...valid, id: randomUUID(), code: "remote.admission_refused" },
     { ...valid, id: randomUUID(), day: "2000-01-01" },
     { ...valid, id: randomUUID(), day: "2999-01-01" },
   ];
@@ -287,4 +313,48 @@ it("drops invalid, expired, future, and cross-channel records from persisted dat
   expect(readQueue(path)).toEqual([]);
   await afterCorruption.flush();
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("retries a report after an idle spool write fails and storage recovers", async () => {
+  vi.useFakeTimers();
+  const { homeDir, path } = makeHome();
+  const fetcher = vi.fn(acknowledgeBatch);
+  const reporter = makeReporter(homeDir, fetcher);
+  reporter.setEnabled(true);
+  reporter.start();
+
+  const directory = dirname(path);
+  const heldDirectory = join(homeDir, "held-product-analytics");
+  renameSync(directory, heldDirectory);
+  writeFileSync(directory, "blocks spool persistence");
+  reporter.track({ code: "backend.spawn_failed" });
+  expect(fetcher).not.toHaveBeenCalled();
+
+  rmSync(directory);
+  renameSync(heldDirectory, directory);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(readBatch(fetcher.mock.calls[0]?.[1]).map(({ code }) => code)).toEqual([
+    "backend.spawn_failed",
+  ]);
+  expect(readQueue(path)).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("leaves no periodic flush interval active while the queue is empty", async () => {
+  vi.useFakeTimers();
+  const { homeDir } = makeHome();
+  const fetcher = vi.fn(acknowledgeBatch);
+  const reporter = makeReporter(homeDir, fetcher);
+  reporter.setEnabled(true);
+  reporter.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+
+  reporter.track({ code: "backend.spawn_failed" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  // Once drained, the periodic flush interval is cleared until another event arrives.
+  expect(vi.getTimerCount()).toBe(0);
+  reporter.dispose();
 });

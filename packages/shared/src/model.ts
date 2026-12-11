@@ -48,6 +48,12 @@ const MODEL_SLUG_SET_BY_PROVIDER: Record<ProviderKind, ReadonlySet<ModelSlug>> =
 export interface SelectableModelOption {
   slug: string;
   name: string;
+  /**
+   * Provider names that resolve to this option, as the provider's model discovery
+   * reported them (Claude Code lists `fable` with `resolvedModel: claude-fable-5-2`).
+   * They win over the static alias table, which lags behind new releases.
+   */
+  aliases?: ReadonlyArray<string> | undefined;
 }
 
 const CLAUDE_CODE_EFFORT_SET: ReadonlySet<string> = new Set(CLAUDE_CODE_EFFORT_OPTIONS);
@@ -101,6 +107,46 @@ export function formatModelDisplayName(model: string | null | undefined): string
   }
 
   return MODEL_NAME_BY_SLUG.get(normalized.toLowerCase()) ?? humanizeModelSlug(normalized);
+}
+
+// Bare Claude family names. Claude Code resolves each to its current release
+// (`resolvedModel` in model discovery), which can be newer than the alias table.
+const CLAUDE_FLOATING_MODEL_ALIASES: ReadonlySet<string> = new Set([
+  "fable",
+  "opus",
+  "sonnet",
+  "haiku",
+]);
+
+export function isClaudeFloatingModelAlias(model: string | null | undefined): boolean {
+  return typeof model === "string" && CLAUDE_FLOATING_MODEL_ALIASES.has(model.trim().toLowerCase());
+}
+
+/**
+ * Normalizes the model of a stored selection (thread, project, draft). A bare
+ * Claude alias stays an alias: clients resolve it against Claude model discovery
+ * (see resolveSelectableModel), so it keeps naming the model Claude Code runs
+ * after a release the static alias table does not know yet.
+ */
+export function normalizeStoredModelSlug(
+  model: string | null | undefined,
+  provider: ProviderKind,
+): ModelSlug | null {
+  if (provider === "claudeAgent" && isClaudeFloatingModelAlias(model)) {
+    return model!.trim().toLowerCase() as ModelSlug;
+  }
+  return normalizeModelSlug(model, provider);
+}
+
+/**
+ * The slug to name a stored selection by outside the composer, which resolves a
+ * bare Claude alias against discovery. Elsewhere the alias reads as the release
+ * the alias table names, as it did when the store normalized it.
+ */
+export function storedModelDisplaySlug(model: string, provider: ProviderKind): string {
+  return provider === "claudeAgent" && isClaudeFloatingModelAlias(model)
+    ? (normalizeModelSlug(model, provider) ?? model)
+    : model;
 }
 
 // ── Effort helpers ────────────────────────────────────────────────────
@@ -682,6 +728,14 @@ export function resolveSelectableModel(
     return direct.slug;
   }
 
+  const aliasKey = trimmed.toLowerCase();
+  const byDiscoveredAlias = options.find((option) =>
+    option.aliases?.some((alias) => alias.trim().toLowerCase() === aliasKey),
+  );
+  if (byDiscoveredAlias) {
+    return byDiscoveredAlias.slug;
+  }
+
   const byName = options.find((option) => option.name.toLowerCase() === trimmed.toLowerCase());
   if (byName) {
     return byName.slug;
@@ -789,11 +843,18 @@ export function normalizeClaudeModelOptions(
   return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
 }
 
+// Windows above 200k need the extended-context id on models whose base window
+// is 200k (Opus/Sonnet 4.6); on native 1M models the `[1m]` tag is a no-op.
+const CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS: ReadonlySet<string> = new Set(["400k", "1m"]);
+
 export function resolveApiModelId(modelSelection: ModelSelection): string {
+  const autoCompactWindow =
+    modelSelection.provider === "claudeAgent"
+      ? normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow
+      : undefined;
   if (
-    modelSelection.provider === "claudeAgent" &&
-    normalizeClaudeModelOptions(modelSelection.model, modelSelection.options)?.autoCompactWindow ===
-      "1m" &&
+    autoCompactWindow !== undefined &&
+    CLAUDE_EXTENDED_CONTEXT_AUTO_COMPACT_WINDOWS.has(autoCompactWindow) &&
     getClaudeContextWindowSuffix(modelSelection.model) === null
   ) {
     return `${modelSelection.model}[1m]`;

@@ -304,6 +304,18 @@ function editorCommandCandidates(editor: EditorDefinition): ReadonlySet<string> 
   );
 }
 
+// An identity value names the editor itself when it equals a candidate outright
+// or its last reverse-DNS segment does (`dev.zed.Zed`). Shared namespace tokens
+// (`dev.zed.Delta`) only count as a partial match.
+function identityValueExactlyMatchesCandidate(
+  value: string,
+  candidates: readonly string[],
+): boolean {
+  const normalizedValue = normalizeDesktopMatchValue(value);
+  const lastSegment = normalizeDesktopMatchValue(value.split(".").at(-1) ?? "");
+  return candidates.some((candidate) => normalizedValue === candidate || lastSegment === candidate);
+}
+
 function identityValueMatchesCandidate(value: string, candidates: readonly string[]): boolean {
   const normalizedValue = normalizeDesktopMatchValue(value);
   const tokens = desktopIdentityTokens(value);
@@ -330,34 +342,46 @@ function normalizeDesktopExecToken(token: string): string {
   return normalizeDesktopMatchValue(path.basename(token).replace(/\.(?:bat|cmd|com|exe|sh)$/i, ""));
 }
 
+type DesktopFileMatch = "exact" | "partial" | null;
+
 function desktopFileMatchesEditor(
   content: string,
   desktopPath: string,
   editor: EditorDefinition,
-): boolean {
+): DesktopFileMatch {
   const identityCandidates = editorIdentityCandidates(editor);
   const identityValues = [
     path.basename(desktopPath, ".desktop"),
     ...parseDesktopEntryValues(content, "Name"),
     ...parseDesktopEntryValues(content, "StartupWMClass"),
   ];
-  if (identityValues.some((value) => identityValueMatchesCandidate(value, identityCandidates))) {
-    return true;
+  if (
+    identityValues.some((value) => identityValueExactlyMatchesCandidate(value, identityCandidates))
+  ) {
+    return "exact";
   }
 
   const commandCandidates = editorCommandCandidates(editor);
-  return parseDesktopEntryValues(content, "Exec").some((execValue) =>
+  const execMatches = parseDesktopEntryValues(content, "Exec").some((execValue) =>
     splitDesktopExecTokens(execValue)
       .map(normalizeDesktopExecToken)
       .some((token) => commandCandidates.has(token)),
   );
+  if (execMatches) return "exact";
+
+  return identityValues.some((value) => identityValueMatchesCandidate(value, identityCandidates))
+    ? "partial"
+    : null;
 }
 
+// Returns the first exact match, else the first partial match, so an entry that
+// only shares a namespace token with the editor never shadows the editor itself.
 async function findDesktopFile(
   editor: EditorDefinition,
   env: NodeJS.ProcessEnv,
 ): Promise<string | null> {
   let scanned = 0;
+  let partialMatch: string | null = null;
   for (const dir of desktopSearchDirs(env)) {
     if (!(await directoryExists(dir))) continue;
     const pendingDirs = [dir];
@@ -366,7 +390,7 @@ async function findDesktopFile(
       if (!currentDir) continue;
       const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
-        if (++scanned > MAX_DESKTOP_FILES_TO_SCAN) return null;
+        if (++scanned > MAX_DESKTOP_FILES_TO_SCAN) return partialMatch;
         const candidate = path.join(currentDir, entry.name);
         if (entry.isDirectory()) {
           pendingDirs.push(candidate);
@@ -374,11 +398,14 @@ async function findDesktopFile(
         }
         if (!entry.name.endsWith(".desktop") || !(await fileExists(candidate))) continue;
         const content = await fs.readFile(candidate, "utf8").catch(() => null);
-        if (content && desktopFileMatchesEditor(content, candidate, editor)) return candidate;
+        if (!content) continue;
+        const match = desktopFileMatchesEditor(content, candidate, editor);
+        if (match === "exact") return candidate;
+        if (match === "partial") partialMatch ??= candidate;
       }
     }
   }
-  return null;
+  return partialMatch;
 }
 
 function parseDesktopIconName(content: string): string | null {

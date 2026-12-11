@@ -6,7 +6,15 @@
 // Exports: useProviderAccountSignIn, providerInstanceUpdater, DefaultAccountBadge,
 //          ACCOUNT_STATUS_PILL_CLASS_NAME, ACCOUNT_STATUS_DOT_CLASS_NAME
 
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import {
   buildProviderInstanceSettingsPatch,
@@ -40,7 +48,7 @@ export function DefaultAccountBadge() {
   const { t } = useTranslation();
 
   return (
-    <span className="shrink-0 rounded-full border border-border/70 px-1.5 py-px text-ui-2xs font-medium text-muted-foreground">
+    <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-ui-2xs font-medium text-muted-foreground">
       {t("settings:reasoningModes_default")}
     </span>
   );
@@ -95,7 +103,9 @@ export function useProviderAccountSignIn(
 
   const [signInAccount, setSignInAccount] = useState<ProviderSignInAccount | null>(null);
   const onClosedRef = useRef(options?.onClosed);
-  onClosedRef.current = options?.onClosed;
+  useLayoutEffect(() => {
+    onClosedRef.current = options?.onClosed;
+  });
   const [startingSignIn, setStartingSignIn] = useState(false);
   const signInPendingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -109,24 +119,27 @@ export function useProviderAccountSignIn(
     if (signInPendingRef.current) return false;
     signInPendingRef.current = true;
     setStartingSignIn(true);
-    try {
-      // This is queued behind edits already being saved; the server must see
-      // the account's latest settings before it resolves the login environment.
-      await updateSettingsAndWait({});
-      if (mountedRef.current) setSignInAccount(account);
-      return mountedRef.current;
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: t("settings:unableToStartSignIn"),
-        description:
-          error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
-      });
-      return false;
-    } finally {
+    // `.finally` instead of try/finally: React Compiler skips hooks that use it.
+    return (async () => {
+      try {
+        // This is queued behind edits already being saved; the server must see
+        // the account's latest settings before it resolves the login environment.
+        await updateSettingsAndWait({});
+        if (mountedRef.current) setSignInAccount(account);
+        return mountedRef.current;
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("settings:unableToStartSignIn"),
+          description:
+            error instanceof Error ? error.message : t("settings:unableToSaveProviderSettings"),
+        });
+        return false;
+      }
+    })().finally(() => {
       signInPendingRef.current = false;
       if (mountedRef.current) setStartingSignIn(false);
-    }
+    });
   };
 
   const signInDialog = signInAccount ? (

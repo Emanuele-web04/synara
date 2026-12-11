@@ -10,8 +10,50 @@ import type { RemoteResourceReference } from "@synara/contracts";
 import { openRemoteTlsChannel, type DialIdentity, type RemoteChannelInput } from "./dialer";
 import { proxyResourceRequest, resourceRequestHeaders } from "../remoteTransport/resourceProxy";
 
+/**
+ * How a pool reaches one host and authorizes a request on it. Remote v2 uses a pinned TLS
+ * channel and DPoP; a desktop-managed SSH host uses `ssh -W` and its SSH capability (ADR 0017).
+ */
+export interface ResourceChannel {
+  readonly environmentId: string;
+  readonly expiresAtSeconds: number;
+  readonly open: (signal: AbortSignal) => Promise<Duplex>;
+  readonly authorize: (method: string, encodedReference: string) => Promise<Record<string, string>>;
+}
+
+type RemoteV2PoolInput = RemoteChannelInput & {
+  readonly identity: DialIdentity;
+  readonly credential: string;
+  readonly credentialExpiresAtSeconds: number;
+};
+
+function remoteV2ResourceChannel(input: RemoteV2PoolInput): ResourceChannel {
+  return {
+    environmentId: input.anchor.environmentId,
+    expiresAtSeconds: input.credentialExpiresAtSeconds,
+    open: async (signal) =>
+      (
+        await openRemoteTlsChannel({
+          ...input,
+          signal: input.signal ? AbortSignal.any([input.signal, signal]) : signal,
+        })
+      ).socket,
+    authorize: async (method, encoded) => ({
+      authorization: `DPoP ${input.credential}`,
+      dpop: await signDpopProof({
+        key: input.identity.key,
+        publicJwk: input.identity.publicJwk,
+        method,
+        url: remoteResourcePresentationUrl(input.anchor.environmentId, encoded),
+        accessToken: input.credential,
+      }),
+    }),
+  };
+}
+
 /** One small keepalive pool per authorized host credential, never per renderer. */
 export class RemoteResourcePool {
+  readonly #channel: ResourceChannel;
   readonly #agent = new http.Agent({
     keepAlive: true,
     maxSockets: 2,
@@ -26,21 +68,12 @@ export class RemoteResourcePool {
   #pending = 0;
   #transfers = 0;
   readonly #waiting: Array<() => void> = [];
-  constructor(
-    readonly input: RemoteChannelInput & {
-      readonly identity: DialIdentity;
-      readonly credential: string;
-      readonly credentialExpiresAtSeconds: number;
-    },
-  ) {
+  constructor(input: RemoteV2PoolInput | { readonly channel: ResourceChannel }) {
+    const channel = "channel" in input ? input.channel : remoteV2ResourceChannel(input);
+    this.#channel = channel;
     this.#agent.createConnection = (_options, callback) => {
-      void openRemoteTlsChannel({
-        ...input,
-        signal: input.signal
-          ? AbortSignal.any([input.signal, this.#lifetime.signal])
-          : this.#lifetime.signal,
-      }).then(
-        ({ socket }) => {
+      void channel.open(this.#lifetime.signal).then(
+        (socket) => {
           if (this.#lifetime.signal.aborted) {
             socket.destroy();
             callback?.(new Error("Remote resource pool closed"), undefined as unknown as Duplex);
@@ -52,7 +85,7 @@ export class RemoteResourcePool {
     };
     this.#expiry = setTimeout(
       () => this.close(),
-      Math.max(1, input.credentialExpiresAtSeconds * 1000 - Date.now()),
+      Math.max(1, channel.expiresAtSeconds * 1000 - Date.now()),
     );
     this.#expiry.unref();
   }
@@ -107,7 +140,7 @@ export class RemoteResourcePool {
     response: http.ServerResponse,
     reference: RemoteResourceReference,
   ): Promise<void> {
-    if (this.closed || reference.environmentId !== this.input.anchor.environmentId)
+    if (this.closed || reference.environmentId !== this.#channel.environmentId)
       throw new Error("Remote resource authorization expired");
     if (this.#pending >= 32) throw new Error("Remote resource request limit exceeded");
     const route = remoteResourceRoute(reference.resource);
@@ -135,13 +168,7 @@ export class RemoteResourcePool {
         throw new Error("Remote resource cancelled");
       }
       const encoded = JSON.stringify(reference);
-      const dpop = await signDpopProof({
-        key: this.input.identity.key,
-        publicJwk: this.input.identity.publicJwk,
-        method: route.method,
-        url: remoteResourcePresentationUrl(reference.environmentId, encoded),
-        accessToken: this.input.credential,
-      });
+      const authorization = await this.#channel.authorize(route.method, encoded);
       if (this.closed || response.destroyed) throw new Error("Remote resource cancelled");
       proxyResourceRequest({
         request,
@@ -153,7 +180,7 @@ export class RemoteResourcePool {
           agent: this.#agent,
           method: route.method,
           path: `${REMOTE_RESOURCE_PATH}?${new URLSearchParams({ reference: encoded })}`,
-          headers: { ...headers, authorization: `DPoP ${this.input.credential}`, dpop },
+          headers: { ...headers, ...authorization },
         },
         onDone: release,
       });

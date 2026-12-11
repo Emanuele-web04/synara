@@ -1,71 +1,159 @@
 import "../index.css";
 
-import { ProjectId, ThreadId, type ListProjectImportsResult } from "@synara/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ListProjectImportsResult,
+  type ProjectImportProject,
+  type ProjectImportThread,
+} from "@synara/contracts";
 import { page } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 const api = vi.hoisted(() => ({
   listProjectImports: vi.fn(),
+  listProjectImportThreads: vi.fn(),
+  findProjectImportSessions: vi.fn(),
   importProject: vi.fn(),
   getShellSnapshot: vi.fn(),
   syncSnapshot: vi.fn(),
 }));
-vi.mock("../nativeApi", () => ({ ensureNativeApi: () => ({ orchestration: api }) }));
+vi.mock("../nativeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../nativeApi")>()),
+  ensureNativeApi: () => ({ orchestration: api, dialogs: { pickFolder: vi.fn() } }),
+}));
+vi.mock("../appSettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../appSettings")>()),
+  useAppSettings: () => ({ settings: {}, updateSettingsAndWait: vi.fn() }),
+}));
 vi.mock("../store", () => ({
-  useStore: (select: (state: { syncServerShellSnapshot: typeof api.syncSnapshot }) => unknown) =>
-    select({ syncServerShellSnapshot: api.syncSnapshot }),
+  useStore: (
+    select: (state: {
+      syncServerShellSnapshot: typeof api.syncSnapshot;
+      projects: ReadonlyArray<{ id: string; name: string }>;
+    }) => unknown,
+  ) =>
+    select({
+      syncServerShellSnapshot: api.syncSnapshot,
+      projects: [{ id: "synara", name: "Synara app" }],
+    }),
 }));
 
 import { ProjectImportPanel } from "../projectImport/ProjectImportPanel";
 
+const NOW = Date.now();
+const daysAgo = (days: number) => new Date(NOW - days * 24 * 60 * 60 * 1000).toISOString();
+
+function thread(key: string, overrides: Partial<ProjectImportThread> = {}): ProjectImportThread {
+  return {
+    key,
+    provider: "codex",
+    providerInstanceId: ProviderInstanceId.makeUnsafe("codex"),
+    externalId: `${key}-native`,
+    title: `${key} conversation`,
+    cwd: "/code/synara",
+    archived: false,
+    alreadyImported: false,
+    createdAt: daysAgo(2),
+    updatedAt: daysAgo(2),
+    ...overrides,
+  };
+}
+
+function project(key: string, overrides: Partial<ProjectImportProject> = {}): ProjectImportProject {
+  const threads = overrides.threads ?? [thread(`${key}-1`)];
+  return {
+    key,
+    title: key,
+    workspaceRoot: `/code/${key}`,
+    directoryExists: true,
+    existingProjectId: null,
+    providers: ["codex"],
+    lastActiveAt: daysAgo(2),
+    threadCount: threads.length,
+    archivedCount: 0,
+    importedCount: 0,
+    pendingByAccount: [
+      {
+        providerInstanceId: ProviderInstanceId.makeUnsafe("codex"),
+        active: threads.length,
+        archived: 0,
+      },
+    ],
+    worktreeCount: 0,
+    recommended: true,
+    suggestedWorkspaceRoot: null,
+    threads,
+    ...overrides,
+  };
+}
+
+const sources: ListProjectImportsResult["sources"] = [
+  {
+    provider: "codex",
+    providerInstanceId: ProviderInstanceId.makeUnsafe("codex"),
+    sourceHome: "~/.codex",
+    enabled: true,
+    sessionCount: 2,
+    projectCount: 1,
+    sharedWith: [],
+    truncated: false,
+    error: null,
+    destinations: [{ providerInstanceId: ProviderInstanceId.makeUnsafe("codex") }],
+  },
+  {
+    provider: "claudeAgent",
+    providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent"),
+    sourceHome: "~/.claude",
+    enabled: true,
+    sessionCount: 1,
+    projectCount: 1,
+    sharedWith: [],
+    truncated: false,
+    error: null,
+    destinations: [{ providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent") }],
+  },
+  {
+    provider: "claudeAgent",
+    providerInstanceId: ProviderInstanceId.makeUnsafe("claude_work"),
+    accountLabel: "Work",
+    sourceHome: "~/.claude-work",
+    enabled: false,
+    sessionCount: 0,
+    projectCount: 0,
+    sharedWith: [],
+    truncated: false,
+    error: null,
+    destinations: [
+      { providerInstanceId: ProviderInstanceId.makeUnsafe("claude_work"), accountLabel: "Work" },
+      { providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent") },
+    ],
+  },
+];
+
+const synara = project("synara", {
+  existingProjectId: ProjectId.makeUnsafe("synara"),
+  providers: ["codex", "claudeAgent"],
+  threadCount: 3,
+  importedCount: 1,
+  pendingByAccount: [
+    { providerInstanceId: ProviderInstanceId.makeUnsafe("codex"), active: 1, archived: 0 },
+    { providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent"), active: 1, archived: 0 },
+  ],
+  threads: [
+    thread("first"),
+    thread("second", {
+      provider: "claudeAgent",
+      providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent"),
+    }),
+    thread("existing", { alreadyImported: true }),
+  ],
+});
 const catalog: ListProjectImportsResult = {
-  sources: [
-    { provider: "codex", error: null },
-    { provider: "claudeAgent", error: null },
-  ],
-  projects: [
-    {
-      key: "project",
-      title: "Synara",
-      workspaceRoot: "/code/synara",
-      directoryExists: true,
-      existingProjectId: ProjectId.makeUnsafe("synara"),
-      providers: ["codex", "claudeAgent"],
-      threads: [
-        {
-          key: "first",
-          title: "First conversation",
-          provider: "codex",
-          cwd: "/code/synara",
-          archived: false,
-          alreadyImported: false,
-          createdAt: "2026-09-01T00:00:00.000Z",
-          updatedAt: "2026-09-01T00:00:00.000Z",
-        },
-        {
-          key: "second",
-          title: "Second conversation",
-          provider: "claudeAgent",
-          cwd: "/code/synara",
-          archived: false,
-          alreadyImported: false,
-          createdAt: "2026-09-01T00:00:00.000Z",
-          updatedAt: "2026-09-01T00:00:00.000Z",
-        },
-        {
-          key: "existing",
-          title: "Existing conversation",
-          provider: "codex",
-          cwd: "/code/synara",
-          archived: false,
-          alreadyImported: true,
-          createdAt: "2026-09-01T00:00:00.000Z",
-          updatedAt: "2026-09-01T00:00:00.000Z",
-        },
-      ],
-    },
-  ],
+  sources,
+  projects: [synara, project("old-tool", { lastActiveAt: daysAgo(90), recommended: false })],
 };
 const imported = {
   projectId: ProjectId.makeUnsafe("synara"),
@@ -73,33 +161,48 @@ const imported = {
   status: "imported",
 };
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  api.listProjectImports.mockResolvedValue(catalog);
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+  api.listProjectImports.mockReset().mockResolvedValue(catalog);
+  api.listProjectImportThreads.mockReset().mockResolvedValue({ threads: [], nextCursor: null });
+  api.findProjectImportSessions
+    .mockReset()
+    .mockResolvedValue({ kind: "id", hits: [], failedSources: [] });
   api.importProject.mockReset().mockResolvedValue(imported);
-  api.getShellSnapshot.mockResolvedValue({});
+  api.getShellSnapshot.mockReset().mockResolvedValue({});
+  api.syncSnapshot.mockReset();
 });
 
 describe("project import panel", () => {
-  it("discovers only on request and retries only failures without reimporting successful or existing conversations", async () => {
+  it("scans on open, preselects recommended projects and retries only failures", async () => {
     const onResult = vi.fn();
     await render(<ProjectImportPanel onBusyChange={vi.fn()} onResult={onResult} />);
-    expect(api.listProjectImports).not.toHaveBeenCalled();
-    await page.getByRole("button", { name: "Find projects" }).click();
-    expect(api.listProjectImports).toHaveBeenCalledWith({ providers: ["codex", "claudeAgent"] });
-    await expect.element(page.getByRole("checkbox", { name: "Select Synara" })).toBeChecked();
-    await page.getByRole("button", { name: "Remove all" }).click();
-    await expect.element(page.getByRole("button", { name: "Import selected" })).toBeDisabled();
-    await page.getByRole("button", { name: "Select all" }).click();
+    await expect.element(page.getByRole("checkbox", { name: "Select synara" })).toBeChecked();
+    expect(api.listProjectImports).toHaveBeenCalledWith({
+      providers: ["codex", "claudeAgent"],
+      threadLimit: 20,
+    });
+    await expect.element(page.getByRole("checkbox", { name: "Select old-tool" })).not.toBeChecked();
+    await expect.element(page.getByText("Adds to Synara app")).toBeVisible();
+    await expect.element(page.getByText("Older", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("1 project · 2 conversations")).toBeVisible();
+
     api.importProject
       .mockResolvedValueOnce(imported)
       .mockRejectedValueOnce(new Error("Temporary provider failure"));
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
     await expect.element(page.getByRole("button", { name: "Retry failed (1)" })).toBeVisible();
     expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).toEqual([
       "first",
       "second",
     ]);
+    expect(api.importProject.mock.calls[0]![0].session).toEqual({
+      provider: "codex",
+      providerInstanceId: "codex",
+      externalId: "first-native",
+    });
+    // Each batch rescans so counts and "already imported" stay current.
+    await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(2));
     await page.getByRole("button", { name: "Retry failed (1)" }).click();
     await expect
       .element(page.getByRole("status"))
@@ -112,7 +215,7 @@ describe("project import panel", () => {
     expect(onResult).toHaveBeenCalledTimes(2);
   });
 
-  it("finishes the in-flight request before stopping and resumes remaining selections", async () => {
+  it("finishes the in-flight conversation before stopping and keeps the dialog busy until then", async () => {
     let finishImport: ((value: typeof imported) => void) | undefined;
     api.importProject.mockImplementationOnce(
       () =>
@@ -122,48 +225,303 @@ describe("project import panel", () => {
     );
     const onBusyChange = vi.fn();
     await render(<ProjectImportPanel onBusyChange={onBusyChange} />);
-    await page.getByRole("button", { name: "Find projects" }).click();
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
     await page.getByRole("button", { name: "Stop after current" }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("Stopping after this");
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
     finishImport?.(imported);
     await expect.element(page.getByRole("status")).toHaveTextContent("Import stopped");
     expect(api.importProject).toHaveBeenCalledTimes(1);
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
-    await page.getByRole("button", { name: "Import remaining" }).click();
+  });
+
+  it("filters projects and imports by the checked sources and offers to enable a disabled one", async () => {
+    const onEnableSource = vi.fn(async () => undefined);
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} onEnableSource={onEnableSource} />);
+    await expect.element(page.getByRole("checkbox", { name: "Claude Code · Work" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Claude Code", exact: true }).click();
+    await expect.element(page.getByText("1 project · 1 conversation")).toBeVisible();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("1 imported or already present");
+    expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).toEqual(["first"]);
+
+    await page.getByRole("button", { name: "Enable" }).click();
+    expect(onEnableSource).toHaveBeenCalledWith(expect.objectContaining({ accountLabel: "Work" }));
+    await vi.waitFor(() => expect(api.listProjectImports).toHaveBeenCalledTimes(3));
+  });
+
+  it("offers another account only where one exists and sends it for that store's chats", async () => {
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await expect.element(page.getByRole("checkbox", { name: "Select synara" })).toBeChecked();
+    await expect
+      .element(page.getByRole("button", { name: /^Continues with/ }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        page.getByText("Each chat continues with the account it was found in.", { exact: false }),
+      )
+      .toBeVisible();
+
+    api.listProjectImports.mockResolvedValue({
+      ...catalog,
+      sources: sources.map((source) =>
+        source.providerInstanceId === "claude_work"
+          ? { ...source, enabled: true }
+          : source.providerInstanceId === "claudeAgent"
+            ? {
+                ...source,
+                destinations: [
+                  { providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent") },
+                  {
+                    providerInstanceId: ProviderInstanceId.makeUnsafe("claude_work"),
+                    accountLabel: "Work",
+                  },
+                ],
+              }
+            : source,
+      ),
+    });
+    await page.getByRole("button", { name: "Refresh" }).click();
+    const control = page.getByRole("button", { name: "Continues with Claude Code", exact: true });
+    await expect.element(control).toBeVisible();
+    // One control per store that has a choice: Codex has a single account here.
+    await expect.element(page.getByRole("button", { name: /^Continues with/ })).toBeVisible();
+    await control.click();
+    await page.getByRole("menuitemradio", { name: "Claude Code · Work" }).click();
+    await expect.element(page.getByRole("button", { name: "Continues with Work" })).toBeVisible();
+    await expect
+      .element(
+        page.getByText("Each chat continues with the account set for its source.", {
+          exact: false,
+        }),
+      )
+      .toBeVisible();
+
+    await page.getByRole("button", { name: "Import 1 project" }).click();
     await expect
       .element(page.getByRole("status"))
       .toHaveTextContent("2 imported or already present");
-    expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).toEqual([
-      "first",
-      "second",
+    expect(
+      api.importProject.mock.calls.map(([input]) => [
+        input.threadKey,
+        input.destinationProviderInstanceId,
+      ]),
+    ).toEqual([
+      ["first", undefined],
+      ["second", "claude_work"],
     ]);
   });
 
-  it("submits a relink path while preserving the original project identity", async () => {
+  it("imports every conversation of a whole project, paging past the inline preview", async () => {
+    const inline = Array.from({ length: 20 }, (_, index) => thread(`big-${index}`));
+    const rest = Array.from({ length: 5 }, (_, index) => thread(`big-${20 + index}`));
     api.listProjectImports.mockResolvedValue({
-      ...catalog,
-      projects: [{ ...catalog.projects[0], directoryExists: false }],
+      sources,
+      projects: [
+        project("big", {
+          threads: inline,
+          threadCount: 25,
+          pendingByAccount: [
+            { providerInstanceId: ProviderInstanceId.makeUnsafe("codex"), active: 25, archived: 0 },
+          ],
+        }),
+      ],
+    });
+    api.listProjectImportThreads.mockResolvedValue({
+      threads: [...inline, ...rest],
+      nextCursor: null,
     });
     await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
-    await page.getByRole("button", { name: "Find projects" }).click();
-    await page.getByLabelText("New folder for Synara").fill("/code/moved");
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await expect.element(page.getByText("1 project · 25 conversations")).toBeVisible();
+    await page.getByRole("button", { name: "Conversations in big" }).click();
+    await page.getByRole("button", { name: "Show 5 more conversations" }).click();
+    await expect.element(page.getByText("big-24 conversation")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Import big-24 conversation" }).click();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("24 imported or already present");
+    expect(api.importProject).toHaveBeenCalledTimes(24);
+    expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).not.toContain("big-24");
+  });
+
+  it.each([true, false])(
+    "imports a pasted ID outside the preview (catalog project: %s)",
+    async (inCatalog) => {
+      const externalId = "7f9c2f60-1111-4a2b-9c3d-8e5f6a7b8c9d";
+      const matchedProject = project("old-tool", { lastActiveAt: daysAgo(90), recommended: false });
+      const match = thread("exact-old", {
+        provider: "claudeAgent",
+        providerInstanceId: ProviderInstanceId.makeUnsafe("claudeAgent"),
+        externalId,
+      });
+      api.listProjectImports.mockResolvedValue({
+        sources,
+        projects: [{ ...synara, recommended: false }, ...(inCatalog ? [matchedProject] : [])],
+      });
+      api.findProjectImportSessions.mockResolvedValue({
+        kind: "id",
+        hits: [
+          {
+            project: matchedProject,
+            thread: match,
+            location: "root",
+            sourceHome: "~/.claude",
+            destinations: [{ providerInstanceId: match.providerInstanceId }],
+          },
+        ],
+        failedSources: [],
+      });
+      await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+      const search = page.getByRole("textbox", { name: "Search imported projects" });
+      await expect.element(page.getByRole("checkbox", { name: "Select synara" })).toBeVisible();
+      await search.fill(`claude --resume ${externalId}`);
+      await expect.element(page.getByRole("checkbox", { name: "Select old-tool" })).toBeVisible();
+      await expect
+        .element(page.getByRole("checkbox", { name: "Select synara" }))
+        .not.toBeInTheDocument();
+      expect(api.findProjectImportSessions).toHaveBeenCalledWith({
+        query: `claude --resume ${externalId}`,
+      });
+      await page.getByRole("button", { name: "Conversations in old-tool" }).click();
+      await page.getByRole("checkbox", { name: "Import exact-old conversation" }).click();
+      await search.fill("");
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.getByRole("button", { name: "Import 1 project" }).click();
+      await expect
+        .element(page.getByRole("status"))
+        .toHaveTextContent("1 imported or already present");
+      expect(api.importProject.mock.calls.map(([input]) => input.session?.externalId)).toEqual([
+        externalId,
+      ]);
+    },
+  );
+
+  it("pages the scanned conversations when an exact hit fills the preview count", async () => {
+    const inline = Array.from({ length: 20 }, (_, index) => thread(`big-${index}`));
+    const lastScanned = thread("big-20");
+    const exact = thread("outside-scan", { externalId: "7f9c2f60-1111-4a2b-9c3d-8e5f6a7b8c9d" });
+    const scanned = project("big", {
+      threads: inline,
+      threadCount: 21,
+      recommended: false,
+      pendingByAccount: [{ providerInstanceId: exact.providerInstanceId, active: 21, archived: 0 }],
+    });
+    api.listProjectImports.mockResolvedValue({ sources, projects: [scanned] });
+    api.listProjectImportThreads.mockResolvedValue({
+      threads: [...inline, lastScanned],
+      nextCursor: null,
+    });
+    api.findProjectImportSessions.mockResolvedValue({
+      kind: "id",
+      hits: [
+        {
+          project: scanned,
+          thread: exact,
+          location: "root",
+          sourceHome: "~/.codex",
+          destinations: [],
+        },
+      ],
+      failedSources: [],
+    });
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await page.getByRole("textbox", { name: "Search imported projects" }).fill(exact.externalId);
+    await expect.element(page.getByRole("checkbox", { name: "Select big" })).toBeVisible();
+    await page.getByRole("button", { name: "Conversations in big" }).click();
+    await expect.element(page.getByText("outside-scan conversation")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Select big" }).click();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("22 imported or already present");
+    expect(api.importProject.mock.calls.map(([input]) => input.threadKey)).toEqual(
+      [...inline, lastScanned, exact].map(({ key }) => key),
+    );
+  });
+
+  it("relinks a moved folder to the suggested one", async () => {
+    api.listProjectImports.mockResolvedValue({
+      sources,
+      projects: [
+        { ...synara, directoryExists: false, suggestedWorkspaceRoot: "/code/elsewhere/synara" },
+      ],
+    });
+    await render(<ProjectImportPanel onBusyChange={vi.fn()} />);
+    await page.getByRole("button", { name: "Locate folder" }).click();
+    await expect
+      .element(page.getByLabelText("New folder for synara"))
+      .toHaveValue("/code/elsewhere/synara");
+    await page.getByRole("button", { name: "Import 1 project" }).click();
     await expect
       .element(page.getByRole("status"))
       .toHaveTextContent("2 imported or already present");
-    expect(api.importProject.mock.calls.map(([input]) => input)).toEqual([
-      { projectKey: "project", threadKey: "first", workspaceRoot: "/code/moved", spaceId: null },
-      { projectKey: "project", threadKey: "second", workspaceRoot: "/code/moved", spaceId: null },
+    expect(api.importProject.mock.calls.map(([input]) => input.workspaceRoot)).toEqual([
+      "/code/elsewhere/synara",
+      "/code/elsewhere/synara",
     ]);
   });
 });
 
-describe("project import dialog dismissal", () => {
-  it("keeps the dialog open during a durable import and permits closing afterwards", async () => {
-    const { ProjectImportDialog } = await import("../projectImport/ProjectImportDialog");
+describe("project import dialog", () => {
+  afterEach(async () => {
     const { useProjectImportDialogStore } =
       await import("../projectImport/projectImportDialogStore");
+    useProjectImportDialogStore.setState(useProjectImportDialogStore.getInitialState(), true);
+  });
+
+  it.each([
+    [1280, 800],
+    [1280, 560],
+  ])(
+    "keeps the list and the footer buttons reachable with 60 projects and many failures at %ix%i",
+    async (width, height) => {
+      const { ProjectImportDialog } = await import("../projectImport/ProjectImportDialog");
+      const { useProjectImportDialogStore } =
+        await import("../projectImport/projectImportDialogStore");
+      api.listProjectImports.mockResolvedValue({
+        sources,
+        projects: Array.from({ length: 60 }, (_, index) =>
+          project(`project-${String(index).padStart(2, "0")}`, {
+            recommended: index < 12,
+          }),
+        ),
+      });
+      api.importProject.mockRejectedValue(new Error("Provider unavailable"));
+      await page.viewport(width, height);
+      useProjectImportDialogStore.getState().openDialog();
+      await render(<ProjectImportDialog />);
+      await page.getByRole("button", { name: "Import 12 projects" }).click();
+      await expect.element(page.getByRole("button", { name: "Retry failed (12)" })).toBeVisible();
+
+      const dialog = page.getByRole("dialog").element().getBoundingClientRect();
+      const list = page.getByRole("region", { name: "Projects available to import" }).element();
+      const failures = page.getByRole("list", { name: "Import failures" }).element();
+      const retry = page.getByRole("button", { name: "Retry failed (12)" }).element();
+      const listBox = list.getBoundingClientRect();
+      expect(dialog.bottom).toBeLessThanOrEqual(height);
+      expect(listBox.height).toBeGreaterThan(80);
+      expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+      expect(failures.scrollHeight).toBeGreaterThan(failures.clientHeight);
+      for (const element of [failures, retry]) {
+        const box = element.getBoundingClientRect();
+        expect(box.top).toBeGreaterThanOrEqual(dialog.top);
+        expect(box.bottom).toBeLessThanOrEqual(dialog.bottom);
+      }
+      list.scrollTop = list.scrollHeight;
+      await expect
+        .element(page.getByRole("checkbox", { name: "Select project-59" }))
+        .toBeInViewport();
+    },
+  );
+
+  it("keeps the dialog open during a durable import and permits closing afterwards", async () => {
+    const [{ ProjectImportDialog }, { useProjectImportDialogStore }] = await Promise.all([
+      import("../projectImport/ProjectImportDialog"),
+      import("../projectImport/projectImportDialogStore"),
+    ]);
     let finishImport: ((value: typeof imported) => void) | undefined;
     api.importProject.mockImplementationOnce(
       () =>
@@ -172,11 +530,8 @@ describe("project import dialog dismissal", () => {
         }),
     );
     useProjectImportDialogStore.getState().openDialog();
-    await page.viewport(1100, 850);
     await render(<ProjectImportDialog />);
-    await page.getByRole("button", { name: "Find projects" }).click();
-    await page.getByRole("button", { name: "Conversations in Synara" }).click();
-    await page.getByRole("button", { name: "Import selected" }).click();
+    await page.getByRole("button", { name: "Import 1 project" }).click();
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect.element(page.getByRole("dialog")).toBeVisible();
     expect(useProjectImportDialogStore.getState().isOpen).toBe(true);

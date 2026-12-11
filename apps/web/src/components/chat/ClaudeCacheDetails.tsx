@@ -22,7 +22,7 @@ export function ClaudeCacheDetails({
   const usage = observation?.lastRequest;
 
   return (
-    <div className="space-y-1.5 border-t border-border/50 pt-2 text-ui leading-snug text-muted-foreground">
+    <div className="space-y-1.5 border-t border-[color:var(--color-border-light)] pt-2 text-ui leading-snug text-muted-foreground">
       <div className="font-medium text-foreground">
         {t("chat:claudePromptCache")} {label}
       </div>

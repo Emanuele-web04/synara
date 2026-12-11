@@ -217,7 +217,8 @@ export function HostRow({
                   Disconnect
                 </MenuItem>
               ) : null}
-              {owned ? (
+              {/* SSH hosts live on this desktop only (ADR 0017); there is nothing to share. */}
+              {owned && host.kind !== "ssh-managed" ? (
                 <MenuCheckboxItem
                   variant="switch"
                   checked={host.discoverable}

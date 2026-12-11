@@ -12,24 +12,23 @@ version, release notes and lockfile are final.
   - Manual publication requires the explicit `publish_release=true` input.
 - Runs lint, typecheck and every test in parallel with native preparation and
   packaging. Packaging starts after exact-source preflight and its portable
-  JavaScript, Cua and icon inputs are ready; it does not wait for `quality` or
-  `server_tests`. Both GitHub and npm publication depend directly on successful
-  `quality`, all `server_tests` shards and native artifact jobs. No tests are
-  removed. Narrow `native`, `icon`, and `js` validation stages cannot publish and
-  omit these full-suite gates.
+  JavaScript is ready. Each native packaging job prepares its Cua input, and
+  only macOS packaging waits for the icon catalog. Native packaging runs
+  independently of `quality` and `server_tests`. Both GitHub and npm publication
+  depend directly on successful `quality`, all `server_tests` shards and native
+  artifact jobs. Narrow `native`, `icon`, and `js` validation stages cannot publish
+  and omit these full-suite gates.
 - Builds portable JavaScript once, verifies its source/lockfile/settings and
   output checksums on each consumer, and stages native dependencies per platform.
 - Builds five artifacts in parallel:
   - macOS `arm64` DMG
-  - macOS `x64` DMG, cross-built on the same Apple Silicon runner type as
-    `arm64` (the Intel runner took 15-20 minutes for the same work). Every
+  - macOS `x64` DMG, built on a native Intel runner. Every
     Mach-O in the app must carry the `x86_64` slice. A `qualify_intel` job
     downloads it and runs the startup smoke on `macos-15-intel`: under
     Rosetta 2 the app took 135 seconds to over 180 seconds to start. That job
     installs only `@synara/scripts` and `@synara/cli`, the workspaces the smoke
-    imports. It starts with the packaging job, installs, and then waits for
-    that job of the same run attempt to succeed before downloading its
-    artifact (see [CI setup](../.github/CI.md#intel-qualification-starts-with-packaging)).
+    imports. After packaging succeeds, it downloads the artifact (see
+    [CI setup](../.github/CI.md#intel-qualification-after-packaging)).
     Publication downloads only the artifact ID recorded after Intel startup
     passes. Rerun Intel qualification after replacing a packaged x64 artifact.
   - Linux `x64` AppImage
@@ -48,18 +47,64 @@ version, release notes and lockfile are final.
   can restore that verified candidate and skip packaging; see
   [release recovery](#resume-a-failed-release) for the limits.
 - Publishes one versioned GitHub Release with all produced files.
+  - On stable production releases, a non-blocking post-publish step (`scripts/mirror-release-to-r2.ts`) mirrors the five platform installers (`.dmg`, `.exe`, `.AppImage`) to Cloudflare R2 (`synara-releases` → `https://downloads.trysynara.com/releases/<tag>/<file>`), publishes `releases/latest.json` atomically after upload verification, and prunes older mirrored releases beyond the latest two so storage stays within the 10 GB R2 Free Tier. Requires `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` repository secrets; if absent or if R2 fails, GitHub publication still succeeds and `/install` automatically falls back to GitHub Releases.
   - Versions with a suffix after `X.Y.Z` (for example `1.2.3-alpha.1`) are published as GitHub prereleases.
-  - A `beta` prerelease identifier (`vX.Y.Z-beta.N`) selects the beta lane: the desktop artifact builds with `--flavor beta`, updater manifests publish under the `beta` channel, and the release never becomes Latest, never bumps `main` versions, and never touches the npm `latest` dist-tag. See [Beta channel](../BETA.md).
-  - A `remote` prerelease identifier (`vX.Y.Z-remote.N`) selects **Synara Remote**, a separate early-access app and `remote` update lane. From Remote .14, publication requires macOS ARM64, Windows x64 and Linux x64 artifacts and the three `remote` manifests, with no `latest` aliases. Windows has a dedicated NSIS GUID and Linux a dedicated executable/window class. These releases never become Latest, publish the CLI or alter Stable/Beta data. See [Remote identity](../BETA.md#synara-remote-early-access).
+  - A `beta` prerelease identifier (`vX.Y.Z-beta.N`) is rejected. Synara Beta has been retired: release preflight (`resolveReleaseUpdatePolicy` in `scripts/lib/release-update-policy.ts`) fails such a tag before any build or publication instead of resolving it to another lane. Existing `v*-beta.N` tags stay in the repository history; the migration lineage check still reads them.
+  - A `remote` prerelease identifier (`vX.Y.Z-remote.N`) selects **Synara Remote**, a separate early-access app and `remote` update lane. From Remote .14, publication requires macOS ARM64, Windows x64 and Linux x64 artifacts and the three `remote` manifests, with no `latest` aliases. Windows has a dedicated NSIS GUID and Linux a dedicated executable/window class. These releases never become Latest, publish the CLI or alter Stable data. See [Synara Remote](remote.md#identity).
   - Stable clean-lane releases are GitHub Latest; the 0.4.x compatibility release remains historical.
 - Publishes default `latest*.yml` metadata plus byte-identical `synara*.yml` aliases on every stable release so existing packaged binaries keep working.
 - Keeps the historical 0.4.x compatibility release unchanged; current stable payloads stay on their own GitHub Latest release.
 - Publishes prerelease installers only on their versioned GitHub prerelease; prereleases never replace the stable `synara` update manifests.
 - Publishes the CLI package (`apps/server`, npm package `@synara/cli`) with OIDC trusted publishing.
+- Attaches `synara-ssh-runtime-<version>-<linux|darwin>-<x64|arm64>.tar.gz` and `.sha256` to every release that builds the server tarball. `scripts/build-ssh-runtime.ts` ships the official Node binary for the runner's exact Node version (checked against nodejs.org's SHASUMS256) and installs the packed CLI's production dependencies on native macOS runners or inside `node:<major>-bullseye` on each architecture's runner. The image only compiles; its frozen Node is never shipped. Synara Remote releases build no server tarball, so they publish no SSH runtime, and Remote hides SSH hosts. Desktop-managed SSH hosts copy this archive; a release without it cannot set up SSH hosts.
 - Published macOS artifacts must be signed. Windows publication currently uses
   an explicit version-scoped unsigned exception; otherwise Azure signing is
   required. Build-only runs may produce unsigned artifacts when signing secrets
   are unavailable.
+
+## Desktop flavors
+
+Synara ships one public desktop app, **Synara** (Stable), from `main`. The other
+flavors are separate identities with their own data homes and update paths:
+**Synara Remote** (packaged early access, see [Synara Remote](remote.md)),
+**Canary** (local source build, see the [Canary guide](canary.md)), **Cua** and
+development builds. Synara Beta has been retired; already-installed Beta apps
+keep their own `~/.synara-beta` data and receive no further updates, and Synara
+never reads, imports or migrates that data.
+
+```bash
+bun run dist:desktop:artifact -- --platform mac --target dmg --arch arm64 --flavor remote
+```
+
+`--flavor` accepts `production` (default), `canary`, `cua`, or `remote`, and the
+`SYNARA_DESKTOP_FLAVOR` env var is equivalent. The packaged `package.json` embeds the
+resolved flavor (`synaraDesktopFlavor`), so a packaged build cannot silently lose its
+identity at runtime; on packaged builds the embedded value wins over the env var.
+
+### Pre-release features
+
+`packages/shared/src/betaFeatures.ts` holds `BETA_ONLY_FEATURES`, the single
+list of features that ship in pre-release builds but not in Stable (the
+historical name is kept). `isBetaFeatureEnabled` turns a listed feature off only
+for the `production` desktop flavor; Remote, Cua, Canary, development, and
+non-desktop hosts keep it. The list is currently empty. Mates and Inbox chat
+recaps keep their Beta label and Alto requirement in Stable. SSH Hosts are also
+labeled Beta in Stable, with the same local-only setup and SSH authentication.
+Remote does not ship the SSH runtime.
+
+To put a feature behind the list:
+
+- Add its key to `BETA_ONLY_FEATURES`.
+- Gate it on the server, which is authoritative: resolve the host flavor with
+  `desktopFlavorFromBundleId(process.env[SYNARA_DESKTOP_BUNDLE_ID_ENV])` and
+  refuse the capability there, not just in the UI.
+- Hide it on the web with a constant built from
+  `desktopFlavorFromProtocol(window.location.protocol, import.meta.env.DEV)` —
+  hide entry points rather than disabling them, and coerce any persisted or
+  replayed value to off so stale state cannot re-arm the feature.
+- Keep any migrations or persisted fields additive and inert on Stable.
+
+Promote a feature to Stable by deleting its entry; every gate resolves itself.
 
 ## Database upgrade safety
 
@@ -68,17 +113,27 @@ reserving slots 136–140. This exact history upgrades automatically after a
 recovery backup is saved. Unknown divergent histories require explicit consent.
 Backup validation and interrupted-migration recovery apply to both paths.
 
+On imported installations, migration 152 detects pairing and session
+tables that use `scopes` in place of Synara’s `role`. It keeps those records in
+archive tables and creates the tables Synara uses for new pairing codes and
+sessions. The Mac can then issue a new invitation through **Settings → Devices**.
+
+## Updater release gate
+
+Before publication, exercise the updater in an isolated packaged build from the exact candidate. Verify initialization and an update check, then download, install, and relaunch through a controlled feed on the platform being qualified. Record the source commit, version, platform, feed and result. A normal packaged startup smoke or a mocked module test is not evidence that the updater can initialize or install. If an earlier installed version cannot start its updater, document the one-time manual in-place recovery; do not describe that upgrade as automatic.
+
 ## Desktop auto-update notes
 
 - Runtime updater: `electron-updater` in `apps/desktop/src/main.ts`.
-- Paired iOS clients can check, download, and request a confirmed restart through the desktop updater on packaged macOS builds, including Stable, Beta, and Remote. The app keeps its existing release channel and artifact verification. Running chats and tasks block installation; development builds and unsupported platforms do not expose update control.
+- Paired iOS clients can check, download, and request a confirmed restart through the desktop updater on packaged macOS builds, including Stable and Remote. The app keeps its existing release channel and artifact verification. Running chats and tasks block installation; development builds and unsupported platforms do not expose update control.
 - Update UX:
   - Background checks run on startup delay + interval.
   - New updates are prepared/downloaded in the background after detection; install/restart stays manual.
   - The desktop UI shows a rocket update button while preparing and switches to an install action once the update is ready.
 - Provider: GitHub Releases (`provider: github`) configured at build time.
 - Repository visibility: public. The authenticated private-repository provider does not honor custom channel filenames.
-- Runtime channel: `synara` for stable builds, `beta` for beta builds (resolved by `desktopUpdateChannel` in `packages/shared/src/desktopIdentity.ts`). Stable clean-lane releases publish both `latest` and `synara` metadata; beta releases publish `beta` channel aliases of the same default `latest` manifests, and beta builds run with `allowPrerelease=true` so they follow their own prerelease feed.
+- Runtime channel: `synara` for stable builds, `remote` for Synara Remote (resolved by `desktopUpdateChannel` in `packages/shared/src/desktopIdentity.ts`). Stable clean-lane releases publish both `latest` and `synara` metadata. Remote releases publish only the `remote` manifests, and Remote builds run with `allowPrerelease=true` so they follow their own prerelease feed.
+- Already-installed Synara Beta apps keep running but receive no further updates: no `beta` manifests are published any more, and their updater only accepts `*-beta.*` versions.
 - Repository slug source:
   - `SYNARA_DESKTOP_UPDATE_REPOSITORY` (format `owner/repo`), if set.
   - otherwise `GITHUB_REPOSITORY` from GitHub Actions.
@@ -148,7 +203,6 @@ Checklist:
 - Optional jobs stay disabled unless repository variables enable them:
   - `SYNARA_PUBLISH_CLI=1`
   - `SYNARA_FINALIZE_RELEASE=1`
-  - `SYNARA_AUTO_BETA=1` — tag the next `vX.Y.(Z+1)-beta.1` on the stable commit after each stable publish (see [BETA.md](../BETA.md)).
 
 ## 1) Build-only native CI validation
 
@@ -264,19 +318,19 @@ rerun the producer, or intentionally bump the `cua-v1` key schema when invalidat
 the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
 
-Release native preparation starts after exact-source preflight alongside quality
-checks, portable JavaScript and the icon catalog restore. Cua preparation fetches
-only the release commit, except for the paired benchmark, which needs history.
-Packaging also fetches only the release commit. The packaging jobs download
-only their platform's prepared artifact from the same run, recompute the build
-environment key, and repeat executable/provenance verification. Missing artifacts
-or runner drift fail instead of falling back to unrelated binaries. These temporary
-handoff artifacts expire after 30 days; signing credentials are passed only to the
-packaging step. Once preflight and the required prepared inputs pass, packaging
-can run while quality and server tests are still in progress. This can spend
-native compute on a candidate whose tests later fail. Both GitHub and npm
-publication wait directly for the full quality/server-test gates and successful
-native qualification; no tests or release acceptance gates are skipped.
+Portable JavaScript, the icon catalog and quality checks start after exact-source
+preflight. When the portable output and any required icon catalog are ready,
+each macOS and Linux packaging runner restores or builds its exact Cua helper
+and verifies it on that runner. A helper cache miss affects only its platform.
+macOS-only symbol stripping code is included in the macOS Cua key. Packaging
+fetches only the release commit, and signing credentials are passed only to the
+packaging step. The build-only native and paired benchmark stages retain their
+dedicated Cua jobs. The paired benchmark needs full history for its baseline.
+
+Packaging can run while quality and server tests are still in progress. This
+can spend native compute on a candidate whose tests later fail. Both GitHub and
+npm publication wait directly for the full quality and server test gates and
+successful native qualification.
 
 When deploying changes to the cache/provenance logic, run the producer on `main`
 after merge and before the next release: the exact fingerprint changes with that
@@ -325,7 +379,8 @@ backoff follows [Apple's guidance for CloudKit network failures](https://develop
 ### macOS release toolchains
 
 Mac application bundles declare `LSMinimumSystemVersion` 13.0 through electron-builder's
-`mac.minimumSystemVersion`. The bundled Claude and Cua executables require macOS 13;
+`mac.minimumSystemVersion`. The bundled Cua executable requires macOS 13 (desktop builds
+no longer ship the Claude SDK's native CLI; Synara runs the user's installed `claude`);
 the application manifest must not advertise Electron's lower deployment target as the
 requirement for the complete bundle. This applies to signed, unsigned and local ad-hoc
 packages, including DMG and update ZIP payloads.
@@ -345,16 +400,16 @@ Remote .35 pins cloudflared 2026.10.3 with hashes of the downloaded assets (macO
 
 Both native macOS release runners use macOS 15. Native helpers and the pinned
 Cua apple-metal bridge build with Xcode 16.4's macOS 15 SDK. The
-architecture-independent Icon Composer catalog compiles on macOS 26 with Xcode
-26.3, which avoids Apple's AssetRuntime framework crash on macOS 15 without
+architecture-independent Icon Composer catalog compiles on macOS 27 with Xcode
+27.2, which avoids Apple's AssetRuntime framework crash on macOS 15 without
 changing the native SDK. `scripts/mac-icon-catalog.ts` owns the source selection,
 `actool` arguments and Xcode pin for every compile.
 
 The default-branch producer in `cua-release-cache.yml` compiles the catalog for
-the production source (Stable and Remote) and the Beta source on every run. It
-keeps each under an exact key over the source files, `actool` arguments, runner
+the production source (Stable and Remote) on every run. It
+keeps it under an exact key over the source files, `actool` arguments, runner
 label, Xcode version and the key/compile code, in the Actions cache and as a
-30-day artifact. The key cannot see the macOS 26 image patch level, because the
+30-day artifact. The key cannot see the macOS 27 image patch level, because the
 release computes it on Linux; the producer recompiles each day instead of
 trusting an old hit. In a release, `restore_mac_icon` restores that exact key on
 Ubuntu from the cache or the trusted producer's artifact, checks the key, source,
@@ -362,7 +417,7 @@ recorded Xcode, catalog format and digest, and publishes it as this run's
 `mac-icon-catalog`. A corrupt hit fails the release instead of being replaced:
 delete that cache entry and the retained artifact with the same key, rerun the
 producer, then rerun the failed jobs. Only on a miss does `build_mac_icon`
-compile from the release checkout on `macos-26`. Packaging accepts exactly one
+compile from the release checkout on `xcode-27`. Packaging accepts exactly one
 of the two. To warm a changed icon before a tag, dispatch the producer on
 `main`.
 
@@ -508,6 +563,11 @@ does not replace Windows 11 browser-download qualification, prove that the cloud
 classified a particular installer, or establish that an antivirus download block
 has been fixed.
 
+Windows builds omit the optional native cookie reader for external browser
+profiles. Packaged startup inspects both the extracted resources and the ASAR
+file inventory for the reader before launching the application. Windows users
+can sign in directly in the integrated browser and access Saved logins.
+
 Signing, provenance, and startup smoke alone do not establish Microsoft Defender
 acceptance. For a reported antivirus block, collect the exact artifact hash,
 engine/definition versions, and detected component before changing packaging;
@@ -548,8 +608,7 @@ full subject distinguished name.
 ## 4) Ongoing release checklist
 
 1. Inspect the checkout and current `main` CI results; preserve unrelated work.
-   Select the release source before checks. Follow [BETA.md](../BETA.md) for the
-   separate Beta version commit; Beta package versions must not land on `main`.
+   Select the release source before checks.
 2. Finalize the version with `node scripts/update-release-package-versions.ts X.Y.Z`,
    then finish the changelog, in-app notes and documentation. Confirm the four
    release package versions and `bun.lock` match. Prepare website copy in parallel.
@@ -559,9 +618,9 @@ full subject distinguished name.
    Vitest tests. Include `bun run windows-runtime:check`, `bun run migrations:check`
    and relevant browser/native checks when their boundaries change.
    Migration history is checked for the family selected by matching server and
-   desktop package versions: Stable and Beta share history; Remote checks its own
-   releases because its data home and updater are isolated. Legacy shared tags
-   remain protected. An unknown or mismatched package version fails the check.
+   desktop package versions: Stable checks its own history, which still includes
+   the retired Beta tags; Remote checks its own releases because its data home and
+   updater are isolated. Legacy shared tags remain protected. An unknown or mismatched package version fails the check.
    The single tag workflow supplies the final full workspace test suite through
    `quality` plus all three `server_tests` shards, and the desktop build through
    `build_portable` and the native platform jobs. Do not require an additional
@@ -593,7 +652,7 @@ full subject distinguished name.
 7. Confirm the versioned release is public with all expected installers, manifests
    and provenance. Stable must be GitHub Latest and carry all four `latest`
    manifests, including `latest-linux-arm64.yml`, plus byte-identical `synara`
-   aliases; Beta must remain a prerelease
+   aliases; Remote must remain a prerelease
    with its own feed. Verify the historical compatibility release is unchanged.
 8. Verify public downloads and the authorized website deployment. Report packaged
    startup proof separately from manual installation, installed-app updates and

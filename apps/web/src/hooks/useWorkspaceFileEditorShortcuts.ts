@@ -1,6 +1,6 @@
 import type { ResolvedKeybindingsConfig } from "@synara/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, type RefObject } from "react";
 
 import { isEditorFileSaveShortcut } from "../keybindings";
 import { serverConfigQueryOptions } from "../lib/serverReactQuery";
@@ -34,8 +34,7 @@ export function useWorkspaceFileEditorSaveShortcut({
 }): void {
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const keybindings = serverConfigQuery.data?.keybindings ?? EMPTY_KEYBINDINGS;
-  const onSaveRef = useRef(onSave);
-  onSaveRef.current = onSave;
+  const saveLatest = useEffectEvent(() => onSave());
 
   useEffect(() => {
     if (!enabled) {
@@ -56,7 +55,7 @@ export function useWorkspaceFileEditorSaveShortcut({
       }
       event.preventDefault();
       event.stopPropagation();
-      onSaveRef.current();
+      saveLatest();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);

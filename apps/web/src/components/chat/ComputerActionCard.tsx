@@ -49,10 +49,7 @@ export function ComputerActionCard({
         >
           {title}
         </p>
-        <div
-          className="space-y-1 leading-relaxed text-[var(--color-text-foreground-secondary)]"
-          style={metaStyle}
-        >
+        <div className="space-y-1 leading-relaxed text-muted-foreground" style={metaStyle}>
           {children}
         </div>
       </div>

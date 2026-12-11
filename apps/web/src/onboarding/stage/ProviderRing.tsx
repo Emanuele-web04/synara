@@ -165,7 +165,7 @@ export function ProviderRing(props: { readonly live: ReadonlySet<ProviderKind> }
             <span
               className={cn(
                 "relative flex size-full items-center justify-center rounded-[18px] bg-popover",
-                "shadow-[0_1px_2px_rgb(0_0_0/0.06),0_16px_32px_-14px_rgb(0_0_0/0.35)] dark:border dark:border-foreground/10",
+                "shadow-[0_1px_2px_rgb(0_0_0/0.06),0_16px_32px_-14px_rgb(0_0_0/0.35)] dark:border dark:border-border",
               )}
             >
               <ProviderIcon provider={node.kind} className="size-9" />

@@ -50,18 +50,19 @@ beforeEach(() => {
   localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
 });
 
+const tokenTotalElement = () => page.getByText("942M tokens").element();
+
 describe("ProviderUsagePanelContent details", () => {
   it("keeps details collapsed behind the toggle and remembers the choice", async () => {
     await mount();
     const toggle = page.getByRole("button", { name: "Details" });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    const tokens = () => page.getByText("942M tokens").element();
     // The collapsed region stays mounted but inert, so its contents are unreachable.
-    expect(tokens().closest("[inert]")).not.toBeNull();
+    expect(tokenTotalElement().closest("[inert]")).not.toBeNull();
 
     await toggle.click();
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect.poll(() => tokens().closest("[inert]")).toBeNull();
+    await expect.poll(() => tokenTotalElement().closest("[inert]")).toBeNull();
     await expect
       .poll(() => JSON.parse(localStorage.getItem(APP_SETTINGS_STORAGE_KEY) ?? "{}"))
       .toMatchObject({ usageDetailsDefaultOpen: true });

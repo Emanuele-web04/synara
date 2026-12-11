@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,6 +11,12 @@ const INLINE_VISUAL_OUTPUT_PATH = resolve(OUTPUT_DIR, "inlineVisualMain.cjs");
 
 export default function globalSetup(): () => void {
   mkdirSync(OUTPUT_DIR, { recursive: true });
+  // The desktop sources load `betterwright` lazily with `import()`. ESM resolution ignores the
+  // `module.paths` banner below, so give the bundles a desktop `node_modules` next to them.
+  const desktopNodeModules = resolve(WEB_DIR, "../desktop/node_modules");
+  const bundleNodeModules = resolve(OUTPUT_DIR, "node_modules");
+  rmSync(bundleNodeModules, { recursive: true, force: true });
+  symlinkSync(desktopNodeModules, bundleNodeModules, "junction");
   execFileSync(
     "bun",
     [

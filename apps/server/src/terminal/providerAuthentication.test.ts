@@ -124,6 +124,10 @@ it.skipIf(process.platform === "win32").each([
       >;
       expect(options[provider]?.environment.HOME).toBe(launch.env.HOME);
       expect(options[provider]?.environment.XDG_DATA_HOME).toBe(launch.env.XDG_DATA_HOME);
+      if (provider === "antigravity") {
+        expect(launch.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+        expect(options[provider]?.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("true");
+      }
       if (provider === "droid") expect(options[provider]?.environment.FACTORY_API_KEY).toBe("");
       if (provider === "devin")
         expect(

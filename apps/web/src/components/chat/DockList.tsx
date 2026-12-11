@@ -18,7 +18,7 @@ import { EnvironmentRow } from "./environment/EnvironmentRow";
 export const DOCK_LIST_CLASS_NAME =
   "flex h-full min-h-0 w-full min-w-0 flex-col gap-0.5 overflow-y-auto px-3 py-4";
 
-export const DOCK_LIST_SECONDARY_TEXT_CLASS_NAME = "text-[var(--color-text-foreground-secondary)]";
+export const DOCK_LIST_SECONDARY_TEXT_CLASS_NAME = "text-muted-foreground";
 
 export function DockListHeading({ label, count }: { label: string; count: number }) {
   return (

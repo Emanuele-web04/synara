@@ -1,9 +1,8 @@
 import type { FileDiffMetadata } from "@pierre/diffs/react";
 import type { ThreadId, TurnId } from "@synara/contracts";
-import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import { type ComponentProps, lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 
 import ChatView from "../ChatView";
-import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import {
   DiffPanelHeaderSkeleton,
   DiffPanelLoadingState,
@@ -19,11 +18,38 @@ import { cn } from "~/lib/utils";
 import { scheduleDeferredChatMount } from "./deferredChatMount";
 import { useTranslation } from "~/i18n";
 
-const DiffPanel = lazy(() => import("../DiffPanel"));
+// Keep `DiffWorkerPoolProvider` (and its `@pierre/diffs` + worker imports) inside
+// the lazy DiffPanel chunk so the thread boot bundle does not pull ~800 KB of diff
+// machinery before a diff panel is actually opened.
+const DiffPanelWithPool = lazy(() =>
+  import("../DiffPanel").then((module) => {
+    const DiffPanel = module.default;
+    const DiffWorkerPoolProvider = module.DiffWorkerPoolProvider;
+    return {
+      default: function DiffPanelWithPool(props: ComponentProps<typeof DiffPanel>) {
+        return (
+          <DiffWorkerPoolProvider>
+            <DiffPanel {...props} />
+          </DiffWorkerPoolProvider>
+        );
+      },
+    };
+  }),
+);
 export const LazyBrowserPanel = lazy(() => import("../BrowserPanel"));
 export const LazyDevicePanel = lazy(() => import("../DevicePanel"));
 
 export const noopChatSurfaceAction = () => {};
+
+/** The panel state of a ChatView embedded in another surface (a side chat in the dock, a mate's
+ * chat or task): it manages no panels of its own, so it always renders closed and inert. */
+export const EMBEDDED_CHAT_PANEL_STATE: SplitViewPanePanelState = {
+  panel: null,
+  diffTurnId: null,
+  diffFilePath: null,
+  hasOpenedPanel: false,
+  lastOpenPanel: "browser",
+};
 
 function DiffLoadingFallback(props: { mode: DiffPanelMode; hideHeader?: boolean }) {
   const { t } = useTranslation();
@@ -55,37 +81,35 @@ export function LazyDiffPanel(props: {
   onEditFile?: (request: DiffFileEditRequest) => void;
 }) {
   return (
-    <DiffWorkerPoolProvider>
-      <Suspense
-        fallback={
-          <DiffLoadingFallback
-            mode={props.mode}
-            {...(props.hideHeader !== undefined ? { hideHeader: props.hideHeader } : {})}
-          />
-        }
-      >
-        <DiffPanel
+    <Suspense
+      fallback={
+        <DiffLoadingFallback
           mode={props.mode}
-          {...(props.threadId !== undefined ? { threadId: props.threadId } : {})}
-          {...(props.panelState ? { panelState: props.panelState } : {})}
-          {...(props.onUpdatePanelState ? { onUpdatePanelState: props.onUpdatePanelState } : {})}
-          {...(props.onClosePanel ? { onClosePanel: props.onClosePanel } : {})}
-          {...(props.liveRefreshEnabled !== undefined
-            ? { liveRefreshEnabled: props.liveRefreshEnabled }
-            : {})}
-          {...(props.queriesEnabled !== undefined ? { queriesEnabled: props.queriesEnabled } : {})}
           {...(props.hideHeader !== undefined ? { hideHeader: props.hideHeader } : {})}
-          {...(props.onEditFile ? { onEditFile: props.onEditFile } : {})}
-          {...(props.onRenderableFilesChange
-            ? { onRenderableFilesChange: props.onRenderableFilesChange }
-            : {})}
-          {...(props.onEditorDiffOptionsChange
-            ? { onEditorDiffOptionsChange: props.onEditorDiffOptionsChange }
-            : {})}
-          {...(props.onVisibleFileChange ? { onVisibleFileChange: props.onVisibleFileChange } : {})}
         />
-      </Suspense>
-    </DiffWorkerPoolProvider>
+      }
+    >
+      <DiffPanelWithPool
+        mode={props.mode}
+        {...(props.threadId !== undefined ? { threadId: props.threadId } : {})}
+        {...(props.panelState ? { panelState: props.panelState } : {})}
+        {...(props.onUpdatePanelState ? { onUpdatePanelState: props.onUpdatePanelState } : {})}
+        {...(props.onClosePanel ? { onClosePanel: props.onClosePanel } : {})}
+        {...(props.liveRefreshEnabled !== undefined
+          ? { liveRefreshEnabled: props.liveRefreshEnabled }
+          : {})}
+        {...(props.queriesEnabled !== undefined ? { queriesEnabled: props.queriesEnabled } : {})}
+        {...(props.hideHeader !== undefined ? { hideHeader: props.hideHeader } : {})}
+        {...(props.onEditFile ? { onEditFile: props.onEditFile } : {})}
+        {...(props.onRenderableFilesChange
+          ? { onRenderableFilesChange: props.onRenderableFilesChange }
+          : {})}
+        {...(props.onEditorDiffOptionsChange
+          ? { onEditorDiffOptionsChange: props.onEditorDiffOptionsChange }
+          : {})}
+        {...(props.onVisibleFileChange ? { onVisibleFileChange: props.onVisibleFileChange } : {})}
+      />
+    </Suspense>
   );
 }
 
@@ -128,6 +152,14 @@ export function DeferredChatView(props: {
     onClick: () => void;
   } | null;
   onCloseThreadPane?: () => void;
+  onOpenLinkedThread?: (threadId: ThreadId) => void;
+  renderTranscript?: ComponentProps<typeof ChatView>["renderTranscript"];
+  renderPendingApproval?: ComponentProps<typeof ChatView>["renderPendingApproval"];
+  renderHubApprovals?: ComponentProps<typeof ChatView>["renderHubApprovals"];
+  openHubWorkerThreadId?: ThreadId | null;
+  composerPlaceholder?: string;
+  composerStatusTarget?: HTMLElement | null;
+  composerReply?: ComponentProps<typeof ChatView>["composerReply"];
   onMounted?: () => void;
 }) {
   const onMounted = props.onMounted ?? noopChatSurfaceAction;
@@ -175,6 +207,18 @@ export function DeferredChatView(props: {
       {...(props.onSplitSurface ? { onSplitSurface: props.onSplitSurface } : {})}
       {...(props.viewModeAction !== undefined ? { viewModeAction: props.viewModeAction } : {})}
       {...(props.onCloseThreadPane ? { onCloseThreadPane: props.onCloseThreadPane } : {})}
+      {...(props.onOpenLinkedThread ? { onOpenLinkedThread: props.onOpenLinkedThread } : {})}
+      openHubWorkerThreadId={props.openHubWorkerThreadId ?? null}
+      {...(props.renderTranscript ? { renderTranscript: props.renderTranscript } : {})}
+      {...(props.renderPendingApproval
+        ? { renderPendingApproval: props.renderPendingApproval }
+        : {})}
+      {...(props.renderHubApprovals ? { renderHubApprovals: props.renderHubApprovals } : {})}
+      {...(props.composerPlaceholder ? { composerPlaceholder: props.composerPlaceholder } : {})}
+      {...(props.composerStatusTarget !== undefined
+        ? { composerStatusTarget: props.composerStatusTarget }
+        : {})}
+      {...(props.composerReply ? { composerReply: props.composerReply } : {})}
     />
   );
 }

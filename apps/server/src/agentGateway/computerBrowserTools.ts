@@ -112,17 +112,17 @@ export function computerBrowserToolRequiresApproval(
 const TARGET_ID_PROPERTY = {
   type: "string",
   description:
-    "Opaque browser target id minted by computer_browser_state (bt-…). It names the bound browser — never a tab; each tab carries its own tab_id. Not a desktop window id.",
+    "Bound browser ID (bt-…) from computer_browser_state, distinct from tab_id and window_id.",
 } as const;
 const TAB_ID_PROPERTY = {
   type: "string",
   description:
-    "Opaque tab id from the bind result's tabs[].tab_id (tab-…). May be omitted when the target has exactly one tab, or one active tab — the gateway resolves it. Never pass target_id here.",
+    "Bind result's tabs[].tab_id (tab-…), distinct from target_id. Optional for a sole or uniquely active tab.",
 } as const;
 const REF_PROPERTY = {
   type: "string",
   description:
-    "Page element ref from a computer_browser_state snapshot. Refs die on navigation or a newer snapshot of the same tab.",
+    "Ref from computer_browser_state; expires on navigation or a newer snapshot of that tab.",
 } as const;
 
 function approvalUnavailableResult(name: string): McpToolCallResult {
@@ -741,7 +741,7 @@ export function makeAgentGatewayComputerBrowserTools(
     entry(
       "computer_browser_state",
       "Read browser state",
-      `Observe or bind a browser through the desktop driver's CDP route. Two modes: pass pid to bind a prepared browser — window_id only for a native browser window; a driver-owned browser launched by computer_browser_prepare is headless and binds from pid alone with binding_route "driver_owned_headless" — or pass the target_id + tab_id it minted to snapshot one tab: a semantic outline, element refs, and optionally a viewport screenshot (include_screenshot). The bind result is explicit: target_id names the bound browser; each entry of tabs carries its own tab_id. tab_id may be omitted when the target has one (or one active) tab — the gateway resolves it; an ambiguous target refuses with its tab listing. Element refs stay valid until that tab navigates or a newer snapshot supersedes them. This is NOT the integrated browser_* surface: use it when the browser was launched or attached through the driver.`,
+      `Bind or inspect the desktop driver's CDP browser, separate from Synara's in-app browser_*. Bind with pid alone for driver_owned_headless from computer_browser_prepare; add window_id for a native browser window. To snapshot a tab, pass the resulting target_id and the desired tab_id for a semantic outline, refs and optional viewport screenshot. Ambiguous tab selection returns the tab list. Navigation or a newer snapshot invalidates that tab's refs.`,
       {
         type: "object",
         properties: {
@@ -828,7 +828,7 @@ export function makeAgentGatewayComputerBrowserTools(
     entry(
       "computer_browser_navigate",
       "Navigate browser tab",
-      "Navigate one tab of a bound browser target to a new URL (http, https, or about only). Pass the bind result's target_id and the tab's own tab_id; tab_id may be omitted when the target has one (or one active) tab. Invalidates every element ref for the tab — take a fresh computer_browser_state snapshot before interacting again.",
+      "Navigate a bound tab. Navigation invalidates its refs: take a fresh computer_browser_state snapshot before interacting again.",
       {
         type: "object",
         properties: {

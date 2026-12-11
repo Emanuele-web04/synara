@@ -49,6 +49,22 @@ export class GitHubCliError extends Schema.TaggedErrorClass<GitHubCliError>()("G
 }
 
 /**
+ * GitLabCliError - GitLab CLI (`glab`) execution or authentication failed. `detail` is short and
+ * safe to show: it never carries the raw command line or `glab` output beyond one stderr line.
+ */
+export class GitLabCliError extends Schema.TaggedErrorClass<GitLabCliError>()("GitLabCliError", {
+  operation: Schema.String,
+  host: Schema.String,
+  detail: Schema.String,
+  reason: Schema.Literals(["not-installed", "not-authenticated", "not-found", "other"]),
+  cause: Schema.optional(Schema.Defect),
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/**
  * TextGenerationError - Commit or PR text generation failed.
  */
 export class TextGenerationError extends Schema.TaggedErrorClass<TextGenerationError>()(
@@ -56,6 +72,7 @@ export class TextGenerationError extends Schema.TaggedErrorClass<TextGenerationE
   {
     operation: Schema.String,
     detail: Schema.String,
+    reason: Schema.optionalKey(Schema.Literal("codex-workspace-config-unverified")),
     cause: Schema.optional(Schema.Defect),
   },
 ) {

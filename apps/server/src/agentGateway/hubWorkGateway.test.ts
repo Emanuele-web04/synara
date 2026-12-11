@@ -8,7 +8,7 @@ import {
   type RuntimeMode,
   type SynaraCreateThreadsInput,
 } from "@synara/contracts";
-import { Effect, Layer, Option } from "effect";
+import { Deferred, Effect, Layer, Option } from "effect";
 
 import {
   HubWorkRepositoryError,
@@ -18,6 +18,7 @@ import { ProjectAgentRepository } from "../persistence/Services/ProjectAgentRepo
 import { HubWorkRepositoryLive } from "../persistence/Layers/HubWorkRepository";
 import { ProjectAgentRepositoryLive } from "../persistence/Layers/ProjectAgentRepository";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite";
+import { registerProEntitlement } from "../proEntitlementRegistry";
 import type { ProjectAgentServiceShape } from "../projectAgent/Services/ProjectAgentService";
 import { makeHubWorkGateway } from "./hubWorkGateway";
 import { mcpToolResultError, mcpToolResultJson } from "./protocol";
@@ -35,6 +36,11 @@ const toolText = (result: { readonly content: readonly { readonly type: string }
     .filter((entry) => entry.type === "text")
     .map((entry) => (entry as unknown as { readonly text: string }).text)
     .join("\n");
+const followup = (threadId: ThreadId) => ({
+  threadId,
+  commandId: `${threadId}:followup`,
+  messageId: `${threadId}:message`,
+});
 const source = {
   id: MessageId.makeUnsafe("human-message"),
   role: "user",
@@ -45,7 +51,14 @@ const source = {
   createdAt: now,
   updatedAt: now,
 } as const;
-function harness(name: string) {
+function harness(
+  name: string,
+  options?: {
+    readonly maxConcurrentWorkers?: number;
+    readonly mate?: boolean;
+    readonly onCreateThreadStart?: () => Effect.Effect<void>;
+  },
+) {
   return Effect.gen(function* () {
     const repository = yield* HubWorkRepository;
     const projectAgentRepository = yield* ProjectAgentRepository;
@@ -75,7 +88,7 @@ function harness(name: string) {
         coordinatorName: "Hub",
         coordinatorModelSelection: { provider: "codex", model: "fixture-model" },
         limits: {
-          maxConcurrentWorkers: 1,
+          maxConcurrentWorkers: options?.maxConcurrentWorkers ?? 1,
           maxNewWorkersPerTurn: 8,
           maxWorkerCreationsPerGoal: 40,
           maxAutomaticContinuationsPerGoal: 20,
@@ -118,6 +131,7 @@ function harness(name: string) {
         getByScope: () => Effect.succeed(cleanupPending ? { status: "compensating" } : null),
       } as unknown as NonNullable<Dependencies["creationOperations"]>,
       projectAgentRepository,
+      isMateProject: (id) => Effect.succeed(options?.mate === true && id === projectId),
       projectAgentService: {
         resolvePrincipalForThread: () =>
           Effect.succeed({ kind: "coordinator", threadId: coordinator, projectId }),
@@ -144,6 +158,7 @@ function harness(name: string) {
         Effect.gen(function* () {
           yield* creationContext.assertAuthority();
           calls.push(input);
+          const workerIndex = calls.length;
           inheritedModes.push(
             creationContext.kind === "hub-work" ? creationContext.inheritedRuntimeMode : undefined,
           );
@@ -154,10 +169,11 @@ function harness(name: string) {
           if (failCreation) return mcpToolResultError("Provider preflight failed");
           if (creationContext.kind !== "hub-work")
             throw new Error("Expected durable Hub authority");
-          yield* creationContext.recordWorker(
-            ThreadId.makeUnsafe(`worker-${name}-${calls.length}`),
-          );
-          return mcpToolResultJson({ threadIds: [`worker-${name}-${calls.length}`] });
+          if (options?.onCreateThreadStart && creationContext.callerThreadId === coordinator) {
+            yield* options.onCreateThreadStart();
+          }
+          yield* creationContext.recordWorker(ThreadId.makeUnsafe(`worker-${name}-${workerIndex}`));
+          return mcpToolResultJson({ threadIds: [`worker-${name}-${workerIndex}`] });
         }).pipe(Effect.catch((error) => Effect.succeed(mcpToolResultError(error.message)))),
     } satisfies Dependencies;
     const gateway = makeHubWorkGateway(dependencies);
@@ -205,6 +221,69 @@ function harness(name: string) {
 }
 
 tests("Hub work gateway integration", (it) => {
+  it.effect("pauses Mate work during an Alto lapse and lets ordinary Hubs continue", () =>
+    Effect.gen(function* () {
+      let pro = false;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          registerProEntitlement({
+            current: () => ({ pro, reason: pro ? "pro" : "not-subscribed", validUntil: null }),
+            refresh: async () => undefined,
+            signedOut: () => undefined,
+            observe: () => undefined,
+          }),
+        ),
+        () => Effect.sync(() => registerProEntitlement(undefined)),
+      );
+      const mate = yield* harness("alto-mate", { mate: true });
+      const hub = yield* harness("regular-hub");
+
+      const denied = yield* mate.gateway.submit(mate.input, mate.context);
+      assert.equal(denied?.isError, true);
+      assert.match(toolText(denied!), /require an active Synara Alto/);
+      assert.deepEqual(yield* mate.repository.list(mate.projectId), []);
+
+      pro = true;
+      assert.equal((yield* mate.gateway.submit(mate.input, mate.context))?.isError, undefined);
+      assert.equal((yield* hub.gateway.submit(hub.input, hub.context))?.isError, undefined);
+      assert.equal((yield* mate.gateway.service.claimNext(mate.projectId))?.state, "starting");
+      pro = false;
+      yield* mate.gateway.tick;
+      assert.deepEqual(
+        (yield* mate.repository.list(mate.projectId)).map((record) => record.state),
+        ["starting", "queued"],
+      );
+      assert.equal((yield* hub.repository.list(hub.projectId))[0]?.state, "working");
+
+      pro = true;
+      yield* mate.gateway.tick;
+      const mateWorker = (yield* mate.repository.list(mate.projectId))[0]!;
+      const hubWorker = (yield* hub.repository.list(hub.projectId))[0]!;
+      assert.equal(mateWorker.state, "working");
+      const mateTurn = followup(mateWorker.workerThreadId!);
+      yield* mate.gateway.service.setState({ workItemId: mateWorker.id, state: "completed" });
+      yield* hub.gateway.service.setState({ workItemId: hubWorker.id, state: "completed" });
+
+      pro = false;
+      const deniedFollowup = yield* Effect.flip(mate.gateway.service.admitFollowup(mateTurn));
+      assert.match(deniedFollowup.message, /require an active Synara Alto/);
+      assert.equal((yield* mate.repository.get(mateWorker.id))?.state, "completed");
+      assert.equal(
+        (yield* hub.gateway.service.admitFollowup(followup(hubWorker.workerThreadId!)))?.state,
+        "starting",
+      );
+
+      pro = true;
+      assert.equal((yield* mate.gateway.service.admitFollowup(mateTurn))?.state, "starting");
+      pro = false;
+      // The same admission may finish dispatching after a lapse without taking a second slot.
+      assert.equal(
+        (yield* mate.gateway.service.admitFollowup(mateTurn))?.admissionCommandId,
+        mateTurn.commandId,
+      );
+    }),
+  );
+
   for (const count of [1, 2]) {
     it.effect(
       `snapshots Auto approval for ${count === 1 ? "single" : "batch and queued"} work`,
@@ -511,6 +590,42 @@ tests("Hub work gateway integration", (it) => {
         records.map((record) => record.sourceMessages.map((message) => message.messageId)),
         [[older.id], [source.id]],
       );
+    }),
+  );
+
+  it.effect("dispatches available worker slots concurrently in one wave", () =>
+    Effect.gen(function* () {
+      let inFlight = 0;
+      let peakInFlight = 0;
+      const allStarted = yield* Deferred.make<void>();
+      const h = yield* harness("parallel-wave", {
+        maxConcurrentWorkers: 4,
+        onCreateThreadStart: () =>
+          Effect.gen(function* () {
+            inFlight += 1;
+            peakInFlight = Math.max(peakInFlight, inFlight);
+            if (inFlight === 4) {
+              yield* Deferred.succeed(allStarted, undefined);
+            }
+            yield* Deferred.await(allStarted);
+            inFlight -= 1;
+          }),
+      });
+      const accepted = yield* h.gateway.submit(
+        {
+          requestId: "parallel-wave-req",
+          threads: [1, 2, 3, 4].map((index) => ({
+            prompt: `Parallel task ${index}`,
+            target: { provider: "codex" as const, model: "fixture-model" },
+          })),
+        },
+        h.context,
+      );
+      assert.equal(accepted?.isError, undefined);
+      yield* h.gateway.tick;
+      assert.equal(peakInFlight, 4);
+      const records = yield* h.repository.list(h.projectId);
+      assert.equal(records.filter((record) => record.state === "working").length, 4);
     }),
   );
 });

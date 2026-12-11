@@ -47,6 +47,7 @@ import {
 } from "./browserAnnotations";
 import {
   stageUploadComposerAttachments,
+  SAVED_COMPOSER_IMAGE_RESTORE_ERROR,
   findPendingBlobComposerAttachments,
   hydratePendingBlobComposerAttachments,
   formatOutgoingComposerPrompt,
@@ -311,10 +312,10 @@ async function dispatchDraftThreadOnce(
   // release them, including when dispatch is refused.
   for (const image of hydratedPendingImages) revokeObjectPreviewUrl(image.previewUrl);
   if (hydratedPendingImages.length !== pendingImages.length) {
+    for (const image of hydratedPendingImages) URL.revokeObjectURL(image.previewUrl);
     return {
       kind: "error",
-      message:
-        "Could not restore saved images. Open the chat to retry or remove them before sending.",
+      message: `${SAVED_COMPOSER_IMAGE_RESTORE_ERROR} Open the chat to retry or remove them before sending.`,
     };
   }
   const composerImages = [...liveComposerImages, ...hydratedPendingImages];

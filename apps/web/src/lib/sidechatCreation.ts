@@ -4,6 +4,8 @@
 //          about a GitHub item, with no source thread).
 // Layer: Chat orchestration
 
+import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@synara/contracts";
+import { buildThreadHandoffImportedMessages } from "./threadHandoff";
 import type {
   ClientOrchestrationCommand,
   ModelSelection,
@@ -18,10 +20,11 @@ import { buildPromptThreadTitleFallback } from "@synara/shared/chatThreads";
 import { autoRuntimeModeSelectionIssue } from "@synara/shared/runtimeMode";
 
 import { newCommandId, newMessageId, newThreadId } from "./utils";
-import { buildThreadHandoffImportedMessages } from "./threadHandoff";
 import type { Project, Thread } from "../types";
 
 const SIDECHAT_MISSING_GRACE_MS = 15_000;
+// Reserve space for the Effect JSON RPC envelope, including request and trace metadata.
+const LEGACY_SIDECHAT_COMMAND_MAX_BYTES = MAX_WEBSOCKET_MESSAGE_BYTES - 1024;
 type SidechatPaneRetention = { kind: "syncing" } | { kind: "grace"; untilMs: number };
 const sidechatPaneRetentionByThreadId = new Map<ThreadId, SidechatPaneRetention>();
 const sidechatPaneRetentionListeners = new Set<() => void>();
@@ -248,7 +251,8 @@ export async function createSidechatThread(input: {
       ? buildPromptThreadTitleFallback(initialPrompt)
       : input.sourceThread.title;
 
-  await input.api.orchestration.dispatchCommand({
+  const copyOnHost = input.api.orchestration.supportsSidechatSourceTranscript?.();
+  const command: ClientOrchestrationCommand = {
     type: "thread.fork.create",
     commandId: newCommandId(),
     threadId: nextThreadId,
@@ -266,9 +270,19 @@ export async function createSidechatThread(input: {
     associatedWorktreePath: input.sourceThread.associatedWorktreePath ?? null,
     associatedWorktreeBranch: input.sourceThread.associatedWorktreeBranch ?? null,
     associatedWorktreeRef: input.sourceThread.associatedWorktreeRef ?? null,
-    importedMessages: [...buildThreadHandoffImportedMessages(input.sourceThread)],
+    importedMessages: copyOnHost
+      ? "source-thread"
+      : buildThreadHandoffImportedMessages(input.sourceThread),
     createdAt,
-  });
+  };
+  if (
+    !copyOnHost &&
+    new TextEncoder().encode(JSON.stringify(command)).byteLength >=
+      LEGACY_SIDECHAT_COMMAND_MAX_BYTES
+  ) {
+    throw new Error("Update the Synara host to create a Side chat with this much history.");
+  }
+  await input.api.orchestration.dispatchCommand(command);
 
   return finishSidechatCreation({
     api: input.api,

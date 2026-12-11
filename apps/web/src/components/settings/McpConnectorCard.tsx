@@ -23,7 +23,7 @@ export function McpConnectorCardHeader(props: {
             {connector.name}
           </span>
           {connector.presetId === null ? (
-            <span className="shrink-0 rounded-md border border-border/60 px-1.5 text-ui-xs text-muted-foreground">
+            <span className="shrink-0 rounded-md border border-border px-1.5 text-ui-xs text-muted-foreground">
               Custom
             </span>
           ) : null}

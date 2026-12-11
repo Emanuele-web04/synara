@@ -329,17 +329,18 @@ describe("workspace ownership", () => {
   });
 });
 
+const navigation = () => ({
+  browseFolders: vi.fn(),
+  createProject: vi.fn(),
+  newChat: vi.fn(),
+  createChat: vi.fn().mockResolvedValue(undefined),
+  openTerminal: vi.fn(),
+  openProject: vi.fn(),
+  navigate: vi.fn(),
+  recover: vi.fn(),
+});
+
 describe("selected workspace commands", () => {
-  const navigation = () => ({
-    browseFolders: vi.fn(),
-    createProject: vi.fn(),
-    newChat: vi.fn(),
-    createChat: vi.fn().mockResolvedValue(undefined),
-    openTerminal: vi.fn(),
-    openProject: vi.fn(),
-    navigate: vi.fn(),
-    recover: vi.fn(),
-  });
   const summary = { state: "open" as const, path: "/thread", projects: [], threads: [] };
 
   it.each(["loading", "offline", "removed"] as const)(

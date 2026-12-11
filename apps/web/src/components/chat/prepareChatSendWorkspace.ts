@@ -10,7 +10,7 @@ import {
 } from "@synara/shared/chatThreads";
 import { getDefaultModel } from "@synara/shared/model";
 import type { QueryClient } from "@tanstack/react-query";
-import { gitStatusQueryOptions } from "~/lib/gitReactQuery";
+import { gitBranchesQueryOptions, gitStatusQueryOptions } from "~/lib/gitReactQuery";
 import { newCommandId, newProjectId } from "~/lib/utils";
 import { readNativeApi } from "~/nativeApi";
 import { setupProjectScript } from "~/projectScripts";
@@ -68,10 +68,22 @@ interface Input {
     typeof useComposerDraftStore.getState
   >["clearProjectDraftThreadId"];
   setDraftThreadContext: ReturnType<typeof useComposerDraftStore.getState>["setDraftThreadContext"];
-  activeRootBranch: string | null;
   gitBranchSourceCwd: string | null;
   setStoreThreadError: (threadId: ThreadId, error: string | null) => void;
   queryClient: QueryClient;
+}
+
+/**
+ * Reads the checkout's current branch straight from Git. Git status would also
+ * look up the branch's pull request on GitHub, which costs a second or more per
+ * send while nothing is on screen yet.
+ */
+async function fetchCheckoutBranch(queryClient: QueryClient, cwd: string): Promise<string | null> {
+  const { branches } = await queryClient.fetchQuery({
+    ...gitBranchesQueryOptions(cwd),
+    staleTime: 0,
+  });
+  return branches.find((branch) => branch.current && !branch.isRemote)?.name ?? null;
 }
 
 export async function prepareChatSendWorkspace({
@@ -102,7 +114,6 @@ export async function prepareChatSendWorkspace({
   syncServerShellSnapshot,
   clearProjectDraftThreadId,
   setDraftThreadContext,
-  activeRootBranch,
   gitBranchSourceCwd,
   setStoreThreadError,
   queryClient,
@@ -202,6 +213,7 @@ export async function prepareChatSendWorkspace({
     nextThreadEnvMode === "local" &&
     nextThreadWorktreePath === null;
   let currentActiveGitBranchForSend = currentActiveGitBranch;
+  let worktreeSourceBranch: string | null = null;
 
   if (isFirstMessage && isContainerLandingProject && firstSendTarget.kind !== "current") {
     if (firstSendTarget.kind === "create-project") {
@@ -279,19 +291,27 @@ export async function prepareChatSendWorkspace({
     nextAssociatedWorktreeRef = null;
   }
 
-  // The branch query can finish just after the user chooses New worktree. Use the
-  // resolved active branch at send time instead of rejecting an otherwise valid fast send.
-  if (
-    isFirstMessage &&
-    nextThreadEnvMode === "worktree" &&
-    !nextThreadWorktreePath &&
-    !nextThreadBranch
-  ) {
-    nextThreadBranch = activeRootBranch ?? null;
+  const shouldCreateWorktree =
+    isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
+  if (shouldCreateWorktree) {
+    // The picker can lag behind a checkout change, or show the selected ref before
+    // branches load. Only a fresh read can tell us whether to copy the source edits.
+    try {
+      worktreeSourceBranch = await fetchCheckoutBranch(queryClient, targetProjectCwdForSend);
+    } catch {
+      // The selected ref may be the checkout's current branch. Keep the draft
+      // until we know whether its changes belong in the new worktree.
+      setStoreThreadError(
+        threadIdForSend,
+        "Unable to determine the current branch. Try again before sending.",
+      );
+      return false;
+    }
+    nextThreadBranch ??= worktreeSourceBranch;
   }
 
   // A settled local thread keeps its historical branch until the user resumes it, so the
-  // composer can explain the branch change. Refresh Git status before sending because the
+  // composer can explain the branch change. Re-read the branch before sending because the
   // cached branch query may still be loading or may lag behind an out-of-band checkout.
   if (shouldResumeSettledLocalThread) {
     if (!gitBranchSourceCwd) {
@@ -300,11 +320,15 @@ export async function prepareChatSendWorkspace({
     }
 
     try {
-      const gitStatus = await queryClient.fetchQuery({
-        ...gitStatusQueryOptions(gitBranchSourceCwd),
-        staleTime: 0,
-      });
-      currentActiveGitBranchForSend = gitStatus.branch;
+      currentActiveGitBranchForSend = await fetchCheckoutBranch(queryClient, gitBranchSourceCwd);
+      if (currentActiveGitBranchForSend === null) {
+        // Git's branch list omits an unborn branch. Status preserves its name for resume.
+        const status = await queryClient.fetchQuery({
+          ...gitStatusQueryOptions(gitBranchSourceCwd),
+          staleTime: 0,
+        });
+        currentActiveGitBranchForSend = status.branch;
+      }
     } catch {
       setStoreThreadError(
         threadIdForSend,
@@ -318,15 +342,7 @@ export async function prepareChatSendWorkspace({
     }
   }
 
-  const baseBranchForWorktree =
-    isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath
-      ? nextThreadBranch
-      : null;
-
-  // In worktree mode, require an explicit base branch so we don't silently
-  // fall back to local execution when branch selection is missing.
-  const shouldCreateWorktree =
-    isFirstMessage && nextThreadEnvMode === "worktree" && !nextThreadWorktreePath;
+  const baseBranchForWorktree = shouldCreateWorktree ? nextThreadBranch : null;
   if (shouldCreateWorktree && !nextThreadBranch) {
     setStoreThreadError(
       threadIdForSend,
@@ -342,7 +358,7 @@ export async function prepareChatSendWorkspace({
   // Branching off the checkout's current branch also carries its uncommitted
   // changes into the worktree, which the setup card surfaces as its own step.
   const worktreeCopiesLocalChanges =
-    Boolean(baseBranchForWorktree) && baseBranchForWorktree === activeRootBranch;
+    Boolean(baseBranchForWorktree) && baseBranchForWorktree === worktreeSourceBranch;
   return {
     threadIdForSend,
     title,

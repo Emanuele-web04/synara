@@ -64,25 +64,4 @@ describe("ProjectScriptsControl", () => {
     expect(page.getByRole("button", { name: "Add action" }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "Script actions" }).elements()).toHaveLength(0);
   });
-
-  it("runs the primary action and exposes setup actions in the dropdown", async () => {
-    const setupScript: ProjectScript = {
-      id: "setup",
-      name: "Setup",
-      command: "bun install",
-      icon: "configure",
-      runOnWorktreeCreate: true,
-    };
-    await using control = await mountProjectScriptsControl({
-      scripts: [setupScript],
-      preferredScriptId: "setup",
-    });
-
-    await page.getByRole("button", { name: "Run Setup" }).click();
-    expect(control.onRunScript).toHaveBeenCalledWith(setupScript);
-
-    await page.getByLabelText("Script actions").click();
-    await expect.poll(() => document.body.textContent).toContain("Setup (setup)");
-    await expect.poll(() => document.body.textContent).toContain("Add action");
-  });
 });

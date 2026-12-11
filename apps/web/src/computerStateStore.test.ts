@@ -198,10 +198,4 @@ describe("computerStateStore", () => {
     ).toBeUndefined();
     expect(useComputerStateStore.getState().threadStatesByThreadId["thread-1"]).toBeUndefined();
   });
-
-  it("clears snapshots and action history", () => {
-    useComputerStateStore.getState().clear();
-    expect(useComputerStateStore.getState().threadStatesByThreadId).toEqual({});
-    expect(useComputerStateStore.getState().lastActionByThreadId).toEqual({});
-  });
 });

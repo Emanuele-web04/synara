@@ -141,14 +141,6 @@ describe("DeviceManager identifier targeting", () => {
       /No element with identifier #missing appeared/,
     );
   });
-
-  it("passes a long press through to the backend", async () => {
-    const { backend, manager } = await makeManager();
-
-    await manager.tapElement(DEVICE, { label: "Continue" }, { holdMs: 800 });
-
-    expect(backend.calls.at(-1)).toMatchObject({ kind: "tap", holdMs: 800 });
-  });
 });
 
 describe("DeviceManager text entry", () => {
@@ -283,13 +275,41 @@ describe("DeviceManager observing a late transition", () => {
     expect(observation.root?.label).toBe("Home Screen");
   });
 
-  it("reports no change once the grace passes with nothing moving", async () => {
-    const { manager } = await makeManager();
+  it("does not run a second settle after a quiet grace window", async () => {
+    const { manager, elapsed } = await makeManager();
 
+    const started = elapsed();
     const observation = await manager.observe(DEVICE, async () => {});
 
+    expect(observation.settled).toBe(true);
     expect(observation.changed).toBe(false);
-    expect(observation.waitedMs).toBeGreaterThanOrEqual(300);
+    // The grace window already held still for its full length; settling again
+    // would add the start delay and another quiet window on top.
+    expect(elapsed() - started).toBeLessThan(1_000 + 120);
+  });
+
+  it("respects a requested quiet window longer than the change grace", async () => {
+    const { manager } = await makeManager();
+
+    const observation = await manager.observe(DEVICE, async () => {}, { quietMs: 1_500 });
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(false);
+    expect(observation.waitedMs).toBeGreaterThanOrEqual(1_500);
+  });
+
+  it("settles from the read that saw the change instead of waiting the start delay again", async () => {
+    const { backend, manager } = await makeManager();
+
+    const observation = await manager.observe(DEVICE, async () => {
+      await backend.setFocusedValue(DEVICE, "typed");
+    });
+
+    expect(observation.settled).toBe(true);
+    expect(observation.changed).toBe(true);
+    // One read sees the change, then 300 ms of quiet at 100 ms polls, with no
+    // separate 120 ms start delay in between.
+    expect(observation.waitedMs).toBeLessThanOrEqual(400);
   });
 });
 

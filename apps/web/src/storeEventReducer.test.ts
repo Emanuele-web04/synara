@@ -77,6 +77,16 @@ const makeSessionSetEvent = (
   );
 };
 
+const request = (id: string, createdAt: string) => ({
+  id: MessageId.makeUnsafe(id),
+  role: "user" as const,
+  text: id,
+  turnId: null,
+  createdAt,
+  streaming: false,
+  source: "native" as const,
+});
+
 describe("store event reducer", () => {
   it.each(["approval", "userInput"] as const)(
     "closes stale %s rows without depending on retained failure activities",
@@ -937,15 +947,6 @@ describe("store event reducer", () => {
 
   it("waits for authoritative request links when the turn start request was not observed", () => {
     const turnId = TurnId.makeUnsafe("turn-1");
-    const request = (id: string, createdAt: string) => ({
-      id: MessageId.makeUnsafe(id),
-      role: "user" as const,
-      text: id,
-      turnId: null,
-      createdAt,
-      streaming: false,
-      source: "native" as const,
-    });
     const runningSession = makeSessionSetEvent({
       status: "running",
       providerName: "claudeAgent",

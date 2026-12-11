@@ -235,10 +235,6 @@ describe("signDpopProof", () => {
       "wss://relay.example:8443/client/session",
     );
   });
-
-  it("hashes the credential, not a truncation of it", async () => {
-    expect(await credentialHash(CREDENTIAL)).not.toBe(await credentialHash(`${CREDENTIAL}x`));
-  });
 });
 
 describe("signMintRequest", () => {

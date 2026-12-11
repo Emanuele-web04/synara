@@ -10,8 +10,9 @@ import { useEffect } from "react";
 import {
   DEFAULT_AGENT_CURSOR_COLOR_MODE,
   resolveAgentCursorColors,
-  type AppSettings,
+  useAppSettings,
 } from "~/appSettings";
+import { useTheme } from "~/hooks/useTheme";
 
 /**
  * Send one cursor-style value to the desktop main process. A rejected send is
@@ -26,22 +27,27 @@ export function pushAgentCursorStyleToDesktop(style: DesktopAgentCursorStyle | n
 }
 
 /**
- * Mirror the current agent cursor colors on mount and on every change. The
- * panel stays mounted for the settings route's lifetime, so the mount push
- * also refreshes a value that predates the desktop preference file. Stock
- * pushes null, which removes any stored override.
+ * Mirror the agent cursor colors on mount and on every change, app-wide, so a
+ * theme accent change anywhere (including a system appearance switch) reaches
+ * the desktop cursor without opening Settings.
  */
-export function useAgentCursorDesktopSync(settings: AppSettings): void {
+export function AgentCursorDesktopSync(): null {
+  const { settings } = useAppSettings();
+  const accent = useTheme().activeTheme.theme.accent;
   const mode = settings.agentCursorColorMode ?? DEFAULT_AGENT_CURSOR_COLOR_MODE;
   const fill = settings.agentCursorFillColor ?? "";
   const rim = settings.agentCursorRimColor ?? "";
   useEffect(() => {
     pushAgentCursorStyleToDesktop(
-      resolveAgentCursorColors({
-        agentCursorColorMode: mode,
-        agentCursorFillColor: fill,
-        agentCursorRimColor: rim,
-      }),
+      resolveAgentCursorColors(
+        {
+          agentCursorColorMode: mode,
+          agentCursorFillColor: fill,
+          agentCursorRimColor: rim,
+        },
+        accent,
+      ),
     );
-  }, [mode, fill, rim]);
+  }, [accent, mode, fill, rim]);
+  return null;
 }

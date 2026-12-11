@@ -22,7 +22,7 @@ import {
   formatChatFileReference,
   type ChatFileReference,
 } from "~/lib/chatReferences";
-import { splitRepoRelativePath } from "~/lib/diffRendering";
+import { splitRepoRelativePath } from "~/lib/diffTheme";
 import { showFileReferenceContextMenu } from "~/lib/fileReferenceContextMenu";
 import {
   projectListDirectoriesQueryOptions,
@@ -70,7 +70,7 @@ const EMPTY_WORKSPACE_SEARCH_FILE_MATCHES: ReadonlyArray<ProjectEntry> = [];
 // that collapses to a stacked block on narrow viewports. Surfaces with a fixed
 // horizontal layout (e.g. the right dock) override this via `containerClassName`.
 const EXPLORER_SIDEBAR_CONTAINER_CLASS =
-  "flex min-h-[11rem] w-full shrink-0 flex-col border-b border-border/65 app-content-surface lg:h-full lg:w-56 lg:border-b-0 lg:border-r";
+  "flex min-h-[11rem] w-full shrink-0 flex-col border-b border-border app-content-surface lg:h-full lg:w-56 lg:border-b-0 lg:border-r";
 
 // Marks the drag payload so the chat composer can accept it as a reference.
 export function setFileReferenceDragData(dataTransfer: DataTransfer, path: string): void {
@@ -429,7 +429,9 @@ function WorkspaceSearchResultRow(props: {
       <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
         <span className="shrink-0 truncate font-medium">{name}</span>
         {dir ? (
-          <span className="min-w-0 truncate text-ui-sm text-muted-foreground/55">{dir}</span>
+          <span className="min-w-0 truncate text-ui-sm text-[var(--color-text-foreground-tertiary)]">
+            {dir}
+          </span>
         ) : null}
       </div>
     </button>
@@ -516,7 +518,7 @@ function WorkspaceSearchInputHeader(props: {
   };
 
   return (
-    <div className="shrink-0 border-b border-border/65 p-2">
+    <div className="shrink-0 border-b border-border p-2">
       <SearchInput
         value={query}
         autoFocus={props.autoFocus}
@@ -587,7 +589,7 @@ function WorkspaceSearchResultsBody(props: {
         )}
       </div>
       {fileMatches.length > 0 && props.search.truncated ? (
-        <p className="shrink-0 border-t border-border/45 px-3 py-1.5 text-ui-xs text-muted-foreground/70">
+        <p className="shrink-0 border-t border-[color:var(--color-border-light)] px-3 py-1.5 text-ui-xs text-[var(--color-text-foreground-tertiary)]">
           {t("workspace:workspaceExplorer_showingTopMatches")}
         </p>
       ) : null}
@@ -708,7 +710,7 @@ export function ExplorerActivityBarButton(props: {
     <button
       type="button"
       className={cn(
-        "relative flex h-12 w-full cursor-pointer items-center justify-center text-muted-foreground/72 transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
+        "relative flex h-12 w-full cursor-pointer items-center justify-center text-[var(--color-text-foreground-tertiary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] hover:text-foreground",
         props.active && "bg-[var(--color-background-button-secondary)] text-foreground",
       )}
       aria-label={props.label}

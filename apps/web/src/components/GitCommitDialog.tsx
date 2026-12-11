@@ -5,7 +5,7 @@
 // Layer: Header action control
 // Depends on: GitActionsControl.logic resolvers and the shared git dialog chrome.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DiffStat } from "~/components/ui/diff-stat";
@@ -63,12 +63,16 @@ export function GitCommitDialog({
   const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(new Set());
   const [isEditingFiles, setIsEditingFiles] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    setMessage("");
-    setExcludedFiles(new Set());
-    setIsEditingFiles(false);
-  }, [open]);
+  // Each open starts from a blank form; reset while rendering so the old draft never paints.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setMessage("");
+      setExcludedFiles(new Set());
+      setIsEditingFiles(false);
+    }
+  }
 
   const gitStatus = context.gitStatus;
   const allFiles = useMemo(() => gitStatus?.workingTree.files ?? [], [gitStatus]);

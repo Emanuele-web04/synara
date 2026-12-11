@@ -18,6 +18,23 @@ describe("desktop app icon synchronization", () => {
     expect(setAppIcon).not.toHaveBeenCalled();
   });
 
+  it("treats a native shell still reporting the retired beta icon as the default icon", async () => {
+    const setAppIcon = vi.fn().mockResolvedValue(undefined);
+    const updateRendererIcon = vi.fn();
+    const synchronizer = createDesktopAppIconSynchronizer({
+      getAppIcon: vi.fn().mockResolvedValue("beta"),
+      setAppIcon,
+      updateRendererIcon,
+    });
+
+    await synchronizer.hydrate("dark");
+    expect(updateRendererIcon).toHaveBeenCalledWith("default");
+
+    await synchronizer.apply("icon");
+    expect(setAppIcon).toHaveBeenCalledWith("icon");
+    expect(setAppIcon).not.toHaveBeenCalledWith("beta");
+  });
+
   it("does not apply renderer defaults before native hydration completes", async () => {
     const setAppIcon = vi.fn();
     const synchronizer = createDesktopAppIconSynchronizer({

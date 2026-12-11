@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { createAccountClient } from "@synara/shared/account";
+import { accountTransportUrl, createAccountClient } from "@synara/shared/account";
 import { accountFetch } from "./accountHttp";
 import { Effect } from "effect";
 
@@ -242,7 +242,7 @@ export async function startRemoteBillingPolicy(options: RemoteBillingPolicyOptio
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         const client = createAccountClient({
-          baseUrl: options.accountUrl,
+          baseUrl: accountTransportUrl(options.accountUrl),
           fetch: ((input, init) =>
             (options.fetch ?? accountFetch)(input, {
               ...init,

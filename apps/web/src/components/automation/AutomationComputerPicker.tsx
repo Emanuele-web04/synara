@@ -9,6 +9,35 @@ import { readWorkspaceSessions } from "~/lib/hosts/workspaceSessions";
 import { ComputerPicker, useWorkspaceComputers } from "../hosts/ComputerPicker";
 import { toastManager } from "../ui/toast";
 
+/**
+ * Resolves the route that recreates the automation draft on computer `id`.
+ * Throws a user-facing message when that computer cannot take it. Module-level
+ * so the component's try/catch holds no `throw` (React Compiler cannot lower one).
+ */
+function resolveAutomationPath(
+  form: AutomationFormState,
+  id: string,
+  localId: string,
+  frame: ReturnType<typeof readWorkspaceFrame>,
+): string {
+  const draft = portableAutomationDraft(form);
+  if (id === localId) {
+    const prepare = frame ? frame.controller.prepareAutomation : prepareWorkspaceAutomation;
+    if (!prepare) throw new Error("Update this computer to create automations here.");
+    return prepare(draft);
+  }
+  const session = (frame?.controller.sessions ?? readWorkspaceSessions)().find(
+    (entry) => entry.host.executionScope.environmentId === id,
+  );
+  if (
+    session?.error ||
+    session?.summary?.state !== "open" ||
+    !session.navigation?.prepareAutomation
+  )
+    throw new Error("Connect this computer before creating an automation.");
+  return workspaceRoute(id, session.navigation.prepareAutomation(draft));
+}
+
 export function AutomationComputerPicker({
   form,
   disabled,
@@ -26,24 +55,7 @@ export function AutomationComputerPicker({
     if (disabled || id === currentId) return;
     const frame = readWorkspaceFrame();
     try {
-      const draft = portableAutomationDraft(form);
-      let path: string;
-      if (id === localId) {
-        const prepare = frame ? frame.controller.prepareAutomation : prepareWorkspaceAutomation;
-        if (!prepare) throw new Error("Update this computer to create automations here.");
-        path = prepare(draft);
-      } else {
-        const session = (frame?.controller.sessions ?? readWorkspaceSessions)().find(
-          (entry) => entry.host.executionScope.environmentId === id,
-        );
-        if (
-          session?.error ||
-          session?.summary?.state !== "open" ||
-          !session.navigation?.prepareAutomation
-        )
-          throw new Error("Connect this computer before creating an automation.");
-        path = workspaceRoute(id, session.navigation.prepareAutomation(draft));
-      }
+      const path = resolveAutomationPath(form, id, localId, frame);
       onMoved();
       navigate(path);
     } catch (error) {

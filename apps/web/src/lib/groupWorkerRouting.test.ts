@@ -15,6 +15,7 @@ import type { Project } from "../types";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import {
   applyGroupWorkerRoutingDefaults,
+  isGroupContainerThreadCandidate,
   resolveGroupContainerThreadDefaults,
   resolveGroupWorkerRoutingDefaults,
 } from "./groupWorkerRouting";
@@ -346,5 +347,23 @@ describe("applyGroupWorkerRoutingDefaults", () => {
     const draft = useComposerDraftStore.getState().draftsByThreadId[THREAD_ID];
     expect(draft?.activeProvider).toBe("codex");
     expect(draft?.modelSelectionByProvider.claudeAgent?.model).toBe("claude-opus-4-5");
+  });
+
+  it("identifies group container chat candidates synchronously without RPC", () => {
+    useWorkspacePathsStore.setState(PATHS);
+    useStore.setState({
+      projects: [
+        makeProject({ id: GROUP_ID, kind: "group", cwd: `${GROUPS_ROOT}/team` }),
+        makeProject({ id: ORDINARY_ID, kind: "project", cwd: "/Users/tester/repo" }),
+      ],
+    });
+    expect(isGroupContainerThreadCandidate({ projectId: GROUP_ID, entryPoint: "chat" })).toBe(true);
+    expect(isGroupContainerThreadCandidate({ projectId: GROUP_ID, entryPoint: "terminal" })).toBe(
+      false,
+    );
+    expect(isGroupContainerThreadCandidate({ projectId: ORDINARY_ID, entryPoint: "chat" })).toBe(
+      false,
+    );
+    expect(nativeApiMocks.getOverview).not.toHaveBeenCalled();
   });
 });

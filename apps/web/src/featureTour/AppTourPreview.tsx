@@ -143,7 +143,7 @@ function ActivityPreview() {
 function TasksPreview() {
   const { t } = useTranslation();
   const [first, second, third] = SAMPLE_TASKS;
-  const box = "size-3.5 rounded-full border border-foreground/25";
+  const box = "size-3.5 rounded-full border border-[color:var(--color-border-heavy)]";
   return (
     <div className={cn("flex flex-col gap-0.5 p-1.5", CARD_CLASS_NAME)}>
       <span className="flex items-center gap-1.5 px-2 pt-1 pb-0.5 text-ui-timestamp font-medium text-muted-foreground">

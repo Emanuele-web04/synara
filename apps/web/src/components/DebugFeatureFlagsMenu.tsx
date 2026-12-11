@@ -59,7 +59,7 @@ export function DebugFeatureFlagsMenu() {
         render={
           <SidebarMenuButton
             size="default"
-            className="h-8 flex-1 gap-2.5 rounded-lg px-2 text-ui font-normal text-muted-foreground/72 hover:bg-[var(--sidebar-accent)]"
+            className="h-8 flex-1 gap-2.5 rounded-lg px-2 text-ui font-normal text-[var(--color-text-foreground-tertiary)] hover:bg-[var(--sidebar-accent)]"
           />
         }
       >
@@ -79,7 +79,7 @@ export function DebugFeatureFlagsMenu() {
                 >
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span>{flag.label}</span>
-                    <span className="text-ui-xs leading-4 text-muted-foreground/70">
+                    <span className="text-ui-xs leading-4 text-[var(--color-text-foreground-tertiary)]">
                       {flag.description}
                     </span>
                   </div>
@@ -99,7 +99,7 @@ export function DebugFeatureFlagsMenu() {
               >
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span>{flag.label}</span>
-                  <span className="text-ui-xs leading-4 text-muted-foreground/70">
+                  <span className="text-ui-xs leading-4 text-[var(--color-text-foreground-tertiary)]">
                     {flag.description}
                   </span>
                 </div>
@@ -108,7 +108,7 @@ export function DebugFeatureFlagsMenu() {
           })}
         </MenuGroup>
         <MenuSeparator />
-        <div className="px-2 py-1.5 text-ui-xs leading-4 text-muted-foreground/58">
+        <div className="px-2 py-1.5 text-ui-xs leading-4 text-[var(--color-text-foreground-tertiary)]">
           {t("common:storedOnlyInThisBrowserProfile")}
         </div>
       </ComposerPickerMenuPopup>

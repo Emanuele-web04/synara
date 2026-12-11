@@ -10,7 +10,6 @@ import {
   groupSidebarThreadFamilies,
   agentCreatedAncestorIds,
   describeAddProjectError,
-  excludeHiddenProjectAgentCoordinatorThreads,
   filterSidebarThreadsBySpace,
   findDeepestWorkspaceRootMatch,
   findWorkspaceRootMatch,
@@ -24,7 +23,6 @@ import {
   groupSidebarThreadsByProjectId,
   mergeGroupMemberThreadsIntoProjectBuckets,
   isLatestPinnedProjectMutation,
-  isProjectsSidebarSurface,
   getUnpinnedThreadsForSidebar,
   hasUnseenCompletion,
   canSnoozeSidebarThread,
@@ -32,7 +30,6 @@ import {
   normalizeSidebarView,
   isLatestPinnedThreadMutation,
   isLoopbackHostname,
-  isHiddenProjectAgentCoordinatorThread,
   mayBelongToGroup,
   pruneProjectThreadListPagingForCollapsedProjects,
   recoverExistingAddProjectTarget,
@@ -81,30 +78,6 @@ function makeLatestTurn(overrides?: {
     completedAt: overrides?.completedAt ?? "2026-03-09T10:05:00.000Z",
   };
 }
-
-describe("project agent sidebar hiding", () => {
-  it("hides the coordinator thread from child lists and visible counts", () => {
-    const coordinatorId = ThreadId.makeUnsafe("thread-coordinator");
-    const childId = ThreadId.makeUnsafe("thread-child");
-    const hiddenIds = new Set([coordinatorId]);
-    expect(isHiddenProjectAgentCoordinatorThread(coordinatorId, hiddenIds)).toBe(true);
-    expect(isHiddenProjectAgentCoordinatorThread(childId, hiddenIds)).toBe(false);
-    expect(
-      excludeHiddenProjectAgentCoordinatorThreads(
-        [{ id: coordinatorId }, { id: childId }],
-        hiddenIds,
-      ).map((thread) => thread.id),
-    ).toEqual([childId]);
-  });
-});
-
-describe("isProjectsSidebarSurface", () => {
-  it("enables Space shortcuts only where the Space switcher is visible", () => {
-    expect(isProjectsSidebarSurface({ isOnSettings: false, isOnGroups: false })).toBe(true);
-    expect(isProjectsSidebarSurface({ isOnSettings: false, isOnGroups: true })).toBe(false);
-    expect(isProjectsSidebarSurface({ isOnSettings: true, isOnGroups: false })).toBe(false);
-  });
-});
 
 describe("sidebar Space thread lists", () => {
   it("scopes pins and snoozed projects to the selected Space while keeping chats global", () => {
@@ -209,23 +182,23 @@ describe("pullRequestRepositoryConfigFingerprint", () => {
   });
 });
 
-describe("resolveSidebarThreadPullRequest", () => {
-  type TestPr = {
-    readonly number: number;
-    readonly headBranch: string;
-    readonly state: "open" | "closed" | "merged";
-  };
-  const openPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "open",
-  });
-  const mergedPr = (number: number, headBranch: string): TestPr => ({
-    number,
-    headBranch,
-    state: "merged",
-  });
+type TestPr = {
+  readonly number: number;
+  readonly headBranch: string;
+  readonly state: "open" | "closed" | "merged";
+};
+const openPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "open",
+});
+const mergedPr = (number: number, headBranch: string): TestPr => ({
+  number,
+  headBranch,
+  state: "merged",
+});
 
+describe("resolveSidebarThreadPullRequest", () => {
   it("keeps the thread-associated PR instead of the live PR from a shared checkout", () => {
     const persisted = openPr(841, "fix/created-at-thread-order");
     expect(
@@ -2382,15 +2355,16 @@ describe("sortProjectsForSidebar", () => {
   });
 });
 
+const tid = (id: string) => ThreadId.makeUnsafe(id);
+const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
+
 describe("nestAgentCreatedThreadEntries", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string, sourceId?: string) =>
     makeSidebarThreadSummary({
       id: tid(id),
       creationSource: sourceId ? "synara_mcp" : null,
       sourceThreadId: sourceId ? tid(sourceId) : null,
     });
-  const ids = (entries: { rowId: string }[]) => entries.map((entry) => entry.rowId);
 
   it("nests children under their creator, multi-level, in DFS order", () => {
     const entries = nestAgentCreatedThreadEntries(
@@ -2502,7 +2476,6 @@ describe("nestAgentCreatedThreadEntries", () => {
 });
 
 describe("collectAgentCreatedDescendants", () => {
-  const tid = (id: string) => ThreadId.makeUnsafe(id);
   const mk = (id: string) => ({ id: tid(id) }) as unknown as SidebarThreadSummary;
 
   it("collects every level, nearest first, and stops at cycles", () => {

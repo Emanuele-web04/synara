@@ -5,11 +5,11 @@
 
 import { fileURLToPath } from "node:url";
 
+import { UI_LOCALES } from "@synara/contracts/uiLocale";
 import {
-  SYNARA_BETA_WINDOWS_INSTALLER_GUID,
-  SYNARA_STABLE_WINDOWS_INSTALLER_GUID,
-} from "@synara/shared/betaChannel";
-import type { SynaraPackagedDesktopFlavor } from "@synara/shared/desktopIdentity";
+  synaraDesktopIdentity,
+  type SynaraPackagedDesktopFlavor,
+} from "@synara/shared/desktopIdentity";
 
 import {
   createDesktopBundleFilePatterns,
@@ -39,15 +39,18 @@ export const MAC_WINDOW_MATERIAL_ADDON_BUNDLE_PATH =
   "Contents/Frameworks/synara-window-material.node";
 export const MAC_DEVICE_HELPER_STAGE_PATH = "apps/server/dist/device-helper";
 export const MAC_DEVICE_HELPER_RESOURCE_PATH = "Resources/device-helper";
-export const WINDOWS_INSTALLER_GUID = SYNARA_STABLE_WINDOWS_INSTALLER_GUID;
-// Remote must install alongside Stable and Beta without owning their uninstaller.
+// electron-builder NSIS `guid` for Stable. The uninstall registry key is the raw
+// GUID (no braces — see app-builder-lib NsisTarget / multiUser.nsh).
+export const WINDOWS_INSTALLER_GUID = "368107a8-afe6-5db5-ab3b-d4f331684868";
+// Remote must install alongside Stable without owning its uninstaller. The
+// retired Synara Beta registered a8e63b48-d4f3-4db5-9e12-368107afe65d, which
+// stays reserved so no flavor takes over an installed Beta's uninstaller.
 const REMOTE_WINDOWS_INSTALLER_GUID = "7639a24e-c753-4f4c-b4e3-37b259bdc793";
 // Asset catalog name and deployment target of the compiled Icon Composer icon,
 // shared with the dependency-free release catalog fingerprint.
 export { MAC_ICON_ASSET_NAME, MAC_ICON_COMPOSER_DEPLOYMENT_TARGET };
 export const MAC_ICON_ASSETS_CAR_STAGE_PATH = "apps/desktop/resources/Assets.car";
 export const MAC_ICON_ASSETS_CAR_BUNDLE_PATH = "Resources/Assets.car";
-export { SYNARA_BETA_WINDOWS_INSTALLER_GUID };
 const MAC_DMG_ICON_PATH = "icon.icns";
 // electron-builder signs every file it classifies as binary, one `codesign`
 // call at a time, each with its own request to Apple's timestamp server. The
@@ -66,6 +69,7 @@ export interface DesktopPlatformBuildConfig {
   readonly onNodeModuleFile?: string;
   readonly asarUnpack?: ReadonlyArray<string>;
   readonly dmg?: Record<string, unknown>;
+  readonly electronLanguages?: ReadonlyArray<string>;
   readonly extraFiles?: ReadonlyArray<Record<string, string>>;
   readonly extraResources?: ReadonlyArray<Record<string, string>>;
   readonly files?: ReadonlyArray<string>;
@@ -73,6 +77,14 @@ export interface DesktopPlatformBuildConfig {
   readonly mac?: Record<string, unknown>;
   readonly nsis?: Record<string, unknown>;
   readonly win?: Record<string, unknown>;
+}
+
+const ELECTRON_LOCALE_CODES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  en: ["en-US", "en-GB", "en_GB"],
+};
+
+export function electronLanguagesForFlavor(): string[] {
+  return UI_LOCALES.flatMap((locale) => ELECTRON_LOCALE_CODES[locale] ?? [locale]);
 }
 
 export interface CreateDesktopPlatformBuildConfigInput {
@@ -116,17 +128,13 @@ export function validateDesktopNativeBuildHost(input: DesktopNativeBuildHostInpu
 export function createDesktopPlatformBuildConfig(
   input: CreateDesktopPlatformBuildConfigInput,
 ): DesktopPlatformBuildConfig {
-  const report =
-    process.platform === "linux"
-      ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
-      : undefined;
   const files = createDesktopBundleFilePatterns(input.platform, {
     diagnostics: preserveDependencyDiagnostics(process.env),
-    linuxGlibc: typeof report?.header?.glibcVersionRuntime === "string",
   });
   const connectorResources = { from: "apps/desktop/resources/cloudflared", to: "cloudflared" };
   const nativePackaging = {
     asarUnpack: [...NODE_PTY_ASAR_UNPACK_GLOBS],
+    electronLanguages: electronLanguagesForFlavor(),
     files,
     extraResources: [connectorResources],
     // TypeScript reads these declarations at runtime in the intelligence worker.
@@ -209,6 +217,7 @@ export function createDesktopPlatformBuildConfig(
         MAC_APPSNAP_HELPER_ASAR_EXCLUSION,
         MAC_WINDOW_MATERIAL_ADDON_ASAR_EXCLUSION,
         "!apps/desktop/resources/cua-driver/**",
+        "!apps/desktop/prod-resources/cua-driver/**",
       ],
       extraFiles: [
         { from: "apps/desktop/resources/cua-driver", to: "Resources/cua-driver" },
@@ -236,6 +245,9 @@ export function createDesktopPlatformBuildConfig(
   }
 
   if (input.platform === "linux") {
+    // One name per flavor for the executable, the `.desktop` file, its `Icon=` and
+    // `StartupWMClass`, and the packaged `desktopName` (see desktop-artifact-identity.ts).
+    const linuxName = synaraDesktopIdentity(input.flavor ?? "production").userDataDirectoryName;
     return {
       ...nativePackaging,
       // The driver is spawned by path; an executable inside app.asar cannot
@@ -252,12 +264,12 @@ export function createDesktopPlatformBuildConfig(
       ],
       linux: {
         target: [input.target],
-        executableName: input.flavor === "remote" ? "synara-remote" : "synara",
+        executableName: linuxName,
         icon: "icon.png",
         category: "Development",
         desktop: {
           entry: {
-            StartupWMClass: input.flavor === "remote" ? "synara-remote" : "synara",
+            StartupWMClass: linuxName,
           },
         },
       },
@@ -269,12 +281,7 @@ export function createDesktopPlatformBuildConfig(
     // Keep the Windows product registration stable while the public app ID changes.
     // This lets NSIS updates replace the existing installation and own its uninstaller.
     nsis: {
-      guid:
-        input.flavor === "remote"
-          ? REMOTE_WINDOWS_INSTALLER_GUID
-          : input.flavor === "beta"
-            ? SYNARA_BETA_WINDOWS_INSTALLER_GUID
-            : WINDOWS_INSTALLER_GUID,
+      guid: input.flavor === "remote" ? REMOTE_WINDOWS_INSTALLER_GUID : WINDOWS_INSTALLER_GUID,
     },
     win: {
       target: [input.target],

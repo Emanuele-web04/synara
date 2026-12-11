@@ -10,7 +10,7 @@ import "../../index.css";
 
 import { MessageId } from "@synara/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
@@ -82,50 +82,53 @@ function TailAnchorTimeline({ handleRef }: { handleRef: { current: HarnessHandle
   const [isWorking, setIsWorking] = useState(false);
   const [activeTurnStartedAt, setActiveTurnStartedAt] = useState<string | null>(null);
 
-  handleRef.current = {
-    listRef,
-    send: (messageId: string) => {
-      setEntries((current) => [
-        ...current,
-        messageEntry(messageId, "user", "Freshly sent question."),
-      ]);
-      setTailAnchorMessageId(MessageId.makeUnsafe(messageId));
-    },
-    growStream: (streamMessageId: string, lines: number) => {
-      setFollowLiveOutput(true);
-      setEntries((current) => {
-        const streamingIndex = current.findIndex(
-          (entry) => entry.kind === "message" && entry.message.id === streamMessageId,
-        );
-        const existingText =
-          streamingIndex >= 0 && current[streamingIndex]?.kind === "message"
-            ? current[streamingIndex].message.text
-            : "";
-        const grownText = `${existingText}${"Streamed line of response text.\n\n".repeat(lines)}`;
-        const grown = messageEntry(streamMessageId, "assistant", grownText, true);
-        if (streamingIndex < 0) {
-          return [...current, grown];
-        }
-        return current.map((entry, index) => (index === streamingIndex ? grown : entry));
-      });
-    },
-    showThinking: () => {
-      setIsWorking(true);
-      setActiveTurnStartedAt(null);
-    },
-    showWorkingHeader: () => {
-      setIsWorking(true);
-      setActiveTurnStartedAt("2026-03-17T19:12:29.000Z");
-    },
-    // Turn end keeps the anchor: the reserve must persist so the settled
-    // transcript does not jump back to its true bottom.
-    finishTurn: () => {
-      setFollowLiveOutput(false);
-    },
-    clearAnchor: () => {
-      setTailAnchorMessageId(null);
-    },
-  };
+  // Published after commit: a test drives the harness only once it has rendered.
+  useLayoutEffect(() => {
+    handleRef.current = {
+      listRef,
+      send: (messageId: string) => {
+        setEntries((current) => [
+          ...current,
+          messageEntry(messageId, "user", "Freshly sent question."),
+        ]);
+        setTailAnchorMessageId(MessageId.makeUnsafe(messageId));
+      },
+      growStream: (streamMessageId: string, lines: number) => {
+        setFollowLiveOutput(true);
+        setEntries((current) => {
+          const streamingIndex = current.findIndex(
+            (entry) => entry.kind === "message" && entry.message.id === streamMessageId,
+          );
+          const existingText =
+            streamingIndex >= 0 && current[streamingIndex]?.kind === "message"
+              ? current[streamingIndex].message.text
+              : "";
+          const grownText = `${existingText}${"Streamed line of response text.\n\n".repeat(lines)}`;
+          const grown = messageEntry(streamMessageId, "assistant", grownText, true);
+          if (streamingIndex < 0) {
+            return [...current, grown];
+          }
+          return current.map((entry, index) => (index === streamingIndex ? grown : entry));
+        });
+      },
+      showThinking: () => {
+        setIsWorking(true);
+        setActiveTurnStartedAt(null);
+      },
+      showWorkingHeader: () => {
+        setIsWorking(true);
+        setActiveTurnStartedAt("2026-03-17T19:12:29.000Z");
+      },
+      // Turn end keeps the anchor: the reserve must persist so the settled
+      // transcript does not jump back to its true bottom.
+      finishTurn: () => {
+        setFollowLiveOutput(false);
+      },
+      clearAnchor: () => {
+        setTailAnchorMessageId(null);
+      },
+    };
+  });
 
   return (
     <div style={{ height: VIEWPORT_HEIGHT_PX }}>

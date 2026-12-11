@@ -6,8 +6,11 @@
 // Layer: App shell component
 
 import { isElectron } from "~/env";
-import { DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS } from "~/hooks/useDesktopTopBarGutter";
-import { cn, isMacNavigatorPlatform } from "~/lib/utils";
+import {
+  DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+  useHasDesktopLeadingWindowControls,
+} from "~/hooks/useDesktopTopBarGutter";
+import { cn } from "~/lib/utils";
 import { CHAT_SURFACE_HEADER_HEIGHT_CLASS } from "./chat/chatHeaderControls";
 import { SidebarLeadingControlsSlot } from "./SidebarHeaderNavigationControls";
 import { useSidebar } from "./ui/sidebar";
@@ -17,6 +20,7 @@ export function AppShellTopStrip() {
   // (SidebarHeaderNavigationControls) takes over while it is collapsed. The cluster itself
   // is painted once over either box by SidebarLeadingControlsDock.
   const { open } = useSidebar();
+  const hasLeadingWindowControls = useHasDesktopLeadingWindowControls();
   return (
     // Zero intrinsic width: the column's width comes from the rail and panel only. The
     // padding (including the traffic-light gutter) lives on the inner row, because a box's
@@ -31,7 +35,7 @@ export function AppShellTopStrip() {
       <div
         className={cn(
           "app-shell-top-strip flex shrink-0 items-center ps-4 pe-3",
-          isElectron && isMacNavigatorPlatform() && DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
+          isElectron && hasLeadingWindowControls && DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
         )}
       >
         {open ? <SidebarLeadingControlsSlot /> : null}

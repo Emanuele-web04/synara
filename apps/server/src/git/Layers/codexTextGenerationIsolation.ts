@@ -35,11 +35,15 @@ export class CodexTextGenerationConfigError extends Error {
 }
 
 export class CodexTextGenerationAuthError extends Error {
-  override readonly name = "CodexTextGenerationAuthError";
+  override readonly name: string = "CodexTextGenerationAuthError";
 
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
   }
+}
+
+export class CodexWorkspaceTextGenerationError extends CodexTextGenerationAuthError {
+  override readonly name = "CodexWorkspaceTextGenerationError";
 }
 
 function executeMacDefaultsRead(key: string): string {
@@ -714,7 +718,7 @@ function assertNoWorkspaceManagedCloudConfig(idToken: string): void {
   }
   const planType = authClaims.chatgpt_plan_type;
   if (typeof planType !== "string" || !PERSONAL_CHATGPT_PLAN_TYPES.has(planType.toLowerCase())) {
-    throw new CodexTextGenerationAuthError(
+    throw new CodexWorkspaceTextGenerationError(
       "Codex ChatGPT workspace accounts are unavailable for isolated text generation because Codex can merge workspace-managed cloud configuration that re-enables tools.",
     );
   }

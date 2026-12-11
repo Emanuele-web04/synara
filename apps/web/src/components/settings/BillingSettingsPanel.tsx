@@ -38,6 +38,7 @@ import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 import { SETTINGS_CARD_CLASS_NAME, SETTINGS_RADIUS_CLASS_NAME } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsListRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
+import { settleAfter } from "~/lib/settle";
 
 type BillingPlan = AccountBillingStatus["plans"][number];
 
@@ -64,7 +65,11 @@ const ALTO_FEATURES: ReadonlyArray<{
     description: "Share the activity, models and streaks from your usage.",
   },
   { icon: DeviceMobileIcon, title: "Remote from iPhone and iPad", soon: true },
-  { icon: BotIcon, title: "Synara Bots", soon: true },
+  {
+    icon: BotIcon,
+    title: "Mates (Beta)",
+    description: "Your crew of coding mates that delegate work, run tasks and report back.",
+  },
 ];
 
 /** Deep-link target for "See plans" / plan links elsewhere in Settings. */
@@ -103,6 +108,16 @@ export function BillingSettingsPanel() {
   return <BillingAccountPanel key={scope} status={status} scope={scope} />;
 }
 
+/** Rejects a billing redirect that left the vendor origin for the current environment. */
+function assertVerifiedBillingRedirect(
+  redirect: { readonly environment: AccountBillingStatus["environment"]; readonly url: string },
+  environment: AccountBillingStatus["environment"],
+): void {
+  if (redirect.environment !== environment || !isPolarBillingUrl(redirect.url, environment)) {
+    throw new Error("The billing link could not be verified.");
+  }
+}
+
 function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; scope: string }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -125,45 +140,45 @@ function BillingAccountPanel({ status, scope }: { status: AccountStatus | null; 
     if (pending || !signedIn || !billing?.available) return;
     setPending(true);
     setMessage(null);
-    try {
-      const redirect = await runAccountBillingOperation(scope, (account) =>
-        interval ? account.billingCheckout({ interval }) : account.billingPortal(),
-      );
-      if (!mounted.current) return;
-      if (
-        redirect.environment !== billing.environment ||
-        !isPolarBillingUrl(redirect.url, billing.environment)
-      ) {
-        throw new Error("The billing link could not be verified.");
-      }
-      await ensureNativeApi().shell.openExternal(redirect.url);
-      if (mounted.current) {
-        setMessage({
-          text: sandbox
-            ? "Test billing opened in your browser."
-            : "Billing opened in your browser.",
-          opened: true,
-        });
-      }
-    } catch (cause) {
-      trackReliabilityIssue("billing.redirect_failed");
-      if (mounted.current) {
-        const fallback = sandbox
-          ? t("settings:testBillingOpenFailed")
-          : t("settings:billingOpenFailed");
-        setMessage({
-          text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
-          opened: false,
-        });
-      }
-    } finally {
-      if (mounted.current) {
-        setPending(false);
-        void queryClient.invalidateQueries({
-          queryKey: accountBillingQueryOptions(status).queryKey,
-        });
-      }
-    }
+    await settleAfter(
+      async () => {
+        try {
+          const redirect = await runAccountBillingOperation(scope, (account) =>
+            interval ? account.billingCheckout({ interval }) : account.billingPortal(),
+          );
+          if (!mounted.current) return;
+          assertVerifiedBillingRedirect(redirect, billing.environment);
+          await ensureNativeApi().shell.openExternal(redirect.url);
+          if (mounted.current) {
+            setMessage({
+              text: sandbox
+                ? "Test billing opened in your browser."
+                : "Billing opened in your browser.",
+              opened: true,
+            });
+          }
+        } catch (cause) {
+          trackReliabilityIssue("billing.redirect_failed");
+          if (mounted.current) {
+            const fallback = sandbox
+              ? t("settings:testBillingOpenFailed")
+              : t("settings:billingOpenFailed");
+            setMessage({
+              text: readAccountErrorCode(cause) ? accountErrorMessage(cause, fallback) : fallback,
+              opened: false,
+            });
+          }
+        }
+      },
+      () => {
+        if (mounted.current) {
+          setPending(false);
+          void queryClient.invalidateQueries({
+            queryKey: accountBillingQueryOptions(status).queryKey,
+          });
+        }
+      },
+    );
   };
 
   return (
