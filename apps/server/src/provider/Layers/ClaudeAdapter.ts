@@ -9929,15 +9929,25 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const pendingCommandDiscoveries = new Map<string, Promise<ProviderListCommandsResult>>();
     let commandDiscoveryTail: Promise<unknown> = Promise.resolve();
 
+    // A cancelled RPC stops waiting for the SDK, but its discovery process
+    // still belongs to the adapter until the finally block proves exit.
+    const activeDiscoveries = new Map<AbortController, Promise<void>>();
+    const stopDiscoveries = () =>
+      Effect.promise(async () => {
+        const pending = [...activeDiscoveries];
+        for (const [controller] of pending) controller.abort();
+        await Promise.all(pending.map(([, done]) => done));
+      }).pipe(Effect.andThen(teardownFailedDiscoveryProcesses()));
+
     async function discoverViaTemporaryProcess<T>(
       cwd: string,
       env: NodeJS.ProcessEnv,
       binaryPath: string,
       discover: (queryRuntime: ClaudeQueryRuntime) => Promise<T>,
     ): Promise<T> {
-      // Never spawn another discovery process until every previously unproven
-      // process tree has been reaped successfully.
-      await Effect.runPromise(teardownFailedDiscoveryProcesses());
+      const controller = new AbortController();
+      const done = Promise.withResolvers<void>();
+      activeDiscoveries.set(controller, done.promise);
 
       // Spawn a lightweight Claude Code process for native discovery. SDK
       // capability methods await an initialization promise that only resolves
@@ -9946,12 +9956,16 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       let tempQuery: ClaudeQueryRuntime | undefined;
 
       try {
+        // Reap unproven process trees before launching a new discovery.
+        await Effect.runPromise(teardownFailedDiscoveryProcesses());
+        controller.signal.throwIfAborted();
         // Query construction itself may invoke the spawn callback before
         // throwing, so it belongs inside the same ownership boundary.
         tempQuery = await createQuery({
           prompt: neverResolvingUserMessageStream(),
           options: {
             cwd,
+            abortController: controller,
             pathToClaudeCodeExecutable: claudeExecutable(binaryPath),
             settingSources: [...CLAUDE_SETTING_SOURCES],
             permissionMode: "plan" as PermissionMode,
@@ -9960,6 +9974,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             spawnClaudeCodeProcess: bindClaudeProcessOwner(processOwner, false),
           },
         });
+        controller.signal.throwIfAborted();
         const queryRuntime = tempQuery;
 
         // Drive the iterator so the subprocess completes its init handshake.
@@ -9976,7 +9991,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         try {
           tempQuery?.close();
         } finally {
-          await Effect.runPromise(teardownDiscoveryProcess(processOwner));
+          try {
+            await Effect.runPromise(teardownDiscoveryProcess(processOwner));
+          } finally {
+            activeDiscoveries.delete(controller);
+            done.resolve();
+          }
         }
       }
     }
@@ -10137,7 +10157,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
             teardownFailedStartupProcess(threadId, owner),
           ),
-          teardownFailedDiscoveryProcesses(),
+          stopDiscoveries(),
           discardWarmLaunch(),
           settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
@@ -10153,7 +10173,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
             teardownFailedStartupProcess(threadId, owner),
           ),
-          teardownFailedDiscoveryProcesses(),
+          stopDiscoveries(),
           discardWarmLaunch(),
           settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
