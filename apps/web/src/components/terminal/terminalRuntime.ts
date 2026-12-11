@@ -26,6 +26,7 @@ import { Terminal } from "@xterm/xterm";
 import { readNativeApi } from "~/nativeApi";
 import { suppressQueryResponses } from "~/lib/suppressQueryResponses";
 import { hasOpenDismissibleOverlay } from "~/lib/editableEventTarget";
+import { getNavigatorPlatform, isLinuxPlatform } from "~/lib/utils";
 
 import { openInPreferredEditor } from "../../editorPreferences";
 import { isTerminalClearShortcut, terminalNavigationShortcutData } from "../../keybindings";
@@ -60,6 +61,12 @@ import { observeTerminalWriteParsed } from "./terminalPerformance";
 const ENABLE_TERMINAL_WEBGL = true;
 const VISUAL_RESIZE_MIN_INTERVAL_MS = 64;
 const BACKEND_RESIZE_DEBOUNCE_MS = 120;
+// Linux hosts get tighter resize pacing and a leading-edge write path for small
+// interactive output; other platforms keep the timings above.
+const LINUX_VISUAL_RESIZE_MIN_INTERVAL_MS = 32;
+const LINUX_BACKEND_RESIZE_DEBOUNCE_MS = 60;
+const LINUX_LEADING_WRITE_BYTE_LIMIT = 4_096;
+const LINUX_LEADING_WRITE_COOLDOWN_MS = 16;
 const WRITE_BATCH_SIZE_LIMIT = 262_144;
 const WRITE_BATCH_MAX_LATENCY_MS = 50;
 const HIDDEN_OUTPUT_BUFFER_MAX_BYTES = 131_072;
@@ -338,6 +345,7 @@ function flushPendingWrites(entry: TerminalRuntimeEntry): void {
   entry.pendingWrites.length = 0;
   entry.pendingWriteLength = 0;
   entry.pendingWriteBytes = 0;
+  entry.lastWriteFlushAt = performance.now();
   entry.terminal.write(combined, () => {
     acknowledgeParsedOutput(entry, byteLength);
     observeTerminalWriteParsed({
@@ -348,11 +356,39 @@ function flushPendingWrites(entry: TerminalRuntimeEntry): void {
   });
 }
 
+function isLinuxTerminalHost(): boolean {
+  return isLinuxPlatform(getNavigatorPlatform());
+}
+
 function scheduleWrite(entry: TerminalRuntimeEntry, data: string, byteLength: number): void {
+  const now = performance.now();
+  // Linux only: when nothing is queued and the channel has been quiet for a
+  // frame, feed small interactive output (keystroke echoes, prompt redraws)
+  // straight into xterm instead of waiting for the next animation frame.
+  // Anything queued keeps its order because the bypass requires an empty queue.
+  if (
+    entry.pendingWrites.length === 0 &&
+    entry.writeRafHandle === null &&
+    byteLength <= LINUX_LEADING_WRITE_BYTE_LIMIT &&
+    now - entry.lastWriteFlushAt >= LINUX_LEADING_WRITE_COOLDOWN_MS &&
+    isLinuxTerminalHost()
+  ) {
+    entry.lastWriteFlushAt = now;
+    entry.terminal.write(data, () => {
+      acknowledgeParsedOutput(entry, byteLength);
+      observeTerminalWriteParsed({
+        runtimeKey: entry.runtimeKey,
+        bytes: byteLength,
+        queuedAt: now,
+      });
+    });
+    return;
+  }
+
   entry.pendingWrites.push({
     data,
     byteLength,
-    queuedAt: performance.now(),
+    queuedAt: now,
   });
   entry.pendingWriteLength += data.length;
   entry.pendingWriteBytes += byteLength;
@@ -409,10 +445,13 @@ function queueBackendResize(entry: TerminalRuntimeEntry, cols: number, rows: num
   }
   entry.pendingResize = { cols, rows };
   clearBackendResizeTimer(entry);
-  entry.resizeDispatchTimer = window.setTimeout(() => {
-    entry.resizeDispatchTimer = null;
-    flushPendingResize(entry);
-  }, BACKEND_RESIZE_DEBOUNCE_MS);
+  entry.resizeDispatchTimer = window.setTimeout(
+    () => {
+      entry.resizeDispatchTimer = null;
+      flushPendingResize(entry);
+    },
+    isLinuxTerminalHost() ? LINUX_BACKEND_RESIZE_DEBOUNCE_MS : BACKEND_RESIZE_DEBOUNCE_MS,
+  );
 }
 
 function runTerminalResize(
@@ -472,7 +511,10 @@ function scheduleVisualResize(entry: TerminalRuntimeEntry): void {
   }
 
   const now = Date.now();
-  const remaining = Math.max(0, VISUAL_RESIZE_MIN_INTERVAL_MS - (now - entry.lastVisualResizeAt));
+  const minIntervalMs = isLinuxTerminalHost()
+    ? LINUX_VISUAL_RESIZE_MIN_INTERVAL_MS
+    : VISUAL_RESIZE_MIN_INTERVAL_MS;
+  const remaining = Math.max(0, minIntervalMs - (now - entry.lastVisualResizeAt));
 
   const run = () => {
     entry.visualResizeTimer = null;
@@ -967,6 +1009,7 @@ export function createRuntimeEntry(config: TerminalRuntimeConfig): TerminalRunti
     pendingWrites: [],
     pendingWriteLength: 0,
     pendingWriteBytes: 0,
+    lastWriteFlushAt: 0,
     linkMatchCache: new Map(),
     outputEventVersion: 0,
     snapshotReconcileRequestId: 0,

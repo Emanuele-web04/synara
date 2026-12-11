@@ -69,10 +69,12 @@ import {
 import { createTerminalModeReplayTracker } from "../terminalModeReplay";
 import {
   defaultProcessTreeKiller,
+  type ProcessChildrenMap,
   type ProcessTreeKiller,
   type TerminalKillSignal,
 } from "../processTreeKiller";
 import {
+  captureLinuxProcChildrenMap,
   captureProcessChildrenMap,
   defaultSubprocessChecker,
   inspectSubprocessActivity,
@@ -953,6 +955,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           pendingOutputChunks: [],
           pendingOutputLength: 0,
           outputFlushTimer: null,
+          lastOutputFlushAt: 0,
           streamOutput: input.streamOutput ?? true,
           outputPaused: false,
           outputBufferPauseRequested: false,
@@ -1184,6 +1187,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
           pendingOutputChunks: [],
           pendingOutputLength: 0,
           outputFlushTimer: null,
+          lastOutputFlushAt: 0,
           // Restart has no headless mode of its own; fresh sessions stream normally
           // and existing sessions (below) keep whatever mode they were opened with.
           streamOutput: true,
@@ -1547,9 +1551,19 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
       // Large burst — flush immediately to avoid excessive latency.
       this.flushOutputBuffer(session);
     } else if (session.outputFlushTimer === null) {
-      session.outputFlushTimer = setTimeout(() => {
+      // Leading-edge flush for interactive typing / first prompt bytes: when the
+      // channel has been quiet for at least one frame window, emit right away
+      // instead of adding 16 ms of idle wait. Burst output still coalesces inside
+      // the trailing window.
+      const now = performance.now();
+      if (now - session.lastOutputFlushAt >= OUTPUT_BATCH_INTERVAL_MS) {
         this.flushOutputBuffer(session);
-      }, OUTPUT_BATCH_INTERVAL_MS);
+      } else {
+        const remaining = Math.max(1, OUTPUT_BATCH_INTERVAL_MS - (now - session.lastOutputFlushAt));
+        session.outputFlushTimer = setTimeout(() => {
+          this.flushOutputBuffer(session);
+        }, remaining);
+      }
     }
   }
 
@@ -1612,6 +1626,7 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     }
     if (session.pendingOutputChunks.length === 0) return;
 
+    session.lastOutputFlushAt = performance.now();
     const data = session.pendingOutputChunks.join("");
     const byteLength = session.pendingOutputLength;
     session.pendingOutputChunks = [];
@@ -2260,6 +2275,26 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     this.subprocessPollTimer = null;
   }
 
+  /**
+   * Capture the process tree once per poll cycle. Linux reads `/proc` below the
+   * polled terminals and falls back to `ps` when that read fails or runs out of
+   * time; other POSIX hosts use one `ps`, and Windows uses one persistent
+   * observer process. Every running terminal is then inspected synchronously
+   * against the same immutable snapshot. Activity polling only: the idle guard
+   * in `assertSessionIdle` keeps the `ps` snapshot.
+   */
+  private async captureSharedPollChildrenMap(
+    terminalPids: ReadonlyArray<number>,
+  ): Promise<ProcessChildrenMap | null> {
+    if (this.processSnapshotObserver) return this.processSnapshotObserver.capture();
+    if (!this.useDefaultSubprocessChecker || process.platform === "win32") return null;
+    if (process.platform === "linux") {
+      const procChildrenMap = await captureLinuxProcChildrenMap(terminalPids);
+      if (procChildrenMap !== null) return procChildrenMap;
+    }
+    return captureProcessChildrenMap();
+  }
+
   private async pollSubprocessActivity(): Promise<void> {
     if (this.subprocessPollInFlight) return;
 
@@ -2273,17 +2308,22 @@ export class TerminalManagerRuntime extends EventEmitter<TerminalManagerEvents> 
     }
 
     this.subprocessPollInFlight = true;
-    // Capture the whole process tree once per cycle. POSIX uses one `ps`; Windows
-    // uses one persistent observer process. Every running terminal is then
-    // inspected synchronously against the same immutable snapshot.
-    const sharedChildrenMap = this.processSnapshotObserver
-      ? await this.processSnapshotObserver.capture()
-      : this.useDefaultSubprocessChecker && process.platform !== "win32"
-        ? await captureProcessChildrenMap()
-        : null;
-    const sharedSnapshotUnavailable =
-      this.processSnapshotObserver !== null && sharedChildrenMap === null;
     try {
+      let sharedChildrenMap: ProcessChildrenMap | null;
+      try {
+        sharedChildrenMap = await this.captureSharedPollChildrenMap(
+          runningSessions.map((session) => session.pid),
+        );
+      } catch (error) {
+        // Treat a throwing capture like an unavailable one so the poll cycle
+        // still finishes and schedules the next one.
+        this.logger.warn("failed to capture terminal process snapshot", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        sharedChildrenMap = null;
+      }
+      const sharedSnapshotUnavailable =
+        this.processSnapshotObserver !== null && sharedChildrenMap === null;
       await Promise.all(
         runningSessions.map(async (session) => {
           // A failed Windows snapshot proves nothing. Preserve the last known
