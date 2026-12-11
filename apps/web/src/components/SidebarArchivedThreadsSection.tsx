@@ -77,7 +77,7 @@ function SidebarArchivedThreadRow({
         <span
           title={projectLabel}
           className={cn(
-            "min-w-0 max-w-[40%] shrink truncate text-ui-xs text-muted-foreground/58",
+            "min-w-0 max-w-[40%] shrink truncate text-ui-meta text-[var(--color-text-foreground-tertiary)]",
             sidebarHoverRevealHideClassName("thread-row"),
           )}
         >
@@ -87,7 +87,7 @@ function SidebarArchivedThreadRow({
       {archivedLabel ? (
         <span
           className={cn(
-            "shrink-0 text-ui-xs text-muted-foreground/42",
+            "shrink-0 text-ui-meta text-[var(--color-text-foreground-tertiary)]",
             sidebarHoverRevealHideClassName("thread-row"),
           )}
         >
@@ -101,7 +101,7 @@ function SidebarArchivedThreadRow({
           title={t("workspace:sidebar_restoreThread")}
           size="md"
           iconClassName={SIDEBAR_TRAILING_ICON_CLASS}
-          className="hover:text-foreground/89 text-muted-foreground/42"
+          className="text-[var(--color-text-foreground-tertiary)] hover:text-foreground"
           data-testid={`thread-restore-${thread.id}`}
           onClick={() => onRestore(thread.id)}
         />

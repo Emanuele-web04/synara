@@ -1282,6 +1282,33 @@ describe("useSidebarThreadActions", () => {
     );
   });
 
+  it("restores an archived thread from the sidebar without navigating or releasing its worktree", async () => {
+    const controller = render({
+      routeThreadId: THREAD_ID,
+      archiveDeletesOrphanedWorktree: true,
+    });
+    await controller.archiveThreadWithUndo(THREAD_ID);
+    const undoToast = harness.toast.mock.calls.at(-1)?.[0] as {
+      data: { archiveUndo: { onNoUndo: () => void } };
+    };
+    harness.toast.mockClear();
+    harness.navigate.mockClear();
+
+    await controller.restoreArchivedThread(THREAD_ID);
+
+    expect(harness.unarchiveThread).toHaveBeenCalledOnce();
+    expect(harness.navigate).not.toHaveBeenCalled();
+    expect(harness.toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "success",
+        title: "Thread restored",
+        description: "The thread has been moved back to the sidebar.",
+      }),
+    );
+    undoToast.data.archiveUndo.onNoUndo();
+    expect(harness.releaseArchivedWorktree).not.toHaveBeenCalled();
+  });
+
   it("deduplicates concurrent Undo requests", async () => {
     let resolveUndo!: () => void;
     harness.unarchiveThread.mockImplementation(

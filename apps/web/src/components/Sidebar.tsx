@@ -2370,7 +2370,12 @@ export default function Sidebar() {
     () =>
       selectSidebarArchivedThreads(
         filterSidebarThreadsBySpace({
-          threads: activityNonGroupSidebarThreads,
+          // Unlike Activity, this shelf covers displayable threads in Group projects too.
+          // Reapply sidebar visibility because the broad display list also carries sidechats,
+          // subagents, and automation-run rows.
+          threads: displaySidebarThreads.filter((thread) =>
+            isSidebarThreadVisible(thread, { hideAutomationRunThreads, includeSnoozed: true }),
+          ),
           projectById,
           spaceId: activeSpaceId,
           paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
@@ -2378,9 +2383,10 @@ export default function Sidebar() {
       ),
     [
       activeSpaceId,
-      activityNonGroupSidebarThreads,
       chatWorkspaceRoot,
+      displaySidebarThreads,
       groupsWorkspaceRoot,
+      hideAutomationRunThreads,
       homeDir,
       projectById,
       studioWorkspaceRoot,
