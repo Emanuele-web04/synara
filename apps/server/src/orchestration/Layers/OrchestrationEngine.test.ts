@@ -3658,6 +3658,51 @@ describe("OrchestrationEngine", () => {
     await runtime.dispose();
   });
 
+  it("restores projection rows before releasing callers of an interrupted repair", async () => {
+    const system = await createOrchestrationSystem();
+    const { engine, projectionPipeline, sql } = system;
+    const originalBootstrap = projectionPipeline.bootstrap;
+    try {
+      const projectId = asProjectId("interrupted-repair");
+      await system.run(
+        engine.dispatch({
+          type: "project.create",
+          commandId: CommandId.makeUnsafe("create-interrupted-repair"),
+          projectId,
+          title: "Keep this project",
+          workspaceRoot: "/tmp/interrupted-repair",
+          defaultModelSelection: null,
+          createdAt: now(),
+        }),
+      );
+      const projectRows = sql`SELECT project_id FROM projection_projects WHERE project_id = ${projectId}`;
+      const cursors = sql`SELECT * FROM projection_state ORDER BY projector`;
+      const before = await system.run(cursors);
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
+
+      const started = Promise.withResolvers<void>();
+      Object.assign(projectionPipeline, {
+        bootstrap: Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
+      });
+      const leader = Effect.runFork(engine.repairState());
+      await started.promise;
+      expect(await system.run(projectRows)).toEqual([]);
+      const joiner = system.run(engine.repairState());
+      const rejected = expect(joiner).rejects.toThrow("Projection repair was interrupted");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await system.run(Fiber.interrupt(leader));
+      await rejected;
+
+      expect(await system.run(projectRows)).toEqual([{ project_id: projectId }]);
+      expect(await system.run(cursors)).toEqual(before);
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await expect(system.run(engine.repairState())).resolves.toBeDefined();
+    } finally {
+      Object.assign(projectionPipeline, { bootstrap: originalBootstrap });
+      await system.dispose();
+    }
+  });
+
   it("retires an empty existing project when re-adding the same workspace root", async () => {
     const system = await createOrchestrationSystem();
     const { engine } = system;

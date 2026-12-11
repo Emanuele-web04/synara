@@ -89,6 +89,7 @@ import {
   resetRetainedThreadDetailSubscriptionsForTests,
   retainThreadDetailSubscription,
 } from "../threadDetailSubscriptionRetention";
+import { retryThreadDetailSync } from "../threadDetailSyncRetry";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { createWsNativeApi, resetWsNativeApiForTest } from "../wsNativeApi";
 import { registerTerminalRuntimeCleanup } from "../lib/terminalStateCleanup";
@@ -127,6 +128,12 @@ const subscribeThreadRequestCountById = new Map<ThreadId, number>();
 let subscribeThreadRequests: ThreadId[] = [];
 let replayEvents: OrchestrationEvent[] = [];
 let replayRequestCursors: number[] = [];
+const pendingReplayResponses: Array<{
+  readonly client: EffectRpcWebSocketClient;
+  readonly requestId: string;
+  readonly result: unknown;
+}> = [];
+let delayedReplayResponseCount = 0;
 let getShellSnapshotRequestCount = 0;
 let getThreadDetailSnapshotRequestCount = 0;
 let delayNextThreadDetailSnapshotResponse = false;
@@ -447,6 +454,11 @@ const worker = setupWorker(
         return;
       }
       const result = resolveWsRpc(method, requestBody);
+      if (method === ORCHESTRATION_WS_METHODS.replayEvents && delayedReplayResponseCount > 0) {
+        delayedReplayResponseCount -= 1;
+        pendingReplayResponses.push({ client, requestId: request.id, result });
+        return;
+      }
       if (
         method === ORCHESTRATION_WS_METHODS.getThreadDetailSnapshot &&
         delayNextThreadDetailSnapshotResponse
@@ -708,6 +720,8 @@ describe("EventRouter scoped orchestration sync", () => {
     subscribeThreadRequests = [];
     replayEvents = [];
     replayRequestCursors = [];
+    pendingReplayResponses.length = 0;
+    delayedReplayResponseCount = 0;
     getShellSnapshotRequestCount = 0;
     getThreadDetailSnapshotRequestCount = 0;
     delayNextThreadDetailSnapshotResponse = false;
@@ -1390,6 +1404,63 @@ describe("EventRouter scoped orchestration sync", () => {
         { timeout: 4_000, interval: 16 },
       );
       expect(replayRequestCursors).toContain(1);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("discards a delayed detail replay after a thread subscription retry", async () => {
+    const mounted = await mountApp();
+    const api = createWsNativeApi();
+    const shellThread = createShellSnapshotFromReadModel(fixture.snapshot).threads[0]!;
+    const pushShellSequence = (sequence: number) =>
+      sendShellEventPush({ kind: "thread-upserted", sequence, thread: shellThread });
+
+    try {
+      delayedReplayResponseCount = 2;
+      replayEvents = [resumedThreadEvent()];
+      pushShellSequence(2);
+      await vi.waitFor(() => expect(pendingReplayResponses).toHaveLength(1));
+
+      const previousSubscriptions = subscribeThreadRequestCountById.get(THREAD_ID) ?? 0;
+      delayNextThreadSnapshot = true;
+      await retryThreadDetailSync(THREAD_ID);
+      await vi.waitFor(() =>
+        expect(subscribeThreadRequestCountById.get(THREAD_ID)).toBe(previousSubscriptions + 1),
+      );
+
+      const currentMessage = resumedThreadEvent();
+      replayEvents = [
+        {
+          ...currentMessage,
+          sequence: 3,
+          eventId: EventId.makeUnsafe("event-current-replay"),
+          payload: {
+            ...currentMessage.payload,
+            messageId: MessageId.makeUnsafe("msg-current-replay"),
+            text: "Recovered by the current replay",
+          },
+        },
+      ];
+      pushShellSequence(3);
+      await vi.waitFor(() => expect(pendingReplayResponses).toHaveLength(2));
+
+      const stale = pendingReplayResponses.shift()!;
+      sendEffectRpcExit(stale.client, stale.requestId, stale.result);
+      pushShellSequence(4);
+      // The response and upsert precede this round trip on the same connection.
+      await api.orchestration.getThreadDetailSnapshot({ threadId: THREAD_ID });
+      expect(replayRequestCursors).toEqual([1, 1]);
+
+      const current = pendingReplayResponses.shift()!;
+      sendEffectRpcExit(current.client, current.requestId, current.result);
+      await vi.waitFor(() => {
+        const messages = getThreadFromState(useStore.getState(), THREAD_ID)?.messages ?? [];
+        expect(messages.some((message) => message.id === "msg-current-replay")).toBe(true);
+        expect(messages.some((message) => message.id === currentMessage.payload.messageId)).toBe(
+          false,
+        );
+      });
     } finally {
       await mounted.cleanup();
     }

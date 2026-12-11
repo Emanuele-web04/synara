@@ -48,6 +48,7 @@ import {
   Result,
   Schema,
   Scope,
+  Semaphore,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -3070,6 +3071,9 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
         new Map(),
       );
       const refreshFiberRef = yield* Ref.make<Fiber.Fiber<ProviderStatuses, never> | null>(null);
+      // Serializes claiming and clearing the shared refresh fiber, so two callers
+      // cannot both fork one and a finished fiber cannot clear its successor.
+      const refreshFiberLock = yield* Semaphore.make(1);
       const refreshNeedsFollowUpRef = yield* Ref.make(false);
       const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
         makeAlreadyRunningError: (provider) =>
@@ -3598,6 +3602,8 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
       // Keep a single refresh in flight so repeated config reads do not spawn
       // overlapping CLI probes while the cache already gives us a usable answer.
       function ensureRefreshFiber(): Effect.Effect<Fiber.Fiber<ProviderStatuses, never>> {
+        // The scope owns the probe as soon as it forks. Register it even if
+        // this particular caller is interrupted before it can join.
         return Effect.gen(function* () {
           const inFlight = yield* Ref.get(refreshFiberRef);
           if (inFlight) {
@@ -3623,7 +3629,13 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           }).pipe(
             Effect.ensuring(
               Effect.gen(function* () {
-                yield* Ref.set(refreshFiberRef, null);
+                // Waits for the claim that forked this fiber to install it, then
+                // clears the slot only if it still holds this fiber.
+                yield* Effect.withFiber((self) =>
+                  refreshFiberLock.withPermits(1)(
+                    Ref.update(refreshFiberRef, (current) => (current === self ? null : current)),
+                  ),
+                );
                 if (!(yield* Ref.getAndSet(refreshNeedsFollowUpRef, false))) {
                   return;
                 }
@@ -3641,7 +3653,7 @@ export function makeProviderHealthLive(options?: { readonly providerUpdateTimeou
           );
           yield* Ref.set(refreshFiberRef, refreshFiber);
           return refreshFiber;
-        });
+        }).pipe(Effect.uninterruptible, refreshFiberLock.withPermits(1));
       }
 
       // New-chat defaults change with every composer pick and never affect

@@ -2202,96 +2202,65 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           ),
         );
 
-        yield* resetDerivedProjectionState.pipe(
-          Effect.catchTag("SqlError", (sqlError) =>
+        const rebuild = resetDerivedProjectionState.pipe(
+          Effect.tapError((error) =>
             Effect.logError("failed to reset derived orchestration projection state").pipe(
-              Effect.annotateLogs({
-                cause: Cause.pretty(Cause.fail(sqlError)),
-              }),
-              Effect.tap(() =>
-                restoreDerivedProjectionState.pipe(
-                  Effect.catchCause(() =>
-                    Effect.logWarning(
-                      "failed to restore orchestration projection backup after reset failure",
-                    ),
-                  ),
-                ),
-              ),
-              Effect.flatMap(() =>
-                Effect.fail(
-                  new OrchestrationCommandInternalError({
-                    commandId: "repair-local-state",
-                    commandType: ORCHESTRATION_WS_METHODS.repairState,
-                    detail: "Failed to clear the local projection cache before rebuilding it.",
-                  }),
-                ),
-              ),
+              Effect.annotateLogs({ cause: Cause.pretty(Cause.fail(error)) }),
             ),
           ),
-        );
-
-        const rebuildResult = yield* Effect.exit(
-          projectionPipeline.bootstrap.pipe(
-            Effect.flatMap(() => verifyProjectionRepairFence(repairFence)),
-          ),
-        );
-        if (rebuildResult._tag === "Failure") {
-          const restoreResult = yield* Effect.exit(restoreDerivedProjectionState);
-          if (restoreResult._tag === "Failure") {
-            commandReadModel = previousCommandReadModel;
-            return yield* Effect.logError(
-              "failed to restore orchestration projection backup after rebuild failure",
-            ).pipe(
-              Effect.annotateLogs({
-                rebuildCause: Cause.pretty(rebuildResult.cause),
-                restoreCause: Cause.pretty(restoreResult.cause),
+          Effect.mapError(
+            () =>
+              new OrchestrationCommandInternalError({
+                commandId: "repair-local-state",
+                commandType: ORCHESTRATION_WS_METHODS.repairState,
+                detail: "Failed to clear the local projection cache before rebuilding it.",
               }),
-              Effect.flatMap(() =>
-                Effect.fail(
-                  new OrchestrationCommandInternalError({
-                    commandId: "repair-local-state",
-                    commandType: ORCHESTRATION_WS_METHODS.repairState,
-                    detail:
-                      "Projection repair failed and its staged backup could not be restored. Restart Synara before retrying repair.",
+          ),
+          Effect.andThen(projectionPipeline.bootstrap),
+          Effect.andThen(verifyProjectionRepairFence(repairFence)),
+          Effect.andThen(refreshCommandReadModelFromProjectionState),
+        );
+        // Cancellation may stop the rebuild, but the backup must be restored
+        // before the maintenance lock admits a reader or another repair.
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const rebuilt = yield* Effect.exit(restore(rebuild));
+            if (Exit.isFailure(rebuilt)) {
+              commandReadModel = previousCommandReadModel;
+              const restored = yield* Effect.exit(restoreDerivedProjectionState);
+              if (Exit.isFailure(restored)) {
+                yield* Effect.logError(
+                  "failed to restore orchestration projection backup after rebuild failure",
+                ).pipe(
+                  Effect.annotateLogs({
+                    rebuildCause: Cause.pretty(rebuilt.cause),
+                    restoreCause: Cause.pretty(restored.cause),
                   }),
-                ),
-              ),
-            );
-          }
-
-          commandReadModel = previousCommandReadModel;
-          yield* dropProjectionRepairBackup.pipe(Effect.catchCause(() => Effect.void));
-          const typedFailure = Cause.findErrorOption(rebuildResult.cause);
-          const repairError = Option.filter(
-            typedFailure,
-            (error): error is OrchestrationCommandInternalError =>
-              Schema.is(OrchestrationCommandInternalError)(error),
-          );
-          return yield* Effect.logError(
-            "failed to rebuild orchestration projections from event log",
-          ).pipe(
-            Effect.annotateLogs({
-              cause: Cause.pretty(rebuildResult.cause),
-            }),
-            Effect.flatMap(() =>
-              Effect.fail(
-                Option.getOrElse(
-                  repairError,
-                  () =>
-                    new OrchestrationCommandInternalError({
-                      commandId: "repair-local-state",
-                      commandType: ORCHESTRATION_WS_METHODS.repairState,
-                      detail: "Failed to rebuild local projections from the saved event history.",
-                    }),
-                ),
-              ),
-            ),
-          );
-        }
-
-        const snapshot = yield* refreshCommandReadModelFromProjectionState;
-        yield* dropProjectionRepairBackup.pipe(Effect.catchCause(() => Effect.void));
-        return snapshot;
+                );
+                return yield* new OrchestrationCommandInternalError({
+                  commandId: "repair-local-state",
+                  commandType: ORCHESTRATION_WS_METHODS.repairState,
+                  detail:
+                    "Projection repair failed and its staged backup could not be restored. Restart Synara before retrying repair.",
+                });
+              }
+            }
+            yield* dropProjectionRepairBackup.pipe(Effect.catchCause(() => Effect.void));
+            if (Exit.isSuccess(rebuilt)) return rebuilt.value;
+            if (Cause.hasInterruptsOnly(rebuilt.cause)) return yield* Effect.interrupt;
+            yield* Effect.logError(
+              "failed to rebuild orchestration projections from event log",
+            ).pipe(Effect.annotateLogs({ cause: Cause.pretty(rebuilt.cause) }));
+            const error = Cause.findErrorOption(rebuilt.cause);
+            if (Option.isSome(error) && Schema.is(OrchestrationCommandInternalError)(error.value))
+              return yield* error.value;
+            return yield* new OrchestrationCommandInternalError({
+              commandId: "repair-local-state",
+              commandType: ORCHESTRATION_WS_METHODS.repairState,
+              detail: "Failed to rebuild local projections from the saved event history.",
+            });
+          }),
+        );
       }),
     );
 
@@ -2311,40 +2280,41 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         return yield* maintenanceLock.withPermits(1)(refreshCommandReadModelFromProjectionState);
       }
 
-      const joinDeferred = yield* Deferred.make<OrchestrationReadModel, ProjectionRepairError>();
-      const claim = yield* Ref.modify(
-        projectionRepairInFlight,
-        (
-          current,
-        ): readonly [
-          {
-            readonly kind: "join" | "start";
-            readonly deferred: Deferred.Deferred<OrchestrationReadModel, ProjectionRepairError>;
-          },
-          Deferred.Deferred<OrchestrationReadModel, ProjectionRepairError> | null,
-        ] => {
-          if (current !== null) {
-            return [{ kind: "join", deferred: current }, current];
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const joinDeferred = yield* Deferred.make<
+            OrchestrationReadModel,
+            ProjectionRepairError
+          >();
+          const existing = yield* Ref.modify(
+            projectionRepairInFlight,
+            (current) => [current, current ?? joinDeferred] as const,
+          );
+          if (existing) {
+            yield* Effect.log("joining in-flight orchestration projection repair");
+            return yield* restore(Deferred.await(existing));
           }
-          return [{ kind: "start", deferred: joinDeferred }, joinDeferred];
-        },
-      );
 
-      if (claim.kind === "join") {
-        yield* Effect.log("joining in-flight orchestration projection repair");
-        return yield* Deferred.await(claim.deferred);
-      }
-
-      return yield* Effect.gen(function* () {
-        const exit = yield* Effect.exit(runProjectionRepair());
-        if (exit._tag === "Success") {
-          yield* Ref.set(lastSuccessfulProjectionRepairAtMs, Date.now());
-          yield* Deferred.succeed(claim.deferred, exit.value).pipe(Effect.orDie);
+          const exit = yield* Effect.exit(restore(runProjectionRepair()));
+          if (Exit.isSuccess(exit)) yield* Ref.set(lastSuccessfulProjectionRepairAtMs, Date.now());
+          // A joiner has its own lifetime. Report leader cancellation as a retryable failure.
+          const waiterExit =
+            Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+              ? Exit.fail(
+                  new OrchestrationCommandInternalError({
+                    commandId: "repair-local-state",
+                    commandType: ORCHESTRATION_WS_METHODS.repairState,
+                    detail:
+                      "Projection repair was interrupted before it finished. Retry the repair.",
+                  }),
+                )
+              : exit;
+          yield* Deferred.done(joinDeferred, waiterExit);
+          yield* Ref.set(projectionRepairInFlight, null);
+          if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
           return exit.value;
-        }
-        yield* Deferred.failCause(claim.deferred, exit.cause).pipe(Effect.orDie);
-        return yield* Effect.failCause(exit.cause);
-      }).pipe(Effect.ensuring(Ref.set(projectionRepairInFlight, null)));
+        }),
+      );
     });
 
   return {
