@@ -207,9 +207,9 @@ describe("handoff", () => {
       browser.attached.add(88);
       const before = browser.commands.length;
       for (const threadId of ["thread-2", "thread-1"]) {
-        await expect(
-          controller.screenshot({ tabId: 88 }, { threadId }),
-        ).rejects.toMatchObject({ code: "HandoffRequired" });
+        await expect(controller.screenshot({ tabId: 88 }, { threadId })).rejects.toMatchObject({
+          code: "HandoffRequired",
+        });
         await expect(controller.read({ tabId: 88 }, { threadId })).rejects.toMatchObject({
           code: "HandoffRequired",
         });

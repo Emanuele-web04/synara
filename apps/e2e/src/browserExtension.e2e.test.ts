@@ -421,12 +421,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         title: "Synara fixture",
         urlChanged: true,
       });
-      await expect(
-        call({ name: "synara_browser_forward", arguments: { tabId } }),
-      ).rejects.toThrow(/No page to go forward/);
-      await expect(
-        call({ name: "synara_browser_status", arguments: {} }),
-      ).resolves.toMatchObject({
+      await expect(call({ name: "synara_browser_forward", arguments: { tabId } })).rejects.toThrow(
+        /No page to go forward/,
+      );
+      await expect(call({ name: "synara_browser_status", arguments: {} })).resolves.toMatchObject({
         agentTabs: [{ tabId, id: "work-mail", url: local.href, title: "Synara fixture" }],
       });
 
@@ -474,9 +472,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       });
       expect(selected.elements).toContainEqual(expect.objectContaining({ ref: color }));
       const search = refFor("Search");
-      await expect(
-        act("synara_browser_press", { ref: search, key: "Control+L" }),
-      ).rejects.toThrow(/key|shortcut/i);
+      await expect(act("synara_browser_press", { ref: search, key: "Control+L" })).rejects.toThrow(
+        /key|shortcut/i,
+      );
       await expect(
         act("synara_browser_press", { ref: refFor("Password"), key: "Enter" }),
       ).rejects.toThrow(/synara_browser_handoff/);
@@ -494,9 +492,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       expect(await controlsPage.locator("#events").textContent()).toBe(
         "input change-blue query-Enter up start drop ",
       );
-      await expect(
-        act("synara_browser_wait", { text: "Missing", timeoutMs: 500 }),
-      ).rejects.toThrow(/timed out|timeout/i);
+      await expect(act("synara_browser_wait", { text: "Missing", timeoutMs: 500 })).rejects.toThrow(
+        /timed out|timeout/i,
+      );
 
       const cancel = new AbortController();
       const waiting = host.execute({
