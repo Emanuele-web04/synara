@@ -128,6 +128,7 @@ export function useComposerVoiceController(
   const voiceProviderRef = useRef<ProviderKind>(selectedProvider);
   const composerProviderInstanceRef = useRef<ProviderInstanceId>(selectedProviderInstanceId);
   const voiceProviderInstanceRef = useRef<ProviderInstanceId>(voiceProviderInstanceId);
+  const recordingOnDeviceOnly = useRef(false);
   const voiceRecordingStartedAtRef = useRef<number | null>(null);
   const failureCopy = {
     ...DEFAULT_FAILURE_COPY,
@@ -221,7 +222,7 @@ export function useComposerVoiceController(
   };
 
   const startComposerVoiceRecording = async () => {
-    if (!activeProject) {
+    if (!activeProject || isVoiceRecording || isVoiceStarting || isVoiceTranscribing) {
       return;
     }
     if (
@@ -251,6 +252,8 @@ export function useComposerVoiceController(
     }
 
     try {
+      // A setting change during capture must never widen consent for this clip.
+      recordingOnDeviceOnly.current = voiceEngine === "on-device";
       await startVoiceRecording();
       voiceRecordingStartedAtRef.current = performance.now();
       if (cloudVoiceAllowed && !localVoiceReady) {
@@ -303,6 +306,7 @@ export function useComposerVoiceController(
     let transcriptionStarted = false;
     const requestId = voiceTranscriptionRequestIdRef.current + 1;
     voiceTranscriptionRequestIdRef.current = requestId;
+    const onDeviceOnly = recordingOnDeviceOnly.current || voiceEngine === "on-device";
     const requestThreadId = threadId;
     const requestProvider = selectedProvider;
     const requestProviderInstanceId = selectedProviderInstanceId;
@@ -340,6 +344,7 @@ export function useComposerVoiceController(
             cwd: activeProject.cwd,
             ...(activeThreadId ? { threadId: activeThreadId } : {}),
             ...clip,
+            ...(onDeviceOnly ? { onDeviceOnly: true } : {}),
           });
           if (!isCurrentVoiceRequest()) {
             return false;

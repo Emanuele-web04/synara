@@ -3132,6 +3132,7 @@ const makeWsRpcHandlersLayer = () =>
                   try: (signal) =>
                     transcribeVoiceLocally({
                       wav: decodeVoiceAudio(input),
+                      onDeviceOnly: input.onDeviceOnly,
                       stateDirectory: config.stateDir,
                       settings,
                       signal,

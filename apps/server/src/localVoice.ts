@@ -236,6 +236,7 @@ function describeLocalFailure(code: string): string {
  */
 export async function transcribeVoiceLocally(input: {
   readonly wav: Uint8Array;
+  readonly onDeviceOnly?: boolean | undefined;
   readonly stateDirectory: string;
   readonly settings: { readonly voice?: VoiceSettings | undefined };
   readonly signal?: AbortSignal;
@@ -245,6 +246,11 @@ export async function transcribeVoiceLocally(input: {
     throw new LocalVoiceUnavailableError(describeLocalFailure("cancelled"));
   }
   const voice = voiceSettingsOf(input.settings);
+  if (input.onDeviceOnly && voice.engine !== "on-device") {
+    throw new LocalVoiceUnavailableError(
+      "Dictation settings changed. Record again to use the new settings.",
+    );
+  }
   if (voice.engine === "cloud") {
     return { outcome: "cloud" };
   }

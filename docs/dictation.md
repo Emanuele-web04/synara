@@ -11,7 +11,8 @@ that path still exists and is what "cloud" means here.
 
 ```
 composer mic (24 kHz mono WAV)
-  └─ POST /api/voice/transcribe   (web + desktop: wsNativeApi)
+  └─ POST /api/voice/transcribe-on-device (on-device only, no legacy fallback)
+     or POST /api/voice/transcribe (cloud allowed)
      or WS server.transcribeVoice
         └─ apps/server/src/localVoice.ts
              ├─ on-device: packages/hex-stt → `hex service --embedded` (child process)

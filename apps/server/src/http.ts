@@ -22,6 +22,7 @@ import {
   ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
+  ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
 } from "@synara/shared/binaryTransfer";
 import { EDITOR_ICON_ROUTE_PATH } from "@synara/shared/editorIcons";
@@ -1368,7 +1369,8 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
     );
   }
 
-  if (url.pathname === VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH) {
+  const onDeviceOnly = url.pathname === ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH;
+  if (onDeviceOnly || url.pathname === VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH) {
     const provider = url.searchParams.get("provider")?.trim() ?? "";
     const providerInstanceId = url.searchParams.get("providerInstanceId")?.trim() || undefined;
     const cwd = url.searchParams.get("cwd")?.trim() ?? "";
@@ -1416,6 +1418,7 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
         try: (signal) =>
           transcribeVoiceLocally({
             wav: bytes,
+            onDeviceOnly,
             stateDirectory: config.stateDir,
             settings,
             signal,
@@ -1503,6 +1506,7 @@ export const binaryUploadEffectRouteLayer = Layer.mergeAll(
   HttpRouter.add("*", ATTACHMENT_CANCEL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", ATTACHMENT_THUMBNAIL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
+  HttpRouter.add("*", ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", LIBRARY_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
 );
 

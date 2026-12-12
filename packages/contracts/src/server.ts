@@ -476,6 +476,7 @@ export const ServerVoicePrewarmResult = Schema.Struct({
 export type ServerVoicePrewarmResult = typeof ServerVoicePrewarmResult.Type;
 
 export const ServerVoiceTranscriptionInput = Schema.Struct({
+  onDeviceOnly: Schema.optional(Schema.Boolean),
   provider: ProviderKind,
   providerInstanceId: Schema.optional(ProviderInstanceId),
   providerOptions: Schema.optional(ProviderStartOptions),
