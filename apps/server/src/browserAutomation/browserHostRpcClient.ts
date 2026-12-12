@@ -338,7 +338,7 @@ export interface BrowserHostExtensionCall {
 }
 
 /**
- * One `browser_ext_*` call on the desktop's extension relay. Same pipe and
+ * One `synara_browser_*` call on the desktop's extension relay. Same pipe and
  * capability as the integrated browser, so the host proves itself the same way;
  * the desktop, not this client, decides whether an extension is paired.
  */

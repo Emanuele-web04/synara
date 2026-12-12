@@ -211,7 +211,7 @@ describe("handoff", () => {
       const handed = await pending;
       expect(handed.resumed).toBe(true);
       expect(handed.stopped).toBe("continue");
-      expect(handed.note).toContain("browser_ext_read");
+      expect(handed.note).toContain("synara_browser_read");
       await expect(
         controller.click({ tabId: opened.tabId, selector: "#next" }, { threadId: "thread-1" }),
       ).resolves.toMatchObject({ tabId: opened.tabId });

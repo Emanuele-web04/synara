@@ -14,7 +14,7 @@ export interface BrowserAutomationHostCall {
   readonly timeoutMs: number;
 }
 
-/** One `browser_ext_*` call: the person's own browser, through the desktop relay. */
+/** One `synara_browser_*` call: the person's own browser, through the desktop relay. */
 export interface BrowserExtensionHostCall {
   readonly sessionKey: string;
   readonly threadId: ThreadId;

@@ -234,7 +234,7 @@ export async function readPage(
     await delay(Math.min(150, deadline - Date.now()), undefined, { signal: waitFor.signal });
   } while (Date.now() < deadline);
   throw new Error(
-    "Timed out waiting for the page. Call browser_ext_read to check its current state.",
+    "Timed out waiting for the page. Call synara_browser_read to check its current state.",
   );
 }
 
@@ -264,7 +264,7 @@ export const TARGET_SCRIPT = (target: ElementTarget) => `
     element = state?.refs.get(target.ref);
     if (!element?.isConnected || element.ownerDocument !== document ||
         state.ids.get(element)?.signature !== identity(element)) {
-      return { error: "stale element ref. Call browser_ext_read again and use the new ref." };
+      return { error: "stale element ref. Call synara_browser_read again and use the new ref." };
     }
   } else {
     const selector = target.selector || "a,button,[role=button],[role=link],input[type=submit]";
@@ -276,7 +276,7 @@ export const TARGET_SCRIPT = (target: ElementTarget) => `
       matches = exact.length ? exact : matches.filter((item) => label(item).includes(wanted));
     }
     if (matches.length !== 1) return { error: (matches.length ? "multiple matches" : "no matching element") +
-      ". Call browser_ext_read and use a unique ref." };
+      ". Call synara_browser_read and use a unique ref." };
     element = matches[0];
   }
   if (!visible(element)) return { error: "element is not visible" };
@@ -332,7 +332,7 @@ export async function actOnElement(
       tabId,
       `(() => {
       ${HIT_SCRIPT({ ref: target }, scroll)}
-      if (protectedField(element)) return { error: "sensitive field. Call browser_ext_handoff." };
+      if (protectedField(element)) return { error: "sensitive field. Call synara_browser_handoff." };
       ${body}
     })()`,
       { contextId },
@@ -347,7 +347,7 @@ export async function actOnElement(
       if (element.localName !== "select" || element.multiple) return { error: "use a single-choice dropdown" };
       const wanted = ${JSON.stringify(action.value)};
       const choices = Array.from(element.options).filter((item) => item.value === wanted || item.label === wanted);
-      if (choices.length !== 1) return { error: "no unique option. Check browser_ext_read for the available choices." };
+      if (choices.length !== 1) return { error: "no unique option. Check synara_browser_read for the available choices." };
       const option = choices[0];
       if (disabled(option) || option.closest("[hidden]") || getComputedStyle(option).display === "none")
         return { error: "option is disabled or hidden" };
@@ -373,7 +373,7 @@ export async function actOnElement(
     await run(
       ref,
       `
-      if (element !== document.activeElement) return { error: "focus changed. Call browser_ext_read again." };
+      if (element !== document.activeElement) return { error: "focus changed. Call synara_browser_read again." };
       return {};
     `,
       false,
@@ -410,7 +410,7 @@ export async function actOnElement(
   const verify = async (target: string, position: { x: number; y: number }) => {
     const current = await point(target);
     if (current.x !== position.x || current.y !== position.y)
-      throw new Error("Drag target moved. Call browser_ext_read again.");
+      throw new Error("Drag target moved. Call synara_browser_read again.");
   };
   await verify(ref, from);
   await verify(action.toRef, to);
@@ -465,7 +465,7 @@ export async function clickElement(
       ${TARGET_SCRIPT(target)}
       const { x, y } = ${JSON.stringify(box)};
       return element.contains(document.elementFromPoint(x, y))
-        ? {} : { error: "element moved or is covered. Call browser_ext_read again." };
+        ? {} : { error: "element moved or is covered. Call synara_browser_read again." };
     })()`,
     { contextId },
   );
@@ -499,7 +499,7 @@ export async function typeInto(
   const field = `
     ${TARGET_SCRIPT(target)}
     if (protectedField(element)) {
-      return { error: "sensitive field. Call browser_ext_handoff." };
+      return { error: "sensitive field. Call synara_browser_handoff." };
     }
     const editable = element.isContentEditable || element.localName === "textarea" ||
       (element.localName === "input" && ["text", "search", "tel", "url", "email", "number"].includes(element.type));
@@ -512,7 +512,7 @@ export async function typeInto(
     `(() => {
       ${field}
       element.focus();
-      if (document.activeElement !== element) return { error: "field lost focus. Call browser_ext_read again." };
+      if (document.activeElement !== element) return { error: "field lost focus. Call synara_browser_read again." };
       if (${options.clear === true ? "true" : "false"}) {
         if (element.isContentEditable) window.getSelection().selectAllChildren(element);
         else element.select();
@@ -536,7 +536,7 @@ export async function typeInto(
   if (options.submit) {
     if (result.error)
       throw new Error(
-        `Text sent, Enter skipped: ${result.error}. Call browser_ext_read before continuing.`,
+        `Text sent, Enter skipped: ${result.error}. Call synara_browser_read before continuing.`,
       );
     await dispatchKey(link, link, tabId, "Enter");
   }
@@ -622,7 +622,7 @@ async function screenshotClip(
           const box = field.getBoundingClientRect();
           if (box.width && box.height && box.left < x + width && box.right > x &&
               box.top < y + height && box.bottom > y)
-            return { error: "region overlaps a protected field or embedded document. Call browser_ext_handoff." };
+            return { error: "region overlaps a protected field or embedded document. Call synara_browser_handoff." };
         }
       }
       // CDP uses page coordinates in device-independent pixels. Round inward.
@@ -671,7 +671,7 @@ export async function captureScreenshot(
   const data = await capture(clip);
   const after = await screenshotClip(link, tabId, contextId, region, zoom, false);
   if (JSON.stringify(clip) !== JSON.stringify(after)) {
-    throw new Error("The capture region changed. Call browser_ext_read again.");
+    throw new Error("The capture region changed. Call synara_browser_read again.");
   }
   // Refuse a browser that ignored the clip, even if it returned a valid image.
   const header = Buffer.from(data.slice(0, 32), "base64");

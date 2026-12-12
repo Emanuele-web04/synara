@@ -1,6 +1,6 @@
 // FILE: browserExtension.e2e.test.ts
 // Purpose: The whole Synara Browser loop in a real Chrome profile, driven through the
-//          entry point the model uses (the host's `browser_ext_*` dispatch): pair the
+//          entry point the model uses (the host's `synara_browser_*` dispatch): pair the
 //          unpacked extension, open a tab, read it, click, type, screenshot, hand a
 //          login to the person, and pick the page back up after Continue with no
 //          resume verb and no controller call.
@@ -196,9 +196,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await options.fill("#code", minted.formatted);
       await options.click("#pair");
       await expect
-        .poll(async () => (await call({ name: "browser_ext_status", arguments: {} })).connected, {
-          timeout: 20_000,
-        })
+        .poll(
+          async () => (await call({ name: "synara_browser_status", arguments: {} })).connected,
+          { timeout: 20_000 },
+        )
         .toBe(true);
       await expect
         .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
@@ -206,13 +207,13 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
 
       // 1. Open and read a real tab.
       const opened = await call({
-        name: "browser_ext_open",
+        name: "synara_browser_open",
         arguments: { id: "work-mail", url: `${site.origin}/` },
       });
       const tabId = opened.tabId as number;
       expect(tabId).toBeGreaterThan(0);
       expect(opened).toMatchObject({ id: "work-mail", existed: false });
-      const home = await call({ name: "browser_ext_read", arguments: { tabId } });
+      const home = await call({ name: "synara_browser_read", arguments: { tabId } });
       expect(home.title).toBe("Synara fixture");
       expect(String(home.text)).toContain("Synara fixture home");
       const link = (home.elements as Array<{ ref: string; tag: string }>).find(
@@ -222,18 +223,18 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
 
       // 2. Clicking navigates the real page.
       const account = await call({
-        name: "browser_ext_click",
+        name: "synara_browser_click",
         arguments: { tabId, ref: link?.ref },
       });
       expect(account.url).toBe(`${site.origin}/account`);
 
       // 3. Typing reaches the page's own listeners.
       await call({
-        name: "browser_ext_type",
+        name: "synara_browser_type",
         arguments: { tabId, selector: "#email", text: "agent@example.com" },
       });
-      await call({ name: "browser_ext_click", arguments: { tabId, selector: "#signin" } });
-      const signedIn = await call({ name: "browser_ext_read", arguments: { tabId } });
+      await call({ name: "synara_browser_click", arguments: { tabId, selector: "#signin" } });
+      const signedIn = await call({ name: "synara_browser_read", arguments: { tabId } });
       expect(String(signedIn.text)).toContain("Signed in as agent@example.com");
 
       // A page update must not redirect an earlier ref to another control.
@@ -246,23 +247,23 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         document.body.insertAdjacentHTML("afterbegin", "<button>Sign in</button>");
         document.elementFromPoint = () => document.querySelector("button");
       `);
-      const updated = await call({ name: "browser_ext_read", arguments: { tabId } });
+      const updated = await call({ name: "synara_browser_read", arguments: { tabId } });
       expect((updated.elements as Controls).map((item) => item.ref)).toEqual([
         expect.any(String),
         email,
         signIn,
       ]);
       await expect(
-        call({ name: "browser_ext_click", arguments: { tabId, ref: link?.ref } }),
-      ).rejects.toThrow(/stale.*browser_ext_read/);
+        call({ name: "synara_browser_click", arguments: { tabId, ref: link?.ref } }),
+      ).rejects.toThrow(/stale.*synara_browser_read/);
       await expect(
-        call({ name: "browser_ext_click", arguments: { tabId, text: "Sign in" } }),
+        call({ name: "synara_browser_click", arguments: { tabId, text: "Sign in" } }),
       ).rejects.toThrow(/multiple matches/);
       await call({
-        name: "browser_ext_type",
+        name: "synara_browser_type",
         arguments: { tabId, ref: email, text: "updated@example.test", clear: true },
       });
-      await call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } });
+      await call({ name: "synara_browser_click", arguments: { tabId, ref: signIn } });
       expect(await accountPage.locator("#status").textContent()).toBe(
         "Signed in as updated@example.test",
       );
@@ -273,10 +274,10 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         document.body.insertAdjacentHTML("beforeend", '<div id="overlay" style="position:fixed;inset:0;z-index:1"></div>');
       `);
       await expect(
-        call({ name: "browser_ext_type", arguments: { tabId, ref: email, text: "wrong" } }),
-      ).rejects.toThrow(/stale.*browser_ext_read/);
+        call({ name: "synara_browser_type", arguments: { tabId, ref: email, text: "wrong" } }),
+      ).rejects.toThrow(/stale.*synara_browser_read/);
       await expect(
-        call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } }),
+        call({ name: "synara_browser_click", arguments: { tabId, ref: signIn } }),
       ).rejects.toThrow(/covered/);
       await accountPage.evaluate(`
         delete document.elementFromPoint;
@@ -284,21 +285,21 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         document.getElementById("signin").textContent = "Sign out";
       `);
       await expect(
-        call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } }),
-      ).rejects.toThrow(/stale.*browser_ext_read/);
-      const refreshed = await call({ name: "browser_ext_read", arguments: { tabId } });
+        call({ name: "synara_browser_click", arguments: { tabId, ref: signIn } }),
+      ).rejects.toThrow(/stale.*synara_browser_read/);
+      const refreshed = await call({ name: "synara_browser_read", arguments: { tabId } });
       const replacementEmail = (refreshed.elements as Controls).find(
         (item) => item.name === "Email",
       )!.ref;
       expect(replacementEmail).not.toBe(email);
       await call({
-        name: "browser_ext_type",
+        name: "synara_browser_type",
         arguments: { tabId, ref: replacementEmail, text: "recovered", clear: true },
       });
       expect(await accountPage.locator("#email").inputValue()).toBe("recovered");
 
       // 4. Screenshots are real PNG bytes from the person's tab.
-      const shot = await call({ name: "browser_ext_screenshot", arguments: { tabId } });
+      const shot = await call({ name: "synara_browser_screenshot", arguments: { tabId } });
       const bytes = Buffer.from(String(shot.data), "base64");
       expect(bytes.subarray(0, 8)).toEqual(
         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -307,7 +308,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
 
       const capture = async (target: Record<string, unknown>) => {
         const result = await call({
-          name: "browser_ext_screenshot",
+          name: "synara_browser_screenshot",
           arguments: { tabId, ...target },
         });
         const png = Buffer.from(String(result.data), "base64");
@@ -321,7 +322,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         field.style.cssText = "position:absolute;left:20px;top:1300px;width:160px;height:30px;box-sizing:border-box;background:rgb(20,100,180)";
       `);
       const elementShot = await call({
-        name: "browser_ext_screenshot",
+        name: "synara_browser_screenshot",
         arguments: { tabId, ref: replacementEmail },
       });
       const pixel = await accountPage.evaluate(`(async () => {
@@ -358,33 +359,33 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       const otherThread = (input: ToolCall) =>
         host.execute({ ...input, threadId: "thread-2", timeoutMs: 30_000 });
       await expect(
-        otherThread({ name: "browser_ext_status", arguments: {} }),
+        otherThread({ name: "synara_browser_status", arguments: {} }),
       ).resolves.toMatchObject({ agentTabs: [] });
       await expect(
-        otherThread({ name: "browser_ext_screenshot", arguments: { tabId, clip } }),
+        otherThread({ name: "synara_browser_screenshot", arguments: { tabId, clip } }),
       ).rejects.toMatchObject({ code: "TabNotOwned" });
       await expect(
-        otherThread({ name: "browser_ext_reload", arguments: { tabId } }),
+        otherThread({ name: "synara_browser_reload", arguments: { tabId } }),
       ).rejects.toMatchObject({ code: "TabNotOwned" });
-      await expect(call({ name: "browser_ext_back", arguments: {} })).rejects.toMatchObject({
+      await expect(call({ name: "synara_browser_back", arguments: {} })).rejects.toMatchObject({
         code: "TabNotFound",
       });
       await expect(
-        call({ name: "browser_ext_reload", arguments: { tabId } }),
+        call({ name: "synara_browser_reload", arguments: { tabId } }),
       ).resolves.toMatchObject({
         tabId,
         title: "Account",
         urlChanged: false,
         loading: false,
       });
-      const reloaded = await call({ name: "browser_ext_read", arguments: { tabId } });
+      const reloaded = await call({ name: "synara_browser_read", arguments: { tabId } });
       expect(String(reloaded.text)).toContain("Not signed in");
 
       // Use two names for the loopback fixture to test both direct and history policy.
       const local = new URL(site.origin);
       local.hostname = "localhost";
       const visit = (url: string) =>
-        call({ name: "browser_ext_navigate", arguments: { tabId, url } });
+        call({ name: "synara_browser_navigate", arguments: { tabId, url } });
       await expect(visit("file:///")).rejects.toMatchObject({ code: "SiteBlocked" });
       await expect(visit(local.href)).resolves.toMatchObject({
         tabId,
@@ -395,37 +396,44 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       });
       host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
       await expect(visit(site.origin)).rejects.toMatchObject({ code: "SiteBlocked" });
-      await expect(call({ name: "browser_ext_back", arguments: { tabId } })).rejects.toMatchObject({
+      await expect(
+        call({ name: "synara_browser_back", arguments: { tabId } }),
+      ).rejects.toMatchObject({
         code: "SiteBlocked",
       });
-      await expect(call({ name: "browser_ext_read", arguments: { tabId } })).resolves.toMatchObject(
-        { url: local.href },
-      );
-      host.updateSettings({ blockedHosts: [] });
-      await expect(call({ name: "browser_ext_back", arguments: { tabId } })).resolves.toMatchObject(
-        {
-          tabId,
-          url: `${site.origin}/account`,
-          title: "Account",
-          urlChanged: true,
-        },
-      );
       await expect(
-        call({ name: "browser_ext_forward", arguments: { tabId } }),
+        call({ name: "synara_browser_read", arguments: { tabId } }),
+      ).resolves.toMatchObject({ url: local.href });
+      host.updateSettings({ blockedHosts: [] });
+      await expect(
+        call({ name: "synara_browser_back", arguments: { tabId } }),
+      ).resolves.toMatchObject({
+        tabId,
+        url: `${site.origin}/account`,
+        title: "Account",
+        urlChanged: true,
+      });
+      await expect(
+        call({ name: "synara_browser_forward", arguments: { tabId } }),
       ).resolves.toMatchObject({
         tabId,
         url: local.href,
         title: "Synara fixture",
         urlChanged: true,
       });
-      await expect(call({ name: "browser_ext_forward", arguments: { tabId } })).rejects.toThrow(
-        /No page to go forward/,
-      );
-      await expect(call({ name: "browser_ext_status", arguments: {} })).resolves.toMatchObject({
+      await expect(
+        call({ name: "synara_browser_forward", arguments: { tabId } }),
+      ).rejects.toThrow(/No page to go forward/);
+      await expect(
+        call({ name: "synara_browser_status", arguments: {} }),
+      ).resolves.toMatchObject({
         agentTabs: [{ tabId, id: "work-mail", url: local.href, title: "Synara fixture" }],
       });
 
-      const named = { name: "browser_ext_open", arguments: { id: "work-mail", url: site.origin } };
+      const named = {
+        name: "synara_browser_open",
+        arguments: { id: "work-mail", url: site.origin },
+      };
       await expect(call(named)).resolves.toMatchObject({ tabId, url: local.href, existed: true });
       // Two calls racing to create the same name cannot create two tabs.
       const [separate] = await Promise.all([
@@ -434,16 +442,16 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       ]);
       expect(separate.tabId).not.toBe(tabId);
       expect(host.list("thread-2")).toHaveLength(1);
-      await otherThread({ name: "browser_ext_close", arguments: { tabId: separate.tabId } });
+      await otherThread({ name: "synara_browser_close", arguments: { tabId: separate.tabId } });
 
       // The page records actual events, including any unintended repeats or blocked actions.
       const controlTab = await call({
-        name: "browser_ext_open",
+        name: "synara_browser_open",
         arguments: { url: `${site.origin}/controls` },
       });
       const act = (name: string, args: Record<string, unknown> = {}) =>
         call({ name, arguments: { tabId: controlTab.tabId, ...args } });
-      const initial = await act("browser_ext_read");
+      const initial = await act("synara_browser_read");
       const refFor = (name: string) =>
         (initial.elements as Controls).find((item) => item.name === name)!.ref;
       const color = refFor("Color");
@@ -457,42 +465,42 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
           ],
         }),
       );
-      await expect(act("browser_ext_select", { ref: color, value: "gray" })).rejects.toThrow(
+      await expect(act("synara_browser_select", { ref: color, value: "gray" })).rejects.toThrow(
         /disabled/i,
       );
-      await act("browser_ext_select", { ref: color, value: "blue" });
-      const selected = await act("browser_ext_wait", {
+      await act("synara_browser_select", { ref: color, value: "blue" });
+      const selected = await act("synara_browser_wait", {
         selector: "#color:has(option:checked[value=blue])",
       });
       expect(selected.elements).toContainEqual(expect.objectContaining({ ref: color }));
       const search = refFor("Search");
-      await expect(act("browser_ext_press", { ref: search, key: "Control+L" })).rejects.toThrow(
-        /key|shortcut/i,
-      );
       await expect(
-        act("browser_ext_press", { ref: refFor("Password"), key: "Enter" }),
-      ).rejects.toThrow(/browser_ext_handoff/);
-      await act("browser_ext_press", { ref: search, key: "Enter" });
-      const ready = await act("browser_ext_wait", { text: "Ready", timeoutMs: 2_500 });
+        act("synara_browser_press", { ref: search, key: "Control+L" }),
+      ).rejects.toThrow(/key|shortcut/i);
+      await expect(
+        act("synara_browser_press", { ref: refFor("Password"), key: "Enter" }),
+      ).rejects.toThrow(/synara_browser_handoff/);
+      await act("synara_browser_press", { ref: search, key: "Enter" });
+      const ready = await act("synara_browser_wait", { text: "Ready", timeoutMs: 2_500 });
       expect(String(ready.text)).toContain("Ready");
       expect(ready.elements).toContainEqual(expect.objectContaining({ ref: search }));
 
       const handle = refFor("Move");
       await expect(
-        act("browser_ext_drag", { ref: handle, toRef: refFor("Covered") }),
+        act("synara_browser_drag", { ref: handle, toRef: refFor("Covered") }),
       ).rejects.toThrow(/covered/i);
-      await act("browser_ext_drag", { ref: handle, toRef: refFor("Destination") });
+      await act("synara_browser_drag", { ref: handle, toRef: refFor("Destination") });
       const controlsPage = context.pages().find((item) => item.url() === controlTab.url)!;
       expect(await controlsPage.locator("#events").textContent()).toBe(
         "input change-blue query-Enter up start drop ",
       );
-      await expect(act("browser_ext_wait", { text: "Missing", timeoutMs: 500 })).rejects.toThrow(
-        /timed out|timeout/i,
-      );
+      await expect(
+        act("synara_browser_wait", { text: "Missing", timeoutMs: 500 }),
+      ).rejects.toThrow(/timed out|timeout/i);
 
       const cancel = new AbortController();
       const waiting = host.execute({
-        name: "browser_ext_wait",
+        name: "synara_browser_wait",
         arguments: { tabId: controlTab.tabId, text: "Missing", timeoutMs: 5_000 },
         signal: cancel.signal,
         threadId: THREAD,
@@ -504,11 +512,11 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       } finally {
         clearTimeout(timer);
       }
-      await act("browser_ext_close");
+      await act("synara_browser_close");
 
       const [popup, click] = await Promise.all([
         context.waitForEvent("page", { timeout: 10_000 }),
-        call({ name: "browser_ext_click", arguments: { tabId, selector: "#popup" } }),
+        call({ name: "synara_browser_click", arguments: { tabId, selector: "#popup" } }),
       ]);
       await popup.waitForURL(`${local.origin}/popup`);
       expect(click.popup).toEqual({ owned: false, note: expect.stringContaining("toolbar") });
@@ -516,11 +524,14 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
 
       // 5. A login wall is handed to the person, who signs in and presses Continue.
       const loginOpened = await call({
-        name: "browser_ext_open",
+        name: "synara_browser_open",
         arguments: { url: `${site.origin}/login` },
       });
       const loginTabId = loginOpened.tabId as number;
-      const loginPage = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      const loginPage = await call({
+        name: "synara_browser_read",
+        arguments: { tabId: loginTabId },
+      });
       expect(String(loginPage.text)).toContain("Sign in to continue");
       const page = context
         .pages()
@@ -535,7 +546,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         /protected field/,
       );
       const pendingHandoff = call({
-        name: "browser_ext_handoff",
+        name: "synara_browser_handoff",
         arguments: { tabId: loginTabId, message: "Sign in here, then press Continue." },
       });
       const continueButton = page!.getByRole("button", { name: "Continue" });
@@ -552,20 +563,20 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await continueButton.click();
       const handoff = await pendingHandoff;
       expect(handoff.resumed).toBe(true);
-      expect(String(handoff.note)).toContain("browser_ext_read");
+      expect(String(handoff.note)).toContain("synara_browser_read");
 
       // 6. The next action alone picks the tab back up: no resume verb, no controller.
-      const after = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      const after = await call({ name: "synara_browser_read", arguments: { tabId: loginTabId } });
       expect(String(after.text)).toContain("Welcome, person@example.com");
       expect(JSON.stringify(after.elements)).not.toContain("not-a-real-password");
       await expect(
         call({
-          name: "browser_ext_type",
+          name: "synara_browser_type",
           arguments: { tabId: loginTabId, selector: "#person-password", text: "blocked" },
         }),
-      ).rejects.toThrow(/browser_ext_handoff/);
+      ).rejects.toThrow(/synara_browser_handoff/);
       const clicked = await call({
-        name: "browser_ext_click",
+        name: "synara_browser_click",
         arguments: { tabId: loginTabId, selector: "#person-go" },
       });
       expect(clicked.tabId).toBe(loginTabId);
@@ -573,18 +584,18 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       // 7. A handoff nobody answers expires: the card stops offering Continue, and the
       //    next action is refused rather than silently driving a page nobody lent.
       const expired = await call({
-        name: "browser_ext_handoff",
+        name: "synara_browser_handoff",
         arguments: { tabId: loginTabId, timeoutMs: 1_500, message: "Confirm the payment." },
       });
       expect(expired).toMatchObject({ resumed: false, timedOut: true, stopped: "timeout" });
       await expect(page!.getByRole("button", { name: "Continue" }).count()).resolves.toBe(0);
       await expect(
-        call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
-      ).rejects.toThrow(/browser_ext_handoff/);
+        call({ name: "synara_browser_read", arguments: { tabId: loginTabId } }),
+      ).rejects.toThrow(/synara_browser_handoff/);
 
       // 8. Outside a handoff, clicking into an agent-opened tab returns it to the person.
       const clickedOpen = await call({
-        name: "browser_ext_open",
+        name: "synara_browser_open",
         arguments: { url: `${site.origin}/` },
       });
       const clickedTabId = clickedOpen.tabId as number;
@@ -597,7 +608,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         .poll(
           async () =>
             (
-              (await call({ name: "browser_ext_status", arguments: {} })).agentTabs as Array<{
+              (await call({ name: "synara_browser_status", arguments: {} })).agentTabs as Array<{
                 tabId: number;
               }>
             ).some((tab) => tab.tabId === clickedTabId),
@@ -605,7 +616,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         )
         .toBe(false);
       await expect(
-        call({ name: "browser_ext_read", arguments: { tabId: clickedTabId } }),
+        call({ name: "synara_browser_read", arguments: { tabId: clickedTabId } }),
       ).rejects.toThrow(/not an agent tab/);
 
       // 9. A reconnect must not reclaim a returned tab or repeat an open.
@@ -640,14 +651,14 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         .toBe(true);
       expect(context.pages()).toHaveLength(pageCount);
       expect(host.list(THREAD).some((tab) => tab.tabId === clickedTabId)).toBe(false);
-      expect(await call({ name: "browser_ext_read", arguments: { tabId } })).toMatchObject({
+      expect(await call({ name: "synara_browser_read", arguments: { tabId } })).toMatchObject({
         tabId,
       });
 
       await expect(call(named)).resolves.toMatchObject({ tabId, url: local.href, existed: true });
       host.updateSettings({ blockedHosts: [local.hostname] });
       await expect(call(named)).rejects.toMatchObject({ code: "SiteBlocked" });
-      await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(
+      await expect(call({ name: "synara_browser_read", arguments: { tabId } })).rejects.toThrow(
         /blocked in Synara Browser settings/,
       );
 
@@ -659,7 +670,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       expect(restarted.port).toBeNull();
       // The first call starts the relay. Do not wait for authentication in the test.
       const reopened = await restarted.execute({
-        name: "browser_ext_open",
+        name: "synara_browser_open",
         arguments: {},
         timeoutMs: 30_000,
         threadId: THREAD,

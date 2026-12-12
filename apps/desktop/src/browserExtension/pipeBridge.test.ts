@@ -1,5 +1,5 @@
 // FILE: browserExtension/pipeBridge.test.ts
-// Purpose: The desktop end of the `browser_ext_*` path: a tool call crosses the
+// Purpose: The desktop end of the `synara_browser_*` path: a tool call crosses the
 //          private host pipe and reaches the extension relay once, with the caller's
 //          thread, and a refused call comes back with a code the host can act on.
 // Layer: Desktop browser extension relay
@@ -23,7 +23,7 @@ function fakeHost(calls: ExecuteCall[]) {
   return {
     execute: async (input: ExecuteCall) => {
       calls.push(input);
-      if (input.name === "browser_ext_read" && input.arguments.tabId === 99) {
+      if (input.name === "synara_browser_read" && input.arguments.tabId === 99) {
         throw new BrowserExtensionError("TabNotOwned", "Tab 99 is not an agent tab.", 99);
       }
       return { tabId: 5, url: "https://example.test/", title: "Example" };
@@ -113,7 +113,7 @@ describe("extension tool calls over the host pipe", () => {
         params: {
           session_id: "session-a",
           thread_id: "thread-1",
-          name: "browser_ext_open",
+          name: "synara_browser_open",
           arguments: { url: "https://example.test/" },
           timeout_ms: 30_000,
         },
@@ -122,7 +122,7 @@ describe("extension tool calls over the host pipe", () => {
     expect(info?.result).toBeDefined();
     expect(reply?.error).toBeUndefined();
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.name).toBe("browser_ext_open");
+    expect(calls[0]?.name).toBe("synara_browser_open");
     expect(calls[0]?.threadId).toBe("thread-1");
     expect(calls[0]?.arguments).toEqual({ url: "https://example.test/" });
   });
@@ -156,7 +156,7 @@ describe("extension tool calls over the host pipe", () => {
         params: {
           session_id: "session-a",
           thread_id: "thread-1",
-          name: "browser_ext_open",
+          name: "synara_browser_open",
           arguments: {},
         },
       },
@@ -165,7 +165,7 @@ describe("extension tool calls over the host pipe", () => {
         params: {
           session_id: "session-a",
           thread_id: "thread-2",
-          name: "browser_ext_open",
+          name: "synara_browser_open",
           arguments: {},
         },
       },
@@ -184,7 +184,7 @@ describe("extension tool calls over the host pipe", () => {
         params: {
           session_id: "session-a",
           thread_id: "thread-1",
-          name: "browser_ext_read",
+          name: "synara_browser_read",
           arguments: { tabId: 99 },
         },
       },

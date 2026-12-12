@@ -1,25 +1,25 @@
 /**
- * The `browser_ext_*` tool family: agent tools that drive the person's own browser
- * through the Synara Browser extension. Namenames live here so the agent gateway,
+ * The `synara_browser_*` tool family: agent tools that drive the person's own browser
+ * through the Synara Browser extension. Names live here so the agent gateway,
  * the desktop pipe and the host can agree without importing across apps.
  */
 export const BROWSER_EXTENSION_TOOL_NAMES = [
-  "browser_ext_status",
-  "browser_ext_open",
-  "browser_ext_navigate",
-  "browser_ext_back",
-  "browser_ext_forward",
-  "browser_ext_reload",
-  "browser_ext_read",
-  "browser_ext_select",
-  "browser_ext_press",
-  "browser_ext_wait",
-  "browser_ext_drag",
-  "browser_ext_click",
-  "browser_ext_type",
-  "browser_ext_screenshot",
-  "browser_ext_handoff",
-  "browser_ext_close",
+  "synara_browser_status",
+  "synara_browser_open",
+  "synara_browser_navigate",
+  "synara_browser_back",
+  "synara_browser_forward",
+  "synara_browser_reload",
+  "synara_browser_read",
+  "synara_browser_select",
+  "synara_browser_press",
+  "synara_browser_wait",
+  "synara_browser_drag",
+  "synara_browser_click",
+  "synara_browser_type",
+  "synara_browser_screenshot",
+  "synara_browser_handoff",
+  "synara_browser_close",
 ] as const;
 
 export type BrowserExtensionToolName = (typeof BROWSER_EXTENSION_TOOL_NAMES)[number];

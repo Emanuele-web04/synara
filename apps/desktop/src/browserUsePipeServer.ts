@@ -563,7 +563,7 @@ export class BrowserHostPipeServer {
   }
 
   /**
-   * One `browser_ext_*` call. The name is checked against the known family before
+   * One `synara_browser_*` call. The name is checked against the known family before
    * anything reaches the relay, and the thread on the connection is the only one
    * the call can act for.
    */

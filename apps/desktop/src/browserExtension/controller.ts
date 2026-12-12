@@ -413,7 +413,7 @@ export class BrowserExtensionController {
     if (tab.paused) {
       throw new BrowserExtensionError(
         "HandoffRequired",
-        `The person has not pressed Continue on tab ${tab.tabId}. Wait for them, or call browser_ext_handoff again after the pending handoff ends.`,
+        `The person has not pressed Continue on tab ${tab.tabId}. Wait for them, or call synara_browser_handoff again after the pending handoff ends.`,
         tab.tabId,
       );
     }
@@ -995,7 +995,7 @@ export class BrowserExtensionController {
         closed: stop === "closed",
         stopped: stop,
         ...(stop === "continue"
-          ? { note: "The tab is still yours: call browser_ext_read to see what the person did." }
+          ? { note: "The tab is still yours: call synara_browser_read to see what the person did." }
           : {}),
       };
     });

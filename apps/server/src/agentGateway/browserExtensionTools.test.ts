@@ -73,13 +73,13 @@ describe("Synara Browser entitlement", () => {
     const tools = makeBrowserExtensionTools(host(calls));
     for (const tool of tools) expect(tool.unavailable?.() ?? null).toBeNull();
 
-    const open = tools.find((tool) => tool.definition.name === "browser_ext_open");
+    const open = tools.find((tool) => tool.definition.name === "synara_browser_open");
     expect(open).toBeDefined();
     const result = await Effect.runPromise(
       open!.handler({ url: "https://example.test/" }, context),
     );
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.name).toBe("browser_ext_open");
+    expect(calls[0]?.name).toBe("synara_browser_open");
     expect(calls[0]?.threadId).toBe(ThreadId.makeUnsafe("thread-1"));
     expect(calls[0]?.arguments).toEqual({ url: "https://example.test/" });
     expect(result.isError).toBeUndefined();
@@ -106,7 +106,7 @@ describe("Synara Browser entitlement", () => {
           }),
         ),
     });
-    const status = tools.find((tool) => tool.definition.name === "browser_ext_read");
+    const status = tools.find((tool) => tool.definition.name === "synara_browser_read");
     const result = await Effect.runPromise(status!.handler({}, context));
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({ type: "text" });
@@ -119,7 +119,7 @@ describe("Synara Browser entitlement", () => {
       available: false,
       execute: () => Effect.fail(new BrowserHostRpcError("unavailable", "not used")),
     });
-    const open = tools.find((tool) => tool.definition.name === "browser_ext_open");
+    const open = tools.find((tool) => tool.definition.name === "synara_browser_open");
     const result = await Effect.runPromise(
       open!.handler({ url: "https://example.test/" }, context),
     );
