@@ -305,6 +305,7 @@ export interface OpenCodeRuntimeShape {
     readonly isolationRootDir?: string;
   }) => Effect.Effect<OpenCodeCommandResult, OpenCodeRuntimeError>;
   readonly createOpenCodeSdkClient: (input: {
+    readonly sessionModel?: ParsedOpenCodeModelSlug;
     readonly baseUrl: string;
     readonly directory: string;
     readonly external?: boolean;
@@ -313,6 +314,7 @@ export interface OpenCodeRuntimeShape {
   }) => OpencodeClient;
   readonly loadOpenCodeInventory: (
     client: OpencodeClient,
+    options?: { readonly modelsOnly: boolean },
   ) => Effect.Effect<OpenCodeInventory, OpenCodeRuntimeError>;
   readonly listOpenCodeCliModels: (input: {
     readonly binaryPath: string;
@@ -1630,6 +1632,7 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         baseUrl: input.baseUrl,
         directory: input.directory,
         ...(input.external === undefined ? {} : { external: input.external }),
+        ...(input.sessionModel ? { sessionModel: input.sessionModel } : {}),
         headers,
       });
     };
@@ -1677,16 +1680,26 @@ const makeOpenCodeRuntime = (options?: OpenCodeRuntimeLiveOptions) =>
         Effect.catch(() => Effect.succeed(null)),
       );
 
-    const loadOpenCodeInventory: OpenCodeRuntimeShape["loadOpenCodeInventory"] = (client) =>
-      Effect.all([loadProviders(client), loadOptionalAgents(client), loadConsoleState(client)], {
-        concurrency: "unbounded",
-      }).pipe(
-        Effect.map(([providerList, agents, consoleState]) => ({
-          providerList,
-          agents,
-          consoleState,
-        })),
-      );
+    const loadOpenCodeInventory: OpenCodeRuntimeShape["loadOpenCodeInventory"] = (
+      client,
+      request,
+    ) =>
+      request?.modelsOnly
+        ? loadProviders(client).pipe(
+            Effect.map((providerList) => ({ providerList, agents: [], consoleState: null })),
+          )
+        : Effect.all(
+            [loadProviders(client), loadOptionalAgents(client), loadConsoleState(client)],
+            {
+              concurrency: "unbounded",
+            },
+          ).pipe(
+            Effect.map(([providerList, agents, consoleState]) => ({
+              providerList,
+              agents,
+              consoleState,
+            })),
+          );
 
     const loadOpenCodePaths = (client: OpencodeClient) =>
       runOpenCodeSdk("path.get", () => client.path.get()).pipe(

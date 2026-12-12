@@ -131,7 +131,11 @@ import {
 } from "../OpenCodeDiscovery.ts";
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
-import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import {
+  allowsUnlistedOpenCodeVariants,
+  isOpenCodeV2Client,
+  openCodeV2ExecutionOutcome,
+} from "../openCodeV2Client.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
 
@@ -1538,16 +1542,18 @@ function sessionModelMetadata(inventory: OpenCodeInventory) {
 type OpenCodeSessionModelMetadata = ReturnType<typeof sessionModelMetadata>;
 
 function resolveSessionModelVariant(
+  client: OpencodeClient,
   metadata: OpenCodeSessionModelMetadata | undefined,
   model: ReturnType<typeof parseOpenCodeModelSlug>,
   requested: string | undefined,
 ): string | undefined {
   const saved = requested?.trim();
-  if (!saved || !model) return saved;
+  if (!saved || !model) return undefined;
   const variant = metadata?.reasoningVariants
     .get(`${model.providerID}/${model.modelID}`)
     ?.get(saved);
-  return variant === null ? undefined : (variant ?? saved);
+  if (variant !== undefined) return variant ?? undefined;
+  return allowsUnlistedOpenCodeVariants(client) ? saved : undefined;
 }
 
 function buildOpenCodeThreadSnapshot(input: {
@@ -4898,6 +4904,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     const client = openCodeRuntime.createOpenCodeSdkClient({
                       baseUrl: server.url,
                       ...(server.external ? { external: true } : {}),
+                      ...(initialParsedModel && initialVariant
+                        ? { sessionModel: initialParsedModel }
+                        : {}),
                       directory,
                       cliSpec: adapterConfig.cliSpec,
                       ...(clientServerPassword ? { serverPassword: clientServerPassword } : {}),
@@ -4956,6 +4965,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                         )
                       : runOpenCodeSdk("session.create", () => {
                           const variant = resolveSessionModelVariant(
+                            client,
                             modelMetadata.current,
                             initialParsedModel,
                             initialVariant,
@@ -4993,18 +5003,20 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                         );
                     // Model metadata is optional. A slow discovery endpoint
                     // must not hold a usable session behind the startup deadline.
-                    const discovery = yield* openCodeRuntime.loadOpenCodeInventory(client).pipe(
-                      Effect.map(sessionModelMetadata),
-                      Effect.tap((metadata) =>
-                        Effect.sync(() => {
-                          // An explicit discovery may have refreshed this session already.
-                          modelMetadata.current ??= metadata;
-                        }),
-                      ),
-                      Effect.timeoutOption("10 seconds"),
-                      Effect.ignore,
-                      Effect.forkIn(sessionScope, { startImmediately: true }),
-                    );
+                    const discovery = yield* openCodeRuntime
+                      .loadOpenCodeInventory(client, { modelsOnly: true })
+                      .pipe(
+                        Effect.map(sessionModelMetadata),
+                        Effect.tap((metadata) =>
+                          Effect.sync(() => {
+                            // An explicit discovery may have refreshed this session already.
+                            modelMetadata.current ??= metadata;
+                          }),
+                        ),
+                        Effect.timeoutOption("10 seconds"),
+                        Effect.ignore,
+                        Effect.forkIn(sessionScope, { startImmediately: true }),
+                      );
                     // Saved variants may be aliases or disabled. Give discovery a short
                     // head start without blocking launch on an unresponsive host.
                     if (initialParsedModel && initialVariant && !modelMetadata.current) {
@@ -5312,6 +5324,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const permissionInteractionMode = interactionMode === "plan" ? "plan" : "default";
         yield* applyPermissionInteractionMode(context, permissionInteractionMode);
         const variant = resolveSessionModelVariant(
+          context.client,
           context.modelMetadata.current,
           parsedModel,
           input.modelSelection?.provider === provider
