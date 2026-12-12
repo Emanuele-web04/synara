@@ -190,13 +190,15 @@ export async function verifyRemoteThreadHandoff(input: {
           const thread = await readThread(rpc, id);
           return {
             turn: thread?.latestTurn?.state,
+            // Turn completion precedes checkpoint projection, which can still block export.
+            checkpointed: thread?.checkpoints.some((c) => c.turnId === thread.latestTurn?.turnId),
             session: thread?.session?.status,
             activeTurn: thread?.session?.activeTurnId,
           };
         },
         { timeout: 15_000 },
       )
-      .toEqual({ turn: "completed", session: "ready", activeTurn: null });
+      .toEqual({ turn: "completed", checkpointed: true, session: "ready", activeTurn: null });
   await waitSettled(local, threadId);
   const source = await readThread(local, threadId);
   const request = Schema.decodeUnknownSync(RemoteThreadHandoffInput)({
