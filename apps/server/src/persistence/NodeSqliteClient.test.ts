@@ -32,7 +32,6 @@ layer("NodeSqliteClient", (it) => {
     }),
   );
 
-
   it.effect("reads the current columns after a schema change and its rollback", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -59,7 +58,6 @@ layer("NodeSqliteClient", (it) => {
       yield* sql`UPDATE items SET label = 'second'`;
       assert.deepEqual(yield* read.values, [["second"]]);
       assert.deepEqual(yield* read, [{ label: "second" }]);
-
     }),
   );
 

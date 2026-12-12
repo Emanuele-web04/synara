@@ -28,6 +28,11 @@ const rollbackSavepointSql = (name: string) =>
   `ROLLBACK TO SAVEPOINT ${name} /* Synara transaction cleanup */`;
 const TRANSACTION_SAVEPOINT_ROLLBACK =
   /^ROLLBACK TO SAVEPOINT effect_sql_\d+ \/\* Synara transaction cleanup \*\/$/;
+// Node 24.13 can reuse the old SELECT * column list in StatementSync.all() after
+// SQLite recompiles the statement. Only known schema-stable commands stay cached;
+// DDL, rollback and unknown prefixes (including comments) retire the cache.
+const STABLE_STATEMENT =
+  /^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|BEGIN|COMMIT|END|SAVEPOINT|RELEASE)\b/i;
 
 function readTransactionState(db: DatabaseSync): "active" | "rolled-back" | "unknown" {
   try {
@@ -168,19 +173,11 @@ const makeWithDatabase = (
         }
         try {
           const statement = db.prepare(sql);
-          // Node 24.13 can reuse the old SELECT * column list in StatementSync.all()
-          // after SQLite recompiles the statement. Keep only known schema-stable
-          // commands across reads. DDL, rollback and unknown prefixes (including
-          // comments) retire the cache and must themselves never be cached.
-          if (
-            !/^\s*(?:SELECT|WITH|INSERT|UPDATE|DELETE|REPLACE|PRAGMA|BEGIN|COMMIT|END|SAVEPOINT|RELEASE)\b/i.test(
-              sql,
-            )
-          ) {
+          if (!STABLE_STATEMENT.test(sql)) {
             prepareCache.clear();
             return Effect.succeed(statement);
           }
-          if (!cache || prepareCacheCapacity <= 0) return Effect.succeed(statement);
+          if (prepareCacheCapacity <= 0) return Effect.succeed(statement);
           if (prepareCache.size >= prepareCacheCapacity) {
             const oldestKey = prepareCache.keys().next().value;
             if (oldestKey !== undefined) {
@@ -204,7 +201,9 @@ const makeWithDatabase = (
           return Effect.succeed(cached);
         }
         try {
-          return Effect.succeed(db.prepare(sql));
+          const statement = db.prepare(sql);
+          if (!STABLE_STATEMENT.test(sql)) prepareCache.clear();
+          return Effect.succeed(statement);
         } catch (cause) {
           return Effect.fail(statementError(cause, "Failed to prepare statement", driverRollback));
         }
