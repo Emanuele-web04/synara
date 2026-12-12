@@ -230,9 +230,11 @@ export function createProEntitlementMonitor(
       ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}),
     });
   let last = decide();
+  let lastIdentity: ProAccountIdentity | null = null;
   const settle = () => {
     const next = decide();
-    if (sameDecision(last, next)) return;
+    if (sameDecision(last, next) && sameIdentity(lastIdentity, identity)) return;
+    lastIdentity = identity;
     last = next;
     onChange();
   };
@@ -316,6 +318,7 @@ export function createProEntitlementMonitor(
 
   return {
     current: decide,
+    identity: () => identity,
     refresh,
     signedOut() {
       generation += 1;

@@ -26,6 +26,11 @@ describe("Synara harness policy", () => {
   it("never advertises gateway mutation to providers without scoped MCP", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
     assert.include(policy, "Synara MCP control is unavailable");
+    assert.notInclude(policy, "synara_write_artifact");
+    assert.include(
+      renderSynaraHarnessPolicy({ gatewayControlAvailable: true }),
+      "synara_write_artifact",
+    );
     assert.notInclude(policy, "Use synara_create_threads for each exact batch");
   });
 

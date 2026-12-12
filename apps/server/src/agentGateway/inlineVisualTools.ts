@@ -37,7 +37,7 @@ export const INLINE_VISUALS_PER_TURN_LIMIT = 6;
 const TRACKED_TURNS_MAX = 512;
 
 const DESCRIPTION = [
-  "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text.",
+  "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text. For an interactive website or shareable report, prefer synara_write_artifact when available.",
   `Call it before writing the reply. The result gives a short \`\`\`${INLINE_VISUAL_EMBED_FENCE} fenced block: write that block in your reply on its own lines exactly where the visual belongs, like a paragraph, with your text before and after it. A visual you do not place shows above the reply.`,
   "The reader sees the visual, so keep the text around it brief: state the key finding in words and do not describe the visual or say where it is.",
   // The component spec: the default.

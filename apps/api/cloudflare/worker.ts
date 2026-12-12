@@ -1,6 +1,7 @@
 import { Container } from "@cloudflare/containers";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { ARTIFACT_SITE_ORIGIN } from "../src/artifactSite";
 
 // Only these billing bindings cross from Worker storage into the API process.
 // Their values are never returned by the public Worker or written to logs.
@@ -85,6 +86,7 @@ export class AccountApi extends Container<Cloudflare.Env & OptionalSecrets> {
     WORKOS_CLIENT_ID: this.env.WORKOS_CLIENT_ID,
     ACCOUNT_BASE_URL: this.env.ACCOUNT_BASE_URL,
     API_PUBLIC_URL: this.env.API_PUBLIC_URL,
+    ARTIFACT_PUBLIC_ORIGIN: ARTIFACT_SITE_ORIGIN,
     API_SIGNING_KEY: this.env.API_SIGNING_KEY,
     POLAR_BILLING_ENABLED: this.env.POLAR_BILLING_ENABLED ?? "false",
     POLAR_PRODUCTION_PAYMENTS_ENABLED: this.env.POLAR_PRODUCTION_PAYMENTS_ENABLED ?? "false",

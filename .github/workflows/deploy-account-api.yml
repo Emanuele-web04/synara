@@ -17,6 +17,10 @@ on:
         description: Publish the verified Account API to Synara Orgs
         type: boolean
         default: false
+      deploy_artifacts:
+        description: Include the read-only artifacts.trysynara.com/a/* viewer with this deployment
+        type: boolean
+        default: false
       bootstrap_secrets:
         description: Provision base Worker secrets from GitHub for initial setup or credential changes
         type: boolean
@@ -64,6 +68,8 @@ jobs:
       - run: bun run --cwd apps/api test
         env:
           TEST_DATABASE_URL: postgres://synara_test:local-ci-only@localhost:5432/synara_api_test
+      - name: Bundle the public artifact viewer without deploying
+        run: bun run --cwd apps/api cf:artifacts --dry-run
       - name: Build and smoke-test the actual container
         run: |
           docker build --platform linux/amd64 -f apps/api/Dockerfile -t synara-account-api:check .
@@ -127,6 +133,11 @@ jobs:
         run: |
           node -e 'for (const k of ["DATABASE_URL", "WORKOS_API_KEY", "WORKOS_CLIENT_ID", "API_SIGNING_KEY", "PROFILE_PROXY_SECRET"]) if (!process.env[k]) throw new Error(`Missing deployment secret: ${k}`)'
           node -e 'process.stdout.write(JSON.stringify(Object.fromEntries(["DATABASE_URL", "WORKOS_API_KEY", "WORKOS_CLIENT_ID", "API_SIGNING_KEY", "PROFILE_PROXY_SECRET"].map(k => [k, process.env[k]]))))' | bunx wrangler secret bulk
+      - name: Deploy the read-only artifact viewer
+        if: inputs.deploy_artifacts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun run --cwd apps/api cf:artifacts
       - name: Deploy Worker and container
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

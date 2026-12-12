@@ -143,7 +143,11 @@ import { makeThreadReadTools } from "../threadReadTools.ts";
 import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
-import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
+import { makeArtifactTools } from "../artifactTools.ts";
+import {
+  type InlineVisualToolsInput,
+  makeAgentGatewayInlineVisualTools,
+} from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
@@ -1854,9 +1858,10 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
   });
 
-  const inlineVisualTools = makeAgentGatewayInlineVisualTools({
+  const visualInputs: InlineVisualToolsInput = {
     attachmentsDir: serverConfig.attachmentsDir,
     appendVisualActivity: ({ threadId, turnId, digest, payload }) => {
+      const { artifactId, ...visual } = payload;
       const createdAt = isoNow();
       return orchestrationEngine
         .dispatch({
@@ -1867,9 +1872,13 @@ export const makeAgentGateway = Effect.gen(function* () {
             id: EventId.makeUnsafe(`gateway:${digest}:inline-visual`),
             tone: "info",
             kind: INLINE_VISUAL_ACTIVITY_KIND,
-            summary: `Visual: ${payload.title}`,
+            summary: artifactId ? `Artifact: ${payload.title}` : `Visual: ${payload.title}`,
             // Spelled out: the activity payload is JSON, which has no optional fields.
-            payload: { ...payload, format: payload.format ?? "html" },
+            payload: {
+              ...visual,
+              format: visual.format ?? "html",
+              ...(artifactId ? { artifactId } : {}),
+            },
             turnId: TurnId.makeUnsafe(turnId),
             createdAt,
           },
@@ -1882,6 +1891,14 @@ export const makeAgentGateway = Effect.gen(function* () {
           Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
         );
     },
+  };
+  const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
+  const artifactTools = makeArtifactTools({
+    ...visualInputs,
+    activities: (threadId) =>
+      snapshotQuery
+        .getThreadDetailById(ThreadId.makeUnsafe(threadId))
+        .pipe(Effect.map((detail) => (Option.isSome(detail) ? detail.value.activities : []))),
   });
 
   const secretTools = makeAgentGatewaySecretTools({
@@ -1974,6 +1991,7 @@ export const makeAgentGateway = Effect.gen(function* () {
       // Same switch as the todo.* RPCs: a build without Tasks offers agents no to-do tools.
       ...(isServerBetaFeatureEnabled("tasks") ? todoTools : []),
       // Shared policy enables inline visuals in both Stable and Beta.
+      ...artifactTools,
       ...(isServerBetaFeatureEnabled(INLINE_VISUALS_BETA_FEATURE) ? inlineVisualTools : []),
       // Advertised only to sessions holding `turn:plan` (Claude; see sessionLease.ts).
       ...makeAgentGatewayTurnPlanTools(),

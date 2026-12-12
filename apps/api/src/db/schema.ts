@@ -42,6 +42,21 @@ export const accountDeletions = pgTable("account_deletions", {
   leaseUntil: timestamp("lease_until", { withTimezone: true }),
 }).enableRLS();
 
+// Only explicitly published snapshots live here. A fresh public id after
+// deletion makes previously revoked links permanently invalid.
+export const artifactPublications = pgTable(
+  "artifact_publications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    artifactId: text("artifact_id").notNull(),
+    revision: text("revision").notNull(),
+    title: text("title").notNull(),
+    html: text("html").notNull(),
+  },
+  (t) => [uniqueIndex("artifact_publications_owner_idx").on(t.userId, t.artifactId)],
+).enableRLS();
+
 // Account-owned history survives host deletion; provenance is a snapshot, not a FK.
 export const inboxRecaps = pgTable(
   "inbox_recaps",

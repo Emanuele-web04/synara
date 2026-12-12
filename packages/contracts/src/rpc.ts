@@ -667,6 +667,12 @@ export const WsOrchestrationGetTurnDiffRpc = Rpc.make(ORCHESTRATION_WS_METHODS.g
   error: WsRpcError,
 });
 
+export const WsOrchestrationArtifactRpc = Rpc.make(ORCHESTRATION_WS_METHODS.artifact, {
+  payload: OrchestrationRpcSchemas.artifact.input,
+  success: OrchestrationRpcSchemas.artifact.output,
+  error: WsRpcError,
+});
+
 export const WsOrchestrationGetInlineVisualRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getInlineVisual,
   {
@@ -2652,6 +2658,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationSearchThreadsRpc
   | typeof WsOrchestrationRepairStateRpc
   | typeof WsOrchestrationGetTurnDiffRpc
+  | typeof WsOrchestrationArtifactRpc
   | typeof WsOrchestrationGetInlineVisualRpc
   | typeof WsOrchestrationGetFullThreadDiffRpc
   | typeof WsOrchestrationReplayEventsRpc
@@ -2891,6 +2898,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationRepairStateRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,
+  WsOrchestrationArtifactRpc,
   WsOrchestrationGetInlineVisualRpc,
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,

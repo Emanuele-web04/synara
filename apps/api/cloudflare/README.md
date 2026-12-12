@@ -204,6 +204,32 @@ reads share upstream per-IP rate limits. Follow the
 [operator checklist](../../../docs/implementation/cloudflare-profiles/SETUP-IT.md)
 to configure, deploy and test the whole trial.
 
+## Artifact viewer
+
+The dedicated `synara-artifacts` Worker handles anonymous reads at
+`https://artifacts.trysynara.com/a/<uuid>`. It uses a [Cloudflare
+route](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/#interaction-with-routes)
+on the existing proxied hostname. Leave that hostname and its custom domain
+in place. The separate `/s/` sample continues to use the original Worker.
+The viewer calls the account API through a service binding for each view.
+It rejects writes, drops credentials and query strings, and returns a fresh
+sandboxed page with no-store headers. Never cache snapshots or log URLs.
+
+**First rollout after merge** — Before tagging the desktop release, review
+[migration 0028](../drizzle/0028_artifact_publications.sql), confirm the
+production backup and verify that the deployment token can edit Workers
+and routes on the `trysynara.com` zone. In **Verify and deploy account API
+to Cloudflare** on `main`, select both `deploy` and `deploy_artifacts`.
+Leave `bootstrap_secrets` off. This deploys the viewer before the account
+API starts issuing branded links. The API applies the additive migration
+on startup. PR checks only build and test. Neither merging nor tagging a
+desktop release starts this production workflow.
+
+Verify with a disposable Alto report. Open its link signed out, publish a
+revision at that same URL, revoke it, and confirm a fresh request returns 404. Check the existing sample separately. Roll back the viewer and API
+to their previous versions if needed, retaining the table and revocations.
+For local verification use `bun run --cwd apps/api cf:artifacts --dry-run`.
+
 ## Verification limits
 
 When changing identity environments, follow the

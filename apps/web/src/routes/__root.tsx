@@ -230,6 +230,7 @@ import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from ".
 import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
+import { createArtifactPaneOpener } from "../components/artifacts/artifactPane";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -1747,6 +1748,7 @@ function EventRouter() {
     // cursor first would vouch for events that never landed — a later cursor
     // resume would then skip them forever. When the thread is missing, drop
     // the resume bookkeeping and re-snapshot through the projection instead.
+    const openLiveArtifact = createArtifactPaneOpener();
     const applyFencedThreadEvent = (
       threadId: ThreadId,
       event: OrchestrationEvent,
@@ -1765,6 +1767,15 @@ function EventRouter() {
       threadStates.set(threadId, "snapshotSequence", event.sequence);
       advanceThreadDetailResumeCursor(threadId, event.sequence);
       queueDomainEvent(event);
+      if (
+        source === "stream" &&
+        event.type === "thread.activity-appended" &&
+        event.payload.activity.kind === "visual.shown" &&
+        queryClient.getQueryData(serverConfigQueryOptions().queryKey)?.artifacts?.access ===
+          "granted"
+      ) {
+        openLiveArtifact(threadId, event.payload.activity);
+      }
       // Catch-up replay can advance a dead stream's cursor; only that stream's
       // own delivery proves recovery and can dismiss its exhausted failure.
       if (source === "stream" && state.threadDetailSyncById?.[threadId] === "failed") {

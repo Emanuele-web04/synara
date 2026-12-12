@@ -237,6 +237,13 @@ export const ServerDesignCanvasAccess = Schema.Struct({
 });
 export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
 
+/** Opaque per-session cache scope. A switch between two subscribers also clears the preview. */
+export const ServerArtifactAccess = Schema.Struct({
+  access: Schema.Literals(["granted", "locked"]),
+  scope: Schema.String,
+});
+export type ServerArtifactAccess = typeof ServerArtifactAccess.Type;
+
 export const ServerConfig = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   homeDir: Schema.optional(TrimmedNonEmptyString),
@@ -254,6 +261,7 @@ export const ServerConfig = Schema.Struct({
   availableEditors: Schema.Array(EditorId),
   /** Absent from servers older than the Pro gate; clients treat absence as locked. */
   designCanvas: Schema.optional(ServerDesignCanvasAccess),
+  artifacts: Schema.optional(ServerArtifactAccess),
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
@@ -644,6 +652,7 @@ export const ServerConfigUpdatedPayload = Schema.Struct({
   providers: ServerProviderStatuses,
   /** Present when the update is a design canvas access change; clients refetch the config. */
   designCanvas: Schema.optional(ServerDesignCanvasAccess),
+  artifacts: Schema.optional(ServerArtifactAccess),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 

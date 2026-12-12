@@ -1,11 +1,14 @@
 import {
   WsRpcError,
+  type ArtifactShareRequest,
+  type ArtifactShareResult,
   type AccountSaveInboxRecapInput,
   type SavedInboxRecap,
   type ListSavedInboxRecapsInput,
   type ListSavedInboxRecapsResponse,
   type SavedInboxRecapIdInput,
 } from "@synara/contracts";
+import type { ProAccountIdentity } from "./proEntitlement";
 import { ACCOUNT_INBOX_BETA_FEATURE } from "@synara/shared/betaFeatures";
 import { isServerBetaFeatureEnabled } from "./betaFeatureGate";
 import {
@@ -258,6 +261,10 @@ export interface AccountSession {
   /** Abandons a pending SSO attempt, closing its loopback listener. */
   cancelSso(input: AccountCompleteSsoInput): Promise<void>;
   updateProfile(input: AccountUpdateProfileInput): Promise<AccountMe>;
+  artifactShare(
+    input: ArtifactShareRequest,
+    identity: ProAccountIdentity,
+  ): Promise<ArtifactShareResult>;
   saveInboxRecap(input: AccountSaveInboxRecapInput): Promise<SavedInboxRecap>;
   listInboxRecaps(input: ListSavedInboxRecapsInput): Promise<ListSavedInboxRecapsResponse>;
   deleteInboxRecap(input: SavedInboxRecapIdInput): Promise<void>;
@@ -512,9 +519,19 @@ export function createAccountSession(
 
   // Checkout/portal links belong to one identity. Never return an earlier
   // account's billing result after another renderer changes the session.
-  async function withBillingSession<A>(fn: (token: string, client: AccountClient) => Promise<A>) {
+  async function withBillingSession<A>(
+    fn: (token: string, client: AccountClient) => Promise<A>,
+    identity?: ProAccountIdentity,
+  ) {
     const expected = await readAccountCredentials(credentialDir);
     if (!expected) throw new SessionExpiredError();
+    if (
+      identity &&
+      (accountApiIssuer(expected.accountUrl) !== identity.apiIssuer ||
+        expected.userId !== identity.userId ||
+        (expected.organizationId ?? null) !== identity.organizationId)
+    )
+      throw new WorkspaceAccessChangedError();
     const client = clientFor(expected.accountUrl);
     const assertCurrentAccount = async (accessToken: string) => {
       const current = await readAccountCredentials(credentialDir);
@@ -1206,19 +1223,9 @@ export function createAccountSession(
       return timing.settle(result);
     },
 
-    /**
-     * Writes the profile, then renames the workspace when it differs.
-     *
-     * The profile goes FIRST because it is where the user-recoverable
-     * conflict surfaces: `handle_taken` must leave everything unchanged, and
-     * renaming first would make a handle conflict a permanent partial rename
-     * (the org renamed, the dialog still open asking for another handle).
-     * With the rename second, a handle conflict changes nothing; a rename
-     * failure after a saved profile costs only re-submitting the same form,
-     * which upserts the identical profile and retries the rename. The rename
-     * answers with the same `/me` body, so whichever call ran last provides
-     * the current answer.
-     */
+    artifactShare(input, identity) {
+      return withBillingSession((token, client) => client.artifactShare(token, input), identity);
+    },
     saveInboxRecap(input) {
       requireInboxRecaps();
       return withSession(async (token, client) => {
@@ -1241,6 +1248,19 @@ export function createAccountSession(
       return withSession((token, client) => client.deleteInboxRecap(token, input.id));
     },
 
+    /**
+     * Writes the profile, then renames the workspace when it differs.
+     *
+     * The profile goes FIRST because it is where the user-recoverable
+     * conflict surfaces: `handle_taken` must leave everything unchanged, and
+     * renaming first would make a handle conflict a permanent partial rename
+     * (the org renamed, the dialog still open asking for another handle).
+     * With the rename second, a handle conflict changes nothing; a rename
+     * failure after a saved profile costs only re-submitting the same form,
+     * which upserts the identical profile and retries the rename. The rename
+     * answers with the same `/me` body, so whichever call ran last provides
+     * the current answer.
+     */
     async updateProfile(input) {
       requireAccountProfileSync();
       const { workspaceName, ...profile } = input;

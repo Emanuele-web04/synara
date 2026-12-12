@@ -24,7 +24,7 @@ export const InlineVisualId = Schema.String.check(Schema.isPattern(/^vis_[0-9a-f
 export type InlineVisualId = typeof InlineVisualId.Type;
 
 /** How the stored source is read: a component spec as JSON, or an HTML document. */
-export const InlineVisualFormat = Schema.Literals(["components", "html"]);
+export const InlineVisualFormat = Schema.Literals(["components", "html", "artifact"]);
 export type InlineVisualFormat = typeof InlineVisualFormat.Type;
 
 /** What the `visual.shown` activity carries. The source itself is fetched separately. */
@@ -32,6 +32,8 @@ export const InlineVisualActivityPayload = Schema.Struct({
   visualId: InlineVisualId,
   /** Absent on visuals recorded before component specs existed, which are all HTML. */
   format: Schema.optional(InlineVisualFormat),
+  /** Stable across private revisions of a shareable site. */
+  artifactId: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(INLINE_VISUAL_MAX_TITLE_LENGTH)),
   /** The agent's expected height, reserved until the page reports its own. */
   height: Schema.Int.check(

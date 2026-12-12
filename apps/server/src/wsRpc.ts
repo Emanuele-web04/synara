@@ -6,7 +6,9 @@ import {
   type ChatRecapServiceShape,
 } from "./chatRecaps/Services/ChatRecapService";
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
-import { designCanvasAccess, onDesignCanvasAccessChange } from "./designCanvasAccess";
+import { artifactAccess, handleArtifactRequest } from "./artifacts";
+import { onProEntitlementChange } from "./proEntitlementRegistry";
+import { designCanvasAccess } from "./designCanvasAccess";
 import { makeCanvasRpcHandlers, projectExistsFrom } from "./wsCanvasRpc";
 import { AgentGateway } from "./agentGateway/Services/AgentGateway";
 import {
@@ -317,7 +319,7 @@ import { HostConnectionRegistryService } from "./hostConnections/registry";
 import { makeHostConnectionsPort } from "./hostConnections/port";
 import { makeSshHostRuntime } from "./hostConnections/sshHostRuntime";
 import { version as serverVersion } from "../package.json" with { type: "json" };
-import { isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
+import { requireOwnerRole, isOwnerRole, projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   negotiateWsCompatibility,
   parseWsNegotiateSearchParams,
@@ -1240,6 +1242,7 @@ const makeWsRpcHandlersLayer = () =>
             ),
           ),
           designCanvas: designCanvasAccess(),
+          artifacts: artifactAccess(),
         };
       });
 
@@ -1943,6 +1946,21 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             checkpointDiffQuery.getFullThreadDiff(input),
             "Failed to load full thread diff",
+          ),
+        [ORCHESTRATION_WS_METHODS.artifact]: (input) =>
+          requireOwnerRole.pipe(
+            Effect.flatMap(() =>
+              Effect.tryPromise({
+                try: () => handleArtifactRequest(input, config.attachmentsDir, accountSession),
+                catch: (cause) =>
+                  cause instanceof WsRpcError
+                    ? cause
+                    : new WsRpcError({
+                        message: "Unable to load or share this artifact.",
+                        retryable: false,
+                      }),
+              }),
+            ),
           ),
         [ORCHESTRATION_WS_METHODS.getInlineVisual]: (input) =>
           inlineVisualsEnabled
@@ -3277,14 +3295,19 @@ const makeWsRpcHandlersLayer = () =>
                       })),
                     ),
                     // Synara Pro confirmed or lost: clients refetch the config and show or lock
-                    // the canvas. Only the access change rides along, not keybinding issues.
+                    // Design and Artifacts. Only access changes ride along.
                     Stream.callback<ServerConfigStreamEvent>((queue) =>
                       Effect.gen(function* () {
-                        const unwatch = onDesignCanvasAccessChange((designCanvas) => {
+                        const unwatch = onProEntitlementChange(() => {
                           Effect.runFork(
                             Queue.offer(queue, {
                               type: "configUpdated",
-                              payload: { issues: [], providers: [], designCanvas },
+                              payload: {
+                                issues: [],
+                                providers: [],
+                                designCanvas: designCanvasAccess(),
+                                artifacts: artifactAccess(),
+                              },
                             }).pipe(Effect.asVoid),
                           );
                         });

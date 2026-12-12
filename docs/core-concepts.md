@@ -300,6 +300,34 @@ and the web hides the selector on hosts without a supported desktop bridge.
 Only loudness levels are sent to the trail, and the reader stops when the
 visible trail no longer subscribes. First use can request macOS audio access.
 
+### Artifacts
+
+With Synara Alto, ask a provider with Synara thread tools to “make an interactive
+artifact from this report, with tabs for results and methods.” The page opens in
+the desktop chat’s right dock. **Open** on an artifact card brings back its latest
+revision. Select **Comment on an element**, click the part you want to change,
+and choose **Add to chat**. The comment appears in the composer for you to review
+and send. Ask for revisions in that same chat.
+
+The agent creates a private draft using `synara_write_artifact`. It can read the
+current revision with `synara_read_artifact` and supply that revision when editing.
+Drafts belong to the chat, account, workspace and execution host. Use a single
+self-contained HTML file with inline CSS and scripts, or JSX defining `App` with
+the supplied React runtime. External assets, packages and network requests are
+blocked. The draft limit is 256 KiB including JSON escaping.
+
+**Share → Publish page** uploads the displayed revision to the
+[account service](../apps/api/README.md#artifact-publications). Hosted links use
+`https://artifacts.trysynara.com/a/<uuid>`. Anyone with the link can view its content, inspect the embedded data and interact with controls
+without signing in. Each visit starts with fresh state. Only the creator can
+publish changes. Review all embedded data before publishing. The chat and
+element comments stay private unless you include them in the page itself.
+
+Edits stay private until you choose **Update public page**, which keeps the link.
+**Revoke link** disables future visits. Publishing again creates a fresh link.
+Revoke before deleting the chat, since deleting a local draft leaves the public
+snapshot online and removes the chat’s sharing controls.
+
 ### Inline visuals
 
 In Synara, an agent can answer with a visual inside its reply: headline numbers, a bar or
