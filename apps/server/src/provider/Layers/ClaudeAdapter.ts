@@ -1029,30 +1029,31 @@ function claudeModelIdentifiers(model: ModelInfo): ReadonlyArray<string> {
 
 function resolveClaudeAutoModeModel(
   discoveredModels: ReadonlyArray<ModelInfo>,
-  requestedModelIds: ReadonlySet<string>,
+  requestedModelId: string,
 ): ClaudeAutoModeModelResolution {
-  const exactMatch = discoveredModels.find((model) =>
-    claudeModelIdentifiers(model).some((identifier) => requestedModelIds.has(identifier)),
-  );
+  // An alias such as "default" may resolve to a separately listed model.
+  // Its capabilities must not override the row selected by the caller.
+  const exactMatch = discoveredModels.find((model) => model.value === requestedModelId);
   if (exactMatch) {
     return { status: "matched", model: exactMatch };
   }
 
-  const unqualifiedRequestedModelIds = new Set(
-    [...requestedModelIds].filter(
-      (modelId) => stripSupportedClaudeContextWindowQualifier(modelId) === modelId,
-    ),
-  );
-  const normalizedMatches = discoveredModels.filter((model) =>
-    claudeModelIdentifiers(model).some((identifier) =>
-      unqualifiedRequestedModelIds.has(stripSupportedClaudeContextWindowQualifier(identifier)),
-    ),
-  );
-  const firstMatch = normalizedMatches[0];
+  let matches = discoveredModels.filter((model) => model.resolvedModel === requestedModelId);
+  if (
+    matches.length === 0 &&
+    stripSupportedClaudeContextWindowQualifier(requestedModelId) === requestedModelId
+  ) {
+    matches = discoveredModels.filter((model) =>
+      claudeModelIdentifiers(model).some(
+        (identifier) => stripSupportedClaudeContextWindowQualifier(identifier) === requestedModelId,
+      ),
+    );
+  }
+  const firstMatch = matches[0];
   if (!firstMatch) {
     return { status: "absent" };
   }
-  if (normalizedMatches.some((model) => model.supportsAutoMode !== firstMatch.supportsAutoMode)) {
+  if (matches.some((model) => model.supportsAutoMode !== firstMatch.supportsAutoMode)) {
     return { status: "conflicting" };
   }
   return { status: "matched", model: firstMatch };
@@ -1385,10 +1386,10 @@ function claudeCatalogSelection(
 ): ClaudeAutoModeModelResolution {
   if (!models) return { status: "absent" };
   if (apiModelId !== undefined && apiModelId !== model) {
-    const dispatched = resolveClaudeAutoModeModel(models, new Set([apiModelId]));
+    const dispatched = resolveClaudeAutoModeModel(models, apiModelId);
     if (dispatched.status !== "absent") return dispatched;
   }
-  return resolveClaudeAutoModeModel(models, new Set([model]));
+  return resolveClaudeAutoModeModel(models, model);
 }
 
 function claudeDispatchSelection(selection: ClaudeSelection, nativeModel: ModelInfo | undefined) {
