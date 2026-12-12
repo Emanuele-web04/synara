@@ -667,6 +667,55 @@ describe("store event reducer", () => {
     });
   });
 
+  it("keeps the turn running when a settled message arrives after a stop request", () => {
+    const turnId = TurnId.makeUnsafe("turn-1");
+    const next = applyOrchestrationEvents(
+      makeState(
+        makeThread({
+          latestTurn: {
+            turnId,
+            state: "running" as const,
+            requestedAt: "2026-02-27T00:01:00.000Z",
+            startedAt: "2026-02-27T00:01:01.000Z",
+            completedAt: null,
+            assistantMessageId: null,
+          },
+          // A stop request retains the active id until the provider confirms it,
+          // so buffered text must not settle the turn first.
+          session: {
+            provider: "claudeAgent",
+            status: "ready",
+            orchestrationStatus: "interrupted",
+            activeTurnId: turnId,
+            createdAt: "2026-02-27T00:01:00.000Z",
+            updatedAt: "2026-02-27T00:01:01.000Z",
+          },
+        }),
+      ),
+      [
+        makeDomainEvent("thread.message-sent", {
+          threadId: ThreadId.makeUnsafe("thread-1"),
+          messageId: MessageId.makeUnsafe("assistant-after-stop"),
+          role: "assistant",
+          text: "Stopping the subagents.",
+          turnId,
+          streaming: false,
+          createdAt: "2026-02-27T00:01:02.000Z",
+          updatedAt: "2026-02-27T00:01:03.000Z",
+          attachments: [],
+          source: "native",
+        }),
+      ],
+    );
+
+    expect(threadsOf(next)[0]?.latestTurn).toMatchObject({
+      turnId,
+      state: "running",
+      completedAt: null,
+      assistantMessageId: MessageId.makeUnsafe("assistant-after-stop"),
+    });
+  });
+
   it("binds a queued request to the turn the session starts for it", () => {
     const threadId = ThreadId.makeUnsafe("thread-1");
     const firstTurn = TurnId.makeUnsafe("turn-1");
