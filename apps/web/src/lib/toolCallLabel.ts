@@ -36,7 +36,13 @@ export function normalizeToolTextForComparison(value: string | undefined): strin
 // calls whose detail is the raw `ToolName: {json}` argument summary. Recognizing
 // them lets the timeline surface the target site (favicon + URL) instead of the
 // raw JSON arguments.
-const WEB_FETCH_TOOL_NAMES = new Set(["webfetch", "fetch", "urlfetch", "fetchurl", "httpfetch"]);
+export const WEB_FETCH_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "webfetch",
+  "fetch",
+  "urlfetch",
+  "fetchurl",
+  "httpfetch",
+]);
 
 function isWebFetchToolName(toolName: string | null | undefined): boolean {
   if (!toolName) {

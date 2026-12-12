@@ -2387,7 +2387,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const changedFiles = extractChangedFiles(payload);
   const title = extractToolTitle(payload);
   const toolName = extractToolName(payload);
-  const nestedToolCalls = extractNestedToolCalls(payload);
+  const nestedToolCalls =
+    isRenderableToolLifecycleActivity(activity.kind) && isCodeModeToolName(toolName ?? title)
+      ? extractNestedToolCalls(payload)
+      : [];
   const nestedMcpServer =
     nestedToolCalls.length > 0
       ? (parseMcpToolPair(nestedToolCalls[0]!.tool)?.server ?? null)
@@ -2674,7 +2677,6 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const collabTitle = extractCollabActionTitle(payload);
   const nestedToolTitle =
     nestedToolCalls.length > 0 &&
-    isCodeModeToolEntry(toolName, commandActionDisplay?.title ?? title) &&
     isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
       ? describeNestedToolCalls(nestedToolCalls)
       : null;
@@ -2843,17 +2845,18 @@ function deriveWorkLogLiveActivityProgress(
   return percent === undefined ? undefined : percent / 100;
 }
 
+export function isFailedToolStatus(status: unknown): boolean {
+  return (
+    typeof status === "string" && ["error", "failed", "failure"].includes(status.toLowerCase())
+  );
+}
+
 function isFailedToolLifecyclePayload(payload: Record<string, unknown> | null): boolean {
   const data = asRecord(payload?.data);
   const state = asRecord(data?.state);
   const rawOutput = asRecord(data?.rawOutput);
   const statuses = [payload?.status, data?.status, state?.status, rawOutput?.status];
-  if (
-    statuses.some(
-      (status) =>
-        typeof status === "string" && ["error", "failed", "failure"].includes(status.toLowerCase()),
-    )
-  ) {
+  if (statuses.some(isFailedToolStatus)) {
     return true;
   }
   return [
@@ -4202,20 +4205,8 @@ function extractNestedToolCalls(
   return [];
 }
 
-function isCodeModeToolEntry(toolName: string | null, title: string | null): boolean {
-  if (isCodeModeToolName(toolName)) {
-    return true;
-  }
-  const normalizedTitle = title?.toLowerCase().replace(/[^a-z]/g, "") ?? "";
-  return normalizedTitle === "execute" || normalizedTitle === "codemode";
-}
-
 function isCodeModeGenericTitle(title: string | null): boolean {
-  if (!title) {
-    return true;
-  }
-  const normalized = title.toLowerCase().replace(/[^a-z]/g, "");
-  return normalized === "execute" || normalized === "codemode" || isGenericToolTitle(title);
+  return !title || isCodeModeToolName(title) || isGenericToolTitle(title);
 }
 
 function humanizeNestedToolName(value: string): string {

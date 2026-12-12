@@ -10,15 +10,16 @@
 
 import { pluralize } from "~/i18n/pluralize";
 import { t } from "~/i18n";
-import { isFileChangeWorkLogEntry, type WorkLogEntry } from "../../session-logic";
+import { isFailedToolStatus, isFileChangeWorkLogEntry, type WorkLogEntry } from "../../workLog";
 import { extractToolArgumentField } from "../../lib/toolArgumentSummary";
 import {
   deriveCommandReadTargets,
   deriveReadableCommandDisplay,
   extractWebFetchUrl,
   humanizeMcpToolPair,
-  isCodeModeToolName,
+  parseMcpToolPair,
   resolveCommandVisualKind,
+  WEB_FETCH_TOOL_NAMES,
 } from "../../lib/toolCallLabel";
 import { isReasoningUpdateWorkEntry } from "./agentActivity.logic";
 
@@ -143,41 +144,19 @@ function classifyCommandVerb(verb: string): ToolCallSummaryCategory {
   return "command";
 }
 
-function isCodeModeToolEntry(entry: WorkLogEntry): boolean {
-  return isCodeModeToolName(normalizedToolName(entry));
-}
-
-function nestedToolToken(tool: string): string {
-  const bare = tool.includes(".")
-    ? tool.slice(tool.lastIndexOf(".") + 1)
-    : tool.includes("__")
-      ? tool.slice(tool.lastIndexOf("__") + 2)
-      : tool;
-  return bare.toLowerCase().replace(/[^a-z]/g, "");
-}
-
 function classifyNestedToolCall(tool: string): ToolCallSummaryCategory {
-  const normalized = tool.toLowerCase().replace(/[^a-z]/g, "");
-  const bare = nestedToolToken(tool);
-  if (normalized.includes("websearch") || bare === "websearch") return "web-search";
-  if (normalized.includes("search") || SEARCH_TOOL_NAMES.has(bare)) return "search";
-  if (READ_TOOL_NAMES.has(bare)) return "read";
-  if (normalized.includes("fetch") || normalized.includes("url")) return "fetch";
-  return "tool";
-}
-
-function nestedToolCallCategory(
-  entry: WorkLogEntry,
-): { category: ToolCallSummaryCategory; name?: string } | null {
-  const call = entry.nestedToolCalls?.[0];
-  if (!call || !isCodeModeToolEntry(entry)) {
-    return null;
+  // A search server can also create or delete records. Classify only the operation.
+  const name = (parseMcpToolPair(tool)?.tool ?? tool).toLowerCase();
+  const bare = name.replace(/[^a-z]/g, "");
+  if (bare === "websearch") return "web-search";
+  if (SEARCH_TOOL_NAMES.has(bare) || bare === "issuesearch" || bare === "searchissues") {
+    return "search";
   }
-  const category = classifyNestedToolCall(call.tool);
-  return {
-    category,
-    ...(category === "tool" ? { name: humanizeMcpToolPair(call.tool) ?? call.tool } : {}),
-  };
+  if (READ_TOOL_NAMES.has(bare)) return "read";
+  if (WEB_FETCH_TOOL_NAMES.has(bare) || bare === "weburlread" || bare === "urlread") {
+    return "fetch";
+  }
+  return "tool";
 }
 
 export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSummaryCategory {
@@ -187,11 +166,10 @@ export function classifyToolCallSummaryCategory(entry: WorkLogEntry): ToolCallSu
   if (isFileChangeWorkLogEntry(entry)) {
     return "edit";
   }
-  const nested = nestedToolCallCategory(entry);
-  if (nested) {
-    const calls = entry.nestedToolCalls ?? [];
-    const categories = new Set(calls.map((call) => classifyNestedToolCall(call.tool)));
-    return categories.size === 1 ? nested.category : "tool";
+  const calls = entry.nestedToolCalls;
+  if (calls?.length) {
+    const first = classifyNestedToolCall(calls[0]!.tool);
+    return calls.every((call) => classifyNestedToolCall(call.tool) === first) ? first : "tool";
   }
   const toolName = normalizedToolName(entry);
   if (entry.requestKind === "file-read" || READ_TOOL_NAMES.has(toolName)) {
@@ -416,19 +394,21 @@ export function summarizeToolCallGroup(
     if (entry.toolStatus === "running") {
       runningCount += 1;
     }
-    if (entry.toolStatus === "failed" || entry.backgroundTask?.status === "failed") {
-      failedCount += 1;
-    }
-    const nestedCalls = entry.nestedToolCalls ?? [];
-    if (isCodeModeToolEntry(entry) && nestedCalls.length > 0) {
-      for (const call of nestedCalls) {
+    const failed = entry.toolStatus === "failed" || entry.backgroundTask?.status === "failed";
+    if (entry.nestedToolCalls?.length) {
+      let nestedFailures = 0;
+      for (const call of entry.nestedToolCalls) {
+        if (isFailedToolStatus(call.status)) nestedFailures += 1;
         const category = classifyNestedToolCall(call.tool);
         const name =
           category === "tool" ? (humanizeMcpToolPair(call.tool) ?? call.tool) : undefined;
         addSummaryCall(category, name);
       }
+      // A script can catch a tool failure or propagate it. Count the failure once.
+      failedCount += nestedFailures || (failed ? 1 : 0);
       continue;
     }
+    if (failed) failedCount += 1;
     const category = classifyToolCallSummaryCategory(entry);
     addSummaryCall(
       category,
