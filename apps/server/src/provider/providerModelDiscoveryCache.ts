@@ -10,7 +10,7 @@
 //          providerModelDiscoveryCacheKey, PROVIDER_MODEL_DISCOVERY_* defaults
 
 import type { ProviderListModelsInput, ProviderListModelsResult } from "@synara/contracts";
-import { Deferred, Effect, Exit, Option } from "effect";
+import { Cause, Deferred, Effect, Exit, Option, type Scope } from "effect";
 
 import { ProviderAdapterRequestError } from "./Errors.ts";
 
@@ -177,6 +177,8 @@ export interface PersistedModelCatalogEntryInput {
 }
 
 export function makeProviderModelDiscoveryCache<E>(options?: {
+  /** Shared catalog probes outlive individual RPCs, but not the discovery service. */
+  readonly scope?: Scope.Scope;
   readonly now?: () => number;
   readonly freshTtlMs?: number;
   readonly staleTtlMs?: number;
@@ -330,16 +332,21 @@ export function makeProviderModelDiscoveryCache<E>(options?: {
                 }),
               ),
         ),
-        Effect.exit,
-        Effect.flatMap((exit) => {
-          inflight.delete(serialized);
-          applyExit(serialized, exit as DiscoveryExit<E>);
-          return Deferred.done(deferred, exit);
-        }),
       );
-      yield* Effect.forkDetach(run);
+      const fiber = yield* options?.scope
+        ? Effect.forkIn(run, options.scope)
+        : Effect.forkDetach(run);
+      // A closing scope may interrupt the child before it starts. Observe the
+      // fiber itself so every waiter settles even in that race.
+      fiber.addObserver((exit) => {
+        inflight.delete(serialized);
+        if (Exit.isSuccess(exit) || !Cause.hasInterruptsOnly(exit.cause)) {
+          applyExit(serialized, exit);
+        }
+        Deferred.doneUnsafe(deferred, exit);
+      });
       return deferred;
-    });
+    }).pipe(Effect.uninterruptible);
 
   // A fallback can serve a cold lookup, but even interactive refreshes retain
   // the last complete catalog until it expires instead of dropping model IDs.
