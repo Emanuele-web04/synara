@@ -664,12 +664,14 @@ describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
       ? { ...entry, message: { ...entry.message, startsNewTurn: false, dispatchMode: "steer" } }
       : entry;
   };
-  const steeredTurn = (): TimelineEntry[] => [
+  const steeredTurn = (
+    steer: TimelineEntry = steerEntry("steer-u", isoAt(26), "turn-x"),
+  ): TimelineEntry[] => [
     ...settledThread(2),
     userEntry("x-u", isoAt(20), "turn-x"),
     workEntry("x-w-a", isoAt(21), "Inspected files", { turnId: "turn-x" }),
     assistantEntry("x-a", isoAt(22), { turnId: "turn-x", completedAt: isoAt(23) }),
-    steerEntry("steer-u", isoAt(26), "turn-x"),
+    steer,
     workEntry("x-w-b", isoAt(27), "Ran tests", { turnId: "turn-x" }),
   ];
 
@@ -691,6 +693,34 @@ describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
     expect(second.cache?.settledCount).toBe(settledThread(2).length);
     expect(second.rows).toEqual(first.rows);
   });
+
+  // Real steers are unbound; one saved before `startsNewTurn` existed has only its dispatch mode.
+  const unboundSteers: Array<[string, Record<string, unknown>]> = [
+    ["an unbound steer", { startsNewTurn: false, dispatchMode: "steer" }],
+    ["a steer saved before startsNewTurn existed", { dispatchMode: "steer" }],
+  ];
+  for (const [name, steerFields] of unboundSteers) {
+    it(`keeps a stopped turn in one range across ${name}`, () => {
+      const steer = userEntry("steer-u", isoAt(26));
+      const entries = steeredTurn(
+        isMessageEntry(steer) ? { ...steer, message: { ...steer.message, ...steerFields } } : steer,
+      );
+      const overrides: InputOverrides = {
+        ...idleInput,
+        ...withTiming("turn-x", {
+          startedAt: isoAt(20),
+          completedAt: isoAt(28),
+          interrupted: true,
+          stoppedByUser: true,
+        }),
+      };
+      const test = harness();
+      test.flush(entries, overrides);
+      const second = test.flush([...entries], overrides);
+      expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+      expect(second.cache?.settledCount).toBe(settledThread(2).length);
+    });
+  }
 
   it("keeps the live steered turn's opening request in the tail", () => {
     const entries = [
