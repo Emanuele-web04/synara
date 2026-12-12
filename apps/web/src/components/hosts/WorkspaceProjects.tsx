@@ -40,7 +40,12 @@ import type { WorkspaceSidebarActions } from "../../lib/hosts/workspaceFrame";
 import { openWorkspacePath } from "../../lib/hosts/workspaceCommands";
 import { SIDEBAR_HOVER_CARD_TRIGGER_PROPS } from "../sidebarHoverCardStyles";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
-import { resolveProjectStatusIndicator, resolveSidebarRootThreadId } from "../Sidebar.logic";
+import { DisclosureChevron } from "../ui/DisclosureChevron";
+import {
+  THREAD_STATUS_LABEL_KEYS,
+  resolveProjectStatusIndicator,
+  resolveSidebarRootThreadId,
+} from "../Sidebar.logic";
 import { FolderIcon, FolderOpenIcon } from "~/lib/icons";
 import { ProjectEmojiGlyph } from "../ProjectSidebarIcon";
 import { SidebarIconButton } from "../SidebarIconButton";
@@ -95,6 +100,8 @@ import {
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
   SIDEBAR_THREAD_ROW_BASE_CLASS_NAME,
+  SIDEBAR_PROJECT_GROUP_CLASS_NAME,
+  SIDEBAR_SESSION_HEIGHT_CLASS_NAME,
   sidebarHoverRevealHideClassName,
 } from "../../sidebarRowStyles";
 import { cn, randomUUID } from "../../lib/utils";
@@ -463,6 +470,7 @@ export function WorkspaceThreadRow({
   /** The rich hover card local chat rows show, when this chat has one. */
   renderHoverCard?: ((anchorId: string) => ReactNode) | undefined;
 }) {
+  const { t } = useTranslation();
   const topLevel = topLevelProp ?? false;
   const href = useLocation({ select: (location) => location.href });
   const { session, thread } = entry;
@@ -470,6 +478,7 @@ export function WorkspaceThreadRow({
   const active = selectedThreadPath(href, session, thread.id);
   const hostName = session.host.hostName;
   const status = thread.status;
+  const statusLabel = status ? t(THREAD_STATUS_LABEL_KEYS[status.label]) : undefined;
   const content = (
     <SidebarThreadRowContent
       thread={thread}
@@ -478,6 +487,7 @@ export function WorkspaceThreadRow({
       terminalCount={0}
       isActive={active}
       variant="standard"
+      statusLabel={statusLabel}
       pendingStatusColorClass={status?.label === "Pending Approval" ? status.colorClass : null}
       suffix={
         <>
@@ -507,7 +517,7 @@ export function WorkspaceThreadRow({
       }
     />
   );
-  const label = `${thread.title}, ${hostName}${status ? `, ${status.label}` : ""}`;
+  const label = `${thread.title}, ${hostName}${statusLabel ? `, ${statusLabel}` : ""}`;
   const open = () => openWorkspacePath(session, `/${thread.id}`);
   const hoverAnchorId = `remote:${entry.key}`;
   return (
@@ -551,7 +561,10 @@ export function WorkspaceThreadRow({
         );
         if (!renderHoverCard) {
           return (
-            <div className="group/thread-row relative w-full" {...rowEvents}>
+            <div
+              className={cn("group/thread-row relative w-full", SIDEBAR_SESSION_HEIGHT_CLASS_NAME)}
+              {...rowEvents}
+            >
               {row}
             </div>
           );
@@ -563,7 +576,10 @@ export function WorkspaceThreadRow({
               render={
                 <div
                   data-thread-hover-anchor={hoverAnchorId}
-                  className="group/thread-row relative w-full"
+                  className={cn(
+                    "group/thread-row relative w-full",
+                    SIDEBAR_SESSION_HEIGHT_CLASS_NAME,
+                  )}
                   {...rowEvents}
                 />
               }
@@ -660,7 +676,7 @@ export function WorkspaceProjectItem({
   const openMenu = (position: { x: number; y: number }) => setMenu({ position, session });
 
   return (
-    <div className="group/collapsible">
+    <div className={SIDEBAR_PROJECT_GROUP_CLASS_NAME}>
       <div className="group/project-header relative">
         <SidebarMenuButton
           ref={manualSorting ? dragHandleProps?.setActivatorNodeRef : undefined}
@@ -697,6 +713,9 @@ export function WorkspaceProjectItem({
               </span>
             }
             label={project.name}
+            labelAccessory={
+              <DisclosureChevron open={expanded} className="-ml-1 text-muted-foreground" />
+            }
             hostName={hostName}
             reserveClassName="group-hover/project-header:pr-12 project-header-focus:pr-12"
             trailing={

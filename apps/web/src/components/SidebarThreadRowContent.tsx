@@ -12,6 +12,7 @@ import { resolveThreadHandoffBadgeLabel } from "../lib/threadHandoff";
 import { SIDEBAR_NAV_LABEL_CLASS_NAME } from "../sidebarRowStyles";
 import type { SidebarThreadSummary } from "../types";
 import { TerminalIcon } from "../lib/icons";
+import { formatRelativeTime } from "../lib/relativeTime";
 import { cn } from "../lib/utils";
 import { ProviderIcon } from "./ProviderIcon";
 import { SidebarGlyph } from "./sidebarGlyphs";
@@ -129,6 +130,7 @@ export function SidebarThreadRowContent({
   isActive,
   variant,
   pendingStatusColorClass,
+  statusLabel,
   suffix,
   hideLeadingGlyph = false,
 }: {
@@ -138,6 +140,7 @@ export function SidebarThreadRowContent({
   terminalCount: number;
   isActive: boolean;
   variant: "pinned" | "standard";
+  statusLabel?: string | undefined;
   pendingStatusColorClass?: string | null | undefined;
   suffix?: ReactNode;
   /**
@@ -161,35 +164,48 @@ export function SidebarThreadRowContent({
 
   return (
     <>
-      {hideLeadingGlyph ? (
+      {variant === "standard" ? null : hideLeadingGlyph ? (
         <span aria-hidden="true" className="invisible flex shrink-0 items-center">
           {leadingGlyph ?? <span className="size-3" />}
         </span>
       ) : (
         leadingGlyph
       )}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-        <span
-          className={cn(
-            // Pinned rows size the title from its text so the suffix yields width first.
-            "min-w-0 truncate-fade text-ui leading-5",
-            variant === "pinned" ? "flex-auto" : "flex-1",
-            isActive ? "text-foreground" : SIDEBAR_NAV_LABEL_CLASS_NAME,
-          )}
-          data-testid={variant === "pinned" ? `thread-title-${thread.id}` : undefined}
-        >
-          {thread.title}
-        </span>
-        {hasPendingDraft ? <SidebarDraftGlyph /> : null}
-        {pendingStatusColorClass ? (
+      <div className="flex min-w-0 flex-1 flex-col text-left">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span
-            aria-label={t("workspace:pendingApproval")}
-            className={cn("shrink-0 text-ui-xs font-medium", pendingStatusColorClass)}
+            className={cn(
+              // Pinned rows size the title from its text so the suffix yields width first.
+              "min-w-0 truncate-fade text-ui leading-5",
+              variant === "pinned" ? "flex-auto" : "flex-1",
+              isActive ? "text-foreground" : SIDEBAR_NAV_LABEL_CLASS_NAME,
+            )}
+            data-testid={variant === "pinned" ? `thread-title-${thread.id}` : undefined}
           >
-            {t("workspace:pending")}
+            {thread.title}
           </span>
+          {hasPendingDraft ? <SidebarDraftGlyph /> : null}
+          {pendingStatusColorClass ? (
+            <span
+              aria-label={t("workspace:pendingApproval")}
+              className={cn("shrink-0 text-ui-xs font-medium", pendingStatusColorClass)}
+            >
+              {t("workspace:pending")}
+            </span>
+          ) : null}
+          {variant === "pinned" ? suffix : null}
+        </div>
+        {variant === "standard" ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-ui-xs leading-4 text-muted-foreground">
+            {statusLabel && !pendingStatusColorClass ? (
+              <span className="truncate">{statusLabel} ·</span>
+            ) : null}
+            <time className="shrink-0" dateTime={thread.updatedAt ?? thread.createdAt}>
+              {formatRelativeTime(thread.updatedAt ?? thread.createdAt)}
+            </time>
+            {leadingGlyph}
+          </div>
         ) : null}
-        {variant === "pinned" ? suffix : null}
       </div>
       {variant === "pinned" ? null : suffix}
     </>

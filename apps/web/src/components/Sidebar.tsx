@@ -296,7 +296,7 @@ import {
 } from "./SidebarCustomizeList";
 import { AppRailMoreMenu } from "./AppRailMoreMenu";
 import { AppRailUsage } from "./AppRailUsage";
-import { ProjectDisclosureChevron, ProjectSidebarIcon } from "./ProjectSidebarIcon";
+import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
 import { ThreadHoverCardContent } from "./ThreadHoverCardContent";
 import { ProjectHoverCardContent } from "./ProjectHoverCardContent";
 import {
@@ -563,6 +563,8 @@ import {
   SIDEBAR_THREAD_ROW_FIRST_LINE_CENTER_CLASS_NAME,
   SIDEBAR_THREAD_GLYPH_CENTER_PX,
   SIDEBAR_THREAD_ROW_PADDING_PX,
+  SIDEBAR_PROJECT_GROUP_CLASS_NAME,
+  SIDEBAR_SESSION_HEIGHT_CLASS_NAME,
   SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
   SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
@@ -6726,7 +6728,7 @@ export default function Sidebar() {
       <SidebarMenuSubItem
         key={thread.id}
         data-thread-hover-anchor={hoverAnchorId}
-        className="group/thread-row w-full"
+        className={cn("group/thread-row w-full", SIDEBAR_SESSION_HEIGHT_CLASS_NAME)}
         data-thread-item
       >
         {renderChildThreadStems(nesting, SIDEBAR_THREAD_ROW_PADDING_PX)}
@@ -6756,8 +6758,7 @@ export default function Sidebar() {
                     isSelected,
                     isSnoozeReminder: threadStatus?.label === "Reminder",
                   }),
-                  topLevel ? "pl-2" : null,
-                  "pr-2",
+                  "pr-2 rounded-lg data-[active=true]:bg-foreground/8",
                 )}
                 style={
                   nestDepth > 0
@@ -6816,6 +6817,9 @@ export default function Sidebar() {
               terminalCount={terminalCount}
               isActive={isActive}
               variant="standard"
+              statusLabel={
+                threadStatus ? t(THREAD_STATUS_LABEL_KEYS[threadStatus.label]) : undefined
+              }
               pendingStatusColorClass={
                 threadStatus?.label === "Pending Approval" ? threadStatus.colorClass : null
               }
@@ -7019,7 +7023,7 @@ export default function Sidebar() {
     const projectRowLabel = resolveSidebarProjectRowLabel(project);
 
     return (
-      <div className="group/collapsible">
+      <div className={SIDEBAR_PROJECT_GROUP_CLASS_NAME}>
         <PreviewCard>
           <PreviewCardTrigger
             {...SIDEBAR_HOVER_CARD_TRIGGER_PROPS}
@@ -7031,6 +7035,7 @@ export default function Sidebar() {
             }
           >
             <SidebarMenuButton
+              aria-expanded={project.expanded}
               ref={isManualProjectSorting ? dragHandleProps?.setActivatorNodeRef : undefined}
               size="sm"
               className={cn(
@@ -7076,19 +7081,10 @@ export default function Sidebar() {
                 }
                 label={projectRowLabel}
                 labelAccessory={
-                  isProjectPinned ? (
-                    <DisclosureChevron
-                      open={project.expanded}
-                      className={PROJECT_ROW_CHEVRON_CLASS_NAME}
-                    />
-                  ) : (
-                    <ProjectDisclosureChevron
-                      cwd={project.cwd}
-                      expanded={project.expanded}
-                      appearance={project.appearance}
-                      className={PROJECT_ROW_CHEVRON_CLASS_NAME}
-                    />
-                  )
+                  <DisclosureChevron
+                    open={project.expanded}
+                    className={PROJECT_ROW_CHEVRON_CLASS_NAME}
+                  />
                 }
                 iconClassName={projectFolderIconClassName}
                 reserveClassName={projectToolbarReserveClassName}
@@ -8878,7 +8874,7 @@ export default function Sidebar() {
                           onDragEnd={handleProjectDragEnd}
                           onDragCancel={handleProjectDragCancel}
                         >
-                          <SidebarMenu data-testid="workspace-project-list" className="gap-3">
+                          <SidebarMenu data-testid="workspace-project-list" className="gap-1.5">
                             <SortableContext
                               items={workspaceProjects.map((entry) => entry.key)}
                               strategy={verticalListSortingStrategy}
@@ -8897,7 +8893,7 @@ export default function Sidebar() {
                         <SidebarMenu
                           data-testid="workspace-project-list"
                           ref={attachProjectListAutoAnimateRef}
-                          className="gap-3"
+                          className="gap-1.5"
                         >
                           {workspaceProjects.map((entry) => (
                             <SidebarMenuItem key={entry.key} className="rounded-md">
@@ -8983,7 +8979,7 @@ export default function Sidebar() {
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                         <span className={cn("truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
-                          {t("workspace:general_chats")}
+                          {t("workspace:recentChats")}
                         </span>
                         <DisclosureChevron
                           open={chatSectionExpanded}
