@@ -1672,14 +1672,13 @@ export default function Sidebar() {
     enabled: projects.some((project) => project.kind === "project"),
   });
   const pullRequestsReviewBadge = resolvePullRequestReviewBadge(pullRequestsReviewingQuery.data, t);
-  // Mind count shares the global ["mind","list","all"] cache with the Mind
-  // view. The open view polls for live agent saves; the badge only needs a
-  // slow background refresh because its payload can be hundreds of rows.
+  // The badge shares Mind's global list. Poll less often in the background
+  // because each response can contain hundreds of rows.
   const mindAccessQuery = useQuery({
     ...serverAuthSessionQueryOptions(),
     select: canAccessMind,
   });
-  const mindAvailable = mindAccessQuery.data ?? false;
+  const mindAvailable = mindAccessQuery.isSuccess && mindAccessQuery.data;
   const mindListQuery = useQuery({
     queryKey: mindListQueryKey(null),
     queryFn: () => {

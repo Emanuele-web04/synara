@@ -10,7 +10,7 @@ import { type VariantProps } from "class-variance-authority";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import {
   CHAT_SURFACE_HEADER_DIVIDER_CLASS_NAME,
@@ -20,6 +20,16 @@ import {
 import { CHAT_BACKGROUND_CLASS_NAME } from "~/components/chat/composerPickerStyles";
 import { SidebarHeaderNavigationControls } from "~/components/SidebarHeaderNavigationControls";
 import { Alert, AlertDescription } from "~/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "~/components/ui/alert-dialog";
 import { Badge, badgeVariants } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { RouteInsetSurface } from "~/components/RouteInsetSurface";
@@ -87,20 +97,13 @@ function provenanceLabel(provenance: MindMemory["provenance"]): string | null {
   return `Saved by ${PROVIDER_DISPLAY_NAMES[provenance.provider]}`;
 }
 
-/**
- * Mind list row: a leading type badge, a two-line text/detail stack, and trailing
- * still-true affirm plus edit plus pin toggle plus hover-reveal delete, with an
- * inline editor and a per-row history timeline below. Not clickable —
- * there is no memory detail surface; the row is the whole interaction
- * (affirm, edit, pin, delete, history).
- */
+/** The row is the only place to review a memory before acting on it. */
 function MindListRow({
   memory,
   projectName,
   onAffirm,
   affirmPending,
   onTogglePinned,
-  onDelete,
   onSaveEdit,
 }: {
   readonly memory: MindMemory;
@@ -108,12 +111,15 @@ function MindListRow({
   readonly onAffirm: () => void;
   readonly affirmPending: boolean;
   readonly onTogglePinned: () => void;
-  readonly onDelete: () => void;
-  readonly onSaveEdit: (input: { readonly text: string; readonly type: MindMemoryType }) => void;
+  readonly onSaveEdit: (input: {
+    readonly text: string;
+    readonly type: MindMemoryType;
+  }) => Promise<MindMemory>;
 }) {
   const pinLabel = pinActionLabel("memory", memory.pinned);
   const provenance = provenanceLabel(memory.provenance);
   const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [draftText, setDraftText] = useState(memory.text);
   const [draftType, setDraftType] = useState<MindMemoryType>(memory.type);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -135,7 +141,7 @@ function MindListRow({
   return (
     <div
       className={cn(
-        "group flex w-full items-start gap-2.5 rounded-md px-2 py-2.5 text-left",
+        "group flex w-full items-start gap-x-2.5 gap-y-1 rounded-md px-2 py-2.5 text-left @max-lg:flex-wrap",
         ELEVATED_HOVER_SURFACE_CLASS_NAME,
       )}
     >
@@ -144,11 +150,12 @@ function MindListRow({
           {memory.type}
         </Badge>
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 @max-lg:order-first @max-lg:basis-full">
         {isEditing ? (
           <span className="flex flex-col gap-1.5 py-0.5">
             <textarea
               aria-label="Edit memory text"
+              readOnly={isSaving}
               value={draftText}
               onChange={(event) => setDraftText(event.target.value)}
               rows={3}
@@ -158,9 +165,10 @@ function MindListRow({
               style={{ fontFamily: "var(--font-ui-family)" }}
               className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-ui text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
             />
-            <span className="flex items-center gap-1.5">
+            <span className="flex flex-wrap items-center gap-1.5">
               <select
                 aria-label="Edit memory type"
+                disabled={isSaving}
                 value={draftType}
                 onChange={(event) =>
                   // SAFETY: the select only offers the four MindMemoryType options
@@ -177,22 +185,41 @@ function MindListRow({
               <Button
                 type="button"
                 size="sm"
-                onClick={() => {
-                  onSaveEdit({ text: draftText, type: draftType });
-                  setIsEditing(false);
+                disabled={isSaving || !draftText.trim()}
+                onClick={async () => {
+                  setIsSaving(true);
+                  try {
+                    await onSaveEdit({ text: draftText, type: draftType });
+                    setIsEditing(false);
+                  } catch (error) {
+                    toastManager.add({
+                      type: "error",
+                      title: error instanceof Error ? error.message : "Could not save memory.",
+                    });
+                  } finally {
+                    setIsSaving(false);
+                  }
                 }}
               >
                 Save
               </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setIsEditing(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={isSaving}
+                onClick={() => setIsEditing(false)}
+              >
                 Cancel
               </Button>
             </span>
           </span>
         ) : (
           <>
-            <span className="truncate text-ui text-foreground">{memory.text}</span>
-            <span className="truncate text-ui-xs text-muted-foreground">
+            <span className="whitespace-pre-wrap wrap-anywhere text-ui text-foreground">
+              {memory.text}
+            </span>
+            <span className="wrap-anywhere text-ui-xs text-muted-foreground">
               {projectName} · {formatRelativeTime(memory.createdAt)} ·{" "}
               {formatMindWeightLabel(memory.weight)}
               {provenance ? ` · ${provenance}` : ""}
@@ -254,7 +281,7 @@ function MindListRow({
             title="Still true"
             disabled={affirmPending}
             onClick={onAffirm}
-            className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+            className="ml-auto shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground @max-lg:p-1.5"
           >
             <CentralIcon name="checkmark-1-small" className="size-3.5" />
           </button>
@@ -263,7 +290,7 @@ function MindListRow({
             aria-label="Edit memory"
             title="Edit"
             onClick={openEditor}
-            className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+            className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground @max-lg:p-1.5"
           >
             <CentralIcon name="pencil" className="size-3.5" />
           </button>
@@ -272,19 +299,18 @@ function MindListRow({
             aria-label={pinLabel}
             title={pinLabel}
             onClick={onTogglePinned}
-            className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+            className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground @max-lg:p-1.5"
           >
             <PinStatusIcon pinned={memory.pinned} className="size-3.5" />
           </button>
-          <button
-            type="button"
+          <AlertDialogTrigger
+            payload={memory}
             aria-label="Delete memory"
             title="Delete"
-            onClick={onDelete}
-            className="shrink-0 self-center rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+            className="shrink-0 self-center rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 @max-lg:p-1.5 pointer-coarse:opacity-100"
           >
             <CentralIcon name="trash-can-simple" className="size-3.5" />
-          </button>
+          </AlertDialogTrigger>
         </>
       )}
     </div>
@@ -324,24 +350,15 @@ function MindProfileCard({
   const profileQuery = useQuery({
     queryKey: profileQueryKey,
     queryFn: () => ensureNativeApi().mind.profileGet({ projectId }),
-    staleTime: 30_000,
+    refetchOnWindowFocus: "always",
   });
   const saved: MindProfile | null = profileQuery.data ?? null;
-  const [draftText, setDraftText] = useState("");
-  const [optedIn, setOptedIn] = useState(false);
-  const hydrated = useRef(false);
-  useEffect(() => {
-    if (!hydrated.current && profileQuery.data !== undefined) {
-      setDraftText(profileQuery.data?.text ?? "");
-      setOptedIn(profileQuery.data?.optedIn ?? false);
-      hydrated.current = true;
-    }
-  }, [profileQuery.data]);
+  // Follow saved changes from other windows until this field is edited locally.
+  const [pendingText, setDraftText] = useState<string>();
+  const [pendingOptIn, setOptedIn] = useState<boolean>();
+  const draftText = pendingText ?? saved?.text ?? "";
+  const optedIn = pendingOptIn ?? saved?.optedIn ?? false;
 
-  // Optimistic save, same rollback shape as the memory rows: the card shows
-  // the draft eagerly and the invalidate-on-settle refetch converges it. An
-  // empty text while opting out keeps the last saved text server-side, so the
-  // optimistic row mirrors that instead of blanking.
   const saveMutation = useMutation({
     mutationFn: (input: { readonly text: string; readonly optedIn: boolean }) =>
       ensureNativeApi().mind.profileSet({
@@ -349,24 +366,15 @@ function MindProfileCard({
         text: input.text,
         optedIn: input.optedIn,
       }),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: profileQueryKey });
-      const previous = queryClient.getQueryData<MindProfile | null>(profileQueryKey);
-      const trimmed = input.text.trim();
-      queryClient.setQueryData<MindProfile | null>(profileQueryKey, {
-        projectId,
-        text: trimmed.length > 0 ? trimmed : (previous?.text ?? ""),
-        optedIn: input.optedIn,
-        updatedAt: new Date().toISOString(),
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: profileQueryKey });
+    onMutate: () => queryClient.cancelQueries({ queryKey: profileQueryKey }),
+    onSuccess: (profile, input) => {
+      queryClient.setQueryData(profileQueryKey, profile);
+      // Preserve edits made while the request was in flight.
+      setDraftText((text) => (text === input.text ? undefined : text));
+      setOptedIn((value) => (value === input.optedIn ? undefined : value));
       toastManager.add({ type: "success", title: "Profile saved" });
     },
     onError: (error) => {
-      // A rejected save invalidates back to the server's truth — including a
-      // first save whose optimistic write fabricated an entry.
       void queryClient.invalidateQueries({ queryKey: profileQueryKey });
       toastManager.add({ type: "error", title: error.message });
     },
@@ -439,7 +447,7 @@ function MindProfileCard({
             <Button
               type="button"
               size="sm"
-              disabled={saveMutation.isPending}
+              disabled={saveMutation.isPending || profileQuery.isFetching}
               onClick={() => saveMutation.mutate({ text: draftText, optedIn })}
             >
               Save profile
@@ -460,6 +468,7 @@ function MindProfileCard({
 }
 
 function MindRouteView() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const desktopTopBarTrafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const desktopTopBarWindowControlsGutterClassName =
@@ -469,19 +478,19 @@ function MindRouteView() {
     ...serverAuthSessionQueryOptions(),
     select: canAccessMind,
   });
-  const mindAvailable = mindAccessQuery.data ?? false;
+  const mindAvailable = mindAccessQuery.isSuccess && mindAccessQuery.data;
   const [search, setSearch] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const trimmedSearch = search.trim().slice(0, MIND_RECALL_QUERY_MAX_CHARS);
   const [debouncedSearch] = useDebouncedValue(trimmedSearch, { wait: MIND_SEARCH_DEBOUNCE_MS });
   const searchActive = debouncedSearch.length > 0;
 
-  // One cache entry per scope: "all" shares the sidebar badge's global page,
+  // One cache entry per scope: null shares the sidebar badge's global page,
   // a selected project fetches its own per-project page (the global page is
   // capped across projects, so filtering it could hide the project's rows).
   const mindQuery = useQuery({
     queryKey: mindListQueryKey(projectFilter),
-    enabled: mindAvailable,
+    enabled: mindAvailable && !searchActive,
     queryFn: () =>
       ensureNativeApi().mind.list(
         projectFilter === null ? {} : { projectId: ProjectId.makeUnsafe(projectFilter) },
@@ -509,6 +518,7 @@ function MindRouteView() {
           }),
     enabled: mindAvailable && searchActive,
     staleTime: 15_000,
+    refetchInterval: 30_000,
     // Hold prior results across keystrokes but never across project scopes —
     // placeholder rows from project A must not render under project B's chip.
     placeholderData: (previousData, previousQuery) =>
@@ -586,10 +596,7 @@ function MindRouteView() {
       toastManager.add({ type: "error", title: error.message });
     },
   });
-  // Optimistic edit: the text swaps eagerly and the invalidate-on-settle
-  // refetch converges it (the server trims, so the refetch also converges
-  // whitespace). Server rejections — duplicates, secrets — roll back and
-  // surface the server's message.
+  // Keep the draft in its editor until the server accepts it.
   const updateMutation = useMutation({
     mutationFn: (input: {
       readonly memory: MindMemory;
@@ -602,31 +609,22 @@ function MindRouteView() {
         text: input.text,
         type: input.type,
       }),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: mindQueryKey });
+    onSuccess: (saved, input) => {
       queryClient.setQueriesData<MindListResult>({ queryKey: mindQueryKey }, (prev) =>
         prev
           ? {
               ...prev,
               memories: prev.memories.map((item) =>
-                item.memoryId === input.memory.memoryId
-                  ? { ...item, text: input.text, type: input.type }
-                  : item,
+                item.memoryId === saved.memoryId ? saved : item,
               ),
             }
           : prev,
       );
-    },
-    onSuccess: (_data, input) => {
       void queryClient.invalidateQueries({ queryKey: mindQueryKey });
       // An edited row's text may enter or leave cached search pages.
       void queryClient.invalidateQueries({ queryKey: ["mind", "search"] });
       void queryClient.invalidateQueries({ queryKey: ["mind", "history", input.memory.memoryId] });
       toastManager.add({ type: "success", title: "Saved" });
-    },
-    onError: (error) => {
-      void queryClient.invalidateQueries({ queryKey: mindQueryKey });
-      toastManager.add({ type: "error", title: error.message });
     },
   });
   // Optimistic pin flip, same rollback shape as forget.
@@ -728,8 +726,17 @@ function MindRouteView() {
     [data.memories, data.count, data.cap, projectFilter],
   );
 
-  const renderMindList = () => (
-    <section className="flex flex-col gap-2">
+  if (!mindAvailable) {
+    return (
+      <div className="p-4 text-ui">
+        {mindAccessQuery.isPending ? "Loading…" : "Mind is available only to the workspace owner."}
+      </div>
+    );
+  }
+
+  // Keep the rows outside the dialog render function so opening it does not rerender the list.
+  const mindList = (
+    <section className="@container flex flex-col gap-2">
       {filteredMemories.length === 0 ? (
         searchActive && searchQuery.isPending ? (
           <div className="px-2 py-4 text-ui-xs text-muted-foreground">Searching…</div>
@@ -769,9 +776,8 @@ function MindRouteView() {
                   onTogglePinned={() =>
                     setPinnedMutation.mutate({ memory, pinned: !memory.pinned })
                   }
-                  onDelete={() => forgetMutation.mutate(memory)}
                   onSaveEdit={(input) =>
-                    updateMutation.mutate({ memory, text: input.text, type: input.type })
+                    updateMutation.mutateAsync({ memory, text: input.text, type: input.type })
                   }
                 />
               ))}
@@ -781,14 +787,6 @@ function MindRouteView() {
       )}
     </section>
   );
-
-  if (!mindAvailable) {
-    return (
-      <div className="p-4 text-ui">
-        {mindAccessQuery.isPending ? "Loading…" : "Mind is available only to the workspace owner."}
-      </div>
-    );
-  }
 
   return (
     <RouteInsetSurface>
@@ -937,7 +935,38 @@ function MindRouteView() {
                 </p>
               </div>
             ) : (
-              renderMindList()
+              <AlertDialog<MindMemory>>
+                {({ payload: memory }) => (
+                  <>
+                    {mindList}
+                    {memory ? (
+                      <AlertDialogPopup>
+                        <AlertDialogHeader className="min-h-0 overflow-y-auto text-left">
+                          <AlertDialogTitle>Delete memory?</AlertDialogTitle>
+                          <AlertDialogDescription className="wrap-anywhere">
+                            {projectNamesById.get(memory.projectId) ?? "Unknown project"} ·{" "}
+                            {t("chat:checkpoint_revertConfirmWarning")}
+                            <span className="mt-2 block whitespace-pre-wrap text-foreground">
+                              {memory.text}
+                            </span>
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                            {t("common:form_cancel")}
+                          </AlertDialogClose>
+                          <AlertDialogClose
+                            render={<Button variant="destructive" size="sm" />}
+                            onClick={() => forgetMutation.mutate(memory)}
+                          >
+                            {t("computer:detail_delete")}
+                          </AlertDialogClose>
+                        </AlertDialogFooter>
+                      </AlertDialogPopup>
+                    ) : null}
+                  </>
+                )}
+              </AlertDialog>
             )}
           </div>
         </main>

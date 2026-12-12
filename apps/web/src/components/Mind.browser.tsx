@@ -3,7 +3,7 @@ import { MindMemoryId, ProjectId, type MindMemory } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
 import { Route } from "../routes/_chat.mind.index";
 
@@ -35,6 +35,8 @@ const state = vi.hoisted(() => ({
     search: vi.fn(),
     history: vi.fn(),
     affirm: vi.fn(),
+    forget: vi.fn(),
+    update: vi.fn(),
     profileGet: vi.fn(),
     projectSettingsGet: vi.fn(),
     projectSettingsSet: vi.fn(),
@@ -146,6 +148,46 @@ it("labels the recall switch and supports clicking its label and toggling by key
   await userEvent.keyboard(" ");
   await expect.element(toggle).not.toBeChecked();
 });
+it("shows the full memory on narrow screens and only deletes the confirmed row", async () => {
+  const { innerWidth, innerHeight } = window;
+  onTestFinished(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(320, 640);
+  const target = {
+    ...memory,
+    memoryId: MindMemoryId.makeUnsafe("second-memory"),
+    weight: 0.5,
+    text: "Project uses Bun to run the checkout integration tests in staging only. Production uses Node.",
+  };
+  state.projects = [{ id: memory.projectId, name: "Checkout" }];
+  state.api.list.mockResolvedValue({ memories: [memory, target], count: 2, cap: 500 });
+  await mount();
+
+  const text = page.getByText(target.text, { exact: true }).element();
+  expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
+  const triggers = page.getByRole("button", { name: "Delete memory" });
+  await triggers.nth(0).click();
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(triggers.nth(0)).toHaveFocus();
+  expect(state.api.forget).not.toHaveBeenCalled();
+
+  await triggers.nth(1).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toHaveTextContent("Checkout");
+  await expect.element(dialog).toHaveTextContent(target.text);
+  expect(state.api.forget).not.toHaveBeenCalled();
+  state.api.list.mockResolvedValue(result());
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.api.forget).toHaveBeenCalledExactlyOnceWith({
+      projectId: target.projectId,
+      memoryId: target.memoryId,
+    }),
+  );
+  await expect.element(page.getByText(target.text, { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText(memory.text, { exact: true })).toBeVisible();
+});
+
 it("refreshes visible search results", async () => {
   await mount();
   await page.getByRole("textbox", { name: "Search memories" }).fill("Bun");
@@ -262,4 +304,24 @@ it("loads Mind for a local auth-disabled owner without a browser session", async
   };
   await mount();
   expect(state.api.list).toHaveBeenCalledOnce();
+});
+
+it("retains a rejected correction for retry and closes the editor after a successful save", async () => {
+  const corrected = { ...memory, text: "Project uses Bun in development." };
+  state.api.update
+    .mockRejectedValueOnce(new Error("Duplicate memory"))
+    .mockResolvedValueOnce(corrected);
+  await mount();
+  await page.getByRole("button", { name: "Edit memory" }).click();
+  const editor = page.getByRole("textbox", { name: "Edit memory text" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await editor.fill(corrected.text);
+  await save.click();
+  await expect.element(save).toBeEnabled();
+  await expect.element(editor).toHaveValue(corrected.text);
+  state.api.list.mockResolvedValue(result(corrected));
+  await save.click();
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(page.getByText(corrected.text, { exact: true })).toBeVisible();
+  expect(state.api.update).toHaveBeenCalledTimes(2);
 });
