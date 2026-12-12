@@ -211,7 +211,7 @@ layer("ProjectAgentRepository", (it) => {
         },
         null,
       );
-      yield* repository.saveAttempt({
+      const attempt = yield* repository.saveAttempt({
         id: ProjectTaskAttemptId.makeUnsafe("attempt-1"),
         projectId,
         taskId,
@@ -224,11 +224,10 @@ layer("ProjectAgentRepository", (it) => {
         createdAt: now,
         finishedAt: now,
       });
-      const task = yield* repository.getTask(taskId);
-      assert.equal(Option.isSome(task), true);
-      if (Option.isSome(task)) {
-        assert.equal(task.value.status, "running");
-      }
+      assert.deepStrictEqual(yield* repository.getAttemptByRequestId("op-1"), Option.some(attempt));
+      assert.deepStrictEqual(yield* repository.getAttemptByRequestId("missing"), Option.none());
+      assert.deepStrictEqual(yield* repository.listAttemptsForTask(taskId), [attempt]);
+      assert.equal(Option.getOrThrow(yield* repository.getTask(taskId)).status, "running");
     }),
   );
 
