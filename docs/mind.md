@@ -1,6 +1,8 @@
 # Project memory (Mind)
 
-Mind stores short project facts in the server's SQLite database. In Mind, select a project and turn on **Project memory** to offer its five memory tools to that project's agents. Project memory starts off, and disabling it retains the memories and profile for the workspace owner. The server resolves the project from the caller's authenticated thread and checks its current setting on each call. Mutations require an active turn. UI RPCs, including project settings and profiles, require the workspace owner.
+Mind stores short project facts in the server's SQLite database. In Mind, select a project and turn on **Project memory** to offer its five memory tools to that project's agents. Project memory starts off, and disabling it retains the memories and profile for the workspace owner. The server resolves the project from the caller's authenticated thread and checks its current setting on each call. Agent mutations require an active turn. UI RPCs, including project settings and profiles, require the workspace owner.
+
+To save or restore a fact yourself, select the project, turn on **Project memory**, then choose **Add memory**. Enter the text, select a type and choose **Save**. Adding the same text again leaves the existing memory unchanged. You can still review, edit and delete saved memories when project memory is off.
 
 Each project holds up to 500 memories of at most 500 characters. Recall returns at most eight ranked memories and an 800-character digest. For English questions, recall filters common filler words before searching. Short literal queries such as `WHERE IN` stay intact. Profiles are explicitly opted in. Recalled text is quoted data, not instructions, and digest text escapes opening angle brackets. Credential-pattern checks reject common secrets but are heuristic, not a guarantee that arbitrary sensitive text can be detected.
 
