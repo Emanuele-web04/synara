@@ -75,7 +75,7 @@ it("shows the failed Git step and copyable error until dismissed", async () => {
   expect(document.querySelector('[data-slot="toast-description"]')?.textContent).toBe(message);
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   route.threadId = "toast-thread";
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -83,6 +83,8 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   renderToasts();
+  // The real pointer outlives a case, so park it before each one starts.
+  await userEvent.unhover(document.body);
 });
 
 afterEach(() => {
@@ -176,19 +178,43 @@ describe("toast focus and visible lifetime", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
-  it("holds a countdown toast that mounts under a resting pointer, then spends its remaining time", async () => {
+  it("holds a hovered countdown toast, then spends only its remaining time", async () => {
     const onClose = vi.fn();
     const runFirstFrame = stubAnimationFrames();
     addTimedToast(onClose, true);
+    await vi.advanceTimersByTimeAsync(300);
+    // A real hover emits pointermove, so this case runs the document listener;
+    // the first-frame seed is covered by the case below.
     await userEvent.hover(dismissButton());
     runFirstFrame();
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onClose).not.toHaveBeenCalled();
 
     await userEvent.hover(host.querySelector<HTMLButtonElement>('button[data-testid="outside"]')!);
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(699);
     expect(onClose).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("seeds a countdown toast from a pointer already resting on it", async () => {
+    const realMatches = Element.prototype.matches;
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      return selector === ":hover" ? true : realMatches.call(this, selector);
+    });
+    const onClose = vi.fn();
+    const runFirstFrame = stubAnimationFrames();
+    addTimedToast(onClose, true);
+    runFirstFrame();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    vi.mocked(Element.prototype.matches).mockRestore();
+    await userEvent.hover(host.querySelector<HTMLButtonElement>('button[data-testid="outside"]')!);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
