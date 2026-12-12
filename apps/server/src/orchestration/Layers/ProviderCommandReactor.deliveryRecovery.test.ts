@@ -3074,7 +3074,7 @@ describe("ProviderCommandReactor", () => {
         ? null
         : scenario === "another blocker"
           ? formatProviderDeliveryBlockDetail("Acceptance unknown")
-          : sessionError,
+          : sessionError.split("\n")[0],
     );
     expect(
       thread?.activities.some((activity) => activity.summary === "Previous messages were not sent"),
