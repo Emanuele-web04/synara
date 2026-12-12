@@ -34,6 +34,24 @@ describe("MateMascot", () => {
     expect(eye.getBBox().height).toBeGreaterThan(0);
   });
 
+  it("turns the head on an idle glance, moving the logo-shaped eyes toward its rim", async () => {
+    const screen = await render(<MateMascot shape="synara" color="blue" size="tile" mood="idle" />);
+    const mate = screen.container.querySelector<HTMLElement>(".hb-mate")!;
+    mate.style.setProperty("--hb-mate-phase", "0s");
+    const far = mate.querySelectorAll<SVGPathElement>("path.hb-mate__eye")[1]!;
+    const turn = far
+      .getAnimations()
+      .find((animation) => (animation as CSSAnimation).animationName === "hb-mate-turn")!;
+    turn.pause();
+    const duration = Number(turn.effect!.getComputedTiming().duration);
+    turn.currentTime = 0;
+    const ahead = far.getBoundingClientRect();
+    turn.currentTime = duration * 0.6;
+    const aside = far.getBoundingClientRect();
+    expect(aside.left).toBeGreaterThan(ahead.left);
+    expect(aside.width).toBeLessThan(ahead.width);
+  });
+
   it("keeps each slot's size outside the kit's `.hb` scope (Settings → Mates lists faces there)", async () => {
     const screen = await render(
       <div data-testid="outside-kit">

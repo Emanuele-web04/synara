@@ -175,7 +175,8 @@
   height: var(--hb-avatar-card, 18px);
 }
 /* A mate: a baked soft 3D body (an image), and its live face on top. CSS moves the figure
-   and reshapes the working eyes without any per-frame script.
+   and reshapes the eyes without any per-frame script: the eyes are the logo's (mascotEyes.ts),
+   and a glance turns the round head they sit on, so they narrow and lean toward its rim.
    Every body carries pale eyes; SynMate is the page's inverse, ink with pale eyes on a light page
    and paper with dark eyes on a dark one. */
 .hb-mate {
@@ -227,7 +228,7 @@
 }
 
 /* Moods. Eyes hold the mood even when still; motion is only for mates at row size and up.
-   - idle: blinks, glances aside now and then.
+   - idle: blinks, turns its head aside now and then (the eyes move over it).
    - working: the eyes glance around and change size while the head stays still.
    - waiting for you: leans in toward you, eyes widening.
    - done: a slow happy bounce, eyes in a content squint.
@@ -260,14 +261,11 @@
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
-.hb-mate--alive[data-mood="idle"] .hb-mate__eyes {
-  animation-name: hb-mate-glance;
-  animation-duration: 6s;
-}
+/* The eye's two poses come from Mascot.tsx (`--hb-mate-eye-ahead`, `--hb-mate-eye-aside`). */
 .hb-mate--alive[data-mood="idle"] .hb-mate__eye {
-  animation-name: hb-mate-blink;
-  animation-duration: 4.2s;
-  animation-timing-function: linear;
+  animation-name: hb-mate-blink, hb-mate-turn;
+  animation-duration: 4.2s, 6s;
+  animation-timing-function: linear, ease-in-out;
 }
 .hb-mate--alive[data-mood="working"] .hb-mate__eyes,
 .hb-mate--alive[data-mood="working"] .hb-mate__eye {
@@ -308,16 +306,16 @@
     transform: scaleY(0.1);
   }
 }
-@keyframes hb-mate-glance {
+@keyframes hb-mate-turn {
   0%,
   40%,
   78%,
   100% {
-    translate: 0 0;
+    d: var(--hb-mate-eye-ahead);
   }
   48%,
   70% {
-    translate: 2.6px -0.6px;
+    d: var(--hb-mate-eye-aside);
   }
 }
 @keyframes hb-mate-bounce {

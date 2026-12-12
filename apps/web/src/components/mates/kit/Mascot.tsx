@@ -1,6 +1,7 @@
 // FILE: Mascot.tsx
 // Purpose: SynMate's mascots: a soft 3D body baked ahead of time into an image
-//          (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS.
+//          (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS. The eyes
+//          are the logo's (mascotEyes.ts), laid on a round head that a glance turns.
 //          No WebGL or per-frame script runs in the app.
 // Layer: SynMate kit
 // Exports: MateMascot, PebbleMascot, MascotSize, MascotMood
@@ -8,7 +9,8 @@
 import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
-import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES } from "./mascotFaces.generated";
+import { IDLE_GLANCE, mascotEyePath } from "./mascotEyes";
+import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 import { mascotImageUrl } from "./mascotImages";
 import { mascotToneKey } from "./mascotTones";
 import type { MascotMood } from "./mood";
@@ -43,6 +45,27 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
+/** An eye in the logo's shape, looking ahead. Idle also carries the pose of its glance aside,
+ * for holobot.css to turn the head to. */
+function LogoEye({
+  eye,
+  index,
+  glances,
+}: {
+  readonly eye: MascotEye;
+  readonly index: 0 | 1;
+  readonly glances: boolean;
+}) {
+  const ahead = mascotEyePath(eye, index);
+  const style = glances
+    ? ({
+        "--hb-mate-eye-ahead": `path("${ahead}")`,
+        "--hb-mate-eye-aside": `path("${mascotEyePath(eye, index, IDLE_GLANCE)}")`,
+      } as CSSProperties)
+    : undefined;
+  return <path className="hb-mate__eye" d={ahead} style={style} />;
+}
+
 /** A working eye is a round-ended curve. Shortening it to a point makes a circle.
  * A happy mate also carries the ^ ^ arcs used in the intro. */
 function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood: MascotMood }) {
@@ -53,7 +76,7 @@ function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood:
         transform={`translate(50 ${50 + FIGURE_DROP}) scale(${FIGURE_SCALE * face.fit}) translate(-50 -50)`}
       >
         <g className="hb-mate__eyes">
-          {face.eyes.map((eye) => (
+          {face.eyes.map((eye, index) => (
             <g
               key={`${eye.x}/${eye.y}`}
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
@@ -66,7 +89,7 @@ function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood:
                   strokeWidth={(20 * eye.rx) / eye.ry}
                 />
               ) : (
-                <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
+                <LogoEye eye={eye} index={index as 0 | 1} glances={mood === "idle"} />
               )}
               {mood === "happy" ? (
                 <path
@@ -156,14 +179,26 @@ export function MateMascot({
   );
 }
 
+/** The placeholder's two eyes, upright, in the logo's shape like every mascot's. */
+const PEBBLE_EYES: readonly [MascotEye, MascotEye] = [
+  { x: 44, y: 45, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
+  { x: 62, y: 43, turn: 0, cx: 0, cy: 0, rx: 5.5, ry: 10 },
+];
+
 /** A removed mate uses a neutral placeholder, without any motion. */
 export function PebbleMascot({ size }: { readonly size: MascotSize }) {
   const box = frame(size);
   return (
     <svg className={box.className} style={box.style} viewBox="0 0 100 100" aria-hidden>
       <ellipse cx="50" cy="50" rx="39" ry="35" fill="#8e8e93" />
-      <ellipse cx="44" cy="45" rx="5.5" ry="10" fill="#f6f3ee" />
-      <ellipse cx="62" cy="43" rx="5.5" ry="10" fill="#f6f3ee" />
+      {PEBBLE_EYES.map((eye, index) => (
+        <path
+          key={`${eye.x}/${eye.y}`}
+          transform={`translate(${eye.x} ${eye.y})`}
+          d={mascotEyePath(eye, index as 0 | 1)}
+          fill="#f6f3ee"
+        />
+      ))}
     </svg>
   );
 }
