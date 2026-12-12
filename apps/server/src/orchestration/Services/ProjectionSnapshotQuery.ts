@@ -150,6 +150,7 @@ export interface ProjectionManagedWorktreeThread {
   readonly deletedAt: string | null;
   readonly worktreePath: string | null;
   readonly associatedWorktreePath: string | null;
+  readonly retainOnArchive?: boolean;
 }
 
 /** Opt-in extras for thread shell reads; internal callers leave both off. */

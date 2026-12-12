@@ -179,6 +179,7 @@ import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts"
 import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
+import Migration0157 from "./Migrations/157_ParallelRuns.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -351,6 +352,7 @@ export const migrationEntries = [
   [154, "AutomationWatchGate", Migration0154],
   [155, "MateMemoryCapture", Migration0155],
   [156, "ShellSnapshotRevision", Migration0156],
+  [157, "ParallelRuns", Migration0157],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -451,7 +453,7 @@ export const findFirstMigrationLineageDivergence = (
   migrationEntries.find(([id, name]) => id <= highWaterMark && recordedNamesById.get(id) !== name);
 
 /**
- * A tracker identity that a *released* Synara build wrote for a migration whose
+ * A tracker identity that an earlier Synara build wrote for a migration whose
  * canonical ID later changed.
  *
  * v0.5.5 shipped `[54, "ProjectPullRequestPins"]`; v0.6.0 reserved 54 for the
@@ -466,7 +468,8 @@ export const findFirstMigrationLineageDivergence = (
  * does the migration Synara registers at `historicalId` *today* still need to
  * run on a database that recorded the historical identity? When it is `false`
  * the row is renamed to the canonical identity in place and nothing replays;
- * when it is `true` the row is removed so the migrator re-runs that one ID.
+ * when it is `true` the row is removed, together with the canonical rows a later
+ * release recorded above it, so the migrator re-runs that ID and everything after.
  *
  * The alias intentionally does *not* renumber the row to `currentId`: the
  * migrator gates purely on `max(migration_id)`, so moving the row to 69 would
@@ -490,6 +493,12 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     currentId: 69,
     historicalSlotRequiresRerun: false,
   },
+  ...[135, 148, 152, 153].map((historicalId) => ({
+    historicalId,
+    historicalName: "ParallelRuns",
+    currentId: 157,
+    historicalSlotRequiresRerun: true,
+  })),
 ];
 
 export type MigrationLineageAliasRepair =
@@ -520,17 +529,49 @@ export const planMigrationLineageAliasRepairs = (
     return [];
   }
 
+  const replayAliases = applicable.filter(
+    (alias) =>
+      alias.historicalSlotRequiresRerun ||
+      canonicalMigrationNamesById.get(alias.historicalId) === undefined,
+  );
+  const replayFrom = replayAliases.reduce(
+    (lowest, alias) => Math.min(lowest, alias.historicalId),
+    Number.POSITIVE_INFINITY,
+  );
+  // A slot that needs to re-run can sit below rows a later release legitimately
+  // recorded above it: the migrator gates on the high-water mark, so a database
+  // that took a generic draft slot as its top row and then upgraded kept that
+  // slot's identity while every later release ran normally. The canonical
+  // migration for the slot never ran there, so removing the row alone leaves a
+  // hole under a canonical tail, which reads as divergence and discards the
+  // whole plan. Removing the tail with it makes the tracker a prefix again and
+  // replays exactly those ids. Only a tail that is still exactly the canonical
+  // lineage qualifies; anything else is an unrelated divergence and keeps the
+  // unchanged replay/consent path.
+  const replayIds = [...recordedNamesById.keys()]
+    .filter((migrationId) => migrationId >= replayFrom)
+    .sort((left, right) => left - right);
+  const replayTailIsCanonicalLineage = replayIds.every(
+    (migrationId) =>
+      replayAliases.some((alias) => alias.historicalId === migrationId) ||
+      recordedNamesById.get(migrationId) === canonicalMigrationNamesById.get(migrationId),
+  );
+  if (!replayTailIsCanonicalLineage) {
+    return [];
+  }
+
   const repaired = new Map(recordedNamesById);
   const repairs: MigrationLineageAliasRepair[] = [];
   for (const alias of applicable) {
+    if (alias.historicalId >= replayFrom) continue;
     const canonicalName = canonicalMigrationNamesById.get(alias.historicalId);
-    if (alias.historicalSlotRequiresRerun || canonicalName === undefined) {
-      repaired.delete(alias.historicalId);
-      repairs.push({ kind: "remove", migrationId: alias.historicalId });
-      continue;
-    }
+    if (canonicalName === undefined) return [];
     repaired.set(alias.historicalId, canonicalName);
     repairs.push({ kind: "rename", migrationId: alias.historicalId, name: canonicalName });
+  }
+  for (const migrationId of replayIds) {
+    repaired.delete(migrationId);
+    repairs.push({ kind: "remove", migrationId });
   }
 
   const highWaterMark = Math.max(...repaired.keys(), 0);
@@ -559,7 +600,7 @@ export const planMigrationLineageAliasRepairs = (
  * {@link LAST_SHARED_LINEAGE_MIGRATION_ID} is idempotent, so re-running them
  * over a legacy-evolved schema is safe and loses no data.
  *
- * Divergences caused by Synara renumbering one of its *own* released
+ * Divergences caused by Synara renumbering one of its own
  * migrations are handled first and separately, through
  * {@link MIGRATION_LINEAGE_ALIASES}: those trackers are repaired in place
  * rather than truncated, because the rows below the divergence are genuinely
