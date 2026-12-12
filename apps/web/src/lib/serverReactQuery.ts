@@ -537,21 +537,31 @@ function filterProviderUsageScope(
   );
 }
 
-// Settings refreshes the full batch. Replace both scopes, including newly empty ones.
+function providerUsageQueryStates(queryClient: QueryClient) {
+  return (["antigravity", "other"] as const).map((scope) => {
+    const queryKey = serverQueryKeys.scopedProviderUsage(scope);
+    return { scope, queryKey, state: queryClient.getQueryState(queryKey) };
+  });
+}
+
+export async function refreshProviderUsage(queryClient: QueryClient) {
+  const queries = providerUsageQueryStates(queryClient);
+  const data = await fetchAllProviderUsage({ forceRefresh: true });
+  setProviderUsageQueryData(queryClient, data, queries);
+}
+
 export function setProviderUsageQueryData(
   queryClient: QueryClient,
   data: readonly ServerProviderUsageSnapshot[],
+  queries = providerUsageQueryStates(queryClient),
 ) {
-  // A poll started before the refresh must not overwrite the newer snapshots.
-  void queryClient.cancelQueries({ queryKey: serverQueryKeys.allProviderUsage() });
-  queryClient.setQueryData(
-    serverQueryKeys.scopedProviderUsage("antigravity"),
-    filterProviderUsageScope(data, "antigravity"),
-  );
-  queryClient.setQueryData(
-    serverQueryKeys.scopedProviderUsage("other"),
-    filterProviderUsageScope(data, "other"),
-  );
+  for (const { scope, queryKey, state } of queries) {
+    // A sign-in or reset can start a newer read while the full batch is pending.
+    // Only replace scopes that stayed unchanged, including newly empty ones.
+    if (queryClient.getQueryState(queryKey) !== state) continue;
+    void queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData(queryKey, filterProviderUsageScope(data, scope));
+  }
 }
 
 export async function consumeCodexResetCredit(input: ServerConsumeCodexResetCreditInput) {
@@ -694,13 +704,13 @@ export function useAllProviderUsage(enabled = true) {
   const antigravity = useQuery(
     serverAllProviderUsageQueryOptions({ enabled, scope: "antigravity" }),
   );
-  const data = useMemo(
-    () =>
-      other.data || antigravity.data
-        ? [...(other.data ?? []), ...(antigravity.data ?? [])]
-        : undefined,
-    [other.data, antigravity.data],
-  );
+  const data = useMemo(() => {
+    if (!other.data && !antigravity.data) return undefined;
+    return [...(other.data ?? []), ...(antigravity.data ?? [])].map((snapshot) => {
+      const failed = snapshot.provider === "antigravity" ? antigravity.isError : other.isError;
+      return failed ? { ...snapshot, stale: true } : snapshot;
+    });
+  }, [other.data, other.isError, antigravity.data, antigravity.isError]);
   return {
     data,
     isPending: other.isPending || antigravity.isPending,

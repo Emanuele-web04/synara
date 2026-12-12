@@ -39,9 +39,8 @@ import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import { RotateCcwIcon, TriangleAlertIcon } from "~/lib/icons";
 import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
 import {
-  fetchAllProviderUsage,
+  refreshProviderUsage,
   serverSettingsQueryOptions,
-  setProviderUsageQueryData,
   useAllProviderUsage,
 } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
@@ -255,12 +254,7 @@ export function ProviderUsageSettingsPanel() {
   const railUsageFull = railUsageInstanceIds.length >= MAX_RAIL_USAGE_ACCOUNTS;
   const usageQuery = useAllProviderUsage();
   const refreshMutation = useMutation({
-    mutationFn: () => fetchAllProviderUsage({ forceRefresh: true }),
-    onSuccess: (data) => {
-      // The batch owns account membership. Keeping omitted previous snapshots
-      // would restore accounts that were removed or disabled since the last fetch.
-      setProviderUsageQueryData(queryClient, data);
-    },
+    mutationFn: () => refreshProviderUsage(queryClient),
   });
 
   // Use the live payload only. Inventing error placeholders for omitted providers
