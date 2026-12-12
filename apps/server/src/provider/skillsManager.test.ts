@@ -644,6 +644,8 @@ describe("importSkill", () => {
 });
 
 describe("skill name validation", () => {
+  // "../escape" is refused by parseSkillRelativePath's dot-segment rule, not by the
+  // name check, so it does not prove the check exists; the other six do.
   const invalidNames = ["MySkill", "my skill", "_lead", "-lead", "", "team/My Skill", "../escape"];
 
   it("refuses an invalid name on create without touching the filesystem", async () => {

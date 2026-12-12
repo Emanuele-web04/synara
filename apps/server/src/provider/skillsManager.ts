@@ -458,6 +458,11 @@ async function moveEntryToTrash(input: {
  * The contract's name rule, enforced before any filesystem effect. Only writers
  * that create a skill folder call this: discovery still lists and reads skills
  * from foreign roots, whose names the manager does not own.
+ *
+ * Only the last segment is checked, deliberately. Skills may sit one namespace
+ * deep (`<root>/skills-sh/find-skills`), and that leading segment is a grouping
+ * label the caller chooses, not a skill name; a target like `my-team/my-skill`
+ * therefore creates the `my-team` directory the caller asked for.
  */
 function assertValidSkillName(relativePath: string): void {
   const name = relativePath.split(supportsPosixPermissions() ? /\//u : /[\\/]/u).at(-1) ?? "";
