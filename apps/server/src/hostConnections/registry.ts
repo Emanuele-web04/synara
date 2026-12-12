@@ -48,6 +48,7 @@ interface Attachment {
   readonly client?: WsBootstrapNegotiateInput;
   replacementFor?: string;
   local?: RelaySocket;
+  renewal?: NodeJS.Timeout;
   detach?: () => void;
 }
 /** 1006 and 1015 cannot be sent to the renderer, so the browser sees them as 1001. */
@@ -380,16 +381,16 @@ export class HostConnectionRegistry {
     const localClosed = () => this.closeAttachment(id, 1000, "Renderer detached");
     // Renewal replaces the stream and forces resubscription. In-flight commands
     // fail with an uncertain outcome; nothing in this layer replays their bytes.
-    const renewal = setTimeout(
+    entry.renewal = setTimeout(
       () => {
         void this.replaceAuthorization(entry);
       },
       Math.max(1, entry.session.credentialExpiresAtSeconds * 1000 - Date.now() - 45_000),
     );
-    renewal.unref();
+    entry.renewal.unref();
     entry.local = local;
     entry.detach = () => {
-      clearTimeout(renewal);
+      clearTimeout(entry.renewal);
       local.off("message", toRemote);
       local.off("close", localClosed);
       stopResponses();
@@ -416,7 +417,22 @@ export class HostConnectionRegistry {
       this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
     } catch {
       /* The reconnect path classifies the failure; no command is replayed. */
+      // An armed fence still owes this attachment its renewal.
+      this.renewWhenFenceClears(entry);
     }
+  }
+
+  /** A fence outlives the renewal deadline; the owed renewal waits for it to clear. */
+  private renewWhenFenceClears(entry: Attachment): void {
+    const desired = this.#desired.get(entry.hostId);
+    if (!desired || !this.#attachments.has(entry.id)) return;
+    if (desired.retryAt <= Date.now()) return;
+    clearTimeout(entry.renewal);
+    entry.renewal = setTimeout(
+      () => void this.replaceAuthorization(entry),
+      desired.retryAt - Date.now(),
+    );
+    entry.renewal.unref();
   }
 
   remove(hostId: string, code = 1000, reason = "disconnected"): boolean {
