@@ -34,7 +34,7 @@ decoration pauses while its chat is hidden.
 ## The main surfaces
 
 - **Sidebar** — projects, spaces, tasks, and activity requiring attention. The rail
-  is a fixed column of icon tabs for Home, Spaces, Tasks, Code review, Canvas, Automations, Hubs, and
+  is a fixed column of icon tabs for Home, Tasks, Code review, Canvas, Automations, Hubs, and
   Settings, with the thread panel beside it and the route shown as a card inset from the window.
   The Activity view (the bell, `mod+alt+u`) leads with **Priority**: every chat waiting on an
   answer, then unseen finished or failed work, then running chats, with no cap. Rows keep their
@@ -48,10 +48,18 @@ decoration pauses while its chat is hidden.
   across saved chats, including chats not recently opened. Archived, deleted, and subagent
   chats stay out of message results. Every search word must match the message body;
   the server returns at most 50 hits with short excerpts. Message matching ignores ASCII letter case.
+  **Spaces** are optional. Turn them on in **Settings → Layout → Sidebar → Enable spaces**.
+  Profiles with existing spaces keep them enabled unless explicitly switched off.
+  Choose **All projects**, **Unassigned**, or a named space above the projects list. Drag a
+  project onto the selector and drop it on a destination, or use the project menu. Create
+  and manage spaces from the same selector. Search always covers all spaces.
+  Each window remembers the last chat in each space. Pins within a space are local to
+  this device. **All projects** and the disabled view use global pins. Turning spaces off
+  shows local and connected projects together and preserves their assignments.
   Archiving the open thread or marking it **Done** opens the most recently used unfinished chat
   in the active Space, ordered by its last human message (or creation time). The **Chats** list
   and a Hub's own folder belong to no Space, so their chats count in every Space. A Hub thread in
-  a linked repository follows that repository's Space. With **Void** selected, only projects not
+  a linked repository follows that repository's Space. With **Unassigned** selected, only projects not
   filed in any Space count. If none remains, New thread reopens an unsent draft.
   Actions on other threads keep the current chat open.
   Both Archive and Done offer an **Undo** toast; undoing an action on the open thread returns to it.

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ProjectId,
+  SpaceId,
   type FilesystemBrowseInput,
   type FilesystemBrowseResult,
 } from "@synara/contracts";
@@ -65,6 +66,34 @@ afterEach(() => {
   sessionStorage.clear();
   appHistory.replace("/");
   vi.restoreAllMocks();
+});
+
+it("ignores a saved destination when spaces are disabled", async () => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  const id = SpaceId.makeUnsafe("personal");
+  const createdAt = "2026-10-02T10:00:00.000Z";
+  await render(
+    <CreateProjectDialog
+      open
+      githubProvisioningAvailable
+      spacesEnabled={false}
+      spaces={[
+        { id, name: "Personal", icon: "bag", sortOrder: 0, createdAt, updatedAt: createdAt },
+      ]}
+      activeSpaceId={id}
+      defaultCloneParent="/workspace"
+      onOpenChange={vi.fn()}
+      onSubmit={onSubmit}
+    />,
+  );
+  await expect.element(page.getByLabelText("Project name", { exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: /new space/i }).elements()).toHaveLength(0);
+  expect(page.getByText("Personal", { exact: true }).elements()).toHaveLength(0);
+  await page.getByRole("button", { name: "Source folder", exact: true }).click();
+  await page.getByRole("button", { name: "Use folder" }).click();
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  expect(onSubmit.mock.calls[0]?.[0].spaceId).toBeNull();
 });
 
 describe("CreateProjectDialog GitHub source", () => {

@@ -24,6 +24,7 @@ import { PlusIcon, XIcon, FolderIcon } from "~/lib/icons";
 import { getLocalFoldersGroupLabel } from "~/lib/localFoldersGroupLabel";
 import type { ProjectAppearance } from "~/lib/projectAppearance";
 import { groupItemsBySpace, spaceDisplayName } from "~/lib/spaceGrouping";
+import { useSpacesEnabled } from "~/hooks/useSpacesEnabled";
 import { useVoidSpace } from "~/voidSpaceStore";
 import { cn } from "~/lib/utils";
 import { ProjectSidebarIcon } from "../ProjectSidebarIcon";
@@ -183,6 +184,8 @@ export const ProjectPicker = memo(function ProjectPicker({
   const spaces = useStore((state) => state.spaces);
   const activeSpaceId = useSpacesUiStore((state) => state.activeSpaceId);
   const voidSpace = useVoidSpace();
+  const spacesEnabled = useSpacesEnabled();
+  const allProjects = useSpacesUiStore((state) => state.allProjects);
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -200,7 +203,7 @@ export const ProjectPicker = memo(function ProjectPicker({
     const seen = new Set<string>();
     const nextOptions: ActiveFolderOption[] = [];
     const getSpaceName = (spaceId: SpaceId | null) =>
-      spaceDisplayName(spaceId, spaces, voidSpace, t);
+      spacesEnabled ? spaceDisplayName(spaceId, spaces, voidSpace, t) : "";
 
     for (const project of projects.filter((project) => project.kind === "project")) {
       const folderName = basenameOfPath(project.cwd) ?? project.folderName ?? project.name;
@@ -233,8 +236,8 @@ export const ProjectPicker = memo(function ProjectPicker({
       nextOptions.unshift({
         projectId: null,
         appearance: null,
-        spaceId: activeSpaceId,
-        spaceName: getSpaceName(activeSpaceId),
+        spaceId: allProjects ? null : activeSpaceId,
+        spaceName: getSpaceName(allProjects ? null : activeSpaceId),
         cwd: selectedWorkspaceRoot,
         primaryLabel: selectedFolderName,
         secondaryLabel: selectedWorkspaceRoot,
@@ -244,6 +247,8 @@ export const ProjectPicker = memo(function ProjectPicker({
     return nextOptions;
   }, [
     activeSpaceId,
+    allProjects,
+    spacesEnabled,
     isProjectSelectionMode,
     projects,
     selectedWorkspaceRoot,
@@ -288,12 +293,14 @@ export const ProjectPicker = memo(function ProjectPicker({
           items: matchingActiveFolderOptions,
           spaces,
           activeSpaceId,
+          spacesEnabled,
+          allProjects,
           spaceIdOf: (option) => option.spaceId,
           voidSpace,
         },
         t,
       ),
-    [activeSpaceId, matchingActiveFolderOptions, spaces, voidSpace, t],
+    [activeSpaceId, allProjects, matchingActiveFolderOptions, spaces, spacesEnabled, voidSpace, t],
   );
   const filteredActiveFolderOptions = useMemo(
     () => filteredActiveFolderGroups.flatMap((group) => group.items),
@@ -749,15 +756,17 @@ export const ProjectPicker = memo(function ProjectPicker({
                 <Fragment key={group.key}>
                   {groupIndex > 0 ? <ComboboxSeparator /> : null}
                   <ComboboxGroup>
-                    <ComboboxGroupLabel
-                      className={cn(
-                        PICKER_PANEL_GROUP_LABEL_CLASS_NAME,
-                        "flex items-center gap-1.5",
-                      )}
-                    >
-                      <SpaceIcon icon={group.icon} className="size-3 shrink-0" />
-                      <span className="min-w-0 truncate">{group.label}</span>
-                    </ComboboxGroupLabel>
+                    {spacesEnabled ? (
+                      <ComboboxGroupLabel
+                        className={cn(
+                          PICKER_PANEL_GROUP_LABEL_CLASS_NAME,
+                          "flex items-center gap-1.5",
+                        )}
+                      >
+                        <SpaceIcon icon={group.icon} className="size-3 shrink-0" />
+                        <span className="min-w-0 truncate">{group.label}</span>
+                      </ComboboxGroupLabel>
+                    ) : null}
                     {group.items.map((folder, index) =>
                       renderActiveFolderOption(folder, precedingOptionCount + index),
                     )}

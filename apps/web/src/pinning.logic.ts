@@ -49,6 +49,19 @@ export function pinId<TId extends string>(
   return { pinnedIds: [id, ...normalized], changed: true, rejected: false };
 }
 
+/**
+ * The all-projects view shows every pin: a project pinned inside any space stays
+ * pinned when spaces are turned off, so the general view reads the union rather
+ * than the space-less list alone.
+ */
+export function unionPinnedProjectIds<TId extends string>(
+  pinnedIds: readonly TId[],
+  pinnedBySpace: Readonly<Record<string, readonly TId[]>>,
+  options?: { maxCount?: number },
+): TId[] {
+  return normalizePinnedIds([...pinnedIds, ...Object.values(pinnedBySpace).flat()], options);
+}
+
 export function unpinId<TId extends string>(ids: readonly TId[], id: TId): PinLimitResult<TId> {
   const normalized = normalizePinnedIds(ids);
   const pinnedIds = normalized.filter((candidate) => candidate !== id);

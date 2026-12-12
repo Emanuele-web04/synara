@@ -7,10 +7,19 @@
 //      8k-line component.
 
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { SidebarThreadSortOrder } from "../appSettings";
+import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
+import { openWorkspacePath } from "../lib/hosts/workspaceCommands";
+import {
+  readAvailableWorkspaceNavigation,
+  useWorkspaceSessions,
+  type WorkspaceSession,
+} from "../lib/hosts/workspaceSessions";
+import { checkoutKey } from "../lib/projectCatalog/model";
+import { useRemoteProjectSpacesStore } from "../remoteProjectSpacesStore";
 import { spaceKey, toSpaceIconName } from "../lib/spaceGrouping";
 import { resolveSpaceSelectionTarget } from "../lib/spaceNavigation";
 import {
@@ -54,6 +63,31 @@ function spaceOrderMatches(
   );
 }
 
+// A controller assigns remote checkouts independently of the host's own spaces.
+function resolveRemoteChat(
+  sessions: readonly WorkspaceSession[],
+  assignments: Readonly<Record<string, SpaceId | null>>,
+  spaces: readonly Space[],
+  environmentId: string | null,
+  path: string | undefined,
+) {
+  if (!environmentId || !path) return null;
+  const session = sessions.find(
+    (entry) => entry.host.executionScope.environmentId === environmentId,
+  );
+  const summary = session?.summary;
+  if (!session || !summary) return null;
+  const thread = summary.threads.find((entry) => !entry.archivedAt && `/${entry.id}` === path);
+  // Drafts have no published thread row. Only trust the active project for this exact route.
+  if (!thread && summary.path.split("?")[0] !== path) return null;
+  const projectId = thread?.projectId ?? summary.activeProjectId;
+  const project = summary.projects.find((entry) => entry.id === projectId);
+  if (project?.section !== "projects" || project.kind === "chat") return null;
+  const saved = assignments[checkoutKey({ environmentId, projectId: project.id })];
+  const spaceId = saved && spaces.some((space) => space.id === saved) ? saved : null;
+  return { session, environmentId, threadId: thread?.id, projectId: project.id, spaceId };
+}
+
 export function useSpacesController(input: {
   /** Ordinary (space-assignable) projects; computed by Sidebar because its own memos need it too. */
   ordinarySpaceProjects: readonly Project[];
@@ -86,6 +120,13 @@ export function useSpacesController(input: {
   } = input;
 
   const navigate = useNavigate();
+  const enabled = useSpacesEnabled();
+  const sessions = useWorkspaceSessions();
+  const assignments = useRemoteProjectSpacesStore((state) => state.spaceByCheckout);
+  const remoteSearch = useLocation({
+    select: (location) => (location.pathname === "/remote" ? location.searchStr : null),
+  });
+  const handleSelectAllProjects = useSpacesUiStore((store) => store.setAllProjects);
   const spaces = useStore((store) => store.spaces);
   const reorderSpacesLocally = useStore((store) => store.reorderSpacesLocally);
   const threadsHydrated = useStore((store) => store.threadsHydrated);
@@ -93,8 +134,6 @@ export function useSpacesController(input: {
   const activeSpaceId = useSpacesUiStore((store) => store.activeSpaceId);
   const setActiveSpaceId = useSpacesUiStore((store) => store.setActiveSpaceId);
   const setOptimisticActiveSpaceId = useSpacesUiStore((store) => store.setOptimisticActiveSpaceId);
-  const rememberSpaceThread = useSpacesUiStore((store) => store.rememberThread);
-  const rememberSpaceProject = useSpacesUiStore((store) => store.rememberProject);
   const getLastSpaceThreadId = useSpacesUiStore((store) => store.getLastThreadId);
   const getLastSpaceProjectId = useSpacesUiStore((store) => store.getLastProjectId);
   const reconcileSpacesUi = useSpacesUiStore((store) => store.reconcile);
@@ -110,11 +149,24 @@ export function useSpacesController(input: {
     [chatWorkspaceRoot, groupsWorkspaceRoot, homeDir, studioWorkspaceRoot],
   );
 
+  const remoteParams = enabled && remoteSearch ? new URLSearchParams(remoteSearch) : null;
+  const remote = remoteParams
+    ? resolveRemoteChat(
+        sessions,
+        assignments,
+        spaces,
+        remoteParams.get("environment"),
+        remoteParams.get("path")?.split("?")[0],
+      )
+    : null;
   const routeSpaceProject =
     isOnKanban && routeProjectId ? (projectById.get(routeProjectId) ?? null) : activeRouteProject;
-  const routeSpaceContext = isOrdinarySpaceProject(routeSpaceProject, workspacePaths)
-    ? { projectId: routeSpaceProject.id, spaceId: routeSpaceProject.spaceId ?? null }
-    : null;
+  const routeSpaceContext =
+    remoteSearch !== null
+      ? remote
+      : isOrdinarySpaceProject(routeSpaceProject, workspacePaths)
+        ? { projectId: routeSpaceProject.id, spaceId: routeSpaceProject.spaceId ?? null }
+        : null;
   const routeSpaceProjectId = routeSpaceContext?.projectId ?? null;
   const routeSpaceId = routeSpaceContext ? routeSpaceContext.spaceId : undefined;
 
@@ -124,6 +176,16 @@ export function useSpacesController(input: {
   );
 
   useEffect(() => {
+    if (!enabled) {
+      setSpaceEditorState(null);
+      setSpaceProjectPickerTargetId(null);
+      // A deleted final space can disable the feature automatically. Clear stale
+      // selection only after the server snapshot arrives, never on first paint.
+      if (threadsHydrated && activeSpaceId && !spaces.some((space) => space.id === activeSpaceId)) {
+        handleSelectAllProjects();
+      }
+      return;
+    }
     if (!threadsHydrated) return;
     reconcileSpacesUi({
       activeSpaceIds: new Set(spaces.map((space) => space.id)),
@@ -138,6 +200,9 @@ export function useSpacesController(input: {
       ),
     });
   }, [
+    activeSpaceId,
+    enabled,
+    handleSelectAllProjects,
     ordinarySpaceProjects,
     reconcileSpacesUi,
     shellSnapshotSequence,
@@ -147,38 +212,13 @@ export function useSpacesController(input: {
   ]);
 
   useRouteSpaceSync({
+    enabled,
+    environmentId: remote?.environmentId,
     isOnKanban,
     routeProjectId: routeSpaceProjectId,
     routeSpaceId,
-    routeThreadId,
+    routeThreadId: remote?.threadId ?? routeThreadId,
   });
-
-  const selectSpaceForNavigation = useCallback(
-    (spaceId: SpaceId | null) => {
-      setActiveSpaceId(spaceId);
-    },
-    [setActiveSpaceId],
-  );
-
-  // Bookmark the context being left so returning to that space restores it.
-  const rememberDepartingSpaceContext = useCallback(() => {
-    const currentRouteSpaceProject =
-      isOnKanban && routeProjectId ? (projectById.get(routeProjectId) ?? null) : activeRouteProject;
-    if (routeThreadId && isOrdinarySpaceProject(currentRouteSpaceProject, workspacePaths)) {
-      rememberSpaceThread(currentRouteSpaceProject.spaceId ?? null, routeThreadId);
-    } else if (isOnKanban && isOrdinarySpaceProject(currentRouteSpaceProject, workspacePaths)) {
-      rememberSpaceProject(currentRouteSpaceProject.spaceId ?? null, currentRouteSpaceProject.id);
-    }
-  }, [
-    activeRouteProject,
-    isOnKanban,
-    projectById,
-    rememberSpaceProject,
-    rememberSpaceThread,
-    routeProjectId,
-    routeThreadId,
-    workspacePaths,
-  ]);
 
   /**
    * Switch spaces without restoring the target space's last context. Used when the
@@ -189,20 +229,38 @@ export function useSpacesController(input: {
     (spaceId: SpaceId | null) => {
       // Read the live value so an async create flow can roll back a provisional
       // selection with the same callback instance it used to select it.
-      if (spaceId === useSpacesUiStore.getState().activeSpaceId) return;
-      rememberDepartingSpaceContext();
-      selectSpaceForNavigation(spaceId);
+      const selection = useSpacesUiStore.getState();
+      if (!enabled || selection.allProjects || spaceId === selection.activeSpaceId) return;
+      setActiveSpaceId(spaceId);
     },
-    [rememberDepartingSpaceContext, selectSpaceForNavigation],
+    [enabled, setActiveSpaceId],
   );
 
   const handleSelectSpace = useCallback(
     (spaceId: SpaceId | null) => {
-      if (spaceId === activeSpaceId) return;
+      const selection = useSpacesUiStore.getState();
+      if (!enabled || (!selection.allProjects && spaceId === activeSpaceId)) return;
 
-      rememberDepartingSpaceContext();
+      setActiveSpaceId(spaceId);
 
-      selectSpaceForNavigation(spaceId);
+      const remembered = selection.lastThreadIdBySpace[spaceKey(spaceId)];
+      if (remembered && typeof remembered !== "string") {
+        const target = resolveRemoteChat(
+          sessions,
+          assignments,
+          spaces,
+          remembered.environmentId,
+          `/${remembered.threadId}`,
+        );
+        if (
+          target?.threadId &&
+          target.spaceId === spaceId &&
+          readAvailableWorkspaceNavigation(target.session)
+        ) {
+          openWorkspacePath(target.session, `/${target.threadId}`);
+          return;
+        }
+      }
 
       const target = resolveSpaceSelectionTarget({
         spaceId,
@@ -245,13 +303,16 @@ export function useSpacesController(input: {
     [
       activateThreadFromSidebarIntent,
       activeSpaceId,
+      assignments,
+      enabled,
+      sessions,
+      spaces,
       getLastSpaceProjectId,
       getLastSpaceThreadId,
       navigate,
       ordinarySpaceProjects,
       projectById,
-      rememberDepartingSpaceContext,
-      selectSpaceForNavigation,
+      setActiveSpaceId,
       sidebarThreadAttentionFirst,
       sidebarThreadSortOrder,
       sidebarThreads,
@@ -307,7 +368,7 @@ export function useSpacesController(input: {
         }
 
         if (activeRouteProjectId === projectId || (isOnKanban && routeProjectId === projectId)) {
-          selectSpaceForNavigation(spaceId);
+          setActiveSpaceId(spaceId);
           setOptimisticActiveSpaceId(spaceId, sequence);
         }
         return;
@@ -322,7 +383,7 @@ export function useSpacesController(input: {
       handleSelectSpace,
       isOnKanban,
       routeProjectId,
-      selectSpaceForNavigation,
+      setActiveSpaceId,
       setOptimisticActiveSpaceId,
       setVoidSpace,
       spaceEditorState,
@@ -335,12 +396,12 @@ export function useSpacesController(input: {
       const api = readNativeApi();
       const space = spaces.find((candidate) => candidate.id === spaceId);
       if (!api || !space) return;
-      const projectCount = ordinarySpaceProjects.filter(
-        (project) => (project.spaceId ?? null) === spaceId,
-      ).length;
+      const projectCount =
+        ordinarySpaceProjects.filter((project) => (project.spaceId ?? null) === spaceId).length +
+        Object.values(assignments).filter((id) => id === spaceId).length;
       const confirmed = await api.dialogs.confirm(
         projectCount > 0
-          ? `Delete “${space.name}”?\n\n${projectCount} project${projectCount === 1 ? "" : "s"} will move to Void.`
+          ? `Delete “${space.name}”?\n\n${projectCount} project${projectCount === 1 ? "" : "s"} will move to ${voidSpace.name}.`
           : `Delete “${space.name}”?`,
       );
       if (!confirmed) return;
@@ -353,8 +414,8 @@ export function useSpacesController(input: {
       try {
         await deleteSpace({ api, spaceId });
         if (activeSpaceId === spaceId) {
-          selectSpaceForNavigation(null);
-          if (!isOrdinarySpaceProject(activeContextProject, workspacePaths)) {
+          setActiveSpaceId(null);
+          if (!remote && !isOrdinarySpaceProject(activeContextProject, workspacePaths)) {
             // Same explicit landing as an empty-Space switch: we just selected Void, so the
             // restore must not reopen a thread that files into some other Space.
             void navigate({ to: "/", search: { space: spaceKey(null) } });
@@ -371,36 +432,18 @@ export function useSpacesController(input: {
     [
       activeRouteProject,
       activeSpaceId,
+      assignments,
       isOnKanban,
       navigate,
       ordinarySpaceProjects,
       projectById,
+      remote,
       routeProjectId,
-      selectSpaceForNavigation,
+      setActiveSpaceId,
       spaces,
+      voidSpace.name,
       workspacePaths,
     ],
-  );
-
-  const handleRenameSpace = useCallback(async (space: Space, name: string) => {
-    const api = readNativeApi();
-    if (!api || space.name === name) return;
-    try {
-      await updateSpace({ api, spaceId: space.id, name });
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: "Unable to rename space",
-        description: error instanceof Error ? error.message : "Try again.",
-      });
-    }
-  }, []);
-
-  const handleRenameVoid = useCallback(
-    (name: string) => {
-      setVoidSpace({ name });
-    },
-    [setVoidSpace],
   );
 
   const handleReorderSpaces = useCallback(
@@ -454,8 +497,8 @@ export function useSpacesController(input: {
         activeRouteProjectId === projectId || (isOnKanban && routeProjectId === projectId);
       try {
         await moveProjectToSpace({ api, projectId, spaceId });
-        if (movesTheRoutedProject) {
-          selectSpaceForNavigation(spaceId);
+        if (movesTheRoutedProject && !useSpacesUiStore.getState().allProjects) {
+          setActiveSpaceId(spaceId);
         }
       } catch (error) {
         toastManager.add({
@@ -471,7 +514,7 @@ export function useSpacesController(input: {
       onCloseProjectContextMenu,
       projectById,
       routeProjectId,
-      selectSpaceForNavigation,
+      setActiveSpaceId,
     ],
   );
 
@@ -533,10 +576,9 @@ export function useSpacesController(input: {
     openSpaceProjectPicker,
     closeSpaceProjectPicker,
     handleSelectSpace,
+    handleSelectAllProjects,
     handleSelectSpaceForIncomingProject,
     handleReorderSpaces,
-    handleRenameSpace,
-    handleRenameVoid,
     resetVoidSpace,
     handleDeleteSpace,
     handleMoveProjectToSpace,

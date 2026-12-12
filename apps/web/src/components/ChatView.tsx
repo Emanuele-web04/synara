@@ -263,7 +263,8 @@ import { useIsMateProject } from "../mates/mateHubs";
 import { useMateRuleAction } from "./mates/thread/useMateRuleOffer";
 import { useCreateProjectDialogStore } from "../createProjectDialogStore";
 import { useLatestProjectStore } from "../latestProjectStore";
-import { useSpacesUiStore } from "../spacesUiStore";
+import { resolveSpacesEnabled } from "~/hooks/useSpacesEnabled";
+import { readActiveSpaceId, useSpacesUiStore } from "../spacesUiStore";
 import { isOrdinarySpaceProject } from "../lib/spaces";
 import { resolveLatestProjectTargetIdWithFallback } from "../lib/projectShortcutTargets";
 import {
@@ -5921,10 +5922,13 @@ export default function ChatView({
   const onNewThreadFromHeader = useStableCallback(() => {
     const state = useStore.getState();
     if (!state.threadsHydrated) return;
-    const spaceId = useSpacesUiStore.getState().activeSpaceId;
+    const { allProjects } = useSpacesUiStore.getState();
+    const activeSpaceId = readActiveSpaceId();
+    const showAllProjects =
+      allProjects || !resolveSpacesEnabled(settings.spacesEnabled, state.spaces);
     const projects = state.projects.filter(
       (project) =>
-        (project.spaceId ?? null) === spaceId &&
+        (showAllProjects || (project.spaceId ?? null) === activeSpaceId) &&
         isOrdinarySpaceProject(project, useWorkspacePathsStore.getState()),
     );
     const currentProjectId = projects.find((project) => project.id === activeProject?.id)?.id;

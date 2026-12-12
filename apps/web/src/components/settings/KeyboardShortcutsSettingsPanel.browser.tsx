@@ -1,12 +1,15 @@
 import "../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ResolvedKeybindingRule } from "@synara/contracts";
+import { type ResolvedKeybindingRule, SpaceId } from "@synara/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { MAX_CHAT_FONT_SIZE_PX } from "~/appSettings";
+import { MAX_CHAT_FONT_SIZE_PX, useAppSettings } from "~/appSettings";
+import { APP_SETTINGS_STORAGE_KEY } from "~/appSettingsStorage";
+import { useStore } from "~/store";
+import { LayoutSettingsView } from "./views/LayoutSettingsView";
 import { getAppTypographyScale } from "~/lib/appTypography";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { TooltipProvider } from "~/components/ui/tooltip";
@@ -108,3 +111,70 @@ it.each([360])(
       .toHaveTextContent("Choose the keys that run it.");
   },
 );
+
+function SidebarPreferences() {
+  const binding = useAppSettings();
+  return (
+    <>
+      <LayoutSettingsView {...binding} />
+      <KeyboardShortcutsSettingsPanel />
+    </>
+  );
+}
+
+it("shows space shortcuts only when enabled and respects existing spaces on reset", async () => {
+  const previous = localStorage.getItem(APP_SETTINGS_STORAGE_KEY);
+  const previousSpaces = useStore.getState().spaces;
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  client.setQueryData(serverQueryKeys.config(), {
+    keybindings: [binding],
+    defaultKeybindings: [binding],
+  });
+  localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+  useStore.setState({ spaces: [] });
+  const screen = await render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <SidebarPreferences />
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+  try {
+    const toggle = page.getByRole("switch", { name: "Enable spaces" });
+    const shortcut = page.getByText("Next space", { exact: true });
+    await expect.element(toggle).not.toBeChecked();
+    await expect.element(shortcut).not.toBeInTheDocument();
+    const timestamp = new Date().toISOString();
+    useStore.setState({
+      spaces: [
+        {
+          id: SpaceId.makeUnsafe("work"),
+          name: "Work",
+          icon: "bag",
+          sortOrder: 0,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ],
+    });
+    await expect.element(toggle).toBeChecked();
+    await expect.element(shortcut).toBeVisible();
+    await toggle.click();
+    await expect.element(shortcut).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(APP_SETTINGS_STORAGE_KEY) ?? "{}").spacesEnabled).toBe(
+      false,
+    );
+    await page.getByRole("button", { name: "Reset Enable spaces to default" }).click();
+    await expect.element(toggle).toBeChecked();
+    await expect.element(shortcut).toBeVisible();
+    expect(
+      JSON.parse(localStorage.getItem(APP_SETTINGS_STORAGE_KEY) ?? "{}").spacesEnabled,
+    ).toBeUndefined();
+  } finally {
+    await screen.unmount();
+    client.clear();
+    useStore.setState({ spaces: previousSpaces });
+    if (previous === null) localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+    else localStorage.setItem(APP_SETTINGS_STORAGE_KEY, previous);
+  }
+});
