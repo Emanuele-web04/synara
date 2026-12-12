@@ -6138,6 +6138,74 @@ describe("collab child conversation routing", () => {
     );
   });
 
+  it("drops a repeated start and a replayed completion for a parent turn", () => {
+    const { manager, context, emitEvent, updateSession } = createCollabNotificationHarness();
+    const started = {
+      method: "turn/started",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent" } },
+    };
+    const completed = {
+      method: "turn/completed",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent", status: "completed" } },
+    };
+    const emittedMethods = () =>
+      emitEvent.mock.calls.map(([event]) => (event as { method: string }).method);
+
+    handleServerNotificationForTest(manager, context, started);
+    handleServerNotificationForTest(manager, context, started);
+    handleServerNotificationForTest(manager, context, completed);
+    // A warm resume can replay the same lines on this transport.
+    handleServerNotificationForTest(manager, context, completed);
+    handleServerNotificationForTest(manager, context, started);
+
+    expect(emittedMethods()).toEqual(["turn/started", "turn/completed"]);
+    expect(
+      updateSession.mock.calls.filter(
+        ([, patch]) => (patch as { status?: string }).status === "running",
+      ),
+    ).toHaveLength(1);
+    expect(updateSession).toHaveBeenLastCalledWith(
+      context,
+      expect.objectContaining({ status: "ready" }),
+    );
+  });
+
+  it("settles a parent turn with the completion that follows a fatal error", () => {
+    const { manager, context, updateSession } = createCollabNotificationHarness();
+    const settlingUpdates = () =>
+      updateSession.mock.calls.filter(
+        ([, patch]) =>
+          "activeTurnId" in (patch as object) &&
+          (patch as { activeTurnId?: string }).activeTurnId === undefined,
+      );
+
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/started",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent" } },
+    });
+    handleServerNotificationForTest(manager, context, {
+      method: "error",
+      params: {
+        threadId: "provider_parent",
+        turnId: "turn_parent",
+        error: { message: "The model provider returned an unexpected failure." },
+        willRetry: false,
+      },
+    });
+    expect(updateSession).toHaveBeenLastCalledWith(
+      context,
+      expect.objectContaining({ status: "error" }),
+    );
+    expect(settlingUpdates()).toHaveLength(0);
+
+    handleServerNotificationForTest(manager, context, {
+      method: "turn/completed",
+      params: { threadId: "provider_parent", turn: { id: "turn_parent", status: "failed" } },
+    });
+
+    expect(settlingUpdates()).toHaveLength(1);
+  });
+
   it("forwards child lifecycle notifications when only the provider parent is known", () => {
     const { manager, context, emitEvent, updateSession } = createCollabNotificationHarness();
     context.collabReceiverParents.set("child_provider_1", "provider_parent");

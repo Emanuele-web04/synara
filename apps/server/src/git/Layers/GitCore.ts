@@ -1371,18 +1371,25 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // `git remote get-url` exits 2 for a remote that is not configured, which is
     // the only answer that proves a remote is gone. Any other failure proves
     // nothing, so callers must treat "unknown" as "still there".
+    // "wait" queues for a Git read slot. "skip-when-busy" answers "unknown" while
+    // the slots are busy, which only a background refresh can afford: a caller
+    // that picks a remote from the answer would treat a busy Git as "origin".
     const remotePresence = (
       cwd: string,
       remoteName: string,
       operation: string,
-    ): Effect.Effect<"present" | "missing" | "unknown", GitCommandError> =>
-      tryExecute({
+      admission: "wait" | "skip-when-busy",
+    ): Effect.Effect<"present" | "missing" | "unknown", GitCommandError> => {
+      const input = {
         operation,
         cwd,
         args: ["remote", "get-url", "--", remoteName],
         allowNonZeroExit: true,
         timeoutMs: 5_000,
-      }).pipe(
+      } satisfies ExecuteGitInput;
+      return (
+        admission === "wait" ? execute(input).pipe(Effect.map(Option.some)) : tryExecute(input)
+      ).pipe(
         Effect.map((result) =>
           Option.isNone(result)
             ? ("unknown" as const)
@@ -1393,6 +1400,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 : ("unknown" as const),
         ),
       );
+    };
 
     const fetchUpstreamRefForStatus = (
       cwd: string,
@@ -1444,6 +1452,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             cacheKey.cwd,
             cacheKey.remoteName,
             "GitCore.checkStatusUpstreamRemote",
+            "skip-when-busy",
           );
           if (presence === "missing") return "missing-remote" as const;
           return yield* fetchUpstreamRefForStatus(cacheKey.cwd, cacheKey);
@@ -1532,7 +1541,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     // Only a proven absence may read as "no origin": an unanswered probe must
     // never promote another remote, because callers then target it for fetch.
     const originRemoteExists = (cwd: string): Effect.Effect<boolean, GitCommandError> =>
-      remotePresence(cwd, "origin", "GitCore.originRemoteExists").pipe(
+      remotePresence(cwd, "origin", "GitCore.originRemoteExists", "wait").pipe(
         Effect.map((presence) => presence !== "missing"),
       );
 
