@@ -54,6 +54,13 @@ to ChatGPT.
 
 ## Models, first run, and fallback
 
+- With no saved model choice, Synara offers [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+  when the helper lists it and the selected language is supported. Hex 3.7.0
+  introduced Nano. It detects 14 languages when the language is set to Auto.
+  An explicit language helps with short clips. Older helpers and unsupported
+  languages keep the language-specific recommendation. If that model is
+  already installed, Synara keeps it until Nano is installed or the user
+  selects a different model. A saved choice always takes precedence.
 - Model files are downloaded by Hex into
   `<stateDir>/hex/models` (macOS/Linux/Windows paths are Hex's own; Synara
   points `HEX_APPLICATION_SUPPORT_DIR` at its state directory so dictation never
@@ -61,10 +68,10 @@ to ChatGPT.
 - The settings screen calls `server.prepareLocalVoiceModel`, which starts the
   download in the background; `server.localVoiceStatus` reports
   `downloading`/`verifying`/`loading`/`ready`/`failed` plus byte counts, so the
-  progress bar is polled, not streamed. `server.cancelLocalVoiceDownload` aborts
-  it and leaves no partial model (Hex verifies before accepting a file).
-- `transcribe` checks that the selected model is installed before preparing
-  it. If it is missing, **Local Only** stops and **Local with ChatGPT fallback**
+  progress bar is polled. `server.cancelLocalVoiceDownload` stops the download.
+  Hex can resume partial files and verifies the full model before use.
+- `transcribe` checks that Hex reports the model as installed and verified
+  before preparing it. If setup is incomplete, **Local Only** stops and **Local with ChatGPT fallback**
   uses the cloud.
 - **On-device fails closed for every failure code**, not just the anticipated
   ones: `apps/server/src/localVoice.ts` wraps _any_ local failure in
@@ -96,7 +103,7 @@ Server-backed, so they apply to the host that transcribes:
 Vocabulary is written to `<stateDir>/hex/settings.json` before the helper
 starts, because Hex reads it once at startup and biases Parakeet through
 `transcription_bias` and Whisper/Qwen through `transcription_prompt`. Editing the
-list restarts the helper on the next clip.
+list restarts the helper on the next clip. Nano does not support vocabulary hints.
 
 Mic permission stays where it already was: `getUserMedia` in
 `apps/web/src/lib/voiceRecorder.ts` prompts on the first recording and reports a
@@ -107,24 +114,45 @@ default and could not distinguish a deliberate choice from that default.
 Those values now load as Local Only. Select **Local with ChatGPT fallback**
 in Settings to opt in again.
 
+## Dictate in another app on macOS
+
+In Settings › Chats › Dictation, choose Local Only and install a model. Use
+the composer mic to grant microphone access. Allow Accessibility in macOS
+for direct text insertion, then turn on **Dictate in other apps**. This setting
+is off by default and stays on this Mac.
+
+With a supported text field focused outside Synara, press Control + Option + D.
+Wait for the indicator to show recording. Press the shortcut again to finish
+or Escape to discard. Recording stops automatically after two minutes.
+Synara registers these shortcuts without monitoring other keystrokes.
+The indicator receives only a phase and sound level. External dictation uses
+the local desktop host and cannot fall back to cloud transcription.
+
+Synara checks the original field and selection again before insertion. If
+either changed, use **Copy transcript** in Synara. The clipboard is untouched
+until you choose to copy. Locking the screen, suspending the Mac, losing the
+indicator or quitting Synara cancels capture.
+
 ## Packaging
 
 The helper and the models are **not** in this repository:
 
 - `.gitignore` excludes `packages/hex-stt/vendor/` and `packages/hex-stt/models/`.
-- `packages/hex-stt/src/engineManifest.ts` pins Hex 3.6.1 per platform with the
-  release sha256 and size (`bun packages/hex-stt/scripts/fetch-engine.ts` downloads
-  and verifies it into `packages/hex-stt/vendor/<platform>-<arch>/`).
+- `packages/hex-stt/src/engineManifest.ts` pins Hex 3.8.1 per platform with the
+  release size and SHA-256. `bun packages/hex-stt/scripts/fetch-engine.ts`
+  verifies the helper and upstream third-party notices, then stages both
+  with the license in `packages/hex-stt/vendor/<platform>-<arch>/`.
+- On macOS the verified helper stays inside its signed bundle. A relative
+  `hex` symlink points to `Hex.app/Contents/MacOS/hex`. Copying only the
+  executable breaks signature validation. Synara launches the embedded
+  service directly, without opening the Hex interface.
 - `scripts/build-desktop-artifact.ts` copies `SYNARA_HEX_ENGINE_DIR` into
   `resources/hex/` when the release workflow sets it, and
   `apps/desktop/src/main.ts` passes `SYNARA_HEX_ENGINE` to the backend. A build
   without it still succeeds. Local dictation requires an installed helper.
 
-Download-size impact, per platform: about +41.6 MB macOS arm64 (the published
-archive's compressed size; the unpacked helper is larger inside the installed
-app), +123.6 MB Linux x64, +108.9 MB Linux arm64, +112.2 MB Windows x64, and
-+88.8 MB Windows arm64. macOS x64 has no pinned Hex helper, so that artifact
-ships without a bundled helper. Model weights add 0 MB to the bundle: the
-smallest useful model is 252 MB (SenseVoice Small), the default Parakeet
-Unified English is 731 MB, and they are downloaded after first run into the
-user's data directory.
+The pinned downloads are 45.3 MB for macOS arm64 (compressed archive),
+138.5 MB for Linux x64, 121.2 MB for Linux arm64, 123.9 MB for Windows x64
+and 97.7 MB for Windows arm64. macOS x64 has no bundled helper.
+Model weights are separate. Nano's Q8_0 download is 527,797,280 bytes
+(about 528 MB). Hex can also fetch a 1.24 MB speech detector at setup.
