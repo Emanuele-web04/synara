@@ -328,15 +328,7 @@ export class LocalTranscription {
     };
     const run = (async () => {
       try {
-        signal.throwIfAborted();
-        const resolution = await this.ensureEngine();
-        signal.throwIfAborted();
-        if (!resolution.available || !resolution.command || !this.probe?.ok) {
-          throw new LocalTranscriptionError(
-            "engine-unavailable",
-            this.probe?.detail ?? describeMissingEngine(resolution),
-          );
-        }
+        await this.requireEngine(signal);
         await this.ensureTranscriber({
           model: info.id,
           language,
@@ -347,6 +339,7 @@ export class LocalTranscription {
             this.download = progressState(info.id, progress);
           },
         });
+        signal.throwIfAborted();
         this.download = { state: "ready", model: info.id };
         this.catalog = null;
       } catch (error) {
@@ -408,15 +401,7 @@ export class LocalTranscription {
       this.options.transcribeTimeoutMs ?? DEFAULT_TRANSCRIBE_TIMEOUT_MS,
     );
     try {
-      signal.throwIfAborted();
-      const resolution = await this.ensureEngine();
-      signal.throwIfAborted();
-      if (!resolution.available || !resolution.command || !this.probe?.ok) {
-        throw new LocalTranscriptionError(
-          "engine-unavailable",
-          this.probe?.detail ?? describeMissingEngine(resolution),
-        );
-      }
+      await this.requireEngine(signal);
       const alreadyLoaded =
         this.transcriberKey === `${info.id}\u0000${language}` &&
         this.settingsSignature === vocabularySignature(vocabulary, vocabularyBoost);
@@ -503,6 +488,18 @@ export class LocalTranscription {
     return new LocalTranscriptionError(crash ? "engine-crashed" : "model-not-ready", message, {
       cause: error,
     });
+  }
+
+  private async requireEngine(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const resolution = await this.ensureEngine();
+    signal.throwIfAborted();
+    if (!resolution.available || !resolution.command || !this.probe?.ok) {
+      throw new LocalTranscriptionError(
+        "engine-unavailable",
+        this.probe?.detail ?? describeMissingEngine(resolution),
+      );
+    }
   }
 
   private async ensureTranscriber(input: {
