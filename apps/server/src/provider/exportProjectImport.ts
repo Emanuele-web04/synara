@@ -199,8 +199,16 @@ export async function discoverExportProjects(
               : [];
           })
           .toSorted();
+  let skippedFile: string | undefined;
   for (const id of ids.slice(0, limit)) {
-    const data = await readExport(sourceHome, provider, id);
+    let data;
+    try {
+      data = await readExport(sourceHome, provider, id);
+    } catch (error) {
+      if (options.externalId !== undefined) throw error;
+      skippedFile ??= id.endsWith(".jsonl") ? id : id + ".json";
+      continue;
+    }
     sessions.push({
       id,
       cwd: data.cwd,
@@ -212,7 +220,13 @@ export async function discoverExportProjects(
       ...(data.model ? { exportModel: data.model.trim() } : {}),
     });
   }
-  return { sourceHome, projects: [], sessions, truncated: ids.length > limit };
+  return {
+    sourceHome,
+    projects: [],
+    sessions,
+    truncated: ids.length > limit,
+    ...(skippedFile ? { skippedFile } : {}),
+  };
 }
 
 export async function readExportHistory(input: {

@@ -23,4 +23,6 @@ export interface NativeProjectImportCatalog {
   readonly sessions: ReadonlyArray<NativeImportSession>;
   /** Only the newest sessions up to the requested limit were read. */
   readonly truncated?: boolean;
+  /** First unreadable file during a scan. Other sessions remain selectable. */
+  readonly skippedFile?: string;
 }

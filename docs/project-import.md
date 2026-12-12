@@ -53,10 +53,12 @@ the original provider session.
    `project-import/<provider>/<account>/` (for example, `project-import/opencode/opencode/`).
 2. Put one UTF-8 file per conversation there. Use a stable name like `example-42.json` with
    1–128 letters, digits, underscores or hyphens before the extension. Keep it under 4 MiB.
-   Include only text you want copied. Remove secrets and tool output. For Pi and Oh My Pi in the Synara format,
-   include a `model` field with the configured model name alongside `title`.
+   Include only text you want copied. Remove secrets and tool output. For Pi and Oh My Pi in
+   the Synara format, include a `model` field with the configured model name alongside `title`.
 3. Refresh, review the folder and account, then select the chats to copy. The folder in
    `cwd` must be an absolute path on the server. Timestamps are in UTC, oldest first.
+   If a file cannot be read, the source shows the first skipped filename. Other valid chats
+   remain available. Fix the file and refresh to try again.
 
 ```json
 {
@@ -74,8 +76,8 @@ the original provider session.
 **Settings → Chats → Sync imported transcripts** starts off. When enabled, the server checks
 previously imported local Devin chats and transcript files at startup and every five minutes.
 Replace the same file atomically with an updated export from the same session. Keep the original
-messages and timestamps intact. Synara does not refresh the source files for you. The server adds only new messages when the entire saved
-conversation matches. Replying in Synara, rewriting the original or archiving a chat stops
+messages and timestamps intact. Synara does not refresh the source files for you. The server
+adds only new messages when the entire saved conversation matches. Replying in Synara, rewriting the original or archiving a chat stops
 updates to that chat. Turning the switch off keeps existing messages.
 
 This is one-way. New chats and projects still need selection. Codex and Claude Code copies

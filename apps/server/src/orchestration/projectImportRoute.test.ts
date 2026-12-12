@@ -455,6 +455,13 @@ describe("project import routes", () => {
     );
   });
 
+  const piMessage = (id: string, parentId: string, role: string, content: unknown) => ({
+    type: "message",
+    id,
+    parentId,
+    message: { role, content },
+  });
+
   it.each(["pi", "opencode", "opencode-legacy"] as const)(
     "imports only visible text and follows the same %s export",
     async (format) => {
@@ -477,19 +484,13 @@ describe("project import routes", () => {
       const write = (id: string, extend = false) => {
         const extra = extend ? ["more"] : [];
         if (format === "pi") {
-          const message = (id: string, parentId: string, role: string, content: unknown) => ({
-            type: "message",
-            id,
-            parentId,
-            message: { role, content },
-          });
           const entries = [
             { type: "session", version: 3, id, cwd: root },
             { type: "model_change", id: "a", parentId: null, provider: "test", modelId: "model" },
-            message("b", "a", "user", "hello"),
-            message("c", "b", "assistant", "abandoned branch"),
-            message("d", "b", "assistant", answer),
-            ...extra.map((text) => message("e", "d", "user", text)),
+            piMessage("b", "a", "user", "hello"),
+            piMessage("c", "b", "assistant", "abandoned branch"),
+            piMessage("d", "b", "assistant", answer),
+            ...extra.map((text) => piMessage("e", "d", "user", text)),
           ];
           return writeFile(
             path.join(dir, "sample.jsonl"),
@@ -527,6 +528,7 @@ describe("project import routes", () => {
         return writeFile(path.join(dir, "sample.json"), JSON.stringify(data));
       };
       await write("original");
+      await writeFile(path.join(dir, "broken.json"), "do not expose this");
       const test = harness({
         root,
         providers: [provider],
@@ -535,6 +537,9 @@ describe("project import routes", () => {
         accounts: [{ instanceId: provider, provider, catalog: nativeCatalog(root, provider) }],
       });
       const result = await Effect.runPromise(test.importProject(await test.request(provider)));
+      expect((await test.preview()).sources.find((s) => s.provider === provider)?.error).toBe(
+        "Could not import broken.json.",
+      );
       if (provider === "pi") expect(test.threads[0]?.modelSelection?.model).toBe("test/model");
       const contents = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
       expect(contents()).toEqual(["hello", "reply"]);

@@ -663,7 +663,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             .filter((member) => member.instanceId !== source.instanceId)
             .map((member) => member.displayName),
           truncated: result.catalog?.truncated === true,
-          error: result.error,
+          error: result.catalog?.skippedFile
+            ? `Could not import ${result.catalog.skippedFile}.`
+            : result.error,
           destinations: projectImportDestinations(results, source.instanceId).map(destinationView),
         };
       }),
