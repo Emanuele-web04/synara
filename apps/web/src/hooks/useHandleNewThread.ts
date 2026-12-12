@@ -241,7 +241,10 @@ export function useHandleNewThread() {
       const draft = useComposerDraftStore.getState().draftsByThreadId[threadId] ?? null;
       const stickyProviderInstanceId = draft?.activeProvider ?? null;
       // Availability can change a recommendation, never a saved account pick.
-      if (stickyProviderInstanceId && draft?.modelSelectionByProvider[stickyProviderInstanceId])
+      if (
+        stickyProviderInstanceId &&
+        draft?.modelSelectionByProvider[stickyProviderInstanceId]?.instanceId
+      )
         return;
       const stickyProvider = stickyProviderInstanceId
         ? resolveProviderForInstanceId(stickyProviderInstanceId)
