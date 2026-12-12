@@ -625,6 +625,31 @@ description: Direct Pi markdown skill
     expect(twins).toHaveLength(1);
     expect(twins[0]?.path).toContain(path.join("skills", "alpha"));
   });
+
+  it("keeps the project copy of a shared name and records that a global copy exists", async () => {
+    // Project roots are scanned first, so the project copy wins the dedupe. The
+    // evicted global copy must not vanish from the record: visibility decisions for
+    // the surviving copy still have to know it exists.
+    const cwd = path.join(root, "repo");
+    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
+    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
+
+    const skills = await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir });
+
+    const surviving = skills.filter((skill) => skill.name === "everywhere");
+    expect(surviving).toHaveLength(1);
+    expect(surviving[0]?.scope).toBe("project");
+    expect(surviving[0]?.hasGlobalCopy).toBe(true);
+  });
+
+  it("leaves a project-only skill without a global shadow", async () => {
+    const cwd = path.join(root, "repo");
+    await writeSkill(path.join(cwd, ".synara", "skills", "local-only"), "local-only", "Local");
+
+    const skills = await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir });
+
+    expect(skills.find((skill) => skill.name === "local-only")?.hasGlobalCopy).toBeUndefined();
+  });
 });
 
 describe("mergeSkillsIntoCatalog", () => {
@@ -683,5 +708,23 @@ describe("filterHiddenSkills", () => {
     expect(
       filterHiddenSkills(projectOnly, { settings: settings(["local-only"]), cwd: "/repo" }),
     ).toHaveLength(1);
+  });
+
+  it("applies a global hide to the project copy that shadowed the global copy", () => {
+    // The merged catalogue holds one entry per name, so the surviving project copy
+    // carries the fact that a global copy exists; a global hide reaches it.
+    const shadowed: ProviderSkillDescriptor[] = [
+      {
+        name: "everywhere",
+        path: "/tmp/p/everywhere/SKILL.md",
+        enabled: true,
+        scope: "project",
+        hasGlobalCopy: true,
+      },
+    ];
+    expect(
+      filterHiddenSkills(shadowed, { settings: settings(["everywhere"]), cwd: "/repo" }),
+    ).toHaveLength(0);
+    expect(filterHiddenSkills(shadowed, { settings: settings([]), cwd: "/repo" })).toHaveLength(1);
   });
 });

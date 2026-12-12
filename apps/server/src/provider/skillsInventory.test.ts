@@ -14,6 +14,7 @@ import {
   clearSkillsCatalogCacheForTests,
   discoverSkillsCatalog,
   filterHiddenSkills,
+  mergeSkillsIntoCatalog,
 } from "./skillsCatalog.ts";
 import { buildSkillsInventory } from "./skillsInventory.ts";
 import { deleteSkill, readSkillAtPath } from "./skillsManager.ts";
@@ -269,6 +270,32 @@ describe("buildSkillsInventory", () => {
     const entry = inventory.entries.find((item) => item.key === "local-only");
     expect(entry?.copies.some((copy) => copy.visible)).toBe(true);
     expect(offered.map((skill) => skill.name)).toContain("local-only");
+  });
+
+  it("agrees with invocation when a project copy shadows a globally hidden skill", async () => {
+    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
+    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
+    const settings = { disabled: ["everywhere"], projectDisabled: {} };
+
+    const inventory = await buildSkillsInventory({
+      cwd,
+      homeDir,
+      synaraBaseDir,
+      disabled: { global: settings.disabled, project: [] },
+    });
+    // The production path: one copy per name out of discovery, merged with the
+    // provider-native results, then filtered for the prompt.
+    const offered = filterHiddenSkills(
+      mergeSkillsIntoCatalog({
+        native: [],
+        catalog: await discoverSkillsCatalog({ cwd, homeDir, synaraBaseDir }),
+      }),
+      { settings, cwd },
+    );
+
+    // The settings row says hidden, so the prompt must not receive the skill.
+    expect(inventory.entries.find((item) => item.key === "everywhere")?.disabled).toBe(true);
+    expect(offered.map((skill) => skill.name)).not.toContain("everywhere");
   });
 
   it("agrees with invocation about a skill hidden for this project", async () => {

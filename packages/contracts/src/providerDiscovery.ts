@@ -34,6 +34,10 @@ export const ProviderSkillDescriptor = Schema.Struct({
   enabled: Schema.Boolean,
   scope: Schema.optional(TrimmedNonEmptyString),
   origin: Schema.optional(TrimmedNonEmptyString),
+  // Set on the surviving copy of a name whose other copies were dropped by the
+  // one-copy-per-name dedupe: a project copy of a name that also has a global copy
+  // carries this so a global hide still reaches it. Absent means no such copy.
+  hasGlobalCopy: Schema.optional(Schema.Boolean),
   interface: Schema.optional(ProviderSkillInterface),
   dependencies: Schema.optional(Schema.Unknown),
 });

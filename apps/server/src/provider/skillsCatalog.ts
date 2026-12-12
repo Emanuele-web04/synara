@@ -411,8 +411,16 @@ export async function collectSkillsFromRoots(
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of allSkills) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Project roots are scanned first, so a project copy wins the dedupe and the
+    // global copy behind it leaves the list. The fact that it exists is part of the
+    // name's visibility, so the survivor has to carry it out of here.
+    if (survivor.scope === "project" && skill.scope !== "project") {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
@@ -871,8 +879,19 @@ export function mergeSkillsIntoCatalog(input: {
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of [...input.native, ...input.catalog]) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Same rule as collectSkillsFromRoots: a dropped copy of another scope still
+    // counts as a copy of that name existing.
+    if (
+      survivor.scope === "project" &&
+      survivor.hasGlobalCopy !== true &&
+      (skill.scope !== "project" || skill.hasGlobalCopy === true)
+    ) {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
@@ -883,6 +902,10 @@ export function mergeSkillsIntoCatalog(input: {
  * by its own scope's list, and a global name only reaches project copies while a
  * global copy of that name still exists. `skillsInventory.groupCopies` applies the
  * same rule to on-disk copies, so Settings and invocation cannot disagree.
+ *
+ * `skills` holds one entry per name, so a project copy can stand for a name that
+ * also has a global copy the dedupe dropped; `hasGlobalCopy` is what keeps that
+ * copy from reading as a project-only skill whose global hide went stale.
  */
 export function filterHiddenSkills(
   skills: ReadonlyArray<ProviderSkillDescriptor>,
@@ -896,7 +919,9 @@ export function filterHiddenSkills(
   );
   if (globalNames.size === 0 && projectNames.size === 0) return [...skills];
   const namesWithGlobalCopy = new Set(
-    skills.filter((skill) => skill.scope !== "project").map((skill) => skillNameKey(skill.name)),
+    skills
+      .filter((skill) => skill.scope !== "project" || skill.hasGlobalCopy === true)
+      .map((skill) => skillNameKey(skill.name)),
   );
   return skills.filter((skill) => {
     const key = skillNameKey(skill.name);
