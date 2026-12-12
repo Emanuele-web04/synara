@@ -116,6 +116,12 @@ import {
 } from "./backendReadiness";
 import { resolveBackendNodeArgs } from "./backendNodeOptions";
 import {
+  buildDesktopServeEnv,
+  extractDesktopServeCliArgs,
+  runDesktopServeCli,
+} from "./desktopServeCli";
+import { prepareDesktopServeStaticRoot, type ServedStaticRoot } from "./desktopServeStaticRoot";
+import {
   retainLiveBackendAfterShutdownFailure,
   requireWindowsBackendExit,
   runAfterDesktopShutdown,
@@ -131,6 +137,7 @@ import {
   isBundleSwapped,
   isWatchableBundlePath,
   type BundleSignature,
+  BundleChangedDuringStartupError,
 } from "./bundleSwapDetection";
 import {
   isBackendStartupReadyResponse,
@@ -406,6 +413,8 @@ if (
 // baseline, so a replacement during startup cannot silently become "normal."
 const startupBundleIdentity = captureStartupBundleIdentity();
 
+const desktopServeArgs = extractDesktopServeCliArgs(process.argv, app.isPackaged);
+
 // Deliberately still on the pre-`whenReady()` path. On posix it is normally a cache read
 // (see `createCachedLoginShellEnvironmentReader`); only a first launch, a changed shell
 // startup file, or an aged-out entry pays the ~1s login-shell probe again.
@@ -417,7 +426,10 @@ const startupBundleIdentity = captureStartupBundleIdentity();
 // silently relocate an existing user's profile and data directory.
 // (The probe also carries PATH, SSH_AUTH_SOCK and HOMEBREW_* for later provider spawns.
 // APPDATA on Windows is inherited from the process env, not hydrated here.)
-const shellEnvironmentSync = syncShellEnvironment();
+const shellEnvironmentSync =
+  desktopServeArgs && process.platform !== "win32"
+    ? { pathHydrated: true }
+    : syncShellEnvironment();
 
 const IPC = DESKTOP_IPC_CHANNELS;
 const MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH = 16 * 1024 * 1024;
@@ -493,7 +505,7 @@ const DESKTOP_BROWSER_HOST_CAPABILITY_FD = 3;
 // for the same lock even when they use the same Electron executable.
 const userDataPath = resolveUserDataPath();
 app.setPath("userData", userDataPath);
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const hasSingleInstanceLock = desktopServeArgs === null && app.requestSingleInstanceLock();
 
 // Stable and Remote share product events by default. Saved choices take precedence.
 // Stable never runs the release diagnostics sender.
@@ -1847,33 +1859,9 @@ function resolveDesktopStaticDir(): string | null {
   return null;
 }
 
-interface ServedStaticRoot {
-  readonly dir: string;
-  /** True when serving a real-disk snapshot instead of reading through the asar. */
-  readonly snapshotted: boolean;
-}
-
 interface BundleIdentity {
   readonly path: string;
   readonly signature: BundleSignature | null;
-}
-
-class BundleChangedDuringStartupError extends Error {
-  readonly bundlePath: string;
-  readonly baseline: BundleSignature | null;
-  readonly current: BundleSignature | null;
-
-  constructor(input: {
-    bundlePath: string;
-    baseline: BundleSignature | null;
-    current: BundleSignature | null;
-  }) {
-    super("The packaged application changed while its static assets were being prepared.");
-    this.name = "BundleChangedDuringStartupError";
-    this.bundlePath = input.bundlePath;
-    this.baseline = input.baseline;
-    this.current = input.current;
-  }
 }
 
 let servedStaticRootCache: ServedStaticRoot | null | undefined;
@@ -1891,7 +1879,9 @@ function resolveServedStaticRoot(): ServedStaticRoot | null {
   return servedStaticRootCache;
 }
 
-function computeServedStaticRoot(): ServedStaticRoot | null {
+function computeServedStaticRoot(
+  resolveSnapshotCacheRoot = () => Path.join(app.getPath("userData"), "static-snapshots"),
+): ServedStaticRoot | null {
   const sourceDir = resolveDesktopStaticDir();
   if (!sourceDir) {
     return null;
@@ -1921,7 +1911,7 @@ function computeServedStaticRoot(): ServedStaticRoot | null {
   try {
     snapshot = ensureStaticSnapshot({
       sourceDir,
-      cacheRoot: Path.join(app.getPath("userData"), "static-snapshots"),
+      cacheRoot: resolveSnapshotCacheRoot(),
       signature: `${archiveSignature.size}-${archiveSignature.mtimeMs}-${archiveSignature.inode}`,
     });
   } catch (error) {
@@ -4655,23 +4645,42 @@ async function startCuaHost(options?: { readonly deferLifecycle?: boolean }): Pr
 declare const __SYNARA_STABLE_ACCOUNT_URL__: string;
 declare const __SYNARA_STABLE_ACCOUNT_ISSUER__: string;
 
+function resolvePackagedStableAccountUrl(): string {
+  return app.isPackaged && !isSourceDesktopBuild && desktopFlavor === "production"
+    ? __SYNARA_STABLE_ACCOUNT_URL__
+    : "";
+}
+
+function resolveDesktopBackendAccountUrl(stableAccountUrl: string): string | undefined {
+  return (
+    process.env.SYNARA_ACCOUNT_URL?.trim() || stableAccountUrl || desktopIdentity.defaultAccountUrl
+  );
+}
+
+function resolvePackagedStableAccountIssuer(stableAccountUrl: string): string | undefined {
+  return stableAccountUrl ? __SYNARA_STABLE_ACCOUNT_ISSUER__ : undefined;
+}
+
+function resolveDesktopBackendAccountIssuer(stableAccountUrl: string): string | undefined {
+  const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
+  // The built-in issuer belongs to the built-in address only: an operator who
+  // points the app elsewhere supplies that service's issuer themselves.
+  return userAccountUrl
+    ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
+    : resolvePackagedStableAccountIssuer(stableAccountUrl);
+}
+
+function shouldOptIntoStableRemoteConnections(stableAccountUrl: string): boolean {
+  return stableAccountUrl.length > 0 && process.env.SYNARA_REMOTE_CONNECTIONS === undefined;
+}
+
 function backendEnv(): NodeJS.ProcessEnv {
   const servedStaticRoot = resolveServedStaticRoot();
   const migrationSourceDigest = embeddedDesktopMigrationRuntimeSourceDigest();
   const migrationDivergenceConsent = migrationConsentHandoff.take();
-  const stableAccountUrl =
-    app.isPackaged && !isSourceDesktopBuild && desktopFlavor === "production"
-      ? __SYNARA_STABLE_ACCOUNT_URL__
-      : "";
-  const userAccountUrl = process.env.SYNARA_ACCOUNT_URL?.trim();
-  const accountUrl = userAccountUrl || stableAccountUrl || desktopIdentity.defaultAccountUrl;
-  // The built-in issuer belongs to the built-in address only: an operator who
-  // points the app elsewhere supplies that service's issuer themselves.
-  const accountIssuer = userAccountUrl
-    ? process.env.SYNARA_ACCOUNT_ISSUER?.trim()
-    : stableAccountUrl
-      ? __SYNARA_STABLE_ACCOUNT_ISSUER__
-      : undefined;
+  const stableAccountUrl = resolvePackagedStableAccountUrl();
+  const accountUrl = resolveDesktopBackendAccountUrl(stableAccountUrl);
+  const accountIssuer = resolveDesktopBackendAccountIssuer(stableAccountUrl);
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4702,7 +4711,7 @@ function backendEnv(): NodeJS.ProcessEnv {
     ...(accountUrl ? { SYNARA_ACCOUNT_URL: accountUrl } : {}),
     // Always set: an inherited issuer must never alias an address it was not given for.
     SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
-    ...(stableAccountUrl && process.env.SYNARA_REMOTE_CONNECTIONS === undefined
+    ...(shouldOptIntoStableRemoteConnections(stableAccountUrl)
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
       : {}),
     ...(app.isPackaged
@@ -6950,29 +6959,98 @@ function configureMediaPermissions(): void {
   }
 }
 
+function launchDesktopServeCli(serveArgs: ReadonlyArray<string>): void {
+  const backendEntry = resolveBackendEntry();
+  if (!FS.existsSync(backendEntry)) {
+    process.stderr.write(`Synara server entry not found at ${backendEntry}.\n`);
+    app.exit(1);
+    return;
+  }
+
+  const staticRoot = prepareDesktopServeStaticRoot({
+    configuredStaticDir: process.env.SYNARA_STATIC_DIR,
+    resolveServedStaticRoot: computeServedStaticRoot,
+    onBundleChanged: (error) => {
+      process.stderr.write(
+        `Synara cannot serve this launch because the packaged application changed during startup: ${error.message}\n`,
+      );
+      app.exit(1);
+    },
+    onWarning: safeConsoleError,
+    formatErrorMessage,
+  });
+  if (!staticRoot.shouldLaunch) {
+    return;
+  }
+  process.once("exit", staticRoot.cleanup);
+  const servedStaticRoot = staticRoot.servedStaticRoot;
+
+  const stableAccountUrl = resolvePackagedStableAccountUrl();
+  const env = buildDesktopServeEnv({
+    baseEnv: process.env,
+    backendEntry,
+    homeDir: BASE_DIR,
+    desktopBundleId: desktopIdentity.bundleId,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    staticDir: servedStaticRoot?.snapshotted ? servedStaticRoot.dir : null,
+    migrationSourceDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
+    compileCacheEnv: backendCompileCacheEnv(process.env, backendCompileCacheDir()),
+    accountUrl: resolveDesktopBackendAccountUrl(stableAccountUrl),
+    accountIssuer: resolvePackagedStableAccountIssuer(stableAccountUrl),
+    shellEnvironmentHydrated: shellEnvironmentSync.pathHydrated,
+  });
+
+  const child = runDesktopServeCli({
+    execPath: process.execPath,
+    nodeArgs: backendNodeArgs(),
+    backendEntry,
+    serveArgs,
+    cwd: process.cwd(),
+    env,
+    onExit: (exitCode) => {
+      staticRoot.cleanup();
+      app.exit(exitCode);
+    },
+    onErrorMessage: (message) => {
+      process.stderr.write(`${message}\n`);
+    },
+  });
+  // macOS Electron can turn SIGTERM into a native quit before Node sees it.
+  app.on("before-quit", (event) => {
+    event.preventDefault();
+    child.stdin?.end();
+  });
+}
+
 // Override Electron's userData path before the `ready` event so that
 // Chromium session data uses a filesystem-friendly directory name.
 // Must be called synchronously at the top level — before `app.whenReady()`.
-if (hasSingleInstanceLock) {
-  repairBrowserProfileBeforeElectronReady(userDataPath);
-}
-
-configureAppIdentity();
-configureDesktopElectronNetwork(app.commandLine, app.isReady());
-
-const browserEngineFeatures = new Set([
-  ...app.commandLine.getSwitchValue("enable-features").split(",").filter(Boolean),
-  "WebMCPTesting",
-  "DevToolsWebMCPSupport",
-]);
-app.commandLine.appendSwitch("enable-features", [...browserEngineFeatures].join(","));
-
-if (!hasSingleInstanceLock) {
-  app.quit();
+if (desktopServeArgs !== null) {
+  app.dock?.hide();
+  launchDesktopServeCli(desktopServeArgs);
 } else {
-  app.on("second-instance", () => {
-    focusMainWindow();
-  });
+  if (hasSingleInstanceLock) {
+    repairBrowserProfileBeforeElectronReady(userDataPath);
+  }
+
+  configureAppIdentity();
+  configureDesktopElectronNetwork(app.commandLine, app.isReady());
+
+  const browserEngineFeatures = new Set([
+    ...app.commandLine.getSwitchValue("enable-features").split(",").filter(Boolean),
+    "WebMCPTesting",
+    "DevToolsWebMCPSupport",
+  ]);
+  app.commandLine.appendSwitch("enable-features", [...browserEngineFeatures].join(","));
+
+  if (!hasSingleInstanceLock) {
+    app.quit();
+  } else {
+    app.on("second-instance", () => {
+      focusMainWindow();
+    });
+  }
 }
 
 // An unavailable key store or cookie target must not block desktop startup or quit.
@@ -7273,6 +7351,7 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
 }
 
 app.on("before-quit", (event) => {
+  if (desktopServeArgs !== null) return;
   writeDesktopLogHeader("before-quit received");
   if (desktopShutdownComplete) {
     return;
@@ -7337,7 +7416,7 @@ app.on("before-quit", (event) => {
   void confirmRunningChatsThenQuit("before-quit");
 });
 
-if (hasSingleInstanceLock) {
+if (desktopServeArgs === null && hasSingleInstanceLock) {
   // Spawn the backend child in parallel with Chromium/AppKit `whenReady()` so
   // server startup overlaps with Electron shell initialization (~130-160 ms).
   startEarlyBackendIfEligible();
@@ -7455,7 +7534,7 @@ app.on("window-all-closed", () => {
   }
 });
 
-if (process.platform !== "win32") {
+if (desktopServeArgs === null && process.platform !== "win32") {
   process.on("uncaughtException", (error: unknown) => {
     if (!isBrokenPipeError(error)) {
       throw error;

@@ -28,6 +28,24 @@ export function bundleSignatureFromStats(stats: BundleStatLike): BundleSignature
   return { size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
 }
 
+export class BundleChangedDuringStartupError extends Error {
+  readonly bundlePath: string;
+  readonly baseline: BundleSignature | null;
+  readonly current: BundleSignature | null;
+
+  constructor(input: {
+    bundlePath: string;
+    baseline: BundleSignature | null;
+    current: BundleSignature | null;
+  }) {
+    super("The packaged application changed while its static assets were being prepared.");
+    this.name = "BundleChangedDuringStartupError";
+    this.bundlePath = input.bundlePath;
+    this.baseline = input.baseline;
+    this.current = input.current;
+  }
+}
+
 /**
  * Only packaged builds read through an archive; dev runs load plain files that
  * tolerate on-disk edits, so the watcher is pointless (and noisy) there.
