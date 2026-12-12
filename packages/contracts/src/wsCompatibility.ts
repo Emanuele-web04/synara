@@ -64,10 +64,10 @@ export const WS_USAGE_LIMIT_RECOVERY_CAPABILITY = "orchestration.usage-limit-rec
 export const WS_THREAD_GOAL_VISIBLE_START_CAPABILITY = "orchestration.thread-goal-visible-start";
 export const WS_SERVER_RUNTIME_STATUS_CAPABILITY = "server.runtime-status";
 export const WS_CANVAS_LIBRARY_CAPABILITY = "canvas.library";
-export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
-export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 export const WS_MIND_CAPABILITY = "mind.project-memory";
 export const WS_MIND_ADD_CAPABILITY = "mind.owner-add";
+export const WS_PROJECT_IMPORT_LOOKUP_CAPABILITY = "orchestration.project-import-lookup";
+export const WS_GIT_ACTION_RECOVERY_CAPABILITY = "git.action-recovery";
 // The host knows the `mates.*` methods. A host built before SynMate answers an unknown method with a
 // connection-wide RPC defect, so clients only send `mates.*` to hosts that advertise this.
 export const WS_MATES_CAPABILITY = "mates.synmate";
