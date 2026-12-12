@@ -287,7 +287,9 @@ const makeRepository = Effect.gen(function* () {
         WHERE consumer_name = ${input.consumerName}
           AND thread_id = ${input.threadId}
           AND state IN ('dead', 'uncertain')
-        ORDER BY event_sequence ASC
+        -- A bare sort key can scan the entire consumer history for each thread at startup.
+        -- Unary + preserves sequence order while allowing a seek by thread and state.
+        ORDER BY +event_sequence ASC
         LIMIT 1
       `.pipe(
         Effect.map((rows) => Option.fromNullishOr(rows[0])),
