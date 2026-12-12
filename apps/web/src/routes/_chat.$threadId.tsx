@@ -236,10 +236,10 @@ function ChatThreadRouteContent() {
 }
 
 export const Route = createFileRoute("/_chat/$threadId")({
+  validateSearch: parseDiffRouteSearch,
   beforeLoad: ({ params }) => {
     // Old /code bookmarks would otherwise start recovery for a missing thread.
     if (params.threadId === "code") throw redirect({ to: "/", replace: true });
   },
-  validateSearch: (search) => parseDiffRouteSearch(search),
   component: ChatThreadRouteView,
 });
