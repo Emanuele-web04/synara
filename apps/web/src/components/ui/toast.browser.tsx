@@ -136,6 +136,16 @@ describe("toast focus and visible lifetime", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("holds the ring with the timer while the window is unfocused", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const onClose = vi.fn();
+    addTimedToast(onClose, true);
+    const ring = document.querySelector<SVGElement>('[data-slot="toast-countdown"]')!;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(getComputedStyle(ring).animationPlayState).toBe("paused");
+  });
+
   it("does not restart a hidden thread's timer from a queued focus event", async () => {
     const onClose = vi.fn();
     addTimedToast(onClose);

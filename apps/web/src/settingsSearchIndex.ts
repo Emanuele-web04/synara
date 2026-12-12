@@ -255,7 +255,11 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     title: "settings:nav_keyboardShortcuts",
     aliases: ["common:advanced_keybindings", "settings:shortcut", "hotkeys"],
     description: "settings:changeAddOrRemoveTheShortcutForEverySynara",
-    keywords: ["settings:everyKeyboardShortcutAvailableInSynaraChangeAddRemove"],
+    keywords: [
+      "edit shortcuts edit keybindings",
+      "settings:everyKeyboardShortcutAvailableInSynaraChangeAddRemove",
+      "reset all shortcuts",
+    ],
     target: null,
   },
 

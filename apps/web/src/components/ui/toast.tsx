@@ -251,6 +251,15 @@ function ThreadToastVisibleAutoDismiss({
       ring.style.animationPlayState = running ? "running" : "paused";
     };
 
+    // The toast's element is not mounted when this effect first runs, so settle the
+    // ring and the pointer state it was already under on the first frame.
+    let pointerMoved = false;
+    const ringFrame = window.requestAnimationFrame(() => {
+      if (disposed) return;
+      if (!pointerMoved) hovered = readToastElement()?.matches(":hover") ?? false;
+      syncRing(startedAtMs !== null);
+    });
+
     const closeToast = () => {
       if (closed) return;
       closed = true;
@@ -304,15 +313,24 @@ function ThreadToastVisibleAutoDismiss({
       window.queueMicrotask(syncTimer);
     };
 
-    // The toast's element is not mounted when this effect first runs, so read it per event.
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
+      pointerMoved = true;
       const inside = readToastElement()?.contains(event.target as Node) ?? false;
       if (inside === hovered) return;
       hovered = inside;
       syncTimer();
     };
-    if (showCountdown) document.addEventListener("pointermove", onPointerMove);
+    const onPointerLeaveDocument = () => {
+      pointerMoved = true;
+      if (!hovered) return;
+      hovered = false;
+      syncTimer();
+    };
+    if (showCountdown) {
+      document.addEventListener("pointermove", onPointerMove);
+      document.addEventListener("pointerleave", onPointerLeaveDocument);
+    }
 
     syncTimer();
     document.addEventListener("visibilitychange", syncTimer);
@@ -323,7 +341,9 @@ function ThreadToastVisibleAutoDismiss({
 
     return () => {
       disposed = true;
-      if (showCountdown) document.removeEventListener("pointermove", onPointerMove);
+      window.cancelAnimationFrame(ringFrame);
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerleave", onPointerLeaveDocument);
       document.removeEventListener("visibilitychange", syncTimer);
       document.removeEventListener("focusin", syncTimerAfterFocusChange);
       document.removeEventListener("focusout", syncTimerAfterFocusChange);
@@ -456,14 +476,21 @@ function ToastCloseButton({
           fill="none"
           stroke="currentColor"
           strokeWidth="1.5"
-          className="pointer-events-none absolute size-5 -rotate-90 motion-reduce:hidden"
+          className="pointer-events-none absolute size-5 -rotate-90 [animation-play-state:paused] motion-reduce:hidden"
           style={{ animation: `toast-countdown ${countdownMs}ms linear both` }}
         >
           <circle cx="12" cy="12" r="10" opacity="0.2" />
-          <circle cx="12" cy="12" r="10" pathLength="100" strokeDasharray="100" />
+          <circle
+            cx="12"
+            cy="12"
+            r="10"
+            pathLength="100"
+            strokeDasharray="100"
+            strokeLinecap="round"
+          />
         </svg>
       ) : null}
-      <XIcon className={compact ? "size-3" : "size-3.5"} />
+      <XIcon className={compact || countdownMs ? "size-3" : "size-3.5"} />
     </Toast.Close>
   );
 }
@@ -836,6 +863,7 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 <>
                   <ThreadToastVisibleAutoDismiss
                     dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
+                    paused={toast.data?.showCountdown === true && hideCollapsedContent}
                     toast={toast}
                   />
                   <ToastSurface
