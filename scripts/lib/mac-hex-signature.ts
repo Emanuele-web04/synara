@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
-import { findHexEngineArtifact } from "../../packages/hex-stt/src/engineManifest.ts";
+import { findHexEngineArtifact } from "@synara/hex-stt/engineManifest";
 import { runMacCommand } from "./mac-notarization.ts";
 
 // osx-sign walks every binary resource, including the stapled ticket and icons.
