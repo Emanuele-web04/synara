@@ -118,13 +118,16 @@ export function useProviderUsageSummary(input: {
       scope: provider === "antigravity" ? "antigravity" : "other",
     }),
   );
-  const liveProviderSnapshot = (allProviderUsageQuery.data ?? []).find(
-    (snapshot) =>
-      snapshot.provider === provider &&
-      (snapshot.instanceId ?? snapshot.provider) === (instanceId ?? provider),
-  );
+  const matchesAccount = (snapshot: ServerGetProviderUsageSnapshotResult) =>
+    snapshot !== null &&
+    snapshot.provider === provider &&
+    (snapshot.instanceId ?? snapshot.provider) === (instanceId ?? provider);
   const authoritativeLiveSnapshot =
-    input.providerSnapshot !== undefined ? input.providerSnapshot : (liveProviderSnapshot ?? null);
+    input.providerSnapshot === undefined
+      ? (allProviderUsageQuery.data?.find(matchesAccount) ?? null)
+      : matchesAccount(input.providerSnapshot)
+        ? input.providerSnapshot
+        : null;
   // Thread, local and OpenUsage fallbacks identify only the driver. They cannot be
   // attributed to a selected account, even when that account is the default one.
   const accountScoped =
