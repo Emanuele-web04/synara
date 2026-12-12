@@ -536,6 +536,8 @@ export interface ComputerBackend {
    * `region` + `scale` mapping so pixels still convert to desktop coordinates.
    */
   captureScreenshot(request: ComputerCaptureRequest): Promise<ComputerScreenshot>;
+  /** Agent seat only. Reading it must not observe the human desktop or perform IPC. */
+  readonly aimedWindowId?: string | undefined;
   /** Pin or release the plugin's per-seat target window when supported. */
   focusWindow?(windowId: string): Promise<void>;
   /**

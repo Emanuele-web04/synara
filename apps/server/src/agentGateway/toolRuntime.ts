@@ -41,6 +41,8 @@ export interface ExternalClientPrincipal {
 export type AgentGatewayPrincipal = ProviderSessionPrincipal | ExternalClientPrincipal;
 
 export interface ToolContext {
+  /** A scripted sequence cannot rely on focus surviving a prior step or prompt. */
+  readonly codeModeKeyboard?: { windowId: string | undefined };
   /** Authenticated peer delegation; never populated from MCP arguments. */
   readonly remoteCaller?: RemoteAgentCallerPolicy;
   readonly principal: ProviderSessionPrincipal;
@@ -57,6 +59,8 @@ export interface ToolContext {
   readonly callerCapabilities: ReadonlySet<AgentGatewayCapability>;
   readonly callerTurnId: string | null;
   readonly assertCallerTurnActive: () => Effect.Effect<void, GatewayToolError>;
+  /** Only the host's bounded consent gates can park a running agent program. */
+  readonly onApprovalWait?: (decision: Promise<unknown>) => void;
   readonly jsonRpcRequestId: JsonRpcId;
 }
 

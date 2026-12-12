@@ -7,6 +7,13 @@ import type { AgentGatewayCredentialsShape } from "./Services/AgentGatewayCreden
 import type { AgentGatewayCapability } from "./Services/AgentGatewaySessionRegistry.ts";
 import { extractBearerToken } from "./bearerToken.ts";
 import {
+  compactCodeModeReply,
+  executeGatewayCode,
+  toolResultValue,
+  CODE_MODE_TOOL_DEFINITIONS,
+  RUN_CODE_TOOL_NAME,
+} from "./codeModeTool.ts";
+import {
   buildMcpInitializeResult,
   jsonRpcError,
   jsonRpcResult,
@@ -18,6 +25,7 @@ import {
   parseMcpMessage,
   type JsonRpcId,
   type JsonRpcRequest,
+  type McpToolCallResult,
 } from "./protocol.ts";
 import { sanitizeToolInputSchema } from "./sanitizeToolInputSchema.ts";
 import {
@@ -53,6 +61,19 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+/**
+ * Whether a browser call has to wait for the previous one inside a program. The
+ * in-app browser is reached through a script, so every one of its calls stays in
+ * the input queue: a read can refresh refs or capture the result of a preceding
+ * click. The Synara Browser family names one operation per call, so its read-only
+ * operations are independent reads.
+ */
+export function browserCallControlsInput(name: string, tool: ToolEntry | undefined): boolean {
+  if (tool === undefined || tool.requiredCapability !== "browser:control") return false;
+  if (name.startsWith("browser_")) return true;
+  return tool.definition.annotations?.readOnlyHint !== true;
 }
 
 function invalidRequestResponse(
@@ -105,6 +126,7 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly snapshotQuery: ProjectionSnapshotQueryShape;
   readonly tools: ReadonlyArray<ToolEntry>;
   readonly instructions: string;
+  readonly agentCodeMode?: boolean | undefined;
   readonly requireThreadShell: (
     threadId: string,
   ) => Effect.Effect<OrchestrationThreadShell, unknown>;
@@ -131,47 +153,90 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly computerControlCapability?: AgentGatewayCapability;
 }): AgentGatewayShape["handleMcpPost"] {
   const toolsByName = new Map(input.tools.map((tool) => [tool.definition.name, tool]));
-  // The catalog is immutable after construction, so the sanitized `tools/list`
-  // definitions (a recursive schema walk plus JSON clone per tool) are computed
-  // once here instead of on every request.
-  const servedDefinitionByToolName = new Map<string, ToolEntry["definition"]>();
-  for (const tool of input.tools) {
-    servedDefinitionByToolName.set(tool.definition.name, {
-      ...tool.definition,
-      // SAFETY: ToolEntry.inputSchema is typed Record<string, unknown>; the sanitizer
-      // returns a fresh object for object input, so this restores the static type.
-      inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
-    });
-  }
-  const servedDefinition = (tool: ToolEntry): ToolEntry["definition"] =>
-    servedDefinitionByToolName.get(tool.definition.name) ?? {
-      ...tool.definition,
-      inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
+  // Code-mode lists and fuzzy searches need no schemas. Only prepare immutable
+  // definitions that are actually returned, and recheck visibility on each request.
+  const servedDefinitions = new Map<ToolEntry["definition"], ToolEntry["definition"]>();
+  const servedDefinition = (definition: ToolEntry["definition"]): ToolEntry["definition"] => {
+    const cached = servedDefinitions.get(definition);
+    if (cached) return cached;
+    const served = {
+      ...definition,
+      inputSchema: sanitizeToolInputSchema(definition.inputSchema) as Record<string, unknown>,
     };
+    servedDefinitions.set(definition, served);
+    return served;
+  };
   // Both discovery methods honor caller visibility and current host entitlements.
+  // Agent programs can also discover tools omitted from older catalogs.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
     Effect.filter(
       filterToolsByCapability(input.tools, context.callerCapabilities).filter(
-        (tool) => tool.discoveryOnly !== true && tool.unavailable?.() == null,
+        (tool) =>
+          (input.agentCodeMode === true || tool.discoveryOnly !== true) &&
+          tool.unavailable?.() == null,
       ),
       (tool) =>
         tool.advertisedTo
           ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
           : Effect.succeed(true),
-    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+    ).pipe(Effect.map((tools) => tools.map((tool) => tool.definition)));
   const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,
   ) {
     const definitions = yield* listableDefinitions(context);
     const query = typeof args.query === "string" ? args.query.trim() : "";
+    if (input.agentCodeMode) {
+      if (!query) {
+        return compactCodeModeReply({
+          hint: "Search by purpose or exact tool name. An exact match returns its input schema.",
+        });
+      }
+      const matches = matchToolsForQuery(definitions, query);
+      const exact = matches.find(
+        (definition) => definition.name.toLowerCase() === query.toLowerCase(),
+      );
+      if (!exact) {
+        return compactCodeModeReply({
+          tools: matches.map(({ name, description }) => ({
+            name,
+            description: description.slice(0, 160),
+          })),
+        });
+      }
+      const { name, description, inputSchema } = servedDefinition(exact);
+      const fields = asRecord(inputSchema.properties) ?? {};
+      const field = typeof args.field === "string" ? args.field.trim() : "";
+      if (field) {
+        const schema = field.split(".").reduce<unknown>((schema, part) => {
+          const node = asRecord(schema);
+          const properties =
+            asRecord(node?.properties) ?? asRecord(asRecord(node?.items)?.properties);
+          return properties && Object.hasOwn(properties, part) ? properties[part] : undefined;
+        }, inputSchema);
+        return compactCodeModeReply({ name, field, schema: schema ?? null });
+      }
+      const definition = compactCodeModeReply({ tools: [{ name, description, inputSchema }] });
+      if (definition.isError !== true) return definition;
+      return compactCodeModeReply({
+        tools: [
+          {
+            name,
+            description: description.slice(0, 160),
+            fields: Object.keys(fields),
+            required: inputSchema.required,
+          },
+        ],
+        hint: "Request field to inspect one tool argument.",
+      });
+    }
     if (query.length === 0) {
       return mcpToolResultJson({ names: definitions.map((definition) => definition.name) });
     }
     const tools = matchToolsForQuery(definitions, query).map((definition) => ({
       name: definition.name,
       description: definition.description,
-      inputSchema: definition.inputSchema,
+      inputSchema: servedDefinition(definition).inputSchema,
     }));
     return tools.length > 0
       ? mcpToolResultJson({ tools })
@@ -182,6 +247,7 @@ export function makeAgentGatewayMcpTransport(input: {
   const handleRequest = (
     request: JsonRpcRequest,
     context: Omit<ToolContext, "jsonRpcRequestId">,
+    onOperation?: (tool: string, failed: boolean) => void,
   ): Effect.Effect<McpJsonRpcResponse, unknown> =>
     Effect.gen(function* () {
       switch (request.method) {
@@ -208,11 +274,15 @@ export function makeAgentGatewayMcpTransport(input: {
           return jsonRpcResult(request.id, {
             // Discovery-only tools stay callable by exact name — toolsByName
             // is built from the unfiltered catalog — but do not advertise.
-            tools: [
-              ...(yield* listableDefinitions(context)),
-              // Clients that drop large tools get the find-and-call fallback.
-              ...(advertisesToolFallback(context.callerProvider) ? TOOL_FALLBACK_DEFINITIONS : []),
-            ],
+            tools: input.agentCodeMode
+              ? CODE_MODE_TOOL_DEFINITIONS
+              : [
+                  ...(yield* listableDefinitions(context)).map(servedDefinition),
+                  // Clients that drop large tools get the find-and-call fallback.
+                  ...(advertisesToolFallback(context.callerProvider)
+                    ? TOOL_FALLBACK_DEFINITIONS
+                    : []),
+                ],
           });
         }
         case "tools/call": {
@@ -238,8 +308,102 @@ export function makeAgentGatewayMcpTransport(input: {
                 ),
               ),
             );
-          // The fallback is callable by every provider; it is only advertised
-          // to the ones that need it (toolFallback.ts).
+          if (input.agentCodeMode && toolName === RUN_CODE_TOOL_NAME) {
+            const authorityError = yield* readCallerAuthorityError();
+            if (authorityError !== null) {
+              return jsonRpcResult(request.id, gatewayToolErrorResult(authorityError));
+            }
+            // Ordered by invocation, bounded by the interpreter's call limit.
+            const toolCalls: Array<{ tool: string; status: "failed" | "completed" }> = [];
+            let stopped = false;
+            const controlsInput = (name: string) => {
+              const tool = toolsByName.get(name);
+              return (
+                input.isComputerToolName?.(name) === true ||
+                tool?.requiredCapability === "device:control" ||
+                browserCallControlsInput(name, tool)
+              );
+            };
+            const ordered = (name: string) =>
+              controlsInput(name) ||
+              toolsByName.get(name)?.definition.annotations?.readOnlyHint !== true;
+            const result = yield* executeGatewayCode({
+              ordered,
+              code: asRecord(request.params.arguments)?.code,
+              find: (query, field) =>
+                Effect.gen(function* () {
+                  const stillActive = yield* readCallerAuthorityError();
+                  if (stillActive !== null) return gatewayToolErrorResult(stillActive);
+                  return yield* findTools({ query, field }, context);
+                }),
+              invoke: (name, args, sequence, onApprovalWait) =>
+                Effect.gen(function* () {
+                  if (stopped && ordered(name)) {
+                    return mcpToolResultError(
+                      "An earlier operation failed or consent was denied. Check the current state before starting a new program.",
+                    );
+                  }
+                  // Nested calls must reach the same capability denial and audit hooks as
+                  // direct requests. Transport entry points cannot call themselves.
+                  if (name === RUN_CODE_TOOL_NAME || isToolFallbackName(name)) {
+                    return mcpToolResultError(
+                      "Use tools.find or call a catalog operation directly.",
+                    );
+                  }
+                  const stillActive = yield* readCallerAuthorityError();
+                  if (stillActive !== null) return gatewayToolErrorResult(stillActive);
+                  const dispatched = yield* handleRequest(
+                    {
+                      ...request,
+                      id: JSON.stringify([request.id, "code-mode", sequence]),
+                      params: { name, arguments: args },
+                    },
+                    {
+                      ...context,
+                      codeModeKeyboard: { windowId: undefined },
+                      onApprovalWait: (decision) => {
+                        onApprovalWait(decision);
+                        void decision.then(
+                          (answer) => {
+                            if (
+                              answer !== true &&
+                              answer !== "accept" &&
+                              asRecord(answer)?.status !== "saved"
+                            )
+                              stopped = true;
+                          },
+                          () => {
+                            stopped = true;
+                          },
+                        );
+                      },
+                    },
+                    (tool, failed) => {
+                      // A caller lacking the capability never reached the handler.
+                      // A failed input or observation invalidates later actions, even
+                      // if the script catches the failure or ignores the result.
+                      if (failed && controlsInput(tool)) stopped = true;
+                      if (tool.length <= 128) {
+                        toolCalls[sequence - 1] = { tool, status: failed ? "failed" : "completed" };
+                      }
+                    },
+                  );
+                  const error = asRecord(dispatched.error);
+                  return error
+                    ? mcpToolResultError(String(error.message ?? "Tool call failed."))
+                    : (dispatched.result as McpToolCallResult);
+                }),
+            });
+            // Pi preserves MCP metadata in its tool details, outside model-facing content.
+            if (context.callerProvider === "pi" && toolCalls.length > 0) {
+              return jsonRpcResult(request.id, {
+                ...result,
+                _meta: { toolCalls: toolCalls.filter(Boolean) },
+              });
+            }
+            return jsonRpcResult(request.id, result);
+          }
+          // Direct calls keep the same authorization and audit path.
           if (toolName === FIND_TOOLS_TOOL_NAME) {
             return jsonRpcResult(
               request.id,
@@ -255,7 +419,7 @@ export function makeAgentGatewayMcpTransport(input: {
                 mcpToolResultError(`${CALL_TOOL_TOOL_NAME} needs the exact tool name in "name".`),
               );
             }
-            if (isToolFallbackName(targetName)) {
+            if (isToolFallbackName(targetName) || targetName === RUN_CODE_TOOL_NAME) {
               return jsonRpcResult(
                 request.id,
                 mcpToolResultError(`${CALL_TOOL_TOOL_NAME} cannot call ${targetName}.`),
@@ -342,6 +506,23 @@ export function makeAgentGatewayMcpTransport(input: {
             }
             return capabilityDeniedResult(requiredCapability);
           }
+          if (input.agentCodeMode && tool.advertisedTo) {
+            const visible = yield* tool
+              .advertisedTo(context)
+              .pipe(Effect.orElseSucceed(() => false));
+            if (tool.requiresActiveTurn) {
+              const authorityError = yield* readCallerAuthorityError();
+              if (authorityError !== null) {
+                return jsonRpcResult(request.id, gatewayToolErrorResult(authorityError));
+              }
+            }
+            if (!visible) {
+              return jsonRpcResult(
+                request.id,
+                mcpToolResultError("Tool unavailable for this session."),
+              );
+            }
+          }
           const invocationContext: ToolContext = {
             ...context,
             jsonRpcRequestId: request.id,
@@ -349,6 +530,19 @@ export function makeAgentGatewayMcpTransport(input: {
           const result = yield* Effect.suspend(() => tool.handler(args, invocationContext)).pipe(
             Effect.catchDefect((defect) => Effect.succeed(mcpToolResultError(errorText(defect)))),
           );
+          // computer_run preserves partial results even when a required step
+          // stopped the batch. A program must not send more input in that case.
+          // An explicit continue_on_error leaves stopped false.
+          if (
+            onOperation &&
+            tool.definition.name === "computer_run" &&
+            asRecord(toolResultValue(result))?.stopped === true
+          ) {
+            onOperation(tool.definition.name, true);
+            return jsonRpcResult(request.id, { ...result, isError: true });
+          }
+          // Use only catalog names after all permission and visibility checks pass.
+          onOperation?.(tool.definition.name, result.isError === true);
           return jsonRpcResult(request.id, result);
         }
         default:

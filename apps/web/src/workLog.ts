@@ -2387,7 +2387,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const changedFiles = extractChangedFiles(payload);
   const title = extractToolTitle(payload);
   const toolName = extractToolName(payload);
-  const nestedToolCalls = extractNestedToolCalls(payload);
+  const nestedToolCalls =
+    isRenderableToolLifecycleActivity(activity.kind) && isCodeModeToolName(toolName ?? title)
+      ? extractNestedToolCalls(payload)
+      : [];
   const nestedMcpServer =
     nestedToolCalls.length > 0
       ? (parseMcpToolPair(nestedToolCalls[0]!.tool)?.server ?? null)
@@ -2673,9 +2676,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   };
   const collabTitle = extractCollabActionTitle(payload);
   const nestedToolTitle =
-    nestedToolCalls.length > 0 &&
-    isCodeModeToolEntry(toolName, commandActionDisplay?.title ?? title) &&
-    isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
+    nestedToolCalls.length > 0 && isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
       ? describeNestedToolCalls(nestedToolCalls)
       : null;
   // Resolve from the original source context rather than treating an inferred
@@ -2843,17 +2844,18 @@ function deriveWorkLogLiveActivityProgress(
   return percent === undefined ? undefined : percent / 100;
 }
 
+export function isFailedToolStatus(status: unknown): boolean {
+  return (
+    typeof status === "string" && ["error", "failed", "failure"].includes(status.toLowerCase())
+  );
+}
+
 function isFailedToolLifecyclePayload(payload: Record<string, unknown> | null): boolean {
   const data = asRecord(payload?.data);
   const state = asRecord(data?.state);
   const rawOutput = asRecord(data?.rawOutput);
   const statuses = [payload?.status, data?.status, state?.status, rawOutput?.status];
-  if (
-    statuses.some(
-      (status) =>
-        typeof status === "string" && ["error", "failed", "failure"].includes(status.toLowerCase()),
-    )
-  ) {
+  if (statuses.some(isFailedToolStatus)) {
     return true;
   }
   return [
@@ -4202,23 +4204,11 @@ function extractNestedToolCalls(
   return [];
 }
 
-function isCodeModeToolEntry(toolName: string | null, title: string | null): boolean {
-  if (isCodeModeToolName(toolName)) {
-    return true;
-  }
-  const normalizedTitle = title?.toLowerCase().replace(/[^a-z]/g, "") ?? "";
-  return normalizedTitle === "execute" || normalizedTitle === "codemode";
-}
-
 function isCodeModeGenericTitle(title: string | null): boolean {
-  if (!title) {
-    return true;
-  }
-  const normalized = title.toLowerCase().replace(/[^a-z]/g, "");
-  return normalized === "execute" || normalized === "codemode" || isGenericToolTitle(title);
+  return !title || isCodeModeToolName(title) || isGenericToolTitle(title);
 }
 
-function humanizeNestedToolName(value: string): string {
+export function humanizeNestedToolName(value: string): string {
   const pair = humanizeMcpToolPair(value);
   if (pair) {
     return pair;
@@ -4378,10 +4368,13 @@ function asArgumentRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknown> | null {
+export function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknown> | null {
+  // Old device launch approvals could include the app environment.
   const record = asArgumentRecord(value);
   if (record) {
-    return record;
+    return Object.fromEntries(
+      Object.entries(record).filter(([key]) => key.toLowerCase() !== "environment"),
+    );
   }
   if (!Array.isArray(value)) {
     return null;
@@ -4390,7 +4383,7 @@ function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknow
   for (const entry of value) {
     const row = asRecord(entry);
     const name = asTrimmedString(row?.name ?? row?.display_name ?? row?.displayName);
-    if (name) {
+    if (name && name.toLowerCase() !== "environment") {
       result[name] = row?.value;
     }
   }

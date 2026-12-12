@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   DESIGN_CANVAS_PRO_REQUIRED_MESSAGE,
   ProjectId,
-  type ProviderKind,
+  ProviderKind,
   ThreadId,
   TurnId,
   type OrchestrationThreadShell,
@@ -19,6 +19,7 @@ import { Deferred, Effect, Fiber, Option } from "effect";
 import { vi } from "vitest";
 
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { buildPiAgentGatewayCustomTools } from "../provider/Layers/PiAdapter.ts";
 import { makeAgentGatewayBrowserTools } from "./browserTools.ts";
 import { BrowserHostRpcError } from "../browserAutomation/browserHostRpcClient.ts";
 import { makeAgentGatewayKanbanTools } from "./kanbanTools.ts";
@@ -26,6 +27,7 @@ import { makeAgentGatewaySessionRegistry } from "./Layers/AgentGatewaySessionReg
 import type { AgentGatewayCredentialsShape } from "./Services/AgentGatewayCredentials.ts";
 import { makeAgentGatewayInFlightRequestRegistry } from "./inFlightRequestRegistry.ts";
 import { makeAgentGatewayMcpTransport } from "./mcpTransport.ts";
+import { RUN_CODE_TOOL_NAME } from "./codeModeTool.ts";
 import {
   CALL_TOOL_TOOL_NAME,
   FIND_TOOLS_TOOL_NAME,
@@ -145,6 +147,7 @@ function makeTransport(input: {
   readonly computerToolNames?: ReadonlyArray<string>;
   readonly onCapabilityDenied?: (denial: McpTransportTestDenial) => Effect.Effect<void>;
   readonly provider?: ProviderKind;
+  readonly agentCodeMode?: boolean;
 }) {
   const threads = new Map(input.threads.map((thread) => [String(thread.id), thread]));
   let nextSession = 0;
@@ -230,6 +233,7 @@ function makeTransport(input: {
     snapshotQuery,
     tools: input.tools,
     instructions: "test",
+    agentCodeMode: input.agentCodeMode,
     requireThreadShell: (threadId) => {
       const thread = threads.get(threadId);
       return thread ? Effect.succeed(thread) : Effect.fail(new Error("missing thread"));
@@ -659,6 +663,317 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
   ];
   const listBody = { jsonrpc: "2.0", id: "list", method: "tools/list" };
 
+  it.effect("advertises a compact catalog for every provider kind", () =>
+    Effect.gen(function* () {
+      for (const provider of ProviderKind.literals) {
+        const transport = makeTransport({
+          provider,
+          threads: [makeThread("thread-code", provider)],
+          tools: catalog,
+          agentCodeMode: true,
+        });
+        const response = yield* post(transport, "token-1", listBody);
+        const definitions = listedTools(response.body);
+        assert.deepEqual(
+          definitions.map((tool) => tool.name),
+          [RUN_CODE_TOOL_NAME],
+        );
+        assert.isBelow(Buffer.byteLength(JSON.stringify(definitions)), 2_048);
+      }
+    }),
+  );
+
+  it.effect(
+    "starts Pi Computer sessions with the compact catalog and preserves selected image results",
+    () =>
+      Effect.gen(function* () {
+        const computerNames = [
+          "computer_get_state",
+          "computer_click",
+          "computer_press_key",
+          "computer_run",
+        ];
+        const toolCalls: string[] = [];
+        const computerTools: ReadonlyArray<ToolEntry> = computerNames.map((name) => ({
+          definition: { name, description: name, inputSchema: { type: "object" } },
+          requiredCapability: "computer:control",
+          handler: () =>
+            Effect.sync(() => {
+              toolCalls.push(name);
+              return { content: [{ type: "image", data: "c3ludGhldGlj", mimeType: "image/png" }] };
+            }),
+        }));
+        for (const enableComputerControl of [true, false]) {
+          const transport = makeTransport({
+            provider: "pi",
+            threads: [makeThread("thread-code-pi", "pi")],
+            tools: computerTools,
+            leaseCapabilities: { enableComputerControl },
+            agentCodeMode: true,
+          });
+          const fetch = async (_input: string | URL | Request, init?: RequestInit) => {
+            const body: unknown = JSON.parse(String(init?.body));
+            const response = await Effect.runPromise(
+              transport({
+                authorizationHeader: new Headers(init?.headers).get("Authorization") ?? undefined,
+                body,
+              }),
+            );
+            return Response.json(response.body, { status: response.status });
+          };
+          const build = () =>
+            buildPiAgentGatewayCustomTools({
+              connection: {
+                url: "http://127.0.0.1:48123/mcp",
+                bearerToken: transport.resolveToken("token-1"),
+              },
+              enableComputerControl: true,
+              defineTool: (tool) => tool,
+              fetch,
+            });
+          if (!enableComputerControl) {
+            const denied = yield* Effect.flip(Effect.tryPromise(build));
+            assert.include(String(denied.cause), "missing required Computer tools");
+            continue;
+          }
+          const tools = yield* Effect.tryPromise(build);
+          assert.deepEqual(
+            tools.map((tool) => tool.name),
+            [RUN_CODE_TOOL_NAME],
+          );
+          const codeTool = tools.find((tool) => tool.name === RUN_CODE_TOOL_NAME)!;
+          const result = yield* Effect.tryPromise(() =>
+            codeTool.execute(
+              "call-image",
+              { code: 'return (await tools.call("computer_get_state", {})).images;' },
+              undefined,
+              undefined,
+              {} as never,
+            ),
+          );
+          assert.equal(result.content.length, 2);
+          assert.equal(result.content[0]?.type, "text");
+          assert.deepEqual(result.content[1], {
+            type: "image",
+            data: "c3ludGhldGlj",
+            mimeType: "image/png",
+          });
+        }
+        assert.deepEqual(toolCalls, ["computer_get_state"]);
+      }),
+  );
+
+  it.effect("returns a compact value after multiple calls through the ordinary dispatcher", () =>
+    Effect.gen(function* () {
+      const calls: unknown[] = [];
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: (args, context) =>
+          Effect.sync(() => {
+            calls.push({ args, id: context.jsonRpcRequestId, thread: context.callerThreadId });
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({ id: args.id, ignored: "x".repeat(2_000) }),
+                },
+              ],
+            };
+          }),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'const a = await tools.call("synara_read_thread", { id: "a" });',
+            'const b = await tools.call("synara_read_thread", { id: "b" });',
+            "console.log(a.value.ignored);",
+            "return [a.value.id, b.value.id];",
+          ].join("\n"),
+        }),
+      );
+      const result = (response.body as { result: { content: Array<{ text: string }> } }).result;
+      assert.equal(result.content[0]?.text, '{"value":["a","b"]}');
+      assert.deepEqual(calls, [
+        { args: { id: "a" }, id: '["call-synara_run_code","code-mode",1]', thread: "thread-code" },
+        { args: { id: "b" }, id: '["call-synara_run_code","code-mode",2]', thread: "thread-code" },
+      ]);
+    }),
+  );
+
+  it.effect("denies nested calls without the target capability or an active turn", () =>
+    Effect.gen(function* () {
+      let called = false;
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [
+          catalog[0]!,
+          {
+            ...catalog[1]!,
+            requiresActiveTurn: true,
+            handler: () =>
+              Effect.sync(() => {
+                called = true;
+                return { content: [] };
+              }),
+          },
+        ],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'const result = await tools.call("computer_click", {}); return result.value.error.code;',
+        }),
+      );
+      assert.include(JSON.stringify(response.body), "capability_denied");
+      assert.isFalse(called);
+
+      transport.setThreadTurnState("thread-code", "completed");
+      const retired = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("computer_click", {});',
+        }),
+      );
+      assert.include(JSON.stringify(retired.body), "caller_turn_inactive");
+      assert.isFalse(called);
+    }),
+  );
+
+  it.effect("drains only the retired turn's Code Mode program", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const cleanupStarted = yield* Deferred.make<void>();
+      const releaseCleanup = yield* Deferred.make<void>();
+      const otherStarted = yield* Deferred.make<void>();
+      const releaseOther = yield* Deferred.make<void>();
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: (_, context) =>
+          context.callerThreadId === "thread-other-code"
+            ? Deferred.succeed(otherStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseOther)),
+                Effect.as({ content: [{ type: "text", text: "other turn finished" }] }),
+              )
+            : Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(
+                  Deferred.succeed(cleanupStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseCleanup)),
+                  ),
+                ),
+              ),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code"), makeThread("thread-other-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const call = toolCallBody(RUN_CODE_TOOL_NAME, {
+        code: 'return await tools.call("synara_read_thread", {});',
+      });
+      const pending = yield* post(transport, "token-1", call).pipe(Effect.forkChild);
+      const other = yield* post(transport, "token-2", call).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Deferred.await(otherStarted);
+      const mismatched = transport.cancelTurn("session-1", "turn-thread-other-code");
+      const cancellation = transport.cancelTurn("session-1", "turn-thread-code");
+      let acknowledged = false;
+      const settled = cancellation.settled.then(() => {
+        acknowledged = true;
+      });
+      yield* Deferred.await(cleanupStarted);
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      const acknowledgedBeforeCleanup = acknowledged;
+      yield* Deferred.succeed(releaseCleanup, undefined);
+      yield* Effect.promise(() => settled);
+      const otherWasRunning = other.pollUnsafe() === undefined;
+      yield* Deferred.succeed(releaseOther, undefined);
+      assert.equal(mismatched.count, 0);
+      assert.equal(cancellation.count, 1);
+      assert.isFalse(acknowledgedBeforeCleanup);
+      assert.deepEqual(yield* Fiber.join(pending), { status: 202 });
+      assert.isTrue(otherWasRunning);
+      assert.include(JSON.stringify((yield* Fiber.join(other)).body), "other turn finished");
+    }),
+  );
+
+  it.effect("limits the result delivered to the provider", () =>
+    Effect.gen(function* () {
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: catalog,
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, { code: 'return "x".repeat(30_000);' }),
+      );
+      assert.isBelow(Buffer.byteLength(JSON.stringify(response.body)), 9_216);
+      assert.notInclude(JSON.stringify(response.body), "x".repeat(8_192));
+    }),
+  );
+
+  it.effect("bounds the size and number of nested tool results", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const marker = "synthetic-private-value";
+      const read: ToolEntry = {
+        ...catalog[0]!,
+        handler: (args) =>
+          Effect.sync(() => {
+            calls += 1;
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: args.large === true ? marker.repeat(9_000) : "ok",
+                },
+              ],
+            };
+          }),
+      };
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [read],
+        agentCodeMode: true,
+      });
+      const oversized = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("synara_read_thread", { large: true });',
+        }),
+      );
+      assert.include(JSON.stringify(oversized.body), "Tool returned more than 128 KiB");
+      assert.notInclude(JSON.stringify(oversized.body), marker);
+      assert.equal(calls, 1);
+
+      const limited = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'for (let i = 0; i < 65; i++) await tools.call("synara_read_thread", {});',
+        }),
+      );
+      assert.include(
+        JSON.stringify(limited.body),
+        "A program can make at most 64 searches and calls.",
+      );
+      assert.equal(calls, 65);
+    }),
+  );
+
   it.effect("omits tools the caller's session was never granted", () =>
     Effect.gen(function* () {
       // A session without computer:control can never call these tools; listing
@@ -746,6 +1061,11 @@ const toolCallBody = (name: string, args: Record<string, unknown> = {}) => ({
   method: "tools/call",
   params: { name, arguments: args },
 });
+
+const okText = (text: string) => ({ content: [{ type: "text" as const, text }] });
+
+const replyText = (body: unknown): string | undefined =>
+  (body as { result?: { content?: Array<{ text?: string }> } }).result?.content?.[0]?.text;
 
 const toolResultErrorOf = (response: { body?: unknown }): Record<string, unknown> => {
   const body = response.body as { result: { content: Array<{ text: string }> } };
@@ -1204,6 +1524,469 @@ describe("makeAgentGatewayMcpTransport find-and-call fallback", () => {
       assert.equal(
         (toolResultErrorOf(response).error as { code: string }).code,
         "caller_turn_inactive",
+      );
+    }),
+  );
+});
+
+/** The decision a consent gate hands a parked call; resolved by the test. */
+type ApprovalDecision = {
+  readonly promise: Promise<unknown>;
+  readonly resolve: (answer: unknown) => void;
+};
+
+/**
+ * A nested call that needs approval parks the program: codeModeTool.ts suspends
+ * the interpreter, then resumes it when the decision arrives. These tests drive
+ * the decision by hand — no timers, no sleeps — and assert one resume for an
+ * approve, a finished program for a deny, and no surviving request for a cancel.
+ */
+describe("makeAgentGatewayMcpTransport code mode approval pause", () => {
+  const program = [
+    'const result = await tools.call("computer_click", {});',
+    "return { ok: result.ok, value: result.value };",
+  ].join("\n");
+
+  const approvalTool = (
+    decision: ApprovalDecision,
+    calls: { count: number },
+    entered: Deferred.Deferred<void>,
+  ): ToolEntry => ({
+    definition: {
+      name: "computer_click",
+      description: "Click",
+      inputSchema: { type: "object" },
+    },
+    requiredCapability: "computer:control",
+    handler: (_args, context) =>
+      Effect.gen(function* () {
+        calls.count += 1;
+        context.onApprovalWait?.(decision.promise);
+        yield* Deferred.succeed(entered, undefined);
+        const answer = yield* Effect.promise(() => decision.promise);
+        return answer === "accept"
+          ? { content: [{ type: "text" as const, text: "clicked" }] }
+          : { content: [{ type: "text" as const, text: "denied" }], isError: true };
+      }),
+  });
+
+  const pausedTransport = (
+    decision: ApprovalDecision,
+    calls: { count: number },
+    entered: Deferred.Deferred<void>,
+  ) =>
+    makeTransport({
+      threads: [makeThread("thread-code")],
+      tools: [approvalTool(decision, calls, entered)],
+      leaseCapabilities: { enableComputerControl: true },
+      computerToolNames: ["computer_click"],
+      agentCodeMode: true,
+    });
+
+  /** Let the interpreter reach its park point: the code schedules one immediate. */
+  const reachParkPoint = () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+    });
+
+  it.effect("parks the program, keeps its request in flight, and resumes exactly once", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const decision = Promise.withResolvers<unknown>();
+      const calls = { count: 0 };
+      const transport = pausedTransport(decision, calls, entered);
+      const running = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, { code: program }),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* reachParkPoint();
+      // Parked: the tool is parked on its decision and the request that owns it
+      // is still in flight, which is the barrier a turn drain waits on.
+      assert.isUndefined(running.pollUnsafe());
+      assert.equal(calls.count, 1);
+
+      decision.resolve("accept");
+      const response = yield* Fiber.join(running);
+      assert.equal(replyText(response.body), '{"value":{"ok":true,"value":"clicked"}}');
+      // One invocation across the suspension: the interpreter resumed, so
+      // nothing written before the paused call ran a second time.
+      assert.equal(calls.count, 1);
+      assert.equal(transport.cancelTurn("session-1", "turn-thread-code").count, 0);
+    }),
+  );
+
+  it.effect("ends the program on a deny without a second resume", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const decision = Promise.withResolvers<unknown>();
+      const calls = { count: 0 };
+      const transport = pausedTransport(decision, calls, entered);
+      const running = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, { code: program }),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* reachParkPoint();
+
+      decision.resolve("deny");
+      const response = yield* Fiber.join(running);
+      // The refusal reaches the program as an ordinary tool result; it finishes
+      // rather than retrying or resuming a second time.
+      assert.equal(replyText(response.body), '{"value":{"ok":false,"value":"denied"}}');
+      assert.equal(calls.count, 1);
+      assert.equal(transport.cancelTurn("session-1", "turn-thread-code").count, 0);
+    }),
+  );
+
+  it.effect("cancels a parked program and resumes nothing when the decision lands", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const decision = Promise.withResolvers<unknown>();
+      const calls = { count: 0 };
+      const transport = pausedTransport(decision, calls, entered);
+      const running = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, { code: program }),
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      yield* reachParkPoint();
+
+      const cancellation = transport.cancelTurn("session-1", "turn-thread-code");
+      assert.equal(cancellation.count, 1);
+      yield* Effect.promise(() => cancellation.settled);
+      const drained = yield* Fiber.join(running);
+      assert.equal(drained.status, 202);
+
+      // The decision arrives after the program was cancelled: no resume, no
+      // second tool run, and no request left holding a reference to the turn.
+      decision.resolve("accept");
+      yield* reachParkPoint();
+      assert.equal(calls.count, 1);
+      assert.equal(transport.cancelTurn("session-1", "turn-thread-code").count, 0);
+    }),
+  );
+});
+
+/**
+ * Stopping is narrower than "any failure", and the tool description and
+ * docs/code-mode.md say so: an ordinary failed call is a normal result the
+ * program can inspect and continue past, while a failed input or observation
+ * stops later mutations — even when the program ignores the failure or a denial
+ * and keeps going.
+ */
+describe("makeAgentGatewayMcpTransport code mode failures", () => {
+  const readTool = (input: { readonly onCall?: () => void } = {}): ToolEntry => ({
+    definition: {
+      name: "synara_read_thread",
+      description: "Read a thread",
+      inputSchema: { type: "object" },
+      annotations: { readOnlyHint: true },
+    },
+    requiredCapability: "thread:read",
+    handler: (args) => {
+      input.onCall?.();
+      return Effect.succeed(
+        args.fail === true
+          ? { content: [{ type: "text" as const, text: "thread-not-found" }], isError: true }
+          : { content: [{ type: "text" as const, text: "ok" }] },
+      );
+    },
+  });
+
+  const writeTool = (input: { readonly onCall: () => void }): ToolEntry => ({
+    definition: {
+      name: "synara_set_thread_title",
+      description: "Rename a thread",
+      inputSchema: { type: "object" },
+    },
+    requiredCapability: "thread:write",
+    handler: () => {
+      input.onCall();
+      return Effect.succeed({ content: [{ type: "text" as const, text: "renamed" }] });
+    },
+  });
+
+  const failingInputTool = (): ToolEntry => ({
+    definition: {
+      name: "computer_click",
+      description: "Click",
+      inputSchema: { type: "object" },
+    },
+    requiredCapability: "computer:control",
+    handler: () =>
+      Effect.succeed({
+        content: [{ type: "text" as const, text: "no element at point" }],
+        isError: true,
+      }),
+  });
+
+  it.effect("continues after a failed ordinary call and reports it once", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [readTool({ onCall: () => (calls += 1) })],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'const failed = await tools.call("synara_read_thread", { fail: true });',
+            'const next = await tools.call("synara_read_thread", {});',
+            "return { failed: failed.ok, error: failed.value, next: next.value };",
+          ].join("\n"),
+        }),
+      );
+      assert.equal(calls, 2);
+      assert.equal(
+        replyText(response.body),
+        '{"value":{"failed":false,"error":"thread-not-found","next":"ok"}}',
+      );
+      assert.equal(replyText(response.body)?.split("thread-not-found").length, 2);
+    }),
+  );
+
+  it.effect("stops later mutations after a failed input but still allows reads", () =>
+    Effect.gen(function* () {
+      let writes = 0;
+      let reads = 0;
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [
+          readTool({ onCall: () => (reads += 1) }),
+          writeTool({ onCall: () => (writes += 1) }),
+          failingInputTool(),
+        ],
+        leaseCapabilities: { enableComputerControl: true },
+        computerToolNames: ["computer_click"],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'const click = await tools.call("computer_click", {});',
+            'const read = await tools.call("synara_read_thread", {});',
+            'const write = await tools.call("synara_set_thread_title", {});',
+            "return { click: click.ok, read: read.value, write: write.value };",
+          ].join("\n"),
+        }),
+      );
+      assert.equal(reads, 1);
+      // The mutation never reaches its handler: the failure invalidated the
+      // state the click depended on, whether or not the program noticed.
+      assert.equal(writes, 0);
+      const value = JSON.parse(replyText(response.body)!) as {
+        value: { click: boolean; read: string; write: string };
+      };
+      assert.isFalse(value.value.click);
+      assert.equal(value.value.read, "ok");
+      assert.include(value.value.write, "An earlier operation failed or consent was denied.");
+    }),
+  );
+
+  it.effect("stops later mutations after a denial the program ignores", () =>
+    Effect.gen(function* () {
+      const decision = Promise.withResolvers<unknown>();
+      const entered = Promise.withResolvers<void>();
+      let writes = 0;
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [
+          {
+            definition: {
+              name: "computer_click",
+              description: "Click",
+              inputSchema: { type: "object" },
+            },
+            requiredCapability: "computer:control",
+            handler: (
+              _args,
+              context: { onApprovalWait?: (decision: Promise<unknown>) => void },
+            ) => {
+              context.onApprovalWait?.(decision.promise);
+              entered.resolve();
+              return Effect.promise(() => decision.promise).pipe(
+                Effect.map(() => ({
+                  content: [{ type: "text" as const, text: "denied" }],
+                  isError: true,
+                })),
+              );
+            },
+          },
+          writeTool({ onCall: () => (writes += 1) }),
+        ],
+        leaseCapabilities: { enableComputerControl: true },
+        computerToolNames: ["computer_click"],
+        agentCodeMode: true,
+      });
+      const running = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'await tools.call("computer_click", {});',
+            'const write = await tools.call("synara_set_thread_title", {});',
+            "return write.value;",
+          ].join("\n"),
+        }),
+      ).pipe(Effect.forkChild);
+      yield* Effect.promise(() => entered.promise);
+      decision.resolve("deny");
+      const response = yield* Fiber.join(running);
+      assert.equal(writes, 0);
+      assert.include(
+        replyText(response.body),
+        "An earlier operation failed or consent was denied.",
+      );
+    }),
+  );
+});
+
+/**
+ * A program reaches only the operations Synara owns. Provider-native spellings
+ * (a shell, a patch writer, a provider's own task tool, a connector's tool) and
+ * near-misses of a real Synara name are not skipped past the lookup: they are
+ * refused with no handler behind them.
+ */
+describe("makeAgentGatewayMcpTransport code mode ownership", () => {
+  it.effect("refuses provider-native names and never resolves an alias", () =>
+    Effect.gen(function* () {
+      const handled: string[] = [];
+      const catalog: ReadonlyArray<ToolEntry> = [
+        {
+          definition: {
+            name: "synara_read_thread",
+            description: "Read a thread",
+            inputSchema: { type: "object" },
+          },
+          requiredCapability: "thread:read",
+          handler: () => {
+            handled.push("synara_read_thread");
+            return Effect.succeed(okText("ok"));
+          },
+        },
+        {
+          definition: {
+            name: "computer_click",
+            description: "Click",
+            inputSchema: { type: "object" },
+          },
+          requiredCapability: "computer:control",
+          handler: () => {
+            handled.push("computer_click");
+            return Effect.succeed(okText("clicked"));
+          },
+        },
+      ];
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: catalog,
+        leaseCapabilities: { enableComputerControl: true },
+        computerToolNames: ["computer_click"],
+        agentCodeMode: true,
+      });
+      const attempts = [
+        "shell",
+        "apply_patch",
+        "bash",
+        "Bash",
+        "Read",
+        "Edit",
+        "update_plan",
+        "mcp__github__create_issue",
+        "synara_computer_click",
+        "mcp__synara__computer_click",
+        "SYNARA_READ_THREAD",
+        "synara_read_thread ",
+        "synara_shell",
+      ];
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            "const attempts = " + JSON.stringify(attempts) + ";",
+            "const out = [];",
+            "for (const name of attempts) {",
+            "  const result = await tools.call(name, {});",
+            "  out.push({ name, ok: result.ok, value: result.value });",
+            "}",
+            "return out;",
+          ].join("\n"),
+        }),
+      );
+      assert.deepEqual(handled, []);
+      const results = JSON.parse(replyText(response.body)!) as {
+        value: Array<{ name: string; ok: boolean; value: string }>;
+      };
+      for (const attempt of results.value) {
+        assert.isFalse(attempt.ok, attempt.name);
+        assert.include(attempt.value, "Unknown tool", attempt.name);
+      }
+
+      // Discovery cannot surface one either: an exact Synara name is the
+      // positive control for the same search that finds no provider tool.
+      const discovery = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: [
+            'const native = await tools.find("shell");',
+            'const real = await tools.find("synara_read_thread");',
+            "return { native: native.value, real: real.value };",
+          ].join("\n"),
+        }),
+      );
+      const found = JSON.parse(replyText(discovery.body)!) as {
+        value: {
+          native: { tools?: ReadonlyArray<{ name: string }> };
+          real: { tools?: ReadonlyArray<{ name: string }> };
+        };
+      };
+      // Discovery in code mode answers with an empty list, not a near-miss, so a
+      // provider-native name never enters a program's vocabulary.
+      assert.deepEqual(found.value.native.tools, []);
+      assert.equal(found.value.real.tools?.[0]?.name, "synara_read_thread");
+      assert.deepEqual(handled, []);
+    }),
+  );
+
+  it.effect("refuses recursion into the program's own tool", () =>
+    Effect.gen(function* () {
+      const transport = makeTransport({
+        threads: [makeThread("thread-code")],
+        tools: [
+          {
+            definition: {
+              name: "synara_read_thread",
+              description: "Read a thread",
+              inputSchema: { type: "object" },
+            },
+            requiredCapability: "thread:read",
+            handler: () => Effect.succeed(okText("ok")),
+          },
+        ],
+        agentCodeMode: true,
+      });
+      const response = yield* post(
+        transport,
+        "token-1",
+        toolCallBody(RUN_CODE_TOOL_NAME, {
+          code: 'return await tools.call("synara_run_code", { code: "return 1;" });',
+        }),
+      );
+      assert.include(
+        replyText(response.body),
+        "Use tools.find or call a catalog operation directly",
       );
     }),
   );

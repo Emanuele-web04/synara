@@ -35,6 +35,35 @@ export async function verifyRemoteMcp(input: {
     });
   }
   const environmentId = descriptor.environmentId;
+  const endpoint = `${input.controller.origin}/mcp`;
+  const program = {
+    name: "synara_run_code",
+    arguments: {
+      code: `
+        const threadId = ${JSON.stringify(threadId)};
+        const environmentId = ${JSON.stringify(environmentId)};
+        const found = await tools.find("synara_read_thread");
+        const name = found.value.tools[0].name;
+        const field = await tools.find(name, "maxMessageChars");
+        const local = await tools.call(name, { threadId });
+        const denied = await tools.call("computer_get_screen_size", {});
+        const remote = await tools.call(name, { threadId, environmentId });
+        return {
+          name, field, denied,
+          local: local.value.title,
+          remote: remote.value.title,
+          environmentId: remote.value.environmentId,
+        };
+      `,
+    },
+  };
+  const unauthorized = await fetch(endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: program }),
+  });
+  expect(unauthorized.status).toBe(401);
+  await unauthorized.body?.cancel();
   const creation = {
     name: "synara_create_thread",
     arguments: {
@@ -48,13 +77,16 @@ export async function verifyRemoteMcp(input: {
   await fs.writeFile(
     path.join(input.controller.baseDir, "mcp-fixture-plan.json"),
     JSON.stringify({
-      endpoint: `${input.controller.origin}/mcp`,
+      endpoint,
       steps: [
+        { method: "tools/list", params: {} },
+        // Existing clients can still call the underlying tools directly.
         { name: "synara_list_connections", arguments: {} },
         { name: "synara_list_projects", arguments: { environmentId } },
         { name: "synara_list_threads", arguments: { environmentId, projectId: input.projectId } },
         { name: "synara_read_thread", arguments: { environmentId, threadId } },
         { name: "synara_capabilities", arguments: { environmentId, projectId: input.projectId } },
+        program,
         creation,
         creation,
         {
@@ -112,13 +144,36 @@ export async function verifyRemoteMcp(input: {
     .toBe(true);
   const results = JSON.parse(await fs.readFile(resultsFile, "utf8"));
   expect(Array.isArray(results), JSON.stringify(results)).toBe(true);
-  expect(results).toHaveLength(10);
+  expect(results).toHaveLength(12);
   for (const result of results) {
     expect(result.status).toBe(200);
     expect(result.body.result?.isError, JSON.stringify(result.body)).not.toBe(true);
     expect(result.body.error).toBeUndefined();
   }
-  const data = results.map((result: { body: { result: { content: { text: string }[] } } }) =>
+  const [catalog, ...direct] = results;
+  const [execution] = direct.splice(5, 1);
+  expect(catalog.body.result.tools).toEqual([expect.objectContaining({ name: "synara_run_code" })]);
+  expect(JSON.parse(execution.body.result.content[0].text).value).toMatchObject({
+    name: "synara_read_thread",
+    field: {
+      ok: true,
+      value: {
+        name: "synara_read_thread",
+        field: "maxMessageChars",
+        schema: { type: "integer", minimum: 50, maximum: 20_000 },
+      },
+    },
+    denied: {
+      ok: false,
+      value: {
+        error: { code: "capability_denied", details: { requiredCapability: "computer:control" } },
+      },
+    },
+    local: "LOCAL MCP caller",
+    remote: "REMOTE MCP collision",
+    environmentId,
+  });
+  const data = direct.map((result: { body: { result: { content: { text: string }[] } } }) =>
     JSON.parse(result.body.result.content[0]!.text),
   );
   expect(data[0].computers).toEqual(

@@ -50,6 +50,7 @@ import {
   type SynaraHarnessPolicyDeliveryState,
   takeSynaraHarnessPolicyForProviderSession,
 } from "../../agentGateway/harnessPolicy.ts";
+import { RUN_CODE_TOOL_NAME } from "../../agentGateway/codeModeTool.ts";
 import {
   callAgentGatewayMcpTool,
   listAgentGatewayMcpTools,
@@ -60,6 +61,7 @@ import {
   type AgentGatewayMcpConnection,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
+import { FIND_TOOLS_TOOL_NAME } from "../../agentGateway/toolFallback.ts";
 import {
   acquireAgentGatewaySessionLease,
   cancelAgentGatewayTurn,
@@ -638,17 +640,45 @@ function piGatewayToolResult(result: unknown): AgentToolResult<unknown> {
   };
 }
 
-/**
- * Enabled Pi sessions retain direct routes to the hidden Computer specialists.
- * Use this same projection when comparing a rotated catalog with installed
- * tools; sessions without an advertised Computer tool get no family stubs.
- */
+/** Keep the same provider surface on first install and credential rotation. */
 export function piInstalledGatewayToolNames(freshNames: Iterable<string>): Set<string> {
   const installed = new Set(freshNames);
+  if (installed.has(RUN_CODE_TOOL_NAME)) return new Set([RUN_CODE_TOOL_NAME]);
+  // Older gateways expose individual tools, including hidden Computer specialists.
   if (SYNARA_COMPUTER_TOOL_NAMES.some((name) => installed.has(name))) {
     for (const name of SYNARA_COMPUTER_TOOL_NAMES) installed.add(name);
   }
   return installed;
+}
+
+// Startup precedes the first active turn. Only use authenticated, read-only
+// discovery here. This compatibility endpoint is never installed as a Pi tool.
+async function canFindPiGatewayTool(input: {
+  readonly connection: AgentGatewayMcpConnection;
+  readonly name: string;
+  readonly fetch?: AgentGatewayMcpFetch;
+  readonly signal?: AbortSignal;
+}): Promise<boolean> {
+  const result = piGatewayToolResult(
+    await callAgentGatewayMcpTool({
+      ...input,
+      name: FIND_TOOLS_TOOL_NAME,
+      arguments: { query: input.name },
+    }),
+  );
+  const text = result.content.find((entry) => entry.type === "text")?.text;
+  if (text === undefined) return false;
+  let reply: unknown;
+  try {
+    reply = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return (
+    isRecord(reply) &&
+    Array.isArray(reply.tools) &&
+    reply.tools.some((tool) => isRecord(tool) && tool.name === input.name)
+  );
 }
 
 /**
@@ -661,25 +691,24 @@ export async function buildPiAgentGatewayCustomTools(input: {
   readonly defineTool: (tool: ToolDefinition) => ToolDefinition;
   readonly enableComputerControl?: boolean;
   readonly fetch?: AgentGatewayMcpFetch;
+  readonly signal?: AbortSignal;
 }): Promise<ReadonlyArray<ToolDefinition>> {
-  const tools = await listAgentGatewayMcpTools({
+  const gateway = {
     connection: input.connection,
     ...(input.fetch === undefined ? {} : { fetch: input.fetch }),
-  });
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+  };
+  const tools = await listAgentGatewayMcpTools(gateway);
   if (tools.length === 0) {
     throw new Error("Synara MCP returned an empty tool catalog.");
   }
   const catalog = new Map(tools.map((tool) => [tool.name, tool]));
   if (input.enableComputerControl === true) {
-    // These are always advertised by the shared Computer catalog. Check the
-    // negotiated definitions before compatibility forwarders fill hidden names;
-    // a help-only catalog must not masquerade as observation and action support.
-    const missing = [
-      "computer_get_state",
-      "computer_click",
-      "computer_press_key",
-      "computer_run",
-    ].filter((name) => !catalog.has(name));
+    const required = ["computer_get_state", "computer_click", "computer_press_key", "computer_run"];
+    const available = catalog.has(RUN_CODE_TOOL_NAME)
+      ? await Promise.all(required.map((name) => canFindPiGatewayTool({ ...gateway, name })))
+      : required.map((name) => catalog.has(name));
+    const missing = required.filter((_, index) => !available[index]);
     if (missing.length > 0) {
       throw new Error(
         `Synara MCP catalog is missing required Computer tools: ${missing.join(", ")}.`,
@@ -1314,6 +1343,23 @@ function toolLifecycleData(input: {
     ...(input.result !== undefined ? { result: input.result } : {}),
     ...(input.isError !== undefined ? { isError: input.isError } : {}),
   };
+
+  // Only completed gateway results carry dispatch evidence. Never infer calls
+  // from program text, tool arguments or model-facing output.
+  if (toolName === RUN_CODE_TOOL_NAME && input.result !== undefined) {
+    const calls = toolRecord(outputDetails?._meta)?.toolCalls;
+    if (Array.isArray(calls)) {
+      const toolCalls = calls.flatMap((call) =>
+        isRecord(call) &&
+        typeof call.tool === "string" &&
+        /^[A-Za-z0-9_.-]{1,128}$/u.test(call.tool) &&
+        (call.status === "completed" || call.status === "failed")
+          ? [{ tool: call.tool, status: call.status }]
+          : [],
+      );
+      if (toolCalls.length > 0) base.toolCalls = toolCalls;
+    }
+  }
 
   switch (toolName) {
     case "bash":
@@ -3471,11 +3517,12 @@ const makePiAdapter = (options?: PiAdapterLiveOptions) =>
           ? yield* releaseAgentGatewaySessionLeaseOnInterrupt(
               agentGatewaySessionLease,
               Effect.tryPromise({
-                try: () =>
+                try: (signal) =>
                   buildPiAgentGatewayCustomTools({
                     connection: agentGatewayConnection,
                     defineTool: (tool) => piSdk.defineTool(tool),
                     enableComputerControl: input.enableComputerControl === true,
+                    signal,
                     ...(options?.agentGatewayFetch === undefined
                       ? {}
                       : { fetch: options.agentGatewayFetch }),

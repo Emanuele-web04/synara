@@ -1113,7 +1113,7 @@ describe("provider runtime activity projection", () => {
         payload: {
           requestKind: "tool",
           requestType,
-          toolName: "mcp__synara__computer_launch_app",
+          toolName: "computer_launch_app",
           toolParamsDisplay: [
             { name: "app", value: "kcalc" },
             { name: "args", value: '["--hidpi"]' },
@@ -1199,6 +1199,82 @@ describe("provider runtime activity projection", () => {
       ],
     });
     expect(JSON.stringify([claudeApproval, codexApproval])).not.toMatch(/live-secret|ghp_live/);
+  });
+
+  it("names the Synara tool a code-mode approval authorizes, not its transport spelling", () => {
+    const [approval] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.opened",
+        provider: "claudeAgent",
+        eventId: "claude-code-mode-approval",
+        requestId: ApprovalRequestId.makeUnsafe("claude-code-mode-approval"),
+        payload: {
+          requestType: "tool_approval",
+          detail: 'mcp__synara__synara_run_code: {"code":"…"}',
+          args: {
+            toolName: "mcp__synara__synara_run_code",
+            input: { code: 'return await tools.call("computer_click", { x: 10, y: 10 });' },
+            sessionApprovalAvailable: true,
+          },
+        },
+      }),
+    );
+
+    // The request is the program itself. The card names the one tool being
+    // authorized and shows the program's own text; it never promotes a tool the
+    // program merely mentions into the name.
+    expect(approval).toMatchObject({
+      kind: "approval.requested",
+      payload: {
+        requestKind: "tool",
+        toolName: "synara_run_code",
+        toolParamsDisplay: [
+          { name: "code", value: expect.stringContaining('tools.call("computer_click"') },
+        ],
+      },
+    });
+  });
+
+  it("leaves another MCP server's tool name as the provider spelled it", () => {
+    const [approval] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.opened",
+        provider: "claudeAgent",
+        eventId: "claude-foreign-mcp-approval",
+        requestId: ApprovalRequestId.makeUnsafe("claude-foreign-mcp-approval"),
+        payload: {
+          requestType: "tool_approval",
+          detail: "mcp__github__create_issue: {}",
+          args: { toolName: "mcp__github__create_issue", input: { repo: "synara" } },
+        },
+      }),
+    );
+
+    expect(approval?.payload).toMatchObject({ toolName: "mcp__github__create_issue" });
+  });
+
+  it("names no tool when the provider supplied none", () => {
+    // Current Codex builds send an MCP approval with no tool field at all; the
+    // card must stay silent rather than carry a name the code did not supply.
+    const [approval] = projectProviderRuntimeActivities(
+      runtimeEvent({
+        type: "request.opened",
+        eventId: "codex-mcp-approval-without-name",
+        requestId: ApprovalRequestId.makeUnsafe("codex-mcp-approval-without-name"),
+        payload: {
+          requestType: "tool_approval",
+          detail: 'Allow the synara MCP server to run tool "synara_run_code"?',
+          args: {
+            serverName: "synara",
+            message: 'Allow the synara MCP server to run tool "synara_run_code"?',
+            _meta: { codex_approval_kind: "mcp_tool_call" },
+          },
+        },
+      }),
+    );
+
+    expect(approval?.payload).toMatchObject({ requestKind: "tool" });
+    expect(approval?.payload).not.toHaveProperty("toolName");
   });
 
   it("omits tool presentation when a Claude tool approval carries no input", () => {

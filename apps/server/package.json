@@ -30,6 +30,7 @@
     "@xterm/headless": "^6.0.0",
     "node-pty": "^1.1.0",
     "open": "^10.1.0",
+    "psychoscript": "^0.14.2",
     "typescript": "catalog:",
     "undici": "8.12.2",
     "ws": "^8.21.0",

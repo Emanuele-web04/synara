@@ -17,14 +17,14 @@ import { isDesignCanvasEnabled } from "./designCanvasAccess";
 export const CANVAS_PLACEHOLDER_TITLE = /^untitled\b/i;
 
 export const CANVAS_GUIDE_FIRST =
-  "Synara Design: call synara_canvas_guide once per chat before any other canvas tool, and post its design brief in chat before the first canvas write.";
+  "Read synara_canvas_guide once per chat before any other canvas tool. In Code Mode, read topics guide-1, guide-2 and guide-3 in separate programs. Post the design brief before the first write.";
 
 /**
  * Antigravity declares only the smallest MCP tools, so almost every canvas tool
  * (`synara_canvas_guide`, `synara_edit_design_layers`, …) is missing from the
  * model's list on a linked turn. Point it at the find-and-call fallback.
  */
-export const CANVAS_TOOL_FALLBACK = `If a canvas tool named here is missing from your tool list, get its schema with ${FIND_TOOLS_TOOL_NAME} and call it through ${CALL_TOOL_TOOL_NAME}.`;
+export const CANVAS_TOOL_FALLBACK = `On clients without synara_run_code, use ${FIND_TOOLS_TOOL_NAME} and ${CALL_TOOL_TOOL_NAME} for missing canvas tools if both are listed.`;
 
 /** Trusted routing metadata only; imported design content never becomes system guidance. */
 export async function canvasTurnContext(
@@ -38,7 +38,10 @@ export async function canvasTurnContext(
   const binding = await store.resolveChat(threadId);
   const selection = readCanvasChatSelection(threadId);
   if (!binding && !selection) return "";
-  const lines = ["<synara_canvas_context>"];
+  const lines = [
+    "<synara_canvas_context>",
+    "If available, use synara_run_code for canvas actions.",
+  ];
   if (binding) {
     lines.push(
       `This chat is linked to Synara Design workId=${JSON.stringify(binding.workId)}, pageId=${JSON.stringify(binding.pageId)}. ${CANVAS_GUIDE_FIRST} Then read the page with synara_read_canvas, orient in a frame with synara_read_design_layers (a compact layer tree) and change it by layer ID with synara_edit_design_layers, one visual group per write, so layer IDs, user edits and comments survive. The user sees your changes on the canvas beside this chat.`,

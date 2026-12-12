@@ -582,10 +582,10 @@ Antigravity shows native questions in the composer, including in Full Access. Fo
 sessions that identify Antigravity 1.5.0 or newer, steering sends the message to the active
 session and lets its child work continue. Older or unidentified runtimes use interrupt and queue.
 
-Antigravity gives the model only the smallest MCP tools that fit its per-session budget, so
-large Synara tools such as `synara_create_threads` can be left out. Antigravity sessions
-also get `synara_find_tools`, which returns any Synara tool's schema, and `synara_call_tool`,
-which calls it by name with the same permission and approval checks as a direct call.
+The Synara agent gateway advertises `synara_run_code` to providers. Within a
+program, use `tools.find` for discovery and `tools.call` for operations. Each
+operation retains its own permission and approval checks. See
+[Code mode for agents](code-mode.md).
 
 Antigravity file edits (`edit_file`, `write_file`) show a line-numbered diff once they finish.
 Synara places the change by reading the edited file, and only reads files inside the session's

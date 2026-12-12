@@ -195,7 +195,7 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
   const requestKey = pendingRequestInstanceKey(requestId, approval.lifecycleGeneration);
   const submissionKey = JSON.stringify([requestKey, approval.responseAttemptKey ?? null]);
   const submittedRequestKeyRef = useRef<string | null>(null);
-  const computerScope = computerScopeOf(approval);
+  const toolName = approval.toolName ?? (approval.approvalScope ? null : parsed.tool);
   const actions = approvalActionsFor(approval);
   // The card's rows in shortcut order: the extra answer, when there is one, right after Approve.
   const choices: ReadonlyArray<ApprovalAction | "rule"> = ruleAction
@@ -249,9 +249,9 @@ export const ComposerPendingApprovalPanel = function ComposerPendingApprovalPane
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 text-ui-lg font-medium leading-snug text-foreground">
           {t(approvalPromptKey(approval))}
-          {!computerScope && (approval.toolName ?? parsed.tool) ? (
-            <span className="ml-1.5 text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]">
-              {approval.toolName ?? parsed.tool}
+          {toolName ? (
+            <span className="ml-1.5 break-words text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]">
+              {toolName}
             </span>
           ) : null}
         </p>
@@ -336,13 +336,13 @@ export function ApprovalDetail({
           </p>
         ) : null}
         {toolParamsDisplay && toolParamsDisplay.length > 0 ? (
-          <dl className="mt-2 space-y-1 rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-2 text-ui-xs leading-snug">
+          <dl className="mt-2 max-h-36 space-y-1 overflow-auto rounded-md bg-[var(--color-background-elevated-secondary)] px-2.5 py-2 text-ui-xs leading-snug">
             {toolParamsDisplay.map((parameter) => (
               <div className="grid grid-cols-[auto_1fr] gap-x-2" key={parameter.name}>
                 <dt className="font-medium text-[var(--color-text-foreground-tertiary)]">
                   {parameter.displayName ?? parameter.name}
                 </dt>
-                <dd className="min-w-0 break-words font-mono text-muted-foreground">
+                <dd className="min-w-0 font-mono whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
                   {formatToolParameterValue(parameter.value)}
                 </dd>
               </div>

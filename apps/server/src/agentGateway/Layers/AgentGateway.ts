@@ -154,6 +154,7 @@ import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { MateService } from "../../mates/Services/MateService.ts";
 import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import { makeMateTools } from "../mateTools.ts";
+import { isServerCodeModeEnabled } from "../codeModeGate.ts";
 
 const providerInstanceAvailability = (
   instance: ReturnType<typeof deriveProviderInstances>[number],
@@ -179,7 +180,13 @@ const providerInstanceAvailability = (
 // tool definition, so repeating the full policy here adds tens of thousands of
 // context characters per round without adding authority or safety.
 const AGENT_GATEWAY_INSTRUCTIONS =
-  "Synara tools are thread-scoped. Use browser_* only for Synara's shared in-app browser runtime; follow the provider-delivered <synara_host_context> for full policy.";
+  "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_open for Synara's shared in-app browser. Follow <synara_host_context>.";
+
+// The kill switch removes synara_run_code from the catalog, so the same
+// initialize payload must not name it: a session told to call it fails as
+// Unknown-tool on its first Synara call.
+const AGENT_GATEWAY_INSTRUCTIONS_WITHOUT_CODE_MODE =
+  "Synara tools are thread-scoped. Call each tool directly by name. Use browser_open for Synara's shared in-app browser. Follow <synara_host_context>.";
 
 function readThreadGoalArg(args: Record<string, unknown>): string {
   if (!("goal" in args)) {
@@ -1654,37 +1661,35 @@ export const makeAgentGateway = Effect.gen(function* () {
     // Computer capability is issued only after task activation. Full
     // access already consents to routine desktop actions, including
     // foreground delivery; focus is not a second approval boundary.
-    if (caller.value.runtimeMode === "full-access") {
-      if (!deviceTool) {
-        await Effect.runPromise(
-          surfaceComputerControlDisclosure(context.callerThreadId, context.callerTurnId),
-          { signal },
-        ).catch(() => undefined);
-      }
-      return true;
+    if (caller.value.runtimeMode !== "full-access") {
+      const scope =
+        name === "computer_read_clipboard" || context.callerTurnId === null
+          ? undefined
+          : deviceTool
+            ? "device-task"
+            : "computer-task";
+      const request = {
+        threadId: context.callerThreadId,
+        turnId: context.callerTurnId ?? "",
+        signal,
+        publish: publishComputerApproval(name, args, context, scope),
+      };
+      const decision = scope
+        ? computerApprovalGate.requestTask(request, scope)
+        : computerApprovalGate.request(request);
+      context.onApprovalWait?.(decision);
+      if (!(await decision)) return false;
     }
-    const taskConsent = name !== "computer_read_clipboard" && context.callerTurnId !== null;
-    const requestApproval = taskConsent
-      ? computerApprovalGate.requestTask.bind(computerApprovalGate)
-      : computerApprovalGate.request.bind(computerApprovalGate);
-    const approved = await requestApproval({
-      threadId: context.callerThreadId,
-      turnId: context.callerTurnId ?? "",
-      signal,
-      publish: publishComputerApproval(
-        name,
-        args,
-        context,
-        taskConsent ? (deviceTool ? "device-task" : "computer-task") : undefined,
-      ),
-    });
-    if (approved && !deviceTool) {
+    if (!deviceTool) {
       await Effect.runPromise(
         surfaceComputerControlDisclosure(context.callerThreadId, context.callerTurnId),
         { signal },
       ).catch(() => undefined);
     }
-    return approved;
+    // Consent and disclosure can outlive the requesting turn or its session.
+    signal.throwIfAborted();
+    await Effect.runPromise(context.assertCallerTurnActive(), { signal });
+    return true;
   };
 
   const {
@@ -2005,6 +2010,9 @@ export const makeAgentGateway = Effect.gen(function* () {
         .map((tool) => tool.definition.name),
     );
 
+    // One read per transport: the catalog and the instructions it ships with
+    // must agree for the life of the session.
+    const agentCodeMode = isServerCodeModeEnabled();
     const handleMcpPost = makeAgentGatewayMcpTransport({
       credentials,
       snapshotQuery,
@@ -2041,7 +2049,10 @@ export const makeAgentGateway = Effect.gen(function* () {
       isComputerToolName: (toolName) =>
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
-      instructions: AGENT_GATEWAY_INSTRUCTIONS,
+      instructions: agentCodeMode
+        ? AGENT_GATEWAY_INSTRUCTIONS
+        : AGENT_GATEWAY_INSTRUCTIONS_WITHOUT_CODE_MODE,
+      agentCodeMode,
       requireThreadShell,
     });
 

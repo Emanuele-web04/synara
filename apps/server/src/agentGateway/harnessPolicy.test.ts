@@ -142,7 +142,8 @@ it("adds Computer guidance only for an explicitly enabled scoped session across 
         scopedGatewayConnectionAvailable: true,
       }) ?? "";
     assert.equal(on.split("## Synara computer use").length - 1, 1, provider);
-    assert.include(on, "never replay it");
+    assert.include(on, 'For "dispatched-unknown" inspect without replay or escalation.', provider);
+    assert.include(on, "Never repeat completed or uncertain actions.", provider);
     assert.isNull(
       takeSynaraHarnessPolicyForProviderSession(state, {
         provider,

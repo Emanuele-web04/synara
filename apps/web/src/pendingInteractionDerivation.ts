@@ -15,7 +15,11 @@ import {
   pendingRequestInstanceKey,
 } from "@synara/shared/threadSummary";
 
-import { orderedActivities, parseUserInputQuestions } from "./workLog";
+import {
+  orderedActivities,
+  parseHistoricalToolParamsDisplay,
+  parseUserInputQuestions,
+} from "./workLog";
 
 export interface PendingApproval {
   requestId: ApprovalRequestId;
@@ -288,7 +292,7 @@ export function parseApprovalRequest({
       ? payload.sessionApprovalAvailable
       : undefined;
   const toolName = typeof payload?.toolName === "string" ? payload.toolName : undefined;
-  const toolParamsDisplay = parseToolParamsDisplay(payload?.toolParamsDisplay);
+  const toolParamsDisplay = parseToolParamsDisplay(payload?.toolParamsDisplay, requestId);
   return {
     requestId,
     ...(lifecycleGeneration !== undefined ? { lifecycleGeneration } : {}),
@@ -393,7 +397,15 @@ export function deriveAnsweredApprovals(
 
 function parseToolParamsDisplay(
   value: unknown,
+  requestId: ApprovalRequestId,
 ): ReadonlyArray<PendingToolParamDisplay> | undefined {
+  // The gateway sends JSON summaries. Older records can use parameter rows.
+  if (requestId.startsWith("computer:")) {
+    const summary = parseHistoricalToolParamsDisplay(value);
+    if (!summary) return undefined;
+    const rows = Object.entries(summary).map(([name, value]) => ({ name, value }));
+    return rows.length > 0 ? rows : undefined;
+  }
   if (!Array.isArray(value)) {
     return undefined;
   }

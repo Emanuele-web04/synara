@@ -9,6 +9,7 @@ import {
   TurnId,
 } from "@synara/contracts";
 import { CODEX_STDERR_NATIVE_EVENT_TYPE } from "@synara/shared/codexStderr";
+import { SYNARA_MCP_SERVER_NAME } from "@synara/shared/mcpConnectors";
 import { nonEmptyTrimmed } from "@synara/shared/text";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { providerRuntimeCommandProgressKey } from "./providerRuntimeProgressCoalescing.ts";
@@ -637,6 +638,21 @@ function safeStringifyToolParamValue(value: unknown): string | undefined {
   }
 }
 
+// Synara's own catalog is reached through the reserved MCP server, so a provider
+// names those calls `mcp__synara__<tool>`. The approval card names the Synara
+// tool being authorized, not the transport that carries it; the qualification is
+// dropped only for the reserved server and only because it is part of the name
+// the provider supplied, so another server's spelling reaches the card untouched.
+const SYNARA_MCP_TOOL_PREFIX = `mcp__${SYNARA_MCP_SERVER_NAME}__`;
+
+function presentedToolName(value: string | undefined): string | undefined {
+  if (value === undefined || !value.startsWith(SYNARA_MCP_TOOL_PREFIX)) {
+    return value;
+  }
+  const name = value.slice(SYNARA_MCP_TOOL_PREFIX.length);
+  return name.length > 0 ? name : value;
+}
+
 function requestedMcpToolCallPresentation(
   event: Extract<ProviderRuntimeEvent, { type: "request.opened" }>,
 ): { title?: string; toolName?: string; toolParamsDisplay?: unknown } {
@@ -652,7 +668,7 @@ function requestedMcpToolCallPresentation(
   // request carries the tool name and the raw tool input instead.
   const metadata = asObject(args?._meta);
   const title = asString(metadata?.tool_title);
-  const toolName = asString(metadata?.tool_name) ?? asString(args?.toolName);
+  const toolName = presentedToolName(asString(metadata?.tool_name) ?? asString(args?.toolName));
   const rawParams = Array.isArray(metadata?.tool_params_display)
     ? metadata.tool_params_display
     : toolParamsDisplayFromToolInput(asObject(args?.input));

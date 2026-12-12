@@ -723,6 +723,10 @@ export class FakeComputerBackend implements ComputerBackend {
     this.throwIfFailed("raiseWindow");
   }
 
+  get aimedWindowId(): string | undefined {
+    return this.currentWindows.find((window) => window.focused)?.id;
+  }
+
   async focusWindow(windowId: string): Promise<void> {
     this.record("focusWindow", windowId);
     this.throwIfFailed("focusWindow");

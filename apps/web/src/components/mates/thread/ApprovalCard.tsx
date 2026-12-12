@@ -81,8 +81,9 @@ export function ApprovalCard({
   const askKey = approvalAskKey(approval);
   const question = askKey && asker ? t(askKey, { name: asker }) : t(approvalPromptKey(approval));
   // A command reads for itself; a tool's name says what the request is for.
-  const toolName =
-    approval.approvalScope || command ? null : (approval.toolName ?? parsed.tool ?? null);
+  const toolName = command
+    ? null
+    : (approval.toolName ?? (approval.approvalScope ? null : parsed.tool));
   const answered = answer != null;
   const open = !answered && onRespond !== undefined;
   const answers = useApprovalAnswers(approval, responding, open ? onRespond : undefined, threadId);

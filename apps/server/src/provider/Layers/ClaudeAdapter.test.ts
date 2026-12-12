@@ -826,7 +826,7 @@ describe("Claude Synara harness policy", () => {
     assert.include(text, "Final responses must restate every needed scope");
     assert.include(text, "include all decision context");
     assert.equal(text.includes("Synara MCP control is unavailable"), !mcp);
-    if (mcp) assert.include(text, "Use the synara_* tools");
+    if (mcp) assert.include(text, "Use synara_run_code for Synara operations.");
   });
 });
 

@@ -174,6 +174,7 @@ export function computerToolNameFromProviderPermission(input: {
  * auto-approve path the reserved `synara` server gets.
  */
 const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
+  "synara_run_code",
   // Thread read tools (threadReadTools.ts)
   "synara_context",
   "synara_capabilities",
