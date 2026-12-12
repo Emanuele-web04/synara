@@ -73,6 +73,31 @@ describe("MessagesTimeline reasoning", () => {
     document.body.innerHTML = "";
   });
 
+  it("keeps reasoning above the working indicator before the first assistant message", async () => {
+    const detail = "Checking the adapter.";
+    const screen = await render(
+      <Timeline
+        isWorking
+        activeTurnInProgress
+        timelineEntries={[
+          userEntry("request", "Fix the adapter"),
+          reasoningEntry("trace", detail, "inProgress"),
+        ]}
+      />,
+      { container: createTimelineHost() },
+    );
+    try {
+      await expect.element(screen.getByText(detail, { exact: true })).toBeVisible();
+      expect(reasoningRows()).toHaveLength(1);
+      expect(reasoningRows()[0]?.textContent).toContain(detail);
+      expect(
+        document.querySelector("[data-working-indicator]")?.getAttribute("data-working-state"),
+      ).toBe("thinking");
+    } finally {
+      await screen.unmount();
+    }
+  });
+
   it("grows one reasoning row as the provider streams it, outside the assistant text", async () => {
     const entries = (detail: string): TimelineEntry[] => [
       userEntry("request", "Fix the adapter"),

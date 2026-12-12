@@ -294,7 +294,9 @@ export function pickLiveToolCallDisplay(
   const running = entries.findLast((entry) => entry.toolStatus === "running");
   if (running) return { entry: running, tone: "running" };
   const newest = entries.at(-1);
-  if (!newest) return null;
+  // Structured reasoning has its own transcript row, even before the first
+  // assistant message. Only legacy status updates belong in the indicator.
+  if (!newest || newest.reasoningStatus !== undefined) return null;
   if (newest.toolStatus === "failed") return { entry: newest, tone: "failed" };
   if (isCodexActivityStatusWorkEntry(newest)) return { entry: newest, tone: "status" };
   return null;
