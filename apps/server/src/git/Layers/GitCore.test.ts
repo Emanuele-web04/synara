@@ -3872,6 +3872,125 @@ it.layer(TestLayer)("git integration", (it) => {
         }),
     );
 
+    it.effect("skips a background fetch if the upstream remote is no longer configured", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const source = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(source);
+        const branch = (yield* git(source, ["branch", "--show-current"])).trim();
+        yield* git(source, ["remote", "add", "origin", remote]);
+        yield* git(source, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+        yield* git(source, ["branch", "--set-upstream-to", `origin/${branch}`, branch]);
+
+        const realGitCore = yield* GitCore;
+        let remoteChecks = 0;
+        let fetchCount = 0;
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.operation === "GitCore.resolveCurrentUpstream") {
+            // Resolve from the old configuration before the remote disappears.
+            return Effect.succeed({ code: 0, stdout: `origin/${branch}`, stderr: "" });
+          }
+          if (input.operation === "GitCore.checkStatusUpstreamRemote") {
+            remoteChecks += 1;
+            return Effect.succeed({ code: 2, stdout: "", stderr: "No such remote" });
+          }
+          if (input.operation === "GitCore.fetchUpstreamRefForStatus") fetchCount += 1;
+          return realGitCore.execute(input);
+        });
+
+        yield* Effect.promise(() =>
+          vi.waitFor(
+            async () => {
+              // Re-request status if the previous opportunistic refresh lost
+              // read admission while the Git integration suite was active.
+              await Effect.runPromise(core.readActionStatus(source));
+              expect(remoteChecks).toBe(1);
+            },
+            { timeout: 3_000 },
+          ),
+        );
+        yield* core.statusDetails(source);
+        expect(fetchCount).toBe(0);
+      }),
+    );
+
+    it.effect("keeps origin primary when its remote probe cannot answer", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const source = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(source);
+        const branch = (yield* git(source, ["branch", "--show-current"])).trim();
+        yield* git(source, ["remote", "add", "origin", remote]);
+        // The primary-remote fallback would pick this one, not origin.
+        yield* git(source, ["remote", "add", "zeta", remote]);
+        yield* git(source, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+
+        const realGitCore = yield* GitCore;
+        const core = yield* makeIsolatedGitCore((input) =>
+          input.operation === "GitCore.originRemoteExists"
+            ? // A probe that never answered proves nothing about the remote.
+              Effect.succeed({ code: 128, stdout: "", stderr: "fatal: cannot read config" })
+            : realGitCore.execute(input),
+        );
+
+        expect((yield* core.statusDetails(source)).hasOriginRemote).toBe(true);
+      }),
+    );
+
+    it.effect("waits for a Git read slot before deciding that origin is missing", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const source = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(source);
+        // No origin, so the primary remote is zeta.
+        yield* git(source, ["remote", "add", "zeta", remote]);
+
+        const realGitCore = yield* GitCore;
+        const releaseReadSlots = yield* Deferred.make<void>();
+        let heldReadSlots = 0;
+        const fetchedRemotes: string[] = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.operation === "test.holdReadSlot") {
+            heldReadSlots += 1;
+            return Deferred.await(releaseReadSlots).pipe(
+              Effect.as({ code: 0, stdout: "", stderr: "" }),
+            );
+          }
+          if (input.operation === "GitCore.fetchPullRequestBranch") {
+            fetchedRemotes.push(input.args[3]!);
+            return Effect.succeed({ code: 0, stdout: "", stderr: "" });
+          }
+          return realGitCore.execute(input);
+        });
+
+        yield* Effect.gen(function* () {
+          // Other work holds every Git read slot.
+          const holders = yield* Effect.forkChild(
+            Effect.all(
+              Array.from({ length: 4 }, () =>
+                core.execute({ operation: "test.holdReadSlot", cwd: source, args: ["status"] }),
+              ),
+              { concurrency: "unbounded" },
+            ),
+          );
+          yield* Effect.promise(() => vi.waitFor(() => expect(heldReadSlots).toBe(4)));
+          const fetch = yield* Effect.forkChild(
+            core.fetchPullRequestBranch({ cwd: source, prNumber: 7, branch: "pr-7" }),
+          );
+          // The origin probe is the fetch's first Git command; let it meet the busy slots.
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
+          yield* Deferred.succeed(releaseReadSlots, undefined);
+          yield* Fiber.join(fetch);
+          yield* Fiber.join(holders);
+        }).pipe(Effect.ensuring(Deferred.succeed(releaseReadSlots, undefined)));
+
+        expect(fetchedRemotes).toEqual(["zeta"]);
+      }),
+    );
+
     it.effect("returns UI status before its background upstream refresh completes", () =>
       Effect.gen(function* () {
         const remote = yield* makeTmpDir();

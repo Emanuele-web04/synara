@@ -187,6 +187,8 @@ function collectInlineTokenMatches(
     includeSlashCommandChips: boolean;
   },
 ): InlineTokenMatch[] {
+  // Every chip starts with @, $ or /, or is a URL or bare domain.
+  if (!/[@$/.]/u.test(text)) return [];
   const matches: InlineTokenMatch[] = [];
   const mentionRegex = createComposerMentionTokenRegex({
     includeTrailingTokenAtEnd: options.includeTrailingTokenAtEnd,

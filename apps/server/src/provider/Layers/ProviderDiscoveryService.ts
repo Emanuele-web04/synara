@@ -192,6 +192,7 @@ const make = Effect.gen(function* () {
     ),
   );
   const modelDiscoveryCache = makeProviderModelDiscoveryCache<ProviderDiscoveryError>({
+    scope: yield* Effect.scope,
     persistedCatalogs,
     onCatalogsChanged: (entries) => {
       Queue.offerUnsafe(catalogWriteQueue, entries);

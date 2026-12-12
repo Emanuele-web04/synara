@@ -18,7 +18,7 @@ import {
   resetThreadDetailResumeCursors,
   retainThreadDetailResumeCursors,
 } from "./threadDetailResumeCursors";
-import { getThreadFromState, getThreadsFromState } from "./threadDerivation";
+import { getThreadFromState } from "./threadDerivation";
 import {
   arraysShallowEqual,
   capThreadActivities,
@@ -467,7 +467,7 @@ function buildSidebarThreadSummary(
  * and the "nothing changed" fast path in `syncServerReadModel` could never fire, because its
  * identity check on this exact field always failed.
  *
- * Seeding the finished order up front makes the loop's `ensureThreadRegistered` calls no-ops, so
+ * Seeding the finished order up front lets bulk restores skip per-thread registration, so
  * the reference survives whenever the set and the order of threads survive.
  */
 function reuseThreadIdRegistry(
@@ -509,16 +509,14 @@ function retainThreadScopedRecord<T>(
   if (!record) {
     return {};
   }
-  let changed = false;
-  const nextRecord: Record<ThreadId, T> = {};
-  for (const [threadId, value] of Object.entries(record) as [ThreadId, T][]) {
-    if (!nextThreadIds.has(threadId)) {
-      changed = true;
-      continue;
+  let retained = record;
+  for (const id of Object.keys(record) as ThreadId[]) {
+    if (!nextThreadIds.has(id)) {
+      if (retained === record) retained = { ...record };
+      delete retained[id];
     }
-    nextRecord[threadId] = value;
   }
-  return changed ? nextRecord : record;
+  return retained;
 }
 
 /**
@@ -680,20 +678,38 @@ function rebuildThreadShellRecords(
   };
 }
 
+// Full restores write many threads before publishing the state. Copy each record
+// on its first change, then reuse only the unpublished copy for that batch.
+function withThreadEntry<T>(
+  record: Record<ThreadId, T> | undefined,
+  id: ThreadId,
+  value: T,
+  batchBase?: Record<ThreadId, T>,
+): Record<ThreadId, T> {
+  if (!batchBase || !record || record === batchBase || id === "__proto__") {
+    return { ...record, [id]: value };
+  }
+  record[id] = value;
+  return record;
+}
+
 function writeThreadDetailSyncState(
   state: AppState,
   threadId: ThreadId,
   syncState: ThreadDetailSyncState,
+  batchBase?: AppState,
 ): AppState {
   if (state.threadDetailSyncById?.[threadId] === syncState) {
     return state;
   }
   return {
     ...state,
-    threadDetailSyncById: {
-      ...state.threadDetailSyncById,
-      [threadId]: syncState,
-    },
+    threadDetailSyncById: withThreadEntry(
+      state.threadDetailSyncById,
+      threadId,
+      syncState,
+      batchBase?.threadDetailSyncById,
+    ),
   };
 }
 
@@ -740,41 +756,52 @@ export function clearThreadDetailSyncFailureInClientState(
   return clearThreadDetailSyncState(state, threadId);
 }
 
-function writeThreadState(state: AppState, nextThread: Thread, previousThread?: Thread): AppState {
+function writeThreadState(
+  state: AppState,
+  nextThread: Thread,
+  previousThread?: Thread,
+  batchBase?: AppState,
+): AppState {
   const nextShell = toThreadShell(nextThread);
   const nextTurnState = toThreadTurnState(nextThread);
   const previousShell = state.threadShellById?.[nextThread.id];
   const previousTurnState = state.threadTurnStateById?.[nextThread.id];
 
-  let nextState = ensureThreadRegistered(state, nextThread.id);
+  let nextState = batchBase ? state : ensureThreadRegistered(state, nextThread.id);
 
   if (!threadShellsEqual(previousShell, nextShell)) {
     nextState = {
       ...nextState,
-      threadShellById: {
-        ...(nextState.threadShellById ?? EMPTY_THREAD_SHELL_BY_ID),
-        [nextThread.id]: nextShell,
-      },
+      threadShellById: withThreadEntry(
+        nextState.threadShellById,
+        nextThread.id,
+        nextShell,
+        batchBase?.threadShellById,
+      ),
     };
   }
 
   if (!threadSessionsEqual(previousThread?.session ?? null, nextThread.session)) {
     nextState = {
       ...nextState,
-      threadSessionById: {
-        ...(nextState.threadSessionById ?? EMPTY_THREAD_SESSION_BY_ID),
-        [nextThread.id]: nextThread.session,
-      },
+      threadSessionById: withThreadEntry(
+        nextState.threadSessionById,
+        nextThread.id,
+        nextThread.session,
+        batchBase?.threadSessionById,
+      ),
     };
   }
 
   if (!threadTurnStatesEqual(previousTurnState, nextTurnState)) {
     nextState = {
       ...nextState,
-      threadTurnStateById: {
-        ...(nextState.threadTurnStateById ?? EMPTY_THREAD_TURN_STATE_BY_ID),
-        [nextThread.id]: nextTurnState,
-      },
+      threadTurnStateById: withThreadEntry(
+        nextState.threadTurnStateById,
+        nextThread.id,
+        nextTurnState,
+        batchBase?.threadTurnStateById,
+      ),
     };
   }
 
@@ -791,19 +818,23 @@ function writeThreadState(state: AppState, nextThread: Thread, previousThread?: 
     if (slice.ids !== previousIds) {
       nextState = {
         ...nextState,
-        messageIdsByThreadId: {
-          ...(nextState.messageIdsByThreadId ?? EMPTY_MESSAGE_IDS_BY_THREAD),
-          [nextThread.id]: slice.ids,
-        },
+        messageIdsByThreadId: withThreadEntry(
+          nextState.messageIdsByThreadId,
+          nextThread.id,
+          slice.ids,
+          batchBase?.messageIdsByThreadId,
+        ),
       };
     }
     if (slice.byId !== previousById) {
       nextState = {
         ...nextState,
-        messageByThreadId: {
-          ...(nextState.messageByThreadId ?? EMPTY_MESSAGE_BY_THREAD),
-          [nextThread.id]: slice.byId,
-        },
+        messageByThreadId: withThreadEntry(
+          nextState.messageByThreadId,
+          nextThread.id,
+          slice.byId,
+          batchBase?.messageByThreadId,
+        ),
       };
     }
   }
@@ -828,19 +859,23 @@ function writeThreadState(state: AppState, nextThread: Thread, previousThread?: 
     if (slice.ids !== previousIds) {
       nextState = {
         ...nextState,
-        activityIdsByThreadId: {
-          ...(nextState.activityIdsByThreadId ?? EMPTY_ACTIVITY_IDS_BY_THREAD),
-          [nextThread.id]: slice.ids,
-        },
+        activityIdsByThreadId: withThreadEntry(
+          nextState.activityIdsByThreadId,
+          nextThread.id,
+          slice.ids,
+          batchBase?.activityIdsByThreadId,
+        ),
       };
     }
     if (slice.byId !== previousById) {
       nextState = {
         ...nextState,
-        activityByThreadId: {
-          ...(nextState.activityByThreadId ?? EMPTY_ACTIVITY_BY_THREAD),
-          [nextThread.id]: slice.byId,
-        },
+        activityByThreadId: withThreadEntry(
+          nextState.activityByThreadId,
+          nextThread.id,
+          slice.byId,
+          batchBase?.activityByThreadId,
+        ),
       };
     }
   }
@@ -858,19 +893,23 @@ function writeThreadState(state: AppState, nextThread: Thread, previousThread?: 
     if (slice.ids !== previousIds) {
       nextState = {
         ...nextState,
-        proposedPlanIdsByThreadId: {
-          ...(nextState.proposedPlanIdsByThreadId ?? EMPTY_PROPOSED_PLAN_IDS_BY_THREAD),
-          [nextThread.id]: slice.ids,
-        },
+        proposedPlanIdsByThreadId: withThreadEntry(
+          nextState.proposedPlanIdsByThreadId,
+          nextThread.id,
+          slice.ids,
+          batchBase?.proposedPlanIdsByThreadId,
+        ),
       };
     }
     if (slice.byId !== previousById) {
       nextState = {
         ...nextState,
-        proposedPlanByThreadId: {
-          ...(nextState.proposedPlanByThreadId ?? EMPTY_PROPOSED_PLAN_BY_THREAD),
-          [nextThread.id]: slice.byId,
-        },
+        proposedPlanByThreadId: withThreadEntry(
+          nextState.proposedPlanByThreadId,
+          nextThread.id,
+          slice.byId,
+          batchBase?.proposedPlanByThreadId,
+        ),
       };
     }
   }
@@ -888,19 +927,23 @@ function writeThreadState(state: AppState, nextThread: Thread, previousThread?: 
     if (slice.ids !== previousIds) {
       nextState = {
         ...nextState,
-        turnDiffIdsByThreadId: {
-          ...(nextState.turnDiffIdsByThreadId ?? EMPTY_TURN_DIFF_IDS_BY_THREAD),
-          [nextThread.id]: slice.ids,
-        },
+        turnDiffIdsByThreadId: withThreadEntry(
+          nextState.turnDiffIdsByThreadId,
+          nextThread.id,
+          slice.ids,
+          batchBase?.turnDiffIdsByThreadId,
+        ),
       };
     }
     if (slice.byId !== previousById) {
       nextState = {
         ...nextState,
-        turnDiffSummaryByThreadId: {
-          ...(nextState.turnDiffSummaryByThreadId ?? EMPTY_TURN_DIFF_BY_THREAD),
-          [nextThread.id]: slice.byId,
-        },
+        turnDiffSummaryByThreadId: withThreadEntry(
+          nextState.turnDiffSummaryByThreadId,
+          nextThread.id,
+          slice.byId,
+          batchBase?.turnDiffSummaryByThreadId,
+        ),
       };
     }
   }
@@ -1316,6 +1359,16 @@ export function applyThreadUpdate(
   });
 }
 
+function rebuildSidebarSummaries(state: AppState, threadIds: ReadonlySet<ThreadId>) {
+  const previous = state.sidebarThreadSummaryById;
+  const summaries: Record<string, SidebarThreadSummary> = {};
+  for (const id of threadIds) {
+    const thread = getThreadFromState(state, id);
+    if (thread) summaries[id] = buildSidebarThreadSummary(thread, previous[id]);
+  }
+  return recordsShallowEqual(previous, summaries) ? previous : summaries;
+}
+
 export function syncServerShellSnapshot(
   state: AppState,
   snapshot: OrchestrationShellSnapshot,
@@ -1372,19 +1425,7 @@ export function syncServerShellSnapshot(
     ),
   };
 
-  const threads = getThreadsFromState(normalizedState);
-  const nextSidebarThreadSummaryById = Object.fromEntries(
-    threads.map((thread) => [
-      thread.id,
-      buildSidebarThreadSummary(thread, state.sidebarThreadSummaryById[thread.id]),
-    ]),
-  ) as Record<string, SidebarThreadSummary>;
-  const sidebarThreadSummaryById = recordsShallowEqual(
-    state.sidebarThreadSummaryById,
-    nextSidebarThreadSummaryById,
-  )
-    ? state.sidebarThreadSummaryById
-    : nextSidebarThreadSummaryById;
+  const sidebarThreadSummaryById = rebuildSidebarSummaries(normalizedState, nextThreadIds);
 
   return retireConfirmedDeletionTombstones(
     {
@@ -1601,29 +1642,19 @@ export function syncServerReadModel(state: AppState, readModel: OrchestrationRea
       nextThreadIds,
     ),
   };
+  const batchBase = normalizedState;
   for (const thread of nextThreads) {
     // Read-model threads carry full detail (messages, activities), so they are synced by definition.
     // The previous thread is a cache hit here (it was already materialized above) and lets the
     // slice writer reuse untouched ids/records instead of rebuilding them.
     normalizedState = writeThreadDetailSyncState(
-      writeThreadState(normalizedState, thread, getThreadFromState(state, thread.id)),
+      writeThreadState(normalizedState, thread, getThreadFromState(state, thread.id), batchBase),
       thread.id,
       "synced",
+      batchBase,
     );
   }
-  const threads = getThreadsFromState(normalizedState);
-  const nextSidebarThreadSummaryById = Object.fromEntries(
-    threads.map((thread) => [
-      thread.id,
-      buildSidebarThreadSummary(thread, state.sidebarThreadSummaryById[thread.id]),
-    ]),
-  ) as Record<string, SidebarThreadSummary>;
-  const sidebarThreadSummaryById = recordsShallowEqual(
-    state.sidebarThreadSummaryById,
-    nextSidebarThreadSummaryById,
-  )
-    ? state.sidebarThreadSummaryById
-    : nextSidebarThreadSummaryById;
+  const sidebarThreadSummaryById = rebuildSidebarSummaries(normalizedState, nextThreadIds);
   if (
     spaces === state.spaces &&
     projects === state.projects &&

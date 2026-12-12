@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { accountCredentialsPath, readAccountFile, type StoredAccountFile } from "./accountAuth";
-import { isAccountRefusal } from "./accountRefusal";
+import { findAccountApiError } from "./accountRefusal";
 import { exponentialBackoffMs, jitterMs } from "./backoff";
 
 /** Retries after repeated account refusals to start back off up to this. */
@@ -83,7 +83,9 @@ export async function superviseHostConnectivity(
   // The account refusing a link (403) does not change between polls or with a
   // token renewal, so the same link retries only after a jittered backoff. A
   // changed link retries at once.
-  let refused: { key: string; starts: number; retryAt: number } | undefined;
+  let refused:
+    | { key: string; starts: number; retryAt: number; subscriptionRequired: boolean }
+    | undefined;
   let refusalRetry: ReturnType<typeof setTimeout> | undefined;
   let lastWakeAt = Number.NEGATIVE_INFINITY;
   const clearRefusal = () => {
@@ -118,7 +120,8 @@ export async function superviseHostConnectivity(
       }
     }
     const key = linkKey ? `${linkKey}:${rootKey}` : undefined;
-    if (stopped || key === activeKey) return;
+    // An unlinked host can still have a refusal timer even with no active connector.
+    if (stopped || (key !== undefined && key === activeKey)) return;
     if (key !== undefined && refused?.key === key && performance.now() < refused.retryAt) return;
     if (activeStop) {
       log(
@@ -143,14 +146,17 @@ export async function superviseHostConnectivity(
       activeKey = key;
       log("Host connectivity started.");
     } catch (error) {
-      if (isAccountRefusal(error)) {
+      const refusal = findAccountApiError(error);
+      if (refusal?.status === 403) {
+        const subscriptionRequired = refusal.code === "subscription_required";
+        const alreadyReported = refused?.key === key && refused.subscriptionRequired;
         const starts = refused?.key === key ? refused.starts + 1 : 1;
         // One, two, four… poll intervals apart, never further apart than the cap.
         const delay = jitterMs(
           exponentialBackoffMs(starts, pollIntervalMs, REFUSED_START_RETRY_MAX_MS),
         );
         clearRefusal();
-        refused = { key, starts, retryAt: performance.now() + delay };
+        refused = { key, starts, retryAt: performance.now() + delay, subscriptionRequired };
         refusalRetry = setTimeout(() => {
           refusalRetry = undefined;
           void reconcile().catch(() =>
@@ -158,6 +164,12 @@ export async function superviseHostConnectivity(
           );
         }, delay);
         refusalRetry.unref();
+        // An unchanged subscription is an expected pause. Keep checking for access
+        // on the usual schedule without logging the same refusal every time.
+        if (subscriptionRequired) {
+          if (!alreadyReported) log("Host connectivity paused. A remote subscription is required.");
+          return;
+        }
       } else clearRefusal();
       // Leave activeKey unset so the next change (or poll) tries again.
       log("Host connectivity did not start.", { error: String(error) });

@@ -5,7 +5,7 @@
 // Layer: Routing
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
-import { SpaceId, type ProjectId } from "@synara/contracts";
+import { SpaceId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
@@ -25,7 +25,11 @@ import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore"
 import { EMPTY_THREAD_IDS, useStore } from "../store";
 import { readMatesPageMemory } from "../mates/matesRouteMemory";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
-import { resolveChatIndexRestoreRoute, type ChatIndexLandingSpace } from "./-chatIndexRoute.logic";
+import {
+  chatDraftProjects,
+  resolveChatIndexRestoreRoute,
+  type ChatIndexLandingSpace,
+} from "./-chatIndexRoute.logic";
 
 /**
  * Set by the Space switcher when the selected Space has nothing to open (`spaceKey`, so Void
@@ -63,43 +67,31 @@ function ChatIndexRouteView() {
   const createFreshChat = () =>
     landingSpaceKey === undefined ? handleNewChat({ fresh: true }) : handleNewChat();
 
-  const workspacePaths = { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
-  // Home chats restore the last visited route, except group threads — those belong to the
-  // /groups surface, and restoring one from "/" would silently switch the user into the Groups
-  // segment. A group lastThreadRoute falls through to a fresh home-chat draft instead.
-  const groupProjectIds = collectGroupProjectIds(projects, workspacePaths);
-  // Only plain, still-unsent chat drafts qualify as restore targets: a non-"chat" entry point
-  // isn't a home-chat draft, and `promotedTo` means the draft already became a real thread, so
-  // its stale id is no longer valid (matches the filtering findGroupDraftThreadId applies).
-  const draftProjectIdByThreadId = new Map<string, ProjectId>();
-  for (const [threadId, draft] of Object.entries(draftThreadsByThreadId)) {
-    if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
-      draftProjectIdByThreadId.set(threadId, draft.projectId);
-    }
-  }
-
-  const landingSpace: ChatIndexLandingSpace | null =
-    landingSpaceKey === undefined
-      ? null
-      : {
-          spaceId: landingSpaceKey === VOID_SPACE_KEY ? null : SpaceId.makeUnsafe(landingSpaceKey),
-          projectById: new Map(projects.map((project) => [project.id, project])),
-          workspacePaths,
-        };
-
   const resolveRestoreRoute: RestoreRouteResolver = ({ availableSplitViewIds }) => {
     const lastThreadRoute = readSidebarUiState().lastThreadRoute;
-    const rememberedSplitView = lastThreadRoute?.splitViewId
-      ? useSplitViewStore.getState().splitViewsById[lastThreadRoute.splitViewId]
-      : undefined;
+    if (!lastThreadRoute) return null;
+    const workspacePaths = { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
+    const landingSpace: ChatIndexLandingSpace | null =
+      landingSpaceKey === undefined
+        ? null
+        : {
+            spaceId:
+              landingSpaceKey === VOID_SPACE_KEY ? null : SpaceId.makeUnsafe(landingSpaceKey),
+            projectById: new Map(projects.map((project) => [project.id, project])),
+            workspacePaths,
+          };
+    const rememberedSplitView =
+      landingSpace && lastThreadRoute.splitViewId
+        ? useSplitViewStore.getState().splitViewsById[lastThreadRoute.splitViewId]
+        : undefined;
     return resolveChatIndexRestoreRoute({
       lastThreadRoute,
       availableSplitViewIds,
       threadIds,
       sidebarThreadSummaryById,
-      groupProjectIds,
+      groupProjectIds: collectGroupProjectIds(projects, workspacePaths),
       summariesByProjectId,
-      draftProjectIdByThreadId,
+      draftProjectIdByThreadId: chatDraftProjects(draftThreadsByThreadId),
       rememberedSplitViewThreadIds: rememberedSplitView
         ? resolveSplitViewThreadIds(rememberedSplitView)
         : undefined,

@@ -1,0 +1,82 @@
+[
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "s1",
+      "part": {
+        "id": "p1",
+        "messageID": "m1",
+        "sessionID": "s1",
+        "type": "text",
+        "text": "",
+        "time": { "start": 1 }
+      },
+      "time": 2
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "s1",
+      "messageID": "m1",
+      "partID": "p1",
+      "field": "text",
+      "delta": "N"
+    }
+  },
+  {
+    "type": "message.part.delta",
+    "properties": {
+      "sessionID": "s1",
+      "messageID": "m1",
+      "partID": "p1",
+      "field": "text",
+      "delta": "ATIVE_PARALLEL_OK"
+    }
+  },
+  {
+    "type": "message.part.updated",
+    "properties": {
+      "sessionID": "s1",
+      "part": {
+        "id": "p1",
+        "messageID": "m1",
+        "sessionID": "s1",
+        "type": "text",
+        "text": "NATIVE_PARALLEL_OK",
+        "time": { "start": 1, "end": 3 }
+      },
+      "time": 3
+    }
+  },
+  {
+    "type": "message.updated",
+    "properties": {
+      "sessionID": "s1",
+      "info": {
+        "id": "m1",
+        "role": "assistant",
+        "finish": "stop",
+        "time": { "created": 1 },
+        "sessionID": "s1"
+      }
+    }
+  },
+  {
+    "type": "message.updated",
+    "properties": {
+      "sessionID": "s1",
+      "info": {
+        "id": "m1",
+        "role": "assistant",
+        "finish": "stop",
+        "time": { "created": 1, "completed": 4 },
+        "sessionID": "s1"
+      }
+    }
+  },
+  {
+    "type": "session.status",
+    "properties": { "sessionID": "s1", "status": { "type": "idle" } }
+  }
+]
