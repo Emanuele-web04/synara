@@ -72,3 +72,28 @@ it("keeps custom provider instances distinct while restoring and changing a scra
     await hook.unmount();
   }
 });
+
+it("pins the saved new-chat account on a scratch chat while that account is missing", async () => {
+  const settings: Pick<
+    AppSettings,
+    "codexAccounts" | "codexHomePath" | "selectedCodexAccountId" | "providerInstances"
+  > = {
+    codexAccounts: [],
+    codexHomePath: "",
+    selectedCodexAccountId: "default",
+    providerInstances: {
+      codex_personal: { driver: "codex", displayName: "Personal", enabled: true },
+    },
+  };
+  const hook = await renderHook(() =>
+    useScratchComposerDraft({
+      newChatDefault: { defaultProvider: "codex", defaultProviderInstanceId: "codex_work" },
+      settings,
+    }),
+  );
+  try {
+    expect(hook.result.current.selectedProviderInstanceId).toBe("codex_work");
+  } finally {
+    await hook.unmount();
+  }
+});
