@@ -111,9 +111,12 @@ import { canUseDefaultOpenCodeServerPassword } from "../openCodeServerPassword.t
 import { extractProposedPlanMarkdown, withProviderPlanModePrompt } from "../planMode.ts";
 import { makeRuntimeTaskListItem, nonEmptyRuntimeTaskListPayload } from "../runtimeTaskList.ts";
 import {
+  detectOpenCodeBackgroundShell,
+  detectOpenCodeBackgroundShellFromToolResult,
   detectOpenCodeBackgroundTaskSettlement,
   detectOpenCodeBackgroundTaskStart,
   detectOpenCodeBackgroundTaskStartFromToolResult,
+  type OpenCodeBackgroundShellStart,
   type OpenCodeBackgroundTaskStart,
 } from "../openCodeBackgroundTasks.ts";
 import {
@@ -279,6 +282,13 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
       // recorded for this work, so a later authoritative failure can correct the
       // child's outcome.
       readonly childTurnId?: TurnId | undefined;
+      // A background shell has no child session; its PID and log keep the
+      // process observable while the tool call itself has already returned.
+      readonly shell?: {
+        readonly pid: number | null;
+        readonly command: string;
+        readonly logPath: string | null;
+      };
       settled: boolean;
       settlementStatus?: "completed" | "failed" | "stopped";
     }
@@ -460,6 +470,18 @@ export interface OpenCodeAdapterLiveOptions {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+// OpenCode hands a backgrounded `bash` call to its shell and returns only the
+// shell id and PID. The process is not a child of this server, so poll the PID
+// to notice when it exits; EPERM still means the process exists.
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 function toRequestError(
@@ -2227,6 +2249,86 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         return true;
       });
 
+      const registerOpenCodeBackgroundShellTask = Effect.fn("registerOpenCodeBackgroundShellTask")(
+        function* (
+          context: OpenCodeSessionContext,
+          input: {
+            readonly shell: OpenCodeBackgroundShellStart;
+            readonly toolUseId: string;
+            readonly turnId: TurnId | undefined;
+            readonly raw: unknown;
+          },
+        ) {
+          const taskId = input.shell.taskId;
+          const existing = context.backgroundTasks.get(taskId);
+          if (existing !== undefined) {
+            return false;
+          }
+          context.backgroundTasks.set(taskId, {
+            childSessionId: null,
+            toolUseId: input.toolUseId,
+            launchContext: context,
+            launchTurnId: input.turnId,
+            shell: {
+              pid: input.shell.pid,
+              command: input.shell.command,
+              logPath: input.shell.logPath,
+            },
+            settled: false,
+          });
+          const runtimeTaskId = RuntimeTaskId.makeUnsafe(taskId);
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.started",
+            payload: {
+              taskId: runtimeTaskId,
+              description: input.shell.command,
+              taskType: "local_bash",
+              toolUseId: input.toolUseId,
+            },
+          });
+          yield* emit(context, {
+            ...buildEventBase({
+              threadId: context.session.threadId,
+              turnId: input.turnId,
+              raw: input.raw,
+            }),
+            type: "task.updated",
+            payload: {
+              taskId: runtimeTaskId,
+              status: "running",
+              isBackgrounded: true,
+              toolUseId: input.toolUseId,
+            },
+          });
+          if (input.shell.pid !== null) {
+            const pid = input.shell.pid;
+            yield* Effect.gen(function* () {
+              while (true) {
+                yield* Effect.sleep(2_000);
+                const task = context.backgroundTasks.get(taskId);
+                if (task === undefined || task.settled) {
+                  return;
+                }
+                if (!isProcessAlive(pid)) {
+                  yield* settleOpenCodeBackgroundTask(context, {
+                    taskId,
+                    status: "completed",
+                    raw: { source: "synara.opencode.background-shell", pid },
+                  });
+                  return;
+                }
+              }
+            }).pipe(Effect.forkIn(context.sessionScope));
+          }
+          return true;
+        },
+      );
+
       const settleAllOpenCodeBackgroundTasks = (
         context: OpenCodeSessionContext,
         input: { readonly status: "stopped" | "failed"; readonly raw?: unknown },
@@ -3508,6 +3610,15 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     raw: event,
                   });
                 }
+                const backgroundShell = detectOpenCodeBackgroundShell(part);
+                if (backgroundShell !== null) {
+                  yield* registerOpenCodeBackgroundShellTask(context, {
+                    shell: backgroundShell,
+                    toolUseId: part.callID,
+                    turnId,
+                    raw: event,
+                  });
+                }
               }
               const itemType = toToolLifecycleItemType(part.tool);
               const title =
@@ -4106,6 +4217,21 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               if (backgroundTaskStart !== null) {
                 yield* registerOpenCodeBackgroundTask(context, {
                   start: backgroundTaskStart,
+                  toolUseId: toolCallId,
+                  turnId,
+                  raw: event,
+                });
+              }
+              const backgroundShell = detectOpenCodeBackgroundShellFromToolResult({
+                tool: toolLaunch?.tool,
+                input: toolLaunch?.input,
+                structured: event.properties.structured,
+                outputText: detail,
+                fallbackId: toolCallId,
+              });
+              if (backgroundShell !== null) {
+                yield* registerOpenCodeBackgroundShellTask(context, {
+                  shell: backgroundShell,
                   toolUseId: toolCallId,
                   turnId,
                   raw: event,
