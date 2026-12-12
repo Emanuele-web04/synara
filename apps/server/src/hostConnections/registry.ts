@@ -50,8 +50,10 @@ interface Attachment {
   local?: RelaySocket;
   detach?: () => void;
 }
+/** 1006 and 1015 cannot be sent to the renderer, so the browser sees them as 1001. */
+const ABNORMAL_CLOSE_CODES: ReadonlySet<number> = new Set([1006, 1015]);
 function closeCode(code: number): number {
-  return [1005, 1006, 1015].includes(code) ? 1001 : code;
+  return ABNORMAL_CLOSE_CODES.has(code) || code === 1005 ? 1001 : code;
 }
 
 /** Desired host relationships outlive renderer streams; every HTTP negotiation
@@ -324,8 +326,9 @@ export class HostConnectionRegistry {
       ...(input.client ? { client: input.client } : {}),
     };
     this.#attachments.set(id, entry);
+    // The raw code classifies the relationship; an abnormal close still needs a redial.
     input.session.socket.once("close", (code, reason) =>
-      this.closeAttachment(id, closeCode(code), reason.toString()),
+      this.closeAttachment(id, code, reason.toString()),
     );
     this.#views.set(input.hostId, {
       hostId: input.hostId,
@@ -405,15 +408,14 @@ export class HostConnectionRegistry {
       const replacement = ready.remoteAttachmentId
         ? this.#attachments.get(ready.remoteAttachmentId)
         : undefined;
-      if (replacement) {
-        if (!this.#attachments.has(entry.id))
-          this.closeAttachment(replacement.id, 1000, "Renderer detached during renewal");
-        else replacement.replacementFor = JSON.stringify(entry.client);
-      }
+      // Without a replacement the working stream is the only one this host has.
+      if (!replacement) return;
+      if (!this.#attachments.has(entry.id))
+        this.closeAttachment(replacement.id, 1000, "Renderer detached during renewal");
+      else replacement.replacementFor = JSON.stringify(entry.client);
+      this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
     } catch {
       /* The reconnect path classifies the failure; no command is replayed. */
-    } finally {
-      this.closeAttachment(entry.id, 1012, "Renewing remote authorization");
     }
   }
 

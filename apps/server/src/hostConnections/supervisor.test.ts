@@ -9,7 +9,7 @@ import {
   superviseHostConnections,
 } from "./supervisor";
 import { RemoteHostTrustError } from "./failure";
-import { controllerProtocol, HostDialError } from "./dialer";
+import { controllerProtocol, HostDialError, type DialedSession } from "./dialer";
 import { HOST_SESSION_CLOSE_AUTH_FAILED } from "@synara/contracts";
 import type { HostConnectionsPort } from "./port";
 
@@ -154,6 +154,71 @@ it("waits for trust repair, then recovers from a transient failure even between 
     await vi.advanceTimersByTimeAsync(3000);
     expect(connect).toHaveBeenCalledTimes(5);
     await vi.waitFor(() => expect(registry.status("mini").state).toBe("idle"));
+  } finally {
+    stop();
+    for (const socket of host.clients) socket.terminate();
+    host.close();
+  }
+});
+
+it("redials a host whose stream died without a close frame instead of parking it idle", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const registry = new HostConnectionRegistry();
+  const host = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(host, "listening");
+  const address = host.address();
+  if (!address || typeof address === "string") throw new Error("No listening address");
+  const connector = async (): Promise<DialedSession> => {
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    await once(socket, "open");
+    return {
+      socket,
+      environmentId: "mini",
+      credential: "test-only",
+      credentialExpiresAtSeconds: Date.now() / 1000 + 3600,
+      transport: "lan",
+      race: { outcome: "unreachable", attempts: [] },
+      compatibility: {
+        protocolEpoch: 1,
+        negotiatedRevision: 1,
+        serverBuild: "test",
+        serverInstanceId: "mini",
+        capabilities: [],
+      },
+    };
+  };
+  const connect = vi.fn(async () => {
+    registry.setConnector("mini", "Mini", connector);
+    await registry.prepare("mini", controllerProtocol);
+    return registry.get("mini")!;
+  });
+  const port: HostConnectionsPort = {
+    connect,
+    disconnect: async () => {},
+    list: async () => ({
+      connections: registry.list(),
+      desiredHosts: [{ hostId: "mini", environmentId: "mini", label: "Mini" }],
+    }),
+  };
+  const stop = superviseHostConnections(port, registry);
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(registry.status("mini").state).toBe("connected"));
+    const reconnecting = new Promise<void>((resolve) => {
+      const off = registry.onChange(() => {
+        if (registry.status("mini").state !== "reconnecting") return;
+        off();
+        resolve();
+      });
+    });
+    for (const socket of host.clients) socket.terminate();
+    await reconnecting;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connect).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(registry.status("mini").state).toBe("connected"));
   } finally {
     stop();
     for (const socket of host.clients) socket.terminate();

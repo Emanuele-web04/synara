@@ -242,7 +242,16 @@ async function fixture(
     await once(socket, "open");
     return socket;
   };
-  return { registry, dial, attach, counts: () => ({ hostOpens, hostCloses, externalCloseEvents }) };
+  const killHost = () => {
+    for (const socket of host.clients) socket.terminate();
+  };
+  return {
+    registry,
+    dial,
+    attach,
+    killHost,
+    counts: () => ({ hostOpens, hostCloses, externalCloseEvents }),
+  };
 }
 
 describe("renderer remote streams", () => {
@@ -392,6 +401,41 @@ describe("renderer remote streams", () => {
     const third = await f.registry.prepare("host", controllerProtocol);
     expect(third.remoteAttachmentId).not.toBe(second.remoteAttachmentId);
     expect(f.counts().hostOpens).toBe(3);
+  });
+
+  it("keeps the working stream when a renewal finds only an armed retry fence", async () => {
+    const f = await fixture(45.5);
+    f.registry.remove("host");
+    const failure = new Error("Remote temporarily unavailable");
+    const dial = vi.fn(f.dial).mockImplementationOnce(f.dial).mockRejectedValue(failure);
+    f.registry.setConnector("host", "Mini", dial);
+    const first = await f.registry.prepare("host", controllerProtocol);
+    const live = await f.attach(first.remoteAttachmentId!);
+    // A dial that fails elsewhere arms the fence without retiring the healthy renderer.
+    await expect(f.registry.prepare("host", controllerProtocol)).rejects.toBe(failure);
+    expect(f.registry.status("host").state).toBe("connected");
+    expect(Date.parse(f.registry.status("host").nextRetryAt!)).toBeGreaterThan(Date.now());
+    // The first stream's renewal fires while the fence holds, so no replacement exists.
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(dial).toHaveBeenCalledTimes(2);
+    expect(f.registry.status("host").state).toBe("connected");
+    expect(live.readyState).toBe(WebSocket.OPEN);
+    const echo = once(live, "message");
+    live.send("renderer survives a refused renewal");
+    expect((await echo)[0].toString()).toBe("renderer survives a refused renewal");
+    expect(f.counts().hostCloses).toBe(0);
+  });
+
+  it("reads a far host's abnormal close as reconnecting rather than an intentional idle", async () => {
+    const f = await fixture();
+    const first = await f.registry.prepare("host", controllerProtocol);
+    const renderer = await f.attach(first.remoteAttachmentId!);
+    const closed = once(renderer, "close");
+    // No close frame reaches the controller, exactly as a far host dying would look.
+    f.killHost();
+    await closed;
+    await vi.waitFor(() => expect(f.registry.status("host").state).toBe("reconnecting"));
+    expect(f.registry.status("host").nextRetryAt).toBeUndefined();
   });
 
   it("releases the probe stream immediately instead of waiting for an abandoned renderer", async () => {
