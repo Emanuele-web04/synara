@@ -295,7 +295,11 @@ it("reports a stale attempt while still stopping its active sibling", async () =
   await screen.getByRole("button", { name: "Stop all attempts", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Attempt no longer exists");
   expect(harness.dispatchCommand).toHaveBeenCalledWith(
-    expect.objectContaining({ type: "thread.turn.interrupt", threadId: second.id }),
+    expect.objectContaining({
+      type: "thread.turn.interrupt",
+      threadId: second.id,
+      requestedBy: "user",
+    }),
   );
 });
 

@@ -22,6 +22,7 @@ import { useTemporaryThreadStore } from "~/temporaryThreadStore";
 import type { Thread, Project } from "~/types";
 import { newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import { promoteThreadCreate } from "~/lib/threadCreatePromotion";
+import { interruptThreadTurn } from "~/lib/threadTurnInterrupt";
 import { buildDraftThreadRenameCreateInput } from "~/lib/threadRename";
 import {
   parallelAttemptModelSelection,
@@ -425,16 +426,8 @@ export function ParallelRunsControl(props: {
                   disabled={pending || settled}
                   onClick={() =>
                     void perform(async () => {
-                      const api = ensureNativeApi().orchestration;
                       const results = await Promise.allSettled(
-                        attempts.map(async (attempt) =>
-                          api.dispatchCommand({
-                            type: "thread.turn.interrupt",
-                            commandId: newCommandId(),
-                            threadId: attempt.id,
-                            createdAt: new Date().toISOString(),
-                          }),
-                        ),
+                        attempts.map((attempt) => interruptThreadTurn(attempt.id)),
                       );
                       const failure = results.find((result) => result.status === "rejected");
                       if (failure) throw failure.reason;
