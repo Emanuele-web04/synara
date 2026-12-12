@@ -17,6 +17,10 @@ interface PinnedProjectsStoreState {
   toggleSpaceProjectPin: (spaceId: SpaceId | null, projectId: ProjectId) => boolean;
   pinProject: (projectId: ProjectId) => boolean;
   unpinProject: (projectId: ProjectId) => void;
+  restorePinnedProjects: (pins: {
+    pinnedProjectIds: readonly ProjectId[];
+    pinnedBySpace: Readonly<Record<string, readonly ProjectId[]>>;
+  }) => void;
   prunePinnedProjects: (
     projectIds: readonly ProjectId[],
     projectsById?: ReadonlyMap<ProjectId, Pick<Project, "spaceId">>,
@@ -74,6 +78,14 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
             pinnedProjectIds: result.pinnedIds,
             pinnedBySpace,
           };
+        });
+      },
+      restorePinnedProjects: (pins) => {
+        set({
+          pinnedProjectIds: [...pins.pinnedProjectIds],
+          pinnedBySpace: Object.fromEntries(
+            Object.entries(pins.pinnedBySpace).map(([key, ids]) => [key, [...ids]]),
+          ),
         });
       },
       prunePinnedProjects: (projectIds, projectsById) => {

@@ -10,6 +10,8 @@ import { checkoutKey, type CheckoutRef } from "./lib/projectCatalog/model";
 interface RemoteProjectSpacesState {
   spaceByCheckout: Readonly<Record<string, SpaceId | null>>;
   pinnedSpaceByCheckout: Readonly<Record<string, SpaceId | null>>;
+  /** Checkouts where a pin wrote the explicit unassigned marker, so unpinning clears only that. */
+  pinnedUnassignedByCheckout: Readonly<Record<string, true>>;
   togglePin: (key: string, spaceId: SpaceId | null) => void;
   assignSpace: (checkout: CheckoutRef, spaceId: SpaceId | null) => void;
 }
@@ -19,37 +21,48 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
     (set) => ({
       spaceByCheckout: {},
       pinnedSpaceByCheckout: {},
+      pinnedUnassignedByCheckout: {},
       togglePin: (key, spaceId) =>
         set((state) => {
           const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
+          const pinnedUnassignedByCheckout = { ...state.pinnedUnassignedByCheckout };
           if (pinnedSpaceByCheckout[key] === spaceId) {
             delete pinnedSpaceByCheckout[key];
-            // Clear the explicit "unassigned" the pin wrote, or the checkout keeps it forever.
-            if (state.spaceByCheckout[key] !== null) return { pinnedSpaceByCheckout };
+            // Clear only the marker the pin itself wrote; a deliberate Unassigned stays.
+            if (!pinnedUnassignedByCheckout[key]) return { pinnedSpaceByCheckout };
+            delete pinnedUnassignedByCheckout[key];
             const spaceByCheckout = { ...state.spaceByCheckout };
             delete spaceByCheckout[key];
-            return { pinnedSpaceByCheckout, spaceByCheckout };
-          } else {
-            pinnedSpaceByCheckout[key] = spaceId;
-            // Keep a pinned unassigned checkout visible when its last chat closes.
-            if (spaceId === null && state.spaceByCheckout[key] === undefined) {
-              return {
-                pinnedSpaceByCheckout,
-                spaceByCheckout: { ...state.spaceByCheckout, [key]: null },
-              };
-            }
+            return { pinnedSpaceByCheckout, pinnedUnassignedByCheckout, spaceByCheckout };
           }
-          return { pinnedSpaceByCheckout };
+          pinnedSpaceByCheckout[key] = spaceId;
+          // Keep a pinned unassigned checkout visible when its last chat closes.
+          if (spaceId !== null || state.spaceByCheckout[key] !== undefined) {
+            return { pinnedSpaceByCheckout };
+          }
+          return {
+            pinnedSpaceByCheckout,
+            pinnedUnassignedByCheckout: { ...pinnedUnassignedByCheckout, [key]: true as const },
+            spaceByCheckout: { ...state.spaceByCheckout, [key]: null },
+          };
         }),
       assignSpace: (checkout, spaceId) => {
         const key = checkoutKey(checkout);
         set((state) => {
-          if (state.spaceByCheckout[key] === spaceId) return state;
+          const pinnedUnassignedByCheckout = { ...state.pinnedUnassignedByCheckout };
+          delete pinnedUnassignedByCheckout[key];
+          if (state.spaceByCheckout[key] === spaceId) {
+            // An explicit assignment owns the marker from here on.
+            return state.pinnedUnassignedByCheckout[key] === undefined
+              ? state
+              : { pinnedUnassignedByCheckout };
+          }
           const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
           delete pinnedSpaceByCheckout[key];
           return {
             spaceByCheckout: { ...state.spaceByCheckout, [key]: spaceId },
             pinnedSpaceByCheckout,
+            pinnedUnassignedByCheckout,
           };
         });
       },
@@ -57,9 +70,10 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
     {
       name: "synara:remote-project-spaces:v1",
       storage: createJSONStorage(getExecutionStorage),
-      partialize: ({ spaceByCheckout, pinnedSpaceByCheckout }) => ({
+      partialize: ({ spaceByCheckout, pinnedSpaceByCheckout, pinnedUnassignedByCheckout }) => ({
         spaceByCheckout,
         pinnedSpaceByCheckout,
+        pinnedUnassignedByCheckout,
       }),
     },
   ),

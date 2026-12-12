@@ -1606,6 +1606,7 @@ export default function Sidebar() {
   );
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
   const unpinProject = usePinnedProjectsStore((store) => store.unpinProject);
+  const restorePinnedProjects = usePinnedProjectsStore((store) => store.restorePinnedProjects);
   const prunePinnedProjects = usePinnedProjectsStore((store) => store.prunePinnedProjects);
   const pinnedProjectAgentIds = usePinnedProjectAgentsStore((store) => store.pinnedProjectAgentIds);
   const toggleProjectAgentPinned = usePinnedProjectAgentsStore(
@@ -2622,6 +2623,11 @@ export default function Sidebar() {
         (latestPinnedMutationVersionByProjectIdRef.current.get(projectId) ?? 0) + 1;
       latestPinnedMutationVersionByProjectIdRef.current.set(projectId, requestVersion);
 
+      const pinsBefore = usePinnedProjectsStore.getState();
+      const pinnedProjectsBefore = {
+        pinnedProjectIds: pinsBefore.pinnedProjectIds,
+        pinnedBySpace: pinsBefore.pinnedBySpace,
+      };
       setOptimisticProjectPinned(projectId, isPinned);
       if (isPinned) {
         const accepted = pinProjectLocally(projectId);
@@ -2647,12 +2653,9 @@ export default function Sidebar() {
           return;
         }
 
-        const confirmedPinned = projectByIdRef.current.get(projectId)?.isPinned === true;
-        if (confirmedPinned) {
-          pinProjectLocally(projectId);
-        } else {
-          unpinProject(projectId);
-        }
+        // A failed change restores the exact pins it replaced: an unpin that cleared
+        // a space pin must not come back pinned in the all-projects list instead.
+        restorePinnedProjects(pinnedProjectsBefore);
         clearOptimisticProjectPinned(projectId);
         throw error;
       }
@@ -2661,6 +2664,7 @@ export default function Sidebar() {
       clearOptimisticProjectPinned,
       dispatchProjectPinnedState,
       pinProjectLocally,
+      restorePinnedProjects,
       setOptimisticProjectPinned,
       unpinProject,
       showProjectPinLimit,
@@ -5692,7 +5696,10 @@ export default function Sidebar() {
       const [key] = keys.splice(from, 1);
       keys.splice(to, 0, key!);
       if (!allProjects) {
-        setSpaceProjectOrders((orders) => ({ ...orders, [spaceKey(activeSpaceId)]: keys }));
+        setSpaceProjectOrders((orders) => {
+          const key = spaceKey(activeSpaceId);
+          return { ...orders, [key]: keys };
+        });
         return;
       }
       setGlobalProjectOrder(keys);

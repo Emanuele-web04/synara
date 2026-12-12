@@ -4669,7 +4669,7 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("keeps a Space pin local and files a manually sorted project from the dropdown", async () => {
+  it("shows a Space pin in All projects and files a manually sorted project from the dropdown", async () => {
     const id = SpaceId.makeUnsafe("pin-work");
     const snapshot = withOpenProjectPickerFixtures(
       createSnapshotForTargetUser({
@@ -4709,9 +4709,10 @@ describe("ChatView transcript geometry (full app)", () => {
       const picker = page.getByRole("button", { name: /^Spaces, / });
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^All projects/ }).click();
+      // All projects reads every pin, so a pin made inside Work still shows as pinned.
       await expect
-        .element(list.getByRole("button", { name: "Pin Other Project", exact: true }))
-        .toHaveAttribute("aria-pressed", "false");
+        .element(list.getByRole("button", { name: "Unpin Other Project", exact: true }))
+        .toHaveAttribute("aria-pressed", "true");
       await picker.click();
       await page.getByRole("menuitemradio", { name: /^Work/ }).click();
       await expect
