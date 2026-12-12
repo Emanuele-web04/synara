@@ -4555,20 +4555,10 @@ describe("OpenCodeAdapter runtime lifecycle", () => {
 
   it("replays the captured native late-role trace without duplicating cumulative text", async () => {
     const eventQueue = createSubscribedEventQueue();
-    const runtime = createMockOpenCodeRuntime();
-    const client = runtime.runtime.createOpenCodeSdkClient({
-      baseUrl: "http://127.0.0.1:4099",
-      directory: process.cwd(),
-    }) as unknown as {
-      event: {
-        subscribe: () => Promise<{ stream: AsyncIterable<unknown> }>;
-      };
-    };
-    client.event.subscribe = async () => ({ stream: eventQueue.stream });
-    const sdk = client as unknown as { session: { create: () => Promise<unknown> } };
-    sdk.session.create = async () => ({
-      data: { id: nativeLateRoleTrace[0]!.properties.sessionID },
+    const runtime = createMockOpenCodeRuntime({
+      sessionCreateId: () => nativeLateRoleTrace[0]!.properties.sessionID,
     });
+    routeEventsTo(runtime, eventQueue);
 
     const result = await Effect.runPromise(
       Effect.gen(function* () {
