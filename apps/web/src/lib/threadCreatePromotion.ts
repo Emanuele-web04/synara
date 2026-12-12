@@ -50,9 +50,10 @@ async function recoverPromotedThreadFromShellSnapshot(
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
   useStore.getState().syncServerShellSnapshot(snapshot);
-  markPromotedDraftThreads(new Set(snapshot.threads.map((thread) => thread.id)));
-  // getThreadFromState returns undefined for an unknown thread, never null.
-  return getThreadFromState(useStore.getState(), threadId) !== undefined;
+  // A stale shell cut or a deletion fence may have rejected this thread.
+  if (!getThreadFromState(useStore.getState(), threadId)) return false;
+  markPromotedDraftThreads(new Set([threadId]));
+  return true;
 }
 
 async function dispatchPromoteThreadCreate(
