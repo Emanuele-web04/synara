@@ -10,10 +10,7 @@ import {
   resolveNewChatDefault,
 } from "../appSettings";
 
-/**
- * Keep an explicit account for the send check. Only automatic defaults can
- * follow availability. Equal provider and account pairs share a reference.
- */
+/** Keep an explicit account for the send check; only automatic defaults follow availability. */
 export function useNewChatDefault(settings: NewChatDefaultSettings): NewChatDefault {
   const instanceId = settings.defaultProviderInstanceId?.trim();
   return instanceId

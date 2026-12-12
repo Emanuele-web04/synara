@@ -241,12 +241,8 @@ export function useHandleNewThread() {
       const draft = useComposerDraftStore.getState().draftsByThreadId[threadId] ?? null;
       const stickyProviderInstanceId = draft?.activeProvider ?? null;
       // Availability can change a recommendation, never a saved account pick.
-      if (
-        stickyProviderInstanceId &&
-        draft?.modelSelectionByProvider[stickyProviderInstanceId]?.instanceId
-      ) {
+      if (stickyProviderInstanceId && draft?.modelSelectionByProvider[stickyProviderInstanceId])
         return;
-      }
       const stickyProvider = stickyProviderInstanceId
         ? resolveProviderForInstanceId(stickyProviderInstanceId)
         : null;
@@ -262,10 +258,7 @@ export function useHandleNewThread() {
       const fallbackSelection =
         projectDefaultModelSelection ??
         resolveDraftFallbackModelSelection({ projectDefault: null, newChatDefault });
-      if (fallbackSelection.instanceId) {
-        setModelSelection(threadId, fallbackSelection);
-        return;
-      }
+      if (fallbackSelection.instanceId) return setModelSelection(threadId, fallbackSelection);
       const fallbackProvider = resolveAvailableProviderPreference({
         preferredProvider: projectDefaultModelSelection?.provider ?? newChatDefault.defaultProvider,
         statuses: providerStatuses,
