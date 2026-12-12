@@ -544,22 +544,146 @@ export async function typeInto(
   return { ...page, value: result.value ?? "" };
 }
 
+export interface ScreenshotOptions {
+  readonly fullPage?: boolean | undefined;
+  readonly ref?: string | undefined;
+  readonly selector?: string | undefined;
+  readonly clip?: unknown;
+}
+
+interface ScreenshotClip {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+}
+
+function screenshotRegion(options: ScreenshotOptions): string | undefined {
+  const { ref, selector, clip, fullPage } = options;
+  const targets = [ref, selector, clip].filter((value) => value !== undefined);
+  if (!targets.length) return undefined;
+  if (fullPage || targets.length !== 1) {
+    throw new Error("Choose only one of fullPage, ref, selector or clip.");
+  }
+  if (clip !== undefined) {
+    const fields = ["x", "y", "width", "height"];
+    if (
+      !clip ||
+      typeof clip !== "object" ||
+      Array.isArray(clip) ||
+      Object.keys(clip).length !== fields.length ||
+      !fields.every((key) => Number.isFinite((clip as Record<string, unknown>)[key]))
+    ) {
+      throw new Error("A clip needs numeric x, y, width and height.");
+    }
+    return `const rect = ${JSON.stringify(clip)};`;
+  }
+  return `
+    ${TARGET_SCRIPT({ ref, selector })}
+    if (scroll) element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const rect = element.getBoundingClientRect();
+    if (!element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)))
+      return { error: "element is covered" };
+  `;
+}
+
+// Resolve in the same isolated document on both sides of the capture. A navigation,
+// a moved target or a newly exposed password must discard the image.
+async function screenshotClip(
+  link: CdpLink,
+  tabId: number,
+  contextId: number,
+  region: string,
+  zoom: number,
+  scroll: boolean,
+): Promise<ScreenshotClip> {
+  const result = await evaluate<ScreenshotClip | { error: string }>(
+    link,
+    tabId,
+    `(() => {
+      const scroll = ${scroll};
+      ${region}
+      const { x, y, width, height } = rect;
+      if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+          x + width > innerWidth || y + height > innerHeight || visualViewport.scale !== 1)
+        return { error: "capture must fit inside the visible viewport" };
+      const sensitive = /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i;
+      // A component can put a login field or a payment frame inside its own shadow root.
+      const roots = [document];
+      for (const root of roots) {
+        for (const node of root.querySelectorAll("*")) {
+          if (node.shadowRoot) roots.push(node.shadowRoot);
+        }
+        for (const field of root.querySelectorAll("input, [autocomplete], iframe, frame, object, embed")) {
+          if (field.type !== "password" && field.type !== "file" &&
+              !sensitive.test(field.getAttribute("autocomplete")) &&
+              !field.matches("iframe, frame, object, embed")) continue;
+          const box = field.getBoundingClientRect();
+          if (box.width && box.height && box.left < x + width && box.right > x &&
+              box.top < y + height && box.bottom > y)
+            return { error: "region overlaps a protected field or embedded document. Call browser_ext_handoff." };
+        }
+      }
+      // CDP uses page coordinates in device-independent pixels. Round inward.
+      const left = Math.ceil((scrollX + x) * ${zoom});
+      const top = Math.ceil((scrollY + y) * ${zoom});
+      const right = Math.floor((scrollX + x + width) * ${zoom});
+      const bottom = Math.floor((scrollY + y + height) * ${zoom});
+      if (right <= left || bottom <= top) return { error: "capture region is too small" };
+      return { x: left, y: top, width: right - left, height: bottom - top, scale: 1 / devicePixelRatio };
+    })()`,
+    { contextId },
+  );
+  if ("error" in result) throw new Error(`Cannot capture: ${result.error}`);
+  return result;
+}
+
 export async function captureScreenshot(
   link: CdpLink,
   tabId: number,
-  options: { readonly fullPage?: boolean | undefined } = {},
+  options: ScreenshotOptions = {},
 ): Promise<{ data: string; width?: number; height?: number }> {
-  const shot = await link
-    .sendCdp<{ data?: string }>(tabId, "Page.captureScreenshot", {
-      format: "png",
-      fromSurface: true,
-      ...(options.fullPage ? { captureBeyondViewport: true } : {}),
-    })
-    .catch((error: unknown) => {
-      throw cdpError("Page.captureScreenshot", error);
-    });
-  if (!shot.data) throw new Error("The browser returned no image.");
-  return { data: shot.data };
+  const capture = async (clip?: ScreenshotClip) => {
+    const shot = await link
+      .sendCdp<{ data?: string }>(tabId, "Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        ...(clip ? { clip, captureBeyondViewport: false } : {}),
+        ...(options.fullPage ? { captureBeyondViewport: true } : {}),
+      })
+      .catch((error: unknown) => {
+        throw cdpError("Page.captureScreenshot", error);
+      });
+    if (!shot.data) throw new Error("The browser returned no image.");
+    return shot.data;
+  };
+  const region = screenshotRegion(options);
+  if (!region) return { data: await capture() };
+
+  const contextId = await elementContext(link, tabId);
+  const { cssVisualViewport } = await link.sendCdp<{ cssVisualViewport: { zoom?: number } }>(
+    tabId,
+    "Page.getLayoutMetrics",
+  );
+  const zoom = cssVisualViewport.zoom ?? 1;
+  const clip = await screenshotClip(link, tabId, contextId, region, zoom, true);
+  const data = await capture(clip);
+  const after = await screenshotClip(link, tabId, contextId, region, zoom, false);
+  if (JSON.stringify(clip) !== JSON.stringify(after)) {
+    throw new Error("The capture region changed. Call browser_ext_read again.");
+  }
+  // Refuse a browser that ignored the clip, even if it returned a valid image.
+  const header = Buffer.from(data.slice(0, 32), "base64");
+  if (
+    header.length !== 24 ||
+    header.toString("ascii", 12, 16) !== "IHDR" ||
+    Math.abs(header.readUInt32BE(16) - clip.width / zoom) >= 1 ||
+    Math.abs(header.readUInt32BE(20) - clip.height / zoom) >= 1
+  ) {
+    throw new Error("The browser did not return the requested screenshot region.");
+  }
+  return { data };
 }
 
 export async function navigate(

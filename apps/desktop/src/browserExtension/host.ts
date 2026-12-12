@@ -320,14 +320,23 @@ export class BrowserExtensionHost {
             context,
           );
         }
-        case "browser_ext_screenshot":
-          return await controller.screenshot(
-            {
-              tabId: numberArgument(args, "tabId"),
-              fullPage: booleanArgument(args, "fullPage"),
-            },
-            context,
-          );
+        case "browser_ext_screenshot": {
+          // An invalid target must never turn into a screenshot of the whole viewport.
+          const { tabId, fullPage, ref, selector, clip } = args;
+          if (
+            Object.keys(args).some(
+              (key) => !["tabId", "fullPage", "ref", "selector", "clip"].includes(key),
+            ) ||
+            (tabId !== undefined &&
+              (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 1)) ||
+            (fullPage !== undefined && typeof fullPage !== "boolean") ||
+            (ref !== undefined && (typeof ref !== "string" || !ref.trim())) ||
+            (selector !== undefined && (typeof selector !== "string" || !selector.trim()))
+          ) {
+            throw new BrowserExtensionError("BrowserActionFailed", "Invalid screenshot target.");
+          }
+          return await controller.screenshot({ tabId, fullPage, ref, selector, clip }, context);
+        }
         case "browser_ext_handoff":
           return await controller.handoff(
             {

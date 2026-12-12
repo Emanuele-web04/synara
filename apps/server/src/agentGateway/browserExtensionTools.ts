@@ -212,12 +212,26 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   },
   browser_ext_screenshot: {
     title: "Screenshot the person's browser",
-    description: `Capture a viewport PNG screenshot of an agent tab. Set fullPage to true for the full page. Use browser_ext_read for text. ${SHARED_GUIDANCE}`,
+    description: `Capture an agent tab as a PNG. Defaults to the viewport. Choose only one of fullPage, ref, selector or clip. Use browser_ext_read for text. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
         tabId: TAB,
         fullPage: { type: "boolean", description: "Capture the whole document." },
+        ref: { type: "string", minLength: 1, description: "Element ref from browser_ext_read." },
+        selector: { type: "string", minLength: 1, description: "Unique CSS selector." },
+        clip: {
+          type: "object",
+          description: "Rectangle inside the visible viewport, in CSS pixels from its top left.",
+          properties: {
+            x: { type: "number", minimum: 0 },
+            y: { type: "number", minimum: 0 },
+            width: { type: "number", exclusiveMinimum: 0 },
+            height: { type: "number", exclusiveMinimum: 0 },
+          },
+          required: ["x", "y", "width", "height"],
+          additionalProperties: false,
+        },
       },
       additionalProperties: false,
     },

@@ -20,6 +20,7 @@ import {
   waitForLoad,
   type CdpLink,
   type PageRead,
+  type ScreenshotOptions,
 } from "./cdp.ts";
 import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 import { decideSite } from "./settings.ts";
@@ -748,18 +749,16 @@ export class BrowserExtensionController {
   }
 
   async screenshot(
-    input: { readonly tabId?: number | undefined; readonly fullPage?: boolean | undefined },
+    input: ScreenshotOptions & { readonly tabId?: number | undefined },
     context: BrowserExtensionContext,
   ): Promise<TabSummary & { readonly data: string }> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
     await this.ensureAttached(link, tab);
     const cdp = this.guardedCdp(link);
-    const shot = await captureScreenshot(cdp, tab.tabId, { fullPage: input.fullPage }).catch(
-      (error: unknown) => {
-        throw toBrowserActionError(error, tab.tabId);
-      },
-    );
+    const shot = await captureScreenshot(cdp, tab.tabId, input).catch((error: unknown) => {
+      throw toBrowserActionError(error, tab.tabId);
+    });
     this.touch(tab, context);
     const page = await currentPage(cdp, tab.tabId).catch(optionalPageResult);
     if (page) {

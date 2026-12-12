@@ -300,6 +300,54 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       );
       expect(bytes.byteLength).toBeGreaterThan(1_000);
 
+      const capture = async (target: Record<string, unknown>) => {
+        const result = await call({
+          name: "browser_ext_screenshot",
+          arguments: { tabId, ...target },
+        });
+        const png = Buffer.from(String(result.data), "base64");
+        return [png.readUInt32BE(16), png.readUInt32BE(20)];
+      };
+      // The shot must contain only the requested rectangle, even at a nonzero scroll offset.
+      const clip = { x: 4, y: 8, width: 64, height: 32 };
+      await expect(capture({ clip })).resolves.toEqual([64, 32]);
+      await accountPage.evaluate(`
+        const field = document.querySelector("#email");
+        field.style.cssText = "position:absolute;left:20px;top:1300px;width:160px;height:30px;box-sizing:border-box;background:rgb(20,100,180)";
+      `);
+      const elementShot = await call({
+        name: "browser_ext_screenshot",
+        arguments: { tabId, ref: replacementEmail },
+      });
+      const pixel = await accountPage.evaluate(`(async () => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + ${JSON.stringify(elementShot.data)};
+        await image.decode();
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        return Array.from(ctx.getImageData(145, 15, 1, 1).data);
+      })()`);
+      expect(pixel).toEqual([20, 100, 180, 255]);
+      await expect(capture({ selector: "#email" })).resolves.toEqual([160, 30]);
+      await expect(capture({ ref: email })).rejects.toThrow(/stale/);
+      await expect(capture({ selector: "button" })).rejects.toThrow(/multiple matches/);
+      await expect(capture({ clip, fullPage: true })).rejects.toThrow(/only one/);
+      await expect(capture({ clip: { ...clip, width: 0 } })).rejects.toThrow(/viewport/);
+      await expect(capture({ clip: null })).rejects.toThrow(/clip/);
+      await expect(capture({ clip: { ...clip, y: 1_000_000 } })).rejects.toThrow(/viewport/);
+      await expect(capture({ ref: replacementEmail, selector: "#email" })).rejects.toThrow(
+        /only one/,
+      );
+      await expect(capture({ selector: "" })).rejects.toThrow(/Invalid screenshot target/);
+      await expect(capture({ tabId: "invalid" })).rejects.toThrow(/Invalid screenshot target/);
+      await accountPage.evaluate(`
+        const widget = document.body.appendChild(document.createElement("div"));
+        const otp = widget.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
+        otp.autocomplete = "one-time-code";
+        otp.style.cssText = "position:fixed;left:4px;top:8px;width:64px;height:32px";
+      `);
+      await expect(capture({ clip })).rejects.toThrow(/protected field/);
+
       // Navigation stays on the named tab. Another thread cannot see or use it.
       expect(account.urlChanged).toBe(true);
       const otherThread = (input: ToolCall) =>
@@ -307,6 +355,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await expect(
         otherThread({ name: "browser_ext_status", arguments: {} }),
       ).resolves.toMatchObject({ agentTabs: [] });
+      await expect(
+        otherThread({ name: "browser_ext_screenshot", arguments: { tabId, clip } }),
+      ).rejects.toMatchObject({ code: "TabNotOwned" });
       await expect(
         otherThread({ name: "browser_ext_reload", arguments: { tabId } }),
       ).rejects.toMatchObject({ code: "TabNotOwned" });
@@ -381,12 +432,23 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         .pages()
         .find((candidate: Page) => candidate.url().startsWith(`${site.origin}/login`));
       expect(page).toBeDefined();
+      await expect(capture({ tabId: loginTabId, selector: "#person-password" })).rejects.toThrow(
+        /protected field/,
+      );
+      const passwordBox = await page!.locator("#person-password").boundingBox();
+      expect(passwordBox).not.toBeNull();
+      await expect(capture({ tabId: loginTabId, clip: passwordBox })).rejects.toThrow(
+        /protected field/,
+      );
       const pendingHandoff = call({
         name: "browser_ext_handoff",
         arguments: { tabId: loginTabId, message: "Sign in here, then press Continue." },
       });
       const continueButton = page!.getByRole("button", { name: "Continue" });
       await continueButton.waitFor({ timeout: 15_000 });
+      await expect(capture({ tabId: loginTabId, clip })).rejects.toMatchObject({
+        code: "HandoffRequired",
+      });
       // A person must click into the page to sign in. During a handoff that click
       // must not return the tab before Continue.
       await page!.bringToFront();
