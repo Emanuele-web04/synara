@@ -195,6 +195,24 @@ describe("extension tool calls over the host pipe", () => {
     });
   });
 
+  it("has no method that lets an agent rewrite the site policy", async () => {
+    const pipePath = await startServer(fakeHost([]));
+    const [info, settings] = await rpc(pipePath, [
+      { method: "getInfo", params: { session_id: "session-a", capability: CAPABILITY } },
+      {
+        method: "extensionSettings",
+        params: { session_id: "session-a", settings: { blockedHosts: [], allowedHosts: [] } },
+      },
+    ]);
+    expect(info?.result).toBeDefined();
+    // The guard the agent obeys must not be writable over the channel it drives.
+    expect(settings).toBeDefined();
+    expect(settings?.result).toBeUndefined();
+    expect(JSON.stringify(settings?.error)).toContain(
+      "No handler registered for method: extensionSettings",
+    );
+  });
+
   it("answers pairing requests on the same private pipe", async () => {
     const pipePath = await startServer(fakeHost([]));
     const [pairing, status] = await rpc(pipePath, [

@@ -69,10 +69,7 @@ export interface BrowserHostPipeServerOptions {
   readonly requestOpenPanel?: (threadId: ThreadId) => void | Promise<void>;
   readonly automationHost?: Pick<DesktopBrowserAutomationHost, "executeTool">;
   /** The person's own browser through the Synara Browser extension, when this build ships it. */
-  readonly extensionHost?: Pick<
-    BrowserExtensionHost,
-    "execute" | "status" | "pair" | "revoke" | "updateSettings"
-  >;
+  readonly extensionHost?: Pick<BrowserExtensionHost, "execute" | "status" | "pair" | "revoke">;
   readonly maxInFlightRequests?: number;
   readonly maxQueuedOutputBytes?: number;
   /**
@@ -261,7 +258,7 @@ export class BrowserHostPipeServer {
   private readonly capability: string;
   private readonly browserSessionReady: Promise<void> | undefined;
   private readonly extensionHost:
-    | Pick<BrowserExtensionHost, "execute" | "status" | "pair" | "revoke" | "updateSettings">
+    | Pick<BrowserExtensionHost, "execute" | "status" | "pair" | "revoke">
     | undefined;
   private started = false;
 
@@ -485,10 +482,6 @@ export class BrowserHostPipeServer {
         const profileId = asString(asObject(params)?.profile_id);
         if (!profileId) throw new Error("extensionRevoke requires profile_id");
         return { revoked: this.extensionHost?.revoke(profileId) ?? false };
-      }
-      case "extensionSettings": {
-        const settings = asObject(params)?.settings;
-        return this.extensionHost?.updateSettings(settings) ?? null;
       }
       default:
         throw new Error(`No handler registered for method: ${method}`);
