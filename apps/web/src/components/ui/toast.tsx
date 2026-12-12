@@ -252,12 +252,18 @@ function ThreadToastVisibleAutoDismiss({
     };
 
     // The toast's element is not mounted when this effect first runs, so settle the
-    // ring and the pointer state it was already under on the first frame.
+    // ring and the pointer state it was already under on the first frame. A touch
+    // pointer keeps `:hover` stuck after a tap, so only a hover-capable one seeds it.
+    const hoverCapable =
+      typeof window.matchMedia === "function" && window.matchMedia("(hover: hover)").matches;
     let pointerMoved = false;
     const ringFrame = window.requestAnimationFrame(() => {
       if (disposed) return;
-      if (!pointerMoved) hovered = readToastElement()?.matches(":hover") ?? false;
+      if (!pointerMoved && hoverCapable) {
+        hovered = readToastElement()?.matches(":hover") ?? false;
+      }
       syncRing(startedAtMs !== null);
+      syncTimer();
     });
 
     const closeToast = () => {
@@ -322,7 +328,6 @@ function ThreadToastVisibleAutoDismiss({
       syncTimer();
     };
     const onPointerLeaveDocument = () => {
-      pointerMoved = true;
       if (!hovered) return;
       hovered = false;
       syncTimer();
@@ -476,8 +481,8 @@ function ToastCloseButton({
           fill="none"
           stroke="currentColor"
           strokeWidth="1.5"
-          className="pointer-events-none absolute size-5 -rotate-90 [animation-play-state:paused] motion-reduce:hidden"
-          style={{ animation: `toast-countdown ${countdownMs}ms linear both` }}
+          className="pointer-events-none absolute size-5 -rotate-90 motion-reduce:hidden"
+          style={{ animation: `toast-countdown ${countdownMs}ms linear both paused` }}
         >
           <circle cx="12" cy="12" r="10" opacity="0.2" />
           <circle

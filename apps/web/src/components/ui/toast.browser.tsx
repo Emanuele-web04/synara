@@ -146,6 +146,18 @@ describe("toast focus and visible lifetime", () => {
     expect(getComputedStyle(ring).animationPlayState).toBe("paused");
   });
 
+  it("does not spend a countdown toast's seconds while another toast covers it", async () => {
+    const onClose = vi.fn();
+    addTimedToast(onClose, true);
+    const covering = flushSync(() => toastManager.add({ title: "Newer notice", timeout: 0 }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    toastManager.close(covering);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it("does not restart a hidden thread's timer from a queued focus event", async () => {
     const onClose = vi.fn();
     addTimedToast(onClose);
