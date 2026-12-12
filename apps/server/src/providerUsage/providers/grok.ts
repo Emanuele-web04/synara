@@ -272,14 +272,6 @@ export function parseGrokBilling(input: {
   ) {
     usedPercent = clampPercent((totalUsed / monthlyLimit) * 100);
   }
-  if (
-    usedPercent === undefined &&
-    onDemandCap !== undefined &&
-    onDemandCap > 0 &&
-    onDemandUsed !== undefined
-  ) {
-    usedPercent = clampPercent((onDemandUsed / onDemandCap) * 100);
-  }
 
   const resetsAt =
     isoFromString(currentPeriod?.end) ??
