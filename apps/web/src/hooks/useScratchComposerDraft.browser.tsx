@@ -11,18 +11,19 @@ import { useScratchComposerDraft } from "./useScratchComposerDraft";
 beforeEach(() => resetComposerDraftStore());
 
 it("keeps custom provider instances distinct while restoring and changing a scratch model", async () => {
-  const settings = {
+  const personal = { driver: "codex", displayName: "Personal", enabled: true } as const;
+  const settings: Pick<
+    AppSettings,
+    "codexAccounts" | "codexHomePath" | "selectedCodexAccountId" | "providerInstances"
+  > = {
     codexAccounts: [],
     codexHomePath: "",
     selectedCodexAccountId: "default",
     providerInstances: {
       codex_work: { driver: "codex", displayName: "Work", enabled: true },
-      codex_personal: { driver: "codex", displayName: "Personal", enabled: true },
+      codex_personal: personal,
     },
-  } satisfies Pick<
-    AppSettings,
-    "codexAccounts" | "codexHomePath" | "selectedCodexAccountId" | "providerInstances"
-  >;
+  };
   useComposerDraftStore
     .getState()
     .setModelSelectionAndSticky(ThreadId.makeUnsafe("previous-chat"), {
@@ -31,11 +32,13 @@ it("keeps custom provider instances distinct while restoring and changing a scra
       model: "gpt-5.4",
       options: { reasoningEffort: "high" },
     });
-  const hook = await renderHook(() =>
-    useScratchComposerDraft({
-      newChatDefault: { defaultProvider: "claudeAgent", defaultProviderInstanceId: null },
-      settings,
-    }),
+  const hook = await renderHook(
+    (current: typeof settings = settings) =>
+      useScratchComposerDraft({
+        newChatDefault: { defaultProvider: "claudeAgent", defaultProviderInstanceId: null },
+        settings: current,
+      }),
+    { initialProps: settings },
   );
   try {
     expect(hook.result.current).toMatchObject({
@@ -44,6 +47,13 @@ it("keeps custom provider instances distinct while restoring and changing a scra
       selectedModel: "gpt-5.4",
       selectedProviderModelOptions: { reasoningEffort: "high" },
     });
+    // A temporarily missing account must not select a billable sibling.
+    await hook.rerender({
+      ...settings,
+      providerInstances: { codex_personal: personal },
+    });
+    expect(hook.result.current.selectedProviderInstanceId).toBe("codex_work");
+    await hook.rerender(settings);
     flushSync(() =>
       hook.result.current.handleProviderModelChange("codex", "gpt-5.4-mini", "codex_personal"),
     );
@@ -61,4 +71,20 @@ it("keeps custom provider instances distinct while restoring and changing a scra
   } finally {
     await hook.unmount();
   }
+});
+
+it("pins the saved new-chat account on a scratch chat while it is missing", async () => {
+  const hook = await renderHook(() =>
+    useScratchComposerDraft({
+      newChatDefault: { defaultProvider: "codex", defaultProviderInstanceId: "codex_work" },
+      settings: {
+        codexAccounts: [],
+        codexHomePath: "",
+        selectedCodexAccountId: "default",
+        providerInstances: {},
+      },
+    }),
+  );
+  expect(hook.result.current.selectedProviderInstanceId).toBe("codex_work");
+  await hook.unmount();
 });

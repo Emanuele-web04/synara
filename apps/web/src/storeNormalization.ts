@@ -975,19 +975,17 @@ function mergeReadModelSessionWithLiveHotPath(
       : incomingSession;
   }
   if (previousSession.updatedAt > incomingSession.updatedAt) {
-    const nextSession = readModelSessionFromThreadSession(
-      previousSession,
-      previousThread,
-      incomingSession,
-    );
+    const { providerInstanceId: previousInstanceId, ...nextSession } =
+      readModelSessionFromThreadSession(previousSession, previousThread, incomingSession);
+    const providerInstanceId =
+      incomingSession.providerInstanceId ??
+      (previousSession.provider === toLegacyProvider(incomingSession.providerName)
+        ? previousInstanceId
+        : undefined);
     return {
       ...nextSession,
       providerName: incomingSession.providerName,
-      ...(incomingSession.providerInstanceId !== undefined
-        ? { providerInstanceId: incomingSession.providerInstanceId }
-        : previousSession.providerInstanceId !== undefined
-          ? { providerInstanceId: previousSession.providerInstanceId }
-          : {}),
+      ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
       runtimeMode: incomingSession.runtimeMode,
       activeTurnId: previousSession.activeTurnId ?? incomingSession.activeTurnId,
       lastError: previousSession.lastError ?? incomingSession.lastError,
