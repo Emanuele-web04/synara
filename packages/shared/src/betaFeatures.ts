@@ -85,7 +85,10 @@ export const SSH_HOSTS_BETA_FEATURE = "ssh-hosts";
  */
 export const CHAT_RECAPS_BETA_FEATURE = "chat-recaps";
 
-export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [];
+/** The server further restricts this local experiment to Canary hosts. */
+export const CLAUDE_CHAT_IDENTITY_FEATURE = "claude-chat-identity";
+
+export const BETA_ONLY_FEATURES: readonly BetaOnlyFeature[] = [CLAUDE_CHAT_IDENTITY_FEATURE];
 
 /**
  * Whether a listed pre-release feature is on for this host. Only the Stable

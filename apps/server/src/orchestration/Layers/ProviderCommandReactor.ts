@@ -170,6 +170,7 @@ import {
   ProviderService,
   type ProviderRuntimeSessionStopTarget,
 } from "../../provider/Services/ProviderService.ts";
+import type { ProviderInteractiveChat } from "../../provider/Services/ProviderAdapter.ts";
 import { buildClaudeInstanceProcessEnv } from "../../provider/claudeEnvironment.ts";
 import { ProviderDiscoveryService } from "../../provider/Services/ProviderDiscoveryService.ts";
 import { ProviderHealth } from "../../provider/Services/ProviderHealth.ts";
@@ -2789,6 +2790,7 @@ const make = Effect.gen(function* () {
       readonly enableComputerControl?: boolean;
       /** The ordinary chat can proceed with the existing tools while Claude is busy. */
       readonly deferChatComputerEnable?: boolean;
+      readonly interactiveChat?: ProviderInteractiveChat | undefined;
       readonly runtimeMode?: RuntimeMode;
       readonly registerPriorTranscriptBootstrapOnFreshStart?: boolean;
       /** The user explicitly requested a same-thread handoff. */
@@ -3064,6 +3066,9 @@ const make = Effect.gen(function* () {
         const startEffect = providerService.startSessionWithOutcome
           ? providerService.startSessionWithOutcome(threadId, startInput, {
               registerPriorTranscriptBootstrapOnFreshStart,
+              ...(options?.interactiveChat && preferredProvider === "claudeAgent"
+                ? { interactiveChat: options.interactiveChat }
+                : {}),
               ...(startsStoredProvider ? { abandonOtherProviderContinuation: true } : {}),
               ...(options?.providerHandoff ? { startFreshForAccountHandoff: true } : {}),
             })
@@ -4049,6 +4054,17 @@ const make = Effect.gen(function* () {
       });
       return;
     }
+    // A user-originated command can also start a goal or compact a thread.
+    const interactiveChat =
+      input.dispatchOrigin === "user" &&
+      input.turnKind !== "goal-continuation" &&
+      input.usageLimitRecovery === undefined &&
+      input.reviewTarget === undefined &&
+      input.claudeCompactionCancellation === undefined
+        ? worktreeSource
+          ? { projectRoot: worktreeSource }
+          : {}
+        : undefined;
     const activation = computerActivationMetadata(input);
     // Every new user turn owns its exposure: explicit Settings opt-in is chat
     // mode, /computer-use is request mode, and an ordinary turn is off. Native
@@ -4128,6 +4144,7 @@ const make = Effect.gen(function* () {
         }
       : yield* awaitClaudeCompactionPreparation(
           ensureSessionForThread(input.threadId, input.createdAt, {
+            interactiveChat,
             ...(sessionModelSelection !== undefined
               ? { modelSelection: sessionModelSelection }
               : {}),
@@ -4613,6 +4630,13 @@ const make = Effect.gen(function* () {
             providerWorkspaceCwd,
           )
         : effect;
+    // The provider may have to recover an idle process between ensureSessionForThread
+    // and delivery. Keep the dispatch origin server-side through that second launch.
+    const claudeDispatchOptions = input.claudeCompactionCancellation
+      ? { claudeCompactionCancellation: input.claudeCompactionCancellation }
+      : interactiveChat && selectedProvider === "claudeAgent"
+        ? { interactiveChat }
+        : undefined;
     const sendQueuedProviderTurn = (messageText: string | undefined) =>
       withProviderWorkspaceLease(
         Effect.gen(function* () {
@@ -4686,10 +4710,8 @@ const make = Effect.gen(function* () {
             ...providerTurnInput,
             ...(messageText ? { input: messageText } : {}),
           };
-          return yield* input.claudeCompactionCancellation
-            ? providerService.sendTurn(turnInput, {
-                claudeCompactionCancellation: input.claudeCompactionCancellation,
-              })
+          return yield* claudeDispatchOptions
+            ? providerService.sendTurn(turnInput, claudeDispatchOptions)
             : providerService.sendTurn(turnInput);
         }),
       );
@@ -4874,10 +4896,8 @@ const make = Effect.gen(function* () {
             ...providerTurnInput,
             ...(normalizedInput ? { input: normalizedInput } : {}),
           };
-          return yield* input.claudeCompactionCancellation
-            ? providerService.steerTurn(turnInput, {
-                claudeCompactionCancellation: input.claudeCompactionCancellation,
-              })
+          return yield* claudeDispatchOptions
+            ? providerService.steerTurn(turnInput, claudeDispatchOptions)
             : antigravitySteer?.activeTurnId
               ? providerService.steerTurn(turnInput, {
                   expectedTurnId: antigravitySteer.activeTurnId,
@@ -4949,6 +4969,7 @@ const make = Effect.gen(function* () {
         pendingContextBootstrapAttempts.set(input.threadId, pendingContextBootstrapAttempt);
       }
       const ensureSessionForStaleRetry = ensureSessionForThread(input.threadId, input.createdAt, {
+        interactiveChat,
         ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
         ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
         enableComputerControl,

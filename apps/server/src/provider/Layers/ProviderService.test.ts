@@ -2643,6 +2643,75 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("keeps Claude chat launch provenance out of stored and client inputs", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const threadId = asThreadId("thread-claude-interactive");
+      const input = { provider: "claudeAgent", threadId, runtimeMode: "full-access" } as const;
+      const adapter = routing.claude.adapter;
+      const prewarmSession = vi.fn<NonNullable<typeof adapter.prewarmSession>>(() =>
+        Effect.succeed(true),
+      );
+      Object.assign(adapter, { prewarmSession });
+      yield* Effect.gen(function* () {
+        yield* provider.prewarmDraftSession!(threadId, input);
+        assert.deepInclude(prewarmSession.mock.calls[0]?.[0], { interactiveChat: {} });
+        yield* provider.startSessionWithOutcome!(threadId, input, { interactiveChat: {} });
+        assert.deepInclude(routing.claude.startSession.mock.calls.at(-1)?.[0], {
+          interactiveChat: {},
+        });
+        yield* provider.stopSession({ threadId });
+        const untrusted = { ...input, interactiveChat: {} };
+        yield* provider.startSession(threadId, untrusted);
+        assert.notProperty(routing.claude.startSession.mock.calls.at(-1)?.[0], "interactiveChat");
+        yield* provider.stopSession({ threadId });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            Reflect.deleteProperty(adapter, "prewarmSession");
+          }),
+        ),
+      );
+    }),
+  );
+
+  for (const action of ["prewarm", "sendTurn", "steerTurn", "automation"] as const) {
+    it.effect(`uses the current Claude dispatch origin on recovery for ${action}`, () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const threadId = asThreadId(`thread-claude-recover-${action}`);
+        const input = { provider: "claudeAgent", threadId, runtimeMode: "full-access" } as const;
+        yield* provider.startSessionWithOutcome!(
+          threadId,
+          input,
+          action === "automation" ? { interactiveChat: {} } : {},
+        );
+        yield* routing.claude.stopSession(threadId);
+        const count = routing.claude.startSession.mock.calls.length;
+        if (action === "prewarm") {
+          assert.isTrue(yield* provider.prewarmSession!({ threadId }));
+        } else if (action === "automation") {
+          const untrusted = { threadId, input: "background", interactiveChat: {} };
+          yield* provider.sendTurn(untrusted);
+        } else {
+          yield* provider[action](
+            { threadId, input: "continue" },
+            { interactiveChat: { projectRoot: "/tmp/main" } },
+          );
+        }
+        assert.lengthOf(routing.claude.startSession.mock.calls, count + 1);
+        const resumed = routing.claude.startSession.mock.calls.at(-1)?.[0];
+        assert.deepEqual(resumed?.resumeCursor, { opaque: `resume-${threadId}` });
+        if (action === "automation") assert.notProperty(resumed, "interactiveChat");
+        else
+          assert.deepInclude(resumed, {
+            interactiveChat: action === "prewarm" ? {} : { projectRoot: "/tmp/main" },
+          });
+        yield* provider.stopSession({ threadId });
+      }),
+    );
+  }
+
   it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;

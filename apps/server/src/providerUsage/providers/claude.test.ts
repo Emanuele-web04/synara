@@ -14,6 +14,7 @@ import {
   __resetClaudeUsageRateLimitState,
   __setClaudeAuthNudgeDepsForTests,
   claudeUsageFetcher,
+  hasNativeClaudeChatProfile,
 } from "./claude";
 
 const { readKeychainPasswordMock, managedFragments } = vi.hoisted(() => ({
@@ -706,6 +707,49 @@ describe("claudeUsageFetcher durable recovery identity", () => {
     };
   }
 
+  it("matches the cached login to the profile without reading credentials or refreshing", async () => {
+    const { credentialsPath, profilePath, context } = fixture();
+    const refresh = stubAuthNudge();
+    const request = vi.spyOn(outboundHttp, "request").mockRejectedValue(new Error("unexpected"));
+    const email = "test@example.com";
+    const local = { oauthAccount: { ...profile().oauthAccount, emailAddress: email } };
+    const matches = (env: NodeJS.ProcessEnv = {}) =>
+      hasNativeClaudeChatProfile({ ...context, env }, email);
+    rmSync(credentialsPath);
+    expect(await matches()).toBe(false);
+    writeFileSync(profilePath, JSON.stringify(local));
+    expect(await matches()).toBe(true);
+    expect(await hasNativeClaudeChatProfile(context, "other@example.com")).toBe(false);
+    for (const name of [
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_CUSTOM_HEADERS",
+      "CLAUDE_CODE_USE_VERTEX",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_AGENT_SDK_CLIENT_APP",
+    ]) {
+      expect(await matches({ [name]: "override" })).toBe(false);
+    }
+    writeFileSync(profilePath, JSON.stringify({ ...local, primaryApiKey: "fixture" }));
+    expect(await matches()).toBe(false);
+    writeFileSync(profilePath, JSON.stringify(local));
+    const projectConfig = nodePath.join(context.workingDirectory, ".claude");
+    mkdirSync(projectConfig);
+    for (const settings of [
+      { apiKeyHelper: "fixture" },
+      { env: { ANTHROPIC_API_KEY: "fixture" } },
+      { env: { CLAUDE_CODE_ENTRYPOINT: "fixture" } },
+    ]) {
+      writeFileSync(nodePath.join(projectConfig, "settings.json"), JSON.stringify(settings));
+      expect(await matches()).toBe(false);
+    }
+    expect(readKeychainPasswordMock).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("keeps native account+organization identity stable through token rotation and detects both switches", async () => {
     const { profilePath, credentialsPath, context } = fixture();
     const first = await claudeUsageFetcher.recoveryIdentity!(context);
@@ -775,6 +819,35 @@ describe("claudeUsageFetcher durable recovery identity", () => {
       "utf8",
     );
     expect(await claudeUsageFetcher.recoveryIdentity!(selected)).toBeNull();
+  });
+
+  it("only identifies chats in a matching worktree with both settings scopes clear", async () => {
+    const { context, profilePath } = fixture();
+    const email = "test@example.com";
+    writeFileSync(
+      profilePath,
+      JSON.stringify({
+        oauthAccount: { ...profile().oauthAccount, emailAddress: email },
+      }),
+    );
+    const projectRoot = context.workingDirectory;
+    const workingDirectory = nodePath.join(context.homeDir, "linked");
+    mkdirSync(workingDirectory);
+    const pointer = nodePath.join(workingDirectory, ".git");
+    const selected = { ...context, workingDirectory, projectRoot };
+    writeFileSync(pointer, "gitdir: /another/repo/.git/worktrees/example\n");
+    expect(await hasNativeClaudeChatProfile(selected, email)).toBe(false);
+    writeFileSync(pointer, `gitdir: ${projectRoot}/.git/worktrees/example\n`);
+    expect(await hasNativeClaudeChatProfile({ ...context, workingDirectory }, email)).toBe(false);
+    expect(await hasNativeClaudeChatProfile(selected, email)).toBe(true);
+    for (const root of [projectRoot, workingDirectory]) {
+      mkdirSync(nodePath.join(root, ".claude"));
+      const settings = nodePath.join(root, ".claude", "settings.local.json");
+      writeFileSync(settings, JSON.stringify({ apiKeyHelper: "custom" }));
+      expect(await hasNativeClaudeChatProfile(selected, email)).toBe(false);
+      rmSync(settings);
+    }
+    expect(readKeychainPasswordMock).not.toHaveBeenCalled();
   });
 
   it.each([
