@@ -196,6 +196,8 @@ export interface OrchestrationEventDeliveryRepositoryShape {
     readonly eventSequence: number;
     readonly threadId: string;
     readonly expectedState: BlockedOrchestrationEventDeliveryState;
+    /** A retry can return the same event to the same state with different evidence. */
+    readonly expectedAttemptCount?: number | undefined;
     readonly outcome: ProviderDeliveryReconciliationOutcome;
     readonly reconciledBy: string;
     readonly note?: string | undefined;

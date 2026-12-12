@@ -7,6 +7,7 @@ import {
   OrchestrationConsumerState,
   OrchestrationEventDelivery,
   OrchestrationEventDeliveryRepository,
+  PROVIDER_COMMAND_REACTOR_CONSUMER,
   ProviderBlockingDeliveryEvidence,
   providerThreadProcessedConsumerName,
   type BlockedOrchestrationEventDeliveryState,
@@ -102,37 +103,31 @@ const makeRepository = Effect.gen(function* () {
     );
 
   const claim: OrchestrationEventDeliveryRepositoryShape["claim"] = (input) =>
-    sql
-      .withTransaction(
-        Effect.gen(function* () {
-          yield* sql`
-          INSERT INTO orchestration_event_deliveries (
-            consumer_name, event_sequence, thread_id, state,
-            claim_owner, claimed_at, claim_expires_at,
-            attempt_count, last_error, completed_at, updated_at
-          ) VALUES (
-            ${input.consumerName}, ${input.eventSequence}, ${input.threadId}, 'inflight',
-            ${input.claimOwner}, ${input.claimedAt}, ${input.claimExpiresAt},
-            1, NULL, NULL, ${input.claimedAt}
-          )
-          ON CONFLICT (consumer_name, event_sequence) DO UPDATE SET
-            state = 'inflight',
-            claim_owner = excluded.claim_owner,
-            claimed_at = excluded.claimed_at,
-            claim_expires_at = excluded.claim_expires_at,
-            attempt_count = orchestration_event_deliveries.attempt_count + 1,
-            last_error = NULL,
-            updated_at = excluded.updated_at
-          WHERE orchestration_event_deliveries.state = 'retry'
-        `;
-          const rows = yield* getDeliveryRow(input.consumerName, input.eventSequence);
-          const delivery = rows[0];
-          return delivery?.state === "inflight" && delivery.claimOwner === input.claimOwner
-            ? Option.some(delivery)
-            : Option.none();
-        }),
+    sql<OrchestrationEventDelivery>`
+      INSERT INTO orchestration_event_deliveries (
+        consumer_name, event_sequence, thread_id, state,
+        claim_owner, claimed_at, claim_expires_at,
+        attempt_count, last_error, completed_at, updated_at
+      ) VALUES (
+        ${input.consumerName}, ${input.eventSequence}, ${input.threadId}, 'inflight',
+        ${input.claimOwner}, ${input.claimedAt}, ${input.claimExpiresAt},
+        1, NULL, NULL, ${input.claimedAt}
       )
-      .pipe(Effect.mapError(toPersistenceSqlError("OrchestrationEventDelivery.claim")));
+      ON CONFLICT (consumer_name, event_sequence) DO UPDATE SET
+        state = 'inflight',
+        claim_owner = excluded.claim_owner,
+        claimed_at = excluded.claimed_at,
+        claim_expires_at = excluded.claim_expires_at,
+        attempt_count = orchestration_event_deliveries.attempt_count + 1,
+        last_error = NULL,
+        updated_at = excluded.updated_at
+      WHERE orchestration_event_deliveries.state = 'retry'
+        AND orchestration_event_deliveries.thread_id = excluded.thread_id
+      RETURNING ${deliveryColumns(sql)}
+    `.pipe(
+      Effect.map((rows) => Option.fromNullishOr(rows[0])),
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventDelivery.claim")),
+    );
 
   const markRetryable: OrchestrationEventDeliveryRepositoryShape["markRetryable"] = (input) =>
     sql<{ readonly eventSequence: number }>`
@@ -265,6 +260,16 @@ const makeRepository = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(toPersistenceSqlError("OrchestrationEventDelivery.complete")));
 
+  // Other consumers can own runtime events outside the orchestration journal.
+  const matchesProviderSource = sql`
+    (consumer_name <> ${PROVIDER_COMMAND_REACTOR_CONSUMER} OR EXISTS (
+      SELECT 1 FROM orchestration_events e
+      WHERE e.sequence = orchestration_event_deliveries.event_sequence
+        AND e.aggregate_kind = 'thread'
+        AND e.stream_id = orchestration_event_deliveries.thread_id
+    ))
+  `;
+
   const firstBlockingDelivery: OrchestrationEventDeliveryRepositoryShape["firstBlockingDelivery"] =
     (consumerName) =>
       sql<OrchestrationEventDelivery>`
@@ -272,6 +277,7 @@ const makeRepository = Effect.gen(function* () {
         FROM orchestration_event_deliveries
         WHERE consumer_name = ${consumerName}
           AND state IN ('dead', 'uncertain')
+          AND ${matchesProviderSource}
         ORDER BY event_sequence ASC
         LIMIT 1
       `.pipe(
@@ -287,6 +293,7 @@ const makeRepository = Effect.gen(function* () {
         WHERE consumer_name = ${input.consumerName}
           AND thread_id = ${input.threadId}
           AND state IN ('dead', 'uncertain')
+          AND ${matchesProviderSource}
         ORDER BY event_sequence ASC
         LIMIT 1
       `.pipe(
@@ -321,14 +328,18 @@ const makeRepository = Effect.gen(function* () {
           r.reconciled_by AS "lastReconciledBy",
           r.note AS "lastReconciliationNote"
         FROM orchestration_event_deliveries d
-        INNER JOIN orchestration_events e ON e.sequence = d.event_sequence
+        INNER JOIN orchestration_events e
+          ON e.sequence = d.event_sequence
+          AND e.aggregate_kind = 'thread'
+          AND e.stream_id = d.thread_id
         LEFT JOIN provider_delivery_reconciliations r
           ON r.reconciliation_id = (
             SELECT r2.reconciliation_id
             FROM provider_delivery_reconciliations r2
             WHERE r2.consumer_name = d.consumer_name
               AND r2.event_sequence = d.event_sequence
-            ORDER BY r2.reconciled_at DESC, r2.reconciliation_id DESC
+              AND r2.thread_id = d.thread_id
+            ORDER BY r2.reconciled_at DESC, r2.rowid DESC
             LIMIT 1
           )
         WHERE d.consumer_name = ${input.consumerName}
@@ -354,17 +365,21 @@ const makeRepository = Effect.gen(function* () {
             WHERE consumer_name = ${consumerName}
           )
           AND state IN ('retry', 'inflight')
-          AND (EXISTS (
-            SELECT 1
-            FROM provider_delivery_reconciliations r
-            WHERE r.consumer_name = orchestration_event_deliveries.consumer_name
-              AND r.event_sequence = orchestration_event_deliveries.event_sequence
-              AND r.outcome = 'safe_retry'
-          ) OR EXISTS (
+          AND EXISTS (
             SELECT 1 FROM orchestration_events e
             WHERE e.sequence = orchestration_event_deliveries.event_sequence
-              AND e.event_type = 'thread.claude-cache-response-requested'
-          ))
+              AND e.aggregate_kind = 'thread'
+              AND e.stream_id = orchestration_event_deliveries.thread_id
+              AND (e.event_type = 'thread.claude-cache-response-requested' OR (
+                SELECT r.outcome
+                FROM provider_delivery_reconciliations r
+                WHERE r.consumer_name = orchestration_event_deliveries.consumer_name
+                  AND r.event_sequence = orchestration_event_deliveries.event_sequence
+                  AND r.thread_id = orchestration_event_deliveries.thread_id
+                ORDER BY r.reconciled_at DESC, r.rowid DESC
+                LIMIT 1
+              ) = 'safe_retry')
+          )
         ORDER BY event_sequence ASC
       `.pipe(
         Effect.mapError(
@@ -385,6 +400,8 @@ const makeRepository = Effect.gen(function* () {
             AND event_sequence = ${input.eventSequence}
             AND thread_id = ${input.threadId}
             AND state = ${input.expectedState}
+            AND ${matchesProviderSource}
+            AND attempt_count = COALESCE(${input.expectedAttemptCount ?? null}, attempt_count)
         `;
           if (candidates.length !== 1) return Option.none<OrchestrationEventDelivery>();
 
