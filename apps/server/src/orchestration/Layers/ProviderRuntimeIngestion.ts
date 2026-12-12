@@ -286,6 +286,7 @@ type BufferedReasoningSummary = {
   readonly createdAt: string;
   readonly sequence: number | undefined;
   readonly lastPreviewAt?: number;
+  readonly hadDurablePreview?: boolean;
   readonly appliedThroughSequence?: number;
 };
 
@@ -1622,14 +1623,23 @@ const make = Effect.gen(function* () {
       createdAt: summary.createdAt,
       payload: { itemType: "reasoning", status: "inProgress", detail },
     };
-    // Restore the throttle on startup without replaying partial previews
-    // over the latest durable row or changing an accepted command's payload.
-    if (!rebuildAccepted) {
-      for (const activity of projectProviderRuntimeActivities(event, summary.sequence)) {
-        yield* dispatchActivityUpdate(event, threadId, activity);
+    // Older versions accepted deltas without projecting previews. Repair those
+    // on replay, but never overwrite an existing row with intermediate text.
+    let hadDurablePreview = summary.hadDurablePreview;
+    for (const activity of projectProviderRuntimeActivities(event, summary.sequence)) {
+      if (rebuildAccepted) {
+        hadDurablePreview ??= Option.isSome(
+          yield* projectionThreadActivityRepository.getById({ threadId, activityId: activity.id }),
+        );
+        if (hadDurablePreview) continue;
       }
+      yield* dispatchActivityUpdate(event, threadId, activity);
     }
-    yield* Cache.set(bufferedReasoningSummaryByKey, key, { ...summary, lastPreviewAt: previewAt });
+    yield* Cache.set(bufferedReasoningSummaryByKey, key, {
+      ...summary,
+      ...(hadDurablePreview !== undefined ? { hadDurablePreview } : {}),
+      lastPreviewAt: previewAt,
+    });
   });
 
   const settleBufferedReasoningSummaries = (
