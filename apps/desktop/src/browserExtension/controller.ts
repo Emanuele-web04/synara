@@ -681,7 +681,18 @@ export class BrowserExtensionController {
       };
     }
     // Chrome can acknowledge the command while the old document still reports "complete".
-    while (!(await committed())) {
+    // During a renderer swap Chrome can briefly have no active page. Poll only
+    // the read. Replaying the navigation itself could skip a history entry.
+    const hasCommitted = () =>
+      committed().catch((error: unknown) => {
+        if (
+          error instanceof ExtensionRpcError &&
+          error.message.includes("Not attached to an active page")
+        )
+          return false;
+        throw error;
+      });
+    while (!(await hasCommitted())) {
       if (Date.now() >= deadline)
         throw new Error("Navigation did not finish. Read the tab before trying again.");
       await delay(100);
