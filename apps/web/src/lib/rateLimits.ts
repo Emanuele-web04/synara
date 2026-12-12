@@ -16,6 +16,7 @@ export interface RateLimitWindow {
 
 export interface ProviderRateLimit {
   provider: string;
+  instanceId?: string;
   updatedAt: string;
   limits?: ReadonlyArray<RateLimitWindow>;
   usedPercent?: number;
@@ -44,11 +45,12 @@ const WINDOW_ORDER = new Map([
   ["5h", 0],
   ["Daily", 1],
   ["Weekly", 2],
-  ["Fable", 3],
-  ["Sonnet", 4],
-  ["Opus", 5],
-  ["Usage credits", 6],
-  ["Current", 7],
+  ["Monthly", 3],
+  ["Fable", 4],
+  ["Sonnet", 5],
+  ["Opus", 6],
+  ["Usage credits", 7],
+  ["Current", 8],
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -77,22 +79,27 @@ function resolveUsedPercent(values: {
 function isUpcomingReset(resetsAt: string | undefined, nowMs: number): boolean {
   if (!resetsAt) return true;
   const resetMs = Date.parse(resetsAt);
-  return Number.isNaN(resetMs) || resetMs >= nowMs;
+  return Number.isNaN(resetMs) || resetMs > nowMs;
 }
 
 function toResetString(value: unknown): string | undefined {
-  if (typeof value === "string") return value;
+  if (typeof value === "string" && Number.isFinite(Date.parse(value))) return value;
   return undefined;
 }
 
 function toIsoReset(value: unknown): string | undefined {
-  if (typeof value === "number") return new Date(value * 1000).toISOString();
+  if (typeof value === "number") {
+    const date = new Date(value * 1000);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+  }
   return toResetString(value);
 }
 
 function windowLabelFromDuration(windowDurationMins: number | undefined): string | undefined {
   if (windowDurationMins === 300) return "5h";
+  if (windowDurationMins === 1_440) return "Daily";
   if (windowDurationMins === 10_080) return "Weekly";
+  if (windowDurationMins === 43_200) return "Monthly";
   return undefined;
 }
 
@@ -100,7 +107,7 @@ export function normalizeRateLimitLabel(
   label: string | undefined,
   windowDurationMins?: number,
 ): string {
-  if (!label) return windowLabelFromDuration(windowDurationMins) ?? "Current";
+  if (!label?.trim()) return windowLabelFromDuration(windowDurationMins) ?? "Current";
 
   const normalized = label
     .trim()
@@ -139,8 +146,16 @@ export function normalizeRateLimitLabel(
   if (normalized === "overage" || normalized === "usage_credits") {
     return "Usage credits";
   }
+  // Only generic windows may inherit a duration label. A named model can have
+  // the same duration as the account quota without sharing its balance.
   const durationLabel = windowLabelFromDuration(windowDurationMins);
-  if (durationLabel) return durationLabel;
+  if (
+    durationLabel &&
+    /^(current|session|five_hour|5h|daily|weekly|seven_day|7d|monthly|30d)$/.test(normalized)
+  ) {
+    return durationLabel;
+  }
+  if (normalized === "monthly" || normalized === "30d") return "Monthly";
   if (normalized === "session" || normalized === "five_hour" || normalized === "5h") {
     return "5h";
   }
@@ -197,15 +212,17 @@ function extractLimitsFromById(payload: Record<string, unknown>): RateLimitWindo
     .flatMap((entry) => {
       if (!entry) return [];
       const primary = asRecord(entry.primary);
-      if (!primary) return [];
+      const secondary = asRecord(entry.secondary);
       const label =
         typeof entry.label === "string"
           ? entry.label
           : typeof entry.window === "string"
             ? entry.window
             : "";
-      const normalized = normalizeLimitWindow(label, primary);
-      return normalized ? [normalized] : [];
+      return [
+        primary && normalizeLimitWindow(label, primary),
+        secondary && normalizeLimitWindow(label || "Weekly", secondary),
+      ].filter((limit) => limit !== null);
     });
 
   return limits.length > 0 ? limits : undefined;
@@ -351,7 +368,8 @@ export function deriveAccountRateLimits(
 export function deriveVisibleRateLimitRows(
   rateLimits: ReadonlyArray<ProviderRateLimit>,
 ): VisibleRateLimitRow[] {
-  const rowsByLabel = new Map<string, VisibleRateLimitRow & { usedPercent: number }>();
+  const rowsById = new Map<string, VisibleRateLimitRow & { usedPercent: number }>();
+  const nowMs = Date.now();
 
   for (const rateLimit of rateLimits) {
     const limits =
@@ -373,35 +391,39 @@ export function deriveVisibleRateLimitRows(
 
     for (const limit of limits) {
       const usedPercent = resolveUsedPercent(limit);
-      if (usedPercent === undefined) continue;
-
+      if (usedPercent === undefined || !isUpcomingReset(limit.resetsAt, nowMs)) continue;
+      const resetsAt = toResetString(limit.resetsAt);
       const label = normalizeRateLimitLabel(limit.window, limit.windowDurationMins);
       const row = {
-        id: `${rateLimit.provider}-${label}`,
+        id: `${rateLimit.instanceId ?? rateLimit.provider}-${label}`,
         label,
-        remainingPercent: Math.round(100 - usedPercent),
-        ...(limit.resetsAt ? { resetsAt: limit.resetsAt } : {}),
+        remainingPercent: 100 - usedPercent,
+        ...(resetsAt ? { resetsAt } : {}),
         ...(typeof limit.windowDurationMins === "number"
           ? { windowDurationMins: limit.windowDurationMins }
           : {}),
         usedPercent,
       };
 
-      const existing = rowsByLabel.get(label);
+      const existing = rowsById.get(row.id);
       if (!existing || usedPercent > existing.usedPercent) {
-        rowsByLabel.set(label, row);
+        rowsById.set(row.id, row);
       }
     }
   }
 
-  return Array.from(rowsByLabel.values())
+  return Array.from(rowsById.values())
     .toSorted((a, b) => compareWindowLabels(a.label, b.label))
     .map(({ usedPercent: _usedPercent, ...row }) => row);
 }
 
 export function formatRateLimitRemainingPercent(remainingPercent: number | undefined): string {
-  if (remainingPercent === undefined) return "—";
-  return `${Math.round(Math.min(100, Math.max(0, remainingPercent)))}%`;
+  const percent = clampPercent(remainingPercent);
+  if (percent === undefined) return "—";
+  const rounded = Math.round(percent * 10) / 10;
+  if (rounded === 0 && percent > 0) return "<0.1%";
+  if (rounded === 100 && percent < 100) return ">99.9%";
+  return `${rounded}%`;
 }
 
 /** Relative reset countdown, e.g. "Resets in 2h 16m" / "Resets in 5d 11h". */
@@ -498,6 +520,7 @@ function mergeProviderRateLimit(
 
   return {
     provider: preferred.provider,
+    ...(preferred.instanceId ? { instanceId: preferred.instanceId } : {}),
     updatedAt:
       timestampMs(preferred.updatedAt) >= timestampMs(fallback.updatedAt)
         ? preferred.updatedAt
@@ -521,14 +544,12 @@ export function mergeProviderRateLimits(
   const merged = new Map<string, ProviderRateLimit>();
 
   for (const rateLimit of fallback) {
-    merged.set(rateLimit.provider, rateLimit);
+    merged.set(rateLimit.instanceId ?? rateLimit.provider, rateLimit);
   }
 
   for (const rateLimit of preferred) {
-    merged.set(
-      rateLimit.provider,
-      mergeProviderRateLimit(rateLimit, merged.get(rateLimit.provider)),
-    );
+    const key = rateLimit.instanceId ?? rateLimit.provider;
+    merged.set(key, mergeProviderRateLimit(rateLimit, merged.get(key)));
   }
 
   return Array.from(merged.values());
