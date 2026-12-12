@@ -1665,42 +1665,55 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
       });
 
-    const readBranchRecency = (cwd: string): Effect.Effect<Map<string, number>, GitCommandError> =>
-      Effect.gen(function* () {
-        const branchRecency = yield* executeGit(
-          "GitCore.readBranchRecency",
-          cwd,
-          [
-            "for-each-ref",
-            "--format=%(refname:short)%09%(committerdate:unix)",
-            "refs/heads",
-            "refs/remotes",
-          ],
-          {
-            timeoutMs: 15_000,
-            allowNonZeroExit: true,
-          },
-        );
-
-        const branchLastCommit = new Map<string, number>();
-        if (branchRecency.code !== 0) {
-          return branchLastCommit;
-        }
-
-        for (const line of branchRecency.stdout.split("\n")) {
-          if (line.length === 0) {
-            continue;
+    // One ref walk provides both lists and their dates. Full names avoid
+    // Git's per-ref ambiguity checks and keep same-named local and remote
+    // branches separate when ordering them.
+    const readBranchInventory = (cwd: string) =>
+      executeGit(
+        "GitCore.listBranches.refs",
+        cwd,
+        [
+          "for-each-ref",
+          "--format=%(HEAD)%09%(refname)%09%(committerdate:unix)%09%(symref)",
+          "refs/heads",
+          "refs/remotes",
+        ],
+        { timeoutMs: 15_000 },
+      ).pipe(
+        Effect.map(({ stdout }) => {
+          const local: Array<{ name: string; current: boolean }> = [];
+          const remote: Array<{ name: string; current: boolean }> = [];
+          const localDates = new Map<string, number>();
+          const remoteDates = new Map<string, number>();
+          const targets = new Map<string, string>();
+          for (const line of stdout.split("\n")) {
+            const [head, ref, timestamp, target] = line.split("\t");
+            if (!ref) continue;
+            if (ref.startsWith("refs/heads/")) {
+              const name = ref.slice("refs/heads/".length);
+              local.push({ name, current: head === "*" });
+              localDates.set(name, Number.parseInt(timestamp ?? "", 10) || 0);
+            } else if (ref.startsWith("refs/remotes/")) {
+              const name = ref.slice("refs/remotes/".length);
+              if (target) {
+                targets.set(name, target);
+                continue;
+              }
+              remote.push({ name, current: false });
+              remoteDates.set(name, Number.parseInt(timestamp ?? "", 10) || 0);
+            }
           }
-          const [name, lastCommitRaw] = line.split("\t");
-          if (!name) {
-            continue;
-          }
-          const lastCommit = Number.parseInt(lastCommitRaw ?? "0", 10);
-          branchLastCommit.set(name, Number.isFinite(lastCommit) ? lastCommit : 0);
-        }
-
-        return branchLastCommit;
-      });
+          return { local, remote, localDates, remoteDates, targets };
+        }),
+        // A damaged object or an older Git may still allow listing names.
+        Effect.catch((error) =>
+          Effect.succeed(
+            error.detail.toLowerCase().includes("not a git repository")
+              ? ("not-repo" as const)
+              : null,
+          ),
+        ),
+      );
 
     const readStatusDetails = (
       cwd: string,
@@ -3294,40 +3307,48 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const listBranches: GitCoreShape["listBranches"] = (input) =>
       Effect.gen(function* () {
-        const branchRecencyPromise = readBranchRecency(input.cwd).pipe(
-          Effect.catch(() => Effect.succeed(new Map<string, number>())),
-        );
-        const localBranchResult = yield* executeGit(
-          "GitCore.listBranches.branchNoColor",
-          input.cwd,
-          ["branch", "--no-color"],
-          {
-            timeoutMs: 10_000,
-            allowNonZeroExit: true,
-          },
-        ).pipe(
-          Effect.catchIf(isMissingGitCwdError, () =>
-            Effect.succeed({
-              code: 128,
-              stdout: "",
-              stderr: "fatal: not a git repository",
-            }),
-          ),
-        );
-
-        if (localBranchResult.code !== 0) {
-          const stderr = localBranchResult.stderr.trim();
-          if (stderr.toLowerCase().includes("not a git repository")) {
-            return { branches: [], isRepo: false, hasOriginRemote: false };
-          }
-          return yield* createGitCommandError(
-            "GitCore.listBranches",
+        const inventory = yield* readBranchInventory(input.cwd);
+        if (inventory === "not-repo") {
+          return { branches: [], isRepo: false, hasOriginRemote: false };
+        }
+        let local = inventory?.local;
+        if (!local) {
+          const localBranchResult = yield* executeGit(
+            "GitCore.listBranches.branchNoColor",
             input.cwd,
             ["branch", "--no-color"],
-            stderr || "git branch failed",
+            {
+              timeoutMs: 10_000,
+              allowNonZeroExit: true,
+            },
+          ).pipe(
+            Effect.catchIf(isMissingGitCwdError, () =>
+              Effect.succeed({
+                code: 128,
+                stdout: "",
+                stderr: "fatal: not a git repository",
+              }),
+            ),
           );
-        }
 
+          if (localBranchResult.code !== 0) {
+            const stderr = localBranchResult.stderr.trim();
+            if (stderr.toLowerCase().includes("not a git repository")) {
+              return { branches: [], isRepo: false, hasOriginRemote: false };
+            }
+            return yield* createGitCommandError(
+              "GitCore.listBranches",
+              input.cwd,
+              ["branch", "--no-color"],
+              stderr || "git branch failed",
+            );
+          }
+
+          local = localBranchResult.stdout
+            .split("\n")
+            .map(parseBranchLine)
+            .filter((branch) => branch !== null);
+        }
         const remoteBranchResultEffect = executeGit(
           "GitCore.listBranches.remoteBranches",
           input.cwd,
@@ -3362,13 +3383,6 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
         const branchMetadata = yield* Effect.all(
           [
-            // Same lookup as git status: origin, else another configured remote.
-            resolvePrimaryRemoteName(input.cwd).pipe(
-              Effect.flatMap((primaryRemoteName) =>
-                resolveDefaultBranchName(input.cwd, primaryRemoteName),
-              ),
-              Effect.catch(() => Effect.succeed(null)),
-            ),
             executeGit(
               "GitCore.listBranches.worktreeList",
               input.cwd,
@@ -3378,9 +3392,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                 allowNonZeroExit: true,
               },
             ),
-            remoteBranchResultEffect,
             remoteNamesResultEffect,
-            branchRecencyPromise,
           ],
           { concurrency: "unbounded" },
         ).pipe(Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)));
@@ -3388,20 +3400,44 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           return { branches: [], isRepo: false, hasOriginRemote: false };
         }
 
-        const [
-          defaultBranch,
-          worktreeList,
-          remoteBranchResult,
-          remoteNamesResult,
-          branchLastCommit,
-        ] = branchMetadata;
-
+        const [worktreeList, remoteNamesResult] = branchMetadata;
         const remoteNames =
           remoteNamesResult.code === 0 ? parseRemoteNames(remoteNamesResult.stdout) : [];
-        if (remoteBranchResult.code !== 0 && remoteBranchResult.stderr.trim().length > 0) {
-          yield* Effect.logWarning(
-            `GitCore.listBranches: remote branch lookup returned code ${remoteBranchResult.code} for ${input.cwd}: ${remoteBranchResult.stderr.trim()}. Falling back to an empty remote branch list.`,
-          );
+        // Same priority as resolvePrimaryRemoteName, without probing origin
+        // and reading the same remote list a second time.
+        const primaryRemote =
+          remoteNamesResult.code !== 0
+            ? yield* resolvePrimaryRemoteName(input.cwd).pipe(
+                Effect.catch(() => Effect.succeed(null)),
+              )
+            : remoteNames.includes("origin")
+              ? "origin"
+              : remoteNames.at(-1);
+        const headTarget = primaryRemote && inventory?.targets.get(`${primaryRemote}/HEAD`);
+        const defaultBranch = !primaryRemote
+          ? null
+          : headTarget
+            ? parseDefaultBranchFromRemoteHeadRef(headTarget, primaryRemote)
+            : yield* resolveDefaultBranchName(input.cwd, primaryRemote).pipe(
+                Effect.catch(() => Effect.succeed(null)),
+              );
+
+        // Keep the independent, name-only fallback if metadata discovery failed.
+        let remote = inventory?.remote;
+        if (!remote || remoteNamesResult.code !== 0) {
+          const remoteBranchResult = yield* remoteBranchResultEffect;
+          if (remoteBranchResult.code !== 0 && remoteBranchResult.stderr.trim().length > 0) {
+            yield* Effect.logWarning(
+              `GitCore.listBranches: remote branch lookup returned code ${remoteBranchResult.code} for ${input.cwd}: ${remoteBranchResult.stderr.trim()}. Falling back to an empty remote branch list.`,
+            );
+          }
+          remote =
+            remoteBranchResult.code === 0
+              ? remoteBranchResult.stdout
+                  .split("\n")
+                  .map(parseBranchLine)
+                  .filter((branch) => branch !== null)
+              : [];
         }
         if (remoteNamesResult.code !== 0 && remoteNamesResult.stderr.trim().length > 0) {
           yield* Effect.logWarning(
@@ -3428,10 +3464,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           }
         }
 
-        const localBranches = localBranchResult.stdout
-          .split("\n")
-          .map(parseBranchLine)
-          .filter((branch): branch is { name: string; current: boolean } => branch !== null)
+        const localBranches = local
           .map((branch) => ({
             name: branch.name,
             current: branch.current,
@@ -3444,46 +3477,40 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             const bPriority = b.current ? 0 : b.isDefault ? 1 : 2;
             if (aPriority !== bPriority) return aPriority - bPriority;
 
-            const aLastCommit = branchLastCommit.get(a.name) ?? 0;
-            const bLastCommit = branchLastCommit.get(b.name) ?? 0;
+            const aLastCommit = inventory?.localDates.get(a.name) ?? 0;
+            const bLastCommit = inventory?.localDates.get(b.name) ?? 0;
             if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
             return a.name.localeCompare(b.name);
           });
 
-        const remoteBranches =
-          remoteBranchResult.code === 0
-            ? remoteBranchResult.stdout
-                .split("\n")
-                .map(parseBranchLine)
-                .filter((branch): branch is { name: string; current: boolean } => branch !== null)
-                .map((branch) => {
-                  const parsedRemoteRef = parseRemoteRefWithRemoteNames(branch.name, remoteNames);
-                  const remoteBranch: {
-                    name: string;
-                    current: boolean;
-                    isRemote: boolean;
-                    remoteName?: string;
-                    isDefault: boolean;
-                    worktreePath: string | null;
-                  } = {
-                    name: branch.name,
-                    current: false,
-                    isRemote: true,
-                    isDefault: false,
-                    worktreePath: null,
-                  };
-                  if (parsedRemoteRef) {
-                    remoteBranch.remoteName = parsedRemoteRef.remoteName;
-                  }
-                  return remoteBranch;
-                })
-                .toSorted((a, b) => {
-                  const aLastCommit = branchLastCommit.get(a.name) ?? 0;
-                  const bLastCommit = branchLastCommit.get(b.name) ?? 0;
-                  if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
-                  return a.name.localeCompare(b.name);
-                })
-            : [];
+        const remoteBranches = remote
+          .map((branch) => {
+            const parsedRemoteRef = parseRemoteRefWithRemoteNames(branch.name, remoteNames);
+            const remoteBranch: {
+              name: string;
+              current: boolean;
+              isRemote: boolean;
+              remoteName?: string;
+              isDefault: boolean;
+              worktreePath: string | null;
+            } = {
+              name: branch.name,
+              current: false,
+              isRemote: true,
+              isDefault: false,
+              worktreePath: null,
+            };
+            if (parsedRemoteRef) {
+              remoteBranch.remoteName = parsedRemoteRef.remoteName;
+            }
+            return remoteBranch;
+          })
+          .toSorted((a, b) => {
+            const aLastCommit = inventory?.remoteDates.get(a.name) ?? 0;
+            const bLastCommit = inventory?.remoteDates.get(b.name) ?? 0;
+            if (aLastCommit !== bLastCommit) return bLastCommit - aLastCommit;
+            return a.name.localeCompare(b.name);
+          });
 
         const branches = [...localBranches, ...remoteBranches];
 
