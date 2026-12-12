@@ -34,6 +34,11 @@ export const DESKTOP_IPC_CHANNELS = {
     setEnabled: "desktop:keep-awake-set-enabled",
     setRemoteAccessAllowed: "desktop:keep-awake-set-remote-access-allowed",
   },
+  globalDictation: {
+    setEnabled: "desktop:global-dictation-set-enabled",
+    command: "desktop:global-dictation-command",
+    report: "desktop:global-dictation-report",
+  },
   menuAction: "desktop:menu-action",
   setMenuShortcuts: "desktop:set-menu-shortcuts",
   setAttentionBadgeCount: "desktop:set-attention-badge-count",
