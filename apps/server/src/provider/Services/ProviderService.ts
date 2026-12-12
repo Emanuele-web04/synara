@@ -70,8 +70,6 @@ export interface ProviderSessionStartOutcome {
 }
 
 export interface ProviderSessionStartOutcomeOptions {
-  /** Signal Stop while a fresh handshake is pending. Never interrupts binding publication. */
-  readonly freshStartCancellation?: Deferred.Deferred<void>;
   /**
    * Persist a pending transcript bootstrap when this start cannot restore
    * provider-native context, even if no native resume was attempted. A failed
@@ -89,6 +87,8 @@ export interface ProviderSessionStartOutcomeOptions {
   readonly abandonOtherProviderContinuation?: boolean;
   /** An explicit handoff to another account of this driver starts a fresh session. */
   readonly startFreshForAccountHandoff?: true;
+  /** Signal Stop while a fresh handshake is pending. Never interrupts binding publication. */
+  readonly freshStartCancellation?: Deferred.Deferred<void>;
 }
 
 /** Durable identity of one Stop; its authority never transfers to a later turn. */

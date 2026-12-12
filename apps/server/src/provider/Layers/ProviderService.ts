@@ -3486,11 +3486,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
                 const resolvedAdapterStartInput = {
                   ...adapterStartInput,
-                  ...(resolved.instance.driver === "antigravity" &&
-                  !hasResumeCursor(effectiveResumeCursor) &&
-                  outcomeOptions?.freshStartCancellation
-                    ? { freshStartCancellation: outcomeOptions.freshStartCancellation }
-                    : {}),
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
                   enableComputerControl: effectiveComputerControl,
@@ -3506,6 +3501,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     ? { resumeCursor: effectiveResumeCursor }
                     : {}),
                   ...(codexImportHome ? { codexImportHome } : {}),
+                  ...(resolved.instance.driver === "antigravity" &&
+                  !hasResumeCursor(effectiveResumeCursor) &&
+                  outcomeOptions?.freshStartCancellation
+                    ? { freshStartCancellation: outcomeOptions.freshStartCancellation }
+                    : {}),
                   ...(expectedCodexContinuationGeneration
                     ? { expectedCodexContinuationGeneration }
                     : {}),

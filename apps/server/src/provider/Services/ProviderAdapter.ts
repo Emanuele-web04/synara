@@ -145,9 +145,7 @@ export interface ProviderContinuationLaunchRequirements {
 }
 
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
-  ProviderContinuationLaunchRequirements & {
-    readonly freshStartCancellation?: Deferred.Deferred<void>;
-  };
+  ProviderContinuationLaunchRequirements;
 /**
  * Server-internal: an external import whose copy continues with another account
  * is copied inside the account whose store holds the original. Never part of the
@@ -176,7 +174,9 @@ export interface ProviderAdapterShape<TError> {
    * Start a provider-backed session.
    */
   readonly startSession: (
-    input: ProviderAdapterSessionStartInput,
+    input: ProviderAdapterSessionStartInput & {
+      readonly freshStartCancellation?: Deferred.Deferred<void>;
+    },
   ) => Effect.Effect<ProviderSession, TError>;
 
   /**

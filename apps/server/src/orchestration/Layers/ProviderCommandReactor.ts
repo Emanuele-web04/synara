@@ -3126,9 +3126,9 @@ const make = Effect.gen(function* () {
         const startEffect = providerService.startSessionWithOutcome
           ? providerService.startSessionWithOutcome(threadId, startInput, {
               registerPriorTranscriptBootstrapOnFreshStart,
-              ...(pending ? { freshStartCancellation: pending.cancellation } : {}),
               ...(startsStoredProvider ? { abandonOtherProviderContinuation: true } : {}),
               ...(options?.providerHandoff ? { startFreshForAccountHandoff: true } : {}),
+              ...(pending ? { freshStartCancellation: pending.cancellation } : {}),
             })
           : providerService.startSession(threadId, startInput).pipe(
               Effect.map((session) => ({
@@ -4203,7 +4203,6 @@ const make = Effect.gen(function* () {
         }
       : yield* awaitClaudeCompactionPreparation(
           ensureSessionForThread(input.threadId, input.createdAt, {
-            sourceEventSequence: executingIntentSequence,
             ...(sessionModelSelection !== undefined
               ? { modelSelection: sessionModelSelection }
               : {}),
@@ -4220,6 +4219,7 @@ const make = Effect.gen(function* () {
                     computerInvocation === null,
                 }),
             ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
+            sourceEventSequence: executingIntentSequence,
             ...(registerPriorTranscriptBootstrapOnFreshStart
               ? { registerPriorTranscriptBootstrapOnFreshStart: true }
               : {}),
@@ -5028,10 +5028,10 @@ const make = Effect.gen(function* () {
         pendingContextBootstrapAttempts.set(input.threadId, pendingContextBootstrapAttempt);
       }
       const ensureSessionForStaleRetry = ensureSessionForThread(input.threadId, input.createdAt, {
-        sourceEventSequence: executingIntentSequence,
         ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
         ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
         enableComputerControl,
+        sourceEventSequence: executingIntentSequence,
         ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
       });
       const replayWithTranscriptBootstrap = (
