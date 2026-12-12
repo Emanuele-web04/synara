@@ -2,9 +2,9 @@
 // Local changes: relative imports drop the `.js` extension, and host.ts
 // spawns through @synara/shared/processRuntime. See ../../../ATTRIBUTION.md.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-// Synara: process creation goes through the shared platform boundary so Windows
-// argument handling and teardown stay in one place (AGENTS.md).
-import { spawnProcess as spawn } from "@synara/shared/processRuntime";
+// Synara: process creation and teardown go through the shared platform boundary
+// so Windows argument handling and tree signalling stay in one place (AGENTS.md).
+import { signalOwnedChildProcess, spawnProcess as spawn } from "@synara/shared/processRuntime";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -51,19 +51,11 @@ const stop = async (child: ChildProcessWithoutNullStreams, timeoutMs: number): P
   if (child.exitCode !== null || child.signalCode !== null) return;
   child.stdin.end();
   if (await waitForExit(child, timeoutMs)) return;
-  try {
-    child.kill("SIGTERM");
-  } catch (cause) {
-    throw new HexError("shutdown-failed", "Could not terminate the embedded HEX service", {
-      cause,
-    });
-  }
+  // Windows hides a helper behind cmd.exe when it is a `.cmd` shim, so the
+  // owned tree is signalled through the shared boundary instead of the wrapper.
+  signalOwnedChildProcess(child, "SIGTERM");
   if (await waitForExit(child, 1_000)) return;
-  try {
-    child.kill("SIGKILL");
-  } catch (cause) {
-    throw new HexError("shutdown-failed", "Could not kill the embedded HEX service", { cause });
-  }
+  signalOwnedChildProcess(child, "SIGKILL");
   if (!(await waitForExit(child, 1_000))) {
     throw new HexError("shutdown-failed", "Embedded HEX remained alive after SIGKILL");
   }

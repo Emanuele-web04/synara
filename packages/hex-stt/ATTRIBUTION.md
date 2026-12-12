@@ -22,8 +22,11 @@ Local changes to vendored files:
 1. Relative imports drop the `.js` extension so the files resolve under the
    repository's `moduleResolution: "Bundler"` TypeScript config.
 2. `host.ts` spawns the helper through `@synara/shared/processRuntime`
-   (`spawnProcess`) instead of `node:child_process.spawn`, per this repository's
-   rule that process creation stays behind the shared platform boundary.
+   (`spawnProcess`) and stops it with `signalOwnedChildProcess`, instead of
+   `node:child_process.spawn` and a bare `child.kill`, per this repository's rule
+   that process creation and teardown stay behind the shared platform boundary.
+   On POSIX the signal is Node's direct `child.kill`; on Windows it stops the
+   owned tree through the `taskkill /T` boundary.
 3. `protocol.ts` ignores unknown model IDs when listing models from newer helpers.
 4. `types.ts` recognizes `cohere_transcribe_2_nano` from Hex 3.7.0 and newer.
 5. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
