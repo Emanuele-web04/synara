@@ -418,6 +418,21 @@ describe("wsNativeApi", () => {
     expect(lateListener).toHaveBeenCalledWith(payload);
   });
 
+  it("passes worktree cleanup observation separately from the initial list request", async () => {
+    const { createWsNativeApi } = await import("./wsNativeApi");
+    const api = createWsNativeApi();
+    const observation = { observeCleanup: true };
+    const pending = { worktrees: [], cleanupPending: true };
+    const settled = { worktrees: [] };
+    requestMock.mockResolvedValueOnce(pending).mockResolvedValueOnce(settled);
+
+    await expect(api.server.listWorktrees()).resolves.toEqual(pending);
+    await expect(api.server.listWorktrees(observation)).resolves.toEqual(settled);
+
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.serverListWorktrees, {});
+    expect(requestMock).toHaveBeenCalledWith(WS_METHODS.serverListWorktrees, observation);
+  });
+
   it("forwards valid terminal and orchestration events", async () => {
     const { createWsNativeApi } = await import("./wsNativeApi");
 

@@ -72,6 +72,7 @@ export const WS_MATES_CAPABILITY = "mates.synmate";
 // The host knows the `inbox.recaps.*` methods (Inbox chat recaps). Clients only send them to
 // hosts that advertise this, for the same reason as SynMate's.
 export const WS_INBOX_CHAT_RECAPS_CAPABILITY = "inbox.chat-recaps";
+export const WS_PARALLEL_RUNS_CAPABILITY = "orchestration.parallel-runs";
 /** Paired devices may read and resolve connector proposals and relay OAuth redirects. */
 export const WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY = "mcp-connectors.paired-approval";
 
@@ -107,6 +108,7 @@ export const WS_SERVER_CAPABILITIES = [
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_PARALLEL_RUNS_CAPABILITY,
   WS_CANVAS_LIBRARY_CAPABILITY,
   WS_MCP_CONNECTOR_PAIRED_APPROVAL_CAPABILITY,
   // Single-handshake connect: negotiation is available over plain HTTP at

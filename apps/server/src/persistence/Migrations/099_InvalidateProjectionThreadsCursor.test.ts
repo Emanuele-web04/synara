@@ -43,6 +43,7 @@ import forkSourceMessageSchema from "./134_ProjectionThreadsForkSourceMessage.ts
 import usageLimitRecoverySchema from "./141_ProjectionThreadsUsageLimitRecovery.ts";
 import pullRequestLinksSchema from "./144_ProjectionThreadsPullRequestLinks.ts";
 import sessionSteeringSchema from "./145_ProjectionThreadSessionSteering.ts";
+import parallelRunsSchema from "./157_ParallelRuns.ts";
 
 const testLayer = OrchestrationProjectionPipelineLive.pipe(
   Layer.provideMerge(OrchestrationEventStoreLive),
@@ -93,6 +94,7 @@ it.layer(Layer.fresh(testLayer))("099_InvalidateProjectionThreadsCursor", (it) =
         yield* usageLimitRecoverySchema;
         yield* pullRequestLinksSchema;
         yield* sessionSteeringSchema;
+        yield* parallelRunsSchema;
 
         const threadId = ThreadId.makeUnsafe("thread-099");
         const projectId = ProjectId.makeUnsafe("project-099");

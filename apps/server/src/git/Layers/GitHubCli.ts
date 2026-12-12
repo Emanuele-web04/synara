@@ -189,7 +189,8 @@ const RawGitHubPullRequestSchema = Schema.Struct({
   headRepository: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        nameWithOwner: Schema.String,
+        nameWithOwner: Schema.optional(Schema.String),
+        name: Schema.optional(Schema.String),
       }),
     ),
   ),
@@ -551,12 +552,17 @@ const RawAsyncMergeResultSchema = Schema.Struct({
 function normalizePullRequestSummary(
   raw: Schema.Schema.Type<typeof RawGitHubPullRequestSchema>,
 ): GitHubPullRequestSummary {
-  const headRepositoryNameWithOwner = raw.headRepository?.nameWithOwner ?? null;
-  const headRepositoryOwnerLogin =
-    raw.headRepositoryOwner?.login ??
-    (typeof headRepositoryNameWithOwner === "string" && headRepositoryNameWithOwner.includes("/")
-      ? (headRepositoryNameWithOwner.split("/")[0] ?? null)
+  const explicitRepositoryOwner = raw.headRepositoryOwner?.login.trim() || null;
+  const shortRepositoryName = raw.headRepository?.name?.trim();
+  // Older gh versions return only the repository name and its separate owner.
+  const headRepositoryNameWithOwner =
+    raw.headRepository?.nameWithOwner?.trim() ||
+    (explicitRepositoryOwner && shortRepositoryName
+      ? `${explicitRepositoryOwner}/${shortRepositoryName}`
       : null);
+  const headRepositoryOwnerLogin =
+    explicitRepositoryOwner ??
+    (headRepositoryNameWithOwner?.includes("/") ? headRepositoryNameWithOwner.split("/")[0] : null);
   return {
     number: raw.number,
     title: raw.title,

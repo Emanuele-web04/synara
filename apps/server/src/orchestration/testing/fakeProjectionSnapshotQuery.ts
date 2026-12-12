@@ -26,6 +26,7 @@ export function fakeProjectionSnapshotQuery(
     listStaleInFlightThreadIds: unused,
     listStaleInFlightThreadPage: unused,
     listManagedWorktreeThreads: unused,
+    readManagedWorktreeUsage: unused,
     getShellSnapshot: unused,
     getActiveProjectByWorkspaceRoot: unused,
     getProjectShellById: unused,

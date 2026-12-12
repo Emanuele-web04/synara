@@ -1,22 +1,76 @@
 import { assert, it } from "@effect/vitest";
-import type { ServerProviderStatus } from "@synara/contracts";
-import { Effect } from "effect";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ServerProviderStatus, ServerUpdateSettingsInput } from "@synara/contracts";
+import { Cause, Effect, FileSystem, Layer } from "effect";
 import { vi } from "vitest";
 
 import { AuthError } from "./auth/Services/ServerAuth";
+import { ServerConfig } from "./config";
 import { RemoteSessionRegistry } from "./remoteSessions/sessionRegistry";
-import { CurrentWsSessionRole } from "./wsConnectionSessions";
+import { ServerSettingsLive, ServerSettingsService } from "./serverSettings";
+import { CurrentWsSessionRole, type WsSessionRole } from "./wsConnectionSessions";
 import { projectProviderStatusesForWsSession } from "./wsOwnerOnly";
 import {
   authenticateRpcWebSocketUpgrade,
   authorizeDeviceFrameWebSocketUpgrade,
   canManageExternalMcp,
+  updateServerSettingsForWsSession,
 } from "./wsRpc";
 
 it("reserves external MCP management for owner sessions", () => {
   assert.isTrue(canManageExternalMcp("owner"));
   assert.isFalse(canManageExternalMcp("client"));
 });
+
+const settingsAuthEnvironment = Layer.merge(
+  NodeServices.layer,
+  ServerConfig.layerTest(process.cwd(), { prefix: "synara-settings-auth-" }).pipe(
+    Layer.provide(NodeServices.layer),
+  ),
+);
+const settingsAuthLayer = Layer.merge(
+  settingsAuthEnvironment,
+  ServerSettingsLive.pipe(Layer.provide(settingsAuthEnvironment)),
+);
+
+it.effect.each([true, false] as const)(
+  "keeps persisted worktree pruning owner-only when setting it to %s",
+  (pruneAfterMerge) =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsService;
+      const { settingsPath } = yield* ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* serverSettings.start;
+      const update = (role: WsSessionRole, input: ServerUpdateSettingsInput) =>
+        updateServerSettingsForWsSession(serverSettings, input).pipe(
+          Effect.provideService(CurrentWsSessionRole, role),
+        );
+
+      yield* update("owner", {
+        worktrees: { pruneAfterMerge: !pruneAfterMerge },
+        enableAssistantStreaming: false,
+      });
+      const before = yield* fs.readFileString(settingsPath);
+      const patch = { worktrees: { pruneAfterMerge }, enableAssistantStreaming: true };
+      const denied = yield* update("client", patch).pipe(Effect.exit);
+      assert.equal(yield* fs.readFileString(settingsPath), before);
+      assert.equal((yield* serverSettings.getSettings).worktrees.pruneAfterMerge, !pruneAfterMerge);
+      assert.equal(denied._tag, "Failure");
+      if (denied._tag === "Failure")
+        assert.match(Cause.pretty(denied.cause), /Owner authorization/);
+
+      const ordinary = yield* update("client", { worktrees: {}, enableAssistantStreaming: true });
+      assert.equal(ordinary.enableAssistantStreaming, true);
+      assert.equal(ordinary.worktrees.pruneAfterMerge, !pruneAfterMerge);
+
+      const approved = yield* update("owner", patch);
+      assert.equal(approved.worktrees.pruneAfterMerge, pruneAfterMerge);
+      assert.equal(
+        JSON.parse(yield* fs.readFileString(settingsPath)).settings.worktrees.pruneAfterMerge,
+        pruneAfterMerge,
+      );
+    }).pipe(Effect.provide(settingsAuthLayer)),
+);
 
 it.effect("reserves provider account labels for owner sessions", () =>
   Effect.gen(function* () {

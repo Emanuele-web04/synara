@@ -426,6 +426,7 @@ import type {
   ServerListProviderUsageResult,
   ServerGetSettingsResult,
   ServerListLocalServersResult,
+  ServerListWorktreesInput,
   ServerListWorktreesResult,
   ServerProviderUpdateInput,
   ServerProviderUpdateResult,
@@ -473,6 +474,8 @@ import type {
   OrchestrationReconcileProviderDeliveryInput,
   OrchestrationReconcileProviderDeliveryResult,
   OrchestrationPrepareQuitResumeInput,
+  OrchestrationStartParallelRunInput,
+  OrchestrationStartParallelRunResult,
   OrchestrationPrepareQuitResumeResult,
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
@@ -1529,7 +1532,7 @@ export interface NativeApi {
     getMcpConnectorSetup: () => Promise<McpConnectorSetup>;
     refreshProviders: () => Promise<ServerRefreshProvidersResult>;
     updateProvider: (input: ServerProviderUpdateInput) => Promise<ServerProviderUpdateResult>;
-    listWorktrees: () => Promise<ServerListWorktreesResult>;
+    listWorktrees: (input?: ServerListWorktreesInput) => Promise<ServerListWorktreesResult>;
     listLocalServers: () => Promise<ServerListLocalServersResult>;
     stopLocalServer: (input: ServerStopLocalServerInput) => Promise<ServerStopLocalServerResult>;
     getProviderUsageSnapshot: (
@@ -1635,6 +1638,10 @@ export interface NativeApi {
     reconcileProviderDelivery: (
       input: OrchestrationReconcileProviderDeliveryInput,
     ) => Promise<OrchestrationReconcileProviderDeliveryResult>;
+    requireParallelRunsAvailable: () => Promise<void>;
+    startParallelRun: (
+      input: OrchestrationStartParallelRunInput,
+    ) => Promise<OrchestrationStartParallelRunResult>;
     prepareQuitResume: (
       input: OrchestrationPrepareQuitResumeInput,
     ) => Promise<OrchestrationPrepareQuitResumeResult>;

@@ -876,7 +876,7 @@ export function createWsNativeApi(): NativeApi {
       // withProviderUpdateTimeout, which owns the client-side watchdog.
       updateProvider: (input) =>
         executionRequest(WS_METHODS.serverUpdateProvider, input, { timeoutMs: null }),
-      listWorktrees: () => executionRequest(WS_METHODS.serverListWorktrees),
+      listWorktrees: (input) => executionRequest(WS_METHODS.serverListWorktrees, input ?? {}),
       listLocalServers: () => executionRequest(WS_METHODS.serverListLocalServers),
       stopLocalServer: (input) => executionRequest(WS_METHODS.serverStopLocalServer, input),
       getProviderUsageSnapshot: (input) =>
@@ -987,6 +987,9 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers, input),
       reconcileProviderDelivery: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.reconcileProviderDelivery, input),
+      requireParallelRunsAvailable: () => transport.requireParallelRunsAvailable(),
+      startParallelRun: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.startParallelRun, input),
       prepareQuitResume: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
       subscribeShell: () => transport.request<void>(ORCHESTRATION_WS_METHODS.subscribeShell, {}),

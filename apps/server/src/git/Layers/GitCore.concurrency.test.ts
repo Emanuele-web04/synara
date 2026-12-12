@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Layer, Logger, Sink, Stream } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Layer, Logger, Path, Sink, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { ChildProcessSpawner } from "effect/unstable/process";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 
 import { ServerConfig } from "../../config";
 import { GitCommandError } from "../Errors";
@@ -32,10 +32,28 @@ const forkAndYield = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.tap(() => Effect.yieldNow),
   );
 
+const makeRepositoryDirectory = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "synara-git-admission-repo-" });
+  yield* fileSystem.makeDirectory(path.join(cwd, ".git"));
+  return cwd;
+});
+
+const waitForSignal = (signal: Deferred.Deferred<void>) =>
+  Effect.promise(() =>
+    vi.waitFor(() => expect(Deferred.isDoneUnsafe(signal)).toBe(true), {
+      interval: 10,
+      timeout: 2_000,
+    }),
+  );
+
 const localStatus = "# branch.head main\0# branch.upstream origin/main\0# branch.ab +0 -0\0";
 const statusResult = (input: ExecuteGitInput) => {
   if (input.operation === "GitCore.resolveCurrentUpstream")
     return Effect.succeed({ ...success, stdout: "origin/main\n" });
+  if (input.operation === "GitCore.fetchUpstreamRefForStatus.commonDir")
+    return Effect.succeed({ ...success, stdout: ".git\n" });
   if (input.operation === "GitCore.statusDetails.isInsideWorkTree")
     return Effect.succeed({ ...success, stdout: "true\n" });
   if (input.args[0] === "status") {
@@ -53,6 +71,7 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
     it.effect(`returns local ${method} while both long slots are occupied`, () =>
       withRelease((release) =>
         Effect.gen(function* () {
+          const cwd = yield* makeRepositoryDirectory;
           const started: string[] = [];
           const core = yield* makeGitCore({
             executeOverride: (input) => {
@@ -66,7 +85,7 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
             forkAndYield(core.execute(command(`user-long-${index}`, null))),
           );
           const query = yield* forkAndYield(
-            core[method]("/unused").pipe(Effect.timeoutOption("100 millis")),
+            core[method](cwd).pipe(Effect.timeoutOption("100 millis")),
           );
           yield* TestClock.adjust("100 millis");
           const result = yield* Fiber.join(query);
@@ -84,13 +103,18 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
     it.effect(`reserves a long slot for user commands during background ${method} fetches`, () =>
       withRelease((release) =>
         Effect.gen(function* () {
+          const firstCwd = yield* makeRepositoryDirectory;
+          const secondCwd = yield* makeRepositoryDirectory;
           const firstFetch = yield* Deferred.make<void>();
           const secondProbe = yield* Deferred.make<void>();
           const fetchCwds: string[] = [];
           let probes = 0;
           const core = yield* makeGitCore({
             executeOverride: (input) => {
-              if (input.operation === "GitCore.resolveCurrentUpstream" && ++probes === 2)
+              if (
+                input.operation === "GitCore.fetchUpstreamRefForStatus.commonDir" &&
+                ++probes === 2
+              )
                 Deferred.doneUnsafe(secondProbe, Effect.void);
               if (input.args[0] === "fetch") {
                 fetchCwds.push(input.cwd);
@@ -104,10 +128,10 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
             method === "status"
               ? core.status({ cwd }).pipe(Effect.asVoid)
               : core.checkoutBranch({ cwd, branch: "main" });
-          yield* refresh("/repo-one");
-          yield* Deferred.await(firstFetch);
-          yield* refresh("/repo-two");
-          yield* Deferred.await(secondProbe);
+          yield* refresh(firstCwd);
+          yield* waitForSignal(firstFetch);
+          yield* refresh(secondCwd);
+          yield* waitForSignal(secondProbe);
           const foreground = yield* forkAndYield(
             core
               .execute({ ...command("user-commit", null), args: ["commit"] })
@@ -115,7 +139,7 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
           );
           yield* TestClock.adjust("100 millis");
           expect((yield* Fiber.join(foreground))._tag).toBe("Some");
-          expect(fetchCwds).toEqual(["/repo-one"]);
+          expect(fetchCwds).toEqual([firstCwd]);
         }),
       ),
     );
@@ -124,15 +148,19 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
   it.effect("skips busy background fetches without occupying the user long FIFO", () =>
     withRelease((release) =>
       Effect.gen(function* () {
+        const repositories = yield* Effect.forEach(
+          Array.from({ length: 12 }),
+          () => makeRepositoryDirectory,
+        );
         const started: string[] = [];
         const attempted = yield* Deferred.make<void>();
         let resolutions = 0;
         const core = yield* makeGitCore({
           executeOverride: (input) => {
             started.push(input.operation);
-            if (input.operation === "GitCore.resolveCurrentUpstream") {
+            if (input.operation === "GitCore.fetchUpstreamRefForStatus.commonDir") {
               resolutions++;
-              if (resolutions === 12) Deferred.doneUnsafe(attempted, Effect.void);
+              if (resolutions === repositories.length) Deferred.doneUnsafe(attempted, Effect.void);
             }
             return input.operation.startsWith("user-long")
               ? Deferred.await(release).pipe(Effect.as(success))
@@ -142,12 +170,9 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
         const holders = yield* Effect.forEach([0, 1], (index) =>
           forkAndYield(core.execute(command(`user-long-${index}`, null))),
         );
-        for (let index = 0; index < 12; index++) yield* core.status({ cwd: `/unused-${index}` });
-        const resolved = yield* forkAndYield(
-          Deferred.await(attempted).pipe(Effect.timeoutOption("100 millis")),
-        );
+        for (const cwd of repositories) yield* core.status({ cwd });
+        yield* waitForSignal(attempted);
         yield* TestClock.adjust("100 millis");
-        expect((yield* Fiber.join(resolved))._tag).toBe("Some");
         const foreground = yield* forkAndYield(core.execute(command("user-long-next", null)));
         yield* Deferred.succeed(release, undefined);
         yield* Effect.forEach([...holders, foreground], Fiber.join);
@@ -163,6 +188,7 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
   it.effect("skips the background upstream probe when the read FIFO is busy", () =>
     withRelease((release) =>
       Effect.gen(function* () {
+        const cwd = yield* makeRepositoryDirectory;
         const started: string[] = [];
         const core = yield* makeGitCore({
           executeOverride: (input) => {
@@ -177,7 +203,7 @@ it.layer(TestLayer)("GitCore command admission", (it) => {
         );
         // readActionStatus schedules its optional refresh before submitting its
         // own local read. Only that foreground read may join the busy FIFO.
-        const query = yield* forkAndYield(core.readActionStatus("/unused"));
+        const query = yield* forkAndYield(core.readActionStatus(cwd));
         yield* TestClock.adjust("100 millis");
         yield* Deferred.succeed(release, undefined);
         const result = yield* Fiber.join(query);

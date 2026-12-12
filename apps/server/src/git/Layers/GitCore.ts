@@ -773,7 +773,8 @@ export const collectGitOutput = Effect.fn(function* <E>(
   outputMode: "error" | "truncate",
   lineDelimiter: "\n" | "\0" = "\n",
 ): Effect.fn.Return<CollectedGitOutput, GitCommandError> {
-  const decoder = new TextDecoder();
+  // A NUL-delimited filename can itself start with a literal UTF-8 BOM.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: input.args.includes("-z") });
   let receivedBytes = 0;
   let retainedBytes = 0;
   let text = "";
@@ -1209,6 +1210,57 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         );
       });
 
+    // Linked worktrees write the same remote-tracking refs. This lock is
+    // independent of the action queue so status can still fetch beside
+    // workflows that only update or read FETCH_HEAD.
+    const remoteTrackingLocks = new Map<string, { lock: Semaphore.Semaphore; users: number }>();
+    const commonGitDirectoryArgs = ["rev-parse", "--git-common-dir"] as const;
+    const canonicalRemoteTrackingKey = (cwd: string, stdout: string, operation: string) =>
+      Effect.tryPromise({
+        try: async () => {
+          const gitDirectory = stdout.replace(/\r?\n$/, "");
+          if (gitDirectory.length === 0) throw new Error("Git returned an empty common directory.");
+          return nodeFs.realpath(nodePath.resolve(await nodeFs.realpath(cwd), gitDirectory));
+        },
+        catch: (cause) =>
+          createGitCommandError(
+            operation,
+            cwd,
+            commonGitDirectoryArgs,
+            "Could not resolve the repository's common Git directory.",
+            cause,
+          ),
+      });
+
+    const withRemoteTrackingLock = <A, E, R>(
+      key: string,
+      use: (lock: Semaphore.Semaphore, isOnlyUser: boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          let entry = remoteTrackingLocks.get(key);
+          if (!entry) {
+            entry = { lock: Semaphore.makeUnsafe(1), users: 0 };
+            remoteTrackingLocks.set(key, entry);
+          }
+          entry.users++;
+          return entry;
+        }),
+        (entry) => use(entry.lock, entry.users === 1),
+        (entry) =>
+          Effect.sync(() => {
+            if (--entry.users === 0) remoteTrackingLocks.delete(key);
+          }),
+      );
+
+    const writeRemoteTrackingRefs = <A, E, R>(cwd: string, write: Effect.Effect<A, E, R>) => {
+      const operation = "GitCore.writeRemoteTrackingRefs.commonDir";
+      return executeGit(operation, cwd, commonGitDirectoryArgs).pipe(
+        Effect.flatMap(({ stdout }) => canonicalRemoteTrackingKey(cwd, stdout, operation)),
+        Effect.flatMap((key) => withRemoteTrackingLock(key, (lock) => lock.withPermit(write))),
+      );
+    };
+
     const readMoveAwareWorkingTreeSummary = (
       cwd: string,
     ): Effect.Effect<WorkingTreeStatSummary | null, never> =>
@@ -1383,13 +1435,35 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         upstream.remoteName,
         refspec,
       ];
-      return tryExecute({
+      const fetch = tryExecute({
         operation: "GitCore.fetchUpstreamRefForStatus",
         cwd,
         args,
         allowNonZeroExit: true,
         timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
-      }).pipe(
+      });
+      const keyOperation = "GitCore.fetchUpstreamRefForStatus.commonDir";
+      const key = Effect.gen(function* () {
+        const directory = yield* tryExecute({
+          operation: keyOperation,
+          cwd,
+          args: commonGitDirectoryArgs,
+          allowNonZeroExit: true,
+        });
+        if (Option.isNone(directory) || directory.value.code !== 0) return null;
+        return yield* canonicalRemoteTrackingKey(cwd, directory.value.stdout, keyOperation);
+      }).pipe(Effect.catch(() => Effect.succeed(null)));
+      return key.pipe(
+        Effect.flatMap((commonDir) =>
+          commonDir === null
+            ? Effect.succeed(Option.none())
+            : withRemoteTrackingLock(commonDir, (lock, isOnlyUser) =>
+                // Leave the permit for foreground writes that are already waiting.
+                isOnlyUser
+                  ? lock.withPermitsIfAvailable(1)(fetch).pipe(Effect.map(Option.flatten))
+                  : Effect.succeed(Option.none()),
+              ),
+        ),
         Effect.flatMap((result) => {
           if (Option.isNone(result)) return Effect.succeed("skipped" as const);
           if (result.value.code === 0) return Effect.succeed("refreshed" as const);
@@ -3230,10 +3304,13 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
           ["rev-parse", "HEAD"],
           true,
         ).pipe(Effect.map((stdout) => stdout.trim()));
-        yield* executeGit("GitCore.pullCurrentBranch.pull", cwd, ["pull", "--ff-only"], {
-          timeoutMs: 30_000,
-          fallbackErrorMessage: "git pull failed",
-        }).pipe(
+        yield* writeRemoteTrackingRefs(
+          cwd,
+          executeGit("GitCore.pullCurrentBranch.pull", cwd, ["pull", "--ff-only"], {
+            timeoutMs: 30_000,
+            fallbackErrorMessage: "git pull failed",
+          }),
+        ).pipe(
           Effect.mapError((error) => {
             const friendlyDetail = explainPullBlockedByLocalChanges(error);
             if (!friendlyDetail) return error;
@@ -3879,6 +3956,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   force: false,
                   errorOnExist: true,
                   preserveTimestamps: true,
+                  verbatimSymlinks: true,
                 });
               }
               await nodeFs.writeFile(
@@ -4247,13 +4325,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
 
     const fetchRemoteBranch: GitCoreShape["fetchRemoteBranch"] = (input) =>
       Effect.gen(function* () {
-        yield* runGit("GitCore.fetchRemoteBranch.fetch", input.cwd, [
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          input.remoteName,
-          `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
-        ]);
+        yield* writeRemoteTrackingRefs(
+          input.cwd,
+          runGit("GitCore.fetchRemoteBranch.fetch", input.cwd, [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            input.remoteName,
+            `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
+          ]),
+        );
 
         const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
         const targetRef = `${input.remoteName}/${input.remoteBranch}`;
@@ -4303,10 +4384,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               Effect.catch(() => Effect.succeed(null)),
             )
           : null;
-        const args = ["worktree", "remove"];
-        if (input.force) {
-          args.push("--force");
-        }
+        // Git's own no-force check honors status.showUntrackedFiles. It must see
+        // new untracked files even when the repository hides them in status.
+        const args = input.force
+          ? ["worktree", "remove", "--force"]
+          : ["-c", "status.showUntrackedFiles=all", "worktree", "remove"];
         args.push(input.path);
         yield* executeGit("GitCore.removeWorktree", input.cwd, args, {
           timeoutMs: 15_000,
@@ -4322,6 +4404,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ),
         );
+        // Automatic cleanup owns only the selected checkout and preserves its branch.
+        if (input.skipGlobalPrune && temporaryBranch === null) return;
         // Drop administrative entries for worktrees whose directories vanished
         // out of band, so stale `.git/worktrees/<name>` metadata cannot pin their
         // branches or confuse later listings. The removal itself already

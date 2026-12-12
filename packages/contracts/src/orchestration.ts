@@ -79,6 +79,7 @@ export const ORCHESTRATION_WS_METHODS = {
   listProviderDeliveryBlockers: "orchestration.listProviderDeliveryBlockers",
   reconcileProviderDelivery: "orchestration.reconcileProviderDelivery",
   prepareQuitResume: "orchestration.prepareQuitResume",
+  startParallelRun: "orchestration.startParallelRun",
   subscribeShell: "orchestration.subscribeShell",
   unsubscribeShell: "orchestration.unsubscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -1161,8 +1162,44 @@ export const PendingClaudeCacheReview = Schema.Struct({
 });
 export type PendingClaudeCacheReview = typeof PendingClaudeCacheReview.Type;
 
+export const OrchestrationStartParallelRunInput = Schema.Struct({
+  createdAt: IsoDateTime,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  runId: Schema.String.pipe(
+    Schema.check(
+      Schema.isPattern(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u),
+    ),
+  ),
+  sourceThreadId: ThreadId,
+  prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+  attempts: Schema.Array(ModelSelection).pipe(
+    Schema.check(Schema.isMinLength(2), Schema.isMaxLength(3)),
+  ),
+});
+export type OrchestrationStartParallelRunInput = typeof OrchestrationStartParallelRunInput.Type;
+export const OrchestrationStartParallelRunResult = Schema.Struct({
+  threadIds: Schema.Array(ThreadId),
+  baseCommit: TrimmedNonEmptyString,
+});
+export type OrchestrationStartParallelRunResult = typeof OrchestrationStartParallelRunResult.Type;
+
+/** Independent attempts share a frozen base, never a provider session or worktree. */
+export const ParallelRunAttempt = Schema.Struct({
+  request: Schema.optional(OrchestrationStartParallelRunInput),
+  runId: TrimmedNonEmptyString,
+  index: NonNegativeInt.check(Schema.isLessThanOrEqualTo(2)),
+  count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2), Schema.isLessThanOrEqualTo(3)),
+  baseCommit: TrimmedNonEmptyString,
+  /** The original working directory relative to the Git root, using POSIX separators. */
+  relativeWorkingDirectory: Schema.optionalKey(Schema.String),
+  requestHash: TrimmedNonEmptyString,
+});
+export type ParallelRunAttempt = typeof ParallelRunAttempt.Type;
+
 export const OrchestrationThread = Schema.Struct({
   ...UsageLimitRecoveryFields,
+  parallelRun: Schema.optional(ParallelRunAttempt),
   /** Durable project-import provenance; ordinary chats never request imported history. */
   isProjectImport: Schema.optional(Schema.Boolean),
   claudeCacheReview: Schema.optional(Schema.NullOr(PendingClaudeCacheReview)),
@@ -1278,6 +1315,7 @@ export const THREAD_LATEST_REPLY_PREVIEW_MAX_LENGTH = 240;
 
 export const OrchestrationThreadShell = Schema.Struct({
   ...UsageLimitRecoveryFields,
+  parallelRun: Schema.optional(ParallelRunAttempt),
   /** Durable project-import provenance; ordinary chats never request imported history. */
   isProjectImport: Schema.optional(Schema.Boolean),
   claudeCacheReview: Schema.optional(Schema.NullOr(PendingClaudeCacheReview)),
@@ -1560,6 +1598,7 @@ const ProjectDeleteCommand = Schema.Struct({
 });
 
 const ThreadCreateCommand = Schema.Struct({
+  parallelRun: Schema.optional(ParallelRunAttempt),
   type: Schema.Literal("thread.create"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1696,6 +1735,13 @@ const ThreadArchiveCommand = Schema.Struct({
   type: Schema.Literal("thread.archive"),
   commandId: CommandId,
   threadId: ThreadId,
+});
+
+const ThreadParallelRunKeepCommand = Schema.Struct({
+  type: Schema.Literal("thread.parallel-run.keep"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: TrimmedNonEmptyString,
 });
 
 const ThreadUnarchiveCommand = Schema.Struct({
@@ -2121,6 +2167,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadForkCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
+  ThreadParallelRunKeepCommand,
   ThreadUnarchiveCommand,
   ThreadMetaUpdateCommand,
   ThreadPullRequestLinkCommand,
@@ -2161,6 +2208,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadForkCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
+  ThreadParallelRunKeepCommand,
   ThreadUnarchiveCommand,
   ThreadMetaUpdateCommand,
   ThreadPullRequestLinkCommand,
@@ -2549,6 +2597,7 @@ export const ProjectDeletedPayload = Schema.Struct({
 });
 
 export const ThreadCreatedPayload = Schema.Struct({
+  parallelRun: Schema.optional(ParallelRunAttempt),
   threadId: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
@@ -3578,6 +3627,10 @@ export const OrchestrationRpcSchemas = {
   reconcileProviderDelivery: {
     input: OrchestrationReconcileProviderDeliveryInput,
     output: OrchestrationReconcileProviderDeliveryResult,
+  },
+  startParallelRun: {
+    input: OrchestrationStartParallelRunInput,
+    output: OrchestrationStartParallelRunResult,
   },
   prepareQuitResume: {
     input: OrchestrationPrepareQuitResumeInput,

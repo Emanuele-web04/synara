@@ -439,7 +439,9 @@ export interface GitCoreShape {
   /**
    * Remove an existing worktree.
    */
-  readonly removeWorktree: (input: GitRemoveWorktreeInput) => Effect.Effect<void, GitCommandError>;
+  readonly removeWorktree: (
+    input: GitRemoveWorktreeInput & { readonly skipGlobalPrune?: boolean },
+  ) => Effect.Effect<void, GitCommandError>;
 
   /**
    * Delete an existing local branch.

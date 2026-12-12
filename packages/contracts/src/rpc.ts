@@ -482,6 +482,7 @@ import {
   ServerGetSettingsResult,
   ServerKeepAwakeUpdatedPayload,
   ServerListLocalServersResult,
+  ServerListWorktreesInput,
   ServerListWorktreesResult,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
@@ -720,6 +721,15 @@ export const WsOrchestrationReconcileProviderDeliveryRpc = Rpc.make(
   {
     payload: OrchestrationRpcSchemas.reconcileProviderDelivery.input,
     success: OrchestrationRpcSchemas.reconcileProviderDelivery.output,
+    error: WsRpcError,
+  },
+);
+
+export const WsOrchestrationStartParallelRunRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.startParallelRun,
+  {
+    payload: OrchestrationRpcSchemas.startParallelRun.input,
+    success: OrchestrationRpcSchemas.startParallelRun.output,
     error: WsRpcError,
   },
 );
@@ -1709,7 +1719,7 @@ export const WsServerGetMcpConnectorSetupRpc = Rpc.make(WS_METHODS.serverGetMcpC
 });
 
 export const WsServerListWorktreesRpc = Rpc.make(WS_METHODS.serverListWorktrees, {
-  payload: Schema.Struct({}),
+  payload: ServerListWorktreesInput,
   success: ServerListWorktreesResult,
   error: WsRpcError,
 });
@@ -2657,6 +2667,7 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationReplayEventsRpc
   | typeof WsOrchestrationListProviderDeliveryBlockersRpc
   | typeof WsOrchestrationReconcileProviderDeliveryRpc
+  | typeof WsOrchestrationStartParallelRunRpc
   | typeof WsOrchestrationPrepareQuitResumeRpc
   | typeof WsOrchestrationSubscribeShellRpc
   | typeof WsOrchestrationUnsubscribeShellRpc
@@ -2895,6 +2906,7 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,
   WsOrchestrationReconcileProviderDeliveryRpc,
+  WsOrchestrationStartParallelRunRpc,
   WsOrchestrationPrepareQuitResumeRpc,
   WsOrchestrationSubscribeShellRpc,
   WsOrchestrationUnsubscribeShellRpc,
