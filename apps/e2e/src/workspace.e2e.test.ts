@@ -554,21 +554,25 @@ it
       await page.getByRole("button", { name: /^Project computer:/ }).click();
       await page.getByRole("menuitem", { name: /This computer/ }).click();
       await page
-        .getByLabel("Project folder path", { exact: true })
+        .getByRole("textbox", { name: "Project folder path" })
         .fill("/must-not-follow-the-computer");
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /E2E host/ }).click();
-      expect(await page.getByLabel("Project folder path", { exact: true }).inputValue()).toBe("");
+      expect(await page.getByRole("textbox", { name: "Project folder path" }).inputValue()).toBe(
+        "",
+      );
       if (process.env.SYNARA_E2E_EVIDENCE)
         await page.getByRole("dialog", { name: "Create project", exact: true }).screenshot({
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
         });
       await page.getByRole("button", { name: "Source folder", exact: true }).click();
-      await page.getByTitle(host.baseDir, { exact: true }).waitFor();
-      const folderPath = page.getByLabel("Folder path", { exact: true });
-      await folderPath.fill(addedRoot);
+      await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(addedRoot);
       await page.getByRole("button", { name: "Go", exact: true }).click();
-      await expect.poll(() => folderPath.inputValue()).toBe(addedRoot);
+      await expect
+        .poll(async () =>
+          page.getByRole("textbox", { name: "Folder path", exact: true }).inputValue(),
+        )
+        .toBe(addedRoot);
       await page.getByRole("button", { name: "Use folder", exact: true }).click();
       await page.getByRole("button", { name: "Create project", exact: true }).click();
       await remotePage
