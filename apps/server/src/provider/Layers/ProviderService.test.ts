@@ -1197,6 +1197,14 @@ it.effect.each([
     } else if (operation === "leased reconcile") {
       const deliveries = yield* OrchestrationEventDeliveryRepository;
       const now = new Date().toISOString();
+      const sql = yield* SqlClient.SqlClient;
+      const [source] = yield* sql<{ sequence: number }>`
+        INSERT INTO orchestration_events (event_id, aggregate_kind, stream_id, stream_version,
+          event_type, occurred_at, command_id, actor_kind, payload_json, metadata_json)
+        VALUES ('leased-source', 'thread', ${threadId}, 1, 'thread.turn-start-requested',
+          ${now}, 'leased-start', 'user', '{}', '{}') RETURNING sequence`;
+      assert.isDefined(source);
+      const eventSequence = source!.sequence;
       yield* deliveries.advanceCursor({
         consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
         eventSequence: 0,
@@ -1204,7 +1212,7 @@ it.effect.each([
       });
       yield* deliveries.claim({
         consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-        eventSequence: 1,
+        eventSequence,
         threadId,
         claimOwner: "previous-owner",
         claimedAt: now,
@@ -1212,7 +1220,7 @@ it.effect.each([
       });
       yield* deliveries.markTerminalFailure({
         consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-        eventSequence: 1,
+        eventSequence,
         expectedClaimOwner: "previous-owner",
         state: "uncertain",
         error: "Synthetic ambiguity",
@@ -1228,7 +1236,7 @@ it.effect.each([
             deliveries.reconcile({
               reconciliationId: "leased-recovery",
               consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-              eventSequence: 1,
+              eventSequence,
               threadId,
               expectedState: "uncertain",
               outcome: "abandon",
@@ -1261,7 +1269,7 @@ it.effect.each([
             Option.getOrThrow(
               yield* deliveries.getDelivery({
                 consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-                eventSequence: 1,
+                eventSequence,
               }),
             ).state,
             "succeeded",
