@@ -2078,6 +2078,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  // Unary + keeps SQLite from treating IS NOT NULL as a range on the
+  // (thread_id, turn_id) index and sorting the whole thread. Seek the newest
+  // requested_at instead and break ties only within that timestamp.
+  const latestTurnOrder = sql.literal(`
+    AND +turn_id IS NOT NULL
+    ORDER BY requested_at DESC, turn_id DESC
+    LIMIT 1
+  `);
+
   // Seek one turn per thread using the existing (thread_id, requested_at) index.
   // Keep the history timestamp as a scalar aggregate instead of decoding every
   // historical turn merely to discard it in collectProjectedLatestTurns.
@@ -2110,9 +2119,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         JOIN projection_turns AS latest ON latest.row_id = (
           SELECT row_id
           FROM projection_turns
-          WHERE thread_id = threads.thread_id AND turn_id IS NOT NULL
-          ORDER BY requested_at DESC, turn_id DESC
-          LIMIT 1
+          WHERE thread_id = threads.thread_id
+          ${latestTurnOrder}
         )
         WHERE threads.deleted_at IS NULL
         ORDER BY latest.thread_id ASC
@@ -3139,7 +3147,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   });
 
   // Same row per thread as `getLatestTurnRowByThread`: the newest turn by
-  // (requested_at, turn_id), ranked inside the batch instead of one query each.
+  // (requested_at, turn_id). Seek once per thread instead of sorting its history.
   const listLatestTurnRowsByThreads = SqlSchema.findAll({
     Request: ThreadIdsLookupInput,
     Result: ProjectionLatestTurnDbRowSchema,
@@ -3156,18 +3164,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           assistant_message_id AS "assistantMessageId",
           source_proposed_plan_thread_id AS "sourceProposedPlanThreadId",
           source_proposed_plan_id AS "sourceProposedPlanId"
-        FROM (
-          SELECT
-            *,
-            ROW_NUMBER() OVER (
-              PARTITION BY thread_id
-              ORDER BY requested_at DESC, turn_id DESC
-            ) AS turn_rank
-          FROM projection_turns
-          WHERE thread_id IN ${sql.in(threadIds)}
-            AND turn_id IS NOT NULL
+        FROM projection_turns
+        WHERE row_id IN (
+          SELECT (
+            SELECT row_id FROM projection_turns
+            WHERE thread_id = threads.thread_id
+            ${latestTurnOrder}
+          )
+          FROM projection_threads AS threads
+          WHERE threads.thread_id IN ${sql.in(threadIds)}
         )
-        WHERE turn_rank = 1
         ORDER BY thread_id ASC
       `,
   });
@@ -3215,9 +3221,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           source_proposed_plan_id AS "sourceProposedPlanId"
         FROM projection_turns
         WHERE thread_id = ${threadId}
-          AND turn_id IS NOT NULL
-        ORDER BY requested_at DESC, turn_id DESC
-        LIMIT 1
+        ${latestTurnOrder}
       `,
   });
 
