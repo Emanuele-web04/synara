@@ -119,11 +119,16 @@ function validEpochSeconds(column: "created_at" | "last_activity_at"): string {
     AND ${column} BETWEEN -8640000000000 AND 8640000000000 THEN ${column} END`;
 }
 
+// Node SQLite throws before row decoding if an integer exceeds the JS safe range.
+function safeNodeId(column: "node_id" | "parent_node_id" | "main_chain_id"): string {
+  return `CASE WHEN ${column} BETWEEN -${Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER} THEN ${column} END AS ${column}`;
+}
+
 const SESSION_SELECT = `SELECT id, working_directory,
     ${validEpochSeconds("created_at")} AS valid_created_at,
     ${validEpochSeconds("last_activity_at")} AS valid_last_activity_at,
     title,
-    CASE WHEN main_chain_id BETWEEN -${Number.MAX_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER} THEN main_chain_id END AS main_chain_id
+    ${safeNodeId("main_chain_id")}
   FROM sessions`;
 const SESSION_ACTIVITY = "COALESCE(valid_last_activity_at, valid_created_at)";
 const ABSOLUTE_WORKING_DIRECTORY =
@@ -267,12 +272,8 @@ async function withStore<A>(dbPath: string, run: (database: ReadonlyDatabase) =>
     return readStore(await openReadOnlyDatabase(dbPath), run);
   } catch (error) {
     if (error instanceof DevinStoreError) throw error;
-    try {
-      await fs.stat(dbPath);
-    } catch (statError) {
-      if ((statError as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new DevinStoreError(`No Devin session store on this machine: ${dbPath}`);
-      }
+    if (!(await devinStoreExists(dbPath))) {
+      throw new DevinStoreError(`No Devin session store on this machine: ${dbPath}`);
     }
     if (
       process.platform === "darwin" &&
@@ -393,7 +394,7 @@ export async function readDevinSession(input: {
     let lastNodeId: number | null = null;
     for (const raw of statement(
       database,
-      `SELECT node_id, parent_node_id,
+      `SELECT ${safeNodeId("node_id")}, ${safeNodeId("parent_node_id")},
               CASE WHEN typeof(chat_message) = 'text' THEN chat_message END AS chat_message,
               ${validEpochSeconds("created_at")} AS created_at
          FROM message_nodes WHERE session_id = ? ORDER BY node_id ASC`,

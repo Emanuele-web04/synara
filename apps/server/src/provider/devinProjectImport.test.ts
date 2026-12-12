@@ -320,6 +320,32 @@ describe("readDevinImportHistory", () => {
     }
   });
 
+  it("keeps the visible chain readable when a different node exceeds the safe integer range", async () => {
+    const dbPath = writeStore(
+      [{ id: "mixed", mainChainId: 1 }],
+      [
+        {
+          sessionId: "mixed",
+          nodeId: 1,
+          parentNodeId: null,
+          message: chatMessage({ role: "assistant", content: "visible" }),
+        },
+        {
+          sessionId: "mixed",
+          nodeId: Number.MAX_SAFE_INTEGER + 1,
+          parentNodeId: null,
+          message: "{}",
+        },
+      ],
+    );
+    const page = await readDevinImportHistory({
+      dbPath,
+      sessionId: "mixed",
+      importedAt: "2026-11-24T00:00:00.000Z",
+    });
+    expect(page.messages.map((message) => message.text)).toEqual(["visible"]);
+  });
+
   it("follows the main chain and keeps only user-visible text", async () => {
     const dbPath = writeStore(
       [{ id: "sess-1", cwd: "/workspace/app", mainChainId: 4 }],
