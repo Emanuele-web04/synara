@@ -11,6 +11,18 @@ import {
   type ProviderModelDescriptor,
 } from "@synara/contracts";
 import {
+  currentDevinPairing,
+  DEVIN_SPEED_VALUES,
+  DEVIN_THOUGHT_LEVEL_VALUES,
+  devinPairingDisplayLabel,
+  devinPairingLegacySpeed,
+  getDevinPairingModel,
+  isDevinSpeed,
+  isDevinThoughtLevel,
+  resolveDevinPairingModelValue,
+  type DevinPairingModel,
+} from "@synara/shared/devinFusionPairing";
+import {
   applyClaudePromptEffortPrefix,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
@@ -235,7 +247,7 @@ export function getComposerTraitSelection(
   const thinkingDescriptor = asBooleanDescriptor(
     descriptors.find((descriptor) => descriptor.id === "thinking"),
   );
-  const effortLevels = selectOptions(primarySelectDescriptor);
+  const discoveredEffortLevels = selectOptions(primarySelectDescriptor);
   const contextWindowOptions = selectOptions(contextWindowDescriptor);
   const defaultEffort =
     primarySelectDescriptor?.options.find((option) => option.isDefault)?.id ??
@@ -278,6 +290,95 @@ export function getComposerTraitSelection(
 
   const contextWindow = resolvedContextWindow ?? defaultContextWindow;
 
+  const pairing = provider === "devin" ? getDevinPairingModel(runtimeModel) : null;
+  const pairingSelection = pairing ? currentDevinPairing(pairing, modelOptions as never) : null;
+  const legacyPairingVariant =
+    pairing && pairingSelection?.legacyUid
+      ? pairing.variants.find((variant) => variant.uid === pairingSelection.legacyUid)
+      : undefined;
+  const speedDescriptor = asSelectDescriptor(
+    descriptors.find((descriptor) => descriptor.id === "speed"),
+  );
+  const persistedThoughtLevelRaw = (modelOptions as Record<string, unknown> | null | undefined)
+    ?.thought_level;
+  const persistedThoughtLevel =
+    typeof persistedThoughtLevelRaw === "string" ? trimOrNull(persistedThoughtLevelRaw) : null;
+  const persistedLegacyEffortRaw = (modelOptions as Record<string, unknown> | null | undefined)
+    ?.reasoningEffort;
+  const persistedLegacyEffort =
+    typeof persistedLegacyEffortRaw === "string" ? trimOrNull(persistedLegacyEffortRaw) : null;
+  const legacyPairingEffort = legacyPairingVariant?.parts.effort;
+  const pairingLead = pairingSelection?.parts.lead;
+  const pairingSupportedThoughtLevels = new Set(
+    pairing && pairingLead
+      ? pairing.variants
+          .filter(
+            (variant) =>
+              variant.parts.lead === pairingLead && isDevinThoughtLevel(variant.parts.effort),
+          )
+          .map((variant) => variant.parts.effort)
+      : [],
+  );
+  const pairingThoughtLevels = pairing
+    ? DEVIN_THOUGHT_LEVEL_VALUES.filter((value) => pairingSupportedThoughtLevels.has(value)).map(
+        (value) =>
+          discoveredEffortLevels.find((option) => option.value === value) ?? {
+            value,
+            label:
+              value === "xhigh"
+                ? translate("chat:effortExtraHigh")
+                : value === "none"
+                  ? translate("chat:none")
+                  : value === "minimal"
+                    ? translate("chat:effortMinimal")
+                    : `${value.charAt(0).toUpperCase()}${value.slice(1)}`,
+          },
+      )
+    : [];
+  const canonicalPairingEffort = pairingSelection?.parts.effort;
+  const pairingThoughtLevel = pairing
+    ? persistedThoughtLevel && isDevinThoughtLevel(persistedThoughtLevel)
+      ? persistedThoughtLevel
+      : persistedLegacyEffort && isDevinThoughtLevel(persistedLegacyEffort)
+        ? persistedLegacyEffort
+        : legacyPairingEffort && isDevinThoughtLevel(legacyPairingEffort)
+          ? legacyPairingEffort
+          : canonicalPairingEffort && isDevinThoughtLevel(canonicalPairingEffort)
+            ? canonicalPairingEffort
+            : effort
+    : null;
+  const persistedSpeedRaw = (modelOptions as Record<string, unknown> | null | undefined)?.speed;
+  const persistedSpeed =
+    typeof persistedSpeedRaw === "string" ? trimOrNull(persistedSpeedRaw) : null;
+  const descriptorSpeed = trimOrNull(
+    getProviderOptionCurrentValue(speedDescriptor) as string | undefined,
+  );
+  const pairingSpeed = pairing
+    ? persistedSpeed && isDevinSpeed(persistedSpeed)
+      ? persistedSpeed
+      : (modelOptions as Record<string, unknown> | null | undefined)?.fastMode === true
+        ? "ultrafast"
+        : legacyPairingVariant
+          ? devinPairingLegacySpeed(legacyPairingVariant.parts)
+          : (descriptorSpeed ?? "standard")
+    : null;
+  const pairingSpeedLevels = pairing
+    ? speedDescriptor
+      ? selectOptions(speedDescriptor)
+      : DEVIN_SPEED_VALUES.map((value) => ({
+          value,
+          label:
+            value === "ultrafast"
+              ? translate("chat:traitsPicker_ultrafast")
+              : translate("chat:standard"),
+          ...(value === "standard" ? { isDefault: true as const } : {}),
+        }))
+    : [];
+  const pairingLabel =
+    pairing && pairingSelection?.explicit
+      ? devinPairingDisplayLabel(pairing, pairingSelection.parts)
+      : null;
+
   const ultrathinkPromptControlled =
     promptInjectedValues.length > 0 && isClaudeUltrathinkPrompt(prompt);
 
@@ -291,7 +392,8 @@ export function getComposerTraitSelection(
     promptInjectedValues,
     defaultEffort,
     effort,
-    effortLevels,
+    effortLevels: pairing ? pairingThoughtLevels : discoveredEffortLevels,
+    pairingThoughtLevels,
     thinkingEnabled,
     fastModeEnabled,
     supportsUltrafastMode,
@@ -299,7 +401,45 @@ export function getComposerTraitSelection(
     contextWindowOptions,
     contextWindow,
     defaultContextWindow,
+    pairing,
+    pairingSelection,
+    pairingThoughtLevel,
+    pairingSpeed,
+    pairingSpeedLevels,
+    pairingLabel,
     ultrathinkPromptControlled,
+  };
+}
+
+// Pairing composition is a lookup among canonical ACP model values. Thought level
+// and speed are written to their independent config ids, while legacy matrix and
+// generic trait pins are cleared so they cannot override the explicit selection.
+export function buildDevinPairingSelectionPatch(input: {
+  readonly pairing: DevinPairingModel;
+  readonly selection: Pick<
+    ComposerTraitSelection,
+    "pairingSelection" | "pairingThoughtLevel" | "pairingSpeed"
+  >;
+  readonly lead?: string;
+  readonly sidekick?: string;
+  readonly thoughtLevel?: string;
+  readonly speed?: string;
+}): Record<string, unknown> | null {
+  const current = input.selection.pairingSelection;
+  const lead = input.lead ?? current?.parts.lead;
+  const sidekick = input.sidekick ?? current?.parts.sidekick;
+  const model = resolveDevinPairingModelValue(input.pairing, { lead, sidekick });
+  const thoughtLevel = input.thoughtLevel ?? input.selection.pairingThoughtLevel;
+  const speed = input.speed ?? input.selection.pairingSpeed;
+  if (!model || !thoughtLevel || !speed) return null;
+  return {
+    modelVariant: model,
+    thought_level: thoughtLevel,
+    speed,
+    reasoningEffort: undefined,
+    fastMode: undefined,
+    thinking: undefined,
+    contextWindow: undefined,
   };
 }
 
@@ -311,13 +451,14 @@ export type ComposerTraitSelection = ReturnType<typeof getComposerTraitSelection
 export function resolveComposerTraitStatusLabel(
   selection: Pick<
     ReturnType<typeof getComposerTraitSelection>,
-    "effort" | "effortLevels" | "thinkingEnabled" | "ultrathinkPromptControlled"
+    "effort" | "effortLevels" | "thinkingEnabled" | "ultrathinkPromptControlled" | "pairingLabel"
   >,
   translate: typeof t = t,
 ): string | null {
   if (selection.ultrathinkPromptControlled) {
     return "Ultrathink";
   }
+  if (selection.pairingLabel) return selection.pairingLabel;
   const effortLabel = selection.effort
     ? (selection.effortLevels.find((level) => level.value === selection.effort)?.label ??
       selection.effort)

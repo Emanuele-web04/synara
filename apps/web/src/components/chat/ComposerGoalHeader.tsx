@@ -54,6 +54,8 @@ interface ComposerGoalHeaderProps {
   // False while the goal is only staged on a draft thread: pursuit has not
   // started, so pausing has nothing to act on and the control is hidden.
   canPause?: boolean;
+  // True while the native goal command is still waiting behind another turn.
+  queued?: boolean;
 }
 
 export function ComposerGoalHeader({
@@ -64,14 +66,21 @@ export function ComposerGoalHeader({
   onSetPaused,
   onClear,
   canPause = true,
+  queued = false,
 }: ComposerGoalHeaderProps) {
   const { t } = useTranslation();
 
   const paused = (goalPausedAt ?? null) !== null;
   const nowMs = useNowMs(!paused && goalStartedAt != null);
   const elapsedMs = goalElapsedMs({ goalStartedAt, goalPausedAt }, nowMs);
-  const stateLabel = canPause ? (paused ? "Goal paused" : "Pursuing goal") : "Goal";
-  const elapsedLabel = elapsedMs !== null ? formatClockDuration(elapsedMs) : null;
+  const stateLabel = queued
+    ? "Goal queued"
+    : canPause
+      ? paused
+        ? "Goal paused"
+        : "Pursuing goal"
+      : "Goal";
+  const elapsedLabel = !queued && elapsedMs !== null ? formatClockDuration(elapsedMs) : null;
 
   return (
     <ComposerCapsulePopover
@@ -113,7 +122,7 @@ export function ComposerGoalHeader({
               >
                 <PencilIcon />
               </IconButton>
-              {canPause ? (
+              {canPause && !queued ? (
                 <IconButton
                   variant="ghost"
                   size="icon-chip"

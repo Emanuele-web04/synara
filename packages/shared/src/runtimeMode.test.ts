@@ -10,6 +10,7 @@ describe("runtime mode compatibility", () => {
   it("limits Auto to providers with a native reviewer", () => {
     expect(providerSupportsAutoRuntimeMode("codex")).toBe(true);
     expect(providerSupportsAutoRuntimeMode("claudeAgent")).toBe(true);
+    expect(providerSupportsAutoRuntimeMode("devin")).toBe(true);
     expect(providerSupportsAutoRuntimeMode("opencode")).toBe(false);
     expect(providerSupportsAutoRuntimeMode("cursor")).toBe(false);
   });
@@ -20,6 +21,7 @@ describe("runtime mode compatibility", () => {
       "approval-required",
     );
     expect(normalizeRuntimeModeForProvider("full-access", "opencode")).toBe("full-access");
+    expect(normalizeRuntimeModeForProvider("auto", "devin")).toBe("auto");
   });
 
   it("treats Auto as more privileged than Supervised but less privileged than Full access", () => {

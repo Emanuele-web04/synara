@@ -104,9 +104,11 @@ export function ComposerSlashStatusDialog(props: {
               <p className="font-medium text-foreground">
                 {interactionMode === "plan"
                   ? t("workspace:plan_badge")
-                  : interactionMode === "debug"
-                    ? t("chat:debug")
-                    : t("settings:reasoningModes_default")}
+                  : interactionMode === "ask"
+                    ? "Ask"
+                    : interactionMode === "debug"
+                      ? t("chat:debug")
+                      : t("settings:reasoningModes_default")}
               </p>
             </div>
             <div className="space-y-1">

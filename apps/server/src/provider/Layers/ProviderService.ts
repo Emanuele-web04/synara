@@ -132,6 +132,7 @@ import {
   prepareProviderContinuationIdentityForImport,
   providerContinuationIdentity,
 } from "../continuationIdentity.ts";
+import { parseDevinResumeCursor } from "../devinResumeCursor.ts";
 
 // Devin and Grok report a cursor they cannot reload faithfully (missing native
 // state, or created for other process-start model flags) as resume-state-unavailable.
@@ -556,7 +557,12 @@ function readPersistedContinuationResetRequested(
 function continuationOwningProviderOptions(
   provider: ProviderKind,
   options: ProviderStartOptions | undefined,
+  pinnedDevinAgentType: boolean,
 ): unknown {
+  if (provider === "devin" && pinnedDevinAgentType && options?.devin !== undefined) {
+    const { agentType: _agentType, ...owning } = options.devin;
+    return Object.keys(owning).length > 0 ? owning : undefined;
+  }
   if (provider === "pi" && options?.pi !== undefined) {
     const { binaryPath: _binaryPath, ...owning } = options.pi;
     return Object.keys(owning).length > 0 ? owning : undefined;
@@ -578,54 +584,46 @@ function continuationOwningProviderOptions(
   return Object.keys(owning).length > 0 ? owning : undefined;
 }
 
-function providerStartOptionsEqualForProvider(
-  provider: ProviderKind,
-  credentialsFingerprintKey: Uint8Array,
-  persisted: {
-    readonly options: ProviderStartOptions | undefined;
-    readonly credentialsFingerprint: string | undefined;
-  },
-  current: ProviderStartOptions | undefined,
-): boolean {
-  const persistedOptions = redactProviderOptionsForPersistence(persisted.options) as
-    | ProviderStartOptions
-    | undefined;
-  const currentOptions = redactProviderOptionsForPersistence(current) as
-    | ProviderStartOptions
-    | undefined;
-  return (
-    isDeepStrictEqual(
-      continuationOwningProviderOptions(provider, persistedOptions),
-      continuationOwningProviderOptions(provider, currentOptions),
-    ) &&
-    persisted.credentialsFingerprint ===
-      credentialsFingerprintForProvider(provider, current, credentialsFingerprintKey)
-  );
-}
-
 function providerUsesProtectedNativeContinuation(provider: string): boolean {
   return provider === "codex" || provider === "claudeAgent";
 }
 
-function persistedLaunchMatchesExactly(input: {
+function persistedLaunchMatches(input: {
   readonly binding: ProviderRuntimeBinding;
   readonly provider: ProviderKind;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerOptions: ProviderStartOptions | undefined;
   readonly credentialsFingerprintKey: Uint8Array;
+  readonly reusingResumeCursor?: boolean;
 }): boolean {
+  const { binding, provider, providerOptions, credentialsFingerprintKey } = input;
+  if (
+    binding.provider !== provider ||
+    providerInstanceIdFromBinding(binding) !== input.providerInstanceId
+  ) {
+    return false;
+  }
+  const persistedOptions = redactProviderOptionsForPersistence(
+    readPersistedProviderOptions(binding.runtimePayload),
+  ) as ProviderStartOptions | undefined;
+  const currentOptions = redactProviderOptionsForPersistence(providerOptions) as
+    | ProviderStartOptions
+    | undefined;
+  // The cursor supplies the actual local launch type, so the instance default
+  // can change without transferring ownership of a native session.
+  const pinnedDevinAgentType =
+    input.reusingResumeCursor === true &&
+    provider === "devin" &&
+    persistedOptions?.devin?.execution !== "cloud" &&
+    currentOptions?.devin?.execution !== "cloud" &&
+    parseDevinResumeCursor(binding.resumeCursor)?.agentType !== undefined;
   return (
-    input.binding.provider === input.provider &&
-    providerInstanceIdFromBinding(input.binding) === input.providerInstanceId &&
-    providerStartOptionsEqualForProvider(
-      input.provider,
-      input.credentialsFingerprintKey,
-      {
-        options: readPersistedProviderOptions(input.binding.runtimePayload),
-        credentialsFingerprint: readPersistedCredentialsFingerprint(input.binding.runtimePayload),
-      },
-      input.providerOptions,
-    )
+    isDeepStrictEqual(
+      continuationOwningProviderOptions(provider, persistedOptions, pinnedDevinAgentType),
+      continuationOwningProviderOptions(provider, currentOptions, pinnedDevinAgentType),
+    ) &&
+    readPersistedCredentialsFingerprint(binding.runtimePayload) ===
+      credentialsFingerprintForProvider(provider, providerOptions, credentialsFingerprintKey)
   );
 }
 
@@ -643,7 +641,7 @@ function persistedContinuationMatchesLaunch(input: {
   const persistedIdentity = readPersistedContinuationIdentity(input.binding.runtimePayload);
   if (persistedIdentity !== undefined) {
     if (persistedIdentity === input.currentIdentity) {
-      return input.provider !== "claudeAgent" || persistedLaunchMatchesExactly(input);
+      return input.provider !== "claudeAgent" || persistedLaunchMatches(input);
     }
     return (
       input.provider === "codex" &&
@@ -659,7 +657,7 @@ function persistedContinuationMatchesLaunch(input: {
   ) {
     return false;
   }
-  return persistedLaunchMatchesExactly(input);
+  return persistedLaunchMatches({ ...input, reusingResumeCursor: true });
 }
 
 function prepareContinuationIdentityForCompatibility(input: {
@@ -2723,24 +2721,38 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             const activeSession = (yield* providerAdapter.listSessions()).find(
               (session) => session.threadId === threadId,
             );
-
-            // A concurrent recovery may have won between the drain and restart
-            // phases. Adopt its fresh runtime instead of replacing it again.
-            if (
-              activeSession &&
-              (yield* providerAdapter.hasSession(threadId)) &&
-              !requiresCredentialRotation &&
+            const hasLiveSession =
+              activeSession !== undefined && (yield* providerAdapter.hasSession(threadId));
+            const sameProviderInstance =
+              activeSession !== undefined &&
               sessionMatchesProviderInstance(
                 activeSession,
                 resolved.instance.instanceId,
                 persistedProviderInstanceId,
-              )
-            ) {
+              );
+
+            // A concurrent recovery may have won between the drain and restart
+            // phases. Adopt its fresh runtime instead of replacing it again.
+            if (hasLiveSession && sameProviderInstance && !requiresCredentialRotation) {
               lease.adopt(binding.lifecycleGeneration ?? "legacy");
               return adapter;
             }
 
-            if (activeSession) {
+            const devinResumeId =
+              providerAdapter.provider === "devin" &&
+              !hasLiveSession &&
+              sameProviderInstance &&
+              canReusePersistedResumeCursor &&
+              !requiresCredentialRotation
+                ? parseDevinResumeCursor(binding.resumeCursor)?.sessionId
+                : undefined;
+            // Devin's startSession carries pending tasks across a same-session
+            // resume. Stopping the retained context here would discard them first.
+            const keepDevinForResume =
+              devinResumeId !== undefined &&
+              devinResumeId === parseDevinResumeCursor(activeSession?.resumeCursor)?.sessionId &&
+              !(yield* adapterReportsRetiredGatewayCredential(providerAdapter, threadId));
+            if (activeSession && !keepDevinForResume) {
               yield* providerAdapter.stopSession(threadId).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("provider.session.stop-stale-failed", {
@@ -3373,7 +3385,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 persistedProviderInstanceId === resolved.instance.instanceId;
               const exactPersistedLaunchMatch =
                 persistedBinding !== undefined &&
-                persistedLaunchMatchesExactly({
+                persistedLaunchMatches({
                   binding: persistedBinding,
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
@@ -3677,7 +3689,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     providerOptions: previousProviderOptions,
                   });
                   if (
-                    !persistedLaunchMatchesExactly({
+                    !persistedLaunchMatches({
                       binding: persistedBinding,
                       provider: "codex",
                       providerInstanceId: previousResolved.instance.instanceId,

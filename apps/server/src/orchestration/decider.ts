@@ -583,6 +583,16 @@ function resolveThreadGoalPatch(
     if (activeGoal.length === 0) {
       return {};
     }
+    const expected = command.expectedGoalAchievement;
+    if (
+      expected !== undefined &&
+      (activeGoal !== expected.goal ||
+        currentThread.latestTurn?.turnId !== expected.turnId ||
+        (currentThread.goalStartedAt ?? null) !== expected.goalStartedAt ||
+        currentThread.goalPausedAt != null)
+    ) {
+      return {};
+    }
     const startedMs = Date.parse(currentThread.goalStartedAt ?? "");
     const pausedMs = Date.parse(currentThread.goalPausedAt ?? "");
     const occurredMs = Date.parse(occurredAt);

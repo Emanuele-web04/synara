@@ -26,6 +26,7 @@ import { ProviderAdapterRequestError, ProviderAdapterValidationError } from "../
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const mockAgentPath = path.join(__dirname, "../../../scripts/acp-mock-agent.ts");
 const bunExe = process.execPath;
+const additionalDirectories = [path.join(os.tmpdir(), "other folder")];
 
 describe("AcpSessionRuntime", () => {
   it.effect("merges custom initialize client capabilities into the ACP handshake", () => {
@@ -71,7 +72,7 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
-  it.effect("forwards provider session metadata when creating a session", () => {
+  it.effect("forwards workspace roots and creation-only metadata when creating a session", () => {
     const requestEvents: Array<AcpSessionRequestLogEvent> = [];
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime;
@@ -81,7 +82,9 @@ describe("AcpSessionRuntime", () => {
         (event) => event.method === "session/new" && event.status === "started",
       );
       expect(sessionStarted?.payload).toMatchObject({
+        additionalDirectories,
         _meta: {
+          "cognition.ai/persistOnCreate": true,
           "x.ai/hooks": {
             PreToolUse: [{ matcher: "*", hookCallbackIds: ["synara-plan-guard"] }],
           },
@@ -93,13 +96,16 @@ describe("AcpSessionRuntime", () => {
           spawn: {
             command: bunExe,
             args: [mockAgentPath],
+            env: { SYNARA_ACP_SUPPORT_ADDITIONAL_DIRECTORIES: "1" },
           },
           cwd: process.cwd(),
+          additionalDirectories,
           sessionMeta: {
             "x.ai/hooks": {
               PreToolUse: [{ matcher: "*", hookCallbackIds: ["synara-plan-guard"] }],
             },
           },
+          newSessionMeta: { "cognition.ai/persistOnCreate": true },
           clientInfo: { name: "synara-test", version: "0.0.0" },
           authMethodId: "test",
           requestLogger: (event) =>
@@ -440,38 +446,125 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
-  it.effect("forwards provider session metadata when loading a session", () => {
-    const requestEvents: Array<AcpSessionRequestLogEvent> = [];
-    return Effect.gen(function* () {
+  it.effect("retains commands and Devin task state across a large session/load replay", () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime;
+        yield* runtime.start();
+
+        expect(yield* runtime.getAvailableCommands).toEqual([
+          { name: "compact", description: "Compact context" },
+        ]);
+        const replayCount = yield* runtime.sessionUpdatesEnqueuedCount;
+        expect(replayCount).toBeGreaterThan(0);
+        const events = Array.from(
+          yield* runtime.getEvents().pipe(Stream.take(replayCount), Stream.runCollect),
+        );
+        expect(events.every((event) => event._tag === "ToolCallUpdated" && event.replayed)).toBe(
+          true,
+        );
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            _tag: "ToolCallUpdated",
+            replayed: true,
+            toolCall: expect.objectContaining({ toolCallId: "live-shell-tool" }),
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            spawn: {
+              command: bunExe,
+              args: [mockAgentPath],
+              env: {
+                VITEST: "true",
+                SYNARA_ACP_DEVIN_TASK_REPLAY: "1",
+                SYNARA_ACP_LOAD_REPLAY_BEFORE_RESPONSE_CHUNKS: "600",
+              },
+            },
+            cwd: process.cwd(),
+            resumeSessionId: "mock-session-1",
+            loadReplayPolicy: { quietMs: 20, hardTimeoutMs: 200, retainToolState: true },
+            clientInfo: { name: "synara-test", version: "0.0.0" },
+            authMethodId: "test",
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(NodeServices.layer),
+      ),
+    ),
+  );
+
+  it.effect.each(["load", "resume"] as const)(
+    "forwards only shared provider metadata and explicit roots on session/%s",
+    (method) => {
+      const requestEvents: Array<AcpSessionRequestLogEvent> = [];
+      return Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime;
+        const started = yield* runtime.start();
+        expect(started.sessionSetupMethod).toBe(method);
+        const request = requestEvents.find(
+          (event) => event.method === `session/${method}` && event.status === "started",
+        );
+        expect(request?.payload).toHaveProperty("_meta", { reconnectPolicy: "keep-hooks" });
+        expect(request?.payload).toHaveProperty("additionalDirectories", additionalDirectories);
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            spawn: {
+              command: bunExe,
+              args: [mockAgentPath],
+              env: {
+                VITEST: "true",
+                SYNARA_ACP_SUPPORT_SESSION_RESUME: method === "resume" ? "1" : "0",
+                SYNARA_ACP_SUPPORT_ADDITIONAL_DIRECTORIES: "1",
+              },
+            },
+            cwd: process.cwd(),
+            additionalDirectories,
+            resumeSessionId: "mock-session-1",
+            sessionMeta: { reconnectPolicy: "keep-hooks" },
+            newSessionMeta: { "cognition.ai/persistOnCreate": true },
+            clientInfo: { name: "synara-test", version: "0.0.0" },
+            authMethodId: "test",
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                requestEvents.push(event);
+              }),
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(NodeServices.layer),
+      );
+    },
+  );
+
+  it.effect("refuses explicit roots when the ACP agent cannot grant them", () =>
+    Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime;
-      const started = yield* runtime.start();
-      expect(started.sessionSetupMethod).toBe("load");
-      expect(
-        requestEvents.find((event) => event.method === "session/load" && event.status === "started")
-          ?.payload,
-      ).toMatchObject({ _meta: { reconnectPolicy: "keep-hooks" } });
+      const failure = yield* runtime.start().pipe(Effect.flip);
+      expect(failure).toMatchObject({
+        code: -32602,
+        errorMessage: "ACP agent does not advertise additional workspace directory support.",
+      });
     }).pipe(
       Effect.provide(
         AcpSessionRuntime.layer({
           spawn: {
             command: bunExe,
             args: [mockAgentPath],
+            env: { SYNARA_ACP_SUPPORT_ADDITIONAL_DIRECTORIES: "0" },
           },
           cwd: process.cwd(),
-          resumeSessionId: "mock-session-1",
-          sessionMeta: { reconnectPolicy: "keep-hooks" },
+          additionalDirectories,
           clientInfo: { name: "synara-test", version: "0.0.0" },
           authMethodId: "test",
-          requestLogger: (event) =>
-            Effect.sync(() => {
-              requestEvents.push(event);
-            }),
         }),
       ),
       Effect.scoped,
       Effect.provide(NodeServices.layer),
-    );
-  });
+    ),
+  );
 
   it.effect("completes two consecutive prompts on the same session", () =>
     Effect.gen(function* () {
@@ -668,6 +761,7 @@ describe("AcpSessionRuntime", () => {
       expect(yield* runtime.supportsSessionFork).toBe(true);
       yield* runtime.setMode("code");
       const commands = yield* runtime.getAvailableCommands;
+      expect(yield* runtime.awaitAvailableCommands).toEqual(commands);
       const forked = yield* runtime.forkSession({ cwd: process.cwd(), mcpServers: [] });
 
       expect(commands).toEqual([{ name: "compact", description: "Compact the current context" }]);

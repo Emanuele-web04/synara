@@ -13,6 +13,7 @@ import {
   makeProviderModelDiscoveryCache,
   type PersistedModelCatalogEntryInput,
   type ProviderModelDiscoveryCacheKey,
+  providerModelDiscoveryCacheKey,
   serializeProviderModelDiscoveryCacheKey,
 } from "./providerModelDiscoveryCache.ts";
 
@@ -532,6 +533,57 @@ describe("makeProviderModelDiscoveryCache", () => {
 
     expect(result).toEqual({ ...CATALOG, cached: true });
     expect(calls).toBe(0);
+  });
+
+  it("keeps Devin profile keys stable across variable ordering and empty environments", () => {
+    const input = { provider: "devin" as const };
+    expect(providerModelDiscoveryCacheKey({ ...input, environment: {} })).toEqual(
+      providerModelDiscoveryCacheKey(input),
+    );
+    expect(
+      providerModelDiscoveryCacheKey({
+        ...input,
+        environment: { DEVIN_TEST: "first", PATH: "bin" },
+      }),
+    ).toEqual(
+      providerModelDiscoveryCacheKey({
+        ...input,
+        environment: { PATH: "bin", DEVIN_TEST: "first" },
+      }),
+    );
+  });
+
+  it("ignores a legacy Devin environment key and reuses the replacement after hydration", async () => {
+    const clock = makeClock();
+    const input = {
+      provider: "devin" as const,
+      environment: { DEVIN_TEST_SCOPE: "fixture-1pklqcv" },
+    };
+    const key = providerModelDiscoveryCacheKey(input);
+    const legacyKey = serializeProviderModelDiscoveryCacheKey({
+      ...key,
+      environmentKey: '[["DEVIN_TEST_SCOPE","1mrkmj7"]]',
+    });
+    const original = { key: legacyKey, result: CATALOG, storedAt: clock.now() };
+    const discover = Effect.succeed({
+      models: [{ slug: "current", name: "Current" }],
+      source: "devin-cli",
+      cached: false,
+    } satisfies ProviderListModelsResult);
+    let persistedCatalogs: ReadonlyArray<PersistedModelCatalogEntryInput> = [original];
+    const cache = makeProviderModelDiscoveryCache({
+      now: clock.now,
+      persistedCatalogs,
+      onCatalogsChanged: (entries) => {
+        persistedCatalogs = entries;
+      },
+    });
+    const fresh = await Effect.runPromise(cache.lookup(key, discover));
+    expect(fresh).toMatchObject({ models: [{ slug: "current" }], cached: false });
+
+    const reloaded = makeProviderModelDiscoveryCache({ now: clock.now, persistedCatalogs });
+    const warm = await Effect.runPromise(reloaded.lookup(key, Effect.die("unexpected refresh")));
+    expect(warm).toEqual({ ...fresh, cached: true });
   });
 
   it("drops hydrated entries already past the stale TTL and emits the cleanup", async () => {

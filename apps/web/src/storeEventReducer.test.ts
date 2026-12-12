@@ -755,6 +755,47 @@ describe("store event reducer", () => {
       [turnStartRequested, runningSession(queuedTurn, "2026-02-27T00:01:20.000Z")],
     );
     expect(threadsOf(shellFirst)[0]?.messages[1]?.turnId).toBe(queuedTurn);
+
+    // Fast providers can publish the first activity for the new turn before
+    // the detail stream applies its running session row. That activity belongs
+    // to the turn being bound; it must not make the request miss ownership.
+    const activityFirst = applyOrchestrationEvents(
+      makeState({
+        ...threadsOf(stillFirstTurn)[0]!,
+        activities: [
+          makeActivity({
+            id: "queued-turn-activity",
+            turnId: queuedTurn,
+            createdAt: "2026-02-27T00:01:19.000Z",
+          }),
+        ],
+      }),
+      [turnStartRequested, runningSession(queuedTurn, "2026-02-27T00:01:20.000Z")],
+    );
+    expect(threadsOf(activityFirst)[0]?.messages[1]?.turnId).toBe(queuedTurn);
+
+    // Output already produced by the new turn can win the same race. It still
+    // does not make the queued request ambiguous: the observed start request
+    // names that exact message as the owner.
+    const outputFirst = applyOrchestrationEvents(
+      makeState({
+        ...threadsOf(stillFirstTurn)[0]!,
+        messages: [
+          ...threadsOf(stillFirstTurn)[0]!.messages,
+          {
+            id: MessageId.makeUnsafe("queued-assistant-output"),
+            role: "assistant" as const,
+            text: "Started",
+            turnId: queuedTurn,
+            createdAt: "2026-02-27T00:01:19.500Z",
+            streaming: true,
+            source: "native" as const,
+          },
+        ],
+      }),
+      [turnStartRequested, runningSession(queuedTurn, "2026-02-27T00:01:20.000Z")],
+    );
+    expect(threadsOf(outputFirst)[0]?.messages[1]?.turnId).toBe(queuedTurn);
   });
 
   it("keeps held requests out of native compaction and resumes only the saved request", () => {

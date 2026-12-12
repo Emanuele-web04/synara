@@ -14,6 +14,7 @@ import {
   ClockIcon,
   COPY_ICON_NAME,
   DeviceLaptopIcon,
+  DiffIcon,
   EYE_OPEN_ICON_NAME,
   FolderOpenIcon,
   GitBranchIcon,
@@ -42,6 +43,7 @@ const getForkWorktreeIcon = lazyIconMarkup(() => <WorktreeIcon />);
 const getGroupIcon = lazyIconMarkup(() => <FolderOpenIcon />);
 const getSnoozeIcon = lazyIconMarkup(() => <ClockIcon />);
 const getOpenInTerminalIcon = lazyIconMarkup(() => <TerminalIcon />);
+const getQuickReviewIcon = lazyIconMarkup(() => <DiffIcon />);
 const getArchiveIcon = lazyIconMarkup(() => <THREAD_ARCHIVE_ICON size={24} />);
 const getDeleteIcon = lazyIconMarkup(() => <Trash2 />);
 
@@ -63,6 +65,10 @@ export const THREAD_CONTEXT_MENU_ICONS = {
   },
   get forkWorktree(): string {
     return getForkWorktreeIcon();
+  },
+  // Quick Review reads the working-tree diff, so it uses the diff glyph.
+  get quickReview(): string {
+    return getQuickReviewIcon();
   },
   // Same glyph as the project rows' open folder.
   get group(): string {

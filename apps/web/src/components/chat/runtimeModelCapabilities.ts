@@ -85,6 +85,14 @@ export function resolveRuntimeModelDescriptor(input: {
     if (normalizedCandidate === normalizedModel || normalizedResolvedModel === normalizedModel) {
       return true;
     }
+    // Devin families are rows in the picker, but a restored or externally supplied
+    // selection can already be a concrete UID advertised inside the family.
+    if (
+      provider === "devin" &&
+      candidate.modelVariants?.some((variant) => variant.model === normalizedModel) === true
+    ) {
+      return true;
+    }
     return (
       provider === "cursor" &&
       normalizeCursorModelVariantBaseId(normalizedCandidate) ===

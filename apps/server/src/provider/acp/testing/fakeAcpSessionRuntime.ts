@@ -50,6 +50,7 @@ export function makeFakeAcpSessionRuntime(
     getPendingSessionNotificationCount: () => Effect.succeed(0),
     getConfigOptions: Effect.succeed([]),
     getAvailableCommands: Effect.succeed([]),
+    awaitAvailableCommands: Effect.never,
     awaitLoadReplayReady: Effect.void,
     prompt:
       options.prompt ?? (() => Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse)),

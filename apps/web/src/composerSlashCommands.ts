@@ -64,6 +64,19 @@ function getProviderNativeSlashCommandAliases(
   return CLAUDE_NATIVE_COMMAND_ALIASES[normalizedCommand] ?? [];
 }
 
+export const DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS = new Set([
+  "help",
+  "login",
+  "logout",
+  "billing",
+  "bug",
+]);
+
+export function parseComposerSlashCommandName(text: string): string | null {
+  const match = /^\s*\/([A-Za-z][A-Za-z0-9_-]*)/.exec(text);
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
 function expandProviderNativeSlashCommandNames(
   provider: ProviderKind,
   commandNames: ReadonlyArray<string>,
@@ -95,7 +108,7 @@ function shouldKeepBuiltInSlashCommandDespiteNativeCollision(
   provider: ProviderKind,
   command: ComposerSlashCommand,
 ): boolean {
-  return (
+  if (
     command === "debug" ||
     command === "default" ||
     command === "automation" ||
@@ -108,10 +121,32 @@ function shouldKeepBuiltInSlashCommandDespiteNativeCollision(
     // lineage (native session forking per provider), which a provider-native
     // "fork" text command cannot do.
     command === "fork" ||
-    command === "goal" ||
     command === "rename" ||
     (providerUsesAppOwnedReviewSlashCommand(provider) && command === "review")
-  );
+  ) {
+    return true;
+  }
+  if (command === "goal") {
+    // Synara owns the composer/durable goal skin everywhere. For Devin the
+    // execution is forwarded verbatim to the provider-native /goal command.
+    return true;
+  }
+  if (provider === "devin") {
+    // These commands are provider-native in Devin but owned by Synara's
+    // composer/mode model. Keeping the app definitions prevents a raw provider
+    // command from bypassing controlled compaction, rename, mode, or fast-mode state.
+    return (
+      command === "plan" ||
+      command === "status" ||
+      command === "fast" ||
+      command === "compact" ||
+      command === "ask" ||
+      command === "normal" ||
+      command === "smart" ||
+      command === "context"
+    );
+  }
+  return false;
 }
 
 export function shouldHideProviderNativeCommandFromComposerMenu(
@@ -121,6 +156,18 @@ export function shouldHideProviderNativeCommandFromComposerMenu(
 ): boolean {
   const normalizedCommand = normalizeComposerSlashCommandName(command);
   const appCommandIsAvailable = options.availableAppCommands?.has(normalizedCommand) ?? true;
+  if (provider === "devin" && DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS.has(normalizedCommand)) {
+    return true;
+  }
+  // A native duplicate must not sit beside the app-owned implementation. The
+  // explicit available-command set matters: auxiliary surfaces that omit an
+  // app command may still expose the provider-native equivalent.
+  if (
+    options.availableAppCommands?.has(normalizedCommand) === true &&
+    isBuiltInComposerSlashCommand(normalizedCommand)
+  ) {
+    return true;
+  }
   return (
     normalizedCommand === "automation" ||
     normalizedCommand === "computer-use" ||
@@ -199,6 +246,30 @@ const COMPOSER_SLASH_COMMAND_DEFINITIONS: Record<
     command: "default",
     label: "/default",
     description: "Switch this thread back to normal chat mode",
+    source: "app",
+  },
+  ask: {
+    command: "ask",
+    label: "/ask",
+    description: "Switch this thread into read-only Ask mode",
+    source: "app",
+  },
+  normal: {
+    command: "normal",
+    label: "/normal",
+    description: "Return this thread to normal mode",
+    source: "app",
+  },
+  smart: {
+    command: "smart",
+    label: "/smart",
+    description: "Switch this thread to Smart permission mode",
+    source: "app",
+  },
+  context: {
+    command: "context",
+    label: "/context",
+    description: "Show the context-window breakdown",
     source: "app",
   },
   review: {
@@ -525,6 +596,7 @@ export function getAvailableComposerSlashCommands(input: {
           "plan",
           "debug",
           "default",
+          ...(input.provider === "devin" ? (["ask", "normal", "smart", "context"] as const) : []),
           ...(input.canOfferReviewCommand ? (["review"] as const) : []),
           ...(input.canOfferForkCommand ? (["fork"] as const) : []),
           ...(input.canOfferSideCommand ? (["side"] as const) : []),

@@ -383,6 +383,27 @@ describe("summarizeToolCallGroup", () => {
     );
   });
 
+  it("tells Devin fast-context searches apart from ordinary searches", () => {
+    const fastContext = (id: string) =>
+      workEntry({
+        id,
+        itemType: "dynamic_tool_call",
+        toolTitle: "Fast Context: Searched for spawn arguments",
+      });
+    expect(classifyToolCallSummaryCategory(fastContext("f1"))).toBe("fast-context");
+    expect(summarizeToolCallGroup([fastContext("f1"), fastContext("f2")])).toMatchObject({
+      label: "Searched with fast context twice",
+      iconCategory: "fast-context",
+    });
+    expect(
+      summarizeToolCallGroup([
+        command("s1", "rg foo src"),
+        fastContext("f1"),
+        workEntry({ id: "w1", itemType: "web_search" }),
+      ])?.label,
+    ).toBe("Searched once, searched with fast context once, searched the web once");
+  });
+
   it("tells web searches apart from code searches", () => {
     const summary = summarizeToolCallGroup([
       command("s1", "rg foo src"),

@@ -33,8 +33,8 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("extracts the model config id from typed ACP config options", () => {
-    const modelConfigId = extractModelConfigId({
+  it("prefers the categorized ACP model option over the legacy model ID", () => {
+    const session = {
       sessionId: "session-1",
       configOptions: [
         {
@@ -47,6 +47,13 @@ describe("AcpRuntimeModel", () => {
         },
         {
           id: "model",
+          name: "Legacy model",
+          type: "select",
+          currentValue: "default",
+          options: [{ value: "default", name: "Auto" }],
+        },
+        {
+          id: "provider-model",
           name: "Model",
           category: "model",
           type: "select",
@@ -54,9 +61,9 @@ describe("AcpRuntimeModel", () => {
           options: [{ value: "default", name: "Auto" }],
         },
       ],
-    } satisfies Acp.NewSessionResponse);
+    } satisfies Acp.NewSessionResponse;
 
-    expect(modelConfigId).toBe("model");
+    expect(extractModelConfigId(session)).toBe("provider-model");
   });
 
   it("projects typed ACP tool call updates into runtime events", () => {
@@ -199,6 +206,39 @@ describe("AcpRuntimeModel", () => {
       text: "child output",
       metadata: { "cognition.ai/subagent_context": { parentAgentId: "agent-1" } },
     });
+  });
+
+  it("projects Devin inference-tool metadata as a stable native tool name", () => {
+    const created = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "fast-context-1",
+        title: "Fast Context: Searched for spawn arguments",
+        kind: "search",
+        status: "in_progress",
+        _meta: { "cognition.ai/inferenceToolName": "find_code_context" },
+      },
+    } satisfies Acp.SessionNotification).events[0];
+    expect(created?._tag).toBe("ToolCallUpdated");
+    if (created?._tag !== "ToolCallUpdated") throw new Error("Expected tool call event");
+    expect(created.toolCall.data.inferenceToolName).toBe("find_code_context");
+
+    const completed = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "fast-context-1",
+        title: "Searched for spawn arguments",
+        kind: "search",
+        status: "completed",
+      },
+    } satisfies Acp.SessionNotification).events[0];
+    expect(completed?._tag).toBe("ToolCallUpdated");
+    if (completed?._tag !== "ToolCallUpdated") throw new Error("Expected tool call update");
+    expect(mergeToolCallState(created.toolCall, completed.toolCall).data.inferenceToolName).toBe(
+      "find_code_context",
+    );
   });
 
   it.each(["_toolName", "toolName", "tool_name"] as const)(
@@ -791,6 +831,19 @@ describe("AcpRuntimeModel", () => {
     ]);
   });
 
+  it("retains native goal metadata carried by session info updates", () => {
+    const metadata = {
+      "cognition.ai/goal": { id: "0", objective: "Ship the change", status: "complete", turns: 1 },
+    };
+
+    expect(
+      parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "session_info_update", _meta: metadata },
+      } satisfies Acp.SessionNotification).events,
+    ).toEqual([{ _tag: "SessionInfoUpdated", metadata }]);
+  });
+
   it("projects ACP usage updates into context-window snapshots", () => {
     const result = parseSessionUpdateEvent({
       sessionId: "session-1",
@@ -832,6 +885,98 @@ describe("AcpRuntimeModel", () => {
         },
       },
     ]);
+  });
+
+  it("reads cognition.ai token breakdown fields from usage_update metadata", () => {
+    const result = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        size: 200_000,
+        used: 50_000,
+        _meta: {
+          "cognition.ai/inputTokens": 30_000,
+          "cognition.ai/outputTokens": 15_000,
+          "cognition.ai/cachedReadTokens": 4_000,
+          "cognition.ai/cachedWriteTokens": 2_500,
+          "cognition.ai/thoughtTokens": 1_000,
+        },
+      },
+    } satisfies Acp.SessionNotification);
+
+    expect(result.events).toEqual([
+      {
+        _tag: "UsageUpdated",
+        usage: {
+          usedTokens: 50_000,
+          usedPercent: 25,
+          maxTokens: 200_000,
+          inputTokens: 30_000,
+          outputTokens: 15_000,
+          cachedInputTokens: 4_000,
+          cacheWriteTokens: 2_500,
+          reasoningOutputTokens: 1_000,
+          compactsAutomatically: true,
+        },
+        rawPayload: {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "usage_update",
+            size: 200_000,
+            used: 50_000,
+            _meta: {
+              "cognition.ai/inputTokens": 30_000,
+              "cognition.ai/outputTokens": 15_000,
+              "cognition.ai/cachedReadTokens": 4_000,
+              "cognition.ai/cachedWriteTokens": 2_500,
+              "cognition.ai/thoughtTokens": 1_000,
+            },
+          },
+        },
+      },
+    ]);
+
+    // The earlier key names remain as fallback.
+    const fallback = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        size: 200_000,
+        used: 50_000,
+        _meta: {
+          "cognition.ai/cachedInputTokens": 3_000,
+          "cognition.ai/reasoningOutputTokens": 700,
+        },
+      },
+    } satisfies Acp.SessionNotification);
+    const fallbackUsage = fallback.events[0];
+    if (fallbackUsage?._tag === "UsageUpdated") {
+      expect(fallbackUsage.usage.cachedInputTokens).toBe(3_000);
+      expect(fallbackUsage.usage.reasoningOutputTokens).toBe(700);
+    }
+
+    // Invalid meta values are dropped rather than breaking the snapshot.
+    const invalid = parseSessionUpdateEvent({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "usage_update",
+        size: 200_000,
+        used: 50_000,
+        _meta: {
+          "cognition.ai/inputTokens": -5,
+          "cognition.ai/outputTokens": "many",
+        },
+      },
+    } satisfies Acp.SessionNotification);
+    expect(invalid.events[0]).toMatchObject({
+      _tag: "UsageUpdated",
+      usage: { usedTokens: 50_000 },
+    });
+    const invalidUsage = invalid.events[0];
+    if (invalidUsage?._tag === "UsageUpdated") {
+      expect(invalidUsage.usage.inputTokens).toBeUndefined();
+      expect(invalidUsage.usage.outputTokens).toBeUndefined();
+    }
   });
 
   it("keeps permission request parsing compatible with loose extension payloads", () => {

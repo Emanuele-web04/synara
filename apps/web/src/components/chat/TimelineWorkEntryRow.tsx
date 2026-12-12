@@ -31,6 +31,7 @@ import {
   ContextCompactionIcon,
   ComputerUseIcon,
   EyeIcon,
+  FastContextIcon,
   FileReadIcon,
   GitHubIcon,
   GlobeIcon,
@@ -91,8 +92,10 @@ import {
   deriveCommandReadTargets,
   deriveFriendlyCommandTarget,
   deriveLiteralCommand,
+  deriveFastContextToolTarget,
   deriveSynaraMcpToolTitle,
   extractWebFetchUrl,
+  isFastContextToolCall,
   isGenericToolTitle,
   isSynaraBrowserToolCall,
   normalizeToolTextForComparison,
@@ -292,6 +295,14 @@ function isSearchToolEntry(workEntry: TimelineWorkEntry): boolean {
   );
 }
 
+function isFastContextWorkEntry(workEntry: TimelineWorkEntry): boolean {
+  return isFastContextToolCall({
+    toolName: workEntry.toolName,
+    title: workEntry.toolTitle,
+    fallbackLabel: workEntry.label,
+  });
+}
+
 // Command rows reuse toolCallLabel's wrapper-aware classifier so reads wear the
 // open book, searches the magnifier, wrapped git/gh commands the GitHub mark,
 // and ordinary commands keep the terminal icon. Structured read/search actions
@@ -349,6 +360,7 @@ function workEntryIcon(workEntry: TimelineWorkEntry): LucideIcon {
       : HistoryIcon;
   }
 
+  if (isFastContextWorkEntry(workEntry)) return FastContextIcon;
   if (workEntry.requestKind === "command") return commandWorkEntryIcon(workEntry);
   if (workEntry.requestKind === "file-read") return FileReadIcon;
   if (workEntry.requestKind === "file-change") return PencilIcon;
@@ -589,6 +601,21 @@ export function workEntryDisplayParts(
       preview: commandDisplay.object,
       displayText: `${heading} ${commandDisplay.object}`,
       commandLiteral: commandDisplay.literal ? commandDisplay.object : null,
+    };
+  }
+  if (isFastContextWorkEntry(workEntry)) {
+    const running = toolWorkEntryStatus(workEntry) === "running";
+    const heading = translate(running ? "chat:fastContextSearching" : "chat:fastContextSearched");
+    const target = deriveFastContextToolTarget({
+      toolName: workEntry.toolName,
+      title: workEntry.toolTitle,
+      fallbackLabel: workEntry.label,
+    });
+    return {
+      heading,
+      preview: target,
+      displayText: target ? `${heading} ${translate("chat:for", { pattern: target })}` : heading,
+      commandLiteral: null,
     };
   }
   const webFetchUrl = extractWebFetchUrl(workEntry);

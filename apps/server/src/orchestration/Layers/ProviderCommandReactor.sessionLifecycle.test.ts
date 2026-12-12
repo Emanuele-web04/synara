@@ -1289,6 +1289,43 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("retains pending Devin transcript restoration through a native control turn", async () => {
+    const provider = "devin";
+    const harness = await createHarness({
+      threadModelSelection: { provider, model: "swe-2-1-medium" },
+    });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const nativeTurnId = asTurnId("devin-context-command");
+    harness.pendingPriorTranscriptBootstraps.add(threadId);
+    harness.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId, turnId: nativeTurnId }),
+    );
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "devin-context-command",
+      text: "/context",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toBe("/context");
+    await emitHarnessTurnTerminal(harness, {
+      eventId: "devin-context-command-completed",
+      provider,
+      type: "completed",
+      turnId: nativeTurnId,
+    });
+    await harness.drain();
+    expect(harness.completePriorTranscriptBootstrap).not.toHaveBeenCalled();
+
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "devin-after-context",
+      text: "Continue the earlier conversation.",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("<thread_context>");
+  });
+
   it.each(["opencode"] as const)(
     "completes an empty pending %s transcript recap after a bare turn",
     async (provider) => {

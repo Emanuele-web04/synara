@@ -128,6 +128,7 @@ import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import {
   type AutomationDefinition,
+  type ContextMenuItem,
   MAX_PINNED_PROJECTS,
   type DesktopUpdateState,
   type OrchestrationShellSnapshot,
@@ -258,6 +259,7 @@ import {
   type ForkThreadTarget,
 } from "../lib/threadEnvironment";
 import { canForkThread, dispatchThreadFork, FORK_THREAD_TARGET_LABELS } from "../lib/threadFork";
+import { canQuickReviewThread, dispatchThreadQuickReview } from "../lib/threadQuickReview";
 import { contextMenuGroup } from "../lib/contextMenuGroup";
 import { registerThreadContextMenu, type ThreadContextMenuOptions } from "../lib/threadContextMenu";
 import { gitBranchesQueryOptions } from "../lib/gitReactQuery";
@@ -3716,6 +3718,31 @@ export default function Sidebar() {
     [navigate, projectCwdById, queryClient, syncServerShellSnapshot, t],
   );
 
+  const quickReviewThread = useCallback(
+    async (thread: Thread) => {
+      const api = readNativeApi();
+      if (!api) return;
+      // Promise chains rather than try/catch: React Compiler bails out on value
+      // blocks inside a try statement, and this file has a zero-bailout budget.
+      await dispatchThreadQuickReview({ api, sourceThread: thread })
+        .then(async (nextThreadId) => {
+          syncServerShellSnapshot(await api.orchestration.getShellSnapshot());
+          await navigate({ to: "/$threadId", params: { threadId: nextThreadId } });
+        })
+        .catch((error: unknown) => {
+          toastManager.add({
+            type: "error",
+            title: t("workspace:couldNotStartTheReview"),
+            description:
+              error instanceof Error
+                ? error.message
+                : t("workspace:anErrorOccurredWhileCreatingTheReviewThread"),
+          });
+        });
+    },
+    [navigate, syncServerShellSnapshot, t],
+  );
+
   // Posts the "pick this thread up" user message to a group's coordinator once
   // its coordinator thread exists (right after onboarding save, or immediately
   // when moving a thread into a configured group).
@@ -3948,6 +3975,23 @@ export default function Sidebar() {
       if (handoffItems[0]) {
         handoffItems[0] = { ...handoffItems[0], separatorBefore: true };
       }
+      // A single review action stays a plain row in the handoff/fork block; it only
+      // carries the block separator when neither of those rows is there to hold it.
+      const quickReviewItems: ContextMenuItem[] = canQuickReviewThread({
+        thread,
+        handoffAvailability,
+      })
+        ? [
+            {
+              id: "quick-review",
+              label: t("workspace:quickReview"),
+              icon: THREAD_CONTEXT_MENU_ICONS.quickReview,
+            },
+          ]
+        : [];
+      if (quickReviewItems[0] && handoffItems.length === 0 && forkItems.length === 0) {
+        quickReviewItems[0] = { ...quickReviewItems[0], separatorBefore: true };
+      }
       const threadWorkspacePath = resolveThreadWorkspaceCwd({
         projectCwd: projectCwdById.get(thread.projectId) ?? null,
         envMode: thread.envMode,
@@ -4070,6 +4114,7 @@ export default function Sidebar() {
           ...handoffItems,
           ...remoteHandoffItems,
           ...forkItems,
+          ...quickReviewItems,
           ...contextMenuGroup(
             {
               id: "copy",
@@ -4285,6 +4330,10 @@ export default function Sidebar() {
         await forkThread(thread, clicked === "fork:worktree" ? "worktree" : "local");
         return;
       }
+      if (clicked === "quick-review") {
+        await quickReviewThread(thread);
+        return;
+      }
       if (clicked === "archive") {
         await confirmAndArchiveThread(threadId);
         return;
@@ -4316,6 +4365,7 @@ export default function Sidebar() {
       projectCwdById,
       projects,
       providerStatuses,
+      quickReviewThread,
       readRemoteHandoffChoices,
       resolveThreadStatusForSidebar,
       sidebarThreadSummaryById,

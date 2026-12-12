@@ -238,6 +238,40 @@ describe("ProviderDiscoveryService.listSkills", () => {
 });
 
 describe("ProviderDiscoveryService provider instances", () => {
+  it("uses the server-owned Devin execution target for command discovery", async () => {
+    const observed = vi.fn();
+    await runDiscovery({
+      adapter: {
+        listCommands: (input) =>
+          Effect.sync(() => {
+            observed(input);
+            return { commands: [] };
+          }),
+      },
+      settings: {
+        providerInstances: {
+          devin_cloud: { driver: "devin", enabled: true, config: { execution: "cloud" } },
+          devin_local: { driver: "devin", enabled: true },
+        },
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        const request = { provider: "devin" as const, cwd, threadId: "devin-work" };
+        const cloud = { ...request, instanceId: "devin_cloud", execution: "local" };
+        const local = { ...request, instanceId: "devin_local", execution: "cloud" };
+        yield* discovery.listCommands(cloud);
+        yield* discovery.listCommands(local);
+      }),
+    });
+
+    expect(observed.mock.calls[0]?.[0]).toMatchObject({
+      instanceId: "devin_cloud",
+      execution: "cloud",
+    });
+    expect(observed.mock.calls[1]?.[0]).toMatchObject({ instanceId: "devin_local" });
+    expect(observed.mock.calls[1]?.[0]).not.toHaveProperty("execution");
+  });
+
   it("clears stale Codex account fields when resolving the explicit default instance", async () => {
     let captured: Record<string, unknown> | undefined;
 
@@ -445,6 +479,35 @@ describe("ProviderDiscoveryService.getComposerCapabilities", () => {
 });
 
 describe("ProviderDiscoveryService.listModels", () => {
+  it("keeps Devin catalogs separate after a profile environment changes", async () => {
+    const fixtureValues = ["fixture-1pklqcv", "fixture-1hx5apc"];
+    let calls = 0;
+    const results = await runDiscovery({
+      adapter: {
+        listModels: (input) =>
+          Effect.sync(() => {
+            calls += 1;
+            const slug =
+              input.environment?.DEVIN_TEST_SCOPE === fixtureValues[0] ? "first" : "second";
+            return { models: [{ slug, name: slug }], source: "devin-cli", cached: false };
+          }),
+      },
+      effect: Effect.gen(function* () {
+        const discovery = yield* ProviderDiscoveryService;
+        return yield* Effect.forEach(fixtureValues, (value) =>
+          discovery.listModels({
+            provider: "devin",
+            cwd,
+            environment: { DEVIN_TEST_SCOPE: value },
+          }),
+        );
+      }),
+    });
+
+    expect(results.map((result) => result.models[0]?.slug)).toEqual(["first", "second"]);
+    expect(calls).toBe(2);
+  });
+
   it("keeps OMP discovery on the adapter-owned cache cadence", async () => {
     let calls = 0;
     const results = await runDiscovery({

@@ -21,7 +21,10 @@ import { ComposerEffortSliderCard } from "./ComposerEffortSliderCard";
 import { ComposerPickerMenuSubPopup } from "./ComposerPickerMenuPopup";
 import { ComposerUltrafastMenu } from "./ComposerUltrafastMenu";
 import { COMPOSER_MUTED_ACCENT_TEXT_CLASS_NAME } from "./composerPickerStyles";
+import { devinPairingSidekicksForLead } from "@synara/shared/devinFusionPairing";
+
 import {
+  buildDevinPairingSelectionPatch,
   getComposerTraitSelection,
   planComposerEffortChange,
   resolveComposerTraitStatusLabel,
@@ -115,12 +118,92 @@ export function ComposerModelPickerTraitRows(props: {
   const contextWindowTraitId = selection.contextWindowDescriptor?.id ?? "contextWindow";
   const contextWindowValue = selection.contextWindow ?? selection.defaultContextWindow ?? "";
 
-  const usesEffortSlider = props.effortControl === "slider" && selection.effortLevels.length > 0;
+  const usesEffortSlider =
+    props.effortControl === "slider" && selection.effortLevels.length > 0 && !selection.pairing;
   // Only a requested fast mode can be refused; otherwise there is nothing to explain.
   const fastModeNotice = showsComposerFastModeBadge(selection) ? props.fastModeNotice : null;
 
   const rows: ReactNode[] = [];
-  if (selection.thinkingEnabled !== null) {
+  if (selection.pairing && selection.pairingSelection) {
+    const pairing = selection.pairing;
+    const current = selection.pairingSelection;
+    const commitPairing = (axis: "lead" | "sidekick" | "thoughtLevel" | "speed", value: string) => {
+      const patch = buildDevinPairingSelectionPatch({
+        pairing,
+        selection,
+        ...(axis === "lead" ? { lead: value } : {}),
+        ...(axis === "sidekick" ? { sidekick: value } : {}),
+        ...(axis === "thoughtLevel" ? { thoughtLevel: value } : {}),
+        ...(axis === "speed" ? { speed: value } : {}),
+      });
+      if (patch) commitTrait(patch);
+    };
+    rows.push(
+      <TraitRow
+        key="pairing-lead"
+        label={t("chat:traitsPicker_lead")}
+        value={current.parts.lead}
+        valueLabel={
+          pairing.leads.find((option) => option.value === current.parts.lead)?.label ??
+          current.parts.lead
+        }
+        options={pairing.leads}
+        onValueChange={(value) => commitPairing("lead", value)}
+      />,
+    );
+    rows.push(
+      <TraitRow
+        key="pairing-sidekick"
+        label={t("chat:traitsPicker_sidekick")}
+        value={current.parts.sidekick}
+        valueLabel={
+          pairing.sidekicks.find((option) => option.value === current.parts.sidekick)?.label ??
+          current.parts.sidekick
+        }
+        options={devinPairingSidekicksForLead(pairing, current.parts.lead)}
+        onValueChange={(value) => commitPairing("sidekick", value)}
+      />,
+    );
+    rows.push(
+      <TraitRow
+        key="pairing-thought-level"
+        label={t("chat:traitsPicker_effort")}
+        value={selection.pairingThoughtLevel ?? ""}
+        valueLabel={
+          selection.effortLevels.find((option) => option.value === selection.pairingThoughtLevel)
+            ?.label ??
+          selection.pairingThoughtLevel ??
+          ""
+        }
+        options={selection.effortLevels.map((option) => ({
+          value: option.value,
+          label: option.label,
+          isDefault: option.value === selection.defaultEffort,
+        }))}
+        onValueChange={(value) => commitPairing("thoughtLevel", value)}
+      />,
+    );
+    rows.push(
+      <TraitRow
+        key="pairing-speed"
+        label={t("chat:traitsPicker_speed")}
+        value={selection.pairingSpeed ?? ""}
+        valueLabel={
+          selection.pairingSpeedLevels.find((option) => option.value === selection.pairingSpeed)
+            ?.label ??
+          selection.pairingSpeed ??
+          ""
+        }
+        options={selection.pairingSpeedLevels.map((option) => ({
+          value: option.value,
+          label: option.label,
+          ...(option.isDefault === true ? { isDefault: true } : {}),
+        }))}
+        onValueChange={(value) => commitPairing("speed", value)}
+      />,
+    );
+  }
+  if (!selection.pairing && selection.thinkingEnabled !== null) {
     rows.push(
       <TraitRow
         key="thinking"
@@ -139,7 +222,7 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   }
-  if (selection.contextWindowOptions.length > 1) {
+  if (!selection.pairing && selection.contextWindowOptions.length > 1) {
     rows.push(
       <TraitRow
         key="context"
@@ -158,7 +241,7 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   }
-  if (selection.effortLevels.length > 0 && !usesEffortSlider) {
+  if (!selection.pairing && selection.effortLevels.length > 0 && !usesEffortSlider) {
     rows.push(
       <TraitRow
         key="effort"
@@ -186,7 +269,7 @@ export function ComposerModelPickerTraitRows(props: {
       />,
     );
   }
-  if (selection.supportsUltrafastMode && !usesEffortSlider) {
+  if (!selection.pairing && selection.supportsUltrafastMode && !usesEffortSlider) {
     rows.push(
       <ComposerUltrafastMenu
         key="speed"
@@ -195,7 +278,11 @@ export function ComposerModelPickerTraitRows(props: {
         onChange={commitTrait}
       />,
     );
-  } else if (supportsComposerFastModeControl(selection) && !usesEffortSlider) {
+  } else if (
+    !selection.pairing &&
+    supportsComposerFastModeControl(selection) &&
+    !usesEffortSlider
+  ) {
     rows.push(
       <TraitRow
         key="speed"

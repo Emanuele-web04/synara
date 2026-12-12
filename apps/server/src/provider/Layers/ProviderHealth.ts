@@ -82,10 +82,18 @@ import { withAntigravityFileTokenStore } from "../antigravityCli";
 import { hasGrokApiKeyEnv } from "../acp/GrokAcpSupport";
 import { resolveOmpCliBinaryPath } from "../acp/OmpAcpSupport";
 import {
+  buildDevinCliEnvironment,
   hasDevinApiKeyEnv,
   readDevinStoredCredentials,
+  resolveDevinAcpEnvironment,
   resolveDevinBinaryPath,
 } from "../acp/DevinAcpSupport";
+import {
+  DEVIN_DOCTOR_ARGS,
+  devinDoctorHealthImpact,
+  parseDevinDoctorJson,
+  type DevinDoctorHealthImpact,
+} from "../acp/DevinDoctor";
 import {
   claudeAuthMetadata,
   isStructuredClaudeAuthFalseNegativeCandidate,
@@ -143,6 +151,10 @@ const CLAUDE_HEALTH_TIMEOUT_MS = 20_000;
 const OPENCODE_HEALTH_TIMEOUT_MS = 20_000;
 const PI_HEALTH_TIMEOUT_MS = 20_000;
 const DEVIN_HEALTH_TIMEOUT_MS = 20_000;
+// `devin doctor` loads the full CLI configuration, which takes about a second
+// on a warm machine — far more than `--version` — but stays well inside this
+// bound. The probe is best-effort: a timeout only means no doctor data.
+const DEVIN_DOCTOR_TIMEOUT_MS = 10_000;
 const CODEX_AUTH_STATUS_ARGS = ["-c", "mcp_servers={}", "login", "status"] as const;
 const CODEX_PROVIDER = "codex" as const;
 const CLAUDE_AGENT_PROVIDER = "claudeAgent" as const;
@@ -2534,6 +2546,52 @@ export const checkCursorProviderStatus = makeCheckCursorProviderStatus();
 
 // ── Devin health check ───────────────────────────────────────────────
 
+/**
+ * Best-effort `devin doctor --json` probe. Returns the health impact of the
+ * environment report, or undefined whenever the probe cannot produce one:
+ * spawn failure, timeout, a CLI too old to know the subcommand, or output
+ * that is not the JSON report. None of those say anything about the user's
+ * environment, so they never degrade the status — the probe enriches an
+ * otherwise-working CLI, it is not a gate. Stdout is parsed regardless of the
+ * exit code, because a doctor that finds failing checks may exit nonzero
+ * while still printing the report. `catchDefect` absorbs unexpected probe
+ * defects without swallowing interruption: cancellation of the health check
+ * must still propagate.
+ */
+export const probeDevinDoctorImpact = (
+  executable: string,
+  env: NodeJS.ProcessEnv,
+): Effect.Effect<
+  DevinDoctorHealthImpact | undefined,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+> =>
+  Effect.gen(function* () {
+    const probe = yield* runProviderCommand(executable, [...DEVIN_DOCTOR_ARGS], { env }).pipe(
+      Effect.timeoutOption(DEVIN_DOCTOR_TIMEOUT_MS),
+      // A defect inside a best-effort probe (a bug, not a diagnosis) reads the
+      // same as no report; typed failures stay in the Result channel below.
+      Effect.catchDefect(() => Effect.succeed(Option.none<CommandResult>())),
+      Effect.result,
+    );
+    if (Result.isFailure(probe)) {
+      return undefined;
+    }
+    const result = probe.success;
+    if (Option.isNone(result)) {
+      return undefined;
+    }
+    const report = parseDevinDoctorJson(result.value.stdout);
+    return report ? devinDoctorHealthImpact(report) : undefined;
+  });
+
+function composeDevinHealthMessage(parts: ReadonlyArray<string | undefined>): string | undefined {
+  const message = parts
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join(" ");
+  return message.length > 0 ? message : undefined;
+}
+
 export const makeCheckDevinProviderStatus = (
   binaryPath?: string,
   readStoredCredentials: typeof readDevinStoredCredentials = readDevinStoredCredentials,
@@ -2541,7 +2599,7 @@ export const makeCheckDevinProviderStatus = (
 ): Effect.Effect<ServerProviderStatus, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const checkedAt = new Date().toISOString();
-    const env = makeProviderProbeEnv(DEVIN_PROVIDER, environment);
+    const env = buildDevinCliEnvironment(resolveDevinAcpEnvironment(environment));
     const executable = resolveDevinBinaryPath(binaryPath, { env });
 
     const versionProbe = yield* probeProviderCliVersion(
@@ -2601,24 +2659,43 @@ export const makeCheckDevinProviderStatus = (
     const parsedVersion = parseGenericCliVersion(
       `${versionResult.stdout}\n${versionResult.stderr}`,
     );
-    const storedCredentials = yield* Effect.promise(() => readStoredCredentials(env));
-    const hasApiKey = hasDevinApiKeyEnv(env) || storedCredentials?.apiKey !== undefined;
+    // The credential read and the doctor probe are independent; the probe runs
+    // once per health refresh inside the layer's single-flight refresh fiber,
+    // which is what keeps the expensive CLI call cached rather than repeated
+    // per status read.
+    const [hasApiKey, doctorImpact] = yield* Effect.all(
+      [
+        hasDevinApiKeyEnv(env)
+          ? Effect.succeed(true)
+          : Effect.promise(async () => (await readStoredCredentials(env))?.apiKey !== undefined),
+        probeDevinDoctorImpact(executable, env),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const authMessage = hasApiKey
+      ? undefined
+      : "Devin CLI is installed. Run `devin auth login` to authenticate locally, or set WINDSURF_API_KEY before starting a session.";
+    const doctorMessage =
+      doctorImpact?.kind === "degraded" || doctorImpact?.kind === "notice"
+        ? doctorImpact.message
+        : undefined;
+    const message = composeDevinHealthMessage([doctorMessage, authMessage]);
 
     return {
       provider: DEVIN_PROVIDER,
       instanceId: DEVIN_PROVIDER,
       driver: DEVIN_PROVIDER,
-      status: "ready" as const,
+      // A failing doctor check degrades rather than errors: the CLI runs and
+      // authenticates, but its own diagnostic says the environment is broken.
+      status: doctorImpact?.kind === "degraded" ? ("warning" as const) : ("ready" as const),
       available: true,
+      supportsAutoRuntimeMode: true,
       authStatus: hasApiKey ? ("authenticated" as const) : ("unknown" as const),
       version: parsedVersion,
       checkedAt,
-      ...(hasApiKey
-        ? { authType: "apiKey" as const, authLabel: "Devin API Key" }
-        : {
-            message:
-              "Devin CLI is installed. Run `devin auth login` to authenticate locally, or set WINDSURF_API_KEY before starting a session.",
-          }),
+      ...(hasApiKey ? { authType: "apiKey" as const, authLabel: "Devin API Key" } : {}),
+      ...(message ? { message } : {}),
     } satisfies ServerProviderStatus;
   });
 

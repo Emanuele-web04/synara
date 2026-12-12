@@ -24,8 +24,10 @@ import {
   buildGoalSlashCommandPrompt,
   buildSlashReviewComposerPrompt,
   buildSubagentsPrompt,
+  DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS,
   getAvailableComposerSlashCommands,
   hasProviderNativeSlashCommand,
+  parseComposerSlashCommandName,
   parseComposerSlashInvocationForCommands,
   parseFastSlashCommandAction,
   parseForkSlashCommandArgs,
@@ -48,6 +50,7 @@ const SLASH_COMMANDS_COUNTED_ON_SEND = new Set<string>([
 import type { ComposerCommandItem } from "../components/chat/ComposerCommandMenu";
 import { buildNextProviderOptions } from "../providerModelOptions";
 import { dispatchThreadFork } from "../lib/threadFork";
+import { dispatchThreadQuickReview } from "../lib/threadQuickReview";
 import { type SplitViewId } from "../splitViewStore";
 import { useRightDockStore } from "../rightDockStore";
 import { registerSidechatCreator } from "../lib/sidechatCreatorRegistry";
@@ -97,6 +100,7 @@ export function useComposerSlashCommands(input: {
   canExecuteSideCommand: boolean;
   sidechatTargetProviders: ReadonlyArray<ProviderKind>;
   canOfferExportCommand: boolean;
+  canRunDevinQuickReview: boolean;
   canOfferDesignCommand: boolean;
   /** Without Synara Pro, `/design` opens the locked Design view instead. */
   designCanvasLocked: boolean;
@@ -116,6 +120,8 @@ export function useComposerSlashCommands(input: {
   navigateToThread: (threadId: ThreadId, options?: { splitViewId?: SplitViewId }) => Promise<void>;
   handleClearConversation: () => Promise<void> | void;
   handleInteractionModeChange: (mode: ProviderInteractionMode) => Promise<void> | void;
+  handleRuntimeModeChange: (mode: RuntimeMode) => Promise<void> | void;
+  openContextBreakdown: () => void;
   openForkTargetPicker: () => void;
   openReviewTargetPicker: () => void;
   setComposerDraftProviderModelOptions: (
@@ -156,6 +162,7 @@ export function useComposerSlashCommands(input: {
     canExecuteSideCommand,
     sidechatTargetProviders,
     canOfferExportCommand,
+    canRunDevinQuickReview,
     canOfferDesignCommand,
     designCanvasLocked,
     openDesignLibrary,
@@ -174,6 +181,8 @@ export function useComposerSlashCommands(input: {
     navigateToThread,
     handleClearConversation,
     handleInteractionModeChange,
+    handleRuntimeModeChange,
+    openContextBreakdown,
     openForkTargetPicker,
     openReviewTargetPicker,
     setComposerDraftProviderModelOptions,
@@ -191,6 +200,27 @@ export function useComposerSlashCommands(input: {
     canOfferDesignCommand,
     providerNativeCommandNames,
   });
+
+  const runDevinQuickReview = useCallback(async (): Promise<boolean> => {
+    const api = readNativeApi();
+    if (!api || !activeThread) return false;
+    try {
+      const nextThreadId = await dispatchThreadQuickReview({ api, sourceThread: activeThread });
+      syncServerShellSnapshot(await api.orchestration.getShellSnapshot());
+      await navigateToThread(nextThreadId);
+      return true;
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: t("workspace:couldNotStartTheReview"),
+        description:
+          error instanceof Error
+            ? error.message
+            : t("workspace:anErrorOccurredWhileCreatingTheReviewThread"),
+      });
+      return true;
+    }
+  }, [activeThread, navigateToThread, syncServerShellSnapshot, t]);
 
   const compactProviderThread = useCallback(async (): Promise<boolean> => {
     const api = readNativeApi();
@@ -336,11 +366,61 @@ export function useComposerSlashCommands(input: {
     [activeThread, isServerThread, t],
   );
 
+  const queueDevinNativeGoalTurn = useCallback(
+    async (commandText: string): Promise<boolean> => {
+      const api = readNativeApi();
+      if (!api || !activeThread || !isServerThread) {
+        return false;
+      }
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.turn.start",
+          commandId: newCommandId(),
+          threadId: activeThread.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: commandText,
+            attachments: [],
+          },
+          modelSelection: selectedModelSelection,
+          dispatchMode: "queue",
+          runtimeMode,
+          interactionMode,
+          createdAt: new Date().toISOString(),
+        });
+        return true;
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: t("common:couldNotUpdateThreadGoal"),
+          description:
+            error instanceof Error
+              ? error.message
+              : t("common:anErrorOccurredWhileUpdatingTheGoal"),
+        });
+        return false;
+      }
+    },
+    [activeThread, interactionMode, isServerThread, runtimeMode, selectedModelSelection, t],
+  );
+
   const clearThreadGoal = useCallback(async () => {
-    if (await persistThreadGoal("")) {
-      toastManager.add({ type: "success", title: t("common:threadGoalCleared") });
+    const useNativeDevinGoal = activeThread?.modelSelection.provider === "devin" && isServerThread;
+    const previousGoal = activeThread?.goal ?? "";
+    if (
+      !(await persistThreadGoal("", useNativeDevinGoal ? { startBehavior: "defer" } : undefined))
+    ) {
+      return;
     }
-  }, [persistThreadGoal, t]);
+    if (useNativeDevinGoal && activeThread && !(await queueDevinNativeGoalTurn("/goal clear"))) {
+      await dispatchThreadGoal(activeThread.id, previousGoal, { startBehavior: "defer" }).catch(
+        () => undefined,
+      );
+      return;
+    }
+    toastManager.add({ type: "success", title: t("common:threadGoalCleared") });
+  }, [activeThread, isServerThread, persistThreadGoal, queueDevinNativeGoalTurn, t]);
 
   const setThreadGoalPaused = useCallback(
     async (paused: boolean): Promise<boolean> => {
@@ -349,7 +429,6 @@ export function useComposerSlashCommands(input: {
       }
       try {
         await dispatchThreadGoalPaused(activeThread.id, paused);
-        return true;
       } catch (error) {
         toastManager.add({
           type: "error",
@@ -363,8 +442,16 @@ export function useComposerSlashCommands(input: {
         });
         return false;
       }
+      if (activeThread.modelSelection.provider === "devin" && !paused) {
+        if (await queueDevinNativeGoalTurn("/goal resume")) {
+          return true;
+        }
+        await dispatchThreadGoalPaused(activeThread.id, true).catch(() => undefined);
+        return false;
+      }
+      return true;
     },
-    [activeThread, isServerThread, t],
+    [activeThread, isServerThread, queueDevinNativeGoalTurn, t],
   );
 
   const runGoalSlashCommand = useCallback(
@@ -388,6 +475,36 @@ export function useComposerSlashCommands(input: {
           }),
         });
         return;
+      }
+      if (activeThread && activeThread.modelSelection.provider === "devin" && isServerThread) {
+        const previousGoal = activeThread.goal ?? "";
+        const rollbackGoal = async () => {
+          await dispatchThreadGoal(activeThread.id, previousGoal, { startBehavior: "defer" }).catch(
+            () => undefined,
+          );
+        };
+        if (action.action === "clear") {
+          await clearThreadGoal();
+          return;
+        }
+        if (action.action === "pause") {
+          if (await setThreadGoalPaused(true)) {
+            toastManager.add({ type: "success", title: t("common:threadGoalPaused") });
+          }
+          return;
+        }
+        if (action.action === "resume") {
+          if (await setThreadGoalPaused(false)) {
+            toastManager.add({ type: "success", title: t("common:threadGoalResumed") });
+          }
+          return;
+        }
+        if (action.action === "set") {
+          if (!(await persistThreadGoal(action.goal, { startBehavior: "defer" }))) return;
+          if (!(await queueDevinNativeGoalTurn(`/goal ${action.goal}`))) await rollbackGoal();
+          else toastManager.add({ type: "success", title: t("common:threadGoalUpdated") });
+          return;
+        }
       }
       if (action.action === "clear") {
         await clearThreadGoal();
@@ -414,10 +531,13 @@ export function useComposerSlashCommands(input: {
       }
     },
     [
-      activeThread?.goal,
+      activeThread,
       clearThreadGoal,
       editorActions,
+      isServerThread,
       persistThreadGoal,
+      queueDevinNativeGoalTurn,
+      selectedProvider,
       setThreadGoalPaused,
       t,
       formatLocale,
@@ -959,6 +1079,18 @@ export function useComposerSlashCommands(input: {
       if (!options.promptOnly) {
         return false;
       }
+      if (selectedProvider === "devin") {
+        const nativeCommand = parseComposerSlashCommandName(trimmed);
+        if (nativeCommand && DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS.has(nativeCommand)) {
+          editorActions.clearComposerSlashDraft();
+          toastManager.add({
+            type: "info",
+            title: t("common:devinCommandIsHandledOutsideTheChat"),
+            description: t("common:useSynaraSettingsOrProviderControlsForThisCommand"),
+          });
+          return true;
+        }
+      }
       const fastSlashAction = parseFastSlashCommandAction(trimmed);
       if (selectedProvider === "claudeAgent" && fastSlashAction !== null) {
         if (await checkClaudeFastSlashCommandAvailability()) {
@@ -998,9 +1130,26 @@ export function useComposerSlashCommands(input: {
       if (
         slashInvocation.command === "plan" ||
         slashInvocation.command === "debug" ||
-        slashInvocation.command === "default"
+        slashInvocation.command === "default" ||
+        slashInvocation.command === "ask"
       ) {
         await handleInteractionModeChange(slashInvocation.command);
+        editorActions.clearComposerSlashDraft();
+        return true;
+      }
+      if (slashInvocation.command === "normal") {
+        await handleInteractionModeChange("default");
+        editorActions.clearComposerSlashDraft();
+        return true;
+      }
+      if (slashInvocation.command === "smart") {
+        await handleRuntimeModeChange("auto");
+        editorActions.clearComposerSlashDraft();
+        editorActions.scheduleComposerFocus();
+        return true;
+      }
+      if (slashInvocation.command === "context") {
+        openContextBreakdown();
         editorActions.clearComposerSlashDraft();
         return true;
       }
@@ -1059,6 +1208,15 @@ export function useComposerSlashCommands(input: {
         return true;
       }
       if (slashInvocation.command === "review") {
+        if (
+          selectedProvider === "devin" &&
+          canRunDevinQuickReview &&
+          slashInvocation.args.trim().length === 0
+        ) {
+          editorActions.clearComposerSlashDraft();
+          await runDevinQuickReview();
+          return true;
+        }
         if (selectedProvider === "codex") {
           const normalizedArgs = slashInvocation.args.trim().toLowerCase();
           if (normalizedArgs.length === 0) {
@@ -1188,6 +1346,8 @@ export function useComposerSlashCommands(input: {
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
+      handleRuntimeModeChange,
+      openContextBreakdown,
       interactionMode,
       isServerThread,
       openChatDesign,
@@ -1195,6 +1355,8 @@ export function useComposerSlashCommands(input: {
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
+      runDevinQuickReview,
+      canRunDevinQuickReview,
       persistThreadGoal,
       selectedProvider,
       selectedModelSelection.provider,
@@ -1276,8 +1438,40 @@ export function useComposerSlashCommands(input: {
         return;
       }
 
-      if (item.command === "plan" || item.command === "debug" || item.command === "default") {
+      if (
+        item.command === "plan" ||
+        item.command === "debug" ||
+        item.command === "default" ||
+        item.command === "ask"
+      ) {
         void handleInteractionModeChange(item.command);
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "normal") {
+        void handleInteractionModeChange("default");
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "smart") {
+        void handleRuntimeModeChange("auto");
+        const applied = clearSlashCommandFromComposer();
+        if (wasPromptReplacementApplied(applied)) {
+          editorActions.setComposerHighlightedItemId(null);
+        }
+        return;
+      }
+
+      if (item.command === "context") {
+        openContextBreakdown();
         const applied = clearSlashCommandFromComposer();
         if (wasPromptReplacementApplied(applied)) {
           editorActions.setComposerHighlightedItemId(null);
@@ -1357,6 +1551,15 @@ export function useComposerSlashCommands(input: {
       }
 
       if (item.command === "review") {
+        if (selectedProvider === "devin" && canRunDevinQuickReview) {
+          const applied = clearSlashCommandFromComposer();
+          if (!wasPromptReplacementApplied(applied)) {
+            return;
+          }
+          editorActions.setComposerHighlightedItemId(null);
+          void runDevinQuickReview();
+          return;
+        }
         if (selectedProvider === "codex") {
           const applied = clearSlashCommandFromComposer();
           if (!wasPromptReplacementApplied(applied)) {
@@ -1428,9 +1631,13 @@ export function useComposerSlashCommands(input: {
       editorActions,
       handleClearConversation,
       handleInteractionModeChange,
+      handleRuntimeModeChange,
+      openContextBreakdown,
       openForkTargetPicker,
       openFeedbackDialog,
       openReviewTargetPicker,
+      runDevinQuickReview,
+      canRunDevinQuickReview,
       selectedProvider,
       supportsTextNativeReviewCommand,
       runExportSlashCommand,

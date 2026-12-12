@@ -5521,6 +5521,32 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("uses ACP inference-tool metadata as the native tool name", () => {
+    const entries = deriveWorkLogEntries(
+      [
+        makeActivity({
+          id: "fast-context-activity",
+          kind: "tool.completed",
+          summary: "Fast Context: Searched for spawn arguments",
+          payload: {
+            itemType: "dynamic_tool_call",
+            title: "Fast Context: Searched for spawn arguments",
+            status: "completed",
+            data: {
+              toolCallId: "fast-context-1",
+              inferenceToolName: "find_code_context",
+            },
+          },
+        }),
+      ],
+      undefined,
+    );
+    expect(entries[0]).toMatchObject({
+      itemType: "dynamic_tool_call",
+      toolName: "find_code_context",
+    });
+  });
+
   it.each(["_toolName", "toolName", "tool_name"] as const)(
     "surfaces the ACP native tool name from rawInput.%s",
     (nameKey) => {
@@ -6774,6 +6800,59 @@ describe("deriveTimelineEntries", () => {
       "running-answer",
       "queued-request",
     ]);
+  });
+
+  it("shows a queued goal command only when its turn starts, in the execution position", () => {
+    const runningTurn = TurnId.makeUnsafe("running-turn");
+    const goalTurn = TurnId.makeUnsafe("goal-turn");
+    const goalMessage = (turnId: TurnId | null): ChatMessage => ({
+      id: MessageId.makeUnsafe("queued-goal"),
+      role: "user",
+      text: "/goal inspect the repository",
+      dispatchMode: "queue",
+      startsNewTurn: true,
+      turnId,
+      createdAt: "2026-10-09T19:49:05.000Z",
+      streaming: false,
+    });
+    const originalRequest: ChatMessage = {
+      id: MessageId.makeUnsafe("original-request"),
+      role: "user",
+      text: "Explain the repository",
+      turnId: runningTurn,
+      createdAt: "2026-10-09T19:49:00.000Z",
+      streaming: false,
+    };
+    const originalAnswer: ChatMessage = {
+      id: MessageId.makeUnsafe("original-answer"),
+      role: "assistant",
+      text: "Original answer",
+      turnId: runningTurn,
+      createdAt: "2026-10-09T19:49:08.000Z",
+      streaming: false,
+    };
+    const goalAnswer: ChatMessage = {
+      id: MessageId.makeUnsafe("goal-answer"),
+      role: "assistant",
+      text: "Goal answer",
+      turnId: goalTurn,
+      createdAt: "2026-10-09T19:49:12.000Z",
+      streaming: false,
+    };
+
+    expect(
+      deriveTimelineEntries([originalRequest, goalMessage(null), originalAnswer], [], []).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["original-request", "original-answer"]);
+
+    expect(
+      deriveTimelineEntries(
+        [originalRequest, goalMessage(goalTurn), originalAnswer, goalAnswer],
+        [],
+        [],
+      ).map((entry) => entry.id),
+    ).toEqual(["original-request", "original-answer", "queued-goal", "goal-answer"]);
   });
 
   it("orders server-created rows by time so a late checkpoint cannot lift the final answer", () => {

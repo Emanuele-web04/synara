@@ -79,7 +79,10 @@ export function ComposerModelPickerRow(props: {
   // Starred rows already pin their effort; Ultrathink locks the ladder to the prompt.
   const onSelectEffort = props.onSelectEffort;
   const effortLevels =
-    onSelectEffort !== null && row.preset === null && !selection.ultrathinkPromptControlled
+    onSelectEffort !== null &&
+    row.preset === null &&
+    !selection.pairing &&
+    !selection.ultrathinkPromptControlled
       ? selection.effortLevels
       : [];
   const RowProviderIcon = PROVIDER_ICON_COMPONENT_BY_PROVIDER[row.provider];

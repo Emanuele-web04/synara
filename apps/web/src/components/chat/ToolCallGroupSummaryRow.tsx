@@ -17,6 +17,7 @@ import { useDisclosurePresence } from "~/hooks/useDisclosurePresence";
 import {
   BackgroundTrayIcon,
   BotIcon,
+  FastContextIcon,
   FileReadIcon,
   GlobeIcon,
   type LucideIcon,
@@ -52,6 +53,8 @@ function summaryIcon(summary: ToolCallGroupSummary): LucideIcon {
       return FileReadIcon;
     case "search":
       return SearchIcon;
+    case "fast-context":
+      return FastContextIcon;
     case "web-search":
       return WebSearchIcon;
     case "command":

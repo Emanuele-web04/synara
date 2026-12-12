@@ -304,7 +304,7 @@ export function makeAcpTokenUsageEvent(input: {
     raw: {
       source: "acp.jsonrpc",
       method: input.method ?? "session/update",
-      payload: input.rawPayload,
+      payload: input.rawPayload ?? null,
     },
   };
 }

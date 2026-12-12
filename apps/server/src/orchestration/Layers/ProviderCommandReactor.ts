@@ -147,11 +147,13 @@ import {
   withProviderDebugModePrompt,
 } from "../../provider/debugMode.ts";
 import {
-  activeThreadGoal,
+  activeSynaraManagedThreadGoal,
   buildGoalContinuationInput,
+  providerInjectedThreadGoal,
   providerGoalPromptOverheadChars,
   withProviderGoalPrompt,
 } from "../../provider/goalMode.ts";
+import { isVerbatimDevinNativeCommandPrompt } from "../../provider/nativeSlashCommand.ts";
 import {
   appendThreadMentionContextBlocks,
   resolveThreadMentionPromptProjection,
@@ -961,7 +963,7 @@ function canContinueGoalPursuit(
     !isExpiredSidechat(thread) &&
     thread.parentThreadId == null &&
     thread.interactionMode !== "plan" &&
-    Boolean(activeThreadGoal(thread)?.trim()) &&
+    Boolean(activeSynaraManagedThreadGoal(thread)?.trim()) &&
     thread.goalPausedAt == null &&
     thread.usageLimitRecovery == null &&
     (thread.goalStartedAt ?? null) === goalStartedAt
@@ -3193,9 +3195,7 @@ const make = Effect.gen(function* () {
               previousModelSelection ?? thread.modelSelection,
               desiredModelSelection,
             )
-          : (currentProvider === "droid" ||
-              currentProvider === "grok" ||
-              currentProvider === "devin") &&
+          : (currentProvider === "droid" || currentProvider === "grok") &&
             requestedModelSelection !== undefined &&
             !isDeepStrictEqual(previousModelSelection, requestedModelSelection);
       const requestedComputerControl = options?.enableComputerControl;
@@ -3896,7 +3896,9 @@ const make = Effect.gen(function* () {
       .filter((block) => block.trim().length > 0)
       .join("\n\n");
     const debugPromptOverheadChars = debugModePromptOverheadChars(input.interactionMode);
-    const goalPromptOverheadChars = providerGoalPromptOverheadChars(activeThreadGoal(thread));
+    const goalPromptOverheadChars = providerGoalPromptOverheadChars(
+      providerInjectedThreadGoal(thread),
+    );
     const providerPromptOverheadChars = debugPromptOverheadChars + goalPromptOverheadChars;
     const computerInvocation =
       input.dispatchOrigin === "user" ? parseComputerInvocation(input.messageText) : null;
@@ -4005,7 +4007,7 @@ const make = Effect.gen(function* () {
         : messageText;
       const composedSteerInput = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: normalizeSkillMentionTextForProvider({
           provider: steerProvider,
           messageText: appendAppSnapPromptContext(
@@ -4288,7 +4290,12 @@ const make = Effect.gen(function* () {
         ? `<sidechat_boundary>\n${sidechatBoundary}\n</sidechat_boundary>\n\n<latest_user_message>\n${authoredMessageText}\n</latest_user_message>`
         : authoredMessageText;
     const bootstrapBudgetMessageText = `${projectContextPrefix}${boundaryMessageText}${mentionContextSuffix}`;
+    const devinNativeCommand =
+      selectedProvider === "devin" &&
+      !input.attachments?.length &&
+      isVerbatimDevinNativeCommandPrompt(input.messageText);
     const shouldBootstrapHandoff =
+      !devinNativeCommand &&
       thread.handoff?.bootstrapStatus === "pending" &&
       !hasNativeAssistantMessagesBefore(thread, transcriptBoundaryMessageId);
     const handoffBootstrapAvailableChars = availableProviderContextChars({
@@ -4314,10 +4321,11 @@ const make = Effect.gen(function* () {
       });
     }
     if (
+      !devinNativeCommand &&
       providerPromptOverheadChars > 0 &&
       withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: bootstrapBudgetMessageText,
       }).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
     ) {
@@ -4327,19 +4335,20 @@ const make = Effect.gen(function* () {
         issue: providerPromptOverflowIssue(goalPromptOverheadChars),
       });
     }
-    const interruptEscalation = pendingInterruptEscalations.get(input.threadId);
+    const interruptEscalation = devinNativeCommand
+      ? undefined
+      : pendingInterruptEscalations.get(input.threadId);
     const priorEscalationEvidence = interruptEscalation?.evidence;
-    const hasPendingFreshSessionTranscriptBootstrap = freshSessionContextBootstrapThreadIds.has(
-      input.threadId,
-    );
-    const hasPendingRollbackTranscriptBootstrap = rollbackContextBootstrapThreadIds.has(
-      input.threadId,
-    );
+    const hasPendingFreshSessionTranscriptBootstrap =
+      !devinNativeCommand && freshSessionContextBootstrapThreadIds.has(input.threadId);
+    const hasPendingRollbackTranscriptBootstrap =
+      !devinNativeCommand && rollbackContextBootstrapThreadIds.has(input.threadId);
     const hasPendingPriorTranscriptBootstrap =
       hasPendingFreshSessionTranscriptBootstrap ||
       hasPendingRollbackTranscriptBootstrap ||
       (input.dispatchMode !== "steer" && priorEscalationEvidence?.recapText != null);
     const shouldBootstrapSidechatContext =
+      !devinNativeCommand &&
       thread.sidechatSourceThreadId !== null &&
       sidechatContextBootstrapThreadIds.has(input.threadId) &&
       !hasNativeAssistantMessagesBefore(thread, transcriptBoundaryMessageId) &&
@@ -4378,10 +4387,9 @@ const make = Effect.gen(function* () {
       !shouldBootstrapHandoff &&
       !shouldBootstrapSidechatContext;
 
-    const priorTranscriptMessages = listPriorTranscriptMessages(
-      thread,
-      transcriptBoundaryMessageId,
-    );
+    const priorTranscriptMessages = devinNativeCommand
+      ? []
+      : listPriorTranscriptMessages(thread, transcriptBoundaryMessageId);
     const hasPriorTranscriptBootstrapContent =
       shouldBootstrapPriorTranscriptContext && priorTranscriptMessages.length > 0;
     const priorTranscriptBootstrapAvailableChars = availableProviderContextChars({
@@ -4424,7 +4432,8 @@ const make = Effect.gen(function* () {
               ? "fork-from-earlier-turn"
               : "fresh-session"
             : "native-history-unavailable";
-    const followsProviderHandoff = providerHandoffContextThreadIds.delete(input.threadId);
+    const followsProviderHandoff =
+      !devinNativeCommand && providerHandoffContextThreadIds.delete(input.threadId);
     let providerContextLifecycleEvidence: ProviderContextLifecycleEvidence | null =
       !followsProviderHandoff &&
       input.reviewTarget === undefined &&
@@ -4482,16 +4491,18 @@ const make = Effect.gen(function* () {
             activeSession.providerInstanceId,
           )
         : undefined;
-    const turnSkills = yield* resolveTurnSkills({
-      provider: selectedProvider as ProviderKind,
-      threadId: activeSession.threadId,
-      instanceId: activeSession.providerInstanceId,
-      claudeConfigDir,
-      cwd: providerWorkspaceCwd,
-      messageText: authoredMessageText,
-      attached: input.skills,
-      resolveTypedSkills,
-    });
+    const turnSkills = devinNativeCommand
+      ? undefined
+      : yield* resolveTurnSkills({
+          provider: selectedProvider as ProviderKind,
+          threadId: activeSession.threadId,
+          instanceId: activeSession.providerInstanceId,
+          claudeConfigDir,
+          cwd: providerWorkspaceCwd,
+          messageText: authoredMessageText,
+          attached: input.skills,
+          resolveTypedSkills,
+        });
     // Portable skills fallback: skills the provider cannot load natively travel
     // inline. Each file is read once here; which ones go inline depends on the
     // final prompt, and the stale-resume retry below can wrap it differently.
@@ -4516,15 +4527,16 @@ const make = Effect.gen(function* () {
     const finalizeProviderInput = (bootstrap: BootstrapContextSelection | null) => {
       // Native control commands must remain the first token in every mode.
       if (
-        selectedProvider === "claudeAgent" &&
-        /^\/compact(?:\s|$)/.test(input.messageText.trim())
+        (selectedProvider === "claudeAgent" &&
+          /^\/compact(?:\s|$)/.test(input.messageText.trim())) ||
+        devinNativeCommand
       ) {
         return input.messageText.trim();
       }
       const withMentionContext = `${composeProviderInput(bootstrap)}${mentionContextSuffix}`;
       const promptWithoutSkills = withProviderThreadStatePrompts({
         interactionMode: input.interactionMode,
-        goal: activeThreadGoal(thread),
+        goal: providerInjectedThreadGoal(thread),
         text: withMentionContext,
       });
       const skillInlineText =
@@ -4553,7 +4565,7 @@ const make = Effect.gen(function* () {
       return toNonEmptyProviderInput(
         withProviderThreadStatePrompts({
           interactionMode: input.interactionMode,
-          goal: activeThreadGoal(thread),
+          goal: providerInjectedThreadGoal(thread),
           text: normalizeSkillMentionTextForProvider({
             provider: selectedProvider as ProviderKind,
             messageText: appendAppSnapPromptContext(
@@ -6974,7 +6986,7 @@ const make = Effect.gen(function* () {
     );
     if (
       !thread ||
-      !activeThreadGoal(thread)?.trim() ||
+      !activeSynaraManagedThreadGoal(thread)?.trim() ||
       thread.goalPausedAt != null ||
       (thread.goalStartedAt ?? null) !== input.expectedGoalStartedAt
     ) {
@@ -9569,7 +9581,7 @@ const make = Effect.gen(function* () {
             thread &&
             !isExpiredSidechat(thread) &&
             thread.parentThreadId == null &&
-            activeThreadGoal(thread)?.trim() &&
+            activeSynaraManagedThreadGoal(thread)?.trim() &&
             thread.goalPausedAt == null
           ) {
             yield* orchestrationEngine.dispatch({
@@ -11895,7 +11907,7 @@ const make = Effect.gen(function* () {
           thread.archivedAt == null &&
           !isExpiredSidechat(thread) &&
           thread.parentThreadId == null &&
-          Boolean(activeThreadGoal(thread)?.trim()) &&
+          Boolean(activeSynaraManagedThreadGoal(thread)?.trim()) &&
           thread.goalPausedAt == null,
       ),
       (thread) =>

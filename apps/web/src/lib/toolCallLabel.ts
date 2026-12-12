@@ -32,6 +32,42 @@ export function normalizeToolTextForComparison(value: string | undefined): strin
     .trim();
 }
 
+// Devin's ACP bridge reports SWE-grep retrieval as a normal search whose only
+// reliable client-facing marker is the `Fast Context:` prefix added by the
+// Devin adapter. When the native inference name does reach the client, accept
+// it too so the transcript does not depend on one spelling alone.
+const FAST_CONTEXT_TITLE_PREFIX = /^fast\s+context\s*:\s*/i;
+
+interface FastContextToolCallInput {
+  readonly toolName?: string | null | undefined;
+  readonly title?: string | null | undefined;
+  readonly toolTitle?: string | null | undefined;
+  readonly fallbackLabel?: string | null | undefined;
+}
+
+function fastContextTitle(input: FastContextToolCallInput): string {
+  return input.title ?? input.toolTitle ?? input.fallbackLabel ?? "";
+}
+
+export function isFastContextToolCall(input: FastContextToolCallInput): boolean {
+  const normalizedName = input.toolName?.toLowerCase().replace(/[^a-z]/g, "");
+  return (
+    normalizedName === "findcodecontext" || FAST_CONTEXT_TITLE_PREFIX.test(fastContextTitle(input))
+  );
+}
+
+/** The query a Devin fast-context row searched for, without its lifecycle verb. */
+export function deriveFastContextToolTarget(input: FastContextToolCallInput): string | null {
+  const title = fastContextTitle(input).trim();
+  const normalizedName = input.toolName?.toLowerCase().replace(/[^a-z]/g, "");
+  const prefixed = FAST_CONTEXT_TITLE_PREFIX.test(title);
+  if (!prefixed && normalizedName !== "findcodecontext") return null;
+  const body = (prefixed ? title.replace(FAST_CONTEXT_TITLE_PREFIX, "") : title).trim();
+  const match = /^(?:searched|searching|found|finding)\s+for\s+(.+)$/i.exec(body);
+  const target = match?.[1]?.trim();
+  return target ? target : null;
+}
+
 // Web-fetch tool calls (e.g. Claude's `WebFetch`) arrive as generic dynamic tool
 // calls whose detail is the raw `ToolName: {json}` argument summary. Recognizing
 // them lets the timeline surface the target site (favicon + URL) instead of the

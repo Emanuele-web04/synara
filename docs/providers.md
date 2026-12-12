@@ -367,16 +367,62 @@ CLI account with `devin auth status`. If the CLI is signed out, run `devin auth 
 separate Synara account profile, use **Sign in** on that profile so Devin saves the login in
 the selected account environment.
 
+Synara runs `devin doctor --json --process-model in-process` inside its Devin health check
+with the selected profile's credentials and endpoint. A failing environment check marks the
+provider as needing attention with the doctor's detail. Warnings appear on the provider's
+account row in Settings. Run `devin doctor` in a terminal for the full report.
+Model, skill, and slash-command discovery use the same profile environment as the session.
+
 If a turn stalls, run `devin update`, then start a new Devin thread in Synara to launch the
 updated executable. Cognition's 3000.14.30821 stable release shortened stalled model stream
 retries from four minutes to 40 seconds. See the [Devin CLI changelog](https://docs.devin.ai/cli/changelog/stable).
 
 Synara passes its thread-scoped orchestration tools and granted connectors through ACP when
 creating or reopening a Devin session. Devin keeps using its own login, skills, and MCP settings.
+The skills picker shares a short-lived inventory per provider profile and workspace. Discovery
+runs in-process, so opening the picker does not start a Devin daemon.
+Model discovery runs independently of slash-command discovery, so a slow command handshake
+does not delay the model catalog.
+For an open thread, Synara can reuse the command list advertised by its running Devin session
+when the account, workspace, executable, and environment match.
+A fresh discovery waits for the ACP command announcement with a bounded deadline.
 Call `synara_capabilities` from a Devin thread to inspect the available Orchestrator v2 targets
 and runtime modes. A coordinator can pre-approve recognized Synara MCP tools for one call.
 **Approval required** keeps command approval for tracked shell calls when Devin omits the
-type from its ACP permission request.
+type from its ACP permission request. The **auto** runtime mode maps onto Devin's native
+smart mode: operations the CLI considers safe proceed without prompting, and the remaining
+permission requests still surface as Synara approvals. In **Approval required** threads,
+a provider instance can instead pin its permission posture (`accept-edits` or `smart`)
+in its instance configuration.
+
+Plan mode in Devin threads produces proposed plans Synara renders natively. During a
+plan-mode turn, Devin's harness maintains the plan in a per-session `plan-*.md` file,
+by default under `~/.devin/plans`. Synara reads that specific path from the session's
+`cognition.ai/planFilePath` metadata. At turn completion, Synara keeps the turn active
+while it reads up to 512 KiB from the file, with a one-second time limit.
+If the file is missing, unchanged, or too slow, Synara checks the assistant reply for
+`<proposed_plan>` tags. After an ACP response or a user interruption, the next turn
+can start once the completion event is queued for delivery. If the ACP prompt fails or
+times out from inactivity, Synara retires the transport when it queues the failure.
+The next turn can recover from the saved session cursor. Model changes, including
+Fusion pairings, apply live inside the running session.
+If `/compact` times out, Synara reports a failed compaction and closes the local
+transport. The next turn can reopen the session from its saved cursor.
+Steering sends the message into the active turn when the installed CLI advertises mid-turn
+prompt support.
+Synara automatically continues an unresponsive turn only after its cancellation is
+queued for delivery. This restart keeps the provider instance, launch agent type, and
+last applied model selection.
+
+Provider instances can also select the execution target (local or `--cloud`), the process
+model (`in-process` or `daemon`), and a specialized agent type (`review`, `codemap`, or
+`summarizer`) at spawn time. Cloud execution ignores the agent type and the spawn-time
+model flag. Synara skips local model discovery on cloud startup, resolves the requested
+model against the live cloud session when sending a turn, and rejects cloud sessions that set
+a specialized agent type, an explicit local process model, or the local sandbox. The
+empirical protocol surface these behaviors build on is recorded in
+[devin-acp-capabilities.md](devin-acp-capabilities.md).
+
 On Windows, Synara prepares process tracking before launching Devin so Stop can verify that the
 CLI and its child processes have exited before Synara starts a replacement runtime.
 

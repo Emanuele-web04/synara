@@ -241,6 +241,11 @@ layer("Hub work creation saga", (it) => {
     {
       target: { provider: "devin", model: TARGET.model },
       explicit: undefined,
+      expected: "auto",
+    },
+    {
+      target: { provider: "devin", model: TARGET.model },
+      explicit: "approval-required",
       expected: "approval-required",
     },
     {

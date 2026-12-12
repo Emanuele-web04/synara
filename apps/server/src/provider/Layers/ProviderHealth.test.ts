@@ -3446,6 +3446,37 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
   });
 
   describe("checkDevinProviderStatus", () => {
+    // Mirrors the real `devin doctor --json` wire shape captured on devin 3000.15.14.
+    const devinDoctorProbeArgs = "doctor --json --process-model in-process";
+    const devinDoctorHealthyStdout = `${JSON.stringify({
+      ok: true,
+      checks: [
+        { check: "custom subagent profiles", status: "pass", detail: "none configured" },
+        {
+          check: "otel export",
+          status: "pass",
+          detail: "off: no endpoint in the settings file or enforced by the team",
+        },
+      ],
+    })}\n`;
+
+    // A devin CLI mock that answers both probes the health check performs.
+    const devinProbeHandler =
+      (
+        versionStdout: string,
+        doctorResult: { stdout: string; stderr: string; code: number } = {
+          stdout: devinDoctorHealthyStdout,
+          stderr: "",
+          code: 0,
+        },
+      ) =>
+      (args: ReadonlyArray<string>): { stdout: string; stderr: string; code: number } => {
+        const joined = args.join(" ");
+        if (joined === "--version") return { stdout: versionStdout, stderr: "", code: 0 };
+        if (joined === devinDoctorProbeArgs) return doctorResult;
+        throw new Error(`Unexpected args: ${joined}`);
+      };
+
     it.effect("probes the curl-installed Devin CLI when Electron PATH is sparse", () =>
       Effect.acquireUseRelease(
         Effect.sync(() => {
@@ -3487,6 +3518,8 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
             assert.strictEqual(status.status, "ready");
             assert.strictEqual(status.available, true);
             assert.strictEqual(status.version, "3000.15.14");
+            // Devin's Smart (auto) mode must show in the composer autonomy picker.
+            assert.strictEqual(status.supportsAutoRuntimeMode, true);
           }),
         ({ home }) => Effect.sync(() => rmSync(home, { recursive: true, force: true })),
       ),
@@ -3499,8 +3532,16 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
           Effect.provide(
             Layer.succeed(
               ChildProcessSpawner.ChildProcessSpawner,
-              ChildProcessSpawner.make(() =>
-                Deferred.succeed(started, undefined).pipe(
+              ChildProcessSpawner.make((command) => {
+                const args = (command as unknown as { args: ReadonlyArray<string> }).args;
+                // The version probe simulates a cold CLI; the doctor probe answers
+                // immediately so only the version path exercises the clock.
+                if (args.join(" ") === devinDoctorProbeArgs) {
+                  return Effect.succeed(
+                    mockHandle({ stdout: devinDoctorHealthyStdout, stderr: "", code: 0 }),
+                  );
+                }
+                return Deferred.succeed(started, undefined).pipe(
                   Effect.andThen(
                     Effect.succeed(
                       mockHandle(
@@ -3513,8 +3554,8 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              }),
             ),
           ),
           Effect.forkChild,
@@ -3562,15 +3603,7 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.authType, "apiKey");
         assert.strictEqual(status.authLabel, "Devin API Key");
         assert.strictEqual(status.version, "2.0.0");
-      }).pipe(
-        Effect.provide(
-          mockSpawnerLayer((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "devin 2.0.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
+      }).pipe(Effect.provide(mockSpawnerLayer(devinProbeHandler("devin 2.0.0\n")))),
     );
 
     it.effect("returns ready with auth guidance when no Devin API key is set", () =>
@@ -3583,15 +3616,27 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.available, true);
         assert.strictEqual(status.authStatus, "unknown");
         assert.match(status.message ?? "", /devin auth login|WINDSURF_API_KEY/u);
-      }).pipe(
-        Effect.provide(
-          mockSpawnerLayer((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "devin 2.0.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      ),
+      }).pipe(Effect.provide(mockSpawnerLayer(devinProbeHandler("devin 2.0.0\n")))),
+    );
+
+    it.effect("checks the selected Devin profile without inheriting a different API endpoint", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_SERVER_URL: "https://ambient.example.test" });
+        const status = yield* makeCheckDevinProviderStatus(
+          "/custom/bin/devin",
+          async () => assert.fail("Profile with an API key should skip the credential file"),
+          { DEVIN_API_KEY: "profile-key" },
+        ).pipe(
+          Effect.provide(
+            mockSpawnerLayer((args, _command, env) => {
+              assert.strictEqual(env?.WINDSURF_API_KEY, "profile-key");
+              assert.isFalse(Boolean(env?.WINDSURF_API_SERVER_URL));
+              return devinProbeHandler("devin 2.0.0\n")(args);
+            }),
+          ),
+        );
+        assert.strictEqual(status.authStatus, "authenticated");
+      }),
     );
 
     it.effect("recognizes credentials saved by devin auth login", () => {
@@ -3606,15 +3651,7 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         assert.strictEqual(status.authStatus, "authenticated");
         assert.strictEqual(status.authType, "apiKey");
         assert.strictEqual(credentialsRead, true);
-      }).pipe(
-        Effect.provide(
-          mockSpawnerLayer((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "devin 2.0.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
-        ),
-      );
+      }).pipe(Effect.provide(mockSpawnerLayer(devinProbeHandler("devin 2.0.0\n"))));
     });
 
     it.effect("returns unavailable when Devin CLI is missing", () =>
@@ -3636,10 +3673,174 @@ it.layer(NodeServices.layer)("ProviderHealth", (it) => {
         Effect.provide(
           mockSpawnerLayer((args, command) => {
             assert.strictEqual(command, "/custom/bin/devin");
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "devin 2.1.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
+            return devinProbeHandler("devin 2.1.0\n")(args);
           }),
+        ),
+      ),
+    );
+
+    it.effect("degrades to warning when devin doctor reports a failing check", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_KEY: "windsurf-test-key", DEVIN_API_KEY: undefined });
+        const status = yield* checkDevinProviderStatus;
+        assert.strictEqual(status.status, "warning");
+        // A doctor failure is environmental, not a CLI outage: the provider
+        // stays available and authenticated.
+        assert.strictEqual(status.available, true);
+        assert.strictEqual(status.authStatus, "authenticated");
+        assert.match(status.message ?? "", /failing environment check/);
+        assert.match(status.message ?? "", /otel export/);
+        assert.match(status.message ?? "", /endpoint unreachable/);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer(
+            devinProbeHandler("devin 2.0.0\n", {
+              stdout: `${JSON.stringify({
+                ok: false,
+                checks: [
+                  {
+                    check: "otel export",
+                    status: "fail",
+                    detail: "endpoint unreachable",
+                  },
+                ],
+              })}\n`,
+              stderr: "",
+              code: 1,
+            }),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("keeps ready and surfaces doctor warnings as a message", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_KEY: "windsurf-test-key", DEVIN_API_KEY: undefined });
+        const status = yield* checkDevinProviderStatus;
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.available, true);
+        assert.match(status.message ?? "", /Devin doctor reports a warning/);
+        assert.match(status.message ?? "", /CFG006/);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer(
+            devinProbeHandler("devin 2.0.0\n", {
+              stdout: `${JSON.stringify({
+                ok: true,
+                checks: [
+                  {
+                    check: "env OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+                    status: "warn",
+                    code: "CFG006",
+                    detail: "not supported by OTLP export; ignored",
+                  },
+                ],
+              })}\n`,
+              stderr: "",
+              code: 0,
+            }),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("leaves the status unchanged when doctor output is not a report", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_KEY: "windsurf-test-key", DEVIN_API_KEY: undefined });
+        const status = yield* checkDevinProviderStatus;
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.available, true);
+        // An older CLI without the doctor subcommand must not degrade or
+        // annotate the provider: no report means no signal.
+        assert.strictEqual(status.message, undefined);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer(
+            devinProbeHandler("devin 2.0.0\n", {
+              stdout: "",
+              stderr: "error: unrecognized subcommand 'doctor'\n",
+              code: 2,
+            }),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("does not fail the health check when the doctor probe dies", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_KEY: "windsurf-test-key", DEVIN_API_KEY: undefined });
+        const status = yield* checkDevinProviderStatus;
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.available, true);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "devin 2.0.0\n", stderr: "", code: 0 };
+            // A defect inside the doctor probe (here: a throwing mock) is
+            // absorbed; doctor enrichment never takes down the health check.
+            throw new Error("doctor exploded");
+          }),
+        ),
+      ),
+    );
+
+    it.effect("keeps the doctor probe bounded when it never finishes", () =>
+      Effect.gen(function* () {
+        const versionReturned = yield* Deferred.make<void>();
+        const probe = yield* makeCheckDevinProviderStatus(undefined, async () => undefined).pipe(
+          Effect.provide(
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                const args = (command as unknown as { args: ReadonlyArray<string> }).args;
+                if (args.join(" ") === devinDoctorProbeArgs) {
+                  return Effect.succeed(
+                    mockHandle(
+                      { stdout: "", stderr: "", code: 0 },
+                      { exitCode: Effect.never as Effect.Effect<ChildProcessSpawner.ExitCode> },
+                    ),
+                  );
+                }
+                return Deferred.succeed(versionReturned, undefined).pipe(
+                  Effect.andThen(
+                    Effect.succeed(mockHandle({ stdout: "devin 2.0.0\n", stderr: "", code: 0 })),
+                  ),
+                );
+              }),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(versionReturned);
+        // The doctor timeout is 10s; the extra second closes the race at the boundary.
+        yield* TestClock.adjust(Duration.seconds(11));
+        const status = yield* Fiber.join(probe);
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.available, true);
+      }),
+    );
+
+    it.effect("combines the doctor failure with auth guidance when unauthenticated", () =>
+      Effect.gen(function* () {
+        yield* scopedEnv({ WINDSURF_API_KEY: undefined, DEVIN_API_KEY: undefined });
+        const status = yield* makeCheckDevinProviderStatus(undefined, async () => undefined);
+        assert.strictEqual(status.status, "warning");
+        assert.strictEqual(status.authStatus, "unknown");
+        assert.match(status.message ?? "", /failing environment check/);
+        assert.match(status.message ?? "", /devin auth login|WINDSURF_API_KEY/u);
+      }).pipe(
+        Effect.provide(
+          mockSpawnerLayer(
+            devinProbeHandler("devin 2.0.0\n", {
+              stdout: `${JSON.stringify({
+                ok: false,
+                checks: [{ check: "otel export", status: "fail", detail: "broken" }],
+              })}\n`,
+              stderr: "",
+              code: 1,
+            }),
+          ),
         ),
       ),
     );

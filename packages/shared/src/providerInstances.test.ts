@@ -387,6 +387,100 @@ describe("providerStartOptionsFromInstance Claude profile paths", () => {
   });
 });
 
+describe("providerStartOptionsFromInstance devin launch options", () => {
+  const resolveDevinWorkInstance = (config: Record<string, unknown>) =>
+    resolveProviderInstance(
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          devin_work: {
+            driver: "devin",
+            enabled: true,
+            config,
+          },
+        },
+      },
+      { provider: "devin", instanceId: providerInstanceId("devin_work") },
+    );
+
+  it("passes valid first-class launch options through", () => {
+    const resolved = resolveDevinWorkInstance({
+      binaryPath: "/opt/devin/bin/devin",
+      execution: "cloud",
+      processModel: "daemon",
+      agentType: "review",
+      permissionMode: "accept-edits",
+      sandbox: false,
+      refusalFallback: ["claude-sonnet", "gpt-5.5"],
+      verbosity: "detailed",
+    });
+
+    expect(providerStartOptionsFromInstance(resolved!)?.devin).toEqual({
+      binaryPath: "/opt/devin/bin/devin",
+      execution: "cloud",
+      processModel: "daemon",
+      agentType: "review",
+      permissionMode: "accept-edits",
+      sandbox: false,
+      refusalFallback: ["claude-sonnet", "gpt-5.5"],
+      verbosity: "detailed",
+    });
+  });
+
+  it("materializes when only a first-class launch option is configured", () => {
+    const resolved = resolveDevinWorkInstance({ execution: "cloud" });
+
+    expect(providerStartOptionsFromInstance(resolved!)?.devin).toEqual({ execution: "cloud" });
+  });
+
+  it("drops invalid first-class launch option values", () => {
+    const resolved = resolveDevinWorkInstance({
+      binaryPath: "/opt/devin/bin/devin",
+      execution: "remote",
+      processModel: "thread",
+      agentType: "planner",
+      permissionMode: "ask",
+      sandbox: "true",
+      refusalFallback: "claude-sonnet",
+      verbosity: "trace",
+    });
+
+    expect(providerStartOptionsFromInstance(resolved!)?.devin).toEqual({
+      binaryPath: "/opt/devin/bin/devin",
+    });
+  });
+
+  it("filters unusable refusal fallback entries", () => {
+    const resolved = resolveDevinWorkInstance({
+      refusalFallback: ["", "claude-sonnet", 42, "  ", null, " gpt-5.5 "],
+    });
+
+    expect(providerStartOptionsFromInstance(resolved!)?.devin).toEqual({
+      refusalFallback: ["claude-sonnet", "gpt-5.5"],
+    });
+  });
+
+  it.each([
+    ["empty", {}],
+    [
+      "invalid",
+      {
+        execution: "remote",
+        processModel: "thread",
+        agentType: "planner",
+        permissionMode: "ask",
+        sandbox: "true",
+        refusalFallback: "claude-sonnet",
+        verbosity: "trace",
+      },
+    ],
+  ] as const)("returns undefined when the devin config is %s", (_label, config) => {
+    const resolved = resolveDevinWorkInstance(config);
+
+    expect(providerStartOptionsFromInstance(resolved!)).toBeUndefined();
+  });
+});
+
 describe("providerStartOptionsFromInstance profile directories", () => {
   it.each([
     ["cursor", "CURSOR_CONFIG_DIR"],

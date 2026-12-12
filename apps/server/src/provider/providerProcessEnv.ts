@@ -5,9 +5,19 @@
 
 import { defaultInstanceIdForDriver, type ProviderInstanceId } from "@synara/contracts";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import NodePath from "node:path";
+
+export function fingerprintProviderProcessEnvironment(
+  environment: Readonly<Record<string, string>>,
+): string {
+  const entries = Object.keys(environment)
+    .toSorted()
+    .map((name) => [name, environment[name]]);
+  return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+}
 
 export type ProviderProcessEnvDriver =
   | "cursor"

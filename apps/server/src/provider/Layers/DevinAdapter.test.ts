@@ -4,9 +4,18 @@
 // Layer: Provider adapter tests
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Acp from "@agentclientprotocol/sdk";
-import { RuntimeTaskId, ThreadId, TurnId, type ProviderRuntimeEvent } from "@synara/contracts";
+import {
+  ProviderInstanceId,
+  ProviderRuntimeEvent,
+  RuntimeTaskId,
+  ThreadId,
+  TurnId,
+} from "@synara/contracts";
 import {
   Cause,
   Deferred,
@@ -14,10 +23,12 @@ import {
   Exit,
   Fiber,
   Layer,
+  PubSub,
   Queue,
+  Schema,
   Scope,
-  Semaphore,
   ServiceMap,
+  Sink,
   Stream,
 } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
@@ -29,30 +40,43 @@ import { ServerConfig } from "../../config.ts";
 import * as AcpErrors from "../acp/AcpErrors.ts";
 import type { AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import { AcpSessionRuntime } from "../acp/AcpSessionRuntime.ts";
+import * as DevinPlanFiles from "../acp/DevinPlanFiles.ts";
 import { makeFakeAcpSessionRuntime } from "../acp/testing/fakeAcpSessionRuntime.ts";
 import type { DevinAcpRuntimeInput } from "../acp/DevinAcpSupport.ts";
 import type { AcpParsedSessionEvent, AcpToolCallState } from "../acp/AcpRuntimeModel.ts";
+import { resolveAcpTurnIdleTimeoutMs } from "../acp/AcpTurnIdleWatchdog.ts";
 import {
   AgentGatewayCredentials,
   type AgentGatewayCredentialsShape,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { DevinAdapter } from "../Services/DevinAdapter.ts";
+import { PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY } from "../Services/ProviderAdapter.ts";
 import {
+  applyDevinModelConfigOptions,
   applyDevinSessionConfiguration,
+  buildDevinPromptMeta,
   buildDevinStaticModelDescriptors,
   canRecoverDevinWedge,
   evaluateDevinWedgeSignal,
   makeCachedDevinModelDiscovery,
   mergeDevinModelDescriptors,
   makeDevinAdapterLive,
+  normalizeDevinLiveSessionSelection,
   parseDevinCliModelList,
   pruneDevinToolCallTurnIds,
   resolveDevinOptionalTimeoutMs,
+  resolveDevinLiveSessionModelUid,
   resolveDevinStartModel,
   resolveDevinToolCallUpdatedTurnId,
   resolveRequestedModeId,
   scopeDevinRuntimeItemIdForTurn,
+  takeDevinSynaraHarnessPolicyTextPart,
 } from "./DevinAdapter.ts";
+
+vi.mock("effect", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("effect")>();
+  return { ...actual, PubSub: { ...actual.PubSub, publish: vi.fn(actual.PubSub.publish) } };
+});
 
 const asTurnId = (value: string): TurnId => TurnId.makeUnsafe(value);
 
@@ -141,6 +165,8 @@ function makeEventAcpRuntime(prompt: AcpSessionRuntimeShape["prompt"]) {
         rawPayload: { text },
       }),
     emitAssistantCompleted: (itemId: string) => emit({ _tag: "AssistantItemCompleted", itemId }),
+    emitSessionInfo: (metadata: Record<string, unknown>) =>
+      emit({ _tag: "SessionInfoUpdated", metadata }),
     completeProcessedEvent: () => {
       const processed = pendingCompletions.shift();
       if (processed !== undefined) {
@@ -155,7 +181,7 @@ function advanceTimers(ms: number): Effect.Effect<void> {
 }
 
 function flushTimers(): Effect.Effect<void> {
-  return advanceTimers(0);
+  return vi.isFakeTimers() ? advanceTimers(0) : Effect.void;
 }
 
 function makeDevinAdapterTestLayer(
@@ -196,11 +222,13 @@ interface WedgeRuntimePlan {
 function makeWedgeRuntimeFactory(plan: WedgeRuntimePlan) {
   const promptInputs: Array<string> = [];
   const stderrTaps: Array<(line: string) => void> = [];
+  const launchedAgentTypes: Array<string | undefined> = [];
   let callIndex = 0;
   let promptCallIndex = 0;
   let current: ReturnType<typeof makeEventAcpRuntime> | undefined;
   const makeAcpRuntime = (input: DevinAcpRuntimeInput) => {
     const index = callIndex++;
+    launchedAgentTypes.push(input.devinSettings?.agentType);
     if (plan.failStartAtIndex === index) {
       return Effect.fail(
         new AcpErrors.AcpSpawnError({ command: "devin", cause: new Error("start failed") }),
@@ -226,6 +254,7 @@ function makeWedgeRuntimeFactory(plan: WedgeRuntimePlan) {
     makeAcpRuntime,
     promptInputs,
     stderrTaps,
+    launchedAgentTypes,
     emitToolCall: (...args: Parameters<ReturnType<typeof makeEventAcpRuntime>["emitToolCall"]>) =>
       current!.emitToolCall(...args),
     completeProcessedEvent: () => current!.completeProcessedEvent(),
@@ -369,29 +398,30 @@ describe("Devin wedge auto-recovery", () => {
     vi.useRealTimers();
   });
 
-  it.each(["fiber-interrupt", "cancel-response"] as const)(
-    "recovers a stall-watch wedge with %s: cancels the turn, restarts, and continues",
+  it.each(["fiber-interrupt", "cancel-response", "natural-response"] as const)(
+    "handles a stall-watch recovery with %s",
     async (settlement) => {
       vi.useFakeTimers();
       vi.setSystemTime(1_000);
-      const cancelledResponse = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const promptResponse = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const restarted = settlement !== "natural-response";
       const factory = makeWedgeRuntimeFactory({
         prompts: [
-          () =>
-            settlement === "cancel-response" ? Deferred.await(cancelledResponse) : Effect.never,
+          () => (settlement === "fiber-interrupt" ? Effect.never : Deferred.await(promptResponse)),
           () => Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse),
         ],
         cancel: () =>
-          settlement === "cancel-response"
-            ? Deferred.succeed(cancelledResponse, {
-                stopReason: "cancelled",
-              } as Acp.PromptResponse).pipe(Effect.andThen(flushTimers()))
-            : Effect.void,
+          settlement === "fiber-interrupt"
+            ? Effect.void
+            : Deferred.succeed(promptResponse, {
+                stopReason: restarted ? "cancelled" : "end_turn",
+              }).pipe(Effect.andThen(flushTimers())),
       });
       await Effect.runPromise(
         Effect.gen(function* () {
           const adapter = yield* DevinAdapter;
           const threadId = ThreadId.makeUnsafe("thread-devin-wedge-stall");
+          const providerInstanceId = ProviderInstanceId.makeUnsafe("devin-work");
           const runtimeEvents: Array<{
             type: string;
             turnId?: string | undefined;
@@ -412,33 +442,49 @@ describe("Devin wedge auto-recovery", () => {
           yield* adapter.startSession({
             provider: "devin",
             threadId,
+            providerInstanceId,
             runtimeMode: "full-access",
             cwd: process.cwd(),
+            providerOptions: {
+              devin: {
+                agentType: "review",
+                binaryPath: join(process.cwd(), "missing-devin-binary"),
+              },
+            },
           });
           const wedgedTurn = yield* adapter.sendTurn({
             threadId,
             input: "do the task",
             attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "swe-2.1",
+              options: { modelVariant: "swe-2-1-medium", agentType: "codemap" },
+            },
           });
           yield* flushTimers();
           expect(factory.stderrTaps.length).toBe(1);
           factory.stderrTaps[0]!(STALL_WATCH_LINE);
           yield* advanceThroughRecovery();
-          expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(["do the task", "continue"]);
-          expect(factory.stderrTaps.length).toBe(2);
+          expect(factory.promptInputs.map(stripHarnessPrefix)).toEqual(
+            restarted ? ["do the task", "continue"] : ["do the task"],
+          );
+          expect(factory.stderrTaps.length).toBe(restarted ? 2 : 1);
+          expect(factory.launchedAgentTypes).toEqual(restarted ? ["review", "review"] : ["review"]);
           const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
-          expect(session?.status).toBe("ready");
+          expect(session).toMatchObject({ status: "ready", providerInstanceId, model: "swe-2.1" });
           const warning = runtimeEvents.find((event) => event.type === "runtime.warning");
           expect(String(warning?.payload?.message)).toContain(
             "restarting this session automatically",
           );
           const settled = runtimeEvents.find(
             (event) =>
-              event.type === "turn.completed" &&
-              event.turnId === String(wedgedTurn.turnId) &&
-              event.payload?.state === "cancelled",
+              event.type === "turn.completed" && event.turnId === String(wedgedTurn.turnId),
           );
-          expect(settled?.payload?.stopReason).toBe("synara.devin.wedge-recovery");
+          expect(settled?.payload).toMatchObject({
+            state: restarted ? "cancelled" : "completed",
+            stopReason: restarted ? "synara.devin.wedge-recovery" : "end_turn",
+          });
         }).pipe(Effect.scoped, Effect.provide(makeWedgeTestLayer(factory))),
       );
     },
@@ -982,7 +1028,11 @@ describe("Devin adapter lifecycle", () => {
         expect(acpInput?.clientCapabilities?._meta).toEqual({
           "cognition.ai/subagentSupport": true,
           "cognition.ai/subagentControl": true,
+          "cognition.ai/fastContext": true,
+          "cognition.ai/contextUsage": true,
+          "cognition.ai/sessionStats": true,
         });
+        expect(acpInput?.newSessionMeta).toEqual({ "cognition.ai/persistOnCreate": true });
         expect(acpRequests).toEqual([
           {
             method: "_cognition.ai/subagent/background",
@@ -1470,6 +1520,7 @@ describe("Devin adapter lifecycle", () => {
     const acpRequests: Array<{ method: string; payload: unknown }> = [];
     const runtime = {
       ...eventRuntime.runtime,
+      getModeState: eventRuntime.runtime.getModeState.pipe(Effect.delay(350)),
       request: (method: string, payload: unknown) =>
         Effect.sync(() => {
           acpRequests.push({ method, payload });
@@ -1561,7 +1612,8 @@ describe("Devin adapter lifecycle", () => {
           })
           .pipe(Effect.forkScoped);
         yield* flushTimers();
-        yield* advanceTimers(250);
+        yield* advanceTimers(400);
+        expect(startSession.pollUnsafe()?._tag).toBe("Success");
         yield* Fiber.join(startSession);
         yield* Fiber.join(replayUpdate);
         yield* Fiber.join(replayShellCompletion);
@@ -2022,6 +2074,48 @@ describe("resolveRequestedModeId", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("maps Ask interaction mode to Devin's native ask mode", async () => {
+    await expect(
+      Effect.runPromise(
+        resolveRequestedModeId({
+          modeState: { currentModeId: "accept-edits", availableModes: devin300067Modes },
+          runtimeMode: "approval-required",
+          interactionMode: "ask",
+        }),
+      ),
+    ).resolves.toBe("ask");
+    await expect(
+      Effect.runPromise(
+        resolveRequestedModeId({
+          modeState: { currentModeId: "ask", availableModes: devin300067Modes },
+          runtimeMode: "approval-required",
+          interactionMode: "ask",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(["full-access", "approval-required"] as const)(
+    "requires the explicit Ask mode when the runtime is %s",
+    async (runtimeMode) => {
+      await expect(
+        Effect.runPromise(
+          resolveRequestedModeId({
+            modeState: {
+              currentModeId: "bypass",
+              availableModes: [
+                { id: "bypass", name: "Full Access" },
+                { id: "ask-everytime", name: "Ask Everytime" },
+              ],
+            },
+            runtimeMode,
+            interactionMode: "ask",
+          }),
+        ),
+      ).rejects.toMatchObject({ _tag: "ProviderAdapterValidationError" });
+    },
+  );
+
   it("keeps Plan precedence and rejects unrecognized approval modes", async () => {
     await expect(
       Effect.runPromise(
@@ -2127,6 +2221,33 @@ describe("resolveDevinStartModel", () => {
     expect(model).toBe(expected);
   });
 
+  it("skips discovery when an ordinary spawn variant is already pinned", async () => {
+    const discoverModels = vi.fn(() =>
+      Effect.succeed({
+        models: [
+          {
+            slug: "swe-2.1",
+            name: "SWE 2.1",
+            defaultReasoningEffort: "medium",
+            modelVariants: [{ model: "swe-2-1-medium", reasoningEffort: "medium" }],
+          },
+        ],
+        source: "devin-cli",
+        cached: false,
+      }),
+    );
+    const model = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2.1", options: { modelVariant: " swe-2-1-high " } },
+        discoverModels,
+      }),
+    );
+
+    expect(model).toBe("swe-2-1-high");
+    expect(discoverModels).not.toHaveBeenCalled();
+  });
+
   it("discovers once and caches the next non-web trait selection", async () => {
     let discoveryCalls = 0;
     const cachedFlags: Array<boolean | undefined> = [];
@@ -2150,15 +2271,12 @@ describe("resolveDevinStartModel", () => {
 
     const effectiveModels = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.sync(() => {
-              discoveryCalls += 1;
-              return { models, source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.sync(() => {
+            discoveryCalls += 1;
+            return { models, source: "devin-cli", cached: false };
+          }),
+        );
         const resolve = () =>
           resolveDevinStartModel({
             explicitModel: undefined,
@@ -2176,7 +2294,7 @@ describe("resolveDevinStartModel", () => {
               ),
           });
         return [yield* resolve(), yield* resolve()];
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(1);
@@ -2188,19 +2306,16 @@ describe("resolveDevinStartModel", () => {
     let discoveryCalls = 0;
     const results = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.sync(() => {
-              discoveryCalls += 1;
-              return discoveryCalls === 1
-                ? { models: [], source: "devin.static", cached: false, error: "not ready" }
-                : { models: [], source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.sync(() => {
+            discoveryCalls += 1;
+            return discoveryCalls === 1
+              ? { models: [], source: "devin.static", cached: false, error: "not ready" }
+              : { models: [], source: "devin-cli", cached: false };
+          }),
+        );
         return [yield* discoverModels("devin"), yield* discoverModels("devin")];
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(2);
@@ -2208,31 +2323,82 @@ describe("resolveDevinStartModel", () => {
     expect(results[1]?.error).toBeUndefined();
   });
 
-  it("coalesces concurrent model discovery through the shared lock", async () => {
+  it("coalesces concurrent model discovery for the same profile", async () => {
     let discoveryCalls = 0;
     const results = await Effect.runPromise(
       Effect.gen(function* () {
-        const discoveryLock = yield* Semaphore.make(1);
-        const discoverModels = makeCachedDevinModelDiscovery({
-          discoveryLock,
-          discover: () =>
-            Effect.gen(function* () {
-              discoveryCalls += 1;
-              yield* Effect.sleep(10);
-              return { models: [], source: "devin-cli", cached: false };
-            }),
-        });
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.gen(function* () {
+            discoveryCalls += 1;
+            yield* Effect.sleep(10);
+            return { models: [], source: "devin-cli", cached: false };
+          }),
+        );
         return yield* Effect.all([discoverModels("devin"), discoverModels("devin")], {
           concurrency: "unbounded",
         });
-      }),
+      }).pipe(Effect.scoped),
     );
 
     expect(discoveryCalls).toBe(1);
     expect(results.map((result) => result.cached)).toEqual([false, true]);
   });
 
-  it("does not discover models when no trait needs resolution", async () => {
+  it("shares a completed model refresh with a queued refresh for the same profile", async () => {
+    let calls = 0;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const discoverModels = yield* makeCachedDevinModelDiscovery(() =>
+          Effect.gen(function* () {
+            const id = ++calls;
+            if (id === 2) {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+            }
+            return { models: [{ slug: `fixture-${id}`, name: "Fixture" }], source: "devin-cli" };
+          }),
+        );
+        yield* discoverModels("/fixture/devin");
+        const refresh = discoverModels("/fixture/devin", { forceReload: true });
+        const first = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(started);
+        const second = yield* refresh.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+
+        const result = yield* Fiber.join(first);
+        expect(result.models[0]?.slug).toBe("fixture-2");
+        expect(yield* Fiber.join(second)).toEqual({ ...result, cached: true });
+      }).pipe(Effect.scoped),
+    );
+    expect(calls).toBe(2);
+  });
+
+  it("lists models for a second profile while the first profile is stalled", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const discoverModels = yield* makeCachedDevinModelDiscovery((_binary, environment) =>
+          environment?.DEVIN_TEST_PROFILE === "first"
+            ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ models: [], source: "devin-cli", cached: false }),
+        );
+        yield* discoverModels("devin", {
+          instanceId: "first",
+          environment: { DEVIN_TEST_PROFILE: "first" },
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(firstStarted);
+        return yield* discoverModels("devin", {
+          instanceId: "second",
+          environment: { DEVIN_TEST_PROFILE: "second" },
+        }).pipe(Effect.timeout("2 seconds"));
+      }).pipe(Effect.scoped),
+    );
+    expect(result).toMatchObject({ source: "devin-cli", cached: false });
+  });
+
+  it("falls back to the bare selection when discovery finds no matching family", async () => {
     let discoveryCalls = 0;
     const effectiveModel = await Effect.runPromise(
       resolveDevinStartModel({
@@ -2245,8 +2411,68 @@ describe("resolveDevinStartModel", () => {
       }),
     );
 
-    expect(discoveryCalls).toBe(0);
+    expect(discoveryCalls).toBe(1);
     expect(effectiveModel).toBe("gpt-5.6-sol");
+  });
+
+  it("resolves a traitless selection to the family default variant uid", async () => {
+    // Production regression: picking swe-2-flash without touching the effort
+    // axis persists no explicit trait, and the resolver short-circuited to the
+    // bare family slug — which the live session config enum rejects because
+    // only compound '<family>-<effort>' uids are valid values.
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2-flash" },
+        discoverModels: () =>
+          Effect.succeed({
+            source: "devin-cli",
+            cached: false,
+            models: [
+              {
+                slug: "swe-2-flash",
+                name: "SWE 2 Flash",
+                defaultReasoningEffort: "medium",
+                modelVariants: [
+                  { model: "swe-2-flash-medium", reasoningEffort: "medium" },
+                  { model: "swe-2-flash-max", reasoningEffort: "high" },
+                ],
+              },
+            ],
+          }),
+      }),
+    );
+
+    expect(effectiveModel).toBe("swe-2-flash-medium");
+  });
+
+  it("keeps bare family ids for variantless families even with discovery", async () => {
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "glm-5-2" },
+        discoverModels: () =>
+          Effect.succeed({
+            source: "devin-cli",
+            cached: false,
+            models: [{ slug: "glm-5-2", name: "GLM 5.2" }],
+          }),
+      }),
+    );
+
+    expect(effectiveModel).toBe("glm-5-2");
+  });
+
+  it("falls back to the bare selection when discovery fails and no trait needs resolution", async () => {
+    const effectiveModel = await Effect.runPromise(
+      resolveDevinStartModel({
+        explicitModel: undefined,
+        modelSelection: { model: "swe-2-flash" },
+        discoverModels: () => Effect.fail(new Error("discovery unavailable")),
+      }),
+    );
+
+    expect(effectiveModel).toBe("swe-2-flash");
   });
 
   it("rejects requested traits that have no concrete model variant", async () => {
@@ -2311,6 +2537,182 @@ describe("resolveDevinStartModel", () => {
   });
 });
 
+describe("resolveDevinLiveSessionModelUid", () => {
+  // Shape mirrors the enum a live `devin acp` session advertises in its
+  // `model` config option (devin binary v3000.15.x): one `-medium` entry per
+  // family, a few bare uids, tier-baked exceptions, never a `-low` effort
+  // suffix — effort lives in the separate `thought_level` axis.
+  const LIVE_ENUM = [
+    "adaptive",
+    "swe-2-1-medium",
+    "swe-2-high",
+    "swe-2-flash-medium",
+    "claude-opus-5-5-medium",
+    "gpt-5-6-sol-medium",
+    "gpt-5-6-sol-high",
+    "glm-5-2",
+    "kimi-k2-6",
+    "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium",
+    "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+  ];
+
+  it("resolves a sparse selection to the family's -medium enum entry", () => {
+    // The production failure: picking swe-2-flash without touching effort
+    // sent bare 'swe-2-flash', which the live enum rejects.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2-flash" },
+      }),
+    ).toBe("swe-2-flash-medium");
+  });
+
+  it("normalizes dotted canonical slugs to dash-form uids", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2.1" },
+      }),
+    ).toBe("swe-2-1-medium");
+  });
+
+  it("never composes reasoning effort into the uid", () => {
+    // Regression for the live rejection of 'swe-2-1-low': effort is the
+    // separate thought_level axis, not part of the model uid.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2.1", options: { reasoningEffort: "low" } },
+      }),
+    ).toBe("swe-2-1-medium");
+  });
+
+  it("prefers an exact bare uid over suffix expansion", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "glm-5-2" },
+      }),
+    ).toBe("glm-5-2");
+  });
+
+  it("falls back to the shortest family entry when no bare or -medium uid exists", () => {
+    // 'swe-2' has neither a bare uid nor '-medium'; its own entry is the
+    // tier-baked 'swe-2-high', and deeper sub-families ('swe-2-1-medium',
+    // 'swe-2-flash-medium') must not capture the match.
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "swe-2" },
+      }),
+    ).toBe("swe-2-high");
+  });
+
+  it("honors an explicit variant pin present in the enum", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "gpt-5.6-sol", options: { modelVariant: "gpt-5-6-sol-high" } },
+      }),
+    ).toBe("gpt-5-6-sol-high");
+  });
+
+  it("falls through to family resolution when the pinned variant is absent", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "gpt-5.6-sol", options: { modelVariant: "gpt-5-6-sol-max" } },
+      }),
+    ).toBe("gpt-5-6-sol-medium");
+  });
+
+  it("honors an exact fusion pin", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: {
+          model: "fusion",
+          options: { modelVariant: "fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium" },
+        },
+      }),
+    ).toBe("fusion-claude-opus-5-5-medium-sidekick-swe-2-1-medium");
+  });
+
+  it("canonicalizes a legacy fusion matrix pin instead of falling back to another pairing", () => {
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: {
+        model: "fusion",
+        options: {
+          modelVariant: "fusion-gpt-6-2-astra-high-fast-sidekick-gpt-6-luna-high",
+        },
+      },
+    });
+
+    expect(selection).toEqual({
+      model: "fusion",
+      options: {
+        modelVariant: "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+        reasoningEffort: "high",
+        speed: "ultrafast",
+      },
+    });
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBe(
+      "fusion-gpt-6-2-astra-high-sidekick-gpt-6-luna-high",
+    );
+  });
+
+  it("fails closed for a fusion pin whose pair is absent instead of choosing another pair", () => {
+    const modelVariant = "fusion-claude-fable-5-2-medium-fast-sidekick-gpt-6-luna-high";
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: { model: "fusion", options: { modelVariant } },
+    });
+    expect(selection.options?.modelVariant).toBe(modelVariant);
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBeUndefined();
+  });
+
+  it("resolves a concrete legacy model id to its live family uid", () => {
+    const selection = normalizeDevinLiveSessionSelection({
+      enumValues: LIVE_ENUM,
+      selection: { model: "gpt-5.6-sol-low-priority" },
+    });
+
+    expect(selection).toEqual({
+      model: "gpt-5-6-sol",
+      options: { reasoningEffort: "low", fastMode: true },
+    });
+    expect(resolveDevinLiveSessionModelUid({ enumValues: LIVE_ENUM, selection })).toBe(
+      "gpt-5-6-sol-medium",
+    );
+  });
+
+  it("returns undefined for a family the session does not offer", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: LIVE_ENUM,
+        selection: { model: "nonexistent-family-9" },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined for an empty enum", () => {
+    expect(
+      resolveDevinLiveSessionModelUid({
+        enumValues: [],
+        selection: { model: "swe-2-flash" },
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("buildDevinPromptMeta", () => {
+  it("maps plan to plan and default to agent", () => {
+    expect(buildDevinPromptMeta("plan")).toEqual({ mode: "plan" });
+    expect(buildDevinPromptMeta("default")).toEqual({ mode: "agent" });
+  });
+});
+
 describe("buildDevinStaticModelDescriptors", () => {
   it("advertises SWE fast mode with concrete resolvable variants", () => {
     const descriptors = buildDevinStaticModelDescriptors();
@@ -2325,6 +2727,58 @@ describe("buildDevinStaticModelDescriptors", () => {
 });
 
 describe("Devin CLI model discovery", () => {
+  it("honors a manual refresh without replacing the last catalog on error", async () => {
+    let spawns = 0;
+    const spawner = ChildProcessSpawner.make(() => {
+      const call = ++spawns;
+      const failed = call === 3;
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(failed ? 1 : 0)),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          stdout: Stream.make(
+            new TextEncoder().encode(
+              JSON.stringify({ families: [{ slug: `fixture-${call}`, name: "Fixture" }] }),
+            ),
+          ),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      );
+    });
+    const layer = makeDevinAdapterLive().pipe(
+      Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-model-refresh-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const input = { provider: "devin", binaryPath: "/fixture/devin" } as const;
+        const first = yield* adapter.listModels!(input);
+        expect(first.models[0]?.slug).toBe("fixture-1");
+        expect(yield* adapter.listModels!({ ...input, refresh: "if-stale" })).toEqual({
+          ...first,
+          cached: true,
+        });
+
+        const refreshed = yield* adapter.listModels!({ ...input, refresh: "now" });
+        expect(refreshed.models[0]?.slug).toBe("fixture-2");
+        expect(refreshed.cached).toBe(false);
+
+        const failed = yield* adapter.listModels!({ ...input, refresh: "now" });
+        expect(failed).toMatchObject({ source: "devin.static", error: expect.any(String) });
+        expect(yield* adapter.listModels!(input)).toEqual({ ...refreshed, cached: true });
+        expect(spawns).toBe(3);
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
   it("publishes reasoning, fast, context, and concrete variant metadata", () => {
     const models = parseDevinCliModelList(
       JSON.stringify({
@@ -2377,6 +2831,7 @@ describe("Devin CLI model discovery", () => {
     expect(model.contextWindowOptions?.map((option) => option.value)).toEqual(["200k", "1m"]);
     expect(model.modelVariants).toContainEqual({
       model: "gpt-5-6-sol-medium-priority",
+      label: "GPT-5.6 Sol Medium Priority",
       reasoningEffort: "medium",
       contextWindow: "1m",
       fastMode: true,
@@ -2456,11 +2911,13 @@ describe("Devin CLI model discovery", () => {
     expect(model.contextWindowOptions?.map((option) => option.value)).toEqual(["200k", "1m"]);
     expect(model.modelVariants).toContainEqual({
       model: "claude-opus-4-6-thinking-1m",
+      label: "Claude Opus 4.6 Thinking 1M",
       contextWindow: "1m",
       thinking: true,
     });
     expect(model.modelVariants).toContainEqual({
       model: "claude-opus-4-6",
+      label: "Claude Opus 4.6",
       contextWindow: "200k",
       thinking: false,
     });
@@ -2614,6 +3071,22 @@ describe("Devin startup timeout recovery", () => {
 describe("Devin stale resume classification", () => {
   it.each([
     {
+      name: "native session not found",
+      resume: true,
+      code: -32016,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "session_not_found", "cognition.ai/retryable": false },
+      recoverable: true,
+    },
+    {
+      name: "unrelated native request rejection",
+      resume: true,
+      code: -32016,
+      message: "Session not found",
+      data: { "cognition.ai/errorKind": "permission_denied", "cognition.ai/retryable": false },
+      recoverable: false,
+    },
+    {
       name: "exact resume rejection",
       resume: true,
       message: "Failed to load session data",
@@ -2647,7 +3120,11 @@ describe("Devin stale resume classification", () => {
   ])("classifies $name without leaving a live session", async (testCase) => {
     const cause = testCase.transport
       ? new AcpTransportError({ detail: testCase.message, cause: new Error(testCase.message) })
-      : new AcpRequestError({ code: -32603, errorMessage: testCase.message });
+      : new AcpRequestError({
+          code: testCase.code ?? -32603,
+          errorMessage: testCase.message,
+          data: testCase.data,
+        });
     const runtime = { ...makeLifecycleAcpRuntime(), start: () => Effect.fail(cause) };
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -2677,15 +3154,56 @@ describe("Devin stale resume classification", () => {
 
 describe("Devin resume model pinning", () => {
   const sessionId = "devin-test-session";
-  const startWith = (input: { resumeCursor?: unknown; modelVariant?: string }) => {
-    const spawns: Array<Pick<DevinAcpRuntimeInput, "devinSettings" | "resumeSessionId">> = [];
+  const startWith = (input: {
+    resumeCursor?: unknown;
+    modelVariant?: string;
+    selectedModel?: string;
+    liveModel?: string;
+    liveModelConfigId?: string;
+    liveModelValues?: ReadonlyArray<string>;
+    agentType?: "review" | "codemap";
+    execution?: "cloud";
+    additionalDirectories?: ReadonlyArray<string>;
+  }) => {
+    const spawns: Array<
+      Pick<
+        DevinAcpRuntimeInput,
+        "devinSettings" | "resumeSessionId" | "additionalDirectories" | "newSessionMeta"
+      >
+    > = [];
     const layer = makeDevinAdapterLive(
       {},
       {
         makeAcpRuntime: (runtimeInput) =>
           Effect.sync(() => {
             spawns.push(runtimeInput);
-            return makeLifecycleAcpRuntime();
+            const runtime = makeLifecycleAcpRuntime();
+            const liveModel = input.liveModel;
+            if (liveModel === undefined) return runtime;
+            const configOptions = [
+              {
+                id: input.liveModelConfigId ?? "model",
+                ...(input.liveModelConfigId ? { category: "model" as const } : {}),
+                type: "select" as const,
+                name: "Model",
+                currentValue: liveModel,
+                options: (input.liveModelValues ?? [liveModel]).map((value) => ({
+                  value,
+                  name: value,
+                })),
+              },
+            ] satisfies ReadonlyArray<Acp.SessionConfigOption>;
+            return {
+              ...runtime,
+              start: () =>
+                runtime.start().pipe(
+                  Effect.map((started) => ({
+                    ...started,
+                    sessionSetupResult: { ...started.sessionSetupResult, configOptions },
+                  })),
+                ),
+              getConfigOptions: Effect.succeed(configOptions),
+            };
           }),
         timeouts: { turnIdleMs: 30, toolIdleMs: 60 },
       },
@@ -2707,12 +3225,25 @@ describe("Devin resume model pinning", () => {
               ? {
                   modelSelection: {
                     provider: "devin",
-                    model: "gpt-6-astra",
+                    model: input.selectedModel ?? "gpt-6-astra",
                     options: { modelVariant: input.modelVariant },
                   },
                 }
               : {}),
             ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+            ...(input.execution || input.agentType
+              ? {
+                  providerOptions: {
+                    devin: {
+                      ...(input.execution ? { execution: input.execution } : {}),
+                      ...(input.agentType ? { agentType: input.agentType } : {}),
+                    },
+                  },
+                }
+              : {}),
+            ...(input.additionalDirectories
+              ? { additionalDirectories: input.additionalDirectories }
+              : {}),
           })
           .pipe(Effect.result);
         const live = yield* adapter.hasSession(threadId);
@@ -2767,11 +3298,494 @@ describe("Devin resume model pinning", () => {
   });
 
   it("keeps reloading a legacy cursor when no model is requested", async () => {
+    const additionalDirectories = [tmpdir()];
     const { result, spawns } = await startWith({
       resumeCursor: { schemaVersion: 1, sessionId },
+      additionalDirectories,
     });
     expect(result._tag).toBe("Success");
     expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    expect(spawns[0]?.additionalDirectories).toEqual(additionalDirectories);
+  });
+
+  it.each([undefined, "provider-model"])(
+    "keeps a confirmed model alias on resume (config ID=%s)",
+    async (liveModelConfigId) => {
+      const model = {
+        selectedModel: "swe-2.1",
+        modelVariant: "swe-2-1-high",
+        liveModel: "swe-2-1-medium",
+        ...(liveModelConfigId ? { liveModelConfigId } : {}),
+      };
+      const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
+      const fresh = await startWith(model);
+      expect(fresh.result._tag).toBe("Success");
+      if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
+      expect(fresh.result.success).toMatchObject({ model: "swe-2.1", resumeCursor });
+      expect(fresh.spawns[0]?.devinSettings?.model).toBe("swe-2-1-high");
+      const { result, spawns } = await startWith({
+        ...model,
+        resumeCursor: fresh.result.success.resumeCursor,
+      });
+      expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
+      expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    },
+  );
+
+  it("rejects a possible alias when native ACP reports a different model", async () => {
+    const { result, live } = await startWith({
+      selectedModel: "swe-2.1",
+      modelVariant: "swe-2-1-high",
+      liveModel: "swe-2-flash-medium",
+      resumeCursor: { schemaVersion: 1, sessionId, model: "swe-2-1-medium" },
+    });
+    expect(result._tag === "Failure" && result.failure).toMatchObject({
+      reason: "resume-state-unavailable",
+    });
+    expect(live).toBe(false);
+  });
+
+  it("retains the explicitly requested review agent type across local resume", async () => {
+    const fresh = await startWith({ agentType: "review" });
+    if (fresh.result._tag !== "Success") throw new Error("Expected a fresh Devin session");
+    expect(fresh.result.success.resumeCursor).toEqual({
+      schemaVersion: 1,
+      sessionId,
+      agentType: "review",
+    });
+
+    const resumed = await startWith({
+      agentType: "codemap",
+      resumeCursor: fresh.result.success.resumeCursor,
+    });
+    expect(resumed.result._tag).toBe("Success");
+    expect(resumed.spawns[0]).toMatchObject({
+      resumeSessionId: sessionId,
+      devinSettings: { agentType: "review" },
+    });
+  });
+
+  it("ignores a cursor agent type that Devin does not support", async () => {
+    const { result, spawns } = await startWith({
+      agentType: "codemap",
+      resumeCursor: { schemaVersion: 1, sessionId, agentType: "unknown" },
+    });
+    expect(result._tag).toBe("Success");
+    expect(spawns[0]?.devinSettings?.agentType).toBe("codemap");
+  });
+
+  it("preserves cloud resume even when a local spawn UID would differ", async () => {
+    const resumeCursor = { schemaVersion: 1, sessionId, model: "swe-2-1-medium" };
+    const { result, spawns } = await startWith({
+      execution: "cloud",
+      selectedModel: "swe-2-flash",
+      modelVariant: "swe-2-flash-high",
+      resumeCursor: { ...resumeCursor, agentType: "review" },
+      additionalDirectories: [tmpdir()],
+    });
+    expect(result._tag === "Success" && result.success.resumeCursor).toEqual(resumeCursor);
+    expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    expect(spawns[0]?.devinSettings?.model).toBeUndefined();
+    expect(spawns[0]?.devinSettings?.agentType).toBeUndefined();
+    expect(spawns[0]?.additionalDirectories).toBeUndefined();
+    expect(spawns[0]?.newSessionMeta).toBeUndefined();
+  });
+
+  it("records the Cloud model reported at creation without any model choices or prompt", async () => {
+    const { result } = await startWith({
+      execution: "cloud",
+      liveModel: "cloud-default",
+      liveModelConfigId: "provider-model",
+      liveModelValues: [],
+    });
+    expect(result._tag === "Success" && result.success.resumeCursor).toEqual({
+      schemaVersion: 1,
+      sessionId,
+      model: "cloud-default",
+    });
+  });
+
+  it.each(["cloud-current", ""])(
+    "uses the Cloud model reported at resume instead of the saved model (%j)",
+    async (liveModel) => {
+      const { result, spawns } = await startWith({
+        execution: "cloud",
+        liveModel,
+        liveModelValues: [],
+        resumeCursor: { schemaVersion: 1, sessionId, model: "cloud-previous" },
+      });
+      expect(result._tag === "Success" && result.success.resumeCursor).toEqual({
+        schemaVersion: 1,
+        sessionId,
+        ...(liveModel === "" ? {} : { model: liveModel }),
+      });
+      expect(spawns.map((spawn) => spawn.resumeSessionId)).toEqual([sessionId]);
+    },
+  );
+});
+
+describe("Devin sandbox and discovery settings forwarding", () => {
+  const captureSpawnsLayer = (
+    spawns: Array<Pick<DevinAcpRuntimeInput, "devinSettings">>,
+    adapterSettings: Parameters<typeof makeDevinAdapterLive>[0] = {},
+  ) =>
+    makeDevinAdapterLive(adapterSettings, {
+      makeAcpRuntime: (runtimeInput) =>
+        Effect.sync(() => {
+          spawns.push(runtimeInput);
+          return makeLifecycleAcpRuntime();
+        }),
+      timeouts: { turnIdleMs: 30, toolIdleMs: 60 },
+    }).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-sandbox-fwd-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+  const startSessionCapturingSpawn = (input: {
+    readonly adapterSettings?: Parameters<typeof makeDevinAdapterLive>[0];
+    readonly providerOptions?: { readonly devin: { readonly sandbox: boolean } };
+  }) => {
+    const spawns: Array<Pick<DevinAcpRuntimeInput, "devinSettings">> = [];
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-sandbox-forwarding");
+        const result = yield* adapter
+          .startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            ...(input.providerOptions !== undefined
+              ? { providerOptions: input.providerOptions }
+              : {}),
+          })
+          .pipe(Effect.result);
+        yield* adapter.stopAll();
+        return { result, spawns };
+      }).pipe(Effect.provide(captureSpawnsLayer(spawns, input.adapterSettings ?? {}))),
+    );
+  };
+
+  it("forwards an explicit sandbox: false instead of dropping it", async () => {
+    const { result, spawns } = await startSessionCapturingSpawn({
+      providerOptions: { devin: { sandbox: false } },
+    });
+
+    expect(result._tag).toBe("Success");
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]?.devinSettings?.sandbox).toBe(false);
+  });
+
+  it("inherits the adapter-level devinSettings.sandbox when provider options leave it unset", async () => {
+    const { result, spawns } = await startSessionCapturingSpawn({
+      adapterSettings: { sandbox: true },
+    });
+
+    expect(result._tag).toBe("Success");
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]?.devinSettings?.sandbox).toBe(true);
+  });
+
+  it("lets an explicit provider sandbox win over the adapter-level setting", async () => {
+    const { result, spawns } = await startSessionCapturingSpawn({
+      adapterSettings: { sandbox: true },
+      providerOptions: { devin: { sandbox: false } },
+    });
+
+    expect(result._tag).toBe("Success");
+    expect(spawns[0]?.devinSettings?.sandbox).toBe(false);
+  });
+
+  it("spawns command discovery in-process and merges adapter and input environments", async () => {
+    const spawns: Array<Pick<DevinAcpRuntimeInput, "devinSettings">> = [];
+    const layer = captureSpawnsLayer(spawns, {
+      environment: {
+        ADAPTER_ONLY: "adapter-value",
+        SHARED_KEY: "adapter-shared",
+        WINDSURF_API_KEY: "adapter-fixture-key",
+        WINDSURF_API_SERVER_URL: "https://default.example.test",
+      },
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        if (!adapter.listCommands) {
+          return yield* Effect.die("expected Devin adapter to expose listCommands");
+        }
+        const input = {
+          provider: "devin",
+          cwd: process.cwd(),
+          environment: {
+            INPUT_ONLY: "input-value",
+            SHARED_KEY: "input-shared",
+            DEVIN_API_KEY: "profile-fixture-key",
+          },
+        } as const;
+        const commands = yield* adapter.listCommands(input);
+        const next = yield* adapter.listCommands(input);
+        expect(next.cached).toBe(false);
+        yield* adapter.stopAll();
+        return commands;
+      }).pipe(Effect.provide(layer)),
+    );
+
+    expect(spawns).toHaveLength(2);
+    const settings = spawns[0]?.devinSettings;
+    expect(settings?.processModel).toBe("in-process");
+    expect(settings?.environment).toEqual({
+      ADAPTER_ONLY: "adapter-value",
+      INPUT_ONLY: "input-value",
+      SHARED_KEY: "input-shared",
+      DEVIN_API_KEY: "profile-fixture-key",
+    });
+    expect(result.source).toBe("devin-acp");
+  });
+
+  it("can resolve the model catalog while command discovery is still starting", async () => {
+    const starting = Effect.runSync(Deferred.make<void>());
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: () =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            start: () => Deferred.succeed(starting, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "devin-discovery-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        yield* adapter.listCommands!({ provider: "devin", cwd: process.cwd() }).pipe(
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(starting);
+        const inventory = yield* adapter.listModels!({
+          provider: "devin",
+          binaryPath: join(process.cwd(), "missing-devin-binary"),
+        }).pipe(Effect.timeout(2_000));
+        expect(inventory.source).toBe("devin.static");
+        expect(inventory.models.length).toBeGreaterThan(0);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
+
+  it.each([
+    { execution: undefined, otherExecution: "cloud" as const },
+    { execution: "cloud" as const, otherExecution: undefined },
+  ])(
+    "uses live Devin commands only for the matching account and execution ($execution)",
+    async ({ execution, otherExecution }) => {
+      let starts = 0;
+      const executions: Array<DevinAcpRuntimeInput["devinSettings"]> = [];
+      const layer = makeDevinAdapterLive(
+        {},
+        {
+          makeAcpRuntime: ({ devinSettings }) =>
+            Effect.sync(() => {
+              executions.push(devinSettings);
+              starts++;
+              return {
+                ...makeLifecycleAcpRuntime(),
+                getAvailableCommands: Effect.succeed([
+                  { name: starts === 1 ? "recap" : "share", description: "Native command" },
+                ]),
+              };
+            }),
+        },
+      ).pipe(
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "devin-live-commands-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("devin-live-commands");
+          const instanceId = ProviderInstanceId.makeUnsafe("devin-work");
+          const cwd = process.cwd();
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            cwd,
+            providerInstanceId: instanceId,
+            runtimeMode: "full-access",
+            ...(execution === undefined ? {} : { providerOptions: { devin: { execution } } }),
+          });
+          const request = { provider: "devin" as const, cwd, threadId, instanceId };
+          const commands = yield* adapter.listCommands!({
+            ...request,
+            ...(execution === undefined ? {} : { execution }),
+          });
+          expect(commands.commands.map((command) => command.name)).toEqual(["recap"]);
+          expect(starts).toBe(1);
+          const otherTarget = {
+            ...request,
+            ...(otherExecution === undefined ? {} : { execution: otherExecution }),
+          };
+          const differentExecution = yield* adapter.listCommands!(otherTarget);
+          expect(differentExecution.commands.map((command) => command.name)).toEqual(["share"]);
+          expect(starts).toBe(2);
+          expect(executions[1]?.execution).toBeUndefined();
+          const repeated = yield* adapter.listCommands!(otherTarget);
+          expect(repeated).toMatchObject({ commands: [{ name: "share" }], cached: true });
+          expect(starts).toBe(2);
+          const differentAccount = yield* adapter.listCommands!({
+            provider: "devin",
+            cwd,
+            threadId,
+          });
+          expect(differentAccount.commands.map((command) => command.name)).toEqual(["share"]);
+          expect(starts).toBe(3);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    },
+  );
+
+  it("keeps command catalogs separate for environment values with the same legacy hash", async () => {
+    const firstScope = "fixture-1pklqcv";
+    const secondScope = "fixture-1hx5apc";
+    const cwd = process.cwd();
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: ({ devinSettings }) =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            getAvailableCommands: Effect.succeed([
+              {
+                name:
+                  devinSettings?.environment?.DEVIN_TEST_SCOPE === firstScope ? "recap" : "share",
+                description: "Native command",
+              },
+            ]),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(ServerConfig.layerTest(cwd, { prefix: "devin-command-env-key-" })),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        for (const [scope, name] of [
+          [firstScope, "recap"],
+          [secondScope, "share"],
+        ] as const) {
+          const result = yield* adapter.listCommands!({
+            provider: "devin",
+            cwd,
+            environment: { DEVIN_TEST_SCOPE: scope },
+          });
+          expect(result.commands.map((command) => command.name)).toEqual([name]);
+          expect(result.cached).toBe(false);
+        }
+      }).pipe(Effect.provide(layer)),
+    );
+  });
+
+  it("shares concurrent command probes for one workspace without blocking another", async () => {
+    const pending = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    const firstCwd = process.cwd();
+    const secondCwd = tmpdir();
+    const spawns: string[] = [];
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: ({ cwd }) =>
+          Effect.sync(() => {
+            spawns.push(cwd);
+            const runtime = makeLifecycleAcpRuntime();
+            return {
+              ...runtime,
+              start: () =>
+                cwd === firstCwd
+                  ? Deferred.succeed(pending, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.andThen(runtime.start()),
+                    )
+                  : runtime.start(),
+              getAvailableCommands: Effect.succeed([
+                { name: cwd === firstCwd ? "recap" : "share", description: "Native command" },
+              ]),
+            };
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(firstCwd, { prefix: "devin-concurrent-commands-" }),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const input = { provider: "devin", cwd: firstCwd } as const;
+        const first = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+        yield* Deferred.await(pending);
+        const duplicate = yield* adapter.listCommands!(input).pipe(Effect.forkScoped);
+        const other = yield* adapter.listCommands!({ ...input, cwd: secondCwd }).pipe(
+          Effect.timeout("2 seconds"),
+        );
+        expect(other.commands.map(({ name }) => name)).toEqual(["share"]);
+        expect(spawns).toEqual([firstCwd, secondCwd]);
+
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(first);
+        expect(result.commands.map(({ name }) => name)).toEqual(["recap"]);
+        expect(result.cached).toBe(false);
+        expect(yield* Fiber.join(duplicate)).toEqual({ ...result, cached: true });
+        expect(yield* adapter.listCommands!(input)).toEqual({ ...result, cached: true });
+        expect(spawns).toEqual([firstCwd, secondCwd]);
+
+        expect(yield* adapter.listCommands!({ ...input, forceReload: true })).toEqual(result);
+        expect(spawns).toEqual([firstCwd, secondCwd, firstCwd]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
+
+  it("waits for the ACP command announcement after an empty initial snapshot", async () => {
+    const waiting = Effect.runSync(Deferred.make<void>());
+    const announced = Effect.runSync(Deferred.make<ReadonlyArray<Acp.AvailableCommand>>());
+    const layer = makeDevinAdapterLive(
+      {},
+      {
+        makeAcpRuntime: () =>
+          Effect.succeed({
+            ...makeLifecycleAcpRuntime(),
+            awaitAvailableCommands: Deferred.succeed(waiting, undefined).pipe(
+              Effect.andThen(Deferred.await(announced)),
+            ),
+          }),
+      },
+    ).pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "devin-command-announce-" }),
+      ),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const listing = yield* adapter.listCommands!({
+          provider: "devin",
+          cwd: process.cwd(),
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(waiting);
+        yield* Deferred.succeed(announced, [
+          { name: "recap", description: "Summarize the session" },
+        ]);
+        const result = yield* Fiber.join(listing);
+        expect(result.commands.map(({ name }) => name)).toEqual(["recap"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
   });
 });
 
@@ -4079,6 +5093,98 @@ it("keeps a background child's launch permission policy after its parent settles
     ),
   );
 });
+
+it("declines late child approvals and elicitation when a Devin session times out", async () => {
+  const threadId = ThreadId.makeUnsafe("child-requests-after-timeout");
+  const handles = makePermissionRuntime();
+  const elicitation = Effect.runSync(
+    Deferred.make<Parameters<AcpSessionRuntimeShape["handleElicitation"]>[0]>(),
+  );
+  const publishing = Effect.runSync(Deferred.make<void>());
+  const release = Effect.runSync(Deferred.make<void>());
+  const originalPublish = vi.mocked(PubSub.publish).getMockImplementation()!;
+  const publish = vi.spyOn(PubSub, "publish").mockImplementation((pubsub, event) => {
+    const runtimeEvent = event as ProviderRuntimeEvent;
+    return runtimeEvent.threadId === threadId && runtimeEvent.type === "turn.completed"
+      ? Deferred.succeed(publishing, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(originalPublish(pubsub, event)),
+        )
+      : originalPublish(pubsub, event);
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const completed = yield* Deferred.make<void>();
+        const questionsOpened = yield* Queue.unbounded<void>();
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => {
+            if (event.type === "turn.completed") return Deferred.succeed(completed, undefined);
+            if (event.type === "user-input.requested")
+              return Queue.offer(questionsOpened, undefined);
+            return Effect.void;
+          }),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* adapter.startSession({ provider: "devin", threadId, runtimeMode: "full-access" });
+        const ask = yield* Deferred.await(elicitation);
+        yield* adapter.sendTurn({ threadId, input: "launch", attachments: [] });
+        yield* handles.emitToolCall("launch", "inProgress", {
+          metadata: { "cognition.ai/subagent_started": { agentId: "child", isBackground: true } },
+        });
+        const childMeta = { "cognition.ai/subagent_context": { parentAgentId: "child" } };
+        const requestFromChild = () =>
+          Effect.all({
+            approval: handles.requestPermission(
+              makePermissionParams("child-tool", { _meta: childMeta }),
+            ),
+            answer: Effect.raceFirst(
+              ask({
+                mode: "form",
+                sessionId: "devin-test-session",
+                message: "Choose an option",
+                requestedSchema: { type: "object", properties: { choice: { type: "string" } } },
+                _meta: childMeta,
+              }),
+              Queue.take(questionsOpened).pipe(Effect.as("unexpected user-input event")),
+            ),
+          });
+        clock.mockReturnValue(Date.now() + 120);
+        yield* Deferred.await(publishing);
+        const whilePublishing = yield* requestFromChild();
+        yield* Deferred.succeed(release, undefined);
+        yield* Deferred.await(completed);
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        const afterAdmission = yield* requestFromChild();
+        const declined = {
+          approval: { outcome: { outcome: "cancelled" } },
+          answer: { action: "decline" },
+        };
+        expect([whilePublishing, afterAdmission]).toEqual([declined, declined]);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(release, undefined)),
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            {
+              ...handles.runtime,
+              handleElicitation: (handler) =>
+                Deferred.succeed(elicitation, handler).pipe(Effect.asVoid),
+            },
+            handles.completeProcessedEvent,
+          ),
+        ),
+      ),
+    );
+  } finally {
+    clock.mockRestore();
+    publish.mockRestore();
+  }
+});
+
 it("cancels a stopped child's pending approval without cancelling its parent request", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(1000);
@@ -4551,4 +5657,2477 @@ it("marks all owned descendants locally stopped and preserves their reconciliati
       ),
     ),
   );
+});
+
+// ---------------------------------------------------------------------------
+// Proposed plans, live in-session model switch, and native turn steering.
+// ---------------------------------------------------------------------------
+
+interface DevinFeatureRuntimeOptions {
+  readonly prompt?: AcpSessionRuntimeShape["prompt"];
+  readonly setModel?: (model: string) => Effect.Effect<void, AcpErrors.AcpError>;
+  readonly initializeResult?: Acp.InitializeResponse;
+  readonly sessionSetupMeta?: Record<string, unknown>;
+  readonly configOptions?: ReadonlyArray<Acp.SessionConfigOption>;
+}
+
+interface DevinFeatureRuntimeCall {
+  readonly method: "prompt" | "setModel";
+  readonly model?: string;
+  readonly payload?: Omit<Acp.PromptRequest, "sessionId">;
+  readonly options?: { readonly continueActiveTurn?: boolean };
+}
+
+// Event-capable runtime whose session advertises both Full Access and Plan
+// modes (so plan-mode turns pass the fail-closed mode gate) and whose start
+// result carries caller-controlled initialize/session-setup metadata, the
+// channel through which Devin negotiates mid-turn prompts and the harness
+// plan file path. Every prompt/setModel RPC is recorded in order.
+function makeDevinFeatureRuntime(options: DevinFeatureRuntimeOptions = {}) {
+  const handles = makeEventAcpRuntime(() => Effect.never);
+  let modeId = "bypass";
+  const calls: Array<DevinFeatureRuntimeCall> = [];
+  const promptBehavior = options.prompt ?? (() => Effect.never);
+  const setModelBehavior = options.setModel ?? (() => Effect.void);
+  const runtime = {
+    ...handles.runtime,
+    start: () =>
+      Effect.succeed({
+        sessionId: "devin-test-session",
+        initializeResult: options.initializeResult ?? ({} as Acp.InitializeResponse),
+        sessionSetupResult: (options.sessionSetupMeta
+          ? { _meta: options.sessionSetupMeta }
+          : {}) as Acp.NewSessionResponse,
+        modelConfigId: undefined,
+        sessionSetupMethod: "new" as const,
+      }),
+    getModeState: Effect.sync(() => ({
+      currentModeId: modeId,
+      availableModes: [
+        { id: "bypass", name: "Full Access" },
+        { id: "plan", name: "Plan" },
+      ],
+    })),
+    setMode: (next: string) =>
+      Effect.sync(() => {
+        modeId = next;
+        return {} as Acp.SetSessionModeResponse;
+      }),
+    prompt: (
+      payload: Omit<Acp.PromptRequest, "sessionId">,
+      promptOptions?: { readonly continueActiveTurn?: boolean },
+    ) => {
+      calls.push({
+        method: "prompt",
+        payload,
+        ...(promptOptions !== undefined ? { options: promptOptions } : {}),
+      });
+      return promptBehavior(payload, promptOptions);
+    },
+    setModel: (model: string) => {
+      calls.push({ method: "setModel", model });
+      return setModelBehavior(model);
+    },
+    ...(options.configOptions !== undefined
+      ? { getConfigOptions: Effect.succeed(options.configOptions) }
+      : {}),
+  } as AcpSessionRuntimeShape;
+  return {
+    runtime,
+    calls,
+    emitProgress: handles.emitProgress,
+    emitToolCall: handles.emitToolCall,
+    emitAssistantCompleted: handles.emitAssistantCompleted,
+    completeProcessedEvent: handles.completeProcessedEvent,
+  };
+}
+
+const DEVIN_FEATURE_TEST_TIMEOUTS = { turnIdleMs: 3_600_000, toolIdleMs: 3_600_000 };
+
+const devinInitializeWithMidTurnPrompts = (): Acp.InitializeResponse =>
+  ({
+    protocolVersion: 1,
+    agentCapabilities: { _meta: { "cognition.ai/midTurnPrompts": true } },
+  }) as Acp.InitializeResponse;
+
+function promptText(parts: ReadonlyArray<Acp.ContentBlock> | undefined): string {
+  return (parts ?? [])
+    .map((part) => (part.type === "text" ? (part as { type: "text"; text: string }).text : ""))
+    .join("");
+}
+
+const collectDevinEventsUntil = (
+  adapter: DevinAdapter["Service"],
+  eventType: ProviderRuntimeEvent["type"],
+) =>
+  adapter.streamEvents.pipe(
+    Stream.takeUntil((event) => event.type === eventType),
+    Stream.runCollect,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+
+describe("Devin proposed plans", () => {
+  it("fences a native exit before the runtime error can publish", async () => {
+    const threadId = ThreadId.makeUnsafe("thread-devin-native-exit-publishing");
+    const exit = Effect.runSync(Deferred.make<void>());
+    const publishing = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    const originalPublish = vi.mocked(PubSub.publish).getMockImplementation()!;
+    const publish = vi.spyOn(PubSub, "publish").mockImplementation((pubsub, event) => {
+      const runtimeEvent = event as ProviderRuntimeEvent;
+      if (runtimeEvent.type !== "runtime.error" || runtimeEvent.threadId !== threadId) {
+        return originalPublish(pubsub, event);
+      }
+      return Deferred.succeed(publishing, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.andThen(originalPublish(pubsub, event)),
+      );
+    });
+    const handles = makeDevinFeatureRuntime();
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const collected = yield* collectDevinEventsUntil(adapter, "session.exited");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          yield* Deferred.succeed(exit, undefined);
+          yield* Deferred.await(publishing);
+          const routable = yield* adapter.hasSession(threadId);
+          const sent = yield* adapter
+            .sendTurn({ threadId, input: "Follow up", attachments: [] })
+            .pipe(Effect.result);
+          yield* Deferred.succeed(release, undefined);
+          const events = yield* Fiber.join(collected);
+          expect(routable).toBe(false);
+          expect(sent._tag).toBe("Failure");
+          expect(events.filter((event) => event.type === "turn.started")).toEqual([]);
+          expect(handles.calls).toEqual([]);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              { ...handles.runtime, awaitExit: Deferred.await(exit) },
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
+  it.each([
+    { name: "publishing a proposed plan", blockedType: "turn.proposed.completed", stop: false },
+    { name: "publishing the terminal event", blockedType: "turn.completed", stop: false },
+    {
+      name: "interrupting the active prompt",
+      blockedType: "turn.completed",
+      stop: false,
+      interrupt: true,
+    },
+    { name: "retiring a failed transport", blockedType: "turn.completed", stop: false, fail: true },
+    {
+      name: "timing out the active prompt",
+      blockedType: "turn.completed",
+      stop: false,
+      timeout: true,
+    },
+    {
+      name: "stopping a timed-out prompt",
+      blockedType: "turn.completed",
+      stop: true,
+      timeout: true,
+    },
+    {
+      name: "stopping before the terminal event can publish",
+      blockedType: "turn.completed",
+      stop: true,
+    },
+  ] as const)("preserves turn ownership with a full event buffer when $name", async (scenario) => {
+    const { blockedType, stop } = scenario;
+    const interrupted = "interrupt" in scenario;
+    const failed = "fail" in scenario;
+    const timedOut = "timeout" in scenario;
+    const clock = timedOut ? vi.spyOn(Date, "now").mockReturnValue(Date.now()) : undefined;
+    const threadId = ThreadId.makeUnsafe("thread-devin-plan-event-backpressure");
+    const publishing = Effect.runSync(Deferred.make<boolean>());
+    const teardownPublishing = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    const originalPublish = vi.mocked(PubSub.publish).getMockImplementation()!;
+    const publish = vi.spyOn(PubSub, "publish").mockImplementation((pubsub, event) => {
+      const runtimeEvent = event as ProviderRuntimeEvent;
+      if (runtimeEvent.threadId !== threadId) return originalPublish(pubsub, event);
+      if (
+        stop &&
+        (runtimeEvent.type === "session.exited" ||
+          (runtimeEvent.type === "turn.completed" && runtimeEvent.payload.state === "cancelled"))
+      ) {
+        return Deferred.succeed(teardownPublishing, undefined).pipe(
+          Effect.andThen(originalPublish(pubsub, event)),
+        );
+      }
+      return runtimeEvent.type === blockedType
+        ? PubSub.isFull(pubsub).pipe(
+            Effect.tap((full) => Deferred.succeed(publishing, full)),
+            Effect.andThen(originalPublish(pubsub, event)),
+          )
+        : originalPublish(pubsub, event);
+    });
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse, AcpErrors.AcpError>());
+    const handles = makeDevinFeatureRuntime({ prompt: () => Deferred.await(prompt) });
+    const permission = makePermissionRuntime();
+    const cancel = vi.fn();
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          const paused = yield* Deferred.make<void>();
+          const events: ProviderRuntimeEvent[] = [];
+          const readyAtCompletion = yield* Deferred.make<boolean>();
+          const consumer = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil(
+              (event) => event.type === (stop || failed ? "session.exited" : "turn.completed"),
+            ),
+            Stream.runForEach((event) => {
+              events.push(event);
+              if (event.type === "turn.completed") {
+                if (failed || timedOut) {
+                  return adapter
+                    .hasSession(threadId)
+                    .pipe(
+                      Effect.flatMap((routable) => Deferred.succeed(readyAtCompletion, !routable)),
+                    );
+                }
+                return adapter
+                  .listSessions()
+                  .pipe(
+                    Effect.flatMap(([session]) =>
+                      Deferred.succeed(
+                        readyAtCompletion,
+                        session?.status === "ready" && session.activeTurnId === undefined,
+                      ),
+                    ),
+                  );
+              }
+              return event.type === "turn.started"
+                ? Deferred.succeed(paused, undefined).pipe(Effect.andThen(Deferred.await(release)))
+                : Effect.void;
+            }),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const turn = yield* adapter.sendTurn({
+            threadId,
+            input: "Plan the work",
+            ...(blockedType === "turn.proposed.completed" ? { interactionMode: "plan" } : {}),
+            attachments: [],
+          });
+          yield* Deferred.await(paused);
+          yield* handles.emitProgress("<proposed_plan>Plan A</proposed_plan>");
+          for (let index = 1; index < PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY; index++) {
+            yield* handles.emitProgress(" ");
+          }
+          const interruptFiber = interrupted
+            ? yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkScoped)
+            : undefined;
+          if (timedOut) {
+            clock?.mockReturnValue(Date.now() + 60);
+          } else if (failed) {
+            yield* Deferred.fail(
+              prompt,
+              new AcpTransportError({
+                detail: "Fixture transport closed",
+                cause: new Error("Fixture transport closed"),
+              }),
+            );
+          } else if (!interrupted) {
+            yield* Deferred.succeed(prompt, { stopReason: "end_turn" });
+          }
+          const full = yield* Deferred.await(publishing);
+          const [whilePublishing] = yield* adapter.listSessions();
+          const latePermission =
+            !stop && blockedType === "turn.completed"
+              ? yield* permission.requestPermission(makePermissionParams("late-root-tool"))
+              : undefined;
+          if (stop) {
+            const stopping = yield* adapter
+              .stopSession(threadId)
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            if (!timedOut) yield* Deferred.await(teardownPublishing);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(stopping);
+          } else {
+            const overlapping = yield* adapter
+              .sendTurn({ threadId, input: "Follow up", attachments: [] })
+              .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
+            yield* Deferred.succeed(release, undefined);
+            expect((yield* Fiber.join(overlapping))._tag).toBe("Failure");
+          }
+          yield* Fiber.join(consumer);
+          if (interruptFiber !== undefined) yield* Fiber.join(interruptFiber);
+          expect(full).toBe(true);
+          expect(whilePublishing).toMatchObject({ status: "running", activeTurnId: turn.turnId });
+          if (latePermission !== undefined) {
+            expect(latePermission).toEqual({ outcome: { outcome: "cancelled" } });
+          }
+          expect(events.filter((event) => event.type === "turn.completed")).toMatchObject([
+            {
+              turnId: turn.turnId,
+              payload: {
+                state:
+                  failed || timedOut ? "failed" : stop || interrupted ? "cancelled" : "completed",
+              },
+            },
+          ]);
+          if (stop || failed) {
+            expect(events.at(-1)?.type).toBe("session.exited");
+            expect(yield* adapter.hasSession(threadId)).toBe(false);
+            if (failed) expect(yield* Deferred.await(readyAtCompletion)).toBe(true);
+          } else {
+            expect(yield* Deferred.await(readyAtCompletion)).toBe(true);
+            if (timedOut) {
+              expect(yield* adapter.hasRetainedSession!(threadId)).toBe(true);
+              expect(yield* adapter.listSessions()).toMatchObject([
+                { status: "error", lastError: expect.stringContaining("timed out") },
+              ]);
+              expect(cancel).not.toHaveBeenCalled();
+            }
+            yield* adapter.stopSession(threadId);
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              {
+                ...handles.runtime,
+                ...(timedOut ? { cancel: Effect.sync(() => cancel()) } : {}),
+                handleRequestPermission: permission.runtime.handleRequestPermission,
+              },
+              handles.completeProcessedEvent,
+              timedOut ? { turnIdleMs: 30, toolIdleMs: 60 } : DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      clock?.mockRestore();
+      publish.mockRestore();
+    }
+  });
+
+  it("does not open a turn after the session stops during the initial plan read", async () => {
+    const planPath = join(tmpdir(), "plans", "plan-stop-during-read.md");
+    const readStarted = Effect.runSync(Deferred.make<void>());
+    const finishRead = Effect.runSync(Deferred.make<void>());
+    const readPlan = vi
+      .spyOn(DevinPlanFiles, "readDevinPlanFile")
+      .mockImplementation(() =>
+        Deferred.succeed(readStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(finishRead)),
+          Effect.as({ status: "missing" as const, filePath: planPath }),
+        ),
+      );
+    const handles = makeDevinFeatureRuntime({
+      sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+    });
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-stop-during-read");
+          const replacementThreadId = ThreadId.makeUnsafe("thread-devin-plan-after-stop");
+          const collected = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil(
+              (event) => event.type === "session.started" && event.threadId === replacementThreadId,
+            ),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const sessionInput = {
+            provider: "devin",
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          } as const;
+          yield* adapter.startSession({ ...sessionInput, threadId });
+          const turn = yield* adapter
+            .sendTurn({
+              threadId,
+              input: "plan the feature",
+              interactionMode: "plan",
+              attachments: [],
+            })
+            .pipe(Effect.result, Effect.forkScoped);
+          yield* Deferred.await(readStarted);
+          yield* adapter.stopSession(threadId);
+          yield* Deferred.succeed(finishRead, undefined);
+          const result = yield* Fiber.join(turn);
+
+          yield* adapter.startSession({ ...sessionInput, threadId: replacementThreadId });
+          const events = (yield* Fiber.join(collected)).filter(
+            (event) => event.threadId === threadId,
+          );
+          expect(events.at(-1)?.type).toBe("session.exited");
+          expect(events.some((event) => event.type === "turn.started")).toBe(false);
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ProviderAdapterSessionNotFoundError" },
+          });
+          expect(handles.calls).toEqual([]);
+          yield* adapter.stopSession(replacementThreadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      readPlan.mockRestore();
+    }
+  });
+
+  it("emits the plan file content as turn.proposed.completed before turn.completed in plan mode", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-file-"));
+    try {
+      mkdirSync(join(tempDir, "plans"));
+      const planPath = join(tempDir, "plans", "plan-file-backed.md");
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Deferred.await(prompt),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-file");
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          const turn = yield* adapter.sendTurn({
+            threadId,
+            input: "plan the feature",
+            interactionMode: "plan",
+            attachments: [],
+          });
+          // Devin's harness writes the plan file while the turn is still active.
+          const planMarkdown = "# File Plan\n\n1. Inspect the adapter\n2. Add the feature";
+          writeFileSync(planPath, `${planMarkdown}\n`);
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          const events = yield* Fiber.join(collected);
+          const proposedIndex = events.findIndex(
+            (event) => event.type === "turn.proposed.completed",
+          );
+          const completedIndex = events.findIndex(
+            (event) => event.type === "turn.completed" && event.turnId === turn.turnId,
+          );
+          expect(proposedIndex).toBeGreaterThanOrEqual(0);
+          expect(completedIndex).toBeGreaterThan(proposedIndex);
+          expect(events[proposedIndex]).toMatchObject({
+            turnId: turn.turnId,
+            payload: { planMarkdown },
+          });
+          expect(events[completedIndex]?.payload).toMatchObject({ state: "completed" });
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["file", "tags"] as const)(
+    "keeps the settled prompt's turn active until the plan is ready (%s)",
+    async (source) => {
+      vi.useFakeTimers();
+      const planPath = join(tmpdir(), "plans", "plan-pending-completion.md");
+      const filePlan = "# File plan";
+      const taggedPlan = "# Tagged plan";
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const readStarted = Effect.runSync(Deferred.make<void>());
+      const finishRead = Effect.runSync(Deferred.make<void>());
+      const readPlan = vi
+        .spyOn(DevinPlanFiles, "readDevinPlanFile")
+        .mockReturnValueOnce(Effect.succeed({ status: "missing", filePath: planPath }))
+        .mockReturnValueOnce(
+          Deferred.succeed(readStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishRead)),
+            Effect.as({
+              status: "ok" as const,
+              planMarkdown: filePlan,
+              filePath: planPath,
+              sizeBytes: Buffer.byteLength(filePlan),
+              mtimeMs: 0,
+            }),
+          ),
+        );
+      let prompts = 0;
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        initializeResult: devinInitializeWithMidTurnPrompts(),
+        prompt: () => (++prompts === 1 ? Deferred.await(prompt) : Effect.never),
+      });
+      const cancel = vi.fn();
+      try {
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const adapter = yield* DevinAdapter;
+            const threadId = ThreadId.makeUnsafe("thread-devin-plan-pending-completion");
+            const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+            yield* adapter.startSession({
+              provider: "devin",
+              threadId,
+              runtimeMode: "full-access",
+              cwd: process.cwd(),
+            });
+            const before = yield* adapter.sendTurn({
+              threadId,
+              input: "plan the feature",
+              interactionMode: "plan",
+              attachments: [],
+            });
+            yield* handles.emitProgress(`<proposed_plan>${taggedPlan}</proposed_plan>`);
+            yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+            yield* Deferred.await(readStarted);
+            yield* advanceTimers(100);
+            const [finishingSession] = yield* adapter.listSessions();
+            const followUp = { threadId, input: "follow up", attachments: [] };
+            const premature = yield* adapter.sendTurn(followUp).pipe(Effect.result);
+            const lateSteer = yield* adapter.steerTurn!(followUp, {
+              expectedTurnId: before.turnId,
+            }).pipe(Effect.result);
+            yield* adapter.interruptTurn(threadId, before.turnId);
+            if (source === "file") {
+              yield* Deferred.succeed(finishRead, undefined);
+            } else {
+              yield* advanceTimers(1_000);
+            }
+            const events = yield* Fiber.join(collected);
+            expect(premature._tag).toBe("Failure");
+            expect(lateSteer).toMatchObject({
+              _tag: "Failure",
+              failure: { operation: "turn/steer.stale" },
+            });
+            expect(handles.calls.map((call) => call.method)).toEqual(["prompt"]);
+            expect(cancel).not.toHaveBeenCalled();
+            expect(finishingSession?.activeTurnId).toBe(before.turnId);
+            expect(events.filter((event) => event.type === "turn.started")).toMatchObject([
+              { turnId: before.turnId },
+            ]);
+            expect(events.at(-2)).toMatchObject({
+              type: "turn.proposed.completed",
+              turnId: before.turnId,
+              payload: { planMarkdown: source === "file" ? filePlan : taggedPlan },
+              raw: { method: `synara.devin.plan-${source}` },
+            });
+            expect(events.at(-1)).toMatchObject({
+              type: "turn.completed",
+              turnId: before.turnId,
+              payload: { state: "completed" },
+            });
+            const next = yield* adapter.sendTurn(followUp);
+            expect((yield* adapter.listSessions())[0]?.activeTurnId).toBe(next.turnId);
+            yield* adapter.stopSession(threadId);
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              makeDevinAdapterTestLayer(
+                { ...handles.runtime, cancel: Effect.sync(cancel) },
+                handles.completeProcessedEvent,
+                { turnIdleMs: 75, toolIdleMs: 75 },
+              ),
+            ),
+          ),
+        );
+      } finally {
+        readPlan.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("falls back to <proposed_plan> tags in accumulated assistant text when no plan file path is reported", async () => {
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const promptStarted = Effect.runSync(Deferred.make<void>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () =>
+        Deferred.succeed(promptStarted, undefined).pipe(Effect.andThen(Deferred.await(prompt))),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-plan-tags");
+        const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "plan the feature",
+          interactionMode: "plan",
+          attachments: [],
+        });
+        yield* Deferred.await(promptStarted);
+        // The plan-mode prompt prefix instructs Devin to wrap the final plan in tags.
+        const sentText = promptText(
+          handles.calls.find((call) => call.method === "prompt")?.payload?.prompt,
+        );
+        expect(sentText).toContain("<proposed_plan>");
+        expect(sentText).toContain("</proposed_plan>");
+        // The tagged block is split across assistant deltas to exercise accumulation.
+        yield* handles.emitProgress(
+          "Here is the plan.\n<proposed_plan>\n# Tagged Plan\n- step one\n",
+        );
+        yield* handles.emitProgress("- step two\n</proposed_plan>\nWhat do you think?");
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        const events = yield* Fiber.join(collected);
+        const proposed = events.find((event) => event.type === "turn.proposed.completed");
+        expect(proposed).toMatchObject({
+          turnId: turn.turnId,
+          payload: { planMarkdown: "# Tagged Plan\n- step one\n- step two" },
+        });
+        const proposedIndex = events.findIndex((event) => event.type === "turn.proposed.completed");
+        const completedIndex = events.findIndex(
+          (event) => event.type === "turn.completed" && event.turnId === turn.turnId,
+        );
+        expect(completedIndex).toBeGreaterThan(proposedIndex);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("prefers the plan file over <proposed_plan> tags when both are present", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-priority-"));
+    try {
+      mkdirSync(join(tempDir, "plans"));
+      const planPath = join(tempDir, "plans", "plan-priority.md");
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Deferred.await(prompt),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-priority");
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          yield* adapter.sendTurn({
+            threadId,
+            input: "plan the feature",
+            interactionMode: "plan",
+            attachments: [],
+          });
+          writeFileSync(planPath, "# File Plan Wins\n");
+          yield* handles.emitProgress("<proposed_plan># Tagged Fallback</proposed_plan>");
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          const events = yield* Fiber.join(collected);
+          const proposedEvents = events.filter((event) => event.type === "turn.proposed.completed");
+          expect(proposedEvents).toHaveLength(1);
+          expect(proposedEvents[0]?.payload).toEqual({ planMarkdown: "# File Plan Wins" });
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("emits at most one proposed plan when one turn has both file content and tags", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-once-"));
+    try {
+      mkdirSync(join(tempDir, "plans"));
+      const planPath = join(tempDir, "plans", "plan-once.md");
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Deferred.await(prompt),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-once");
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          yield* adapter.sendTurn({
+            threadId,
+            input: "plan the feature",
+            interactionMode: "plan",
+            attachments: [],
+          });
+          writeFileSync(planPath, "# Only One Emission\n");
+          yield* handles.emitProgress("<proposed_plan># Tagged Duplicate</proposed_plan>");
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          const events = yield* Fiber.join(collected);
+          expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
+            1,
+          );
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not emit a proposed plan in default interaction mode even when the plan file has content", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-default-"));
+    try {
+      mkdirSync(join(tempDir, "plans"));
+      const planPath = join(tempDir, "plans", "plan-default-mode.md");
+      writeFileSync(planPath, "# Never Emitted\n");
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Deferred.await(prompt),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-default-mode");
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          const turn = yield* adapter.sendTurn({
+            threadId,
+            input: "implement it",
+            attachments: [],
+          });
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          const events = yield* Fiber.join(collected);
+          expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
+            0,
+          );
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: "turn.completed",
+              turnId: turn.turnId,
+              payload: expect.objectContaining({ state: "completed" }),
+            }),
+          );
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips the emission without failing the turn when the plan file is missing", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "devin-plan-missing-"));
+    try {
+      mkdirSync(join(tempDir, "plans"));
+      // Deliberately never written: valid plan-path shape, absent file.
+      const planPath = join(tempDir, "plans", "plan-missing.md");
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        sessionSetupMeta: { "cognition.ai/planFilePath": planPath },
+        prompt: () => Deferred.await(prompt),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-plan-missing");
+          const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+          });
+          const turn = yield* adapter.sendTurn({
+            threadId,
+            input: "plan the feature",
+            interactionMode: "plan",
+            attachments: [],
+          });
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          const events = yield* Fiber.join(collected);
+          expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(
+            0,
+          );
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: "turn.completed",
+              turnId: turn.turnId,
+              payload: expect.objectContaining({ state: "completed" }),
+            }),
+          );
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not emit a proposed plan when neither a plan file path nor tags are present", async () => {
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-plan-none");
+        const collected = yield* collectDevinEventsUntil(adapter, "turn.completed");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({
+          threadId,
+          input: "plan the feature",
+          interactionMode: "plan",
+          attachments: [],
+        });
+        yield* handles.emitProgress("I inspected the code but produced no structured plan.");
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        const events = yield* Fiber.join(collected);
+        expect(events.filter((event) => event.type === "turn.proposed.completed")).toHaveLength(0);
+        expect(events.some((event) => event.type === "turn.completed")).toBe(true);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+});
+
+describe("Devin live model switch", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("advertises in-session model switching", async () => {
+    const handles = makeDevinFeatureRuntime();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        expect(adapter.capabilities.sessionModelSwitch).toBe("in-session");
+        expect(adapter.capabilities.supportsTurnSteering).toBe(true);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("applies a different resolved model through setModel before the prompt and updates the session projection", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-model-switch");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+          providerOptions: { devin: { agentType: "review" } },
+          modelSelection: {
+            provider: "devin",
+            model: "gpt-6-astra",
+            options: { modelVariant: "gpt-6-astra-xhigh-priority" },
+          },
+        });
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "switch models",
+          attachments: [],
+          modelSelection: {
+            provider: "devin",
+            model: "gpt-6-astra",
+            options: { modelVariant: "gpt-6-astra-xhigh" },
+          },
+        });
+        yield* flushTimers();
+        expect(handles.calls.map((call) => call.method)).toEqual(["setModel", "prompt"]);
+        expect(handles.calls[0]).toMatchObject({ method: "setModel", model: "gpt-6-astra-xhigh" });
+        expect(turn.resumeCursor).toEqual({
+          schemaVersion: 1,
+          sessionId: "devin-test-session",
+          model: "gpt-6-astra-xhigh",
+          agentType: "review",
+        });
+        const session = (yield* adapter.listSessions()).find(
+          (candidate) => candidate.threadId === threadId,
+        );
+        expect(session?.model).toBe("gpt-6-astra");
+        expect(session?.resumeCursor).toEqual({
+          schemaVersion: 1,
+          sessionId: "devin-test-session",
+          model: "gpt-6-astra-xhigh",
+          agentType: "review",
+        });
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        yield* advanceTimers(100);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.each([
+    { confirmed: true, configId: "model", category: undefined },
+    { confirmed: false, configId: "model", category: undefined },
+    { confirmed: true, configId: "provider-model", category: "model" },
+    { confirmed: false, configId: "provider-model", category: "model" },
+  ])(
+    "checks the live enum model switch before prompting ($configId, confirmed=$confirmed)",
+    async ({ confirmed, configId, category }) => {
+      // Production regression: picking swe-2-flash in the picker without
+      // touching effort sent bare 'swe-2-flash' (and effort-pinning sent
+      // 'swe-2-1-low'), both rejected by the live session enum. The enum uses
+      // per-family '-medium' entries and keeps effort on the separate
+      // thought_level axis.
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const liveEnum = [
+        "adaptive",
+        "swe-2-1-medium",
+        "swe-2-high",
+        "swe-2-flash-medium",
+        "gpt-6-astra-medium",
+        "glm-5-2",
+      ];
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      let currentModel = "swe-2-1-medium";
+      const handles = makeDevinFeatureRuntime({
+        prompt: () => Deferred.await(prompt),
+        setModel: (model) =>
+          Effect.sync(() => {
+            if (confirmed) currentModel = model;
+          }),
+      });
+      const runtime = {
+        ...handles.runtime,
+        getConfigOptions: Effect.sync(() => [
+          {
+            type: "select",
+            id: configId,
+            ...(category ? { category } : {}),
+            name: "Model",
+            currentValue: currentModel,
+            options: liveEnum.map((value) => ({ value, name: value })),
+          } as Acp.SessionConfigOption,
+        ]),
+      };
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-sparse-enum-switch");
+          const initial = yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            modelSelection: {
+              provider: "devin",
+              model: "swe-2.1",
+              options: { modelVariant: "swe-2-1-medium" },
+            },
+          });
+          const result = yield* adapter
+            .sendTurn({
+              threadId,
+              input: "switch models",
+              attachments: [],
+              modelSelection: {
+                provider: "devin",
+                model: "swe-2-flash",
+              },
+            })
+            .pipe(Effect.result);
+          yield* flushTimers();
+          expect(handles.calls[0]).toMatchObject({
+            method: "setModel",
+            model: "swe-2-flash-medium",
+          });
+          if (confirmed) {
+            expect(result).toMatchObject({
+              _tag: "Success",
+              success: { resumeCursor: { model: "swe-2-flash-medium" } },
+            });
+            expect(handles.calls.map((call) => call.method)).toEqual(["setModel", "prompt"]);
+          } else {
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure")
+              expect(result.failure.message).toContain("did not confirm");
+            expect(handles.calls.map((call) => call.method)).toEqual(["setModel"]);
+            const [session] = yield* adapter.listSessions();
+            expect(session?.resumeCursor).toEqual(initial.resumeCursor);
+          }
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          yield* advanceTimers(100);
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  it("fails closed when the live enum does not offer the requested family", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+      configOptions: [
+        {
+          type: "select",
+          id: "model",
+          name: "Model",
+          currentValue: "swe-2-1-medium",
+          options: ["swe-2-1-medium", "swe-2-flash-medium"].map((value) => ({
+            value,
+            name: value,
+          })),
+        } as Acp.SessionConfigOption,
+      ],
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-enum-miss");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+          modelSelection: {
+            provider: "devin",
+            model: "swe-2.1",
+            options: { modelVariant: "swe-2-1-medium" },
+          },
+        });
+        const exit = yield* Effect.exit(
+          adapter.sendTurn({
+            threadId,
+            input: "switch models",
+            attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+            },
+          }),
+        );
+        expect(exit._tag).toBe("Failure");
+        expect(handles.calls).toEqual([]);
+        yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.each(["local", "cloud"] as const)(
+    "does not call setModel when the %s selection resolves to the active model",
+    async (execution) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000);
+      const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+      const handles = makeDevinFeatureRuntime({
+        prompt: () => Deferred.await(prompt),
+        ...(execution === "cloud"
+          ? {
+              configOptions: [
+                {
+                  type: "select" as const,
+                  id: "model",
+                  name: "Model",
+                  currentValue: "gpt-6-astra-xhigh-priority",
+                  options: [{ value: "gpt-6-astra-xhigh-priority", name: "Model" }],
+                },
+              ],
+            }
+          : {}),
+      });
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-model-same");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            providerOptions: { devin: { execution } },
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+              options: { modelVariant: "gpt-6-astra-xhigh-priority" },
+            },
+          });
+          yield* adapter.sendTurn({
+            threadId,
+            input: "same model",
+            attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+              options: { modelVariant: "gpt-6-astra-xhigh-priority" },
+            },
+          });
+          yield* flushTimers();
+          expect(handles.calls.filter((call) => call.method === "setModel")).toHaveLength(0);
+          expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
+          yield* Deferred.succeed(prompt, { stopReason: "end_turn" } as Acp.PromptResponse);
+          yield* advanceTimers(100);
+          yield* adapter.stopSession(threadId);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              handles.runtime,
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.each([
+    { name: "absent catalog", options: [], resume: false, succeeds: false },
+    {
+      name: "empty model enum",
+      options: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-flash-medium",
+          options: [],
+        },
+      ],
+      resume: false,
+      succeeds: false,
+    },
+    { name: "matching resumed model", options: [], resume: true, succeeds: true },
+    {
+      name: "different live model after resume",
+      options: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-flash-medium",
+          options: [],
+        },
+      ],
+      resume: true,
+      succeeds: false,
+    },
+  ] satisfies ReadonlyArray<{
+    name: string;
+    options: ReadonlyArray<Acp.SessionConfigOption>;
+    resume: boolean;
+    succeeds: boolean;
+  }>)(
+    "avoids local model discovery for Cloud with $name",
+    async ({ options, resume, succeeds }) => {
+      const prompted = Deferred.makeUnsafe<void>();
+      const handles = makeDevinFeatureRuntime({
+        prompt: () =>
+          Deferred.succeed(prompted, undefined).pipe(Effect.as({ stopReason: "end_turn" })),
+      });
+      let liveConfig = options;
+      const spawn = vi.fn(() => Effect.die("Unexpected local model discovery"));
+      const spawner = ChildProcessSpawner.make(spawn);
+      const layer = makeDevinAdapterLive(
+        {},
+        {
+          makeAcpRuntime: () =>
+            Effect.succeed({ ...handles.runtime, getConfigOptions: Effect.sync(() => liveConfig) }),
+        },
+      ).pipe(
+        Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "devin-cloud-catalog-" }),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-cloud-catalog");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            providerOptions: { devin: { execution: "cloud" } },
+            ...(resume
+              ? {
+                  resumeCursor: {
+                    schemaVersion: 1,
+                    sessionId: "devin-test-session",
+                    model: "swe-2-1-medium",
+                  },
+                }
+              : {}),
+          });
+          const sendTurn = () =>
+            adapter
+              .sendTurn({
+                threadId,
+                input: "check the catalog",
+                attachments: [],
+                modelSelection: {
+                  provider: "devin",
+                  model: "swe-2.1",
+                  ...(resume ? { options: { modelVariant: "swe-2-1-medium" } } : {}),
+                },
+              })
+              .pipe(Effect.result);
+          const result = yield* sendTurn();
+          expect(spawn).not.toHaveBeenCalled();
+          if (succeeds) {
+            expect(result).toMatchObject({
+              _tag: "Success",
+              success: { resumeCursor: { model: "swe-2-1-medium" } },
+            });
+            yield* Deferred.await(prompted);
+            expect(handles.calls.some((call) => call.method === "setModel")).toBe(false);
+          } else {
+            expect(result).toMatchObject({
+              _tag: "Failure",
+              failure: { issue: expect.stringContaining("live model list") },
+            });
+            if (resume) {
+              liveConfig = [];
+              expect(yield* sendTurn()).toMatchObject({
+                _tag: "Failure",
+                failure: { issue: expect.stringContaining("live model list") },
+              });
+              const [session] = yield* adapter.listSessions();
+              expect(session?.resumeCursor).toMatchObject({ model: "swe-2-flash-medium" });
+            }
+            expect(handles.calls).toEqual([]);
+          }
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+      );
+    },
+  );
+
+  it("fails the turn with a validation error and never prompts when setModel fails", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const handles = makeDevinFeatureRuntime({
+      setModel: () =>
+        Effect.fail(
+          new AcpTransportError({
+            detail: "session/set_model unsupported",
+            cause: new Error("session/set_model unsupported"),
+          }),
+        ),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-model-switch-failure");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const failure = yield* adapter
+          .sendTurn({
+            threadId,
+            input: "switch models",
+            attachments: [],
+            modelSelection: {
+              provider: "devin",
+              model: "gpt-6-astra",
+              options: { modelVariant: "gpt-6-astra-xhigh" },
+            },
+          })
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterValidationError",
+          operation: "sendTurn",
+        });
+        expect(failure.message).toContain("could not switch the live session to model");
+        expect(failure.message).toContain("gpt-6-astra-xhigh");
+        yield* flushTimers();
+        expect(handles.calls.filter((call) => call.method === "setModel")).toHaveLength(1);
+        expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(0);
+        // The failed switch must not poison the session: an unselected turn still runs.
+        const recovery = yield* adapter.sendTurn({
+          threadId,
+          input: "no model selection",
+          attachments: [],
+        });
+        expect(recovery.turnId).toBeDefined();
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+});
+
+describe("Devin turn steering", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("rejects steering with turn/steer.stale when no turn is active", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const handles = makeDevinFeatureRuntime({
+      initializeResult: devinInitializeWithMidTurnPrompts(),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-no-turn");
+        const session = yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        expect(session.supportsNativeTurnSteering).toBe(true);
+        const failure = yield* adapter.steerTurn!({
+          threadId,
+          input: "steer",
+          attachments: [],
+        }).pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterValidationError",
+          operation: "turn/steer.stale",
+        });
+        expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(0);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("rejects steering with turn/steer.stale when the session never advertised mid-turn prompts", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const prompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      prompt: () => Deferred.await(prompt),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-unsupported");
+        const session = yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        expect(session.supportsNativeTurnSteering).not.toBe(true);
+        yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
+        yield* flushTimers();
+        const failure = yield* adapter.steerTurn!({
+          threadId,
+          input: "steer",
+          attachments: [],
+        }).pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterValidationError",
+          operation: "turn/steer.stale",
+        });
+        // Only the original turn prompt was sent; the steer never reached the transport.
+        expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("steers an active turn through session/prompt with continueActiveTurn and emits turn.steered", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const firstPrompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    let promptCallCount = 0;
+    const handles = makeDevinFeatureRuntime({
+      initializeResult: devinInitializeWithMidTurnPrompts(),
+      prompt: () =>
+        ++promptCallCount === 1
+          ? Deferred.await(firstPrompt)
+          : Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-happy");
+        const events: ProviderRuntimeEvent[] = [];
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+          Effect.forkScoped,
+        );
+        // Let the forked consumer attach before any emission; the broadcast
+        // drops events published before subscription.
+        yield* flushTimers();
+        const session = yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        expect(session.supportsNativeTurnSteering).toBe(true);
+        const turn = yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
+        yield* flushTimers();
+        const steered = yield* adapter.steerTurn!(
+          { threadId, input: "steer input", attachments: [] },
+          { expectedTurnId: turn.turnId },
+        );
+        expect(steered.turnId).toBe(turn.turnId);
+        yield* flushTimers();
+        const promptCalls = handles.calls.filter((call) => call.method === "prompt");
+        expect(promptCalls).toHaveLength(2);
+        expect(promptCalls[1]?.options).toEqual({ continueActiveTurn: true });
+        expect(promptText(promptCalls[1]?.payload?.prompt)).toContain("steer input");
+        expect(promptCalls[1]?.payload?._meta).toEqual({ mode: "agent" });
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "turn.steered",
+            turnId: turn.turnId,
+            payload: { message: "steer input", target: "turn" },
+          }),
+        );
+        // The ingestion layer treats turn.started payloads as authoritative for
+        // every provider; dropping the flag here is what killed native steering
+        // in production even when the negotiation itself was correct.
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: "turn.started",
+            turnId: turn.turnId,
+            payload: expect.objectContaining({ supportsNativeTurnSteering: true }),
+          }),
+        );
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("rejects steering with turn/steer.stale when expectedTurnId does not match the active turn", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const firstPrompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const handles = makeDevinFeatureRuntime({
+      initializeResult: devinInitializeWithMidTurnPrompts(),
+      prompt: () => Deferred.await(firstPrompt),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-mismatch");
+        const events: ProviderRuntimeEvent[] = [];
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+          Effect.forkScoped,
+        );
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
+        yield* flushTimers();
+        const failure = yield* adapter.steerTurn!(
+          { threadId, input: "steer", attachments: [] },
+          { expectedTurnId: TurnId.makeUnsafe("turn-that-is-not-active") },
+        ).pipe(Effect.flip);
+        expect(failure).toMatchObject({
+          _tag: "ProviderAdapterValidationError",
+          operation: "turn/steer.stale",
+        });
+        expect(handles.calls.filter((call) => call.method === "prompt")).toHaveLength(1);
+        expect(events.filter((event) => event.type === "turn.steered")).toHaveLength(0);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("reports a steering transport failure through runtime.warning", async () => {
+    const firstPrompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    const promptStarted = Effect.runSync(Deferred.make<void>());
+    let promptCallCount = 0;
+    const handles = makeDevinFeatureRuntime({
+      initializeResult: devinInitializeWithMidTurnPrompts(),
+      prompt: () =>
+        ++promptCallCount === 1
+          ? Deferred.succeed(promptStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(firstPrompt)),
+            )
+          : Effect.fail(
+              new AcpTransportError({
+                detail: "connection closed",
+                cause: new Error("connection closed"),
+              }),
+            ),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-transport");
+        const collected = yield* collectDevinEventsUntil(adapter, "runtime.warning");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const turn = yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
+        yield* Deferred.await(promptStarted);
+        yield* adapter.steerTurn!({ threadId, input: "steer input", attachments: [] });
+        const events = yield* Fiber.join(collected);
+        const warning = events.find((event) => event.type === "runtime.warning");
+        expect(warning).toMatchObject({
+          turnId: turn.turnId,
+          payload: {
+            message: "Devin could not deliver the steering message.",
+            detail: "connection closed",
+          },
+        });
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+
+  it("routes a steering transport failure to onSteerDeliveryFailure instead of runtime.warning when provided", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const firstPrompt = Effect.runSync(Deferred.make<Acp.PromptResponse>());
+    let promptCallCount = 0;
+    const handles = makeDevinFeatureRuntime({
+      initializeResult: devinInitializeWithMidTurnPrompts(),
+      prompt: () =>
+        ++promptCallCount === 1
+          ? Deferred.await(firstPrompt)
+          : Effect.fail(
+              new AcpTransportError({
+                detail: "connection closed",
+                cause: new Error("connection closed"),
+              }),
+            ),
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-steer-callback");
+        const events: ProviderRuntimeEvent[] = [];
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+          Effect.forkScoped,
+        );
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({ threadId, input: "work", attachments: [] });
+        yield* flushTimers();
+        const deliveryFailures: Array<string> = [];
+        yield* adapter.steerTurn!(
+          { threadId, input: "steer input", attachments: [] },
+          {
+            onSteerDeliveryFailure: (detail) =>
+              Effect.sync(() => {
+                deliveryFailures.push(detail);
+              }),
+          },
+        );
+        for (let step = 0; step < 40 && deliveryFailures.length === 0; step++) {
+          yield* advanceTimers(50);
+        }
+        expect(deliveryFailures).toEqual(["connection closed"]);
+        expect(events.filter((event) => event.type === "runtime.warning")).toHaveLength(0);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(
+            handles.runtime,
+            handles.completeProcessedEvent,
+            DEVIN_FEATURE_TEST_TIMEOUTS,
+          ),
+        ),
+      ),
+    );
+  });
+});
+
+const makeDevinConfigFixture = (
+  effort = "medium",
+  speed = "standard",
+): Acp.SessionConfigOption[] => [
+  {
+    id: "thought_level",
+    name: "Effort",
+    type: "select",
+    currentValue: effort,
+    options: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+    ],
+  },
+  {
+    id: "speed",
+    name: "Speed",
+    type: "select",
+    currentValue: speed,
+    options: [
+      { value: "standard", name: "Standard" },
+      { value: "ultrafast", name: "Ultrafast" },
+    ],
+  },
+];
+
+describe("Devin independent model config axes", () => {
+  it.each([false, true])(
+    "blocks the prompt when a config response omits the requested effort (after speed=%s)",
+    async (afterSpeed) => {
+      const configOptions: Acp.SessionConfigOption[] = [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "swe-2-1-medium",
+          options: [{ value: "swe-2-1-medium", name: "SWE 2.1" }],
+        },
+        ...makeDevinConfigFixture(),
+      ];
+      const handles = makeDevinFeatureRuntime({ configOptions });
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "thought_level" && afterSpeed
+              ? makeDevinConfigFixture("high")
+              : makeDevinConfigFixture("medium", "ultrafast").filter(
+                  (option) => option.id === "speed",
+                ),
+        }),
+      );
+      const modelSelection = {
+        provider: "devin" as const,
+        model: "swe-2.1",
+        options: { modelVariant: "swe-2-1-medium" },
+      };
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const adapter = yield* DevinAdapter;
+          const threadId = ThreadId.makeUnsafe("thread-devin-missing-config-ack");
+          yield* adapter.startSession({
+            provider: "devin",
+            threadId,
+            runtimeMode: "full-access",
+            cwd: process.cwd(),
+            modelSelection,
+          });
+          return yield* adapter
+            .sendTurn({
+              threadId,
+              input: "check settings",
+              attachments: [],
+              modelSelection: {
+                ...modelSelection,
+                options: { ...modelSelection.options, thought_level: "high", speed: "ultrafast" },
+              },
+            })
+            .pipe(Effect.result);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            makeDevinAdapterTestLayer(
+              { ...handles.runtime, setConfigOption },
+              handles.completeProcessedEvent,
+              DEVIN_FEATURE_TEST_TIMEOUTS,
+            ),
+          ),
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { issue: "Devin did not confirm 'high' for the 'thought_level' config option." },
+      });
+      expect(setConfigOption).toHaveBeenCalledTimes(afterSpeed ? 2 : 1);
+      expect(handles.calls).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    "uses the advertised option IDs and verifies earlier writes (confirmed=%s)",
+    async (confirmed) => {
+      const configOptions = (effort = "medium", speed = "standard"): Acp.SessionConfigOption[] =>
+        makeDevinConfigFixture(effort, speed).map((option, index) =>
+          Object.assign(option, {
+            id: index === 0 ? "provider-effort" : "provider-speed",
+            category: index === 0 ? "thought_level" : "speed",
+          }),
+        );
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "provider-effort"
+              ? configOptions("high")
+              : configOptions(confirmed ? "high" : "medium", "ultrafast"),
+        }),
+      );
+
+      const result = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: { getConfigOptions: Effect.succeed(configOptions()), setConfigOption },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "sendTurn",
+        }).pipe(Effect.result),
+      );
+
+      expect(setConfigOption.mock.calls).toEqual([
+        ["provider-effort", "high"],
+        ["provider-speed", "ultrafast"],
+      ]);
+      if (confirmed) {
+        expect(result._tag).toBe("Success");
+      } else {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { issue: expect.stringContaining("provider-effort") },
+        });
+      }
+    },
+  );
+
+  it("applies advertised thought_level and speed values through config options", async () => {
+    const setConfigOption = vi.fn((id: string, value: string | boolean) =>
+      Effect.succeed({
+        configOptions:
+          id === "thought_level"
+            ? makeDevinConfigFixture(String(value))
+            : makeDevinConfigFixture("high", String(value)),
+      }),
+    );
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
+        options: { thought_level: "high", speed: "ultrafast" },
+        operation: "test",
+      }),
+    );
+    expect(setConfigOption.mock.calls).toEqual([
+      ["thought_level", "high"],
+      ["speed", "ultrafast"],
+    ]);
+  });
+
+  it.each([
+    { options: { reasoningEffort: "low" }, effort: "low" },
+    { options: { thought_level: "high", reasoningEffort: "low" }, effort: "high" },
+  ])("resolves the legacy or explicit effort to $effort", async ({ options, effort }) => {
+    const setConfigOption = vi.fn((_id: string, value: string | boolean) =>
+      Effect.succeed({ configOptions: makeDevinConfigFixture(String(value)) }),
+    );
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
+        options,
+        operation: "test",
+      }),
+    );
+    expect(setConfigOption.mock.calls).toEqual([["thought_level", effort]]);
+  });
+
+  it.each([
+    { fastMode: true, speed: "ultrafast" },
+    { fastMode: false, speed: "standard" },
+  ])("resolves legacy fastMode to $speed", async ({ fastMode, speed }) => {
+    const setConfigOption = vi.fn((_id: string, value: string | boolean) =>
+      Effect.succeed({ configOptions: makeDevinConfigFixture("medium", String(value)) }),
+    );
+
+    await Effect.runPromise(
+      applyDevinModelConfigOptions({
+        runtime: { getConfigOptions: Effect.succeed(makeDevinConfigFixture()), setConfigOption },
+        options: { fastMode },
+        operation: "test",
+      }),
+    );
+    expect(setConfigOption.mock.calls).toEqual([["speed", speed]]);
+  });
+
+  it.each(["first write was ignored", "second write reset the first"] as const)(
+    "rejects a contradictory config response when the %s",
+    async (scenario) => {
+      const setConfigOption = vi.fn((id: string) =>
+        Effect.succeed({
+          configOptions:
+            id === "thought_level" && scenario === "second write reset the first"
+              ? makeDevinConfigFixture("high")
+              : makeDevinConfigFixture("medium", id === "speed" ? "ultrafast" : "standard"),
+        }),
+      );
+      const failure = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: {
+            getConfigOptions: Effect.succeed(makeDevinConfigFixture()),
+            setConfigOption,
+          },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "sendTurn",
+        }).pipe(Effect.flip),
+      );
+      expect(failure.issue).toContain("'thought_level'");
+      expect(setConfigOption).toHaveBeenCalledTimes(scenario === "first write was ignored" ? 1 : 2);
+    },
+  );
+
+  it.each(["missing", "empty", "standard-only"] as const)(
+    "validates all settings before writing when speed is %s",
+    async (speed) => {
+      const configOptions: Acp.SessionConfigOption[] = [
+        {
+          id: "thought_level",
+          name: "Effort",
+          type: "select",
+          currentValue: "medium",
+          options: [
+            { value: "medium", name: "Medium" },
+            { value: "high", name: "High" },
+          ],
+        },
+      ];
+      if (speed !== "missing") {
+        configOptions.push({
+          id: "speed",
+          name: "Speed",
+          type: "select",
+          currentValue: "standard",
+          options: speed === "empty" ? [] : [{ value: "standard", name: "Standard" }],
+        });
+      }
+      const setConfigOption = vi.fn(() => Effect.succeed({ configOptions: [] }));
+      const error = await Effect.runPromise(
+        applyDevinModelConfigOptions({
+          runtime: { getConfigOptions: Effect.succeed(configOptions), setConfigOption },
+          options: { thought_level: "high", speed: "ultrafast" },
+          operation: "test",
+        }).pipe(Effect.flip),
+      );
+      expect(error.issue).toContain(
+        speed === "missing" ? "'speed' config option" : "'ultrafast' for the 'speed'",
+      );
+      expect(setConfigOption).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("Devin fast-context harness policy", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("delivers the fast-context instruction once in the host context", () => {
+    const state: { harnessPolicyDelivered?: boolean } = {};
+    const first = takeDevinSynaraHarnessPolicyTextPart(state, false);
+
+    expect(first?.text).toContain("use Devin fast context (`find_code_context`) first");
+    expect(first?.text.indexOf("use Devin fast context") ?? -1).toBeGreaterThan(-1);
+    expect(first?.text.indexOf("use Devin fast context") ?? 0).toBeLessThan(
+      first?.text.indexOf("</synara_host_context>") ?? 0,
+    );
+    expect(takeDevinSynaraHarnessPolicyTextPart(state, false)).toBeNull();
+  });
+
+  it("sends a native goal verbatim in plan mode and reports completion only for its turn", async () => {
+    const prompts: Array<Parameters<AcpSessionRuntimeShape["prompt"]>[0]> = [];
+    const mode = makeFakeAcpRuntime({
+      currentModeId: "bypass",
+      availableModes: [
+        { id: "bypass", name: "Full Access" },
+        { id: "plan", name: "Plan" },
+      ],
+    });
+    const handles = makeEventAcpRuntime((params): ReturnType<AcpSessionRuntimeShape["prompt"]> => {
+      prompts.push(params);
+      const result = { stopReason: "end_turn" } as const;
+      return prompts.length === 1
+        ? handles
+            .emitSessionInfo({
+              "cognition.ai/goal": {
+                id: "0",
+                objective: "complete the test",
+                status: "complete",
+                turns: 1,
+              },
+            })
+            .pipe(Effect.as(result))
+        : Effect.succeed(result);
+    });
+    const runtime = { ...handles.runtime, ...mode.runtime };
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-native-goal");
+        const completed = yield* Queue.unbounded<ProviderRuntimeEvent>();
+        yield* adapter.streamEvents.pipe(
+          Stream.filter((event) => event.type === "turn.completed"),
+          Stream.runForEach((event) => Queue.offer(completed, event)),
+          Effect.forkScoped,
+        );
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({
+          threadId,
+          input: "  /goal complete the test  ",
+          interactionMode: "plan",
+        });
+        expect((yield* Queue.take(completed)).payload).toMatchObject({
+          nativeGoalCompleted: "complete the test",
+        });
+        expect(prompts[0]).toMatchObject({
+          prompt: [{ type: "text", text: "/goal complete the test" }],
+          _meta: { mode: "plan" },
+        });
+        yield* adapter.sendTurn({ threadId, input: "continue the test" });
+        expect((yield* Queue.take(completed)).payload).not.toHaveProperty("nativeGoalCompleted");
+        expect(prompts[1]?.prompt[0]).toMatchObject({
+          type: "text",
+          text: expect.stringContaining("<synara_host_context>"),
+        });
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(runtime, handles.completeProcessedEvent, {
+            turnIdleMs: 0,
+            toolIdleMs: 0,
+          }),
+        ),
+      ),
+    );
+  });
+});
+
+describe("Devin context compaction", () => {
+  it("retires the transport when /compact does not resolve", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const compactTimeoutMs = resolveAcpTurnIdleTimeoutMs({
+      envVar: "SYNARA_DEVIN_TURN_IDLE_TIMEOUT_MS",
+      defaultMs: 30 * 60 * 1_000,
+    });
+    const promptInputs: string[] = [];
+    const runtime = {
+      ...makeLifecycleAcpRuntime(({ prompt }) => {
+        const text = prompt.find((part) => part.type === "text")?.text ?? "";
+        promptInputs.push(text);
+        return text === "/compact" ? Effect.never : Effect.succeed({ stopReason: "end_turn" });
+      }),
+      cancel: Effect.never,
+    } satisfies AcpSessionRuntimeShape;
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-compact-timeout");
+        const events: ProviderRuntimeEvent[] = [];
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const compacting = yield* adapter.compactThread!(threadId).pipe(
+          Effect.exit,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* flushTimers();
+        expect(promptInputs).toEqual(["/compact"]);
+        yield* advanceTimers(compactTimeoutMs);
+        expect(Exit.isFailure(yield* Fiber.join(compacting))).toBe(true);
+
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        const followUp = yield* adapter
+          .sendTurn({ threadId, input: "follow up" })
+          .pipe(Effect.exit);
+        expect(Exit.isFailure(followUp)).toBe(true);
+        expect(promptInputs).toEqual(["/compact"]);
+        expect(
+          events.filter(
+            (event) => event.type === "item.completed" || event.type === "session.exited",
+          ),
+        ).toMatchObject([
+          { type: "item.completed", payload: { itemType: "context_compaction", status: "failed" } },
+          { type: "session.exited", payload: { exitKind: "error", recoverable: true } },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
+    );
+  });
+});
+
+describe("Devin silent /context probe", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("publishes completion before refreshing context and serializes concurrent prompts", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const contextUsageMeta = {
+      "cognition.ai/contextUsage": {
+        modelLabel: "Devin (Smart)",
+        totalTokens: 42_500,
+        maxTokens: 200_000,
+        sections: [
+          { kind: "systemPrompt", tokens: 12_000 },
+          { kind: "messages", tokens: 30_500 },
+        ],
+      },
+    };
+    const handlesRef: { current?: ReturnType<typeof makeEventAcpRuntime> } = {};
+    const releaseProbe = Effect.runSync(Deferred.make<void>());
+    const promptInputs: Array<string> = [];
+    const handles = makeEventAcpRuntime((params) => {
+      const text = (params.prompt ?? [])
+        .map((part: { type: string; text?: string }) => (part.type === "text" ? part.text : ""))
+        .join("");
+      promptInputs.push(text);
+      if (text.trim() === "/context") {
+        return Deferred.await(releaseProbe).pipe(
+          Effect.andThen(
+            handlesRef.current!.emitProgress("## Context usage table", contextUsageMeta),
+          ),
+          Effect.andThen(handlesRef.current!.emitAssistantCompleted("probe-item")),
+          Effect.andThen(Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse)),
+        );
+      }
+      if (text === "follow up") {
+        return handlesRef
+          .current!.emitProgress("follow-up output")
+          .pipe(Effect.as({ stopReason: "end_turn" } as Acp.PromptResponse));
+      }
+      return Effect.succeed({
+        stopReason: "end_turn",
+        usage: {
+          totalTokens: 42_500,
+          inputTokens: 30_000,
+          outputTokens: 12_000,
+          cachedReadTokens: 4_000,
+          cachedWriteTokens: 2_500,
+          thoughtTokens: 1_000,
+        },
+      } as Acp.PromptResponse);
+    });
+    handlesRef.current = handles;
+    const runtime = {
+      ...handles.runtime,
+      getAvailableCommands: Effect.succeed([
+        { name: "context", description: "Show context usage", input: null },
+      ]),
+    } as AcpSessionRuntimeShape;
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-context-probe");
+        const runtimeEvents: Array<{
+          type: string;
+          turnId?: string | undefined;
+          payload?: Record<string, unknown> | undefined;
+        }> = [];
+        const fullRuntimeEvents: Array<ProviderRuntimeEvent> = [];
+        yield* adapter.streamEvents.pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              fullRuntimeEvents.push(event);
+              runtimeEvents.push({
+                type: event.type,
+                ...(event.turnId !== undefined ? { turnId: String(event.turnId) } : {}),
+                payload: event.payload as Record<string, unknown> | undefined,
+              });
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "run the task",
+          attachments: [],
+        });
+        yield* advanceTimers(50);
+        expect(runtimeEvents).toContainEqual(
+          expect.objectContaining({
+            type: "turn.completed",
+            turnId: String(turn.turnId),
+            payload: expect.objectContaining({ state: "completed" }),
+          }),
+        );
+        expect(promptInputs).toHaveLength(1);
+        yield* advanceTimers(125);
+        expect(promptInputs.at(-1)).toBe("/context");
+        const queuedTurn = yield* adapter
+          .sendTurn({ threadId, input: "follow up" })
+          .pipe(Effect.forkScoped);
+        yield* flushTimers();
+        expect(promptInputs).toHaveLength(2);
+        yield* Deferred.succeed(releaseProbe, undefined);
+        yield* advanceTimers(50);
+        const followUp = yield* Fiber.join(queuedTurn);
+        yield* advanceTimers(50);
+        expect(promptInputs.at(-1)).toBe("follow up");
+        expect(runtimeEvents).toContainEqual(
+          expect.objectContaining({
+            type: "content.delta",
+            turnId: String(followUp.turnId),
+            payload: expect.objectContaining({ delta: "follow-up output" }),
+          }),
+        );
+
+        const usageEvent = runtimeEvents.findLast(
+          (event) =>
+            event.type === "thread.token-usage.updated" && event.turnId === String(turn.turnId),
+        );
+        expect(usageEvent).toBeDefined();
+        const usage = usageEvent?.payload?.usage as Record<string, unknown> | undefined;
+        expect(usage).toMatchObject({
+          usedTokens: 42_500,
+          maxTokens: 200_000,
+          inputTokens: 30_000,
+          outputTokens: 12_000,
+          cachedInputTokens: 4_000,
+          cacheWriteTokens: 2_500,
+          reasoningOutputTokens: 1_000,
+          contextModelLabel: "Devin (Smart)",
+          contextSections: [
+            { kind: "systemPrompt", tokens: 12_000 },
+            { kind: "messages", tokens: 30_500 },
+          ],
+        });
+
+        // The synthesized event must survive a JSON journal round-trip:
+        // persisted journals are decoded through the schema on restart.
+        const fullUsageEvent = fullRuntimeEvents.findLast(
+          (event) =>
+            event.type === "thread.token-usage.updated" &&
+            String(event.turnId) === String(turn.turnId),
+        );
+        expect(fullUsageEvent).toBeDefined();
+        expect(() =>
+          Schema.decodeUnknownSync(ProviderRuntimeEvent)(
+            JSON.parse(JSON.stringify(fullUsageEvent)),
+          ),
+        ).not.toThrow();
+
+        // The probe's assistant output is diagnostic, not transcript content.
+        const probeLeaks = runtimeEvents.filter(
+          (event) =>
+            event.type === "content.delta" &&
+            JSON.stringify(event.payload ?? {}).includes("Context usage table"),
+        );
+        expect(probeLeaks).toEqual([]);
+        const itemEvents = runtimeEvents.filter(
+          (event) =>
+            (event.type === "item.started" || event.type === "item.completed") &&
+            JSON.stringify(event).includes("probe-item"),
+        );
+        expect(itemEvents).toEqual([]);
+
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(runtime, handles.completeProcessedEvent, {
+            turnIdleMs: 3_600_000,
+            toolIdleMs: 3_600_000,
+          }),
+        ),
+      ),
+    );
+  });
+
+  it("skips the probe when the CLI does not advertise /context", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const promptInputs: Array<string> = [];
+    const handles = makeEventAcpRuntime((params) => {
+      promptInputs.push(
+        (params.prompt ?? [])
+          .map((part: { type: string; text?: string }) => (part.type === "text" ? part.text : ""))
+          .join(""),
+      );
+      return Effect.succeed({ stopReason: "end_turn" } as Acp.PromptResponse);
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-context-probe-absent");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({ threadId, input: "run the task", attachments: [] });
+        yield* advanceTimers(200);
+        // No /context command advertised: exactly one prompt (the turn itself).
+        expect(promptInputs.length).toBe(1);
+        yield* adapter.stopSession(threadId);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeDevinAdapterTestLayer(handles.runtime, handles.completeProcessedEvent, {
+            turnIdleMs: 3_600_000,
+            toolIdleMs: 3_600_000,
+          }),
+        ),
+      ),
+    );
+  });
+
+  it("releases the session without overlapping a follow-up if the probe stalls", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const promptCount = vi.fn();
+    const runtime = {
+      ...makeLifecycleAcpRuntime((params) => {
+        promptCount();
+        const text = params.prompt[0];
+        return text?.type === "text" && text.text === "/context"
+          ? Effect.never
+          : Effect.succeed({ stopReason: "end_turn" });
+      }),
+      getAvailableCommands: Effect.succeed([
+        { name: "context", description: "Show context usage", input: null },
+      ]),
+    };
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* DevinAdapter;
+        const threadId = ThreadId.makeUnsafe("thread-devin-context-probe-stalled");
+        yield* adapter.startSession({
+          provider: "devin",
+          threadId,
+          runtimeMode: "full-access",
+          cwd: process.cwd(),
+        });
+        yield* adapter.sendTurn({ threadId, input: "run the task" });
+        yield* advanceTimers(200);
+        expect(promptCount).toHaveBeenCalledTimes(2);
+        const waiting = yield* adapter
+          .sendTurn({ threadId, input: "follow up" })
+          .pipe(Effect.exit, Effect.forkScoped);
+        yield* advanceTimers(2_100);
+        expect(Exit.isFailure(yield* Fiber.join(waiting))).toBe(true);
+        expect(yield* adapter.hasSession(threadId)).toBe(false);
+        expect(promptCount).toHaveBeenCalledTimes(2);
+      }).pipe(Effect.scoped, Effect.provide(makeDevinAdapterTestLayer(runtime))),
+    );
+  });
 });

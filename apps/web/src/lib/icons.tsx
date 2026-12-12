@@ -364,6 +364,7 @@ export {
   HammerIcon as WorkingIcon,
   Loading03Icon as ActivityLoadingIcon,
   MessageSearch01Icon as MessageDeliveryCheckIcon,
+  BinocularsIcon as FastContextIcon,
   BookOpen01Icon as WorkDetailsIcon,
   AppleReminderIcon as TasksIcon,
   ArrowDataTransferHorizontalIcon as HandoffIcon,

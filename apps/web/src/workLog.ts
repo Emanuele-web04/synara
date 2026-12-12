@@ -4140,10 +4140,12 @@ function extractToolName(payload: Record<string, unknown> | null): string | null
   const itemInvocation = asRecord(item?.invocation);
   // ACP adapters keep the provider-native name in rawInput (e.g. Grok's
   // `read_file` / `bash`); they only promote Computer names to data.toolName.
+  // Devin's inference-only tools instead arrive through ACP extension metadata.
   const rawInput = asRecord(data?.rawInput);
   const candidates = [
     payload?.toolName,
     data?.toolName,
+    data?.inferenceToolName,
     data?.tool,
     rawInput?._toolName,
     rawInput?.toolName,
@@ -4775,6 +4777,19 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
   return runs.map((run) => (Array.isArray(run) ? (replacements.get(run) ?? run[0]!) : run));
 }
 
+// A queued goal is control input, not ordinary conversation content. Keep it
+// out of the transcript while it waits behind another turn; once the queued
+// turn starts and the request is bound, the command appears in the execution
+// position instead of mutating a stale row above the previous answer.
+function isPendingQueuedGoalCommand(message: ChatMessage): boolean {
+  return (
+    message.role === "user" &&
+    message.dispatchMode === "queue" &&
+    (message.turnId === undefined || message.turnId === null) &&
+    /^\s*\/goal(?:\s|$)/i.test(message.text)
+  );
+}
+
 function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
@@ -4862,7 +4877,7 @@ export function deriveTimelineEntries(
     : null;
   // A Mates report is the requester mate's wake-up message: only the mate's recap of it shows.
   const visibleMessages = (checkinSuppression ? checkinSuppression.messages : messages).filter(
-    (message) => !isMatesReportMessageId(message.id),
+    (message) => !isPendingQueuedGoalCommand(message) && !isMatesReportMessageId(message.id),
   );
   const checkinTurnIds = checkinSuppression?.checkinTurnIds;
   const visibleProposedPlans = checkinTurnIds

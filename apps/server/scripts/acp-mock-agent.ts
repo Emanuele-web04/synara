@@ -33,6 +33,7 @@ const supportsSessionResume = process.env.SYNARA_ACP_SUPPORT_SESSION_RESUME === 
 const legacyModesOnly = process.env.SYNARA_ACP_LEGACY_MODES_ONLY === "1";
 const supportsSessionLoad = process.env.SYNARA_ACP_SUPPORT_SESSION_LOAD !== "0";
 const supportsSessionFork = process.env.SYNARA_ACP_SUPPORT_SESSION_FORK === "1";
+const supportsAdditionalDirectories = process.env.SYNARA_ACP_SUPPORT_ADDITIONAL_DIRECTORIES === "1";
 const emitAvailableCommands = process.env.SYNARA_ACP_EMIT_AVAILABLE_COMMANDS === "1";
 const advertiseAuthMethods = process.env.SYNARA_ACP_ADVERTISE_AUTH_METHODS === "1";
 const requireAuthForSession = process.env.SYNARA_ACP_REQUIRE_AUTH_FOR_SESSION === "1";
@@ -50,6 +51,9 @@ const rejectPromptDuringLoadReplay =
 const rejectForkDuringLoadReplay = process.env.SYNARA_ACP_REJECT_FORK_DURING_LOAD_REPLAY === "1";
 const loadReplayModeId = process.env.SYNARA_ACP_LOAD_REPLAY_MODE_ID?.trim();
 const loadReplayAvailableCommands = process.env.SYNARA_ACP_LOAD_REPLAY_AVAILABLE_COMMANDS === "1";
+const loadReplayBeforeResponseChunks = Number(
+  process.env.SYNARA_ACP_LOAD_REPLAY_BEFORE_RESPONSE_CHUNKS ?? "0",
+);
 const modeConfigId = process.env.SYNARA_ACP_MODE_CONFIG_ID || "mode";
 const mainSessionId = "mock-session-1";
 const probeSessionId = "mock-session-probe";
@@ -351,6 +355,7 @@ app.onRequest(OfficialAcp.methods.agent.initialize, ({ params: request }) =>
           sessionCapabilities: {
             ...(supportsSessionResume ? { resume: {} } : {}),
             ...(supportsSessionFork ? { fork: {} } : {}),
+            ...(supportsAdditionalDirectories ? { additionalDirectories: {} } : {}),
           },
         },
         authMethods: advertiseAuthMethods
@@ -509,6 +514,27 @@ app.onRequest(OfficialAcp.methods.agent.session.load, ({ client: context, params
                 });
               })
             : Effect.void,
+        ),
+        Effect.tap(() =>
+          Effect.gen(function* () {
+            if (loadReplayBeforeResponseChunks === 0) return;
+            yield* client.sessionUpdate({
+              sessionId: requestedSessionId,
+              update: {
+                sessionUpdate: "available_commands_update",
+                availableCommands: [{ name: "compact", description: "Compact context" }],
+              },
+            });
+            for (let index = 0; index < loadReplayBeforeResponseChunks; index++) {
+              yield* client.sessionUpdate({
+                sessionId: requestedSessionId,
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: `historical chunk ${String(index)}` },
+                },
+              });
+            }
+          }),
         ),
         Effect.tap(() => Effect.sync(() => scheduleLoadReplayUpdates(client, requestedSessionId))),
         Effect.as({

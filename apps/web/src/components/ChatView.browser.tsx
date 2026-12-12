@@ -17329,6 +17329,57 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
+  it("queues a Devin native /goal turn instead of steering an active turn", async () => {
+    useComposerDraftStore.getState().setPrompt(THREAD_ID, "/goal ship the release");
+    const restoreNativeApi = installDeterministicSendNativeApi();
+    const baseSnapshot = createSnapshotForTargetUser({
+      targetMessageId: "msg-user-devin-goal-test" as MessageId,
+      targetText: "devin goal test",
+      sessionStatus: "running",
+      modelSelection: { provider: "devin", model: "swe-2-1-medium" },
+    });
+    const snapshot = {
+      ...baseSnapshot,
+      threads: baseSnapshot.threads.map((thread) => ({
+        ...thread,
+        session: thread.session
+          ? { ...thread.session, providerName: "devin" as const }
+          : thread.session,
+      })),
+    };
+    const mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+
+    try {
+      const composerForm = await waitForElement(
+        () => document.querySelector<HTMLFormElement>('form[data-chat-composer-form="true"]'),
+        "Unable to find composer form.",
+      );
+      composerForm.requestSubmit();
+
+      await vi.waitFor(() => {
+        const commands = wsRequests.map(readDispatchedCommand);
+        const goalUpdateIndex = commands.findIndex(
+          (command) =>
+            command?.type === "thread.meta.update" && command.goal === "ship the release",
+        );
+        const turnStartIndex = commands.findIndex(
+          (command) =>
+            command?.type === "thread.turn.start" &&
+            typeof command.message === "object" &&
+            command.message !== null &&
+            (command.message as { text?: unknown }).text === "/goal ship the release",
+        );
+        expect(goalUpdateIndex).toBeGreaterThanOrEqual(0);
+        expect(turnStartIndex).toBeGreaterThan(goalUpdateIndex);
+        expect(commands[goalUpdateIndex]?.goalStartBehavior).toBe("defer");
+        expect(commands[turnStartIndex]).toMatchObject({ dispatchMode: "queue" });
+      });
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
   it("preserves a rejected first /goal command for retry", async () => {
     useComposerDraftStore.getState().setPrompt(THREAD_ID, "/goal ship the release");
     const restoreNativeApi = installDeterministicSendNativeApi();

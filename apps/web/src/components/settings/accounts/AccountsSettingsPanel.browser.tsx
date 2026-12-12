@@ -364,6 +364,90 @@ it("leaves Artifacts to the default Claude account and keeps another account's b
   expect(editor.getByRole("switch", { name: /^Artifacts/u }).elements()).toHaveLength(0);
 });
 
+it("edits a Devin account's launch options and clears what cloud execution cannot use", async () => {
+  const updateSettings = vi.fn();
+  // The writer is a patch callback in production too; hold the settings in state so the
+  // editor re-renders from what each write merged.
+  function StatefulDevinAccount() {
+    const [settings, setSettings] = useState<AppSettings>({
+      ...defaults,
+      providerInstances: {
+        devin_work: {
+          driver: "devin",
+          displayName: "Work",
+          enabled: true,
+          config: { processModel: "daemon", sandbox: true },
+        },
+      },
+    } as AppSettings);
+    const [accountId, setAccountId] = useState<string | null>("devin_work");
+    return (
+      <AccountsSettingsPanel
+        active
+        settings={settings}
+        defaults={defaults}
+        updateSettings={(patch) => {
+          updateSettings(patch);
+          setSettings((current) => ({ ...current, ...patch }));
+        }}
+        updateSettingsAndWait={async () => {}}
+        accountId={accountId}
+        onOpenAccount={setAccountId}
+      />
+    );
+  }
+  await render(<StatefulDevinAccount />);
+  const editor = page.getByRole("group", { name: "Work account", exact: true });
+  const lastDevinWorkConfig = (): Record<string, unknown> => {
+    const patch = updateSettings.mock.lastCall?.[0] as Partial<AppSettings> | undefined;
+    const config = patch?.providerInstances?.devin_work?.config;
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("expected a devin_work config write");
+    }
+    return config as Record<string, unknown>;
+  };
+
+  // The mainstream launch choices render in the Runtime band; the config drives them.
+  const execution = editor.getByRole("combobox", { name: "Execution target for Work" });
+  const processModel = editor.getByRole("combobox", { name: "Process model for Work" });
+  const sandbox = editor.getByRole("switch", { name: "Sandbox for Work" });
+  await expect.element(execution).toBeVisible();
+  await expect.element(processModel).toHaveTextContent("Daemon");
+  await expect.element(processModel).not.toBeDisabled();
+  await expect.element(sandbox).toBeChecked();
+  expect(editor.getByText(/Cloud execution does not use/u).elements()).toHaveLength(0);
+
+  // Cloud cannot use a process model or the sandbox and disables both controls, so the
+  // same write clears them; otherwise the account could never leave the combination.
+  await execution.click();
+  await page.getByRole("option", { name: "Cloud", exact: true }).click();
+  const cloudConfig = lastDevinWorkConfig();
+  expect(cloudConfig.execution).toBe("cloud");
+  expect(Object.hasOwn(cloudConfig, "processModel")).toBe(true);
+  expect(cloudConfig.processModel).toBeUndefined();
+  expect(Object.hasOwn(cloudConfig, "sandbox")).toBe(true);
+  expect(cloudConfig.sandbox).toBeUndefined();
+  await expect.element(processModel).toBeDisabled();
+  await expect.element(sandbox).not.toBeChecked();
+  await expect.element(sandbox).toBeDisabled();
+  await expect.element(editor.getByText(/Cloud execution does not use/u)).toBeVisible();
+
+  // The agent type stays editable under cloud: picking Default is how a conflict clears.
+  await editor.getByRole("combobox", { name: "Agent type for Work" }).click();
+  await page.getByRole("option", { name: "Review", exact: true }).click();
+  expect(lastDevinWorkConfig()).toMatchObject({ agentType: "review" });
+
+  // Rarely changed details stay behind Advanced.
+  expect(editor.getByRole("combobox", { name: "Verbosity for Work" }).elements()).toHaveLength(0);
+  await editor.getByRole("button", { name: "Advanced" }).click();
+  await editor.getByRole("combobox", { name: "Verbosity for Work" }).click();
+  await page.getByRole("option", { name: "Verbose", exact: true }).click();
+  expect(lastDevinWorkConfig()).toMatchObject({ verbosity: "verbose" });
+  await editor.getByRole("textbox", { name: "Refusal fallback" }).fill("claude-sonnet, gpt-5.5");
+  await userEvent.tab();
+  expect(lastDevinWorkConfig()).toMatchObject({ refusalFallback: ["claude-sonnet", "gpt-5.5"] });
+});
+
 it("adds an account from a dialog that derives its id from the label", async () => {
   const { props: panelProps, updateSettings } = accountProps();
   await render(<AccountsHarness {...panelProps} />);

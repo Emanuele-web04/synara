@@ -3,6 +3,9 @@ import { THREAD_GOAL_MAX_CHARS } from "@synara/contracts";
 
 import {
   buildGoalSlashCommandPrompt,
+  buildReviewPrompt,
+  buildSubagentsPrompt,
+  DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS,
   canExecuteSideSlashCommand,
   canOfferForkSlashCommand,
   canOfferReviewSlashCommand,
@@ -333,6 +336,84 @@ describe("composerSlashCommands", () => {
         selectedMentionCount: 0,
       }),
     ).toBe(false);
+  });
+
+  it("builds slash-command canned prompts", () => {
+    expect(buildSubagentsPrompt("")).toContain("Run subagents");
+    expect(buildSubagentsPrompt("Already there")).toContain("Already there\n\nRun subagents");
+    expect(buildReviewPrompt({ target: "changes" })).toContain("uncommitted changes");
+    expect(buildReviewPrompt({ target: "base-branch" })).toContain("base branch");
+  });
+
+  it("keeps Synara-owned Devin commands and the app-owned Devin goal skin", () => {
+    const availableCommands = getAvailableComposerSlashCommands({
+      provider: "devin",
+      supportsFastSlashCommand: true,
+      canOfferCompactCommand: true,
+      canOfferReviewCommand: true,
+      canOfferForkCommand: true,
+      canOfferSideCommand: true,
+      canOfferExportCommand: true,
+      canOfferDesignCommand: false,
+      providerNativeCommandNames: ["compact", "context", "fast", "goal", "plan", "smart", "status"],
+    });
+
+    expect(availableCommands).toEqual(
+      expect.arrayContaining([
+        "compact",
+        "context",
+        "fast",
+        "plan",
+        "smart",
+        "status",
+        "ask",
+        "normal",
+      ]),
+    );
+    expect(availableCommands).toContain("goal");
+    const availableCommandSet = new Set(availableCommands);
+    expect(
+      shouldHideProviderNativeCommandFromComposerMenu("devin", "compact", {
+        availableAppCommands: availableCommandSet,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHideProviderNativeCommandFromComposerMenu("devin", "goal", {
+        availableAppCommands: availableCommandSet,
+      }),
+    ).toBe(true);
+  });
+
+  it("limits Ask/Normal/Smart/Context app commands to Devin", () => {
+    const input = {
+      supportsFastSlashCommand: true,
+      canOfferCompactCommand: true,
+      canOfferReviewCommand: true,
+      canOfferForkCommand: true,
+      canOfferSideCommand: true,
+      canOfferExportCommand: true,
+      canOfferDesignCommand: false,
+      providerNativeCommandNames: [],
+    };
+    const devinCommands = getAvailableComposerSlashCommands({ ...input, provider: "devin" });
+    expect(devinCommands).toEqual(expect.arrayContaining(["ask", "normal", "smart", "context"]));
+    expect(devinCommands).toContain("goal");
+    for (const provider of ["codex", "opencode", "claudeAgent"] as const) {
+      const commands = getAvailableComposerSlashCommands({ ...input, provider });
+      expect(commands).not.toContain("ask");
+      expect(commands).not.toContain("normal");
+      expect(commands).not.toContain("smart");
+      expect(commands).not.toContain("context");
+    }
+  });
+
+  it("hides blocked Devin account and help commands from the composer menu", () => {
+    for (const command of DEVIN_BLOCKED_NATIVE_SLASH_COMMANDS) {
+      expect(shouldHideProviderNativeCommandFromComposerMenu("devin", command)).toBe(true);
+    }
+    expect(shouldHideProviderNativeCommandFromComposerMenu("devin", "mcp")).toBe(false);
+    expect(shouldHideProviderNativeCommandFromComposerMenu("devin", "share")).toBe(false);
+    expect(shouldHideProviderNativeCommandFromComposerMenu("devin", "recap")).toBe(false);
   });
 
   it("filters app slash commands when a provider exposes the same command natively", () => {

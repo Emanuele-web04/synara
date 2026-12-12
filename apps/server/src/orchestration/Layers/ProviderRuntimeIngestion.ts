@@ -71,7 +71,7 @@ import { parseCheckpointFilesFromUnifiedDiff } from "../../checkpointing/Diffs.t
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
 import { ComputerService } from "../../computer/Services/ComputerService.ts";
 import { DeviceService } from "../../device/Services/DeviceService.ts";
-import { activeThreadGoal } from "../../provider/goalMode.ts";
+import { activeSynaraManagedThreadGoal } from "../../provider/goalMode.ts";
 import {
   classifyTerminalTurnApplicability,
   isStartedTurnApplicable,
@@ -458,6 +458,11 @@ function isRowMakingProviderRuntimeEvent(event: ProviderRuntimeEvent): boolean {
       );
     case "user-input.requested":
     case "user-input.resolved":
+      return true;
+    case "turn.steered":
+      // The steered user message is its own timeline row; without closing the
+      // segment here, pre-steer and post-steer generation concatenate into one
+      // bubble that renders above the message that interrupted it.
       return true;
     case "content.delta":
       return (
@@ -3155,7 +3160,7 @@ const make = Effect.gen(function* () {
           }
 
           const negotiatedSteering =
-            event.type === "turn.started" && event.provider === "antigravity"
+            event.type === "turn.started" && event.payload.supportsNativeTurnSteering !== undefined
               ? event.payload.supportsNativeTurnSteering
               : event.type !== "session.exited" && thread.session?.providerName === event.provider
                 ? thread.session.supportsNativeTurnSteering
@@ -3316,19 +3321,39 @@ const make = Effect.gen(function* () {
               settledThread.archivedAt == null &&
               !isExpiredSidechat(settledThread) &&
               settledThread.parentThreadId == null &&
-              Boolean(activeThreadGoal(settledThread)?.trim()) &&
+              Boolean(activeSynaraManagedThreadGoal(settledThread)?.trim()) &&
               settledThread.goalPausedAt == null
             ) {
               if (event.type === "turn.completed" && runtimeTurnState(event) === "completed") {
-                yield* orchestrationEngine.dispatch({
-                  type: "thread.goal.continue",
-                  commandId: providerCommandId(event, "goal-continue", thread.id),
-                  threadId: thread.id,
-                  goalStartedAt: settledThread.goalStartedAt ?? null,
-                  trigger: "turn-completed",
-                  ...(eventTurnId !== undefined ? { sourceTurnId: eventTurnId } : {}),
-                  createdAt: now,
-                });
+                if (
+                  event.provider === "devin" &&
+                  eventTurnId !== undefined &&
+                  settledThread.latestTurn?.turnId === eventTurnId &&
+                  event.payload.nativeGoalCompleted !== undefined &&
+                  event.payload.nativeGoalCompleted === settledThread.goal?.trim()
+                ) {
+                  yield* orchestrationEngine.dispatch({
+                    type: "thread.meta.update",
+                    commandId: providerCommandId(event, "native-goal-achieved", thread.id),
+                    threadId: thread.id,
+                    goalAchieved: true,
+                    expectedGoalAchievement: {
+                      goal: event.payload.nativeGoalCompleted,
+                      turnId: eventTurnId,
+                      goalStartedAt: settledThread.goalStartedAt ?? null,
+                    },
+                  });
+                } else {
+                  yield* orchestrationEngine.dispatch({
+                    type: "thread.goal.continue",
+                    commandId: providerCommandId(event, "goal-continue", thread.id),
+                    threadId: thread.id,
+                    goalStartedAt: settledThread.goalStartedAt ?? null,
+                    trigger: "turn-completed",
+                    ...(eventTurnId !== undefined ? { sourceTurnId: eventTurnId } : {}),
+                    createdAt: now,
+                  });
+                }
               } else {
                 // A failed, aborted, cancelled, or interrupted turn must stop
                 // autonomous resurrection until the user explicitly resumes.
@@ -3912,7 +3937,7 @@ const make = Effect.gen(function* () {
             );
             if (
               failedThread &&
-              activeThreadGoal(failedThread)?.trim() &&
+              activeSynaraManagedThreadGoal(failedThread)?.trim() &&
               failedThread.goalPausedAt == null
             ) {
               yield* orchestrationEngine.dispatch({

@@ -69,6 +69,10 @@ export type AcpParsedSessionEvent =
       readonly modeId: string;
     }
   | {
+      readonly _tag: "SessionInfoUpdated";
+      readonly metadata: Record<string, unknown>;
+    }
+  | {
       readonly _tag: "AssistantItemStarted";
       readonly itemId: string;
     }
@@ -112,15 +116,24 @@ type AcpToolCallUpdate = Extract<
   { readonly sessionUpdate: "tool_call" | "tool_call_update" }
 >;
 
-export function extractModelConfigId(sessionResponse: AcpSessionSetupResponse): string | undefined {
-  const configOptions = sessionResponse.configOptions;
-  if (!configOptions) return undefined;
-  for (const opt of configOptions) {
-    if (opt.category === "model" && opt.id.trim().length > 0) {
-      return opt.id.trim();
-    }
+export function extractModelConfigId(sessionResponse: {
+  readonly configOptions?: ReadonlyArray<Acp.SessionConfigOption> | null | undefined;
+}): string | undefined {
+  return findSessionConfigSelectOption(sessionResponse.configOptions, "model")?.id.trim();
+}
+
+export function findSessionConfigSelectOption(
+  configOptions: ReadonlyArray<Acp.SessionConfigOption> | null | undefined,
+  category: string,
+): Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined {
+  let legacyOption: Extract<Acp.SessionConfigOption, { readonly type: "select" }> | undefined;
+  for (const option of configOptions ?? []) {
+    const id = option.id.trim();
+    if (option.type !== "select" || !id) continue;
+    if (option.category === category) return option;
+    if (option.category == null && id === category) legacyOption ??= option;
   }
-  return undefined;
+  return legacyOption;
 }
 
 export function findSessionConfigOption(
@@ -214,6 +227,11 @@ function normalizeToolCallStatus(
 function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   readonly size: unknown;
   readonly used: unknown;
+  readonly inputTokens?: unknown;
+  readonly outputTokens?: unknown;
+  readonly cachedInputTokens?: unknown;
+  readonly cacheWriteTokens?: unknown;
+  readonly reasoningOutputTokens?: unknown;
 }): ThreadTokenUsageSnapshot | undefined {
   const usedTokens = nonNegativeInteger(input.used);
   if (usedTokens === undefined) {
@@ -221,10 +239,20 @@ function tokenUsageSnapshotFromAcpUsageUpdate(input: {
   }
   const maxTokens = positiveInteger(input.size);
   const usedPercent = computeUsagePercent(usedTokens, maxTokens);
+  const inputTokens = nonNegativeInteger(input.inputTokens);
+  const outputTokens = nonNegativeInteger(input.outputTokens);
+  const cachedInputTokens = nonNegativeInteger(input.cachedInputTokens);
+  const cacheWriteTokens = nonNegativeInteger(input.cacheWriteTokens);
+  const reasoningOutputTokens = nonNegativeInteger(input.reasoningOutputTokens);
   return {
     usedTokens,
     ...(usedPercent !== undefined ? { usedPercent } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
     compactsAutomatically: true,
   };
 }
@@ -354,6 +382,13 @@ function readNativeToolName(rawInput: unknown): unknown {
   return isRecord(rawInput)
     ? (rawInput._toolName ?? rawInput.toolName ?? rawInput.tool_name)
     : undefined;
+}
+
+function readInferenceToolName(
+  metadata: Record<string, unknown> | null | undefined,
+): string | undefined {
+  const value = metadata?.["cognition.ai/inferenceToolName"];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 function inferToolKindFromProviderTitle(title: string | undefined): string | undefined {
@@ -496,7 +531,11 @@ function makeToolCallState(
     title && title.toLowerCase() !== "terminal" && title.toLowerCase() !== "tool call"
       ? title
       : undefined;
+  const inferenceToolName = readInferenceToolName(input.metadata);
   const data: Record<string, unknown> = { toolCallId };
+  if (inferenceToolName) {
+    data.inferenceToolName = inferenceToolName;
+  }
   if (kind) {
     data.kind = kind;
   }
@@ -689,6 +728,12 @@ export function parseSessionUpdateEvent(params: Acp.SessionNotification): {
   let modeId: string | undefined;
 
   switch (upd.sessionUpdate) {
+    case "session_info_update": {
+      if (isRecord(upd._meta)) {
+        events.push({ _tag: "SessionInfoUpdated", metadata: upd._meta });
+      }
+      break;
+    }
     case "current_mode_update": {
       modeId = upd.currentModeId.trim();
       if (modeId) {
@@ -768,9 +813,19 @@ export function parseSessionUpdateEvent(params: Acp.SessionNotification): {
       break;
     }
     case "usage_update": {
+      const usageMeta = isRecord(upd._meta) ? upd._meta : undefined;
       const usage = tokenUsageSnapshotFromAcpUsageUpdate({
         size: upd.size,
         used: upd.used,
+        inputTokens: usageMeta?.["cognition.ai/inputTokens"],
+        outputTokens: usageMeta?.["cognition.ai/outputTokens"],
+        cachedInputTokens:
+          usageMeta?.["cognition.ai/cachedReadTokens"] ??
+          usageMeta?.["cognition.ai/cachedInputTokens"],
+        cacheWriteTokens: usageMeta?.["cognition.ai/cachedWriteTokens"],
+        reasoningOutputTokens:
+          usageMeta?.["cognition.ai/thoughtTokens"] ??
+          usageMeta?.["cognition.ai/reasoningOutputTokens"],
       });
       if (usage) {
         events.push({

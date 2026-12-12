@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { FileReadIcon, ToolCallIcon, SearchIcon, TerminalIcon, WebSearchIcon } from "~/lib/icons";
+import {
+  FastContextIcon,
+  FileReadIcon,
+  SearchIcon,
+  TerminalIcon,
+  ToolCallIcon,
+  WebSearchIcon,
+} from "~/lib/icons";
 import type { WorkLogEntry } from "~/workLog";
-import { workEntryLeftIcon } from "./TimelineWorkEntryRow";
+import { workEntryDisplayParts, workEntryLeftIcon } from "./TimelineWorkEntryRow";
 
 function entry(overrides: Partial<WorkLogEntry>): WorkLogEntry {
   return {
@@ -40,6 +47,56 @@ describe("workEntryLeftIcon read/search glyphs", () => {
     expect(
       workEntryLeftIcon(entry({ itemType: "dynamic_tool_call", toolTitle: "Find in src" })),
     ).toBe(SearchIcon);
+  });
+
+  it("wears binoculars for Devin fast-context retrieval", () => {
+    expect(
+      workEntryLeftIcon(
+        entry({
+          itemType: "dynamic_tool_call",
+          toolTitle: "Fast Context: Searched for spawn arguments",
+        }),
+      ),
+    ).toBe(FastContextIcon);
+    expect(
+      workEntryLeftIcon(entry({ itemType: "dynamic_tool_call", toolName: "find_code_context" })),
+    ).toBe(FastContextIcon);
+  });
+
+  it("renders fast context as a contextual search sentence", () => {
+    expect(
+      workEntryDisplayParts(
+        entry({
+          itemType: "dynamic_tool_call",
+          toolTitle: "Fast Context: Searched for spawn arguments",
+          toolStatus: "completed",
+        }),
+      ),
+    ).toMatchObject({
+      heading: "Searched with fast context",
+      preview: "spawn arguments",
+      displayText: "Searched with fast context for spawn arguments",
+    });
+    expect(
+      workEntryDisplayParts(
+        entry({
+          itemType: "dynamic_tool_call",
+          toolTitle: "Fast Context: Searching for spawn arguments",
+          toolStatus: "running",
+        }),
+      ).displayText,
+    ).toBe("Searching with fast context for spawn arguments");
+
+    expect(
+      workEntryDisplayParts(
+        entry({
+          itemType: "dynamic_tool_call",
+          toolName: "find_code_context",
+          toolTitle: "Searched for spawn arguments",
+          toolStatus: "completed",
+        }),
+      ).displayText,
+    ).toBe("Searched with fast context for spawn arguments");
   });
 
   it("wears the magnifier for native search names across providers", () => {

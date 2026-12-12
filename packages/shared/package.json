@@ -608,6 +608,10 @@
       "types": "./src/releaseDownloads.ts",
       "import": "./src/releaseDownloads.ts"
     },
+    "./devinFusionPairing": {
+      "types": "./src/devinFusionPairing.ts",
+      "import": "./src/devinFusionPairing.ts"
+    },
     "./sshRuntime": {
       "types": "./src/sshRuntime.ts",
       "import": "./src/sshRuntime.ts"

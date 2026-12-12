@@ -363,10 +363,17 @@ function bindPendingTurnStartMessage(
   if (
     !message ||
     !isUnboundTurnRequest(message) ||
-    // Only a turn that has produced nothing yet is the one just started for the
-    // request; the shell stream may already have advanced latestTurn to it.
-    thread.messages.some((candidate) => candidate.turnId === turnId) ||
-    thread.activities.some((activity) => activity.turnId === turnId)
+    // Do not steal a turn that already has another owning request. Assistant
+    // output or activities may already exist when the detail stream receives
+    // the session row after fast provider events; those are evidence of the
+    // same started turn, not a reason to leave its request unbound.
+    thread.messages.some(
+      (candidate) =>
+        candidate.id !== message.id &&
+        candidate.role === "user" &&
+        candidate.turnId === turnId &&
+        candidate.startsNewTurn !== false,
+    )
   ) {
     return rest;
   }
