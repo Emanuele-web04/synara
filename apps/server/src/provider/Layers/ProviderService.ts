@@ -959,12 +959,7 @@ function isTaskListUpdateForOwnedTurn(
     event.type === "turn.tasks.updated" &&
     event.providerRefs?.providerParentThreadId === undefined &&
     currentGeneration !== undefined &&
-    binding.lifecycleGeneration === currentGeneration &&
-    binding.status === "running" &&
-    binding.provider === event.provider &&
-    providerInstanceIdFromBinding(binding) === (event.providerInstanceId ?? event.provider) &&
-    event.turnId !== undefined &&
-    runtimeActiveTurnId(binding.runtimePayload) === event.turnId
+    ownsActiveTurnProgress(binding, event, currentGeneration)
   );
 }
 
@@ -992,13 +987,14 @@ function isTurnProgressRuntimeEvent(event: ProviderRuntimeEvent): boolean {
   }
 }
 
-function ownsLateTurnProgress(
+function ownsActiveTurnProgress(
   binding: ProviderRuntimeBinding,
   event: ProviderRuntimeEvent,
+  generation = event.lifecycleGeneration,
 ): boolean {
   return (
     binding.status === "running" &&
-    binding.lifecycleGeneration === event.lifecycleGeneration &&
+    binding.lifecycleGeneration === generation &&
     binding.provider === event.provider &&
     providerInstanceIdFromBinding(binding) === (event.providerInstanceId ?? event.provider) &&
     event.turnId !== undefined &&
@@ -2486,7 +2482,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     .pipe(
                       Effect.flatMap((binding) =>
                         Option.exists(binding, (value) =>
-                          ownsLateTurnProgress(value, acceptedEvent),
+                          ownsActiveTurnProgress(value, acceptedEvent),
                         )
                           ? persist.pipe(Effect.map(Option.some))
                           : Effect.succeed(Option.none()),
