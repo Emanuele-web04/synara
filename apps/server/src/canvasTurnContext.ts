@@ -17,7 +17,7 @@ import { isDesignCanvasEnabled } from "./designCanvasAccess";
 export const CANVAS_PLACEHOLDER_TITLE = /^untitled\b/i;
 
 export const CANVAS_GUIDE_FIRST =
-  "Synara Design: call synara_canvas_guide once per chat before any other canvas tool, and post its design brief in chat before the first canvas write.";
+  "Read synara_canvas_guide once per chat before any other canvas tool. In Code Mode, read topics guide-1, guide-2 and guide-3 in separate programs. Post the design brief before the first write.";
 
 /**
  * Antigravity declares only the smallest MCP tools, so almost every canvas tool

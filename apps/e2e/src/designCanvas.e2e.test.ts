@@ -222,13 +222,24 @@ it.skipIf(!origin)(
       x: 1200,
       html: `<div style="position:fixed;inset:0;z-index:2147483647;background:rgb(255,0,0);background-image:url(${probe}/css)" data-probe="overlay">Overlay</div><img src="${probe}/img"><a href="${probe}/link">link</a><button onclick="window.__pwned=1">x</button><script>window.__pwned=1</script><p style="color:var(--background)">vars</p><iframe src="${probe}/frame"></iframe>`,
     };
+    const guideSteps = ["guide-1", "guide-2", "guide-3"].map((topic) => ({
+      name: "synara_run_code",
+      arguments: {
+        code: `return await tools.call("synara_canvas_guide", {topic: ${JSON.stringify(topic)}});`,
+      },
+    }));
     const created = await turn([
+      ...guideSteps,
       { name: "synara_canvas_guide", arguments: {} },
       { name: "synara_create_canvas", arguments: { id: workId, title: "Reading room" } },
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: landing } },
       { name: "synara_put_canvas_view", arguments: { workId, pageId, frame: hostile } },
     ]);
-    expect(created[1]!.body.result.content[0]!.text).toContain("Synara Design design guide");
+    const parts = created.splice(1, guideSteps.length).map((result) => json(result).value);
+    const guide = created[1]!.body.result.content[0]!.text;
+    expect(guide).toContain("Synara Design design guide");
+    expect(parts.every((part) => part.ok)).toBe(true);
+    expect(parts.map((part) => part.value).join("")).toBe(guide);
     const put = json(created[3]!);
     expect(put.dropped.join("\n")).toContain(":hover");
     let work = await readWork(workId);
