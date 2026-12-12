@@ -35,6 +35,29 @@ describe("resolveMarkdownFileLinkTarget", () => {
   it("does not treat app routes as file links", () => {
     expect(resolveMarkdownFileLinkTarget("/chat/settings")).toBeNull();
   });
+
+  it.each([
+    ["file:///a/b.ts,file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts%20file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts, file:///a/c.ts", "/a/b.ts"],
+    ["file:///a/b.ts,file:///a/c.ts,file:///a/d.ts", "/a/b.ts"],
+    ["file:///C:/work/a.ts,file:///C:/work/b.ts", "C:/work/a.ts"],
+  ])("resolves the first file URI packed into %s", (href, expected) => {
+    expect(resolveMarkdownFileLinkTarget(href, "/Users/x")).toBe(expected);
+  });
+
+  it("keeps the line anchor of the first packed file URI", () => {
+    expect(resolveMarkdownFileLinkTarget("file:///a/b.ts,file:///a/c.ts#L10", "/Users/x")).toBe(
+      "/a/b.ts:10",
+    );
+  });
+
+  it("does not truncate a path that contains a file: directory", () => {
+    expect(resolveMarkdownFileLinkTarget("file:///a/file:1/b.ts", "/Users/x")).toBe(
+      "/a/file:1/b.ts",
+    );
+  });
 });
 
 describe("resolveUniqueAbsoluteSuffixTarget", () => {

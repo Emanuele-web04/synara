@@ -1,4 +1,4 @@
-import type { MessageId, ModelSelection, ProviderKind, ThreadId } from "@synara/contracts";
+import type { MessageId, ModelSelection, ThreadId } from "@synara/contracts";
 import type { QueryClient, UseMutationResult } from "@tanstack/react-query";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
@@ -13,7 +13,7 @@ import type { Project, Thread } from "../../types";
 import type { QueuedSteerGate, TurnDispatchSettings } from "../ChatView.logic";
 import type { useChatAutomationCreation } from "./useChatAutomationCreation";
 import type { useChatAutomationSetup } from "./useChatAutomationSetup";
-import type { useChatComposerDraft } from "./useChatComposerDraft";
+import type { ChatComposerDraftController } from "./useChatComposerDraft";
 import type { useChatLocalDispatch } from "./useChatLocalDispatch";
 import type { useChatPendingInteractions } from "./useChatPendingInteractions";
 import type { useChatProjectScripts } from "./useChatProjectScripts";
@@ -73,8 +73,6 @@ export type StandaloneSlashCommandResult = boolean | { readonly prompt: string }
 export interface ChatTurnSubmissionInput {
   threadId: ThreadId;
   hasLiveTurn: boolean;
-  /** A turn this composer sent has not started yet; see resolveFollowUpDispatchMode. */
-  isAwaitingTurnStart: boolean;
   /**
    * A mate's chat (SynMate): a message sent while a turn runs always steers it, never queues,
    * whatever the follow-up setting or the modifier key says.
@@ -148,162 +146,14 @@ export interface ChatTurnSubmissionInput {
   planSidebarDismissedForTurnRef: RefObject<string | null>;
   setPlanSidebarOpen: Dispatch<SetStateAction<boolean>>;
   settings: AppSettings;
-  isSendBusy: ReturnType<typeof useChatLocalDispatch>["isSendBusy"];
-  worktreeSetupResolutionRef: ReturnType<typeof useChatLocalDispatch>["worktreeSetupResolutionRef"];
-  setWorktreeSetupPendingAction: ReturnType<
-    typeof useChatLocalDispatch
-  >["setWorktreeSetupPendingAction"];
-  beginLocalDispatch: ReturnType<typeof useChatLocalDispatch>["beginLocalDispatch"];
-  clearLocalDispatchWorktreeSetup: ReturnType<
-    typeof useChatLocalDispatch
-  >["clearLocalDispatchWorktreeSetup"];
-  armLocalDispatchAckFallback: ReturnType<
-    typeof useChatLocalDispatch
-  >["armLocalDispatchAckFallback"];
-  failLocalDispatchWorktreeSetup: ReturnType<
-    typeof useChatLocalDispatch
-  >["failLocalDispatchWorktreeSetup"];
-  scheduleFailedWorktreeSetupDispatchReset: ReturnType<
-    typeof useChatLocalDispatch
-  >["scheduleFailedWorktreeSetupDispatchReset"];
-  resetLocalDispatch: ReturnType<typeof useChatLocalDispatch>["resetLocalDispatch"];
   isVoiceTranscribing: ReturnType<typeof useComposerVoiceController>["isVoiceTranscribing"];
   waitForPendingComposerImages: ReturnType<typeof useComposerImageIntake>["waitForPending"];
-  activePendingProgress: ReturnType<typeof useChatPendingInteractions>["activePendingProgress"];
-  activePendingUserInputKey: ReturnType<
-    typeof useChatPendingInteractions
-  >["activePendingUserInputKey"];
-  pendingUserInputAnswersByRequestIdRef: ReturnType<
-    typeof useChatPendingInteractions
-  >["pendingUserInputAnswersByRequestIdRef"];
-  setPendingUserInputAnswersByRequestId: ReturnType<
-    typeof useChatPendingInteractions
-  >["setPendingUserInputAnswersByRequestId"];
-  composerEditorRef: ReturnType<typeof useChatComposerDraft>["composerEditorRef"];
-  promptRef: ReturnType<typeof useChatComposerDraft>["promptRef"];
-  composerImages: ReturnType<typeof useChatComposerDraft>["composerImages"];
-  composerFiles: ReturnType<typeof useChatComposerDraft>["composerFiles"];
-  composerAssistantSelections: ReturnType<
-    typeof useChatComposerDraft
-  >["composerAssistantSelections"];
-  composerBrowserAnnotations: ReturnType<typeof useChatComposerDraft>["composerBrowserAnnotations"];
-  composerFileComments: ReturnType<typeof useChatComposerDraft>["composerFileComments"];
-  composerTerminalContexts: ReturnType<typeof useChatComposerDraft>["composerTerminalContexts"];
-  composerPastedTexts: ReturnType<typeof useChatComposerDraft>["composerPastedTexts"];
-  composerPullRequestContexts: ReturnType<
-    typeof useChatComposerDraft
-  >["composerPullRequestContexts"];
-  restoredQueuedSourceProposedPlanRef: ReturnType<
-    typeof useChatComposerDraft
-  >["restoredQueuedSourceProposedPlanRef"];
-  enqueueQueuedComposerTurn: ReturnType<typeof useChatComposerDraft>["enqueueQueuedComposerTurn"];
-  setComposerDraftPrompt: ReturnType<typeof useChatComposerDraft>["setComposerDraftPrompt"];
-  setComposerTrigger: ReturnType<typeof useChatComposerDraft>["setComposerTrigger"];
-  clearProjectDraftThreadId: ReturnType<typeof useChatComposerDraft>["clearProjectDraftThreadId"];
-  setDraftThreadContext: ReturnType<typeof useChatComposerDraft>["setDraftThreadContext"];
-  promptHistoryNavigationRef: ReturnType<typeof useChatComposerDraft>["promptHistoryNavigationRef"];
-  applyingPromptHistoryNavigationRef: ReturnType<
-    typeof useChatComposerDraft
-  >["applyingPromptHistoryNavigationRef"];
-  expectedPromptHistoryPromptRef: ReturnType<
-    typeof useChatComposerDraft
-  >["expectedPromptHistoryPromptRef"];
-  clearComposerDraftContent: ReturnType<typeof useChatComposerDraft>["clearComposerDraftContent"];
-  setComposerDraftInteractionMode: ReturnType<
-    typeof useChatComposerDraft
-  >["setComposerDraftInteractionMode"];
-  setComposerCursor: ReturnType<typeof useChatComposerDraft>["setComposerCursor"];
-  setRestoredQueuedSourceProposedPlan: ReturnType<
-    typeof useChatComposerDraft
-  >["setRestoredQueuedSourceProposedPlan"];
-  composerImagesRef: ReturnType<typeof useChatComposerDraft>["composerImagesRef"];
-  composerFilesRef: ReturnType<typeof useChatComposerDraft>["composerFilesRef"];
-  composerAssistantSelectionsRef: ReturnType<
-    typeof useChatComposerDraft
-  >["composerAssistantSelectionsRef"];
-  composerBrowserAnnotationsRef: ReturnType<
-    typeof useChatComposerDraft
-  >["composerBrowserAnnotationsRef"];
-  composerFileCommentsRef: ReturnType<typeof useChatComposerDraft>["composerFileCommentsRef"];
-  composerTerminalContextsRef: ReturnType<
-    typeof useChatComposerDraft
-  >["composerTerminalContextsRef"];
-  composerPastedTextsRef: ReturnType<typeof useChatComposerDraft>["composerPastedTextsRef"];
-  composerPullRequestContextsRef: ReturnType<
-    typeof useChatComposerDraft
-  >["composerPullRequestContextsRef"];
-  setPrompt: ReturnType<typeof useChatComposerDraft>["setPrompt"];
-  addComposerImagesToDraft: ReturnType<typeof useChatComposerDraft>["addComposerImagesToDraft"];
-  addComposerFilesToDraft: ReturnType<typeof useChatComposerDraft>["addComposerFilesToDraft"];
-  addComposerAssistantSelectionToDraft: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerAssistantSelectionToDraft"];
-  addComposerDraftBrowserAnnotations: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerDraftBrowserAnnotations"];
-  addComposerFileCommentToDraft: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerFileCommentToDraft"];
-  addComposerTerminalContextsToDraft: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerTerminalContextsToDraft"];
-  addComposerPastedTextsToDraft: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerPastedTextsToDraft"];
-  addComposerPullRequestContextsToDraft: ReturnType<
-    typeof useChatComposerDraft
-  >["addComposerPullRequestContextsToDraft"];
-  selectedComposerSkillsRef: ReturnType<typeof useComposerReferences>["selectedComposerSkillsRef"];
-  selectedComposerMentionsRef: ReturnType<
-    typeof useComposerReferences
-  >["selectedComposerMentionsRef"];
-  updateSelectedComposerSkills: ReturnType<
-    typeof useComposerReferences
-  >["updateSelectedComposerSkills"];
-  updateSelectedComposerMentions: ReturnType<
-    typeof useComposerReferences
-  >["updateSelectedComposerMentions"];
-  selectedProvider: ProviderKind;
-  selectedModel: string;
-  selectedPromptEffort: ReturnType<typeof useChatProviderModels>["selectedPromptEffort"];
   turnDispatchSettings: TurnDispatchSettings;
   computerControlChangeSequence: RefObject<number>;
-  setComposerDraftComputerControlMode: ReturnType<
-    typeof useChatComposerDraft
-  >["setComposerDraftComputerControlMode"];
-  pendingAutomationConversationRef: ReturnType<
-    typeof useChatAutomationSetup
-  >["pendingAutomationConversationRef"];
-  setPendingAutomationConversation: ReturnType<
-    typeof useChatAutomationSetup
-  >["setPendingAutomationConversation"];
-  pendingAutomationConversation: ReturnType<
-    typeof useChatAutomationSetup
-  >["pendingAutomationConversation"];
-  activeThreadIdRef: ReturnType<typeof useChatAutomationSetup>["activeThreadIdRef"];
-  hasLiveTurnRef: ReturnType<typeof useChatAutomationSetup>["hasLiveTurnRef"];
-  automationProjects: ReturnType<typeof useChatAutomationSetup>["automationProjects"];
-  setAutomationDraftWarningContext: ReturnType<
-    typeof useChatAutomationSetup
-  >["setAutomationDraftWarningContext"];
-  setAutomationDraftForm: ReturnType<typeof useChatAutomationSetup>["setAutomationDraftForm"];
-  setAutomationDraftWarnings: ReturnType<
-    typeof useChatAutomationSetup
-  >["setAutomationDraftWarnings"];
-  setAcknowledgedAutomationWarnings: ReturnType<
-    typeof useChatAutomationSetup
-  >["setAcknowledgedAutomationWarnings"];
-  setAutomationDraftOpen: ReturnType<typeof useChatAutomationSetup>["setAutomationDraftOpen"];
   armTranscriptAutoFollow: ReturnType<typeof useChatTranscriptScroll>["armTranscriptAutoFollow"];
   tailAnchorScrollInFlightRef: ReturnType<
     typeof useChatTranscriptScroll
   >["tailAnchorScrollInFlightRef"];
-  prepareAutomationFormForCreate: ReturnType<
-    typeof useChatAutomationCreation
-  >["prepareAutomationFormForCreate"];
-  createAutomationFromForm: ReturnType<
-    typeof useChatAutomationCreation
-  >["createAutomationFromForm"];
   providerStatuses: ReturnType<typeof useChatProviderStatus>["providerStatuses"];
   rememberCustomBinaryPathForDispatch: ReturnType<
     typeof useChatProviderStatus
@@ -315,4 +165,80 @@ export interface ChatTurnSubmissionInput {
   persistThreadSettingsForNextTurn: ReturnType<
     typeof useChatRuntimeModes
   >["persistThreadSettingsForNextTurn"];
+  draftState: Pick<
+    ChatComposerDraftController,
+    | "composerImages"
+    | "composerFiles"
+    | "composerAssistantSelections"
+    | "composerBrowserAnnotations"
+    | "composerFileComments"
+    | "composerTerminalContexts"
+    | "composerPastedTexts"
+    | "composerPullRequestContexts"
+    | "setComposerDraftPrompt"
+    | "setComposerDraftInteractionMode"
+    | "enqueueQueuedComposerTurn"
+    | "clearComposerDraftContent"
+    | "setDraftThreadContext"
+    | "clearProjectDraftThreadId"
+    | "promptRef"
+    | "setComposerCursor"
+    | "setComposerTrigger"
+    | "composerEditorRef"
+    | "promptHistoryNavigationRef"
+    | "applyingPromptHistoryNavigationRef"
+    | "expectedPromptHistoryPromptRef"
+    | "restoredQueuedSourceProposedPlanRef"
+    | "setRestoredQueuedSourceProposedPlan"
+    | "discardPromptHistoryNavigationForComposerMutation"
+  >;
+  providerModels: Pick<
+    ReturnType<typeof useChatProviderModels>,
+    "selectedProvider" | "selectedModel" | "selectedPromptEffort"
+  >;
+  composerReferences: Pick<
+    ReturnType<typeof useComposerReferences>,
+    | "selectedComposerSkillsRef"
+    | "selectedComposerMentionsRef"
+    | "updateSelectedComposerSkills"
+    | "updateSelectedComposerMentions"
+  >;
+  pendingInteractions: Pick<
+    ReturnType<typeof useChatPendingInteractions>,
+    | "pendingUserInputAnswersByRequestIdRef"
+    | "setPendingUserInputAnswersByRequestId"
+    | "activePendingUserInputKey"
+    | "activePendingProgress"
+  >;
+  localDispatchState: Pick<
+    ReturnType<typeof useChatLocalDispatch>,
+    | "worktreeSetupResolutionRef"
+    | "setWorktreeSetupPendingAction"
+    | "isSendBusy"
+    | "isAwaitingTurnStart"
+    | "beginLocalDispatch"
+    | "failLocalDispatchWorktreeSetup"
+    | "resetLocalDispatch"
+    | "clearLocalDispatchWorktreeSetup"
+    | "armLocalDispatchAckFallback"
+    | "scheduleFailedWorktreeSetupDispatchReset"
+  >;
+  automationState: Pick<
+    ReturnType<typeof useChatAutomationSetup>,
+    | "automationProjects"
+    | "setAutomationDraftForm"
+    | "setAutomationDraftWarnings"
+    | "setAutomationDraftWarningContext"
+    | "setAcknowledgedAutomationWarnings"
+    | "setAutomationDraftOpen"
+    | "pendingAutomationConversation"
+    | "setPendingAutomationConversation"
+    | "activeThreadIdRef"
+    | "pendingAutomationConversationRef"
+    | "hasLiveTurnRef"
+  >;
+  automationCreation: Pick<
+    ReturnType<typeof useChatAutomationCreation>,
+    "createAutomationFromForm" | "prepareAutomationFormForCreate"
+  >;
 }

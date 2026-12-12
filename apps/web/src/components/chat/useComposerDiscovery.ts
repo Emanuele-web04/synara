@@ -49,8 +49,8 @@ interface ComposerDiscoveryInput {
   providerModelDiscoveryCwd: string | null;
   providerOptionsForDispatch: ProviderStartOptions | undefined;
   gitCwd: string | null;
-  piAgentDir: string;
-  ompAgentDir: string;
+  piAgentDir: string | null;
+  ompAgentDir: string | null;
   discoverNativeCompaction?: boolean;
 }
 
@@ -82,78 +82,58 @@ export function useComposerDiscovery({
     (debouncerState) => ({ isPending: debouncerState.isPending }),
   );
   const effectiveMentionQuery = mentionTriggerQuery.length > 0 ? debouncedPathQuery : "";
-  const composerSkillCwd = providerModelDiscoveryCwd;
+  const scope = {
+    provider: selectedProvider,
+    instanceId: selectedProviderInstanceId,
+    cwd: providerModelDiscoveryCwd,
+    threadId,
+  };
+  const agentDir =
+    selectedProvider === "pi"
+      ? piAgentDir || null
+      : selectedProvider === "omp"
+        ? ompAgentDir || null
+        : null;
+  const openCode =
+    selectedProvider === "opencode" ? providerOptionsForDispatch?.opencode : undefined;
   const providerComposerCapabilitiesQuery = useQuery(
     providerComposerCapabilitiesQueryOptions(selectedProvider, selectedProviderInstanceId),
   );
   const providerCommandsQuery = useQuery(
     providerCommandsQueryOptions({
-      provider: selectedProvider,
-      instanceId: selectedProviderInstanceId,
-      cwd: composerSkillCwd,
-      threadId,
+      ...scope,
       binaryPath:
-        (selectedProvider === "opencode"
-          ? providerOptionsForDispatch?.opencode?.binaryPath
-          : selectedProvider === "devin"
-            ? providerOptionsForDispatch?.devin?.binaryPath
-            : null) ?? null,
-      serverUrl:
-        (selectedProvider === "opencode"
-          ? providerOptionsForDispatch?.opencode?.serverUrl
-          : null) ?? null,
-      experimentalWebSockets:
-        selectedProvider === "opencode"
-          ? providerOptionsForDispatch?.opencode?.experimentalWebSockets
-          : undefined,
-      agentDir:
-        selectedProvider === "pi"
-          ? piAgentDir || null
-          : selectedProvider === "omp"
-            ? ompAgentDir || null
-            : null,
+        (selectedProvider === "devin"
+          ? providerOptionsForDispatch?.devin?.binaryPath
+          : openCode?.binaryPath) ?? null,
+      serverUrl: openCode?.serverUrl ?? null,
+      experimentalWebSockets: openCode?.experimentalWebSockets,
+      agentDir,
       enabled:
         (composerTriggerKind === "slash-command" ||
           composerTriggerKind === "slash-model" ||
           discoverNativeCompaction === true) &&
         supportsNativeSlashCommandDiscovery(providerComposerCapabilitiesQuery.data) &&
-        composerSkillCwd !== null,
+        scope.cwd !== null,
     }),
   );
-  const canDiscoverProviderSkills =
-    selectedProvider === "pi" ||
-    selectedProvider === "omp" ||
-    supportsSkillDiscovery(providerComposerCapabilitiesQuery.data);
+  const hasAgentSkills = selectedProvider === "pi" || selectedProvider === "omp";
   const providerSkillsQuery = useQuery(
     providerSkillsQueryOptions({
-      provider: selectedProvider,
-      instanceId: selectedProviderInstanceId,
-      cwd: composerSkillCwd,
-      threadId,
-      agentDir:
-        selectedProvider === "pi"
-          ? piAgentDir || null
-          : selectedProvider === "omp"
-            ? ompAgentDir || null
-            : null,
+      ...scope,
+      agentDir,
       enabled:
-        (isSkillTrigger ||
-          composerTriggerKind === "slash-command" ||
-          selectedProvider === "pi" ||
-          selectedProvider === "omp") &&
-        canDiscoverProviderSkills &&
-        composerSkillCwd !== null,
+        scope.cwd !== null &&
+        (hasAgentSkills ||
+          ((isSkillTrigger || composerTriggerKind === "slash-command") &&
+            supportsSkillDiscovery(providerComposerCapabilitiesQuery.data))),
     }),
   );
   const providerPluginsQuery = useQuery(
     providerPluginsQueryOptions({
-      provider: selectedProvider,
-      instanceId: selectedProviderInstanceId,
-      cwd: composerSkillCwd,
-      threadId,
+      ...scope,
       enabled:
-        supportsPluginDiscovery(providerComposerCapabilitiesQuery.data) &&
-        composerSkillCwd !== null,
+        supportsPluginDiscovery(providerComposerCapabilitiesQuery.data) && scope.cwd !== null,
     }),
   );
   const workspaceEntriesQuery = useQuery(

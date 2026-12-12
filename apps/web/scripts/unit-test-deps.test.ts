@@ -10,13 +10,13 @@ import {
   contractsEntries,
   effectEntriesInUse,
   loadsFromSourceBesideBundle,
-} from "./unit-test-deps";
+} from "../../../vitest.unit-deps";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 const guardActive = process.env[BUNDLED_DEPS_GUARD_ENV] === "1";
 const guardMessage = /beside the pre-bundled Effect and @synara\/contracts/;
 
-describe("Web Unit pre-bundle entries", () => {
+describe("CI unit pre-bundle entries", () => {
   it("bundles every export of @synara/contracts", () => {
     expect(contractsEntries()).toEqual([
       "@synara/contracts",
@@ -41,6 +41,20 @@ describe("Web Unit pre-bundle entries", () => {
           entry.startsWith("@synara/contracts"),
       ),
     ).toBe(true);
+  });
+
+  it("includes server platform modules and the renderer used by host integration tests", () => {
+    const server = bundledDepsOptimizer("server");
+    expect(server.force).toBe(true);
+    expect(server.include).toEqual(
+      expect.arrayContaining([
+        "@effect/vitest",
+        "@effect/platform-node/NodeServices",
+        "@effect/sql-sqlite-bun/SqliteClient",
+        "effect/unstable/socket/Socket",
+      ]),
+    );
+    expect(server.exclude).toEqual(["bun:sqlite", "undici"]);
   });
 
   it("finds static, dynamic and mocked Effect imports", () => {
