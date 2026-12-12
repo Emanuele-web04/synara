@@ -426,8 +426,27 @@ const VALID_TOKENS: Record<string, string> = {
   "token-parent-claude": "thread-parent",
   "token-parent-readonly": "thread-parent",
   "token-parent-computer": "thread-parent",
+  // Holds memory:use, so only the project's memory setting can hide those tools.
+  "token-parent-memory": "thread-parent",
   "token-ghost": "thread-ghost",
 };
+
+/**
+ * Seeds project-memory settings on the harness database. The layer shares the
+ * one SqlitePersistenceMemory instance with the Mind stack, so the row is
+ * visible to the gateway's catalog gate from its first request.
+ */
+const mindSettingsSeedLayer = (enabledProjects: ReadonlyArray<string>) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const projectId of enabledProjects) {
+        yield* sql`INSERT INTO mind_project_settings (project_id, enabled)
+          VALUES (${projectId}, 1)
+          ON CONFLICT (project_id) DO UPDATE SET enabled = 1`;
+      }
+    }).pipe(Effect.orDie),
+  );
 
 function makeHarnessLayer(
   threads: ReadonlyArray<OrchestrationThreadShell>,
@@ -454,6 +473,8 @@ function makeHarnessLayer(
     }>;
     readonly providerStatuses?: ReadonlyArray<ServerProviderStatus>;
     readonly serverSettings?: Parameters<typeof ServerSettingsService.layerTest>[0];
+    /** Projects whose project-memory setting is seeded on before the gateway serves. */
+    readonly mindEnabledProjects?: ReadonlyArray<string>;
     readonly existingBranches?: ReadonlyArray<string>;
     readonly existingWorktrees?: Readonly<Record<string, string>>;
     readonly verifiedOwnershipTokens?: ReadonlyArray<string>;
@@ -565,14 +586,16 @@ function makeHarnessLayer(
             capabilities:
               token === "token-parent-readonly"
                 ? new Set(["thread:read"] as const)
-                : token === "token-parent-computer"
-                  ? new Set(["thread:read", "computer:control"] as const)
-                  : new Set([
-                      "thread:read",
-                      "thread:write",
-                      "automation:write",
-                      "diagnostics:read",
-                    ] as const),
+                : token === "token-parent-memory"
+                  ? new Set(["thread:read", "memory:use"] as const)
+                  : token === "token-parent-computer"
+                    ? new Set(["thread:read", "computer:control"] as const)
+                    : new Set([
+                        "thread:read",
+                        "thread:write",
+                        "automation:write",
+                        "diagnostics:read",
+                      ] as const),
           }
         : null;
     },
@@ -1496,10 +1519,10 @@ function makeHarnessLayer(
       Layer.mergeAll(
         projectAgentLayer,
         todoLayer,
-        MindServiceLive.pipe(
-          Layer.provideMerge(MindRepositoryLive),
-          Layer.provideMerge(SqlitePersistenceMemory),
-        ),
+        Layer.mergeAll(
+          MindServiceLive.pipe(Layer.provideMerge(MindRepositoryLive)),
+          mindSettingsSeedLayer(options.mindEnabledProjects ?? []),
+        ).pipe(Layer.provideMerge(SqlitePersistenceMemory)),
       ),
     ),
     Layer.provide(gitLayer),
@@ -7265,6 +7288,53 @@ describe("AgentGateway", () => {
           }),
         ),
       );
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  const MEMORY_TOOL_NAMES = [
+    "synara_remember",
+    "synara_recall_memories",
+    "synara_confirm_memory",
+    "synara_forget_memory",
+    "synara_memory_status",
+  ];
+
+  const listedToolNames = (harness: GatewayHarness, token: string) =>
+    harness
+      .postRaw({
+        authorizationHeader: `Bearer ${token}`,
+        body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      })
+      .pipe(
+        Effect.map((response) =>
+          (
+            (response.body as { result?: { tools?: Array<{ name: string }> } } | undefined)?.result
+              ?.tools ?? []
+          ).map((tool) => tool.name),
+        ),
+      );
+
+  it.effect("hides the memory tools from a project whose memory setting is off", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      // This caller holds memory:use, so the project setting alone can hide them:
+      // a visible but refusing tool would cost a turn and teach a dead path.
+      const names = yield* listedToolNames(harness, "token-parent-memory");
+      for (const name of MEMORY_TOOL_NAMES) {
+        assert.notInclude(names, name);
+      }
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("advertises the memory tools once the project memory setting is on", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads, [], {
+      mindEnabledProjects: [String(PROJECT_ID)],
+    });
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const names = yield* listedToolNames(harness, "token-parent-memory");
+      assert.includeMembers(names, [...MEMORY_TOOL_NAMES]);
     }).pipe(Effect.provide(gatewayLayer));
   });
 });

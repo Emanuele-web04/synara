@@ -4,6 +4,7 @@ import { Effect, Layer, Option } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { effectiveWeight } from "../../mind/scoring.ts";
+import Migration0158 from "../Migrations/158_Mind.ts";
 import { runMigrations } from "../Migrations.ts";
 import {
   buildMindFtsMatchExpr,
@@ -36,6 +37,7 @@ const PROJECTS = {
   desync: "project-mind-desync",
   rankAll: "project-mind-rank-all",
   rankAllOther: "project-mind-rank-all-other",
+  legacyMarker: "project-mind-legacy-marker",
 } as const;
 
 let memoryCounter = 0;
@@ -672,6 +674,48 @@ layer("MindRepository", (it) => {
       assert.deepStrictEqual(
         page.filter((row) => mine.has(row.memoryId)).map((row) => row.memoryId),
         expected.map((row) => row.memoryId),
+      );
+    }),
+  );
+  it.effect("treats a dropped capability marker as not recorded and keeps searching", () =>
+    Effect.gen(function* () {
+      const repository = yield* MindRepository;
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const projectId = ProjectId.makeUnsafe(PROJECTS.legacyMarker);
+      const stored = yield* repository.insert(
+        memoryInput({
+          projectId,
+          text: "legacy database fact about the marker",
+          textHash: "legacy-marker-hash",
+        }),
+      );
+
+      // A database migrated before the capability table existed: 158 already ran,
+      // nothing re-probes, and there is no row to read.
+      yield* sql`DROP TABLE mind_capabilities`;
+      yield* Effect.gen(function* () {
+        // Not recorded reads as "not unavailable", never as a degraded install.
+        assert.isFalse(yield* repository.ftsIndexUnavailable());
+
+        const candidates = yield* repository.searchCandidates({
+          projectId,
+          matchExpr: buildMindFtsMatchExpr("marker"),
+          limit: 8,
+        });
+        assert.include(
+          candidates.map((candidate) => candidate.memory.memoryId),
+          stored.memoryId,
+        );
+      }).pipe(
+        // Re-running 158 restores exactly what it produced originally: every
+        // statement is IF NOT EXISTS, the probe rolls its savepoint back, and the
+        // marker upserts, so the restore cannot drift as 158 changes.
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Migration0158;
+          }).pipe(Effect.orDie),
+        ),
       );
     }),
   );
