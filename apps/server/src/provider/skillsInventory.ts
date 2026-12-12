@@ -26,6 +26,7 @@ import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 import {
   collectSkillMarkdownPaths,
   parseSkillFrontmatter,
+  skillInvocationName,
   skillNameKey,
   skillsCatalogRoots,
   type SkillRoot,
@@ -53,7 +54,7 @@ interface InventoryRoot {
   readonly writable: boolean;
   readonly includeMarkdownFiles: boolean;
   readonly followSymlinks: boolean;
-  readonly order: number;
+  readonly namespace?: string;
 }
 
 const SKIP_NAMES = new Set([".git", ".hg", ".svn", ".trash", "node_modules", "__MACOSX"]);
@@ -144,7 +145,7 @@ async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]>
   const allRoots: SkillRoot[] = [...roots, ...pluginRoots];
   const seen = new Set<string>();
   const inventory: InventoryRoot[] = [];
-  for (const [order, root] of allRoots.entries()) {
+  for (const root of allRoots) {
     const resolvedPath = nodePath.resolve(root.path);
     if (seen.has(resolvedPath)) continue;
     seen.add(resolvedPath);
@@ -168,7 +169,7 @@ async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]>
       writable,
       includeMarkdownFiles: root.includeMarkdownFiles === true,
       followSymlinks: root.followSymlinks !== false,
-      order,
+      ...(root.namespace ? { namespace: root.namespace } : {}),
     });
   }
   return inventory;
@@ -222,8 +223,10 @@ async function readCopy(input: {
   if (contents === null) return null;
   const directory = nodePath.dirname(input.skillPath);
   const frontmatter = parseSkillFrontmatter(contents);
-  const folderName = nodePath.basename(directory);
-  const name = (frontmatterString(frontmatter, ["name"]) ?? folderName).slice(0, 128);
+  const name = skillInvocationName(input.skillPath, frontmatter, input.root.namespace).slice(
+    0,
+    128,
+  );
   const description = frontmatterString(frontmatter, ["description"])?.slice(0, MAX_DESCRIPTION);
   const displayName = frontmatterString(frontmatter, [
     "display-name",
@@ -253,7 +256,7 @@ async function readCopy(input: {
         issue({
           code: "missing-name",
           severity: "warning",
-          message: "SKILL.md has no name in frontmatter. The folder name is used instead.",
+          message: "No name in frontmatter. Using the file or folder name.",
           path: input.skillPath,
           rootId: input.root.id,
           skillName: name,
@@ -305,7 +308,7 @@ async function readCopy(input: {
   const key = skillNameKey(name);
   const provider = providerForOrigin(input.root.origin);
   const copy: SkillCopy = {
-    id: `${input.root.id}:${nodePath.relative(input.root.path, directory)}`,
+    id: `${input.root.id}:${nodePath.relative(input.root.path, input.skillPath)}`,
     rootId: input.root.id,
     name,
     ...(displayName ? { displayName } : {}),
@@ -539,27 +542,18 @@ async function scanRoot(input: {
   };
 }
 
-function groupCopies(input: {
-  copies: ReadonlyArray<SkillCopy>;
-  roots: ReadonlyArray<InventoryRoot>;
-}): SkillEntry[] {
+function groupCopies(allCopies: ReadonlyArray<SkillCopy>): SkillEntry[] {
   const byName = new Map<string, SkillCopy[]>();
-  for (const copy of input.copies) {
+  for (const copy of allCopies) {
     const key = skillNameKey(copy.name);
     byName.set(key, [...(byName.get(key) ?? []), copy]);
   }
-  const orderByRoot = new Map(input.roots.map((root) => [root.id, root.order]));
   const entries: SkillEntry[] = [];
   for (const [key, copies] of byName.entries()) {
-    const sorted = copies.toSorted(
-      (left, right) =>
-        (orderByRoot.get(left.rootId) ?? Number.MAX_SAFE_INTEGER) -
-          (orderByRoot.get(right.rootId) ?? Number.MAX_SAFE_INTEGER) ||
-        left.path.localeCompare(right.path),
-    );
-    const active = sorted.find((copy) => copy.visible) ?? sorted[0];
+    // Promise.all preserves the catalog's root order and the scanner's path order.
+    const active = copies.find((copy) => copy.visible) ?? copies[0];
     if (!active) continue;
-    const withActive = sorted.map((copy) => ({
+    const withActive = copies.map((copy) => ({
       ...copy,
       active: copy.id === active.id,
       ...(copy.id !== active.id ? { shadowedBy: active.path } : {}),
@@ -598,7 +592,7 @@ export async function buildSkillsInventory(
     ),
   );
   const copies = rootResults.flatMap((result) => result.copies);
-  const entries = groupCopies({ copies, roots });
+  const entries = groupCopies(copies);
   const knownNames = new Set(entries.map((entry) => entry.key));
   const diagnostics = rootResults.flatMap((result) => result.diagnostics);
   const staleNames = new Map<string, string>();

@@ -355,8 +355,8 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => gateBetaOnlyProviders(DEFAULT_SERVER_SETTINGS)),
       );
-      const projectCwd = yield* Effect.tryPromise(() => canonicalSkillProjectCwd(parsed.cwd)).pipe(
-        Effect.orElseSucceed(() => parsed.cwd),
+      const projectCwd = yield* Effect.promise(() =>
+        canonicalSkillProjectCwd(parsed.cwd, settings.skills.projectDisabled),
       );
       return {
         skills: filterDisabledSkills(merged, disabledSkillNamesForCwd(settings.skills, projectCwd)),

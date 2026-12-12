@@ -1394,13 +1394,31 @@ const make = Effect.gen(function* () {
     readonly attached: ReadonlyArray<ProviderSkillReference> | undefined;
     readonly resolveTypedSkills: boolean;
   }): Effect.fn.Return<ReadonlyArray<ProviderSkillReference> | undefined> {
+    if (!input.resolveTypedSkills && !input.attached?.length) return undefined;
+    // A queued turn or steer can outlive a settings change. Recheck even
+    // explicit menu picks before passing their file references to a provider.
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!settings) return undefined;
+    const instance = resolveProviderInstance(settings, {
+      provider: input.provider,
+      instanceId: input.instanceId,
+    });
+    if (!instance?.enabled || instance.driver !== input.provider) return undefined;
+    const projectCwd = yield* Effect.promise(() =>
+      canonicalSkillProjectCwd(input.cwd, settings.skills.projectDisabled),
+    );
+    const disabled = disabledSkillNamesForCwd(settings.skills, projectCwd);
+    const attached = input.attached?.filter(
+      (skill) => !disabled.includes(skillNameKey(skill.name)),
+    );
+
     // Automatic discovery needs the active profile's native catalog. Other
     // providers still get their exact references from explicit menu selections.
     if (
       !input.resolveTypedSkills ||
       (input.provider !== "codex" && input.provider !== "claudeAgent")
     ) {
-      return input.attached;
+      return attached?.length ? attached : undefined;
     }
     let available: ReadonlyArray<ProviderSkillDescriptor>;
     if (input.provider === "codex" && input.cwd !== undefined) {
@@ -1421,7 +1439,7 @@ const make = Effect.gen(function* () {
           ),
         );
     } else {
-      const catalog = yield* Effect.tryPromise(() =>
+      available = yield* Effect.tryPromise(() =>
         discoverSkillsCatalog({
           cwd: input.cwd ?? null,
           homeDir: serverConfig.homeDir,
@@ -1437,23 +1455,13 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as([])),
         ),
       );
-      const disabledSkills = yield* serverSettings.getSettings.pipe(
-        Effect.flatMap((settings) =>
-          Effect.tryPromise(() => canonicalSkillProjectCwd(input.cwd ?? null)).pipe(
-            Effect.orElseSucceed(() => input.cwd ?? null),
-            Effect.map((projectCwd) => disabledSkillNamesForCwd(settings.skills, projectCwd)),
-          ),
-        ),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
-      available = filterDisabledSkills(catalog, disabledSkills);
     }
     const resolved = resolvePromptSkillReferences({
       text: input.messageText,
-      attached: input.attached,
-      available,
+      attached,
+      available: filterDisabledSkills(available, disabled),
     });
-    return resolved.length > 0 ? resolved : input.attached;
+    return resolved.length > 0 ? resolved : undefined;
   });
   const editResendTurnStartKeys = new Set<string>();
   const quarantinedThreads = new Set<string>();

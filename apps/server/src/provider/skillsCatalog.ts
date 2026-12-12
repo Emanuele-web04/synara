@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import * as nodePath from "node:path";
 
 import type { ProviderKind, ProviderSkillDescriptor } from "@synara/contracts";
+import { resolveRealPathWithinRoot } from "../workspace/realPathContainment.ts";
 import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 
 let cachedYaml: typeof import("yaml") | undefined;
@@ -201,6 +202,7 @@ async function isWalkableSkillDirectory(
 async function isReadableMarkdownFile(
   parentPath: string,
   dirent: import("node:fs").Dirent,
+  followSymlinks: boolean,
 ): Promise<boolean> {
   if (!dirent.name.toLowerCase().endsWith(".md") || dirent.name.toLowerCase() === "skill.md") {
     return false;
@@ -208,11 +210,19 @@ async function isReadableMarkdownFile(
   if (dirent.isFile()) {
     return true;
   }
-  if (!dirent.isSymbolicLink()) {
-    return false;
-  }
+  return (
+    followSymlinks &&
+    dirent.isSymbolicLink() &&
+    isLinkedSkillMarkdown(parentPath, nodePath.join(parentPath, dirent.name))
+  );
+}
+
+async function isLinkedSkillMarkdown(root: string, file: string): Promise<boolean> {
   try {
-    return (await fs.stat(nodePath.join(parentPath, dirent.name))).isFile();
+    const target = await resolveRealPathWithinRoot(root, file);
+    return (
+      target !== null && target.toLowerCase().endsWith(".md") && (await fs.stat(target)).isFile()
+    );
   } catch {
     return false;
   }
@@ -239,9 +249,13 @@ export async function collectSkillMarkdownPaths(
   async function visit(dir: string, depth: number): Promise<string[]> {
     const skillPath = nodePath.join(dir, "SKILL.md");
     try {
-      const stat =
-        options?.followSymlinks === false ? await fs.lstat(skillPath) : await fs.stat(skillPath);
-      if (stat.isFile()) {
+      const stat = await fs.lstat(skillPath);
+      if (
+        stat.isFile() ||
+        (stat.isSymbolicLink() &&
+          options?.followSymlinks !== false &&
+          (await isLinkedSkillMarkdown(rootPath, skillPath)))
+      ) {
         return [skillPath];
       }
     } catch {
@@ -259,7 +273,11 @@ export async function collectSkillMarkdownPaths(
             await Promise.all(
               dirents.map(async (dirent) => ({
                 name: dirent.name,
-                isMarkdownFile: await isReadableMarkdownFile(dir, dirent),
+                isMarkdownFile: await isReadableMarkdownFile(
+                  dir,
+                  dirent,
+                  options?.followSymlinks !== false,
+                ),
               })),
             )
           )
@@ -292,6 +310,17 @@ export async function collectSkillMarkdownPaths(
   return visit(rootPath, 0);
 }
 
+export function skillInvocationName(
+  skillPath: string,
+  frontmatter: Record<string, FrontmatterValue>,
+  namespace?: string,
+): string {
+  const file = nodePath.parse(skillPath);
+  const fallback = file.base.toLowerCase() === "skill.md" ? nodePath.basename(file.dir) : file.name;
+  const name = readStringField(frontmatter, ["name"]) ?? fallback;
+  return namespace && !name.includes(":") ? `${namespace}:${name}` : name;
+}
+
 export async function readSkillDescriptor(input: {
   readonly skillPath: string;
   readonly scope: string;
@@ -306,16 +335,7 @@ export async function readSkillDescriptor(input: {
   }
 
   const frontmatter = parseSkillFrontmatter(raw);
-  const skillFilename = nodePath.basename(input.skillPath);
-  const fallbackName =
-    skillFilename.toLowerCase() === "skill.md"
-      ? nodePath.basename(nodePath.dirname(input.skillPath))
-      : nodePath.basename(input.skillPath, nodePath.extname(input.skillPath));
-  const unqualifiedName = readStringField(frontmatter, ["name"]) ?? fallbackName;
-  const name =
-    input.namespace && !unqualifiedName.includes(":")
-      ? `${input.namespace}:${unqualifiedName}`
-      : unqualifiedName;
+  const name = skillInvocationName(input.skillPath, frontmatter, input.namespace);
   const description = readStringField(frontmatter, ["description"]);
   const displayName = readStringField(frontmatter, ["display-name", "displayName", "title"]);
   const shortDescription = readStringField(frontmatter, [
