@@ -14,6 +14,7 @@ import type { HexEngineProbe, HexEngineResolution, HexEngineVerification } from 
 import { probeHexEngine, resolveHexEngine, verifyHexEngineBinary } from "./engine";
 import { HEX_ENGINE_VERSION, findHexEngineArtifact } from "./engineManifest";
 import {
+  HEX_MODEL_CATALOG,
   type HexModelInfo,
   findHexModel,
   recommendHexModel,
@@ -307,7 +308,7 @@ export class LocalTranscription {
       this.download = { state: "failed", model: input.model, message };
       throw new LocalTranscriptionError("busy", message);
     }
-    const info = findHexModel(input.model);
+    const info = HEX_MODEL_CATALOG.find((model) => model.id === input.model);
     if (!info) {
       const message = `Unknown dictation model '${input.model}'.`;
       this.download = { state: "failed", model: input.model, message };
@@ -421,10 +422,11 @@ export class LocalTranscription {
       if (!alreadyLoaded) {
         const models = await this.listModels(true, signal);
         signal.throwIfAborted();
-        if (!models.some((model) => model.id === info.id && model.installed)) {
+        // Hex prepare can replace an invalid file. Only an explicit setup may download it.
+        if (!models.some((model) => model.id === info.id && model.installed && model.verified)) {
           throw new LocalTranscriptionError(
             "model-missing",
-            `The ${info.name} dictation model has not been downloaded yet.`,
+            `The ${info.name} dictation model needs setup.`,
           );
         }
       }

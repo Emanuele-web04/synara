@@ -95,12 +95,24 @@ export function toVocabularyEntries(settings: VoiceSettings): readonly Vocabular
 }
 
 /** The selected model and the language the engine should be told about. */
-export function resolveLocalVoiceSelection(settings: VoiceSettings): {
+export function resolveLocalVoiceSelection(
+  settings: VoiceSettings,
+  models?: LocalVoiceStatus["models"],
+): {
   readonly model: string;
   readonly language: string;
 } {
-  const model = settings.model.trim() || recommendHexModel(settings.language).id;
+  const model = settings.model.trim() || recommendHexModel(settings.language, models).id;
   return { model, language: resolveHexLanguage(findHexModel(model), settings.language) };
+}
+
+/** Use the host's catalog for every implicit selection, including custom and older helpers. */
+async function voiceStatusForSettings(
+  engine: LocalTranscription,
+  voice: VoiceSettings,
+): Promise<LocalVoiceStatus> {
+  const status = await engine.getStatus(voice);
+  return { ...status, selected: resolveLocalVoiceSelection(voice, status.models) };
 }
 
 export type VoiceTranscriptionMode = "on-device" | "cloud";
@@ -120,7 +132,7 @@ export async function resolveVoiceTranscriptionMode(input: {
     return { mode: "cloud", reason: null };
   }
   const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
-  const status = await engine.getStatus(resolveLocalVoiceSelection(voice));
+  const status = await voiceStatusForSettings(engine, voice);
   return resolveVoiceModeFromStatus(voice, status);
 }
 
@@ -141,7 +153,7 @@ function resolveVoiceModeFromStatus(
       : { mode: "cloud", reason: "on-device-engine-missing" };
   }
   const installed = status.models.some(
-    (model) => model.id === status.selected.model && model.installed,
+    (model) => model.id === status.selected.model && model.installed && model.verified,
   );
   if (!installed) {
     return voice.engine !== "auto-with-cloud-fallback"
@@ -261,7 +273,9 @@ export async function transcribeVoiceLocally(input: {
   // because of an error nobody anticipated.
   try {
     const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
-    const selection = resolveLocalVoiceSelection(voice);
+    const selection = voice.model.trim()
+      ? resolveLocalVoiceSelection(voice)
+      : (await voiceStatusForSettings(engine, voice)).selected;
     const text = await engine.transcribe(input.wav, {
       model: selection.model,
       language: selection.language,
@@ -297,8 +311,7 @@ export async function getLocalVoiceStatus(input: {
 }): Promise<ServerLocalVoiceStatus> {
   const voice = voiceSettingsOf(input.settings);
   const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
-  const selection = resolveLocalVoiceSelection(voice);
-  const status = await engine.getStatus({ model: selection.model, language: selection.language });
+  const status = await voiceStatusForSettings(engine, voice);
   const mode = resolveVoiceModeFromStatus(voice, status);
   return {
     available: status.available,
@@ -317,7 +330,7 @@ export async function getLocalVoiceStatus(input: {
       detectsLanguage: model.detectsLanguage,
       realtime: model.realtime,
     })),
-    selected: selection,
+    selected: status.selected,
     engine: mode.mode,
     download: status.download,
   };
@@ -326,7 +339,8 @@ export async function getLocalVoiceStatus(input: {
 let activeDownload: {
   readonly controller: AbortController;
   readonly engine: LocalTranscription;
-  readonly model: string;
+  readonly requested: string;
+  readonly model: Promise<string>;
   readonly finished: Promise<void>;
 } | null = null;
 
@@ -342,20 +356,28 @@ export async function startLocalVoiceModelDownload(input: {
 }): Promise<{ readonly started: boolean; readonly model: string }> {
   const voice = voiceSettingsOf(input.settings);
   const engine = getLocalVoiceEngine(input.stateDirectory, voice, input.overrides);
-  const selection = resolveLocalVoiceSelection(voice);
-  const model = input.model?.trim() || selection.model;
+  const requested = input.model?.trim() || voice.model.trim();
   const prior = activeDownload;
-  if (prior?.engine === engine && prior.model === model && !prior.controller.signal.aborted) {
-    return { started: false, model };
+  if (
+    prior?.engine === engine &&
+    prior.requested === requested &&
+    !prior.controller.signal.aborted
+  ) {
+    return { started: false, model: await prior.model };
   }
   prior?.controller.abort();
   const controller = new AbortController();
+  // Register cancellation before waiting for an older helper's catalog.
+  const selection = requested
+    ? Promise.resolve(requested)
+    : voiceStatusForSettings(engine, voice).then((status) => status.selected.model);
   const finished = (async () => {
-    await prior?.finished;
+    const model = await selection;
+    if (prior) await prior.finished;
     if (controller.signal.aborted) return;
     await engine.prepare({
       model,
-      language: selection.language,
+      language: resolveHexLanguage(findHexModel(model), voice.language),
       vocabulary: toVocabularyEntries(voice),
       vocabularyBoost: voice.vocabularyBoost,
       signal: controller.signal,
@@ -367,8 +389,8 @@ export async function startLocalVoiceModelDownload(input: {
         activeDownload = null;
       }
     });
-  activeDownload = { controller, engine, model, finished };
-  return { started: true, model };
+  activeDownload = { controller, engine, requested, model: selection, finished };
+  return { started: true, model: await selection };
 }
 
 export function cancelLocalVoiceModelDownload(): void {

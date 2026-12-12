@@ -4,7 +4,7 @@
 // Layer: Vendored speech engine metadata
 // Exports: HEX_MODEL_CATALOG, DEFAULT_HEX_MODEL, findHexModel, describeHexModelForLanguage
 
-// Realtime and word-error-rate figures are Hex 3.6.1's own catalog metadata
+// Realtime and word-error-rate figures are Hex 3.8.1's own catalog metadata
 // (src/transcription/definitions.rs): realtime is machine-relative throughput,
 // WER is LibriSpeech test-clean unless noted. They pick a default; Synara does
 // not re-measure per model on every host.
@@ -27,7 +27,20 @@ export interface HexModelInfo {
   readonly description: string;
 }
 
+const NANO: HexModelInfo = {
+  id: "cohere_transcribe_2_nano",
+  name: "Cohere Transcribe 2 Nano",
+  downloadBytes: 527_797_280,
+  detectsLanguage: true,
+  acceptsLanguageHint: true,
+  languages: ["en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "ar", "ja", "zh", "vi", "ko"],
+  realtime: "~110x",
+  wordErrorRate: 1.59,
+  description: "Detects 14 languages. Does not use custom vocabulary.",
+};
+
 export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
+  NANO,
   {
     id: "parakeet_unified_en",
     name: "Parakeet Unified English",
@@ -37,7 +50,7 @@ export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
     languages: ["en"],
     realtime: "~163x",
     wordErrorRate: 1.6,
-    description: "Fastest and most accurate English dictation. English only.",
+    description: "Fast English dictation with custom vocabulary.",
   },
   {
     id: "parakeet_v3",
@@ -110,23 +123,24 @@ export const HEX_MODEL_CATALOG: readonly HexModelInfo[] = [
     description:
       "More accurate Qwen3-ASR for Chinese and mixed-language speech, about half the speed.",
   },
-  {
-    id: "sense_voice_small",
-    name: "SenseVoice Small",
-    downloadBytes: 252_684_608,
-    detectsLanguage: false,
-    acceptsLanguageHint: true,
-    languages: ["zh", "yue", "en", "ja"],
-    realtime: "~40x",
-    wordErrorRate: null,
-    description: "Small and quick for Chinese, Cantonese, English, and Japanese.",
-  },
 ] as const;
 
-/** English dictation default: the fastest, lowest-error local model. */
-export const DEFAULT_HEX_MODEL = "parakeet_unified_en";
+// Older helpers can still transcribe with an installed copy. Hex retired this download.
+const LEGACY_SENSE_VOICE: HexModelInfo = {
+  id: "sense_voice_small",
+  name: "SenseVoice Small",
+  downloadBytes: 252_684_608,
+  detectsLanguage: false,
+  acceptsLanguageHint: true,
+  languages: ["zh", "yue", "en", "ja"],
+  realtime: "~40x",
+  wordErrorRate: null,
+  description: "Available on older Hex helpers only.",
+};
+
+export const DEFAULT_HEX_MODEL = NANO.id;
 /** Used when the host's engine is reachable but has no model installed yet. */
-export const DEFAULT_HEX_LANGUAGE = "en";
+export const DEFAULT_HEX_LANGUAGE = "auto";
 
 const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   en: "English",
@@ -143,6 +157,7 @@ const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   yue: "Cantonese",
   ja: "Japanese",
   ko: "Korean",
+  vi: "Vietnamese",
   ar: "Arabic",
   he: "Hebrew",
   hi: "Hindi",
@@ -166,34 +181,48 @@ export function findHexModel(id: string | null | undefined): HexModelInfo | null
   if (!id) {
     return null;
   }
+  if (id === LEGACY_SENSE_VOICE.id) return LEGACY_SENSE_VOICE;
   return HEX_MODEL_CATALOG.find((model) => model.id === id) ?? null;
 }
 
-/**
- * Picks the model a fresh install should download. English (or no language
- * preference) gets the fast English model; a non-English language that a
- * European model covers gets that, and anything else lands on Whisper.
- */
-export function recommendHexModel(language: string | null | undefined): HexModelInfo {
-  const normalized = (language ?? "").trim().toLowerCase();
-  if (!normalized || normalized === "en" || normalized === "auto") {
-    return findHexModel(DEFAULT_HEX_MODEL) ?? HEX_MODEL_CATALOG[0]!;
+/** Keep the previous language choice for older helpers and existing installations. */
+function languageDefault(language: string): HexModelInfo {
+  if (!language || language === "en" || language === "auto") {
+    return findHexModel("parakeet_unified_en")!;
   }
-  const european = HEX_MODEL_CATALOG.find((model) => model.id === "parakeet_v3");
-  if (european && european.languages.includes(normalized)) {
-    return european;
-  }
-  const qwen = findHexModel("qwen3_asr06_b");
-  if (qwen && ["zh", "yue", "ja", "ko"].includes(normalized)) {
-    return qwen;
-  }
-  return findHexModel("whisper_large_v3_turbo") ?? HEX_MODEL_CATALOG[0]!;
+  const european = findHexModel("parakeet_v3")!;
+  if (european.languages.includes(language)) return european;
+  if (["zh", "yue", "ja", "ko"].includes(language)) return findHexModel("qwen3_asr06_b")!;
+  return findHexModel("whisper_large_v3_turbo")!;
 }
 
-/**
- * Whether a language hint should be sent for a model. Models that detect the
- * language from audio accept no hint; sending one is a model-mismatch error.
- */
+/** Prefer Nano when the helper advertises it. Keep a working language default installed. */
+export function recommendHexModel(
+  language: string | null | undefined,
+  models?: readonly {
+    readonly id: string;
+    readonly installed: boolean;
+    readonly verified: boolean;
+  }[],
+): HexModelInfo {
+  const normalized = (language ?? "").trim().toLowerCase();
+  const automatic = !normalized || normalized === "auto";
+  const fallback = languageDefault(normalized);
+  if (!models?.length) {
+    return automatic || normalized === "en" ? NANO : fallback;
+  }
+  const nano = models.find((model) => model.id === NANO.id);
+  if (!nano || (!automatic && !NANO.languages.includes(normalized))) return fallback;
+  if (
+    !(nano.installed && nano.verified) &&
+    models.some((model) => model.id === fallback.id && model.installed && model.verified)
+  ) {
+    return fallback;
+  }
+  return NANO;
+}
+
+/** Some language-detecting models can also accept a hint. */
 export function acceptsLanguageHint(model: HexModelInfo | null): boolean {
   return model?.acceptsLanguageHint === true;
 }
@@ -208,7 +237,7 @@ export function resolveHexLanguage(
     return "en";
   }
   if (!normalized || normalized === "auto") {
-    return "en";
+    return model?.id === NANO.id ? DEFAULT_HEX_LANGUAGE : "en";
   }
   return normalized;
 }

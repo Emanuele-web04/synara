@@ -5,11 +5,22 @@
 // Usage: bun packages/hex-stt/scripts/fetch-engine.ts [--target linux-x64] [--out <dir>] [--if-supported]
 
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import {
   HEX_ENGINE_ARTIFACTS,
+  HEX_ENGINE_NOTICES_SHA256,
   HEX_ENGINE_VERSION,
   findHexEngineArtifact,
 } from "../src/engineManifest";
@@ -33,12 +44,33 @@ if (!artifact) {
 }
 
 const outDir = flag("out") ?? join(import.meta.dirname, "..", "vendor", artifact.target);
-const executableName = artifact.fileName.endsWith(".zip") ? "hex" : artifact.fileName;
+const macExecutable = artifact.fileName.endsWith(".zip") ? "Hex.app/Contents/MacOS/hex" : null;
+const executableName = macExecutable ? "hex" : artifact.fileName;
 const executablePath = join(outDir, executableName);
 const expectedExecutableSha256 = artifact.executableSha256 ?? artifact.sha256;
 mkdirSync(outDir, { recursive: true });
 
-if (existsSync(executablePath) && sha256(executablePath) === expectedExecutableSha256) {
+// The release copies this directory into its resources.
+copyFileSync(join(import.meta.dirname, "..", "ATTRIBUTION.md"), join(outDir, "ATTRIBUTION.md"));
+const noticesPath = join(outDir, "THIRD_PARTY_NOTICES.md");
+if (!existsSync(noticesPath) || sha256(noticesPath) !== HEX_ENGINE_NOTICES_SHA256) {
+  const url = `https://raw.githubusercontent.com/anomalyco/hex/v${HEX_ENGINE_VERSION}/THIRD_PARTY_NOTICES.md`;
+  const notices = await fetch(url);
+  if (!notices.ok) throw new Error(`Hex notices download failed: ${notices.status}`);
+  const bytes = new Uint8Array(await notices.arrayBuffer());
+  if (createHash("sha256").update(bytes).digest("hex") !== HEX_ENGINE_NOTICES_SHA256) {
+    throw new Error(`Checksum mismatch for ${url}`);
+  }
+  await Bun.write(noticesPath, bytes);
+}
+
+if (
+  existsSync(executablePath) &&
+  (!macExecutable ||
+    (lstatSync(executablePath).isSymbolicLink() &&
+      readlinkSync(executablePath) === macExecutable)) &&
+  sha256(executablePath) === expectedExecutableSha256
+) {
   console.log(`Hex ${HEX_ENGINE_VERSION} helper already verified at ${executablePath}`);
   process.exit(0);
 }
@@ -62,31 +94,27 @@ if (actualArchiveSha256 !== artifact.sha256) {
   process.exit(1);
 }
 
-if (artifact.fileName.endsWith(".zip")) {
-  // The macOS helper ships inside the app bundle; extract only the executable
-  // Synara runs so the release does not copy a second desktop application.
+if (macExecutable) {
+  // macOS checks the executable against its signed bundle. Keep the bundle
+  // intact and expose the same relative helper path after packaging.
   const extracted = Bun.spawnSync(["unzip", "-o", "-q", downloadPath, "-d", outDir]);
   rmSync(downloadPath, { force: true });
   if (extracted.exitCode !== 0) {
     console.error(`Could not unpack the Hex archive: ${extracted.stderr?.toString() ?? ""}`);
     process.exit(1);
   }
-  const bundled = [
-    join(outDir, "Hex.app", "Contents", "MacOS", "hex"),
-    join(outDir, "Hex.app", "Contents", "MacOS", "Hex"),
-  ].find((path) => existsSync(path));
-  if (!bundled) {
+  if (!existsSync(join(outDir, macExecutable))) {
     rmSync(join(outDir, "Hex.app"), { recursive: true, force: true });
     console.error("The Hex archive did not contain Contents/MacOS/hex.");
     process.exit(1);
   }
-  copyFileSync(bundled, executablePath);
-  rmSync(join(outDir, "Hex.app"), { recursive: true, force: true });
+  rmSync(executablePath, { force: true });
+  symlinkSync(macExecutable, executablePath);
 } else {
   copyFileSync(downloadPath, executablePath);
   rmSync(downloadPath, { force: true });
+  chmodSync(executablePath, 0o755);
 }
-chmodSync(executablePath, 0o755);
 
 const actualExecutableSha256 = sha256(executablePath);
 if (actualExecutableSha256 !== expectedExecutableSha256) {

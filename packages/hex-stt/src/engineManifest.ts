@@ -7,9 +7,11 @@
  * Pinned helper release. Hex publishes the app and the helper in the same
  * signed artifact; `sha256` verifies the published download. When that
  * download is an archive, `executableSha256` verifies the unpacked binary
- * before Synara runs or ships it. Bump all three together, in a dedicated change.
+ * before Synara runs or ships it. Update the artifact and notices checksums together.
  */
-export const HEX_ENGINE_VERSION = "3.6.1";
+export const HEX_ENGINE_VERSION = "3.8.1";
+export const HEX_ENGINE_NOTICES_SHA256 =
+  "aa46d537105200f01c4da49a775ad33d18e6db7af18fc4f5b92840953cbebc75";
 
 export const HEX_ENGINE_RELEASE_BASE_URL = "https://anoma.ly/release/hex/files";
 
@@ -26,44 +28,44 @@ export interface HexEngineArtifact {
 }
 
 /**
- * Figures pin Hex 3.6.1's content-addressed release artifacts. An unsupported
+ * Figures pin Hex 3.8.1's content-addressed release artifacts. An unsupported
  * target ships without a bundled helper rather than shipping an unverified binary.
  */
 export const HEX_ENGINE_ARTIFACTS: readonly HexEngineArtifact[] = [
   {
     target: "darwin-arm64",
-    url: `${HEX_ENGINE_RELEASE_BASE_URL}/adc9d77c584cfe8bd7e5898b991640a1051160d0559d6d3cb776ef55b0dd4331/Hex.zip`,
-    size: 41_610_646,
-    sha256: "adc9d77c584cfe8bd7e5898b991640a1051160d0559d6d3cb776ef55b0dd4331",
-    executableSha256: "bbaf0804fbd7aea8906775a01e24d88e47e0594a0d15d81519b0c8a2f2c64635",
+    url: `${HEX_ENGINE_RELEASE_BASE_URL}/dc6046879d69053b1766a3e4dd67eaa85726104b294eae6ef82be9555740a648/Hex.zip`,
+    size: 45_254_970,
+    sha256: "dc6046879d69053b1766a3e4dd67eaa85726104b294eae6ef82be9555740a648",
+    executableSha256: "8ba4f8682552d7d6261ccf4f9dd08b995e76e771e7ac122522ce02be7204e796",
     fileName: "Hex.zip",
   },
   {
     target: "linux-x64",
-    url: `${HEX_ENGINE_RELEASE_BASE_URL}/e0bd0e0806a1d644ac412c62795f12af441688d219904131957c23d5996ad41b/hex`,
-    size: 123_621_984,
-    sha256: "e0bd0e0806a1d644ac412c62795f12af441688d219904131957c23d5996ad41b",
+    url: `${HEX_ENGINE_RELEASE_BASE_URL}/95f8b500691be908c9e501f2ba20cc875debd729abd9f74bab2aa457cb2cc7e5/hex`,
+    size: 138_463_968,
+    sha256: "95f8b500691be908c9e501f2ba20cc875debd729abd9f74bab2aa457cb2cc7e5",
     fileName: "hex",
   },
   {
     target: "linux-arm64",
-    url: `${HEX_ENGINE_RELEASE_BASE_URL}/b45da3ffec8e9e303627efec02133bc1a3da5f83a00dd6176f19a16f78a97fb2/hex`,
-    size: 108_893_896,
-    sha256: "b45da3ffec8e9e303627efec02133bc1a3da5f83a00dd6176f19a16f78a97fb2",
+    url: `${HEX_ENGINE_RELEASE_BASE_URL}/60733e20d879cfe44ada96ee476768c6061d27dc683183b7efb361104a32c792/hex`,
+    size: 121_175_688,
+    sha256: "60733e20d879cfe44ada96ee476768c6061d27dc683183b7efb361104a32c792",
     fileName: "hex",
   },
   {
     target: "win32-x64",
-    url: `${HEX_ENGINE_RELEASE_BASE_URL}/f90e4092f45333ec9f06a1a4589a6428073167a44ad38ec9bee94555207a4238/hex.exe`,
-    size: 112_178_104,
-    sha256: "f90e4092f45333ec9f06a1a4589a6428073167a44ad38ec9bee94555207a4238",
+    url: `${HEX_ENGINE_RELEASE_BASE_URL}/dcfac5e5398d33fd76aa79f3a5a11a1bd777ff235cd90aa2d28587403234b3a0/hex.exe`,
+    size: 123_918_776,
+    sha256: "dcfac5e5398d33fd76aa79f3a5a11a1bd777ff235cd90aa2d28587403234b3a0",
     fileName: "hex.exe",
   },
   {
     target: "win32-arm64",
-    url: `${HEX_ENGINE_RELEASE_BASE_URL}/0c97ef1da6e95a5a2157c6b8ae20099a099d52786019c6a23c2af6dda613cda5/hex.exe`,
-    size: 88_802_232,
-    sha256: "0c97ef1da6e95a5a2157c6b8ae20099a099d52786019c6a23c2af6dda613cda5",
+    url: `${HEX_ENGINE_RELEASE_BASE_URL}/79f060885fbb157d33f486ac922d203a5cca5e88876697adc7b07eaf8f9e33d0/hex.exe`,
+    size: 97_746_872,
+    sha256: "79f060885fbb157d33f486ac922d203a5cca5e88876697adc7b07eaf8f9e33d0",
     fileName: "hex.exe",
   },
 ] as const;

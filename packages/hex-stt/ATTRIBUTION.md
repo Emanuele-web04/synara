@@ -25,15 +25,17 @@ Local changes to vendored files:
    (`spawnProcess`) instead of `node:child_process.spawn`, per this repository's
    rule that process creation stays behind the shared platform boundary.
 3. `protocol.ts` ignores unknown model IDs when listing models from newer helpers.
-4. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
+4. `types.ts` recognizes `cohere_transcribe_2_nano` from Hex 3.7.0 and newer.
+5. `sdk/typescript/src/effect.ts` is omitted: the Effect API is optional in the
    upstream package (`peerDependenciesMeta.optional`) and Synara does not use it.
 
 ## The binary is not vendored
 
-The Rust helper (`hex`, ~108–124 MB per platform) and the models (~0.25–2.2 GB
-each) are **not** in this repository. See
-[`../../docs/dictation.md`](../../docs/dictation.md) for the download, pinning,
-and packaging strategy.
+The release build downloads the pinned [Hex 3.8.1](https://github.com/anomalyco/hex/releases/tag/v3.8.1)
+helper. On macOS the package keeps the signed bundle intact and runs its
+embedded service through a relative link. Its [third-party notices](https://github.com/anomalyco/hex/blob/v3.8.1/THIRD_PARTY_NOTICES.md)
+cover compiled dependencies and model conversions. See [dictation](../../docs/dictation.md)
+for the download, pinning and packaging strategy.
 
 ## License
 
@@ -65,24 +67,26 @@ SOFTWARE.
 
 ## Model licenses
 
-The models are separate works that Hex downloads after first run. Synara never
-ships them, but the settings screen names the model it installed, so this table
-is the attribution surface if a build ever does bundle weights.
+Synara ships no model weights. Hex downloads them on request. The default is
+[Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano),
+converted to [Q8_0 GGUF by handy-computer](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11)
+under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
-| Catalog id               | Weights                                                    | License    |
-| ------------------------ | ---------------------------------------------------------- | ---------- |
-| `parakeet_unified_en`    | NVIDIA Parakeet Unified English (0.6B, via transcribe.cpp) | CC-BY-4.0  |
-| `parakeet_v3`            | NVIDIA Parakeet TDT 0.6B v3                                | CC-BY-4.0  |
-| `whisper_large_v3_turbo` | OpenAI Whisper large-v3-turbo                              | MIT        |
-| `qwen3_asr06_b`          | Qwen3-ASR 0.6B                                             | Apache-2.0 |
-| `qwen3_asr_1_7b`         | Qwen3-ASR 1.7B                                             | Apache-2.0 |
-| `sense_voice_small`      | FunAudioLLM SenseVoice Small                               | Apache-2.0 |
+| Catalog id                 | Weights                                | License                   |
+| -------------------------- | -------------------------------------- | ------------------------- |
+| `cohere_transcribe_2_nano` | Cohere Transcribe 2 Nano               | Apache-2.0                |
+| `parakeet_unified_en`      | NVIDIA Parakeet Unified English (0.6B) | NVIDIA Open Model License |
+| `parakeet_v3`              | NVIDIA Parakeet TDT 0.6B v3            | CC-BY-4.0                 |
+| `whisper_large_v3_turbo`   | OpenAI Whisper large-v3-turbo          | MIT                       |
+| `qwen3_asr06_b`            | Qwen3-ASR 0.6B                         | Apache-2.0                |
+| `qwen3_asr_1_7b`           | Qwen3-ASR 1.7B                         | Apache-2.0                |
 
-**Model integrity is Hex's check, not Synara's.** The helper downloads each file
-and records its own `verified` marker, which Synara only passes through in the
-model list; this repository has no independent hash or signature for any weight
-file. The engine binary is different: `verifyHexEngineBinary` hashes it against
-the pinned release and the settings screen reports when it is not that build.
-Synara records the model id and size for the picker. The inference runtime (transcribe.cpp, ggml, and the vendored
-`transcribe-rs`) is MIT or Apache-2.0 as declared in Hex's
-`THIRD_PARTY_NOTICES.md`.
+[Parakeet Unified English](https://huggingface.co/nvidia/parakeet-unified-en-0.6b)
+uses the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/).
+Older helpers may report an installed SenseVoice Small (`sense_voice_small`).
+[Hex removed that download](https://github.com/anomalyco/hex/pull/3514) because
+the FunASR Model License 1.1 restricts those weights to reference and learning.
+
+Hex verifies the [pinned model files](https://github.com/anomalyco/hex/blob/v3.8.1/src/transcription/artifacts.rs)
+and records a verification receipt. Synara checks the helper executable against
+its own release manifest and uses Hex's verification status for model files.
