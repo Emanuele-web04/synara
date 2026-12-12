@@ -17,7 +17,7 @@ const MAX_TOOL_CALLS = 64;
 export const RUN_CODE_TOOL_DEFINITION: McpToolDefinition = {
   name: RUN_CODE_TOOL_NAME,
   description:
-    "Run JavaScript with Synara permissions. await tools.find(query, field?) searches by purpose, exact name for schema, or field for one argument. await tools.call(name, args) runs a tool. Inspect {ok, value, error?, images?}. Return compact JSON. To share screenshots, return the call result or its images metadata. Max 64 searches and calls combined, 8 KiB text output. For long computer sequences, set include_screenshot:false on supported actions and verify with fresh state. Stop on failure. Console output is omitted.",
+    "Run JavaScript with Synara permissions. await tools.find(query, field?) searches by purpose, exact name for schema, or field for one argument. await tools.call(name, args) runs a tool. Inspect {ok, value, error?, images?}. Return compact JSON. To share screenshots, return the call result or its images metadata. Max 64 searches and calls combined, 8 KiB text output. For long computer sequences, set include_screenshot:false on supported actions and verify with fresh state. A failed call returns ok:false and the program keeps running, so check ok before acting on a result. After a failed computer, browser or device input, or a declined approval, later mutations are refused while reads still run. Console output is omitted.",
   _meta: { "anthropic/alwaysLoad": true },
   inputSchema: {
     type: "object",

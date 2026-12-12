@@ -1673,11 +1673,11 @@ describe("makeAgentGatewayMcpTransport code mode approval pause", () => {
 });
 
 /**
- * The tool description and docs/code-mode.md both say "stop on failure". These
- * tests record what the code does instead: an ordinary failed call is a normal
- * result the program can inspect and continue past, while a failed input or
- * observation stops later mutations — even when the program ignores the failure
- * or a denial and keeps going.
+ * Stopping is narrower than "any failure", and the tool description and
+ * docs/code-mode.md say so: an ordinary failed call is a normal result the
+ * program can inspect and continue past, while a failed input or observation
+ * stops later mutations — even when the program ignores the failure or a denial
+ * and keeps going.
  */
 describe("makeAgentGatewayMcpTransport code mode failures", () => {
   const readTool = (input: { readonly onCall?: () => void } = {}): ToolEntry => ({
