@@ -10025,6 +10025,11 @@ describe("ChatView transcript geometry (full app)", () => {
         })
       : () => {};
     if (terminalDock) {
+      // The dock's drawer is lazy (DockTerminalPane), so a cold mount spends the
+      // barriered open's wait on the module transform instead of on the app. Warm
+      // it first, as mountChatView warms the route chunks, so the terminal open
+      // starts from the mount's own work and not from a first-use compile.
+      await import("./ThreadTerminalDrawer");
       useRightDockStore.getState().openPane(THREAD_ID, { kind: "terminal" });
     }
     // Vitest hosts the real app in a same-origin frame. Give its parent actual
