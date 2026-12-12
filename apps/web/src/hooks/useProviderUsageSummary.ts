@@ -9,6 +9,8 @@ import type {
   ServerCodexResetCredits,
   ServerGetProviderUsageSnapshotResult,
 } from "@synara/contracts";
+import { deriveProviderUsageOverview } from "~/lib/providerUsageDisplay";
+import type { t } from "~/i18n";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -98,6 +100,25 @@ export function resolveProviderUsageSummary(input: {
         ? input.authoritativeLiveSnapshot.resetCredits
         : undefined,
   };
+}
+
+// A live account snapshot must never inherit unscoped thread or archive balances.
+export function resolveAccountUsage(
+  provider: ProviderKind,
+  snapshot: ServerGetProviderUsageSnapshotResult | undefined,
+  translate: typeof t,
+  model?: string | undefined,
+) {
+  const summary = resolveProviderUsageSummary({
+    provider,
+    accountRateLimits: [],
+    authoritativeLiveSnapshot: snapshot ?? null,
+  });
+  const overview = deriveProviderUsageOverview(
+    { provider, snapshot, model, rateLimits: summary.rateLimits, usageLines: summary.usageLines },
+    translate,
+  );
+  return { summary, overview };
 }
 
 export function useProviderUsageSummary(input: {
