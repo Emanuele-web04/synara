@@ -234,6 +234,7 @@ import type {
   ChatRecapsMarkReadResult,
 } from "./chatRecaps";
 import type {
+  MindAddInput,
   MindAffirmInput,
   MindForgetInput,
   MindHistoryInput,
@@ -1872,6 +1873,7 @@ export interface NativeApi {
   mind: {
     list: (input: MindListInput) => Promise<MindListResult>;
     search: (input: MindSearchInput) => Promise<MindSearchResult>;
+    add: (input: MindAddInput) => Promise<void>;
     forget: (input: MindForgetInput) => Promise<void>;
     setPinned: (input: MindSetPinnedInput) => Promise<MindMemory>;
     affirm: (input: MindAffirmInput) => Promise<MindMemory>;

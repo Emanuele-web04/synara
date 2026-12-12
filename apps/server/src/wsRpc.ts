@@ -618,6 +618,7 @@ const makeWsMindRpcHandlersLayer = () =>
   AdmittedWsMindRpcGroup.toLayer(
     Effect.gen(function* () {
       const mindService = yield* MindService;
+      const projectExists = projectExistsFrom((yield* ProjectionSnapshotQuery).getProjectShellById);
       // User-facing project memory and profiles are owner-only. Agent access
       // is independently scoped to the caller project by the gateway.
       const ownerMindRpc = <A, E, R>(effect: Effect.Effect<A, E, R>, method: MindWsMethod) =>
@@ -635,6 +636,11 @@ const makeWsMindRpcHandlersLayer = () =>
           ),
         [WS_METHODS.mindSearch]: (input) =>
           ownerMindRpc(mindService.search(input), WS_METHODS.mindSearch),
+        [WS_METHODS.mindAdd]: (input) =>
+          ownerMindRpc(
+            mindService.add(input, projectExists(input.projectId)).pipe(Effect.asVoid),
+            WS_METHODS.mindAdd,
+          ),
         [WS_METHODS.mindForget]: (input) =>
           ownerMindRpc(
             mindService

@@ -54,6 +54,13 @@ export const MindRememberInput = Schema.Struct({
 });
 export type MindRememberInput = typeof MindRememberInput.Type;
 
+/** Owner-created memory for a single enabled project. The server supplies the actor. */
+export const MindAddInput = Schema.Struct({
+  projectId: ProjectId,
+  ...MindRememberInput.fields,
+});
+export type MindAddInput = typeof MindAddInput.Type;
+
 export const MindRecallInput = Schema.Struct({
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(MIND_RECALL_QUERY_MAX_CHARS))),
   limit: Schema.optional(

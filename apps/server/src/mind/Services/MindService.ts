@@ -1,4 +1,5 @@
 import type {
+  MindAddInput,
   MindHistoryResult,
   MindJournalEntry,
   MindListResult,
@@ -195,6 +196,11 @@ export interface MindServiceShape {
     readonly confirm: MindAgentWrite<MindConfirmRequest, MindMemory>;
     readonly forget: MindAgentWrite<MindForgetRequest, MindForgetResult>;
   };
+  /** Owner add requires an active, enabled project and rejects duplicates without reinforcing. */
+  readonly add: <E extends Error>(
+    input: MindAddInput,
+    projectExists: Effect.Effect<boolean, E>,
+  ) => Effect.Effect<MindRememberResult, MindServiceError | E>;
   /**
    * Validates (≤ 500 chars non-empty after trim), rejects secret-shaped text,
    * then upserts on `(projectId, textHash)`: a new row starts at INITIAL_WEIGHT,

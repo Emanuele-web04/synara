@@ -78,6 +78,7 @@ import {
 
 type MindAccess<E extends Error> =
   | { readonly kind: "owner" }
+  | { readonly kind: "ownerAdd"; readonly projectExists: Effect.Effect<boolean, E> }
   | { readonly kind: "agent"; readonly assertTurnActive: Effect.Effect<void, E> };
 
 const OWNER_ACCESS = { kind: "owner" } as const;
@@ -269,7 +270,10 @@ const makeMindService = Effect.gen(function* () {
           message: "Project memory is disabled for this project.",
         });
       }
-      yield* access.assertTurnActive;
+      if (access.kind === "agent") return yield* access.assertTurnActive;
+      if (!(yield* access.projectExists)) {
+        return yield* new MindProjectMemoryDisabledError({ message: "Project not found." });
+      }
     });
 
   const withMindAccess = <A, E extends Error>(
@@ -284,7 +288,8 @@ const makeMindService = Effect.gen(function* () {
           .pipe(
             Effect.catchIf(
               (error): error is SqlError => error instanceof SqlError,
-              (error) => Effect.fail(toPersistenceSqlError("MindService.agent:transaction")(error)),
+              (error) =>
+                Effect.fail(toPersistenceSqlError("MindService.access:transaction")(error)),
             ),
           );
 
@@ -519,6 +524,12 @@ const makeMindService = Effect.gen(function* () {
           });
           if (Option.isSome(existing)) {
             const row = existing.value;
+            if (access.kind === "ownerAdd") {
+              return yield* new MindTextExistsError({
+                memoryId: row.memoryId,
+                message: "This memory is already saved in this project.",
+              });
+            }
             if (operationId !== null) {
               const journaled = yield* repository.findJournalOp({
                 memoryId: row.memoryId,
@@ -1330,6 +1341,11 @@ const makeMindService = Effect.gen(function* () {
       forget: (input, assertTurnActive) => forget(input, { kind: "agent", assertTurnActive }),
       status: (input) => withMindAccess(input.projectId, AGENT_READ_ACCESS, status(input)),
     },
+    add: (input, projectExists) =>
+      remember(
+        { ...input, actor: { kind: "user" }, threadId: null, turnId: null },
+        { kind: "ownerAdd", projectExists },
+      ),
     remember,
     recall,
     confirm,

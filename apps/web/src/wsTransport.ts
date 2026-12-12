@@ -36,6 +36,7 @@ import {
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
   WS_MIND_CAPABILITY,
+  WS_MIND_ADD_CAPABILITY,
   MIND_RPC_FAILURE_MESSAGES,
   type MindWsMethod,
   WsRpcError,
@@ -1629,7 +1630,9 @@ export class WsTransport {
         // Older hosts can tear down the shared socket on an unknown method.
         if (
           Object.hasOwn(MIND_RPC_FAILURE_MESSAGES, method) &&
-          !this.compatibility?.capabilities.includes(WS_MIND_CAPABILITY)
+          (!this.compatibility?.capabilities.includes(WS_MIND_CAPABILITY) ||
+            (method === WS_METHODS.mindAdd &&
+              !this.compatibility.capabilities.includes(WS_MIND_ADD_CAPABILITY)))
         ) {
           throw new WsRpcError({
             message: MIND_RPC_FAILURE_MESSAGES[method as MindWsMethod],

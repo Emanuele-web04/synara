@@ -529,6 +529,7 @@ import {
   WS_METHODS,
 } from "./ws";
 import {
+  MindAddInput,
   MindAffirmInput,
   MindForgetInput,
   MindHistoryInput,
@@ -2421,6 +2422,12 @@ export const WsMindSearchRpc = Rpc.make(WS_METHODS.mindSearch, {
   error: WsRpcError,
 });
 
+export const WsMindAddRpc = Rpc.make(WS_METHODS.mindAdd, {
+  payload: MindAddInput,
+  success: Schema.Void,
+  error: WsRpcError,
+});
+
 export const WsMindForgetRpc = Rpc.make(WS_METHODS.mindForget, {
   payload: MindForgetInput,
   success: Schema.Void,
@@ -3199,6 +3206,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
 export const WsMindRpcGroup = RpcGroup.make(
   WsMindListRpc,
   WsMindSearchRpc,
+  WsMindAddRpc,
   WsMindForgetRpc,
   WsMindSetPinnedRpc,
   WsMindAffirmRpc,

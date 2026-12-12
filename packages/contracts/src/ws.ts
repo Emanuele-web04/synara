@@ -149,6 +149,7 @@ import {
   ChatRecapsSubscribeInput,
 } from "./chatRecaps";
 import {
+  MindAddInput,
   MindAffirmInput,
   MindForgetInput,
   MindHistoryInput,
@@ -671,6 +672,7 @@ export const WS_METHODS = {
   // Mind methods
   mindList: "mind.list",
   mindSearch: "mind.search",
+  mindAdd: "mind.add",
   mindForget: "mind.forget",
   mindSetPinned: "mind.setPinned",
   mindAffirm: "mind.affirm",
@@ -685,6 +687,7 @@ export const WS_METHODS = {
 export const MIND_RPC_FAILURE_MESSAGES = {
   [WS_METHODS.mindList]: "Failed to list memories",
   [WS_METHODS.mindSearch]: "Failed to search memories",
+  [WS_METHODS.mindAdd]: "Failed to add memory",
   [WS_METHODS.mindForget]: "Failed to forget memory",
   [WS_METHODS.mindSetPinned]: "Failed to update memory pin",
   [WS_METHODS.mindAffirm]: "Failed to affirm memory",
@@ -1105,6 +1108,7 @@ const WebSocketRequestBody = Schema.Union([
   // Mind methods
   tagRequestBody(WS_METHODS.mindList, MindListInput),
   tagRequestBody(WS_METHODS.mindSearch, MindSearchInput),
+  tagRequestBody(WS_METHODS.mindAdd, MindAddInput),
   tagRequestBody(WS_METHODS.mindForget, MindForgetInput),
   tagRequestBody(WS_METHODS.mindSetPinned, MindSetPinnedInput),
   tagRequestBody(WS_METHODS.mindAffirm, MindAffirmInput),
