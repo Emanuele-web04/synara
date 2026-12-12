@@ -342,6 +342,39 @@ $$
     expect(markup).not.toContain('class="katex"');
   });
 
+  it("previews the resolved local video target without decoding its filename twice", () => {
+    const markup = renderMarkdown("File: [synara-210.mp4](/tmp/film%2520final.MP4)", {
+      cwd: "/repo",
+      previewVideoLinks: true,
+    });
+    expect(markup).toContain("<video");
+    expect(markup).toContain("path=%2Ftmp%2Ffilm%2520final.MP4");
+    expect(markup).toContain('aria-label="synara-210.mp4"');
+  });
+
+  it("previews a video file chip resolved from an inline code span", () => {
+    const markup = renderMarkdown("`/tmp/film.mp4`", { previewVideoLinks: true });
+    expect(markup).toContain("<video");
+    expect(markup).toContain("path=%2Ftmp%2Ffilm.mp4");
+  });
+
+  it("keeps ordinary video links passive outside assistant replies", () => {
+    const text = "[film](/tmp/film.mp4)";
+    expect(renderMarkdown(text)).not.toContain("<video");
+    expect(renderMarkdown(text, { previewVideoLinks: true, variant: "user" })).not.toContain(
+      "<video",
+    );
+  });
+
+  it("leaves remote URLs, linked images and non-video links alone", () => {
+    const markup = renderMarkdown(
+      "[remote](https://example.com/film.mp4) [cdn](//example.com/film.mp4) [![poster](/tmp/poster.png)](/tmp/film.mp4) [notes](/tmp/film.md)",
+      { previewVideoLinks: true },
+    );
+    expect(markup).not.toContain("<video");
+    expect(markup).toContain("<img");
+  });
+
   it("puts images that share a paragraph with prose on their own row", () => {
     const markup = renderMarkdown(
       "Retry:\n![a](https://example.com/a.png)\n![b](https://example.com/b.png)  \nAfter.\n\n" +
