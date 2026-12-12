@@ -501,6 +501,8 @@ export const AppSettingsSchema = Schema.Struct({
   // `showChatsSection` controls the standalone "Chats" list in the sidebar footer
   // (rootless chats not tied to a project). `showGroupsSection` controls the
   // optional Groups tab in the section switcher.
+  // Without an explicit preference, profiles with existing spaces keep them visible.
+  spacesEnabled: Schema.optional(Schema.Boolean),
   showChatsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   showGroupsSection: Schema.Boolean.pipe(withDefaults(() => true)),
   // Deprecated rename bridge from the Studio surface. Normalization migrates this
@@ -2920,14 +2922,14 @@ let lastNormalizedMigrationCompleted: boolean | null = null;
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
 
+export function useLocalAppSettings() {
+  return useLocalStorage(APP_SETTINGS_STORAGE_KEY, DEFAULT_APP_SETTINGS, AppSettingsSchema);
+}
+
 export function useAppSettings() {
   const queryClient = useQueryClient();
   const serverSettingsQuery = useQuery(serverSettingsQueryOptions());
-  const [localSettings, setSettings] = useLocalStorage(
-    APP_SETTINGS_STORAGE_KEY,
-    DEFAULT_APP_SETTINGS,
-    AppSettingsSchema,
-  );
+  const [localSettings, setSettings] = useLocalAppSettings();
   const normalizedStoredSettingsRef = useRef(false);
   const serverSettingsMutationQueueRef = useRef<Promise<void>>(SETTLED_SERVER_SETTINGS_MUTATION);
   const pendingServerSettingsMigrationPatchRef = useRef<ServerUpdateSettingsInput | null>(null);

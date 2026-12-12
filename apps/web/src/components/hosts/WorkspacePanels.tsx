@@ -42,6 +42,7 @@ import {
 } from "@synara/contracts";
 import { appHistory } from "../../appNavigation";
 import { useHandleNewChat } from "../../hooks/useHandleNewChat";
+import { useSpacesEnabled } from "~/hooks/useSpacesEnabled";
 import { resolveNewChatDefault, useAppSettings } from "../../appSettings";
 import {
   ensureNativeApi,
@@ -202,6 +203,11 @@ function WorkspacePanel({
     ...serverConfigQueryOptions(),
     select: (config) => config.keybindings,
   });
+  const spacesEnabled = useSpacesEnabled();
+  const spacesEnabledRef = useRef(spacesEnabled);
+  useLayoutEffect(() => {
+    spacesEnabledRef.current = spacesEnabled;
+  }, [spacesEnabled]);
   const keybindingsRef = useRef(keybindingsQuery.data);
   const keybindingsListeners = useRef(new Set<() => void>());
   const keybindingsBridge = useMemo(
@@ -334,9 +340,10 @@ function WorkspacePanel({
               command === "sidebar.activity" ||
               command === "sidebar.addProject" ||
               command === "settings.usage" ||
-              command === "space.previous" ||
-              command === "space.next" ||
-              spaceJumpIndexFromCommand(command ?? "") !== null ||
+              (spacesEnabledRef.current &&
+                (command === "space.previous" ||
+                  command === "space.next" ||
+                  spaceJumpIndexFromCommand(command ?? "") !== null)) ||
               command === "chat.visible.next" ||
               command === "chat.visible.previous" ||
               threadJumpIndexFromCommand(command ?? "") !== null;
@@ -844,7 +851,7 @@ export function WorkspaceFrameNavigation() {
             throw new Error(
               "The project was added, but its chat could not be opened. Reopen it from the sidebar.",
             );
-          return { projectId: result.projectId, path: `/${id}` };
+          return { projectId: result.projectId, path: `/${id}`, created: result.created };
         }),
       ...(githubProvisioningAvailable
         ? ({

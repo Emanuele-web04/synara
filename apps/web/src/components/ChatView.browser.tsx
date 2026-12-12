@@ -108,6 +108,7 @@ import { useOpenThreadTabsStore } from "../openThreadTabsStore";
 import { resolveSplitViewPaneIdForThread, useSplitViewStore } from "../splitViewStore";
 import { splitViewPaneScopeId } from "../lib/chatPaneScope";
 import { gitQueryKeys } from "../lib/gitReactQuery";
+import { usePinnedProjectsStore } from "../pinnedProjectsStore";
 import { useSpacesUiStore } from "../spacesUiStore";
 import { useRailShellStore } from "../railShellStore";
 import { usePinnedThreadsStore } from "../pinnedThreadsStore";
@@ -2802,6 +2803,7 @@ describe("ChatView transcript geometry (full app)", () => {
     localStorage.clear();
     sessionStorage.clear();
     useOpenThreadTabsStore.setState({ threadIds: [] });
+    useSpacesUiStore.setState(useSpacesUiStore.getInitialState(), true);
     // Clearing localStorage does not reset the live Zustand dock state.
     useRightDockStore.setState({ dockStateByThreadId: {} });
     useProjectEnvironmentStore.setState({ envModeByProjectId: {} });
@@ -4511,7 +4513,7 @@ describe("ChatView transcript geometry (full app)", () => {
   it("preserves absent project pins when toggling a rail Space shortcut", async () => {
     localStorage.setItem(
       "synara:app-settings:v1",
-      JSON.stringify({ railShortcuts: ["project:temporarily-absent"] }),
+      JSON.stringify({ spacesEnabled: true, railShortcuts: ["project:temporarily-absent"] }),
     );
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
@@ -4527,7 +4529,7 @@ describe("ChatView transcript geometry (full app)", () => {
         .getByRole("navigation", { name: "Primary" })
         .getByRole("button", { name: "More", exact: true })
         .click();
-      await page.getByRole("menuitemcheckbox", { name: "Void", exact: true }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Unassigned", exact: true }).click();
       await expect
         .poll(
           () => JSON.parse(localStorage.getItem("synara:app-settings:v1") ?? "{}").railShortcuts,
@@ -4621,15 +4623,14 @@ describe("ChatView transcript geometry (full app)", () => {
 
   it.each([
     { destination: "Home", keepsActivity: true },
-    { destination: "Spaces", keepsActivity: false },
     { destination: "Project", keepsActivity: false },
-    { destination: "Void", keepsActivity: false },
+    { destination: "Unassigned", keepsActivity: false },
   ])(
     "keeps Activity=$keepsActivity when selecting rail $destination",
     async ({ destination, keepsActivity }) => {
       localStorage.setItem(
         "synara:app-settings:v1",
-        JSON.stringify({ railShortcuts: ["project:project-1", "space:void"] }),
+        JSON.stringify({ spacesEnabled: true, railShortcuts: ["project:project-1", "space:void"] }),
       );
       const mounted = await mountChatView({
         viewport: DEFAULT_VIEWPORT,
@@ -4668,14 +4669,214 @@ describe("ChatView transcript geometry (full app)", () => {
     },
   );
 
-  it("creates a project in the rail Space whose Add project button was clicked", async () => {
+  it("shows a Space pin in All projects and files a manually sorted project from the dropdown", async () => {
+    const id = SpaceId.makeUnsafe("pin-work");
+    const snapshot = withOpenProjectPickerFixtures(
+      createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("space-pin"),
+        targetText: "Space pin",
+      }),
+    );
+    useSpacesUiStore.getState().setActiveSpaceId(id);
+    const pins = usePinnedProjectsStore.getState();
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        spaces: [
+          {
+            id,
+            name: "Work",
+            icon: "bag",
+            sortOrder: 0,
+            createdAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+            deletedAt: null,
+          },
+        ],
+        projects: snapshot.projects.map((project) => ({ ...project, spaceId: id })),
+      },
+    });
+    try {
+      const list = page.getByTestId("workspace-project-list");
+      const project = list.getByText("Other Project", { exact: true });
+      await expect.element(project).toBeVisible();
+      await project.hover();
+      await list.getByRole("button", { name: "Pin Other Project", exact: true }).click();
+      await expect
+        .element(list.getByRole("button", { name: "Unpin Other Project", exact: true }))
+        .toHaveAttribute("aria-pressed", "true");
+      const picker = page.getByRole("button", { name: /^Spaces, / });
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^All projects/ }).click();
+      // All projects reads every pin, so a pin made inside Work still shows as pinned.
+      await expect
+        .element(list.getByRole("button", { name: "Unpin Other Project", exact: true }))
+        .toHaveAttribute("aria-pressed", "true");
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^Work/ }).click();
+      await expect
+        .element(list.getByRole("button", { name: "Unpin Other Project", exact: true }))
+        .toHaveAttribute("aria-pressed", "true");
+      await waitForLayout();
+      const from = project.element().getBoundingClientRect();
+      const trigger = picker.element().getBoundingClientRect();
+      const x = from.left + 10;
+      project.element().dispatchEvent(mousePointerEvent("pointerdown", x, from.top + 5));
+      document.dispatchEvent(mousePointerEvent("pointermove", x, from.top - 5));
+      await waitForLayout();
+      document.dispatchEvent(mousePointerEvent("pointermove", x, trigger.top + 10));
+      const target = page.getByRole("menuitemradio", { name: /^Unassigned/ });
+      await expect.element(target).toBeVisible();
+      await waitForLayout();
+      const to = target.element().getBoundingClientRect();
+      document.dispatchEvent(mousePointerEvent("pointermove", to.left + 20, to.top + 10));
+      await waitForLayout();
+      document.dispatchEvent(mousePointerEvent("pointermove", to.left + 21, to.top + 10));
+      await waitForLayout();
+      document.dispatchEvent(mousePointerEvent("pointerup", to.left + 21, to.top + 10));
+      await vi.waitFor(() => {
+        expect(wsRequests.map(readDispatchedCommand)).toContainEqual(
+          expect.objectContaining({
+            type: "project.meta.update",
+            projectId: OTHER_PROJECT_ID,
+            spaceId: null,
+          }),
+        );
+      });
+    } finally {
+      document.dispatchEvent(mousePointerEvent("pointerup", 0, 0));
+      await mounted.cleanup();
+      usePinnedProjectsStore.setState(pins, true);
+    }
+  });
+
+  it("shows every project when Spaces are disabled and restores assignments when enabled", async () => {
+    const id = SpaceId.makeUnsafe("existing-space");
+    const snapshot = withOpenProjectPickerFixtures(
+      createSnapshotForTargetUser({
+        targetMessageId: MessageId.makeUnsafe("optional-spaces"),
+        targetText: "Optional spaces",
+      }),
+    );
+    const key = "synara:app-settings:v1";
+    localStorage.setItem(
+      key,
+      JSON.stringify({ spacesEnabled: false, railShortcuts: ["space:void"] }),
+    );
+    useSpacesUiStore.getState().setActiveSpaceId(id);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        spaces: [
+          {
+            id,
+            name: "Personal",
+            icon: "bag",
+            sortOrder: 0,
+            createdAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+            deletedAt: null,
+          },
+        ],
+        projects: withHomeChatProject(snapshot).projects.map((project) =>
+          project.id === PROJECT_ID ? { ...project, spaceId: id } : project,
+        ),
+      },
+    });
+    try {
+      const list = page.getByTestId("workspace-project-list");
+      const project = list.getByText("Project", { exact: true });
+      const other = list.getByText("Other Project", { exact: true });
+      const picker = page.getByRole("button", { name: /^Spaces, / });
+      const rail = page.getByRole("navigation", { name: "Primary" });
+      await expect.element(project).toBeVisible();
+      await expect.element(other).toBeVisible();
+      await expect.element(picker).not.toBeInTheDocument();
+      await expect
+        .element(rail.getByRole("button", { name: /^(Spaces|Unassigned)$/ }))
+        .not.toBeInTheDocument();
+      await rail.getByRole("button", { name: "More", exact: true }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Customize…" })).toBeVisible();
+      await expect
+        .element(page.getByRole("menuitemcheckbox", { name: "Personal" }))
+        .not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}");
+      const update = (spacesEnabled: boolean) => {
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), spacesEnabled }),
+        );
+        window.dispatchEvent(new StorageEvent("storage", { key }));
+      };
+      update(true);
+      await expect.element(picker).toHaveTextContent("Personal");
+      await expect.element(other).not.toBeInTheDocument();
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^All projects/ }).click();
+      await expect.element(project).toBeVisible();
+      await expect.element(other).toBeVisible();
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
+      await expect.element(project).not.toBeInTheDocument();
+      await expect.element(other).toBeVisible();
+      update(false);
+      await expect.element(picker).not.toBeInTheDocument();
+      await expect.element(project).toBeVisible();
+      await expect.element(other).toBeVisible();
+      expect(useStore.getState().projects.find((p) => p.id === PROJECT_ID)?.spaceId).toBe(id);
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("can leave an empty Space when its landing chat cannot open", async () => {
+    // This host has not provided a home folder. An immediate creation failure must
+    // leave a usable sidebar instead of starting a fresh draft on every render.
+    const snapshot = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("empty-space"),
+      targetText: "Return to this chat",
+    });
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: {
+        ...snapshot,
+        spaces: [
+          {
+            id: SpaceId.makeUnsafe("empty-space"),
+            name: "Empty",
+            icon: "bag",
+            sortOrder: 0,
+            createdAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+            deletedAt: null,
+          },
+        ],
+      },
+    });
+    try {
+      const picker = page.getByRole("button", { name: /^Spaces, / });
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^Empty/ }).click();
+      await expect.element(page.getByText("Home folder is not available yet.")).toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      await picker.click();
+      await page.getByRole("menuitemradio", { name: /^Unassigned/ }).click();
+      await expect.poll(() => mounted.router.state.location.pathname).toBe(`/${THREAD_ID}`);
+      await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
+  it("creates a project in the Space selected above the project list", async () => {
     const currentSpaceId = SpaceId.makeUnsafe("rail-current");
     const destinationSpaceId = SpaceId.makeUnsafe("rail-destination");
     const snapshot = createSnapshotForTargetUser({
       targetMessageId: MessageId.makeUnsafe("rail-create"),
       targetText: "Rail create",
     });
-    useSpacesUiStore.getState().setActiveSpaceId(currentSpaceId);
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: {
@@ -4689,22 +4890,17 @@ describe("ChatView transcript geometry (full app)", () => {
           updatedAt: NOW_ISO,
           deletedAt: null,
         })),
-        projects: snapshot.projects.map((project) => ({ ...project, spaceId: currentSpaceId })),
+        projects: withOpenProjectPickerFixtures(snapshot).projects.map((project) => ({
+          ...project,
+          spaceId: project.id === PROJECT_ID ? destinationSpaceId : currentSpaceId,
+        })),
       },
     });
     try {
-      await page
-        .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
-        .click();
-      const header = await waitForElement(
-        () =>
-          Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(
-            (element) => element.textContent?.includes("Destination"),
-          ) ?? null,
-        "Destination Space header missing",
-      );
-      header.querySelector<HTMLButtonElement>('button[aria-label="Add project"]')!.click();
+      await page.getByRole("button", { name: /^Spaces, / }).click();
+      await page.getByRole("menuitemradio", { name: /^Destination/ }).click();
+      await expect.element(page.getByRole("button", { name: "Spaces, Destination" })).toBeVisible();
+      await page.getByRole("button", { name: "Add project", exact: true }).click();
       await page.getByLabelText("Project folder path").fill("/repo/rail-created");
       await page.getByRole("button", { name: "Create project", exact: true }).click();
       await vi.waitFor(() => {
@@ -4756,6 +4952,7 @@ describe("ChatView transcript geometry (full app)", () => {
       viewport: DEFAULT_VIEWPORT,
       snapshot: {
         ...snapshot,
+        projects: snapshot.projects.map((project) => ({ ...project, spaceId: destinationSpaceId })),
         spaces: [
           {
             id: destinationSpaceId,
@@ -4792,7 +4989,7 @@ describe("ChatView transcript geometry (full app)", () => {
           threads: [],
         },
       });
-      return { projectId, path: "/remote-draft" };
+      return { projectId, path: "/remote-draft", created: true };
     });
     const removeEmptyProject = vi.fn(async () => {
       updateWorkspaceSession(hostId, {
@@ -4842,18 +5039,12 @@ describe("ChatView transcript geometry (full app)", () => {
         },
         summary: { state: "open", path: "/", projects: [], threads: [] },
       });
-      await page
-        .getByRole("navigation", { name: "Primary" })
-        .getByRole("button", { name: "Spaces", exact: true })
-        .click();
-      const header = await waitForElement(
-        () =>
-          Array.from(document.querySelectorAll<HTMLElement>(".group\\/project-header")).find(
-            (element) => element.textContent?.includes("Remote destination"),
-          ) ?? null,
-        "Remote destination Space header missing",
-      );
-      header.querySelector<HTMLButtonElement>('button[aria-label="Add project"]')!.click();
+      await page.getByRole("button", { name: /^Spaces, / }).click();
+      await page.getByRole("menuitemradio", { name: /^Remote destination/ }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Spaces, Remote destination" }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Add project", exact: true }).click();
       // The dialog focuses the name field on the next frame, which closes an open picker.
       await expect.element(page.getByRole("textbox", { name: "Project name" })).toHaveFocus();
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
@@ -4869,13 +5060,23 @@ describe("ChatView transcript geometry (full app)", () => {
         ),
       );
 
+      await expect
+        .element(page.getByRole("button", { name: "Spaces, Remote destination" }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await page.getByPlaceholder("Search chats or run a command").fill("Remote destination");
+      await expect
+        .element(page.getByRole("option", { name: /Remote created project/ }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+
       // Closing the fresh remote draft must not hide an explicitly assigned empty project.
       updateWorkspaceSession(hostId, {
         summary: { state: "open", path: "/", projects, threads: [] },
       });
-      await vi.waitFor(() => expect(header.parentElement?.textContent).toContain(projectName), {
-        timeout: 2_000,
-      });
+      await expect
+        .element(page.getByTestId("workspace-project-list").getByText(projectName, { exact: true }))
+        .toBeVisible();
       const projectRow = page.getByRole("button", {
         name: `${projectName}, Remote test computer`,
       });
@@ -12338,6 +12539,10 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect
         .element(page.getByRole("heading", { name: "Create project" }))
         .toBeInTheDocument();
+      await expect
+        .element(page.getByRole("button", { name: "New space", exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("button", { name: /^Spaces, / })).not.toBeInTheDocument();
       expect(mounted.router.state.location.pathname).toBe(initialPath);
     } finally {
       await mounted.cleanup();
@@ -13363,6 +13568,7 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("creates a Space inline from the Create Project dialog and files the project into it", async () => {
+    localStorage.setItem("synara:app-settings:v1", JSON.stringify({ spacesEnabled: true }));
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
       snapshot: createSnapshotForTargetUser({

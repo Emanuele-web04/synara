@@ -1,3 +1,4 @@
+import { REMOTE_PROJECT_SPACE_DRAG_MIME } from "../SpaceSwitcher";
 import {
   Fragment,
   useMemo,
@@ -584,6 +585,7 @@ export function WorkspaceProjectItem({
   onToggle,
   threadRows,
   spaceMenu,
+  onToggleSpacePin,
   dragHandleProps,
   manualSorting: manualSortingProp,
   onExtraPagesChange: setExtraPages,
@@ -595,6 +597,7 @@ export function WorkspaceProjectItem({
   onToggle: () => void;
   threadRows: ReturnType<typeof deriveWorkspaceProjectThreadRows>;
   spaceMenu?: ReactNode;
+  onToggleSpacePin?: () => void;
   dragHandleProps?: SortableProjectHandleProps | null;
   manualSorting?: boolean;
   onExtraPagesChange: (pages: number) => void;
@@ -663,6 +666,15 @@ export function WorkspaceProjectItem({
     <div className="group/collapsible">
       <div className="group/project-header relative">
         <SidebarMenuButton
+          draggable={!!spaceMenu && !manualSorting}
+          onDragStart={
+            spaceMenu && !manualSorting
+              ? (event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData(REMOTE_PROJECT_SPACE_DRAG_MIME, entry.key);
+                }
+              : undefined
+          }
           ref={manualSorting ? dragHandleProps?.setActivatorNodeRef : undefined}
           size="sm"
           className={cn(
@@ -804,6 +816,7 @@ export function WorkspaceProjectItem({
             label: pinActionLabel("project", project.isPinned === true),
             icon: PinIcon,
             onClick: () => {
+              if (onToggleSpacePin) return onToggleSpacePin();
               void runWorkspaceSidebarAction(actionSession, (actions) =>
                 actions.setProjectPinned(project.id, project.isPinned !== true),
               ).catch(() => undefined);

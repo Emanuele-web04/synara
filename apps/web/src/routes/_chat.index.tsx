@@ -5,7 +5,7 @@
 // Layer: Routing
 // Depends on: the shared restore/create route surface plus the home-chat new-chat handler.
 
-import { SpaceId, type ProjectId } from "@synara/contracts";
+import type { ProjectId } from "@synara/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
@@ -18,8 +18,10 @@ import { useProjectAgentSummariesStore } from "../components/chat/project/usePro
 import { readSidebarUiState } from "../components/Sidebar.uiState";
 import { SplashScreen } from "../components/SplashScreen";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
 import { useHandleNewChat } from "../hooks/useHandleNewChat";
-import { VOID_SPACE_KEY } from "../lib/spaceGrouping";
+import { spaceKey } from "../lib/spaceGrouping";
+import { useSpaceFilter } from "../spacesUiStore";
 import { collectGroupProjectIds } from "../lib/groupProjects";
 import { resolveSplitViewThreadIds, useSplitViewStore } from "../splitViewStore";
 import { EMPTY_THREAD_IDS, useStore } from "../store";
@@ -39,11 +41,17 @@ export interface ChatIndexSearch {
 
 function ChatIndexRouteView() {
   const { handleNewChat } = useHandleNewChat();
-  const landingSpaceKey = Route.useSearch({ select: (search) => search.space });
+  const activeSpaceId = useSpaceFilter(useSpacesEnabled());
+  const requestedSpace = Route.useSearch({ select: (search) => search.space });
+  // History can contain a landing from a deleted or previously selected space.
+  const landingSpaceId =
+    activeSpaceId !== undefined && requestedSpace === spaceKey(activeSpaceId)
+      ? activeSpaceId
+      : undefined;
   const navigate = useNavigate();
   // Read once: the Mates page the window was on when it closed (a Space landing is not a launch).
   const [matesPage] = useState(() =>
-    MATES_ON && landingSpaceKey === undefined ? readMatesPageMemory() : null,
+    MATES_ON && landingSpaceId === undefined ? readMatesPageMemory() : null,
   );
   useEffect(() => {
     if (matesPage) void navigate({ to: "/mates", search: matesPage, replace: true });
@@ -61,7 +69,7 @@ function ChatIndexRouteView() {
   // the /groups landing): a fresh draft per visit would litter the Chats container every time
   // someone clicked through their empty Spaces.
   const createFreshChat = () =>
-    landingSpaceKey === undefined ? handleNewChat({ fresh: true }) : handleNewChat();
+    landingSpaceId === undefined ? handleNewChat({ fresh: true }) : handleNewChat();
 
   const workspacePaths = { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot };
   // Home chats restore the last visited route, except group threads — those belong to the
@@ -79,10 +87,10 @@ function ChatIndexRouteView() {
   }
 
   const landingSpace: ChatIndexLandingSpace | null =
-    landingSpaceKey === undefined
+    landingSpaceId === undefined
       ? null
       : {
-          spaceId: landingSpaceKey === VOID_SPACE_KEY ? null : SpaceId.makeUnsafe(landingSpaceKey),
+          spaceId: landingSpaceId,
           projectById: new Map(projects.map((project) => [project.id, project])),
           workspacePaths,
         };
@@ -111,6 +119,7 @@ function ChatIndexRouteView() {
 
   return (
     <RestoreOrCreateChatRoute
+      creationKey={JSON.stringify([requestedSpace, homeDir, chatWorkspaceRoot])}
       resolveRestoreRoute={resolveRestoreRoute}
       createFreshChat={createFreshChat}
     />
