@@ -160,12 +160,16 @@ const makeWithDatabase = (
 
       const prepareCacheCapacity = options.prepareCacheSize ?? 512;
       const prepareCache = new Map<string, StatementSync>();
-      const getPreparedStatement = (sql: string): Effect.Effect<StatementSync, SqlError> => {
-        if (transactionFailure) return Effect.fail(transactionFailure.error);
+      const getPreparedStatement = (
+        sql: string,
+        mode: "cached" | "direct" | "rollback" = "cached",
+      ): Effect.Effect<StatementSync, SqlError> => {
+        const driverRollback = mode === "rollback";
+        if (transactionFailure && !driverRollback) return Effect.fail(transactionFailure.error);
         const cached = prepareCache.get(sql);
         if (cached !== undefined) {
           // Maintain LRU order when cache is near capacity.
-          if (prepareCache.size >= prepareCacheCapacity) {
+          if (mode === "cached" && prepareCache.size >= prepareCacheCapacity) {
             prepareCache.delete(sql);
             prepareCache.set(sql, cached);
           }
@@ -177,7 +181,7 @@ const makeWithDatabase = (
             prepareCache.clear();
             return Effect.succeed(statement);
           }
-          if (prepareCacheCapacity <= 0) return Effect.succeed(statement);
+          if (mode !== "cached" || prepareCacheCapacity <= 0) return Effect.succeed(statement);
           if (prepareCache.size >= prepareCacheCapacity) {
             const oldestKey = prepareCache.keys().next().value;
             if (oldestKey !== undefined) {
@@ -185,24 +189,6 @@ const makeWithDatabase = (
             }
           }
           prepareCache.set(sql, statement);
-          return Effect.succeed(statement);
-        } catch (cause) {
-          return Effect.fail(statementError(cause, "Failed to prepare statement"));
-        }
-      };
-
-      const prepareDirect = (
-        sql: string,
-        driverRollback: boolean,
-      ): Effect.Effect<StatementSync, SqlError> => {
-        if (transactionFailure && !driverRollback) return Effect.fail(transactionFailure.error);
-        const cached = prepareCache.get(sql);
-        if (cached !== undefined) {
-          return Effect.succeed(cached);
-        }
-        try {
-          const statement = db.prepare(sql);
-          if (!STABLE_STATEMENT.test(sql)) prepareCache.clear();
           return Effect.succeed(statement);
         } catch (cause) {
           return Effect.fail(statementError(cause, "Failed to prepare statement", driverRollback));
@@ -239,7 +225,7 @@ const makeWithDatabase = (
         params: ReadonlyArray<unknown>,
         driverRollback: boolean,
       ) =>
-        Effect.flatMap(prepareDirect(sql, driverRollback), (s) =>
+        Effect.flatMap(getPreparedStatement(sql, driverRollback ? "rollback" : "direct"), (s) =>
           runStatement(s, params, false, driverRollback),
         );
 
