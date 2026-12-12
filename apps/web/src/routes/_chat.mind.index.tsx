@@ -1,9 +1,13 @@
-import { MIND_RECALL_QUERY_MAX_CHARS, PROVIDER_DISPLAY_NAMES, ProjectId } from "@synara/contracts";
 import {
+  MIND_MEMORY_TEXT_MAX_CHARS,
+  MIND_RECALL_QUERY_MAX_CHARS,
+  PROVIDER_DISPLAY_NAMES,
+  ProjectId,
   type MindListResult,
   type MindMemory,
   type MindMemoryType,
   type MindProfile,
+  type MindRememberInput,
 } from "@synara/contracts";
 import { pluralize } from "@synara/shared/text";
 import { type VariantProps } from "class-variance-authority";
@@ -87,14 +91,85 @@ const MIND_TYPE_BADGE_VARIANT = {
   episodic: "warning",
 } satisfies Record<MindMemoryType, MindBadgeVariant>;
 
-/**
- * Provenance in human words, agent rows only. Humans have no save surface,
- * so user-kind rows (legacy backfills) render with no suffix.
- * Provider names reuse the shared display map; thread ids stay out of the UI.
- */
+/** Legacy backfills also have user provenance, so only name known agent sources. */
 function provenanceLabel(provenance: MindMemory["provenance"]): string | null {
   if (provenance.kind === "user") return null;
   return `Saved by ${PROVIDER_DISPLAY_NAMES[provenance.provider]}`;
+}
+
+function MindMemoryEditor({
+  memory,
+  disabled,
+  onSave,
+  onClose,
+}: {
+  readonly memory?: MindMemory;
+  readonly disabled?: boolean;
+  readonly onSave: (input: MindRememberInput) => Promise<MindMemory | void>;
+  readonly onClose: () => void;
+}) {
+  const [isSaving, setIsSaving] = useState(false);
+  const [draftText, setDraftText] = useState(memory?.text ?? "");
+  const [draftType, setDraftType] = useState<MindMemoryType>(memory?.type ?? "semantic");
+  return (
+    <span className="flex flex-col gap-1.5 py-0.5">
+      <textarea
+        aria-label={memory ? "Edit memory text" : "New memory text"}
+        autoFocus
+        readOnly={isSaving}
+        value={draftText}
+        onChange={(event) => setDraftText(event.target.value)}
+        rows={3}
+        maxLength={MIND_MEMORY_TEXT_MAX_CHARS}
+        // Inline style: the global `textarea { font-family: mono }` reset in
+        // index.css is unlayered, so no utility class can beat it.
+        style={{ fontFamily: "var(--font-ui-family)" }}
+        className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-ui text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      />
+      <span className="flex flex-wrap items-center gap-1.5">
+        <select
+          aria-label={memory ? "Edit memory type" : "New memory type"}
+          disabled={isSaving}
+          value={draftType}
+          onChange={(event) =>
+            // SAFETY: the select only offers the four MindMemoryType options
+            // below, so the submitted value is always a valid memory type.
+            setDraftType(event.target.value as MindMemoryType)
+          }
+          className="rounded-md border border-input bg-background px-1.5 py-1 text-ui-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <option value="semantic">semantic</option>
+          <option value="episodic">episodic</option>
+          <option value="procedural">procedural</option>
+          <option value="decision">decision</option>
+        </select>
+        <Button
+          type="button"
+          size="sm"
+          disabled={disabled || isSaving || !draftText.trim()}
+          onClick={async () => {
+            setIsSaving(true);
+            try {
+              await onSave({ text: draftText, type: draftType });
+              onClose();
+            } catch (error) {
+              toastManager.add({
+                type: "error",
+                title: error instanceof Error ? error.message : "Could not save memory.",
+              });
+            } finally {
+              setIsSaving(false);
+            }
+          }}
+        >
+          Save
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={isSaving} onClick={onClose}>
+          Cancel
+        </Button>
+      </span>
+    </span>
+  );
 }
 
 /** The row is the only place to review a memory before acting on it. */
@@ -111,17 +186,11 @@ function MindListRow({
   readonly onAffirm: () => void;
   readonly affirmPending: boolean;
   readonly onTogglePinned: () => void;
-  readonly onSaveEdit: (input: {
-    readonly text: string;
-    readonly type: MindMemoryType;
-  }) => Promise<MindMemory>;
+  readonly onSaveEdit: (input: MindRememberInput) => Promise<MindMemory>;
 }) {
   const pinLabel = pinActionLabel("memory", memory.pinned);
   const provenance = provenanceLabel(memory.provenance);
   const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [draftText, setDraftText] = useState(memory.text);
-  const [draftType, setDraftType] = useState<MindMemoryType>(memory.type);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyQuery = useQuery({
     queryKey: ["mind", "history", memory.memoryId] as const,
@@ -133,11 +202,6 @@ function MindListRow({
     enabled: historyOpen,
     staleTime: 30_000,
   });
-  const openEditor = () => {
-    setDraftText(memory.text);
-    setDraftType(memory.type);
-    setIsEditing(true);
-  };
   return (
     <div
       className={cn(
@@ -152,68 +216,11 @@ function MindListRow({
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 @max-lg:order-first @max-lg:basis-full">
         {isEditing ? (
-          <span className="flex flex-col gap-1.5 py-0.5">
-            <textarea
-              aria-label="Edit memory text"
-              readOnly={isSaving}
-              value={draftText}
-              onChange={(event) => setDraftText(event.target.value)}
-              rows={3}
-              maxLength={500}
-              // Inline style: the global `textarea { font-family: mono }` reset in
-              // index.css is unlayered, so no utility class can beat it.
-              style={{ fontFamily: "var(--font-ui-family)" }}
-              className="w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-ui text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            />
-            <span className="flex flex-wrap items-center gap-1.5">
-              <select
-                aria-label="Edit memory type"
-                disabled={isSaving}
-                value={draftType}
-                onChange={(event) =>
-                  // SAFETY: the select only offers the four MindMemoryType options
-                  // below, so the submitted value is always a valid memory type.
-                  setDraftType(event.target.value as MindMemoryType)
-                }
-                className="rounded-md border border-input bg-background px-1.5 py-1 text-ui-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <option value="semantic">semantic</option>
-                <option value="episodic">episodic</option>
-                <option value="procedural">procedural</option>
-                <option value="decision">decision</option>
-              </select>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isSaving || !draftText.trim()}
-                onClick={async () => {
-                  setIsSaving(true);
-                  try {
-                    await onSaveEdit({ text: draftText, type: draftType });
-                    setIsEditing(false);
-                  } catch (error) {
-                    toastManager.add({
-                      type: "error",
-                      title: error instanceof Error ? error.message : "Could not save memory.",
-                    });
-                  } finally {
-                    setIsSaving(false);
-                  }
-                }}
-              >
-                Save
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={isSaving}
-                onClick={() => setIsEditing(false)}
-              >
-                Cancel
-              </Button>
-            </span>
-          </span>
+          <MindMemoryEditor
+            memory={memory}
+            onSave={onSaveEdit}
+            onClose={() => setIsEditing(false)}
+          />
         ) : (
           <>
             <span className="whitespace-pre-wrap wrap-anywhere text-ui text-foreground">
@@ -289,7 +296,7 @@ function MindListRow({
             type="button"
             aria-label="Edit memory"
             title="Edit"
-            onClick={openEditor}
+            onClick={() => setIsEditing(true)}
             className="shrink-0 self-center rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground @max-lg:p-1.5"
           >
             <CentralIcon name="pencil" className="size-3.5" />
@@ -317,17 +324,13 @@ function MindListRow({
   );
 }
 
-/**
- * Per-project opt-in profile: user-authored context the recall digest appends
- * only while opted in. Agents have no write path — this card is the only one.
- * The parent remounts per project id, so draft state starts fresh each time.
- */
-function MindProfileCard({
+/** A project change remounts both editors, so drafts cannot cross projects. */
+function MindProjectControls({
   projectId,
   projectName,
 }: {
   readonly projectId: ProjectId;
-  readonly projectName: string;
+  readonly projectName: string | undefined;
 }) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
@@ -344,6 +347,17 @@ function MindProfileCard({
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: projectSettingsQueryKey });
       toastManager.add({ type: "error", title: t("common:mind_projectMemorySaveFailed") });
+    },
+  });
+  const [adding, setAdding] = useState(false);
+  const canAdd =
+    projectSettings.isSuccess && projectSettings.data.enabled && !saveProjectSettings.isPending;
+  const addMemory = useMutation({
+    mutationFn: (input: MindRememberInput) => ensureNativeApi().mind.add({ ...input, projectId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: mindQueryKey });
+      void queryClient.invalidateQueries({ queryKey: ["mind", "search"] });
+      toastManager.add({ type: "success", title: "Memory added" });
     },
   });
   const profileQueryKey = ["mind", "profile", projectId] as const;
@@ -380,7 +394,7 @@ function MindProfileCard({
     },
   });
 
-  return (
+  const profileCard = (
     <section
       aria-label="Project profile"
       className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3 py-3"
@@ -407,7 +421,7 @@ function MindProfileCard({
       )}
       <div className="flex items-center justify-between gap-2">
         <h2 className="truncate text-ui-sm font-medium text-foreground">
-          Project profile · {projectName}
+          Project profile · {projectName ?? "Unknown project"}
         </h2>
         <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-ui-xs text-muted-foreground">
           <Switch checked={optedIn} onCheckedChange={setOptedIn} />
@@ -464,6 +478,33 @@ function MindProfileCard({
         </>
       )}
     </section>
+  );
+
+  if (projectName === undefined) return profileCard;
+  return (
+    <>
+      {profileCard}
+      {adding ? (
+        <section className="flex flex-col gap-2">
+          <h2 className="wrap-anywhere text-ui-sm font-medium">Add memory to {projectName}</h2>
+          <MindMemoryEditor
+            disabled={!canAdd}
+            onSave={addMemory.mutateAsync}
+            onClose={() => setAdding(false)}
+          />
+        </section>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-start"
+          disabled={!canAdd}
+          onClick={() => setAdding(true)}
+        >
+          Add memory
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -837,14 +878,14 @@ function MindRouteView() {
               Mind
             </h1>
             {profileProjectId !== null ? (
-              <MindProfileCard
+              <MindProjectControls
                 key={profileProjectId}
                 projectId={profileProjectId}
-                projectName={projectNamesById.get(profileProjectId) ?? "Unknown project"}
+                projectName={projectNamesById.get(profileProjectId)}
               />
             ) : projects.length > 1 ? (
               <p className="px-2 text-ui-xs text-muted-foreground">
-                Select a project to edit its profile.
+                Select a project to add a memory or edit its profile.
               </p>
             ) : null}
             {data.memories.length > 0 || searchActive || visibleProjects.length > 1 ? (
@@ -930,8 +971,7 @@ function MindRouteView() {
                   and conventions here and recall them in any provider's session.
                 </p>
                 <p className="text-ui-xs text-muted-foreground">
-                  Agents save memories as you work — ask yours to remember a choice. Recall only
-                  reads; confirming a memory lifts its weight.
+                  With project memory on, add a fact here or ask an agent to remember it.
                 </p>
               </div>
             ) : (

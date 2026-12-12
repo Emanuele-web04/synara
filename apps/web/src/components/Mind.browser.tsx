@@ -37,6 +37,7 @@ const state = vi.hoisted(() => ({
     affirm: vi.fn(),
     forget: vi.fn(),
     update: vi.fn(),
+    add: vi.fn(),
     profileGet: vi.fn(),
     projectSettingsGet: vi.fn(),
     projectSettingsSet: vi.fn(),
@@ -324,4 +325,35 @@ it("retains a rejected correction for retry and closes the editor after a succes
   await expect.element(editor).not.toBeInTheDocument();
   await expect.element(page.getByText(corrected.text, { exact: true })).toBeVisible();
   expect(state.api.update).toHaveBeenCalledTimes(2);
+});
+
+it("saves an owner memory only for an enabled project and keeps a rejected draft", async () => {
+  state.projects = [{ id: memory.projectId, name: "Fixture project" }];
+  state.api.add
+    .mockRejectedValueOnce(new Error("Duplicate memory"))
+    .mockResolvedValueOnce(undefined);
+  await mount();
+  const add = page.getByRole("button", { name: "Add memory", exact: true });
+  await expect.element(add).toBeDisabled();
+  await page.getByRole("switch", { name: "Project memory" }).click();
+  await expect.element(add).toBeEnabled();
+  await add.click();
+  const editor = page.getByRole("textbox", { name: "New memory text" });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect.element(save).toBeDisabled();
+  await editor.fill(memory.text);
+  await save.click();
+  await expect.element(save).toBeEnabled();
+  await expect.element(editor).toHaveValue(memory.text);
+  const text = "Keep generated assets in the build directory";
+  await editor.fill(text);
+  state.api.list.mockResolvedValue(result({ ...memory, text }));
+  await save.click();
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+  expect(state.api.add).toHaveBeenLastCalledWith({
+    projectId: memory.projectId,
+    text,
+    type: "semantic",
+  });
 });
