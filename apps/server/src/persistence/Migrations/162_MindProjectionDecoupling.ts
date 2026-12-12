@@ -28,7 +28,11 @@ export default Effect.gen(function* () {
         EXCEPT SELECT name FROM pragma_table_info(${target})
       `;
       if (unknown.length > 0) {
-        return yield* Effect.die(new Error(`Unexpected columns in ${source}`));
+        return yield* Effect.die(
+          new Error(
+            `Unexpected columns in ${source}: ${unknown.map((row) => row.name).join(", ")}`,
+          ),
+        );
       }
     });
 

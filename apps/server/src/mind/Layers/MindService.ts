@@ -206,25 +206,48 @@ const FTS_QUERY_ERROR_PATTERN =
   /fts5: syntax error|unterminated string|malformed match expression|fts5 expression tree is too large/i;
 const isFtsQueryError = (error: PersistenceSqlError): boolean =>
   FTS_QUERY_ERROR_PATTERN.test(error.detail);
+/**
+ * The index is gone rather than misused. Migration 158 leaves it unbuilt only
+ * when the build has no FTS5 module, so this is tolerable exactly when the
+ * install recorded that absence; any other missing index is an outage.
+ */
+const FTS_INDEX_MISSING_PATTERN = /no such table: (?:[a-z_]+\.)?mind_memories_fts/i;
+/** The module itself is absent at runtime — the same condition the install recorded. */
+const FTS_MODULE_MISSING_PATTERN = /no such module: fts5/i;
 
 /**
  * Tolerates proven FTS query-expression failures by degrading to the caller's
- * fallback (tokenizer edges on exotic input are best-effort), but rethrows
- * every other PersistenceSqlError so a storage outage never masquerades as
- * zero hits.
+ * fallback (tokenizer edges on exotic input are best-effort), and tolerates a
+ * missing index only when this install has no FTS5 module to build one with.
+ * It rethrows every other PersistenceSqlError so a storage outage never
+ * masquerades as zero hits.
  */
 const tolerateFtsQueryError = <A, R>(
   effect: Effect.Effect<A, MindRepositoryError, R>,
   fallback: A,
+  ftsIndexUnavailable: Effect.Effect<boolean>,
 ): Effect.Effect<A, MindRepositoryError, R> =>
   effect.pipe(
-    Effect.catchTag("PersistenceSqlError", (error) =>
-      isFtsQueryError(error)
-        ? Effect.logWarning("Mind FTS query failed; degrading to the fallback.", {
-            error: error.message,
-          }).pipe(Effect.as(fallback))
-        : Effect.fail(error),
-    ),
+    Effect.catchTag("PersistenceSqlError", (error) => {
+      const degrade = (message: string) =>
+        Effect.logWarning(message, { error: error.message }).pipe(Effect.as(fallback));
+      if (isFtsQueryError(error)) {
+        return degrade("Mind FTS query failed; degrading to the fallback.");
+      }
+      if (FTS_MODULE_MISSING_PATTERN.test(error.detail)) {
+        return degrade("Mind FTS module missing at runtime; degrading to the fallback.");
+      }
+      if (!FTS_INDEX_MISSING_PATTERN.test(error.detail)) {
+        return Effect.fail(error);
+      }
+      return ftsIndexUnavailable.pipe(
+        Effect.flatMap((unavailable) =>
+          unavailable
+            ? degrade("Mind has no FTS5 index on this install; degrading to the fallback.")
+            : Effect.fail(error),
+        ),
+      );
+    }),
   );
 
 /** Receipt payload written by `remember` (`replayed` is stamped on read-back). */
@@ -714,6 +737,7 @@ const makeMindService = Effect.gen(function* () {
           limit: MIND_RECALL_CANDIDATE_MAX_ITEMS,
         }),
         [],
+        repository.ftsIndexUnavailable(),
       );
       // rankCandidates sorts ascending by score. bm25 is negative/lower-is-better and
       // the weight factor is a positive multiplier, so the best match carries the most
@@ -962,10 +986,15 @@ const makeMindService = Effect.gen(function* () {
           limit: MIND_MEMORY_PROJECT_CAP,
         }),
         [],
+        repository.ftsIndexUnavailable(),
       );
       const count =
         input.projectId === undefined
-          ? yield* tolerateFtsQueryError(repository.countSearchMatches({ matchExpr }), 0)
+          ? yield* tolerateFtsQueryError(
+              repository.countSearchMatches({ matchExpr }),
+              0,
+              repository.ftsIndexUnavailable(),
+            )
           : candidates.length;
       const memories = candidates
         .map((candidate) => toMindMemory(candidate.memory, nowIso))

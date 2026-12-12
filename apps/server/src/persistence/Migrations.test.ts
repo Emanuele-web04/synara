@@ -8,7 +8,8 @@ import AccountUsageSyncMigration from "./Migrations/136_AccountUsageSync.ts";
 import AccountUsageSyncIdentityMigration from "./Migrations/137_AccountUsageSyncIdentity.ts";
 import { inspectMigrationBackupPlan } from "./MigrationBackup.ts";
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Cause, Effect, Exit, Layer } from "effect";
+import { DatabaseSync } from "node:sqlite";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { LATEST_MIGRATION_ID, migrationEntries, runMigrations } from "./Migrations.ts";
@@ -2441,5 +2442,127 @@ mindDecouplingLayer("Mind projection decoupling migration", (it) => {
       const rerun = yield* runMigrations();
       assert.lengthOf(rerun, 0);
     }),
+  );
+});
+
+/**
+ * Stands in for a SQLite build compiled without the FTS5 module: SQLite
+ * resolves virtual-table modules while preparing the statement, so
+ * `CREATE VIRTUAL TABLE ... USING fts5` fails with "no such module: fts5"
+ * exactly where the real build fails. Restored when the effect settles, so a
+ * failing assertion never leaks the patch into another test.
+ */
+const withFts5ModuleAbsent = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const prototype = DatabaseSync.prototype as unknown as {
+      prepare: (statementSql: string) => object;
+    };
+    const prepare = prototype.prepare;
+    prototype.prepare = function (this: object, statementSql: string) {
+      if (/\bUSING\s+fts5\b/i.test(statementSql)) {
+        throw new Error("no such module: fts5");
+      }
+      return prepare.call(this, statementSql);
+    };
+    return effect.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          prototype.prepare = prepare;
+        }),
+      ),
+    );
+  });
+
+const mindFtsAbsentLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindFtsAbsentLayer("Mind migration without FTS5", (it) => {
+  it.effect(
+    "creates the durable tables and skips the index when the SQLite build has no FTS5",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+
+        // Before the fix this aborts the whole chain here, so no user of a
+        // build without FTS5 can start the server at all.
+        const executed = yield* withFts5ModuleAbsent(runMigrations());
+        assert.deepStrictEqual(executed.slice(-6), [
+          [158, "Mind"],
+          [159, "MindRuntimeIntegrity"],
+          [160, "MindTextRevisions"],
+          [161, "MindProfiles"],
+          [162, "MindProjectionDecoupling"],
+          [163, "MindProjectSettings"],
+        ]);
+
+        const objects = yield* sql<{ readonly name: string; readonly type: string }>`
+          SELECT name, type FROM sqlite_master
+          WHERE name LIKE 'mind%' OR name LIKE 'idx_mind%'
+        `;
+        const names = objects.map(({ name }) => name);
+        assert.include(names, "mind_memories");
+        assert.include(names, "mind_journal");
+        assert.include(names, "idx_mind_memories_project");
+        assert.include(names, "idx_mind_journal_turn");
+        // No virtual table, no shadow tables, and none of the three sync triggers.
+        assert.deepStrictEqual(
+          names.filter((name) => name.includes("mind_memories_fts")),
+          [],
+        );
+        // The probe left nothing behind in the temp schema either.
+        const tempObjects = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_temp_master
+        `;
+        assert.deepStrictEqual(tempObjects, []);
+
+        const capabilities = yield* sql<{ readonly name: string; readonly enabled: number }>`
+          SELECT name, enabled FROM mind_capabilities
+        `;
+        assert.deepStrictEqual(capabilities, [{ name: "fts5", enabled: 0 }]);
+
+        // The durable tables are fully usable without the index.
+        yield* sql`INSERT INTO mind_memories (id, project_id, text, type, text_hash, peak_weight, created_at, last_accessed_at) VALUES ('m1', 'p1', 'durable fact', 'semantic', 'hash', 0.6, '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO mind_journal (project_id, memory_id, op, actor, created_at) VALUES ('p1', 'm1', 'remember', 'agent', '2026-09-01T00:00:00.000Z')`;
+
+        // Idempotent: a replay on the same build adds nothing.
+        assert.lengthOf(yield* withFts5ModuleAbsent(runMigrations()), 0);
+        const after = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM mind_memories
+        `;
+        assert.strictEqual(after[0]?.count, 1);
+      }),
+  );
+});
+
+const mindDecouplingRefusalLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+mindDecouplingRefusalLayer("Mind projection decoupling refusal", (it) => {
+  it.effect(
+    "refuses to rebuild a table that gained an unrecognized column, naming the column",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 160 });
+        yield* sql`CREATE TABLE mind_profiles (
+          project_id TEXT PRIMARY KEY REFERENCES projection_projects(project_id) ON DELETE CASCADE,
+          text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 500),
+          opted_in INTEGER NOT NULL DEFAULT 0 CHECK (opted_in IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          legacy_note TEXT
+        )`;
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('legacy-p1', 'One', '/one', '{}', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO mind_profiles (project_id, text, opted_in, updated_at, legacy_note) VALUES ('legacy-p1', 'likes bun', 1, '2026-09-01T00:00:00.000Z', 'kept')`;
+
+        // The rebuild copies a fixed column list, so an unknown column would be
+        // silently dropped: the migration must refuse and name what it cannot keep.
+        const exit = yield* Effect.exit(runMigrations({ toMigrationInclusive: 162 }));
+        const rendered = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "migration succeeded";
+        assert.include(rendered, "Unexpected columns in mind_profiles");
+        assert.include(rendered, "legacy_note");
+
+        const kept = yield* sql<{ readonly text: string; readonly legacyNote: string }>`
+          SELECT text, legacy_note AS "legacyNote" FROM mind_profiles WHERE project_id = 'legacy-p1'
+        `;
+        assert.deepStrictEqual(kept, [{ text: "likes bun", legacyNote: "kept" }]);
+      }),
   );
 });

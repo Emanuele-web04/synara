@@ -844,6 +844,16 @@ const makeMindRepository = Effect.gen(function* () {
     );
   };
 
+  const ftsIndexUnavailable: MindRepositoryShape["ftsIndexUnavailable"] = () =>
+    // Tolerant on purpose: a database migrated before the capability table
+    // existed simply has no marker, which is "not recorded", never an error.
+    sql<{ readonly enabled: number }>`
+      SELECT enabled FROM mind_capabilities WHERE name = 'fts5'
+    `.pipe(
+      Effect.map((rows) => rows[0]?.enabled === 0),
+      Effect.orElseSucceed(() => false),
+    );
+
   const applyConfirm: MindRepositoryShape["applyConfirm"] = (input) =>
     applyConfirmRow(input).pipe(
       Effect.mapError(toPersistenceSqlError("MindRepository.applyConfirm:update")),
@@ -1068,6 +1078,7 @@ const makeMindRepository = Effect.gen(function* () {
     searchCandidates,
     searchAllCandidates,
     countSearchMatches,
+    ftsIndexUnavailable,
     applyConfirm,
     applyUpdate,
     insertRevision,

@@ -101,6 +101,7 @@ const PROJECTS = {
   search: "project-mind-service-search",
   searchOther: "project-mind-service-search-other",
   recallOutage: "project-mind-service-recall-outage",
+  ftsAbsent: "project-mind-service-fts-absent",
   sweepIsolate: "project-mind-service-sweep-isolate",
   updateReceipt: "project-mind-service-update-receipt",
   globalList: "project-mind-service-global-list",
@@ -1250,6 +1251,49 @@ layer("MindService", (it) => {
           Effect.gen(function* () {
             yield* sql`CREATE VIRTUAL TABLE mind_memories_fts USING fts5(text, content='mind_memories', content_rowid='rowid', tokenize='unicode61')`;
             yield* sql`INSERT INTO mind_memories_fts(mind_memories_fts) VALUES('rebuild')`;
+          }).pipe(Effect.orDie),
+        ),
+      );
+    }),
+  );
+
+  it.effect("recall and search degrade when the install recorded no FTS5", () =>
+    Effect.gen(function* () {
+      const { service, sql, projectId } = yield* setup("ftsAbsent");
+      const stored = yield* remember(service, projectId, "zznofst durable fact", {
+        turnId: "turn-fts-absent",
+      });
+
+      // Migration 158 found no FTS5 module, so it created neither the index nor
+      // the sync triggers. Search and query-recall must answer from the
+      // fallback: a build without the module cannot fail every search.
+      yield* sql`UPDATE mind_capabilities SET enabled = 0 WHERE name = 'fts5'`;
+      yield* sql`DROP TRIGGER mind_memories_fts_insert`;
+      yield* sql`DROP TRIGGER mind_memories_fts_update`;
+      yield* sql`DROP TRIGGER mind_memories_fts_delete`;
+      yield* sql`DROP TABLE mind_memories_fts`;
+
+      yield* Effect.gen(function* () {
+        const found = yield* service.search({ projectId, query: "zznofst" });
+        assert.deepStrictEqual(found.memories, []);
+        assert.strictEqual(found.count, 0);
+        const recalled = yield* service.recall({ projectId, query: "zznofst" });
+        assert.deepStrictEqual(recalled.items, []);
+        // The durable tables never depended on the index: rows stay readable.
+        const listed = yield* service.list({ projectId });
+        assert.deepStrictEqual(
+          listed.memories.map((memory) => memory.memoryId),
+          [stored.memoryId],
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* sql`CREATE VIRTUAL TABLE mind_memories_fts USING fts5(text, content='mind_memories', content_rowid='rowid', tokenize='unicode61')`;
+            yield* sql`CREATE TRIGGER mind_memories_fts_insert AFTER INSERT ON mind_memories BEGIN INSERT INTO mind_memories_fts(rowid, text) VALUES (new.rowid, new.text); END`;
+            yield* sql`CREATE TRIGGER mind_memories_fts_update AFTER UPDATE OF text ON mind_memories BEGIN INSERT INTO mind_memories_fts(mind_memories_fts, rowid, text) VALUES ('delete', old.rowid, old.text); INSERT INTO mind_memories_fts(rowid, text) VALUES (new.rowid, new.text); END`;
+            yield* sql`CREATE TRIGGER mind_memories_fts_delete AFTER DELETE ON mind_memories BEGIN INSERT INTO mind_memories_fts(mind_memories_fts, rowid, text) VALUES ('delete', old.rowid, old.text); END`;
+            yield* sql`INSERT INTO mind_memories_fts(mind_memories_fts) VALUES('rebuild')`;
+            yield* sql`UPDATE mind_capabilities SET enabled = 1 WHERE name = 'fts5'`;
           }).pipe(Effect.orDie),
         ),
       );

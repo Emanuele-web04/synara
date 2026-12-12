@@ -336,6 +336,14 @@ export interface MindRepositoryShape {
     input: CountSearchMatchesInput,
   ) => Effect.Effect<number, MindRepositoryError>;
   /**
+   * Whether the install recorded that this SQLite build ships no FTS5 module,
+   * in which case the search index was never created and FTS queries answer
+   * from the fallback. A database migrated before the marker existed reports
+   * false: it holds the index, so no missing-index error ever reaches this
+   * question.
+   */
+  readonly ftsIndexUnavailable: () => Effect.Effect<boolean>;
+  /**
    * Reinforces a memory: sets the confirmed peak weight, resets the decay
    * anchor, and bumps the access count. Returns none if the memory is gone.
    */
