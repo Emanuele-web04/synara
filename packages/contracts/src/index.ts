@@ -88,4 +88,3 @@ export * from "./uiLocale";
 export * from "./usageLimit";
 
 export * from "./designCanvas";
-export * from "./codeMode";

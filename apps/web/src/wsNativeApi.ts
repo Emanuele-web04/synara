@@ -63,14 +63,6 @@ import {
   type WsBootstrapNegotiateResult,
   type AutomationStreamEvent,
   type TodoStreamEvent,
-  type CodeModeStreamEvent,
-  type CodeModeCatalogResult,
-  type CodeModeListInput,
-  type CodeModeListResult,
-  type CodeModeRun,
-  type CodeModeRunInput,
-  type CodeModeStartInput,
-  type CodeModeApproveInput,
   DEVICE_WS_CHANNELS,
   DEVICE_WS_METHODS,
   type DeviceEvent,
@@ -199,7 +191,6 @@ const terminalEventListeners = createListenerRegistry<TerminalEvent>();
 const projectDevServerEventListeners = createListenerRegistry<ProjectDevServerEvent>();
 const automationEventListeners = createListenerRegistry<AutomationStreamEvent>();
 const todoEventListeners = createListenerRegistry<TodoStreamEvent>();
-const codeModeEventListeners = createListenerRegistry<CodeModeStreamEvent>();
 const deviceEventListeners = createListenerRegistry<DeviceEvent>();
 const projectAgentEventListeners = createListenerRegistry<ProjectAgentStreamEvent>();
 const computerEventListeners = createListenerRegistry<ComputerEvent>();
@@ -225,7 +216,6 @@ function clearWsNativeApiListeners(): void {
   projectDevServerEventListeners.clear();
   automationEventListeners.clear();
   todoEventListeners.clear();
-  codeModeEventListeners.clear();
   deviceEventListeners.clear();
   projectAgentEventListeners.clear();
   computerEventListeners.clear();
@@ -539,8 +529,6 @@ export function createWsNativeApi(): NativeApi {
     return transport.request(...args);
   };
   let unsubscribeDomainEventTransport: (() => void) | null = null;
-  let codeModeWatchCount = 0;
-  let codeModeSubscription: Promise<void> | null = null;
   const projectAgentSubscribeCounts = new Map<string, number>();
   transport.onStateChange((state) => emitWsTransportState(state), { replayCurrent: true });
   transport.onCompatibilityIssue((issue) => emitWsCompatibilityIssue(issue), {
@@ -598,11 +586,6 @@ export function createWsNativeApi(): NativeApi {
       todoEventListeners.emit(message.data);
     });
   }
-  // A channel listener only: the code-mode stream itself starts when a REPL
-  // subscribes (`codeMode.watch`), so this costs no server stream slot.
-  transport.subscribe(WS_CHANNELS.codeModeEvent, (message) => {
-    codeModeEventListeners.emit(message.data);
-  });
   transport.subscribe(WS_CHANNELS.projectAgentEvent, (message) => {
     projectAgentEventListeners.emit(message.data);
   });
@@ -1242,51 +1225,6 @@ export function createWsNativeApi(): NativeApi {
       update: (input) => executionRequest(WS_METHODS.todoUpdate, input),
       delete: (input) => executionRequest(WS_METHODS.todoDelete, input),
       onEvent: todoEventListeners.subscribe,
-    },
-    codeMode: {
-      /**
-       * Opens the event stream for as long as a REPL is on screen. The server
-       * caps streams per client, so the shell does not hold one it is not using.
-       */
-      watch: async () => {
-        codeModeWatchCount += 1;
-        if (codeModeSubscription) return codeModeSubscription;
-        const subscription = executionRequest<void>(WS_METHODS.subscribeCodeModeEvents, {});
-        codeModeSubscription = subscription;
-        try {
-          await subscription;
-        } catch (error) {
-          // Only unwatch releases a mounted REPL's reference. Its cleanup
-          // may already have run and another REPL opened a different stream.
-          if (codeModeSubscription === subscription) {
-            codeModeSubscription = null;
-            await transport.unsubscribeCodeModeEvents().catch(() => undefined);
-          }
-          throw error;
-        }
-      },
-      unwatch: async () => {
-        if (codeModeWatchCount === 0) return;
-        codeModeWatchCount -= 1;
-        if (codeModeWatchCount > 0 || !codeModeSubscription) return;
-        codeModeSubscription = null;
-        await transport.unsubscribeCodeModeEvents().catch(() => undefined);
-      },
-      catalog: () =>
-        executionRequest(WS_METHODS.codeModeCatalog, {}) as Promise<CodeModeCatalogResult>,
-      list: (input: CodeModeListInput) =>
-        executionRequest(WS_METHODS.codeModeList, input) as Promise<CodeModeListResult>,
-      get: (input: CodeModeRunInput) =>
-        executionRequest(WS_METHODS.codeModeGet, input) as Promise<CodeModeRun>,
-      start: (input: CodeModeStartInput) =>
-        executionRequest(WS_METHODS.codeModeStart, input) as Promise<CodeModeRun>,
-      cancel: (input: CodeModeRunInput) =>
-        executionRequest(WS_METHODS.codeModeCancel, input) as Promise<CodeModeRun>,
-      resume: (input: CodeModeRunInput) =>
-        executionRequest(WS_METHODS.codeModeResume, input) as Promise<CodeModeRun>,
-      approve: (input: CodeModeApproveInput) =>
-        executionRequest(WS_METHODS.codeModeApprove, input) as Promise<CodeModeRun>,
-      onEvent: codeModeEventListeners.subscribe,
     },
     secretRequest: {
       answer: (input) => executionRequest(WS_METHODS.secretRequestAnswer, input),

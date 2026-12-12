@@ -48,7 +48,6 @@ export const RAIL_ORDERABLE_ITEM_IDS = [
   "tasks",
   "pullRequests",
   "automations",
-  "code",
   "studio",
   // Mates (Beta), next to Hubs.
   "mates",
@@ -72,9 +71,7 @@ export function normalizeRailItemOrder(order: readonly string[]): RailOrderableI
   // Inbox shipped after users saved an order: it joins next to Home, as by default.
   const withInbox = placeNewIdAfter(normalized, order, "inbox", "home");
   // SynMate joins right after Home in orders saved before it existed.
-  const withMates = placeNewIdAfter(withInbox, order, "mates", "home");
-  // Code joins after Automations in orders saved before it existed.
-  return placeNewIdAfter(withMates, order, "code", "automations");
+  return placeNewIdAfter(withInbox, order, "mates", "home");
 }
 
 export function normalizeHiddenRailItems(hidden: readonly string[]): RailOrderableItemId[] {
@@ -202,12 +199,7 @@ export function resolveActiveRailShortcutKey(input: {
  */
 export function railItemShowsPanel(id: RailItemId): boolean {
   return (
-    id !== "canvas" &&
-    id !== "kanban" &&
-    id !== "tasks" &&
-    id !== "pullRequests" &&
-    id !== "inbox" &&
-    id !== "code"
+    id !== "canvas" && id !== "kanban" && id !== "tasks" && id !== "pullRequests" && id !== "inbox"
   );
 }
 
@@ -223,7 +215,6 @@ export function railItemForPathname(pathname: string): RailRouteItemId | null {
   if (matchesRoute(pathname, "/tasks")) return "tasks";
   if (matchesRoute(pathname, "/pull-requests")) return "pullRequests";
   if (matchesRoute(pathname, "/automations")) return "automations";
-  if (matchesRoute(pathname, "/code")) return "code";
   if (matchesRoute(pathname, "/mates")) return "mates";
   // The rail item keeps its stored id "studio"; Hubs live at /hubs with legacy redirects.
   if (

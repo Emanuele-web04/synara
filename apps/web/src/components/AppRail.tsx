@@ -21,7 +21,6 @@ import { createCentralIconComponent } from "~/lib/central-icons";
 import {
   CanvasIcon,
   ClockIcon,
-  CodeIcon,
   CodeReviewIcon,
   FoldersIcon,
   HomeIcon,
@@ -95,7 +94,6 @@ type SingleGlyphRailItemId =
   | "inbox"
   | "pullRequests"
   | "automations"
-  | "code"
   | "tasks"
   | "spaces"
   | "studio"
@@ -106,7 +104,6 @@ const RAIL_SINGLE_GLYPHS: Record<SingleGlyphRailItemId, AppRailGlyphs> = {
   inbox: sameGlyphs(InboxIcon),
   pullRequests: sameGlyphs(CodeReviewIcon),
   automations: sameGlyphs(ClockIcon),
-  code: sameGlyphs(CodeIcon),
   tasks: sameGlyphs(TasksIcon),
   spaces: sameGlyphs(FoldersIcon),
   // Hubs (stored id "studio"): the Hugeicons `dashboard-circle` circles.
@@ -181,7 +178,6 @@ export const APP_RAIL_LABEL_KEYS = {
   tasks: "chat:tasks",
   pullRequests: "workspace:codeReview",
   automations: "automation:detail_breadcrumb",
-  code: "common:code",
   studio: "common:hubs",
   mates: "mates:railLabel",
   settings: "workspace:toast_settings",

@@ -70,7 +70,6 @@ import {
 } from "effect";
 import { nonEmptyTrimmed } from "@synara/shared/text";
 import { computerApprovalGate } from "../../computer/ComputerApprovalGate.ts";
-import { resolveCodeModeApproval } from "../../codeMode/registry.ts";
 
 import {
   type ProviderAdapterError,
@@ -5120,29 +5119,6 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             return yield* toValidationError(
               "ProviderService.respondToRequest",
               "This computer approval expired or belongs to another conversation.",
-            );
-          }
-        });
-      }
-      // A code-mode host call asks for consent through the same channel, so a
-      // decision the app already knows how to send resolves it here too.
-      if (response.kind === "approval" && input.requestId.startsWith("codemode:")) {
-        return Effect.gen(function* () {
-          const resolved = resolveCodeModeApproval(
-            input.requestId,
-            response.input.decision === "accept" ? "accept" : "decline",
-            input.threadId,
-          );
-          if (!resolved) {
-            return yield* toValidationError(
-              "ProviderService.respondToRequest",
-              "This code-mode approval expired or belongs to another conversation.",
-            );
-          }
-          if (!(yield* Effect.promise(() => resolved))) {
-            return yield* toValidationError(
-              "ProviderService.respondToRequest",
-              "This code-mode approval expired or belongs to another conversation.",
             );
           }
         });

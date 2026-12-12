@@ -47,7 +47,6 @@ import {
   BotIcon,
   CircleQuestionIcon,
   ClockIcon,
-  CodeIcon,
   CodeReviewIcon,
   CopyIcon,
   CustomizeIcon,
@@ -1613,7 +1612,6 @@ export default function Sidebar() {
   const isOnKanban = workspaceSurfacePath.startsWith("/kanban");
   const isOnTasks = workspaceSurfacePath.startsWith("/tasks");
   const isOnAutomations = workspaceSurfacePath.startsWith("/automations");
-  const isOnCode = workspaceSurfacePath.startsWith("/code");
   const isOnPullRequests = workspaceSurfacePath.startsWith("/pull-requests");
   const isOnCanvas =
     workspaceSurfacePath === "/canvas" || workspaceSurfacePath.startsWith("/canvas/");
@@ -4995,15 +4993,6 @@ export default function Sidebar() {
           void navigate({ to: "/automations" });
         },
       },
-      code: {
-        icon: CodeIcon,
-        label: t("common:code"),
-        active: isOnCode,
-        badge: null,
-        onClick: () => {
-          void navigate({ to: "/code" });
-        },
-      },
     }),
     [
       automationCountBadge,
@@ -5011,7 +5000,6 @@ export default function Sidebar() {
       inboxBadge,
       isOnAutomations,
       isOnCanvas,
-      isOnCode,
       isOnInbox,
       isOnKanban,
       isOnPullRequests,
@@ -8245,7 +8233,7 @@ export default function Sidebar() {
   });
   const railItems: AppRailItem[] = railVisibleItemIds.map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
-    ["inbox", "mates", "kanban", "studio", "automations", "code"] as const
+    ["inbox", "mates", "kanban", "studio", "automations"] as const
   )
     .filter((id) => isRailItemAvailable(id, railAvailability))
     .map((id) => {

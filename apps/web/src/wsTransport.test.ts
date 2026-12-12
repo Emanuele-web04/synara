@@ -187,7 +187,6 @@ interface WsTransportInternals {
     { readonly input: { cwd: string; relativePath: string }; readonly listeners: Set<unknown> }
   >;
   readonly projectAgentSubscriptions: Map<string, unknown>;
-  codeModeSubscription: unknown | null;
   shellSubscribed: boolean;
   readonly threadStreamFailureListeners: Set<(failure: WsThreadStreamFailure) => void>;
   disposed: boolean;
@@ -3082,56 +3081,6 @@ describe("WsTransport", () => {
 
     expect(startProjectAgentEventStream).not.toHaveBeenCalled();
     expect(internals.projectAgentSubscriptions.has(projectId)).toBe(false);
-  });
-
-  it("a code-mode channel listener opens no server stream", async () => {
-    const { transport, internals } = makeBareTransport();
-    const startCodeModeEventStream = vi.fn();
-    const startChannelStream = vi.spyOn(
-      transport as unknown as { startChannelStream: (channel: string) => void },
-      "startChannelStream",
-    );
-    Object.assign(internals, {
-      getClient: vi.fn(async () => ({})),
-      startCodeModeEventStream,
-      listeners: new Map(),
-    });
-
-    const unsubscribe = transport.subscribe(WS_CHANNELS.codeModeEvent, () => undefined);
-    await Promise.resolve();
-
-    // The channel listener only receives pushes (which the native API re-emits);
-    // the stream itself starts when a REPL calls `codeMode.watch`.
-    expect(startChannelStream).toHaveBeenCalledWith(WS_CHANNELS.codeModeEvent);
-    expect(startCodeModeEventStream).not.toHaveBeenCalled();
-    expect(internals.codeModeSubscription ?? null).toBeNull();
-
-    unsubscribe();
-  });
-
-  it("holds no code-mode stream until a REPL subscribes, and drops it on unsubscribe", async () => {
-    const { transport, internals } = makeBareTransport();
-    const client = {};
-    const startCodeModeEventStream = vi.fn();
-    const stopStream = vi.fn(async () => undefined);
-    Object.assign(internals, {
-      getClient: vi.fn(async () => client),
-      startCodeModeEventStream,
-      stopStream,
-    });
-
-    // The shell opens no code-mode stream by itself: the server caps streams per
-    // client, so an unused one would starve other panels.
-    expect(internals.codeModeSubscription ?? null).toBeNull();
-    expect(startCodeModeEventStream).not.toHaveBeenCalled();
-
-    await transport.request(WS_METHODS.subscribeCodeModeEvents, {});
-    expect(internals.codeModeSubscription).toEqual({});
-    expect(startCodeModeEventStream).toHaveBeenCalledWith(client, {});
-
-    await transport.unsubscribeCodeModeEvents();
-    expect(internals.codeModeSubscription ?? null).toBeNull();
-    expect(stopStream).toHaveBeenCalledWith("codeMode.events");
   });
 
   it("starts only the newest registered project-agent subscription after the connect wait", async () => {

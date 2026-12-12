@@ -324,14 +324,6 @@ import {
   GitHubProjectProvisionInput,
   GitHubProjectProvisionProgressEvent,
 } from "./githubProjectProvisioning";
-import {
-  CodeModeApproveInput,
-  CodeModeListInput,
-  CodeModeRunInput,
-  CodeModeStartInput,
-  CodeModeSubscribeInput,
-  CodeModeStreamEvent,
-} from "./codeMode";
 
 const HostsEntityId = boundedTrimmedNonEmptyString(256);
 
@@ -635,15 +627,6 @@ export const WS_METHODS = {
   projectAgentLibraryStatus: "projectAgent.library.status",
   projectAgentResolveWorker: "projectAgent.resolveWorker",
   subscribeProjectAgentEvents: "projectAgent.subscribe",
-  // Code mode (the REPL's confined program runs)
-  codeModeCatalog: "codeMode.catalog",
-  codeModeList: "codeMode.list",
-  codeModeGet: "codeMode.get",
-  codeModeStart: "codeMode.start",
-  codeModeCancel: "codeMode.cancel",
-  codeModeResume: "codeMode.resume",
-  codeModeApprove: "codeMode.approve",
-  subscribeCodeModeEvents: "codeMode.subscribe",
 
   // Mates (Beta): mates built on Hubs. See packages/contracts/src/mates.ts.
   matesList: "mates.list",
@@ -679,7 +662,6 @@ export const WS_CHANNELS = {
   automationEvent: "automation.event",
   canvasEvent: "canvas.event",
   todoEvent: "todo.event",
-  codeModeEvent: "codeMode.event",
   gitActionProgress: "git.actionProgress",
   gitWorktreeSetupProgress: "git.worktreeSetupProgress",
   projectProvisionProgress: "project.provisionProgress",
@@ -1055,14 +1037,6 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.projectAgentLibraryStatus, ProjectAgentLibraryStatusInput),
   tagRequestBody(WS_METHODS.projectAgentResolveWorker, ProjectAgentResolveWorkerInput),
   tagRequestBody(WS_METHODS.subscribeProjectAgentEvents, ProjectAgentSubscribeInput),
-  tagRequestBody(WS_METHODS.codeModeCatalog, Schema.Struct({})),
-  tagRequestBody(WS_METHODS.codeModeList, CodeModeListInput),
-  tagRequestBody(WS_METHODS.codeModeGet, CodeModeRunInput),
-  tagRequestBody(WS_METHODS.codeModeStart, CodeModeStartInput),
-  tagRequestBody(WS_METHODS.codeModeCancel, CodeModeRunInput),
-  tagRequestBody(WS_METHODS.codeModeResume, CodeModeRunInput),
-  tagRequestBody(WS_METHODS.codeModeApprove, CodeModeApproveInput),
-  tagRequestBody(WS_METHODS.subscribeCodeModeEvents, CodeModeSubscribeInput),
   tagRequestBody(WS_METHODS.matesList, MatesListInput),
   tagRequestBody(WS_METHODS.matesEnsureMain, MatesEnsureMainInput),
   tagRequestBody(WS_METHODS.matesCreate, MatesCreateInput),
@@ -1129,7 +1103,6 @@ export interface WsPushPayloadByChannel {
   readonly [WS_CHANNELS.automationEvent]: typeof AutomationStreamEvent.Type;
   readonly [WS_CHANNELS.canvasEvent]: typeof CanvasStreamEvent.Type;
   readonly [WS_CHANNELS.todoEvent]: typeof TodoStreamEvent.Type;
-  readonly [WS_CHANNELS.codeModeEvent]: typeof CodeModeStreamEvent.Type;
   readonly [WS_CHANNELS.projectAgentEvent]: typeof ProjectAgentStreamEvent.Type;
   readonly [WS_CHANNELS.matesEvent]: typeof MateStreamEvent.Type;
   readonly [WS_CHANNELS.inboxRecapsEvent]: typeof ChatRecapStreamEvent.Type;
@@ -1186,7 +1159,6 @@ export const WsPushAutomationEvent = makeWsPushSchema(
 );
 export const WsPushCanvasEvent = makeWsPushSchema(WS_CHANNELS.canvasEvent, CanvasStreamEvent);
 export const WsPushTodoEvent = makeWsPushSchema(WS_CHANNELS.todoEvent, TodoStreamEvent);
-export const WsPushCodeModeEvent = makeWsPushSchema(WS_CHANNELS.codeModeEvent, CodeModeStreamEvent);
 export const WsPushProjectAgentEvent = makeWsPushSchema(
   WS_CHANNELS.projectAgentEvent,
   ProjectAgentStreamEvent,
@@ -1241,7 +1213,6 @@ export const WsPushChannelSchema = Schema.Literals([
   WS_CHANNELS.automationEvent,
   WS_CHANNELS.canvasEvent,
   WS_CHANNELS.todoEvent,
-  WS_CHANNELS.codeModeEvent,
   WS_CHANNELS.projectAgentEvent,
   WS_CHANNELS.matesEvent,
   WS_CHANNELS.inboxRecapsEvent,
@@ -1265,7 +1236,6 @@ export const WsPush = Schema.Union([
   WsPushAutomationEvent,
   WsPushCanvasEvent,
   WsPushTodoEvent,
-  WsPushCodeModeEvent,
   WsPushProjectAgentEvent,
   WsPushMatesEvent,
   WsPushInboxRecapsEvent,

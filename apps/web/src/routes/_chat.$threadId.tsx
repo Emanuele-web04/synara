@@ -3,7 +3,7 @@
 // Layer: Route container
 
 import { type ProjectId, ThreadId } from "@synara/contracts";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -236,6 +236,10 @@ function ChatThreadRouteContent() {
 }
 
 export const Route = createFileRoute("/_chat/$threadId")({
+  beforeLoad: ({ params }) => {
+    // Old /code bookmarks would otherwise start recovery for a missing thread.
+    if (params.threadId === "code") throw redirect({ to: "/", replace: true });
+  },
   validateSearch: (search) => parseDiffRouteSearch(search),
   component: ChatThreadRouteView,
 });

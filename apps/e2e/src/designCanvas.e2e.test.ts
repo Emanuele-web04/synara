@@ -185,6 +185,45 @@ function requireIsolatedEnvironment() {
   return { home, web };
 }
 
+it.skipIf(!origin)("keeps code execution agent-only when opening an old code link", async () => {
+  const { home, web } = requireIsolatedEnvironment();
+  await using rpc = await workspaceRpc(origin!);
+  const { threadId, turn } = await startAgentThread(rpc, home);
+  const [, execution] = await turn([
+    {
+      name: "synara_run_code",
+      arguments: {
+        code: `
+          const result = await tools.call("synara_read_thread", { threadId: ${JSON.stringify(threadId)} });
+          return result.value.threadId;
+        `,
+      },
+    },
+  ]);
+  expect(json(execution!).value).toBe(threadId);
+
+  const { browser, page, errors } = await launchCanvasBrowser(home);
+  try {
+    await page.goto(`${web}/code`);
+    await page.getByTestId("composer-editor").waitFor({ timeout: 45_000 });
+    expect(new URL(page.url()).pathname).not.toBe("/code");
+    expect(await page.locator('[data-app-tour="code"], a[href="/code"]').count()).toBe(0);
+    expect(await page.getByRole("textbox", { name: "Program", exact: true }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: /^Run (⌘↵|Ctrl\+Enter)$/ }).count()).toBe(0);
+    expect(
+      await page.getByRole("heading", { name: /^(Code mode|Host functions|History)$/ }).count(),
+    ).toBe(0);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByPlaceholder("Search chats or run a command").fill("Go to");
+    await page.getByRole("option", { name: "Go to Automations", exact: true }).waitFor();
+    expect(await page.getByRole("option", { name: "Go to Code", exact: true }).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+});
+
 it.skipIf(!origin)(
   "agents design on a native canvas the user edits beside the chat, isolated and recoverable",
   async () => {

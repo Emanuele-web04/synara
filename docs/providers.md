@@ -585,7 +585,7 @@ session and lets its child work continue. Older or unidentified runtimes use int
 The Synara agent gateway advertises `synara_run_code` to providers. Within a
 program, use `tools.find` for discovery and `tools.call` for operations. Each
 operation retains its own permission and approval checks. See
-[Code mode and the REPL](code-mode.md).
+[Code mode for agents](code-mode.md).
 
 Antigravity file edits (`edit_file`, `write_file`) show a line-numbered diff once they finish.
 Synara places the change by reading the edited file, and only reads files inside the session's

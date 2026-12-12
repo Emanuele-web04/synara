@@ -54,17 +54,6 @@ import {
 } from "./remoteThreadHandoff";
 import { RemoteAccessInput, RemoteAccessResult } from "./remotePairing";
 import {
-  CodeModeApproveInput,
-  CodeModeCatalogResult,
-  CodeModeListInput,
-  CodeModeListResult,
-  CodeModeRun,
-  CodeModeRunInput,
-  CodeModeStartInput,
-  CodeModeSubscribeInput,
-  CodeModeStreamEvent,
-} from "./codeMode";
-import {
   EditorDebugStartInput,
   EditorDebugStartResult,
   EditorDebugActionInput,
@@ -2414,55 +2403,6 @@ export const WsSubscribeTodoEventsRpc = Rpc.make(WS_METHODS.subscribeTodoEvents,
   stream: true,
 });
 
-export const WsCodeModeCatalogRpc = Rpc.make(WS_METHODS.codeModeCatalog, {
-  payload: Schema.Struct({}),
-  success: CodeModeCatalogResult,
-  error: WsRpcError,
-});
-
-export const WsCodeModeListRpc = Rpc.make(WS_METHODS.codeModeList, {
-  payload: CodeModeListInput,
-  success: CodeModeListResult,
-  error: WsRpcError,
-});
-
-export const WsCodeModeGetRpc = Rpc.make(WS_METHODS.codeModeGet, {
-  payload: CodeModeRunInput,
-  success: CodeModeRun,
-  error: WsRpcError,
-});
-
-export const WsCodeModeStartRpc = Rpc.make(WS_METHODS.codeModeStart, {
-  payload: CodeModeStartInput,
-  success: CodeModeRun,
-  error: WsRpcError,
-});
-
-export const WsCodeModeCancelRpc = Rpc.make(WS_METHODS.codeModeCancel, {
-  payload: CodeModeRunInput,
-  success: CodeModeRun,
-  error: WsRpcError,
-});
-
-export const WsCodeModeResumeRpc = Rpc.make(WS_METHODS.codeModeResume, {
-  payload: CodeModeRunInput,
-  success: CodeModeRun,
-  error: WsRpcError,
-});
-
-export const WsCodeModeApproveRpc = Rpc.make(WS_METHODS.codeModeApprove, {
-  payload: CodeModeApproveInput,
-  success: CodeModeRun,
-  error: WsRpcError,
-});
-
-export const WsSubscribeCodeModeEventsRpc = Rpc.make(WS_METHODS.subscribeCodeModeEvents, {
-  payload: CodeModeSubscribeInput,
-  success: CodeModeStreamEvent,
-  error: WsRpcError,
-  stream: true,
-});
-
 export const WsProjectAgentGetOverviewRpc = Rpc.make(WS_METHODS.projectAgentGetOverview, {
   payload: ProjectAgentGetOverviewInput,
   success: ProjectAgentOverview,
@@ -2926,15 +2866,7 @@ export type WsFeatureRpc =
   | typeof WsTodoUpdateRpc
   | typeof WsTodoDeleteRpc
   | typeof WsSecretRequestAnswerRpc
-  | typeof WsSubscribeTodoEventsRpc
-  | typeof WsCodeModeCatalogRpc
-  | typeof WsCodeModeListRpc
-  | typeof WsCodeModeGetRpc
-  | typeof WsCodeModeStartRpc
-  | typeof WsCodeModeCancelRpc
-  | typeof WsCodeModeResumeRpc
-  | typeof WsCodeModeApproveRpc
-  | typeof WsSubscribeCodeModeEventsRpc;
+  | typeof WsSubscribeTodoEventsRpc;
 
 // Partition construction while the explicit union bounds the exported declaration.
 const wsOrchestrationRpcGroup = RpcGroup.make(
@@ -3176,14 +3108,6 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsTodoDeleteRpc,
   WsSecretRequestAnswerRpc,
   WsSubscribeTodoEventsRpc,
-  WsCodeModeCatalogRpc,
-  WsCodeModeListRpc,
-  WsCodeModeGetRpc,
-  WsCodeModeStartRpc,
-  WsCodeModeCancelRpc,
-  WsCodeModeResumeRpc,
-  WsCodeModeApproveRpc,
-  WsSubscribeCodeModeEventsRpc,
 );
 
 export const WsFeatureRpcGroup: RpcGroup.RpcGroup<WsFeatureRpc> =
