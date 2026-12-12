@@ -21,6 +21,7 @@ import {
   resolveOpenCodeVariantDefault,
   openCodeEffortOption,
   type OpenCodeReasoningDescriptor,
+  trimNonEmptyString,
 } from "./openCodeReasoningOptions.ts";
 import { positiveInteger } from "./tokenUsage.ts";
 
@@ -62,15 +63,6 @@ export interface OpenCodeModelInventory {
 
 type OpenCodeInventoryProvider = OpenCodeModelInventory["providerList"]["all"][number];
 type OpenCodeModelDescriptor = ProviderListModelsResult["models"][number];
-
-function trimNonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
 
 function formatOpenCodeIdentifier(value: string): string {
   return value

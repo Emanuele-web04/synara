@@ -14,7 +14,7 @@ export interface OpenCodeReasoningDescriptor {
   readonly effort?: string;
 }
 
-function trimNonEmptyString(value: unknown): string | undefined {
+export function trimNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" ? nonEmptyTrimmed(value) : undefined;
 }
 

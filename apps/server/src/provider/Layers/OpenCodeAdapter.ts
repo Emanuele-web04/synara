@@ -108,6 +108,7 @@ import {
   type OpenCodeServerConnection,
 } from "../opencodeRuntime.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
+import { trimNonEmptyString } from "../openCodeReasoningOptions.ts";
 import { canUseDefaultOpenCodeServerPassword } from "../openCodeServerPassword.ts";
 import { extractProposedPlanMarkdown, withProviderPlanModePrompt } from "../planMode.ts";
 import { makeRuntimeTaskListItem, nonEmptyRuntimeTaskListPayload } from "../runtimeTaskList.ts";
@@ -1004,14 +1005,6 @@ function openCodeToolContentText(content: unknown): string | undefined {
     .join("\n")
     .trim();
   return text.length > 0 ? text : undefined;
-}
-
-function trimNonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function isOpenCodeTerminalStepFinish(value: unknown): boolean {
