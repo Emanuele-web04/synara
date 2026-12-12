@@ -72,7 +72,7 @@ function decodeToolText(text: string): unknown {
   }
 }
 
-function toolResultValue(result: McpToolCallResult): unknown {
+export function toolResultValue(result: McpToolCallResult): unknown {
   if (result.structuredContent != null) return result.structuredContent;
   const content = result.content.flatMap((entry) =>
     entry.type === "text" ? [decodeToolText(entry.text)] : [],

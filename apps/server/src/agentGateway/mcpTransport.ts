@@ -9,6 +9,7 @@ import { extractBearerToken } from "./bearerToken.ts";
 import {
   compactCodeModeReply,
   executeGatewayCode,
+  toolResultValue,
   CODE_MODE_TOOL_DEFINITIONS,
   RUN_CODE_TOOL_NAME,
 } from "./codeModeTool.ts";
@@ -510,6 +511,17 @@ export function makeAgentGatewayMcpTransport(input: {
           const result = yield* Effect.suspend(() => tool.handler(args, invocationContext)).pipe(
             Effect.catchDefect((defect) => Effect.succeed(mcpToolResultError(errorText(defect)))),
           );
+          // computer_run preserves partial results even when a required step
+          // stopped the batch. A program must not send more input in that case.
+          // An explicit continue_on_error leaves stopped false.
+          if (
+            onOperation &&
+            tool.definition.name === "computer_run" &&
+            asRecord(toolResultValue(result))?.stopped === true
+          ) {
+            onOperation(tool.definition.name, true);
+            return jsonRpcResult(request.id, { ...result, isError: true });
+          }
           // Use only catalog names after all permission and visibility checks pass.
           onOperation?.(tool.definition.name, result.isError === true);
           return jsonRpcResult(request.id, result);
