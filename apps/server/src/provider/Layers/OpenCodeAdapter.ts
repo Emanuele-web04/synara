@@ -1792,15 +1792,11 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
       context,
       Effect.suspend(() => {
         retiredByThisCall = true;
-        state.pending = [...children, context];
-        // Children first, then the root, all inside the one deadline.
-        return Effect.all(
-          [
-            Effect.exit(requireOpenCodeNativeAbortAcknowledgement(state, children, deadlineMs)),
-            Effect.exit(requireOpenCodeNativeAbortAcknowledgement(state, [context], deadlineMs)),
-          ],
-          { concurrency: 1 },
-        ).pipe(Effect.flatMap(failOnAnyOpenCodeExitFailure));
+        const targets = [...children, context];
+        state.pending = targets;
+        // Every abort is sent at once inside the one deadline, so a child abort
+        // that hangs until the deadline cannot leave the root abort no time.
+        return requireOpenCodeNativeAbortAcknowledgement(state, targets, deadlineMs);
       }),
       beforeRelease,
     ),
