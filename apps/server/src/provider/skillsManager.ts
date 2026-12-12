@@ -4,7 +4,7 @@
 //          folders. Only `{baseDir}/skills` and `{cwd}/.synara/skills` are writable;
 //          every provider-native folder stays read-only.
 // Layer: Server provider helper
-// Exports: SkillOperationError, readSkill, writeSkill, createSkill, deleteSkill,
+// Exports: SkillOperationError, readSkillAtPath, writeSkill, createSkill, deleteSkill,
 //          copySkill, importSkill
 
 import { createHash, randomUUID } from "node:crypto";
@@ -463,75 +463,6 @@ async function moveEntryToTrash(input: {
 }
 
 // ── Read ─────────────────────────────────────────────────────────────
-
-export async function readSkill(input: SkillOperationInput): Promise<SkillReadResult> {
-  const target = resolveSkillTarget(input);
-  const realRoot = await requireRealRoot(target.root, target.cwd);
-  const directory = nodePath.join(realRoot, ...target.segments);
-  const skillFile = nodePath.join(directory, SKILL_FILE_NAME);
-
-  const directoryStat = await lstatOrNull(directory);
-  if (directoryStat === null) {
-    throw new SkillOperationError("NOT_FOUND", `Skill folder not found: ${target.relativePath}`, {
-      path: directory,
-    });
-  }
-  const directoryIsLink = directoryStat.isSymbolicLink();
-  if (!directoryIsLink && !directoryStat.isDirectory()) {
-    throw new SkillOperationError("NOT_FOUND", `Not a skill folder: ${target.relativePath}`, {
-      path: directory,
-    });
-  }
-
-  const fileStat = await lstatOrNull(skillFile);
-  if (fileStat === null) {
-    throw new SkillOperationError("NOT_FOUND", `${SKILL_FILE_NAME} not found`, { path: skillFile });
-  }
-  const fileIsLink = fileStat.isSymbolicLink();
-
-  let realFile: string | null;
-  try {
-    realFile = await resolveRealPathWithinRoot(realRoot, skillFile);
-  } catch (cause) {
-    throw mapFsError(cause, `Skill file ${skillFile}`, "NOT_FOUND");
-  }
-  if (realFile === null) {
-    throw new SkillOperationError("FORBIDDEN", "Skill file resolves outside the skills root", {
-      path: skillFile,
-    });
-  }
-
-  const realStat = await statOrNull(realFile);
-  if (realStat === null || !realStat.isFile()) {
-    throw new SkillOperationError("NOT_FOUND", `${SKILL_FILE_NAME} is not a regular file`, {
-      path: skillFile,
-    });
-  }
-
-  const bytes = await readBoundedFile(realFile, SKILL_FILE_MAX_BYTES, `Skill file ${skillFile}`);
-  const link: SkillLinkState = directoryIsLink || fileIsLink ? "symlink" : "real";
-  let writable = false;
-  if (link === "real") {
-    try {
-      await assertNoSymlinkedComponents(realRoot, directory);
-      writable = true;
-    } catch {
-      writable = false;
-    }
-  }
-
-  return {
-    path: skillFile,
-    directory,
-    realPath: realFile,
-    contents: bytes.toString("utf8"),
-    version: versionOfBytes(bytes),
-    link,
-    writable,
-    sizeBytes: bytes.byteLength,
-    modifiedAt: realStat.mtime.toISOString(),
-  };
-}
 
 export interface SkillReadAtPathInput {
   readonly baseDir: string;

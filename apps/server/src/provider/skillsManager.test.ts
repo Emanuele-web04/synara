@@ -25,7 +25,6 @@ import {
   createSkill,
   deleteSkill,
   importSkill,
-  readSkill,
   readSkillAtPath,
   SkillOperationError,
   writeSkill,
@@ -113,10 +112,6 @@ type MutationOptions = { expectedVersion?: string; onChanged?: () => void };
 type CopyOptions = { sourceCwd?: string; overwrite?: boolean };
 
 const baseOptions = (env: Environment) => ({ baseDir: env.baseDir, homeDir: env.homeDir });
-
-function readGlobal(env: Environment, relativePath = "alpha") {
-  return readSkill({ ...baseOptions(env), target: globalTarget(relativePath) });
-}
 
 function writeGlobal(
   env: Environment,
@@ -243,128 +238,6 @@ it("commits exactly one of two concurrent edits against the same skill version",
     if (result.status === "fulfilled") expect(stored).toBe(versions[index]);
     else expect(result.reason).toMatchObject({ code: "CONFLICT" });
   }
-});
-
-describe("readSkill", () => {
-  it("reads a global skill and reports its version and link state", async () => {
-    const directory = nodePath.join(env.skillsRoot, "alpha");
-    await writeSkillFixture(directory);
-
-    const result = await readGlobal(env);
-
-    const realDirectory = await fs.realpath(directory);
-    expect(result.directory).toBe(realDirectory);
-    expect(result.path).toBe(nodePath.join(realDirectory, "SKILL.md"));
-    expect(result.realPath).toBe(nodePath.join(realDirectory, "SKILL.md"));
-    expect(result.contents).toBe(SKILL_MARKDOWN);
-    expect(result.version).toBe(versionOf(SKILL_MARKDOWN));
-    expect(result.sizeBytes).toBe(Buffer.byteLength(SKILL_MARKDOWN, "utf8"));
-    expect(result.link).toBe("real");
-    expect(result.writable).toBe(true);
-    expect(typeof result.modifiedAt).toBe("string");
-  });
-
-  it("reads a project skill from the workspace skills folder", async () => {
-    await writeSkillFixture(nodePath.join(env.projectSkillsRoot, "alpha"));
-
-    const result = await readSkill({
-      ...baseOptions(env),
-      cwd: env.cwd,
-      target: projectTarget("alpha"),
-    });
-    expect(result.contents).toBe(SKILL_MARKDOWN);
-    expect(result.directory).toBe(await fs.realpath(nodePath.join(env.projectSkillsRoot, "alpha")));
-  });
-
-  it("follows a symlinked skill folder that stays inside the root", async () => {
-    await writeSkillFixture(nodePath.join(env.skillsRoot, "real-alpha"));
-    await fs.symlink(
-      nodePath.join(env.skillsRoot, "real-alpha"),
-      nodePath.join(env.skillsRoot, "alpha"),
-      "dir",
-    );
-
-    const result = await readGlobal(env);
-    expect(result.contents).toBe(SKILL_MARKDOWN);
-    expect(result.link).toBe("symlink");
-    expect(result.writable).toBe(false);
-  });
-
-  const escapingSymlinks: Array<[string, (env: Environment) => Promise<void>]> = [
-    [
-      "a symlinked skill folder that escapes the root",
-      async (env) => {
-        const outside = nodePath.join(env.root, "outside-alpha");
-        await writeSkillFixture(outside);
-        await fs.mkdir(env.skillsRoot, { recursive: true });
-        await fs.symlink(outside, nodePath.join(env.skillsRoot, "alpha"), "dir");
-      },
-    ],
-    [
-      "a symlinked SKILL.md that escapes the root",
-      async (env) => {
-        const directory = nodePath.join(env.skillsRoot, "alpha");
-        await fs.mkdir(directory, { recursive: true });
-        const outsideFile = nodePath.join(env.root, "outside-SKILL.md");
-        await fs.writeFile(outsideFile, SKILL_MARKDOWN);
-        await fs.symlink(outsideFile, nodePath.join(directory, "SKILL.md"), "file");
-      },
-    ],
-  ];
-
-  it.each(escapingSymlinks)("refuses %s", async (_label, setup) => {
-    await setup(env);
-    await expectSkillError(readGlobal(env), "FORBIDDEN");
-  });
-
-  it("reports a broken symlinked skill folder as missing", async () => {
-    await fs.mkdir(env.skillsRoot, { recursive: true });
-    await fs.symlink(
-      nodePath.join(env.root, "missing-target"),
-      nodePath.join(env.skillsRoot, "alpha"),
-      "dir",
-    );
-
-    await expectSkillError(readGlobal(env), "NOT_FOUND");
-  });
-
-  it("reports a missing skill folder or file", async () => {
-    await expectSkillError(readGlobal(env), "NOT_FOUND");
-
-    await fs.mkdir(nodePath.join(env.skillsRoot, "alpha"), { recursive: true });
-    await expectSkillError(readGlobal(env), "NOT_FOUND");
-  });
-
-  it("rejects traversal and absolute targets", async () => {
-    for (const relativePath of ["../escape", "team/../../escape", "/etc/skills"]) {
-      await expectSkillError(readGlobal(env, relativePath), "INVALID");
-    }
-  });
-
-  it("reports an oversized SKILL.md", async () => {
-    const directory = nodePath.join(env.skillsRoot, "alpha");
-    await fs.mkdir(directory, { recursive: true });
-    await fs.writeFile(
-      nodePath.join(directory, "SKILL.md"),
-      Buffer.alloc(SKILL_FILE_MAX_BYTES + 1),
-    );
-
-    await expectSkillError(readGlobal(env), "TOO_LARGE");
-  });
-
-  it("cannot reach a provider-native skill folder", async () => {
-    const providerDirectory = nodePath.join(env.homeDir, ".claude", "skills", "provider-skill");
-    await writeSkillFixture(providerDirectory);
-    const providerFile = nodePath.join(providerDirectory, "SKILL.md");
-
-    for (const relativePath of [
-      "../.claude/skills/provider-skill",
-      "..\\..\\home\\.claude\\skills\\provider-skill",
-    ]) {
-      await expectSkillError(readGlobal(env, relativePath), "INVALID");
-    }
-    expect(await fs.readFile(providerFile, "utf8")).toBe(SKILL_MARKDOWN);
-  });
 });
 
 describe("writeSkill", () => {
@@ -834,5 +707,40 @@ describe("readSkillAtPath", () => {
     await fs.writeFile(notes, "notes\n");
 
     await expectSkillError(readPath(env, notes), "INVALID");
+  });
+
+  it("follows a symlinked skill folder that stays inside the root", async () => {
+    await writeSkillFixture(nodePath.join(env.skillsRoot, "real-alpha"));
+    await fs.symlink(
+      nodePath.join(env.skillsRoot, "real-alpha"),
+      nodePath.join(env.skillsRoot, "alpha"),
+      directoryLink,
+    );
+
+    const result = await readPath(env, nodePath.join(env.skillsRoot, "alpha", "SKILL.md"));
+    expect(result.contents).toBe(SKILL_MARKDOWN);
+    expect(result.link).toBe("symlink");
+    expect(result.writable).toBe(false);
+  });
+
+  it("rejects a symlinked SKILL.md that escapes the root", async () => {
+    const directory = nodePath.join(env.skillsRoot, "alpha");
+    await fs.mkdir(directory, { recursive: true });
+    const outsideFile = nodePath.join(env.root, "outside-SKILL.md");
+    await fs.writeFile(outsideFile, SKILL_MARKDOWN);
+    await fs.symlink(outsideFile, nodePath.join(directory, "SKILL.md"), "file");
+
+    await expectSkillError(readPath(env, nodePath.join(directory, "SKILL.md")), "FORBIDDEN");
+  });
+
+  it("reports an oversized SKILL.md", async () => {
+    const directory = nodePath.join(env.skillsRoot, "alpha");
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(
+      nodePath.join(directory, "SKILL.md"),
+      Buffer.alloc(SKILL_FILE_MAX_BYTES + 1),
+    );
+
+    await expectSkillError(readPath(env, nodePath.join(directory, "SKILL.md")), "TOO_LARGE");
   });
 });
