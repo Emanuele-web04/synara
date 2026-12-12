@@ -252,7 +252,16 @@ export function deriveProviderUsageOverview(
       ));
   if (primaryRow) return { applicable, rows, primaryRow, kind: "quota", balanceLine: null, stale };
 
-  // A paid overage balance is a fallback, not a constraint on included usage.
+  // Devin adds a reset-only Current window for the plan end on credit-only accounts.
+  const planEndOnly =
+    provider === "devin" &&
+    !stale &&
+    limits.every((limit) => limit.limits?.every((window) => window.window === "Current"));
+  // An expired, unmeasured or unrelated quota must not turn into a paid balance.
+  if (limits.length > 0 && !planEndOnly) {
+    return { applicable, rows, primaryRow: null, kind: "unknown", balanceLine: null, stale };
+  }
+
   let balanceLine: ProviderUsageLine | null = null;
   let kind: ProviderUsageOverview["kind"] = "unknown";
   for (const line of input.usageLines) {
