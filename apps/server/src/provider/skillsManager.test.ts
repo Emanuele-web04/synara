@@ -543,6 +543,19 @@ describe("importSkill", () => {
     );
   });
 
+  it("copies a plugin-provided skill under its portable folder name", async () => {
+    // A plugin skill is invoked as `document-skills:pdf`. The colon belongs to the
+    // invocation namespace, not to the folder, and this is the rule that refuses it.
+    const source = nodePath.join(env.root, "external", "document-skills:pdf");
+    await writeSkillFixture(source);
+
+    await expectSkillError(importGlobal(env, source, "document-skills:pdf"), "INVALID");
+
+    const result = await importGlobal(env, source, "pdf");
+    expect(result.directory).toBe(await fs.realpath(nodePath.join(env.skillsRoot, "pdf")));
+    expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
+  });
+
   it("installs a project-owned skill into the portable library", async () => {
     const source = nodePath.join(env.projectSkillsRoot, "project-alpha");
     await writeSkillFixture(source);

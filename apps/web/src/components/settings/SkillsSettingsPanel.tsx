@@ -19,6 +19,7 @@ import {
   deleteSkill,
   importSkill,
   invalidateSkillsQueries,
+  portableSkillFolderName,
   skillMutationErrorMessage,
   skillTargetFor,
   skillsInventoryQueryOptions,
@@ -319,7 +320,7 @@ export function SkillsSettingsPanel() {
     try {
       await importSkill(queryClient, {
         sourcePath: copy.directory,
-        target: skillTargetFor("global", null, entry.name),
+        target: skillTargetFor("global", null, portableSkillFolderName(entry.name)),
       });
       toastManager.add({ type: "success", title: t("settings:skillsManager_copied") });
     } catch (cause) {

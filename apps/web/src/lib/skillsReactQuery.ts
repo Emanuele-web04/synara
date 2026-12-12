@@ -7,6 +7,7 @@
 //   invalidateSkillsQueries, skillTargetFor, skillMutationErrorMessage, writeSkill,
 //   createSkill, deleteSkill, importSkill, and the contract input/result types.
 
+import { SkillNamePattern } from "@synara/contracts";
 import type {
   ProviderKind,
   SkillCreateInput,
@@ -120,6 +121,28 @@ export function skillTargetFor(
   if (scope === "global") return { scope: "global", relativePath };
   if (!cwd) throw new Error("A project skill needs an open project folder.");
   return { scope: "project", cwd, relativePath };
+}
+
+/**
+ * The folder name a copy or import may create. The manager enforces the contract's
+ * `SkillNamePattern` on the folder it writes, and a plugin skill is invoked as
+ * `document-skills:pdf` — the plugin segment is a grouping label for invocation, not
+ * part of the folder name. Returns "" when nothing usable is left, so a caller can
+ * ask for a name instead of handing the manager one it must refuse.
+ */
+export function portableSkillFolderName(invocationName: string): string {
+  const leaf = invocationName.split(":").at(-1) ?? invocationName;
+  const normalized = leaf
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "");
+  return SkillNamePattern.test(normalized) ? normalized : "";
+}
+
+/** The prefill for "import this folder": its basename, made to pass the same rule. */
+export function importSkillFolderName(sourcePath: string): string {
+  const segments = sourcePath.split(/[\\/]+/u).filter(Boolean);
+  return portableSkillFolderName(segments.at(-1) ?? "");
 }
 
 function readErrorCode(error: unknown): string | null {

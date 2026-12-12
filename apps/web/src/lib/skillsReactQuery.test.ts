@@ -2,6 +2,7 @@
 // Purpose: Locks down the skill manager data layer: inventory key shape, project/global
 // targets, inventory invalidation fan-out, mutation refresh, and error text mapping.
 
+import { SkillNamePattern } from "@synara/contracts";
 import type { NativeApi, SkillInventoryResult } from "@synara/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,9 @@ import {
   createSkill,
   deleteSkill,
   importSkill,
+  importSkillFolderName,
   invalidateSkillsQueries,
+  portableSkillFolderName,
   skillContentQueryOptions,
   skillMutationErrorMessage,
   skillsInventoryQueryOptions,
@@ -126,6 +129,50 @@ describe("skillTargetFor", () => {
 
   it("refuses a project target without a project folder", () => {
     expect(() => skillTargetFor("project", null, "my-skill/SKILL.md")).toThrow();
+  });
+});
+
+describe("portableSkillFolderName", () => {
+  it("drops a plugin namespace so the copy target passes the skill name rule", () => {
+    // A plugin skill is invoked as `document-skills:pdf`; the manager refuses a
+    // colon in the folder it creates, so the copy target must not carry it.
+    expect(portableSkillFolderName("document-skills:pdf")).toBe("pdf");
+    expect(SkillNamePattern.test(portableSkillFolderName("document-skills:pdf"))).toBe(true);
+  });
+
+  it("targets a portable folder the manager accepts for a plugin skill", () => {
+    const target = skillTargetFor("global", null, portableSkillFolderName("document-skills:pdf"));
+    expect(target).toEqual({ scope: "global", relativePath: "pdf" });
+    expect(SkillNamePattern.test(target.relativePath)).toBe(true);
+  });
+
+  it("leaves a name that already passes the rule untouched", () => {
+    expect(portableSkillFolderName("pdf-tools-2")).toBe("pdf-tools-2");
+  });
+
+  it("lowercases and dashes the parts the rule refuses", () => {
+    expect(portableSkillFolderName("My Skill_v2")).toBe("my-skill-v2");
+    expect(portableSkillFolderName("  --spaced--  ")).toBe("spaced");
+  });
+
+  it("yields nothing when no usable name is left", () => {
+    expect(portableSkillFolderName("$$$")).toBe("");
+  });
+});
+
+describe("importSkillFolderName", () => {
+  it("prefills a folder name its own validator accepts", () => {
+    expect(importSkillFolderName("/tmp/exports/My Skill")).toBe("my-skill");
+    expect(SkillNamePattern.test(importSkillFolderName("/tmp/exports/My Skill"))).toBe(true);
+  });
+
+  it("keeps a valid folder name unchanged", () => {
+    expect(importSkillFolderName("/tmp/exports/pdf-tools")).toBe("pdf-tools");
+    expect(importSkillFolderName("C:\\Users\\me\\exports\\pdf-tools")).toBe("pdf-tools");
+  });
+
+  it("prefills nothing rather than a name the validator would refuse", () => {
+    expect(importSkillFolderName("/tmp/exports/$$$")).toBe("");
   });
 });
 

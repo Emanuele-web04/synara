@@ -22,11 +22,7 @@ import {
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
 import { useTranslation } from "~/i18n";
-
-function folderNameFromPath(path: string): string {
-  const segments = path.split(/[\\/]+/u).filter(Boolean);
-  return segments[segments.length - 1] ?? "";
-}
+import { importSkillFolderName } from "~/lib/skillsReactQuery";
 
 export function SkillImportDialog(props: {
   readonly open: boolean;
@@ -65,7 +61,9 @@ export function SkillImportDialog(props: {
       .catch(() => null);
     if (picked) {
       setSourcePath(picked);
-      setFolderName(folderNameFromPath(picked));
+      // Prefill only what the folder-name validator accepts; an unusable basename
+      // leaves the field empty so the placeholder asks for a name.
+      setFolderName(importSkillFolderName(picked));
     }
   };
 
@@ -124,7 +122,7 @@ export function SkillImportDialog(props: {
                 onChange={(event) => {
                   const next = event.target.value;
                   setSourcePath(next);
-                  if (folderName.trim().length === 0) setFolderName(folderNameFromPath(next));
+                  if (folderName.trim().length === 0) setFolderName(importSkillFolderName(next));
                 }}
                 placeholder="/Users/you/skills/my-skill"
                 autoComplete="off"
