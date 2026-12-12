@@ -367,6 +367,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:dictationEngineDescription",
   },
   {
+    target: "setting-dictation-global",
+    section: "behavior",
+    title: "settings:dictationShortcut",
+    description: "settings:dictationShortcutDescription",
+  },
+  {
     target: "setting-dictation-engine-path",
     section: "behavior",
     title: "settings:dictationEnginePath",
