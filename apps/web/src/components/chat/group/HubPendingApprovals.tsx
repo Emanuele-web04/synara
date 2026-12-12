@@ -31,6 +31,7 @@ export interface HubPendingApprovalsProps {
   threadIds: readonly ThreadId[];
   hubProjectId?: ProjectId;
   coordinatorThreadId?: ThreadId;
+  visibleThreads?: ReadonlySet<ThreadId | null> | undefined;
   openWorkerThreadId?: ThreadId | null;
   onOpenThread: (threadId: ThreadId) => void;
 }
@@ -44,6 +45,7 @@ export function useHubPendingApprovalThreadIds({
   threadIds,
   hubProjectId,
   coordinatorThreadId,
+  visibleThreads,
   openWorkerThreadId,
 }: Omit<HubPendingApprovalsProps, "onOpenThread">): ThreadId[] {
   return useStore(
@@ -62,6 +64,7 @@ export function useHubPendingApprovalThreadIds({
         (id) =>
           id !== coordinatorThreadId &&
           id !== openWorkerThreadId &&
+          !visibleThreads?.has(id) &&
           (state.sidebarThreadSummaryById[id]?.hasPendingApprovals ??
             state.threadShellById?.[id]?.hasPendingApprovals),
       ),

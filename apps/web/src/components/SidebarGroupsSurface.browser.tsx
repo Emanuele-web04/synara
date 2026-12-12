@@ -11,6 +11,8 @@ import { render } from "vitest-browser-react";
 import { page, userEvent } from "vitest/browser";
 
 const harness = vi.hoisted(() => ({
+  configure: vi.fn(),
+
   dispatchCommand: vi.fn(async (_command: unknown) => ({ sequence: 1 })),
   listSummaries: vi.fn(
     async (): Promise<{ summaries: ProjectAgentSummary[] }> => ({ summaries: [] }),
@@ -20,6 +22,7 @@ const harness = vi.hoisted(() => ({
 
 const api = {
   projectAgent: {
+    configure: harness.configure,
     listSummaries: harness.listSummaries,
     onEvent: () => () => {},
   },
@@ -31,7 +34,24 @@ const api = {
       };
     },
   },
-  orchestration: { dispatchCommand: harness.dispatchCommand },
+  orchestration: {
+    dispatchCommand: harness.dispatchCommand,
+    getShellSnapshot: async () => {
+      const created = harness.dispatchCommand.mock.calls.at(-1)?.[0] as { projectId: ProjectId };
+      return {
+        projects: [
+          {
+            id: created.projectId,
+            kind: "group",
+            title: "Atlas",
+            workspaceRoot: GROUPS_ROOT + "/atlas",
+          },
+        ],
+        threads: [],
+        snapshotSequence: 1,
+      };
+    },
+  },
 };
 
 vi.mock("../nativeApi", () => ({
@@ -45,6 +65,7 @@ import { useStore } from "../store";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import { useProjectAgentSummariesStore } from "./chat/project/useProjectAgentSummaries";
+
 import { isGroupContainerProject } from "../lib/groupProjects";
 import type { Project, SidebarThreadSummary } from "../types";
 import { SidebarProvider } from "./ui/sidebar";
@@ -140,6 +161,7 @@ function Harness(props: { threadsHydrated: boolean; callbacks: Callbacks }) {
   return (
     <SidebarProvider>
       <SidebarGroupsSurface
+        defaultModelSelection={{ provider: "codex", model: "gpt-5-codex" }}
         groupProjects={groupProjects}
         projectSidebarDataById={props.callbacks.dataById}
         threadsHydrated={props.threadsHydrated}
@@ -229,6 +251,8 @@ let mountedRoot: { unmount(): void | Promise<void> } | null = null;
 
 describe("SidebarGroupsSurface", () => {
   beforeEach(() => {
+    harness.configure.mockReset();
+
     harness.dispatchCommand.mockClear();
     harness.listSummaries.mockReset();
     harness.listSummaries.mockResolvedValue({ summaries: [] });
@@ -241,10 +265,53 @@ describe("SidebarGroupsSurface", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await page.viewport(1280, 800);
     await mountedRoot?.unmount();
     mountedRoot = null;
   });
+
+  it.each([false, true])(
+    "creates one container without starting a turn (retry after lost setup reply: %s)",
+    async (retry) => {
+      const { callbacks } = await mount({ projects: [], threadsHydrated: true });
+      vi.spyOn(useStore.getState(), "syncServerShellSnapshot").mockImplementation(() => {});
+      harness.configure.mockImplementation(async ({ projectId }) => ({
+        projectId,
+        config: { projectId, coordinatorThreadId: THREAD_A, coordinatorName: "Atlas", revision: 1 },
+        linkedProjectIds: [],
+        coordinatorStatus: "idle",
+      }));
+      if (retry) harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
+      await page.getByRole("button", { name: "New hub", exact: true }).click();
+      await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+      await page.getByRole("textbox", { name: "Goal (optional)" }).fill("Ship the guide");
+      await page.getByRole("textbox", { name: "Instructions (optional)" }).fill("Keep it short");
+      await page.getByRole("button", { name: "Create hub" }).click();
+      if (retry) {
+        await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
+        expect(callbacks.onOpenThread).not.toHaveBeenCalled();
+        await page.getByRole("button", { name: "Create hub" }).click();
+        await vi.waitFor(() =>
+          expect(harness.configure.mock.calls[1]).toEqual(harness.configure.mock.calls[0]),
+        );
+      }
+      await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
+      expect(harness.configure).toHaveBeenCalledTimes(retry ? 2 : 1);
+      expect(harness.configure).toHaveBeenCalledWith(
+        expect.objectContaining({
+          goal: "Ship the guide",
+          importedInstructions: "Keep it short",
+          expectedRevision: 0,
+          coordinatorModelSelection: { provider: "codex", model: "gpt-5-codex" },
+        }),
+      );
+      expect(callbacks.onOpenGroupSettings).not.toHaveBeenCalled();
+      expect(harness.dispatchCommand).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "project.create", title: "Atlas" }),
+      );
+    },
+  );
 
   it("shows the Hubs empty state before and after hydration", async () => {
     await mount({ projects: [], threadsHydrated: false });

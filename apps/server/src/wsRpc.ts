@@ -128,6 +128,7 @@ import {
   deleteLibraryEntry,
   ensureLibraryRepo,
   listLibraryEntries,
+  searchLibraryEntries,
   normalizeLibraryRelativePath,
   renameLibraryEntry,
   resolveLibraryRoot,
@@ -293,7 +294,11 @@ import { ThreadDiagnosticsQuery } from "./diagnostics/Services/ThreadDiagnostics
 import { makeOwnerThreadDiagnosticReader } from "./diagnostics/ownerThreadDiagnostics";
 import { OrchestrationEventStore } from "./persistence/Services/OrchestrationEventStore";
 import { ProviderRuntimeEventRepository } from "./persistence/Services/ProviderRuntimeEvents";
-import { requireUsageAnalyticsAccess, requireWsOwnerSession } from "./wsOwnerAuthorization";
+import {
+  requireUsageAnalyticsAccess,
+  requireWsOwnerSession,
+  withHubPausePermission,
+} from "./wsOwnerAuthorization";
 import {
   WsRequestAdmissionMiddleware,
   wsRequestAdmissionMiddlewareLayer,
@@ -3415,7 +3420,9 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.projectAgentGetOverview]: (input) =>
           rpcEffect(
-            projectAgentService.getOverview(input, { kind: "user" }),
+            projectAgentService
+              .getOverview(input, { kind: "user" })
+              .pipe(Effect.flatMap(withHubPausePermission)),
             "Failed to load project overview",
           ),
         [WS_METHODS.projectAgentListSummaries]: (input) =>
@@ -3453,7 +3460,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.pauseGroup(input, { kind: "user" }),
+                projectAgentService
+                  .pauseGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to pause hub",
               ),
             ),
@@ -3462,7 +3471,9 @@ const makeWsRpcHandlersLayer = () =>
           requireWsOwnerSession.pipe(
             Effect.andThen(
               rpcEffect(
-                projectAgentService.resumeGroup(input, { kind: "user" }),
+                projectAgentService
+                  .resumeGroup(input, { kind: "user" })
+                  .pipe(Effect.flatMap(withHubPausePermission)),
                 "Failed to resume hub",
               ),
             ),
@@ -3599,16 +3610,18 @@ const makeWsRpcHandlersLayer = () =>
               input.projectId,
               Effect.gen(function* () {
                 const { root, libraryIsManaged } = yield* resolveGroupLibrary(input.projectId);
-                const entries = yield* withLibraryQueue(
+                const page = yield* withLibraryQueue(
                   root,
                   Effect.gen(function* () {
                     yield* ensureLibraryRepo(git, root, input.projectId, {
                       isManaged: libraryIsManaged,
                     });
-                    return yield* listLibraryEntries(root, input.relativePath);
+                    if (input.query)
+                      return yield* searchLibraryEntries(root, { ...input, query: input.query });
+                    return { entries: yield* listLibraryEntries(root, input.relativePath) };
                   }),
                 );
-                return { root, entries };
+                return { root, ...page };
               }),
             ),
             "Failed to list the hub library",

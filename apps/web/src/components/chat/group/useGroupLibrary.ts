@@ -15,6 +15,7 @@ import {
 import { LIBRARY_UPLOAD_ROUTE_PATH } from "@synara/shared/binaryTransfer";
 import { useEffect, useRef, useState } from "react";
 
+import { DEFAULT_EXPANDED_DIRECTORIES } from "./libraryPanel.logic";
 import { resolveWsHttpUrl } from "~/lib/wsHttpUrl";
 import { readNativeApi } from "~/nativeApi";
 
@@ -124,9 +125,12 @@ export function useGroupLibrary(input: {
           api.projectAgent.library.list({ projectId }),
           api.projectAgent.library.status({ projectId }),
         ]);
-        // Eagerly list root directories so seeded-expanded folders (Artifacts)
+        // Only fetch default-expanded directories so seeded-expanded folders (Artifacts)
         // render their contents on first open instead of an empty expander.
-        const rootDirs = listed.entries.filter((entry) => entry.kind === "directory");
+        const rootDirs = listed.entries.filter(
+          (entry) =>
+            entry.kind === "directory" && DEFAULT_EXPANDED_DIRECTORIES.has(entry.relativePath),
+        );
         const childListings = await Promise.all(
           rootDirs.map((entry) =>
             api.projectAgent.library.list({
@@ -328,4 +332,95 @@ export function useGroupLibrary(input: {
     upload,
     setError,
   };
+}
+
+// A directory refresh invalidates every page. Bind results to the exact
+// listing and query, including during the debounce and while paging.
+export function useLibrarySearch(
+  projectId: ProjectId | null,
+  query: string,
+  listing: ReadonlyMap<string, readonly LibraryEntry[]>,
+) {
+  const api = readNativeApi()?.projectAgent.library;
+  const [page, setPage] = useState<{
+    projectId: ProjectId;
+    query: string;
+    listing: typeof listing;
+    entries: readonly LibraryEntry[];
+    cursor: number | null;
+    partial: boolean;
+    legacy: boolean;
+    error: boolean;
+    busy: boolean;
+  } | null>(null);
+  const current =
+    page && page.projectId === projectId && page.query === query && page.listing === listing
+      ? page
+      : null;
+  const generation = useRef(0);
+  useEffect(() => {
+    const request = ++generation.current;
+    if (!projectId || !query || !api) {
+      setPage(null);
+      return;
+    }
+    const owner = { projectId, query, listing };
+    const timer = window.setTimeout(() => {
+      void api.list({ projectId, query }).then(
+        (result) => {
+          if (generation.current === request)
+            setPage({
+              ...owner,
+              entries: result.entries,
+              cursor: result.nextCursor ?? null,
+              partial: result.truncated === true,
+              legacy: result.nextCursor === undefined,
+              error: false,
+              busy: false,
+            });
+        },
+        () => {
+          if (generation.current === request)
+            setPage({
+              ...owner,
+              entries: [],
+              cursor: null,
+              partial: false,
+              legacy: true,
+              error: true,
+              busy: false,
+            });
+        },
+      );
+    }, 250);
+    return () => {
+      ++generation.current;
+      window.clearTimeout(timer);
+    };
+  }, [projectId, query, listing, api]);
+  const more = async () => {
+    if (!projectId || !api || !current || current.busy || current.cursor === null) return;
+    const request = ++generation.current;
+    setPage({ ...current, busy: true });
+    await api.list({ projectId, query, cursor: current.cursor }).then(
+      (result) => {
+        if (request !== generation.current) return;
+        const unique = new Map(
+          [...current.entries, ...result.entries].map((entry) => [entry.relativePath, entry]),
+        );
+        setPage({
+          ...current,
+          entries: [...unique.values()],
+          cursor: result.nextCursor ?? null,
+          busy: false,
+          error: false,
+          partial: current.partial || result.truncated === true,
+        });
+      },
+      () => {
+        if (request === generation.current) setPage({ ...current, busy: false, error: true });
+      },
+    );
+  };
+  return { page: current, more };
 }

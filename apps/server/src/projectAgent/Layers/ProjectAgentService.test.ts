@@ -2999,6 +2999,13 @@ it.effect("archive hides the hub and unarchive restores it", () => {
     yield* indexThread(repository, groupMemberThreadId);
     // A worker indexed under the group but living in a linked repo's project
     // must not be archived/unarchived with the group's own threads.
+    const alreadyArchived = ThreadId.makeUnsafe("already-archived");
+    yield* indexThread(repository, alreadyArchived);
+    harness.threadShells[alreadyArchived] = {
+      ...harness.threadShells[groupMemberThreadId]!,
+      projectId: groupId,
+      archivedAt: now,
+    };
     const linkedWorkerThreadId = ThreadId.makeUnsafe("thread-linked-worker-arch");
     yield* indexThread(repository, linkedWorkerThreadId);
     harness.threadShells[linkedWorkerThreadId] = {
@@ -3060,6 +3067,8 @@ it.effect("archive hides the hub and unarchive restores it", () => {
     assert.equal(unarchiveCommands.has(coordinatorThreadId), true);
     assert.equal(unarchiveCommands.has(groupMemberThreadId), true);
     assert.equal(unarchiveCommands.has(linkedWorkerThreadId), false);
+    assert.equal(archiveCommands.has(alreadyArchived), false);
+    assert.equal(unarchiveCommands.has(alreadyArchived), false);
     assert.equal(
       harness.automationUpdates.some(
         (update) => update.id === automationId && update.enabled === true,
