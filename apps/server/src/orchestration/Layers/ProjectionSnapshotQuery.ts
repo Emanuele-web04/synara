@@ -95,6 +95,7 @@ import { ORCHESTRATION_PROJECTOR_NAMES } from "./ProjectionPipeline.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { threadHasInFlightTurn } from "../commandInvariants.ts";
 import { hasMachineLocalPromptContext } from "../handoff.ts";
+import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import {
   formatThreadLatestReplyPreview,
   THREAD_LATEST_REPLY_PREVIEW_ENCODED_SOURCE_LENGTH,
@@ -244,11 +245,20 @@ const ProjectionActiveUsageLimitRecoveryThreadRowSchema = Schema.Struct({
  */
 const ProjectionManagedWorktreeThreadRowSchema = Schema.Struct({
   threadId: ProjectionThread.fields.threadId,
+  projectId: ProjectionThread.fields.projectId,
   archivedAt: ProjectionThread.fields.archivedAt,
   deletedAt: ProjectionThread.fields.deletedAt,
+  envMode: ProjectionThread.fields.envMode,
   worktreePath: ProjectionThread.fields.worktreePath,
   associatedWorktreePath: ProjectionThread.fields.associatedWorktreePath,
   retainOnArchive: Schema.BooleanFromBit,
+  workingDirectory: Schema.NullOr(Schema.String),
+  projectKind: Schema.NullOr(ProjectKind),
+  projectWorkspaceRoot: Schema.NullOr(Schema.String),
+  runtimeCwd: Schema.NullOr(Schema.String),
+  sessionStatus: Schema.NullOr(ProjectionThreadSession.fields.status),
+  lastKnownPr: Schema.NullOr(Schema.fromJsonString(OrchestrationThreadPullRequest)),
+  busy: Schema.Number,
 });
 const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
   Struct.assign({
@@ -1562,22 +1572,72 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     );
 
   const listManagedWorktreeThreadRows = SqlSchema.findAll({
-    Request: Schema.Void,
+    Request: Schema.Struct({ includeImplicit: Schema.Boolean }),
     Result: ProjectionManagedWorktreeThreadRowSchema,
-    execute: () =>
+    execute: ({ includeImplicit }) =>
       sql`
+        WITH busy_delivery_threads AS (
+          SELECT DISTINCT thread_id
+          FROM orchestration_event_deliveries
+          WHERE state IN ('inflight', 'retry', 'uncertain', 'dead')
+        )
         SELECT
-          thread_id AS "threadId",
-          archived_at AS "archivedAt",
-          deleted_at AS "deletedAt",
-          worktree_path AS "worktreePath",
-          associated_worktree_path AS "associatedWorktreePath",
-          parallel_run_json IS NOT NULL AS "retainOnArchive"
-        FROM projection_threads
-        WHERE worktree_path IS NOT NULL
-           OR associated_worktree_path IS NOT NULL
-        ORDER BY created_at ASC, thread_id ASC
+          threads.thread_id AS "threadId",
+          threads.project_id AS "projectId",
+          threads.archived_at AS "archivedAt",
+          threads.deleted_at AS "deletedAt",
+          threads.env_mode AS "envMode",
+          threads.worktree_path AS "worktreePath",
+          threads.associated_worktree_path AS "associatedWorktreePath",
+          threads.parallel_run_json IS NOT NULL AS "retainOnArchive",
+          threads.working_directory AS "workingDirectory",
+          projects.kind AS "projectKind",
+          projects.workspace_root AS "projectWorkspaceRoot",
+          sessions.status AS "sessionStatus",
+          CASE WHEN runtime.status IN ('starting', 'running')
+            AND json_type(runtime.runtime_payload_json, '$.cwd') = 'text'
+            THEN NULLIF(json_extract(runtime.runtime_payload_json, '$.cwd'), '')
+          END AS "runtimeCwd",
+          threads.last_known_pr_json AS "lastKnownPr",
+          sessions.active_turn_id IS NOT NULL
+          OR COALESCE(sessions.status IN ('starting', 'running'), FALSE)
+          OR COALESCE(runtime.status = 'starting', FALSE)
+          OR (
+            COALESCE(runtime.status = 'running', FALSE)
+            AND NULLIF(TRIM(json_extract(runtime.runtime_payload_json, '$.activeTurnId')), '') IS NOT NULL
+          ) OR EXISTS (
+            SELECT 1 FROM projection_turns AS turns
+            WHERE turns.thread_id = threads.thread_id
+              AND turns.turn_id = threads.latest_turn_id AND turns.state = 'running'
+          ) OR EXISTS (
+            SELECT 1 FROM busy_delivery_threads AS deliveries
+            WHERE deliveries.thread_id = threads.thread_id
+          ) AS busy
+        FROM projection_threads AS threads
+        LEFT JOIN projection_projects AS projects
+          ON projects.project_id = threads.project_id AND projects.deleted_at IS NULL
+        LEFT JOIN projection_thread_sessions AS sessions ON sessions.thread_id = threads.thread_id
+        LEFT JOIN provider_session_runtime AS runtime ON runtime.thread_id = threads.thread_id
+        WHERE threads.worktree_path IS NOT NULL
+           OR threads.associated_worktree_path IS NOT NULL
+           -- Project-root-only users are covered by the separate project query.
+           OR (${includeImplicit ? 1 : 0} = 1 AND (
+             threads.working_directory IS NOT NULL
+             OR runtime.status IN ('starting', 'running')
+           ))
+        ORDER BY threads.created_at ASC, threads.thread_id ASC
       `,
+  });
+
+  const listManagedWorktreeProjectRoots = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ workspaceRoot: ProjectionProject.fields.workspaceRoot }),
+    execute: () => sql`
+      SELECT DISTINCT workspace_root AS "workspaceRoot"
+      FROM projection_projects
+      WHERE deleted_at IS NULL AND kind <> 'chat'
+      ORDER BY workspace_root ASC
+    `,
   });
 
   const listActiveSnoozedThreadRows = SqlSchema.findAll({
@@ -3761,7 +3821,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   // Background tasks only count while their session can still finish them (the
   // web client's rule); other threads report 0 without reading activity history.
   const loadPendingBackgroundTaskCounts = (
-    sessionRows: Iterable<Pick<ProjectionThreadSessionDbRow, "threadId" | "status">>,
+    sessionRows: Iterable<{
+      readonly threadId: ThreadId;
+      readonly status: ProjectionThreadSessionDbRow["status"] | null;
+    }>,
     tracePrefix: string,
   ) => {
     const threadIds: ThreadId[] = [];
@@ -4159,19 +4222,28 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       })),
     );
 
-  const listManagedWorktreeThreads: ProjectionSnapshotQueryShape["listManagedWorktreeThreads"] =
-    () =>
-      listManagedWorktreeThreadRows(undefined).pipe(
-        Effect.mapError(
-          toPersistenceSqlOrDecodeError(
-            "ProjectionSnapshotQuery.listManagedWorktreeThreads:query",
-            "ProjectionSnapshotQuery.listManagedWorktreeThreads:decodeRows",
-          ),
-        ),
-        Effect.map((rows) =>
-          rows.map(
-            // Normalize absent columns to `null` so the published row shape stays
-            // strict (`string | null`) rather than leaking `undefined` outward.
+  const readManagedWorktreeUsageSnapshot = (includeImplicit: boolean) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* listManagedWorktreeThreadRows({ includeImplicit }).pipe(
+            Effect.mapError(
+              toPersistenceSqlOrDecodeError(
+                "ProjectionSnapshotQuery.readManagedWorktreeUsage:queryThreads",
+                "ProjectionSnapshotQuery.readManagedWorktreeUsage:decodeThreads",
+              ),
+            ),
+          );
+          const pendingBackgroundTasks = yield* loadPendingBackgroundTaskCounts(
+            rows
+              .filter((row) => row.busy === 0)
+              .map(({ threadId, sessionStatus }) => ({
+                threadId,
+                status: sessionStatus,
+              })),
+            "ProjectionSnapshotQuery.readManagedWorktreeUsage",
+          );
+          const threads = rows.map(
             (row): ProjectionManagedWorktreeThread => ({
               id: row.threadId,
               archivedAt: row.archivedAt ?? null,
@@ -4179,10 +4251,58 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               worktreePath: row.worktreePath ?? null,
               associatedWorktreePath: row.associatedWorktreePath ?? null,
               retainOnArchive: row.retainOnArchive,
+              effectiveCwd:
+                row.projectKind && row.projectWorkspaceRoot
+                  ? (resolveThreadWorkspaceCwd({
+                      thread: {
+                        projectId: row.projectId,
+                        envMode: row.envMode,
+                        worktreePath: row.worktreePath ?? null,
+                        workingDirectory: row.workingDirectory,
+                      },
+                      projects: [
+                        {
+                          id: row.projectId,
+                          kind: row.projectKind,
+                          workspaceRoot: row.projectWorkspaceRoot,
+                        },
+                      ],
+                    }) ?? null)
+                  : null,
+              runtimeCwd: row.runtimeCwd,
+              lastKnownPr: row.lastKnownPr,
+              busy: row.busy !== 0 || (pendingBackgroundTasks.get(row.threadId) ?? 0) > 0,
             }),
-          ),
+          );
+          const projectRoots = includeImplicit
+            ? yield* listManagedWorktreeProjectRoots(undefined).pipe(
+                Effect.mapError(
+                  toPersistenceSqlOrDecodeError(
+                    "ProjectionSnapshotQuery.readManagedWorktreeUsage:queryProjects",
+                    "ProjectionSnapshotQuery.readManagedWorktreeUsage:decodeProjects",
+                  ),
+                ),
+                Effect.map((projects) => projects.map(({ workspaceRoot }) => workspaceRoot)),
+              )
+            : [];
+          return { threads, projectRoots };
+        }),
+      )
+      .pipe(
+        Effect.mapError((error) =>
+          isPersistenceError(error)
+            ? error
+            : toPersistenceSqlError("ProjectionSnapshotQuery.readManagedWorktreeUsage:transaction")(
+                error,
+              ),
         ),
       );
+
+  const listManagedWorktreeThreads: ProjectionSnapshotQueryShape["listManagedWorktreeThreads"] =
+    () => readManagedWorktreeUsageSnapshot(false).pipe(Effect.map(({ threads }) => threads));
+
+  const readManagedWorktreeUsage: ProjectionSnapshotQueryShape["readManagedWorktreeUsage"] = () =>
+    readManagedWorktreeUsageSnapshot(true);
 
   const getCounts: ProjectionSnapshotQueryShape["getCounts"] = () =>
     readProjectionCounts(undefined).pipe(
@@ -5251,6 +5371,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     listStaleInFlightThreadIds,
     listStaleInFlightThreadPage,
     listManagedWorktreeThreads,
+    readManagedWorktreeUsage,
     listActiveSnoozedThreads,
     listActiveUsageLimitRecoveryThreads,
     getActiveProjectByWorkspaceRoot,

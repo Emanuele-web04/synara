@@ -26,6 +26,7 @@ import type {
   SpaceId,
   ThreadId,
   ThreadEnvironmentMode,
+  OrchestrationThreadPullRequest,
   TurnId,
   UsageLimitRecovery,
 } from "@synara/contracts";
@@ -151,6 +152,17 @@ export interface ProjectionManagedWorktreeThread {
   readonly worktreePath: string | null;
   readonly associatedWorktreePath: string | null;
   readonly retainOnArchive?: boolean;
+  /** Resolved workspace cwd for future provider dispatch, independent of ownership. */
+  readonly effectiveCwd?: string | null;
+  /** The live runtime's persisted cwd can lag a change to thread metadata. */
+  readonly runtimeCwd?: string | null;
+  readonly lastKnownPr?: OrchestrationThreadPullRequest | null;
+  readonly busy?: boolean;
+}
+
+export interface ProjectionManagedWorktreeUsage {
+  readonly threads: ReadonlyArray<ProjectionManagedWorktreeThread>;
+  readonly projectRoots: ReadonlyArray<string>;
 }
 
 /** Opt-in extras for thread shell reads; internal callers leave both off. */
@@ -254,6 +266,12 @@ export interface ProjectionSnapshotQueryShape {
    */
   readonly listManagedWorktreeThreads: () => Effect.Effect<
     ReadonlyArray<ProjectionManagedWorktreeThread>,
+    ProjectionRepositoryError
+  >;
+
+  /** Read the thread and project paths that can prevent removal in one snapshot. */
+  readonly readManagedWorktreeUsage: () => Effect.Effect<
+    ProjectionManagedWorktreeUsage,
     ProjectionRepositoryError
   >;
 

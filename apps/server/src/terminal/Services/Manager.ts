@@ -33,6 +33,8 @@ export interface TerminalSessionState {
   threadId: string;
   terminalId: string;
   cwd: string;
+  /** The directory identity resolved just before spawning the PTY. */
+  canonicalCwd: string | null;
   status: TerminalSessionStatus;
   pid: number | null;
   /** Append-optimized scrollback buffer (sanitized visible text, capped on read). */
@@ -121,6 +123,10 @@ export interface TerminalCloseOpenedAtOrBeforeInput {
  * TerminalManagerShape - Service API for terminal session lifecycle operations.
  */
 export interface TerminalManagerShape {
+  /** Conservative protection for automatic worktree removal. */
+  readonly hasLiveSessionsForThread?: (threadId: string) => Effect.Effect<boolean>;
+  /** Includes all terminal scopes and ongoing PTY teardown. */
+  readonly hasLiveSessionInPath?: (worktreePath: string) => Effect.Effect<boolean>;
   /**
    * Open or attach to a terminal session.
    *

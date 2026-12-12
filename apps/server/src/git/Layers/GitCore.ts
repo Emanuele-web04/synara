@@ -773,7 +773,8 @@ export const collectGitOutput = Effect.fn(function* <E>(
   outputMode: "error" | "truncate",
   lineDelimiter: "\n" | "\0" = "\n",
 ): Effect.fn.Return<CollectedGitOutput, GitCommandError> {
-  const decoder = new TextDecoder();
+  // A NUL-delimited filename can itself start with a literal UTF-8 BOM.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: input.args.includes("-z") });
   let receivedBytes = 0;
   let retainedBytes = 0;
   let text = "";
@@ -3955,6 +3956,7 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
                   force: false,
                   errorOnExist: true,
                   preserveTimestamps: true,
+                  verbatimSymlinks: true,
                 });
               }
               await nodeFs.writeFile(
@@ -4382,10 +4384,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
               Effect.catch(() => Effect.succeed(null)),
             )
           : null;
-        const args = ["worktree", "remove"];
-        if (input.force) {
-          args.push("--force");
-        }
+        // Git's own no-force check honors status.showUntrackedFiles. It must see
+        // new untracked files even when the repository hides them in status.
+        const args = input.force
+          ? ["worktree", "remove", "--force"]
+          : ["-c", "status.showUntrackedFiles=all", "worktree", "remove"];
         args.push(input.path);
         yield* executeGit("GitCore.removeWorktree", input.cwd, args, {
           timeoutMs: 15_000,
@@ -4401,6 +4404,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ),
         );
+        // Automatic cleanup owns only the selected checkout and preserves its branch.
+        if (input.skipGlobalPrune && temporaryBranch === null) return;
         // Drop administrative entries for worktrees whose directories vanished
         // out of band, so stale `.git/worktrees/<name>` metadata cannot pin their
         // branches or confuse later listings. The removal itself already

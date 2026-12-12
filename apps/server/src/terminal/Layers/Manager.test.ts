@@ -8,9 +8,11 @@ import {
   type TerminalOpenInput,
   type TerminalRestartInput,
 } from "@synara/contracts";
+import { NodeServices } from "@effect/platform-node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  PtyAdapter,
   PtySpawnError,
   type PtyAdapterShape,
   type PtyExitEvent,
@@ -23,13 +25,14 @@ import {
   TerminalManagerRuntime,
   type TerminalSubprocessActivity,
 } from "./Manager";
+import { makeNodePtyLayer } from "./NodePTY";
 import type { ManagedTerminalProfile } from "../managedTerminalWrappers";
 import type { ProcessTreeKiller } from "../processTreeKiller";
 import {
   createWindowsProcessSnapshotObserver,
   type ProcessChildrenSnapshotObserver,
 } from "../windowsProcessSnapshot";
-import { Effect, Encoding } from "effect";
+import { Effect, Encoding, Layer } from "effect";
 
 // Pass-through spies: every test runs the real snapshot captures unless it
 // replaces an implementation, which `beforeEach` restores.
@@ -51,7 +54,14 @@ class FakePtyProcess implements PtyProcess {
   killed = false;
   paused = false;
 
-  constructor(readonly pid: number) {}
+  constructor(
+    readonly pid: number,
+    public workingDirectory: string | null,
+  ) {}
+
+  async getWorkingDirectory(): Promise<string | null> {
+    return this.workingDirectory;
+  }
 
   write(data: string): void {
     this.writes.push(data);
@@ -121,7 +131,7 @@ class FakePtyAdapter implements PtyAdapterShape {
         }),
       );
     }
-    const process = new FakePtyProcess(this.nextPid++);
+    const process = new FakePtyProcess(this.nextPid++, input.cwd);
     this.processes.push(process);
     if (this.mode === "async") {
       return Effect.tryPromise({
@@ -299,6 +309,119 @@ describe("TerminalManager", () => {
     });
     return { logsDir, ptyAdapter, manager };
   }
+
+  it("protects a dev server's nested worktree cwd through directory aliases", async () => {
+    const { manager, ptyAdapter, logsDir } = makeManager();
+    const worktree = path.join(logsDir, "worktree");
+    const nested = path.join(worktree, "nested");
+    const sibling = `${worktree}-sibling`;
+    const alias = path.join(logsDir, "alias");
+    const worktreeAlias = path.join(logsDir, "worktree-alias");
+    fs.mkdirSync(nested, { recursive: true });
+    fs.mkdirSync(sibling);
+    fs.symlinkSync(nested, alias, "junction");
+    fs.symlinkSync(worktree, worktreeAlias, "junction");
+
+    try {
+      await manager.open(
+        openInput({ threadId: "dev-server:project", cwd: alias, streamOutput: false }),
+      );
+      expect(manager.hasLiveSessionsForThread("unrelated-chat")).toBe(false);
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(true);
+      expect(await manager.hasLiveSessionInPath(worktreeAlias)).toBe(true);
+      expect(await manager.hasLiveSessionInPath(sibling)).toBe(false);
+
+      fs.rmSync(alias);
+      fs.symlinkSync(sibling, alias, "junction");
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(true);
+      expect(await manager.hasLiveSessionInPath(sibling)).toBe(false);
+
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 0 });
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it("keeps a worktree when a live terminal's current directory cannot be read", async () => {
+    const { manager, ptyAdapter, logsDir } = makeManager();
+    const worktree = path.join(logsDir, "worktree");
+    fs.mkdirSync(worktree);
+
+    try {
+      await manager.open(openInput({ cwd: logsDir }));
+      const terminal = ptyAdapter.processes[0]!;
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+
+      terminal.workingDirectory = null;
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(true);
+
+      terminal.emitExit({ exitCode: 0, signal: 0 });
+      expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  it.runIf(process.platform === "linux")(
+    "protects a worktree a live PTY enters after launching outside it",
+    async () => {
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), "synara-terminal-cwd-"));
+      tempDirs.push(base);
+      const worktree = path.join(base, "worktree");
+      const nested = path.join(worktree, "nested");
+      const sibling = `${worktree}-sibling`;
+      fs.mkdirSync(nested, { recursive: true });
+      fs.mkdirSync(sibling);
+      const ptyAdapter = await Effect.runPromise(
+        Effect.service(PtyAdapter).pipe(
+          Effect.provide(makeNodePtyLayer().pipe(Layer.provide(NodeServices.layer))),
+        ),
+      );
+      const manager = new TerminalManagerRuntime({
+        logsDir: path.join(base, "logs"),
+        ptyAdapter,
+        shellResolver: () => "/bin/bash",
+        subprocessChecker: async () => false,
+        processTreeKiller: { capture: () => ({ descendants: [] }), signal: () => {} },
+      });
+      try {
+        const opened = await manager.open(openInput({ cwd: base }));
+        expect(opened.status).toBe("running");
+        expect(await manager.hasLiveSessionInPath(worktree)).toBe(false);
+        await manager.write({
+          threadId: "thread-1",
+          terminalId: DEFAULT_TERMINAL_ID,
+          data: `cd -- '${nested.replaceAll("'", "'\\''")}'\r`,
+        });
+        await vi.waitFor(
+          async () => expect(await manager.hasLiveSessionInPath(worktree)).toBe(true),
+          { timeout: 5_000 },
+        );
+        expect(await manager.hasLiveSessionInPath(sibling)).toBe(false);
+      } finally {
+        await manager.disposeForShutdown();
+      }
+    },
+    15_000,
+  );
+
+  it("protects a worktree cwd while closing its terminal process is still pending", async () => {
+    const { manager, ptyAdapter, logsDir } = makeManager(5, {
+      processTreeKiller: { capture: () => ({ descendants: [] }), signal: () => {} },
+    });
+    try {
+      await manager.open(openInput({ cwd: logsDir }));
+      await manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
+      expect(manager.hasLiveSessionsForThread("thread-1")).toBe(false);
+      expect(await manager.hasLiveSessionInPath(logsDir)).toBe(true);
+
+      ptyAdapter.processes[0]!.emitExit({ exitCode: 0, signal: 15 });
+      expect(await manager.hasLiveSessionInPath(logsDir)).toBe(false);
+    } finally {
+      manager.dispose();
+    }
+  });
 
   it("closes an authentication attempt cancelled while its account is still being prepared", async () => {
     let finish!: (launch: import("../providerAuthentication").ProviderAuthenticationLaunch) => void;
