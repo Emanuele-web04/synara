@@ -2892,11 +2892,6 @@ describe("AgentGateway", () => {
             params: { name: "synara_run_code", arguments: { code } },
           },
         });
-      const replyOf = (body: unknown) =>
-        JSON.parse(
-          (body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
-        ) as Record<string, never>;
-
       // Discovery: no provider-native name is in the catalog to find.
       const discovered = yield* run(
         [
@@ -2908,7 +2903,10 @@ describe("AgentGateway", () => {
         ].join("\n"),
       );
       const found = (
-        replyOf(discovered.body) as unknown as {
+        JSON.parse(
+          (discovered.body as { result: { content: Array<{ text: string }> } }).result.content[0]!
+            .text,
+        ) as unknown as {
           value: Record<string, { tools?: ReadonlyArray<{ name: string }> }>;
         }
       ).value;
@@ -2943,7 +2941,10 @@ describe("AgentGateway", () => {
         ].join("\n"),
       );
       const attempts = (
-        replyOf(refused.body) as unknown as {
+        JSON.parse(
+          (refused.body as { result: { content: Array<{ text: string }> } }).result.content[0]!
+            .text,
+        ) as unknown as {
           value: ReadonlyArray<{ name: string; ok: boolean; value: string }>;
         }
       ).value;

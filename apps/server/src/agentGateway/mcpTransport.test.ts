@@ -1062,6 +1062,8 @@ const toolCallBody = (name: string, args: Record<string, unknown> = {}) => ({
   params: { name, arguments: args },
 });
 
+const okText = (text: string) => ({ content: [{ type: "text" as const, text }] });
+
 const replyText = (body: unknown): string | undefined =>
   (body as { result?: { content?: Array<{ text?: string }> } }).result?.content?.[0]?.text;
 
@@ -1856,8 +1858,6 @@ describe("makeAgentGatewayMcpTransport code mode failures", () => {
  * refused with no handler behind them.
  */
 describe("makeAgentGatewayMcpTransport code mode ownership", () => {
-  const okText = (text: string) => ({ content: [{ type: "text" as const, text }] });
-
   it.effect("refuses provider-native names and never resolves an alias", () =>
     Effect.gen(function* () {
       const handled: string[] = [];
