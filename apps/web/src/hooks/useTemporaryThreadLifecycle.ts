@@ -118,7 +118,14 @@ async function disposeTemporaryThread(input: {
 
     const readServerThread = () => getThreadFromState(useStore.getState(), temporaryThreadId);
     const serverThread = readServerThread();
+    const hasServerThread = () =>
+      serverThread ||
+      creationConfirmed ||
+      draft?.promotedTo === temporaryThreadId ||
+      readDraft()?.promotedTo === temporaryThreadId ||
+      readServerThread();
 
+    if (!api && hasServerThread()) return;
     if (api) {
       if (serverThread?.session && serverThread.session.status !== "closed") {
         await api.orchestration
@@ -143,13 +150,7 @@ async function disposeTemporaryThread(input: {
         creationConfirmed = (await lateCreate) || creationConfirmed;
         if (!canDispose()) return;
       }
-      if (
-        serverThread ||
-        creationConfirmed ||
-        draft?.promotedTo === temporaryThreadId ||
-        readDraft()?.promotedTo === temporaryThreadId ||
-        readServerThread()
-      ) {
+      if (hasServerThread()) {
         const deletedOnServer = await api.orchestration
           .dispatchCommand({
             type: "thread.delete",
@@ -158,15 +159,12 @@ async function disposeTemporaryThread(input: {
           })
           .then(() => true)
           .catch(() => false);
-        if (deletedOnServer) {
-          void reconcileDeletedThreadFromClient({
-            threadId: temporaryThreadId,
-            removeDeletedThreadFromClientState:
-              useStore.getState().removeDeletedThreadFromClientState,
-          });
-        } else if (!canDispose()) {
-          return;
-        }
+        if (!deletedOnServer) return;
+        void reconcileDeletedThreadFromClient({
+          threadId: temporaryThreadId,
+          removeDeletedThreadFromClientState:
+            useStore.getState().removeDeletedThreadFromClientState,
+        });
       }
     }
 
