@@ -79,10 +79,35 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
   ]);
 }
 
+export const TEMPORARY_THREAD_DECISION_TIMEOUT_MS = 5_000;
+
+export type TemporaryThreadDisposal =
+  | { readonly disposed: true }
+  | {
+      readonly disposed: false;
+      readonly reason: "preserved" | "pending-create-timeout" | "delete-failed";
+    };
+
+/**
+ * A provider promise that never settles must not strand the lifecycle, and a
+ * longer deadline is not a fix: the wait has to end in a reported failure.
+ */
+async function settleWithin<T>(promise: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), TEMPORARY_THREAD_DECISION_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 // Module-level so the try/finally stays outside the compiled hook body —
 // React Compiler does not yet support try/finally and would otherwise skip
 // optimizing the whole hook.
-async function disposeTemporaryThread(input: {
+export async function disposeTemporaryThread(input: {
   temporaryThreadId: ThreadId;
   isThreadActive: () => boolean;
   disposingThreadIds: Set<ThreadId>;
@@ -90,7 +115,7 @@ async function disposeTemporaryThread(input: {
   clearTerminalState: (threadId: ThreadId) => void;
   removeThreadFromSplitViews: (threadId: ThreadId) => void;
   clearTemporaryThread: (threadId: ThreadId) => void;
-}): Promise<void> {
+}): Promise<TemporaryThreadDisposal> {
   const { temporaryThreadId } = input;
   try {
     const api = readNativeApi();
@@ -113,8 +138,18 @@ async function disposeTemporaryThread(input: {
         () => false,
       );
     const pendingCreate = confirmPendingCreate();
-    let creationConfirmed = pendingCreate ? await pendingCreate : false;
-    if (!canDispose()) return;
+    const firstDecision = pendingCreate
+      ? await settleWithin<boolean | "timeout">(
+          pendingCreate.then(
+            (ok) => ok === true,
+            () => false,
+          ),
+          "timeout",
+        )
+      : false;
+    if (firstDecision === "timeout") return { disposed: false, reason: "pending-create-timeout" };
+    let creationConfirmed = firstDecision === true;
+    if (!canDispose()) return { disposed: false, reason: "preserved" };
 
     const readServerThread = () => getThreadFromState(useStore.getState(), temporaryThreadId);
     const serverThread = readServerThread();
@@ -125,7 +160,7 @@ async function disposeTemporaryThread(input: {
       readDraft()?.promotedTo === temporaryThreadId ||
       readServerThread();
 
-    if (!api && hasServerThread()) return;
+    if (!api && hasServerThread()) return { disposed: false, reason: "preserved" };
     if (api) {
       if (serverThread?.session && serverThread.session.status !== "closed") {
         await api.orchestration
@@ -138,28 +173,51 @@ async function disposeTemporaryThread(input: {
           .catch(() => undefined);
       }
 
-      if (!canDispose()) return;
+      if (!canDispose()) return { disposed: false, reason: "preserved" };
       await api.terminal
         .close({ threadId: temporaryThreadId, deleteHistory: true })
         .catch(() => undefined);
 
-      if (!canDispose()) return;
+      if (!canDispose()) return { disposed: false, reason: "pending-create-timeout" };
       // An asynchronous send can reach thread creation after the route has left.
       const lateCreate = confirmPendingCreate();
       if (lateCreate) {
-        creationConfirmed = (await lateCreate) || creationConfirmed;
-        if (!canDispose()) return;
+        const lateDecision = await settleWithin<boolean | "timeout">(
+          lateCreate.then(
+            (ok) => ok === true,
+            () => false,
+          ),
+          "timeout",
+        );
+        if (lateDecision === "timeout") {
+          return { disposed: false, reason: "pending-create-timeout" };
+        }
+        creationConfirmed = lateDecision || creationConfirmed;
+        if (!canDispose()) return { disposed: false, reason: "preserved" };
       }
       if (hasServerThread()) {
-        const deletedOnServer = await api.orchestration
-          .dispatchCommand({
-            type: "thread.delete",
-            commandId: newCommandId(),
-            threadId: temporaryThreadId,
-          })
-          .then(() => true)
-          .catch(() => false);
-        if (!deletedOnServer) return;
+        const deletedOnServer = await settleWithin(
+          api.orchestration
+            .dispatchCommand({
+              type: "thread.delete",
+              commandId: newCommandId(),
+              threadId: temporaryThreadId,
+            })
+            .then(
+              () => true,
+              () => false,
+            ),
+          false,
+        );
+        if (!deletedOnServer) {
+          // A reader who left will not come back to retry: keeping the marker
+          // would surface a temporary thread that nothing ever disposes.
+          if (!input.isThreadActive()) {
+            input.clearDraftThread(temporaryThreadId);
+            input.clearTemporaryThread(temporaryThreadId);
+          }
+          return { disposed: false, reason: "delete-failed" };
+        }
         void reconcileDeletedThreadFromClient({
           threadId: temporaryThreadId,
           removeDeletedThreadFromClientState:
@@ -172,6 +230,7 @@ async function disposeTemporaryThread(input: {
     input.clearTerminalState(temporaryThreadId);
     input.removeThreadFromSplitViews(temporaryThreadId);
     input.clearTemporaryThread(temporaryThreadId);
+    return { disposed: true };
   } finally {
     input.disposingThreadIds.delete(temporaryThreadId);
   }

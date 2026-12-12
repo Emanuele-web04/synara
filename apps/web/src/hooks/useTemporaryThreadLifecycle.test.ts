@@ -9,7 +9,11 @@ import { makeReadModelThread, makeShellSnapshot } from "../storeTestFixtures";
 import { useTemporaryThreadStore } from "../temporaryThreadStore";
 import { reactHookHarness } from "../test/reactHookHarness";
 import { getThreadFromState } from "../threadDerivation";
-import { useTemporaryThreadLifecycle } from "./useTemporaryThreadLifecycle";
+import {
+  disposeTemporaryThread,
+  TEMPORARY_THREAD_DECISION_TIMEOUT_MS,
+  useTemporaryThreadLifecycle,
+} from "./useTemporaryThreadLifecycle";
 
 const api = vi.hoisted(() => ({
   orchestration: { dispatchCommand: vi.fn() },
@@ -84,6 +88,18 @@ function gateTerminalClose() {
     await terminalClosed;
     await Promise.resolve();
   };
+}
+
+function disposeDirectly(isThreadActive: () => boolean) {
+  return disposeTemporaryThread({
+    temporaryThreadId: threadId,
+    isThreadActive,
+    disposingThreadIds: new Set<ThreadId>(),
+    clearDraftThread: (id) => useComposerDraftStore.getState().clearDraftThread(id),
+    clearTerminalState: () => {},
+    removeThreadFromSplitViews: () => {},
+    clearTemporaryThread: (id) => useTemporaryThreadStore.getState().clearTemporaryThread(id),
+  });
 }
 
 function restorePersistedTemporaryThread() {
@@ -295,6 +311,53 @@ describe("useTemporaryThreadLifecycle", () => {
       });
     },
   );
+
+  it("reports a failure instead of waiting forever on a create that never settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const create = startPromotion();
+    try {
+      renderThread(threadId);
+      // Promotion starts and never acknowledges: the disposal has to end anyway.
+      renderThread(nextThreadId);
+      const disposal = disposeDirectly(() => false);
+
+      await vi.advanceTimersByTimeAsync(TEMPORARY_THREAD_DECISION_TIMEOUT_MS - 1);
+      let settled = false;
+      void disposal.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(disposal).resolves.toEqual({
+        disposed: false,
+        reason: "pending-create-timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+      // Leave no pending create behind for the next test in the shuffled file.
+      create.reject(new Error("cleanup"));
+      await create.promotion.catch(() => undefined);
+    }
+  });
+
+  it("drops the temporary marker when an inactive thread cannot be deleted", async () => {
+    restorePersistedTemporaryThread();
+    api.orchestration.dispatchCommand.mockReturnValueOnce(
+      Promise.reject(new Error("delete failed")),
+    );
+
+    await expect(disposeDirectly(() => false)).resolves.toEqual({
+      disposed: false,
+      reason: "delete-failed",
+    });
+
+    // Nothing will retry a thread the reader has left, so it must not stay a
+    // temporary thread: no marker, no draft claiming to be one.
+    expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+  });
 
   it("cleans up the local draft without deleting an unconfirmed server thread", async () => {
     renderThread(threadId);
