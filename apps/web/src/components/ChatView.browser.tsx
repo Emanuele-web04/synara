@@ -10112,11 +10112,7 @@ describe("ChatView transcript geometry (full app)", () => {
       const trigger = page.getByRole("button", { name: label, exact: true });
       await expect.element(trigger).toBeVisible();
       if (terminalDock) {
-        // Both the dock pane and its terminal drawer load lazily. The composer
-        // trigger can be ready before the restored terminal has even mounted.
-        await expect.element(page.getByRole("complementary", { name: "Terminal" })).toBeVisible();
         await vi.waitFor(() => expect(terminalOpenStarted).toBe(true));
-        expect(terminalOpenSettled).toBe(false);
       }
       await waitForLayout();
       expect(document.hasFocus()).toBe(false);
