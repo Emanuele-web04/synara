@@ -724,15 +724,6 @@ export const WsOrchestrationReconcileProviderDeliveryRpc = Rpc.make(
   },
 );
 
-export const WsOrchestrationStartParallelRunRpc = Rpc.make(
-  ORCHESTRATION_WS_METHODS.startParallelRun,
-  {
-    payload: OrchestrationRpcSchemas.startParallelRun.input,
-    success: OrchestrationRpcSchemas.startParallelRun.output,
-    error: WsRpcError,
-  },
-);
-
 export const WsOrchestrationPrepareQuitResumeRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.prepareQuitResume,
   {
@@ -2666,7 +2657,6 @@ export type WsFeatureRpc =
   | typeof WsOrchestrationReplayEventsRpc
   | typeof WsOrchestrationListProviderDeliveryBlockersRpc
   | typeof WsOrchestrationReconcileProviderDeliveryRpc
-  | typeof WsOrchestrationStartParallelRunRpc
   | typeof WsOrchestrationPrepareQuitResumeRpc
   | typeof WsOrchestrationSubscribeShellRpc
   | typeof WsOrchestrationUnsubscribeShellRpc
@@ -2905,7 +2895,6 @@ const wsOrchestrationRpcGroup = RpcGroup.make(
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationListProviderDeliveryBlockersRpc,
   WsOrchestrationReconcileProviderDeliveryRpc,
-  WsOrchestrationStartParallelRunRpc,
   WsOrchestrationPrepareQuitResumeRpc,
   WsOrchestrationSubscribeShellRpc,
   WsOrchestrationUnsubscribeShellRpc,

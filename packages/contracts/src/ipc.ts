@@ -473,8 +473,6 @@ import type {
   OrchestrationReconcileProviderDeliveryInput,
   OrchestrationReconcileProviderDeliveryResult,
   OrchestrationPrepareQuitResumeInput,
-  OrchestrationStartParallelRunInput,
-  OrchestrationStartParallelRunResult,
   OrchestrationPrepareQuitResumeResult,
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
@@ -1637,10 +1635,6 @@ export interface NativeApi {
     reconcileProviderDelivery: (
       input: OrchestrationReconcileProviderDeliveryInput,
     ) => Promise<OrchestrationReconcileProviderDeliveryResult>;
-    requireParallelRunsAvailable: () => Promise<void>;
-    startParallelRun: (
-      input: OrchestrationStartParallelRunInput,
-    ) => Promise<OrchestrationStartParallelRunResult>;
     prepareQuitResume: (
       input: OrchestrationPrepareQuitResumeInput,
     ) => Promise<OrchestrationPrepareQuitResumeResult>;
