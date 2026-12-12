@@ -377,6 +377,22 @@ export class BrowserExtensionController {
     return location;
   }
 
+  /**
+   * The person has the tab. Nothing may read, capture or change it until they
+   * press Continue: the screen holds what they are typing into it, which is
+   * usually a password or a one-time code. Called on every page verb and again
+   * immediately before every command, so a handoff that starts while another
+   * call is in flight still stops that call.
+   */
+  private assertPageAvailable(tab: AgentTab): void {
+    if (!tab.paused) return;
+    throw new BrowserExtensionError(
+      "HandoffRequired",
+      `Tab ${tab.tabId} is with the person, so Synara will not read or change it. Call synara_browser_handoff again when they press Continue.`,
+      tab.tabId,
+    );
+  }
+
   private guardedCdp(link: ExtensionLink, signal?: AbortSignal, owner?: AgentTab): CdpLink {
     return {
       sendCdp: async <T>(
@@ -386,6 +402,8 @@ export class BrowserExtensionController {
         timeoutMs?: number,
       ) => {
         signal?.throwIfAborted();
+        const tab = this.tabs.get(tabId);
+        if (tab) this.assertPageAvailable(tab);
         await this.assertCurrentTabSite(link, tabId);
         signal?.throwIfAborted();
         if (owner && (this.tabs.get(tabId) !== owner || owner.paused || owner.detached)) {
@@ -410,13 +428,7 @@ export class BrowserExtensionController {
    * a second verb: it names the tab, and the tab it still owns is driven.
    */
   private async ensureAttached(link: ExtensionLink, tab: AgentTab): Promise<void> {
-    if (tab.paused) {
-      throw new BrowserExtensionError(
-        "HandoffRequired",
-        `The person has not pressed Continue on tab ${tab.tabId}. Wait for them, or call synara_browser_handoff again after the pending handoff ends.`,
-        tab.tabId,
-      );
-    }
+    this.assertPageAvailable(tab);
     if (!tab.detached) return;
     try {
       await this.attach(link, tab.tabId);

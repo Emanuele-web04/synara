@@ -191,6 +191,75 @@ describe("handoff", () => {
   );
 
   it(
+    "refuses capture from another thread for as long as the person has the tab",
+    async () => {
+      const { controller, browser } = await start();
+      // A lent tab is reachable by every thread, so a refusal here can only come
+      // from the handoff itself, never from tab ownership.
+      browser.tabUrls.set(88, "https://example.test/login");
+      browser.attached.add(88);
+      browser.emit("debugger.attached", { tabId: 88, agent: false });
+      await waitFor(() => controller.list({ threadId: "thread-2" }).length === 1);
+      const handed = await controller.handoff({ tabId: 88, wait: false }, { threadId: "thread-1" });
+      expect(handed.stopped).toBe("pending");
+      // The debugger is detached in Chrome, but a capture must stay refused even
+      // for a browser that would still answer one.
+      browser.attached.add(88);
+      const before = browser.commands.length;
+      for (const threadId of ["thread-2", "thread-1"]) {
+        await expect(
+          controller.screenshot({ tabId: 88 }, { threadId }),
+        ).rejects.toMatchObject({ code: "HandoffRequired" });
+        await expect(controller.read({ tabId: 88 }, { threadId })).rejects.toMatchObject({
+          code: "HandoffRequired",
+        });
+        await expect(
+          controller.click({ tabId: 88, text: "Continue" }, { threadId }),
+        ).rejects.toMatchObject({ code: "HandoffRequired" });
+      }
+      const cdp = browser.commands
+        .slice(before)
+        .filter((command) => command.method === "debugger.sendCommand");
+      expect(cdp).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "stops a capture already in flight when the handoff begins",
+    async () => {
+      const { controller, browser } = await start();
+      const opened = await controller.open(
+        { url: "https://example.test/" },
+        { threadId: "thread-1" },
+      );
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let arrived = false;
+      // The browser receives the capture command, then the person takes the tab
+      // before it answers: the worker's own refusal is what must stop it.
+      browser.beforeCdp = async (method) => {
+        if (method !== "Page.captureScreenshot") return;
+        arrived = true;
+        await held;
+      };
+      const capture = controller.screenshot({ tabId: opened.tabId }, { threadId: "thread-1" });
+      capture.catch(() => undefined);
+      await waitFor(() => arrived);
+      const handed = await controller.handoff(
+        { tabId: opened.tabId, wait: false },
+        { threadId: "thread-1" },
+      );
+      expect(handed.stopped).toBe("pending");
+      release();
+      await expect(capture).rejects.toThrow(/with the person/);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
     "returns after Continue and tells the agent what to do next",
     async () => {
       const { controller, browser } = await start();

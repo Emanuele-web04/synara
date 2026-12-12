@@ -397,6 +397,12 @@ async function run(
     }
     case "debugger.sendCommand": {
       const tabId = numberParam(params, "tabId");
+      // The screen is the person's until they press Continue. Refuse here, in the
+      // browser, so no caller and no racing command can read a password prompt.
+      if (handedOffTabs.has(tabId))
+        throw new Error(
+          "The tab is with the person. Call synara_browser_handoff again when they press Continue.",
+        );
       const cdpMethod = stringParam(params, "method");
       const cdpParams = isJsonObject(params?.params) ? params.params : {};
       return await chrome.debugger.sendCommand({ tabId }, cdpMethod, cdpParams);

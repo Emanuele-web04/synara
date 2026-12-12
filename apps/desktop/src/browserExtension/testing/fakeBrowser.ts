@@ -84,6 +84,8 @@ export class FakeBrowser {
   /** Resolves with the close code, so a test can await the refusal it expects. */
   readonly closed: Promise<number | undefined>;
   readonly attached = new Set<number>();
+  /** Tabs a handoff released: the worker still refuses CDP on them. */
+  readonly handedOff = new Set<number>();
   readonly overlayShown = new Set<number>();
   token: string | undefined;
   authenticated = false;
@@ -92,6 +94,8 @@ export class FakeBrowser {
   readonly tabUrls = new Map<number, string>();
   readonly pendingTabUrls = new Map<number, string>();
   readonly redirects = new Map<string, string>();
+  /** Awaited before a CDP command is answered, so a test can start a handoff mid-flight. */
+  beforeCdp: ((method: string) => Promise<void>) | undefined;
 
   private readonly socket: WebSocket;
   private readonly nonce = b64url(Crypto.randomBytes(32));
@@ -258,7 +262,7 @@ export class FakeBrowser {
     if (typeof message.id === "number" && typeof message.method === "string") {
       const params = message.params ?? {};
       this.commands.push({ id: message.id, method: message.method, params });
-      const outcome = this.run(message.method, params);
+      const outcome = await this.run(message.method, params);
       // The real worker answers `{id, error}` when a Chrome call throws, and only
       // `{id, result}` otherwise; the relay depends on that distinction.
       if (typeof outcome === "object" && outcome !== null && "__error" in outcome) {
@@ -270,16 +274,20 @@ export class FakeBrowser {
   }
 
   /** Emulates the worker, including the debugger's refusal to run CDP on a detached tab. */
-  private run(method: string, params: Record<string, unknown>): unknown {
+  private async run(method: string, params: Record<string, unknown>): Promise<unknown> {
     const tabId = typeof params.tabId === "number" ? params.tabId : undefined;
     switch (method) {
       case "ping":
         return {};
       case "debugger.attach":
-        if (tabId !== undefined) this.attached.add(tabId);
+        if (tabId !== undefined) {
+          this.attached.add(tabId);
+          this.handedOff.delete(tabId);
+        }
         return {};
       case "debugger.detach":
         if (tabId !== undefined) this.attached.delete(tabId);
+        if (tabId !== undefined && params.keep === true) this.handedOff.add(tabId);
         if (params.keep !== true && tabId !== undefined) {
           this.emit("debugger.detached", { tabId, reason: "detached" });
         } else if (tabId !== undefined) {
@@ -291,6 +299,12 @@ export class FakeBrowser {
           return { __error: "Debugger is not attached to the tab." };
         }
         const cdp = String(params.method ?? "");
+        await this.beforeCdp?.(cdp);
+        // Mirrors the worker: a handed-off tab answers no CDP at all, including a
+        // command the relay issued before the handoff began.
+        if (this.handedOff.has(tabId)) {
+          return { __error: "The tab is with the person." };
+        }
         if (cdp === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
         if (cdp === "Page.createIsolatedWorld") return { executionContextId: 1 };
         if (cdp === "Runtime.evaluate") {
