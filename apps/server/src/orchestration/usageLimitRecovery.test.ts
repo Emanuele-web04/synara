@@ -25,6 +25,7 @@ const RESET = "2026-10-31T11:00:00.000Z";
 const THREAD_ID = ThreadId.makeUnsafe("limited-thread");
 const TURN_ID = TurnId.makeUnsafe("failed-turn");
 const PROJECT_ID = ProjectId.makeUnsafe("limited-project");
+const TARGET_PROJECT_ID = ProjectId.makeUnsafe("limited-target-project");
 type Event = Omit<OrchestrationEvent, "sequence">;
 
 function recovery(patch: Partial<UsageLimitRecovery> = {}): UsageLimitRecovery {
@@ -52,6 +53,16 @@ function readModel(patch: Partial<OrchestrationThread> = {}): OrchestrationReadM
         id: PROJECT_ID,
         title: "Project",
         workspaceRoot: "/tmp/usage-limit-recovery-project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: START,
+        updatedAt: NOW,
+        deletedAt: null,
+      },
+      {
+        id: TARGET_PROJECT_ID,
+        title: "Target project",
+        workspaceRoot: "/tmp/usage-limit-recovery-target-project",
         defaultModelSelection: null,
         scripts: [],
         createdAt: START,
@@ -446,6 +457,7 @@ describe("usage-limit recovery command ownership", () => {
       "model",
       { type: "thread.meta.update", modelSelection: { provider: "codex", model: "gpt-5.4" } },
     ],
+    ["project move", { type: "thread.meta.update", projectId: TARGET_PROJECT_ID }],
     ["goal edit", { type: "thread.meta.update", goal: "A deliberate replacement objective" }],
     ["pause", { type: "thread.meta.update", goalPaused: true }],
     ["archive", { type: "thread.archive" }],

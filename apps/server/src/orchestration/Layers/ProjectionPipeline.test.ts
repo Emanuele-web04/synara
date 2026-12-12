@@ -389,6 +389,61 @@ it.layer(BaseTestLayer)("OrchestrationProjectionPipeline", (it) => {
     }),
   );
 
+  it.effect("projects thread project moves into projection rows", () =>
+    Effect.gen(function* () {
+      const projectionPipeline = yield* OrchestrationProjectionPipeline;
+      const eventStore = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-11-13T09:00:00.000Z";
+      const sourceProjectId = ProjectId.makeUnsafe("project-move-source");
+      const targetProjectId = ProjectId.makeUnsafe("project-move-target");
+      const threadId = ThreadId.makeUnsafe("thread-move-project");
+
+      yield* eventStore.append({
+        type: "project.created",
+        ...envelope("evt-move-project-source", "cmd-move-project-source"),
+        ...projectCreated(sourceProjectId, "Source", "/tmp/project-move-source", now),
+      });
+      yield* eventStore.append({
+        type: "project.created",
+        ...envelope("evt-move-project-target", "cmd-move-project-target"),
+        ...projectCreated(targetProjectId, "Target", "/tmp/project-move-target", now),
+      });
+      yield* eventStore.append({
+        type: "thread.created",
+        ...envelope("evt-move-project-thread", "cmd-move-project-thread"),
+        ...threadCreated(
+          threadId,
+          sourceProjectId,
+          "Move me",
+          { provider: "codex", model: "gpt-5-codex" },
+          now,
+        ),
+      });
+      yield* eventStore.append({
+        type: "thread.meta-updated",
+        ...envelope("evt-move-project-meta", "cmd-move-project-meta"),
+        aggregateKind: "thread",
+        aggregateId: threadId,
+        occurredAt: "2026-11-13T09:01:00.000Z",
+        payload: {
+          threadId,
+          projectId: targetProjectId,
+          updatedAt: "2026-11-13T09:01:00.000Z",
+        },
+      });
+
+      yield* projectionPipeline.bootstrap;
+
+      const rows = yield* sql<{ readonly projectId: string }>`
+        SELECT project_id AS "projectId"
+        FROM projection_threads
+        WHERE thread_id = ${threadId}
+      `;
+      assert.deepEqual(rows, [{ projectId: targetProjectId }]);
+    }),
+  );
+
   it.effect("projects PR links and replays legacy lastKnownPr events as a single legacy link", () =>
     Effect.gen(function* () {
       const projectionPipeline = yield* OrchestrationProjectionPipeline;
