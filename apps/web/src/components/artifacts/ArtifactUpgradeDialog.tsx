@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { GlobeIcon, LinkIcon, LockIcon } from "~/lib/icons";
-import { cn } from "~/lib/utils";
-import { AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME } from "../AnnouncementBackdrop";
+import { AnnouncementBackdrop } from "../AnnouncementBackdrop";
 import { FeatureAnnouncementPopup } from "../AnnouncementSheet";
 import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { Button } from "../ui/button";
@@ -34,6 +33,17 @@ export function ArtifactUpgradeDialog({ disabled }: { disabled: boolean }) {
   );
 }
 
+const reportBlue = {
+  light: "#a5b4fa",
+  accent: "#405ae7",
+  deep: "#2133a3",
+  waveStart: "#809bff",
+  waveEnd: "#3049cd",
+  glow: "#dfe5ff",
+  highlight: "#f0f3ff",
+  shadow: "#203bbf",
+};
+
 // A decorative website and link. Keep user documents and scripts out of the billing UI.
 function ArtifactWebsiteHero() {
   return (
@@ -41,10 +51,8 @@ function ArtifactWebsiteHero() {
       data-testid="artifact-website-hero"
       className="absolute inset-0 flex select-none items-center justify-center"
     >
-      <AnnouncementBackdrop />
-      <div
-        className={cn("relative -translate-y-2 w-[288px] max-w-[80%]", DEVICE_SHADOW_CLASS_NAME)}
-      >
+      <AnnouncementBackdrop colors={reportBlue} />
+      <div className="relative -translate-y-2 w-[288px] max-w-[80%] drop-shadow-[0_18px_22px_rgba(16,31,116,0.35)]">
         <div className="overflow-hidden rounded-2xl bg-background">
           <div className="flex h-8 items-center gap-1 border-b border-border/60 px-3">
             <span className="size-1.5 rounded-full bg-foreground/25" />
@@ -60,8 +68,12 @@ function ArtifactWebsiteHero() {
                 {[100, 74, 51, 32].map((width, index) => (
                   <div className="h-1.5 rounded-full bg-muted" key={width}>
                     <div
-                      className="h-full rounded-full bg-indigo-500"
-                      style={{ width: width + "%", opacity: 1 - index * 0.18 }}
+                      className="h-full rounded-full"
+                      style={{
+                        width: width + "%",
+                        backgroundColor: reportBlue.accent,
+                        opacity: 1 - index * 0.18,
+                      }}
                     />
                   </div>
                 ))}
@@ -75,7 +87,7 @@ function ArtifactWebsiteHero() {
                 r="32"
                 strokeDasharray="133 202"
                 transform="rotate(-90 40 40)"
-                className="stroke-indigo-500"
+                stroke={reportBlue.accent}
               />
               <circle
                 cx="40"
@@ -83,7 +95,7 @@ function ArtifactWebsiteHero() {
                 r="32"
                 strokeDasharray="38 202"
                 transform="rotate(154 40 40)"
-                className="stroke-indigo-300"
+                stroke={reportBlue.light}
               />
             </svg>
           </div>
@@ -93,7 +105,7 @@ function ArtifactWebsiteHero() {
           <span dir="ltr" className="truncate">
             artifacts.trysynara.com
           </span>
-          <LinkIcon className="size-4 shrink-0 text-indigo-500" />
+          <LinkIcon className="size-4 shrink-0" style={{ color: reportBlue.accent }} />
         </div>
       </div>
     </div>
