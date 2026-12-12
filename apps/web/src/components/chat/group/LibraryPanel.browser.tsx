@@ -149,6 +149,36 @@ describe("LibraryPanel", () => {
     });
   });
 
+  it("keeps the search results and loaded pages when the library refreshes", async () => {
+    harness.rootEntries = [dirEntry("Reports")];
+    const { container } = await renderPanel();
+    await expect.element(page.getByText("Reports", { exact: true })).toBeVisible();
+    // Files are renamed on disk before the refresh, so refreshed rows are told apart.
+    let name = "Guide";
+    harness.api.projectAgent.library.list.mockImplementation(
+      async (input: { query?: string; cursor?: number }) => {
+        const file = `${name}.${input.cursor ? "txt" : "md"}`;
+        return {
+          root: "/library",
+          entries: input.query ? [fileEntry(file, `Reports/${file}`)] : [...harness.rootEntries],
+          nextCursor: input.cursor ? null : 1,
+          truncated: false,
+        };
+      },
+    );
+    const search = container.querySelector("input:not([type=file])")!;
+    await page.elementLocator(search).fill("Guide");
+    await page.getByRole("button", { name: "Load more results" }).click();
+    await expect.element(page.getByText("Guide.txt", { exact: true })).toBeVisible();
+
+    name = "Guide v2";
+    // The window regaining focus reloads the listing, which re-runs the search.
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByText("Guide v2.md", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Guide v2.txt", { exact: true })).toBeVisible();
+    expect(page.getByText("Guide.txt", { exact: true }).query()).toBeNull();
+  });
+
   it("lists entries and toggles between list and grid views", async () => {
     harness.rootEntries = [dirEntry("Artifacts"), fileEntry("note.md")];
     const { container } = await renderPanel();

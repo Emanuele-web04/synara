@@ -19,6 +19,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { mergeHubWorkItems } from "./hubWorkItems";
 import { readNativeApi } from "~/nativeApi";
 import {
+  appendActivityPage,
+  mergeReloadedActivityPage,
   projectAgentOverviewWithConfig,
   projectAgentOverviewConfigured,
 } from "./projectAgentOverview.logic";
@@ -186,12 +188,7 @@ export function useProjectAgent(input: {
             if (!current()) return;
             setActivity((previous) =>
               changes.has("activity-appended")
-                ? [
-                    ...previous.filter(
-                      (entry) => !page.activity.some((row) => row.id === entry.id),
-                    ),
-                    ...page.activity,
-                  ]
+                ? mergeReloadedActivityPage(previous, page.activity)
                 : page.activity,
             );
             setActivityCursor(page.nextCursor);
@@ -773,7 +770,7 @@ export function useProjectAgent(input: {
     if (!isCurrent() || !api?.projectAgent || !projectId || !activityCursor) return;
     const page = await api.projectAgent.listActivity({ projectId, cursor: activityCursor });
     if (!isCurrent() || projectIdRef.current !== projectId) return;
-    setActivity((current) => [...current, ...page.activity]);
+    setActivity((current) => appendActivityPage(current, page.activity));
     setActivityCursor(page.nextCursor);
   }, [activityCursor, isCurrent]);
 

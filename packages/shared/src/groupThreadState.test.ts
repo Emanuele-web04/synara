@@ -45,6 +45,26 @@ describe("resolveGroupThreadState", () => {
     ).toBe("resolved");
   });
 
+  it("resolves a finished task whose thread only carries an old error or flag", () => {
+    for (const status of ["done", "cancelled"]) {
+      expect(
+        resolveGroupThreadState({
+          ...baseInput({ session: { status: "error" } }),
+          task: { status },
+        }),
+      ).toBe("resolved");
+      expect(resolveGroupThreadState({ ...baseInput({ needsYou: true }), task: { status } })).toBe(
+        "resolved",
+      );
+    }
+    expect(
+      resolveGroupThreadState({
+        ...baseInput({ session: { status: "error" } }),
+        task: { status: "in_progress" },
+      }),
+    ).toBe("waiting");
+  });
+
   it("resolves done or cancelled tasks", () => {
     expect(resolveGroupThreadState({ ...baseInput({}), task: { status: "done" } })).toBe(
       "resolved",
