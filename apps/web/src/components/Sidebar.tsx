@@ -5213,6 +5213,7 @@ export default function Sidebar() {
             : section === undefined ||
               section === "studio" ||
               (!allProjects &&
+                section === "projects" &&
                 (remoteProjectSpaces.get(
                   checkoutKey({ environmentId, projectId: thread.projectId }),
                 ) ?? null) !== activeSpaceId))
