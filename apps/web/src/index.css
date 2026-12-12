@@ -284,11 +284,7 @@
      their titles and actions, now on the shell band above the block. */
   [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 97%, black);
-    --app-rail-panel-background: color-mix(
-      in srgb,
-      var(--color-background-surface) 98%,
-      var(--foreground)
-    );
+    --app-rail-panel-background: var(--color-background-surface);
     --app-rail-shell-background: color-mix(
       in srgb,
       var(--app-rail-shell-tone) var(--app-rail-shell-opacity, 100%),
@@ -305,6 +301,7 @@
 
   .dark [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 95%, white);
+    --app-rail-panel-background: color-mix(in srgb, var(--color-background-surface) 98.3%, white);
     --app-rail-inset-border: color-mix(in srgb, white 9%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, white 18%, transparent);
   }
