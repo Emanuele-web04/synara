@@ -26,9 +26,9 @@ import {
  * trigger and a plain button row are visually identical.
  */
 export const ENVIRONMENT_ROW_CLASS_NAME = cn(
-  "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left",
+  "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left pointer-coarse:min-h-11",
   "text-ui font-normal text-[var(--color-text-foreground)]",
-  "outline-none",
+  "outline-none motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
   ELEVATED_HOVER_SURFACE_CLASS_NAME,
   "focus-visible:bg-[var(--color-background-elevated-secondary)]",
   "disabled:pointer-events-none disabled:opacity-50",
@@ -43,9 +43,29 @@ export function EnvironmentRowChevron({ className }: { className?: string }) {
   return <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 opacity-60", className)} />;
 }
 
-/** Top-of-card title (e.g. "Environment"). */
-export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
-  return <p className={ENVIRONMENT_PANEL_TITLE_CLASS_NAME}>{children}</p>;
+/** Shared title and trailing actions for the three chat side panels. */
+export function EnvironmentPanelHeader({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-8 shrink-0 items-center gap-2 ps-2 pointer-coarse:min-h-11",
+        className,
+      )}
+    >
+      <p className={cn(ENVIRONMENT_PANEL_TITLE_CLASS_NAME, "min-w-0 truncate")}>{title}</p>
+      <div className="ms-auto flex shrink-0 items-center gap-1 pointer-coarse:gap-2">
+        {children}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -54,7 +74,7 @@ export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
  * leaves a doubled or dangling rule.
  */
 export function EnvironmentSectionDivider() {
-  return <div className="my-1 border-t border-[color:var(--color-border-light)]" />;
+  return <div className="mx-2 my-1 border-t border-[color:var(--color-border-light)]" />;
 }
 
 /** Small muted label that introduces a group of rows (e.g. "Editor", "Recap"). */
@@ -73,7 +93,7 @@ export function EnvironmentLabeledSection({
   return (
     <>
       <EnvironmentSectionDivider />
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col">
         <EnvironmentSectionLabel>{label}</EnvironmentSectionLabel>
         {children}
       </div>
@@ -102,12 +122,7 @@ export function EnvironmentCollapsibleSection({
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
       <CollapsibleTrigger
-        className={cn(
-          "group/section flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left",
-          "outline-none",
-          ELEVATED_HOVER_SURFACE_CLASS_NAME,
-          "focus-visible:bg-[var(--color-background-elevated-secondary)]",
-        )}
+        className={cn(ENVIRONMENT_ROW_CLASS_NAME, "group/section justify-between")}
       >
         <span className={cn(ENVIRONMENT_PANEL_SECTION_LABEL_INLINE_CLASS_NAME, "min-w-0 truncate")}>
           {label}
