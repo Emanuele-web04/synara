@@ -2026,15 +2026,17 @@ const make = Effect.gen(function* () {
 
   /**
    * What `userStoppedTurns` found per interrupted turn (`threadId` NUL `turnId`): when the user
-   * pressed Stop, or null when they did not. A user's Stop is projected before the turn it
-   * interrupts ends, and an interrupted turn never runs again, so the answer cannot change once
-   * read. Remembering it keeps every sweep and every turn's context from reloading the whole
-   * thread for a turn already looked at. Bounded; a restart reads each turn once more.
+   * pressed Stop, or null when they did not, for the run that ended at `endedAt`. A user's Stop is
+   * projected before the turn it interrupts ends, so the answer holds for as long as the turn
+   * stays ended at that time. Live reconciliation can reopen an interrupted turn, and the user
+   * can then stop it: it ends again at a later time, and that run is read afresh. Remembering it
+   * keeps every sweep and every turn's context from reloading the whole thread for a turn
+   * already looked at. Bounded; a restart reads each turn once more.
    */
-  const settledTurnStops = new Map<string, string | null>();
-  const rememberSettledTurnStop = (key: string, stoppedAt: string | null) => {
+  const settledTurnStops = new Map<string, { endedAt: string; stoppedAt: string | null }>();
+  const rememberSettledTurnStop = (key: string, endedAt: string, stoppedAt: string | null) => {
     settledTurnStops.delete(key);
-    settledTurnStops.set(key, stoppedAt);
+    settledTurnStops.set(key, { endedAt, stoppedAt });
     if (settledTurnStops.size > SETTLED_TURN_STOPS_MAX) {
       const oldest = settledTurnStops.keys().next();
       if (!oldest.done) settledTurnStops.delete(oldest.value);
@@ -2042,24 +2044,25 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * When the user pressed Stop on each of `turnIds` in `threadId`, from the thread's projected
-   * activities (so it holds after a restart or a replay). Only for turns that ended interrupted:
-   * a turn that ended on its own needs no look, and the answer for one that was interrupted is
-   * remembered, so its thread is read once.
+   * When the user pressed Stop on each of `turns` (turn id to the time it ended) in `threadId`,
+   * from the thread's projected activities (so it holds after a restart or a replay). Only for
+   * turns that ended interrupted: a turn that ended on its own needs no look, and the answer for
+   * one that was interrupted is remembered for that ending, so its thread is read once. A turn
+   * with no recorded end is read every time.
    */
-  const userStoppedTurns = (threadId: ThreadId, turnIds: ReadonlySet<string>) =>
+  const userStoppedTurns = (threadId: ThreadId, turns: ReadonlyMap<string, string | null>) =>
     Effect.gen(function* () {
       const stopped = new Map<string, string>();
-      const unread = new Set<string>();
-      for (const turnId of turnIds) {
+      const unread = new Map<string, string | null>();
+      for (const [turnId, endedAt] of turns) {
         const key = `${threadId}\u0000${turnId}`;
         const known = settledTurnStops.get(key);
-        if (known === undefined) {
-          unread.add(turnId);
+        if (known === undefined || endedAt === null || known.endedAt !== endedAt) {
+          unread.set(turnId, endedAt);
           continue;
         }
-        rememberSettledTurnStop(key, known);
-        if (known !== null) stopped.set(turnId, known);
+        rememberSettledTurnStop(key, known.endedAt, known.stoppedAt);
+        if (known.stoppedAt !== null) stopped.set(turnId, known.stoppedAt);
       }
       if (unread.size === 0) return stopped;
       // A failed or empty read remembers nothing: the next call looks again.
@@ -2074,9 +2077,11 @@ const make = Effect.gen(function* () {
           found.set(turnId, activity.createdAt);
         }
       }
-      for (const turnId of unread) {
+      for (const [turnId, endedAt] of unread) {
         const stoppedAt = found.get(turnId) ?? null;
-        rememberSettledTurnStop(`${threadId}\u0000${turnId}`, stoppedAt);
+        if (endedAt !== null) {
+          rememberSettledTurnStop(`${threadId}\u0000${turnId}`, endedAt, stoppedAt);
+        }
         if (stoppedAt !== null) stopped.set(turnId, stoppedAt);
       }
       return stopped;
@@ -2142,7 +2147,7 @@ const make = Effect.gen(function* () {
         }
         const stoppedAt = (yield* userStoppedTurns(
           item.workerThreadId,
-          new Set([latest.turnId]),
+          new Map([[latest.turnId, latest.completedAt]]),
         )).get(latest.turnId);
         if (stoppedAt === undefined) continue;
         stopped.add(item.id);
@@ -2170,12 +2175,12 @@ const make = Effect.gen(function* () {
       const stopped = yield* stoppedOwnItems(items, nowMs);
       const stoppedRecapTurns = yield* userStoppedTurns(
         mate.threadId,
-        new Set(
+        new Map(
           turns.flatMap((turn) =>
             turn.turnId !== null &&
             turn.state === "interrupted" &&
             turn.pendingMessageId?.startsWith(OWN_RECAP_MESSAGE_PREFIX) === true
-              ? [turn.turnId]
+              ? [[turn.turnId, turn.completedAt] as const]
               : [],
           ),
         ),

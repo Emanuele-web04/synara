@@ -2954,6 +2954,32 @@ it.effect("a worker turn stopped by something else is looked up once, not on eve
   }).pipe(Effect.provide(makeLayer(world)));
 });
 
+it.effect("a Stop on a turn that was reopened after an earlier look is still found", () => {
+  const world = makeWorld();
+  return Effect.gen(function* () {
+    yield* seed;
+    frontendRequest(world);
+    yield* submitOwnTasks([ownTask("work-a", 0, "turn-fe", "idle", 5)]);
+    // Interrupted by something other than the user, and looked at once.
+    workerTurn(world, "work-a", "interrupted", 8);
+    const mates = yield* MateService;
+    const hub = yield* HubWorkRepository;
+    yield* mates.evaluateOwnTasks();
+    assert.isUndefined((yield* hub.get("work-a"))?.recapSettledAt);
+
+    // Live reconciliation reopens the same turn; the user then stops it, so it ends again later.
+    const workerThreadId = ThreadId.makeUnsafe("worker-work-a");
+    const shell = world.shells.get(workerThreadId)!;
+    world.shells.set(workerThreadId, {
+      ...shell,
+      latestTurn: { ...shell.latestTurn!, completedAt: minutesAgo(6) },
+    });
+    userStop(world, workerThreadId, "turn-work-a-8", 6);
+    yield* mates.evaluateOwnTasks();
+    assert.isDefined((yield* hub.get("work-a"))?.recapSettledAt);
+  }).pipe(Effect.provide(makeLayer(world)));
+});
+
 it.effect("a Stop pressed in the task's own chat counts too, until its worker runs again", () => {
   const world = makeWorld();
   return Effect.gen(function* () {
