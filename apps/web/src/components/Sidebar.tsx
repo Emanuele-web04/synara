@@ -1455,7 +1455,7 @@ function renderListSectionHeader(
     <div className="group/project-header relative my-1">
       <div
         className={cn(
-          "flex h-7 w-full min-w-0 items-center px-2 py-0.5 pr-[4.75rem]",
+          "flex min-h-8 w-full min-w-0 items-center pl-2 pr-[4.75rem]",
           SIDEBAR_SECTION_LABEL_CLASS_NAME,
         )}
       >
@@ -6324,10 +6324,10 @@ export default function Sidebar() {
     }
     return (
       <div className="mb-3">
-        <div className="my-1 flex items-center justify-between px-2 py-1">
+        <div className="my-1 flex min-h-8 items-center px-2">
           <span className={SIDEBAR_SECTION_LABEL_CLASS_NAME}>{t("common:app_pinned")}</span>
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0">
           {visiblePinnedEntries.map((entry) => renderPinnedThreadRow(entry.thread, entry))}
           {remotePinnedThreads.map((entry) => (
             <WorkspaceThreadRow
@@ -6543,7 +6543,7 @@ export default function Sidebar() {
             className={cn(
               SIDEBAR_HEADER_ROW_CLASS_NAME,
               // Metadata and shortcut hints occupy their actual width in the flex row.
-              "relative gap-1.5 pr-2 transition-colors",
+              "relative pr-2 transition-colors",
               isActive
                 ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
                 : cn(
@@ -7265,8 +7265,8 @@ export default function Sidebar() {
   function renderRailSpacesPanel() {
     if (railSpacesProject && railSpacesProjectSidebarData) {
       return (
-        <SidebarGroup className="px-1.5 py-1.5">
-          <div className="my-1 flex h-7 min-w-0 items-center gap-1.5 ps-1 pe-1.5">
+        <SidebarGroup className="px-2 py-1">
+          <div className="my-1 flex min-h-8 min-w-0 items-center gap-2 ps-1 pe-2">
             <SidebarIconButton
               icon={BackArrowIcon}
               label={t("workspace:backToSpaces")}
@@ -8603,7 +8603,14 @@ export default function Sidebar() {
             ref={setSidebarContentElement}
             // SynMate's panel scrolls its own mate list and keeps New mate / Stop all at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
+            className={cn(
+              "gap-0 font-system-ui",
+              !isOnSettings &&
+                !showRailMatesPanel &&
+                !showRailAutomationsPanel &&
+                "[--app-density-row-height:calc(2rem*var(--density-scale,1))] pointer-coarse:[--app-density-row-height:calc(2.75rem*var(--density-scale,1))]",
+              showRailMatesPanel && "h-full",
+            )}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
@@ -8674,7 +8681,7 @@ export default function Sidebar() {
                     onSelectView={handleSidebarViewChange}
                     onPrewarmView={prewarmSidebarViewTarget}
                   />
-                  <div className="ml-auto flex items-center gap-1.5">
+                  <div className="ml-auto flex items-center gap-2">
                     <SidebarIconButton
                       icon={SearchIcon}
                       label={t("workspace:primaryActions_search")}
@@ -8705,11 +8712,8 @@ export default function Sidebar() {
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
                   {/* Primary sidebar actions stay limited to features we currently ship. */}
                   {!isOnGroups ? (
-                    <SidebarGroup
-                      className="px-1.5 pt-1 pb-1.5"
-                      onContextMenu={handleNavContextMenu}
-                    >
-                      <SidebarMenu className="gap-0.5">
+                    <SidebarGroup className="px-2 pt-1 pb-2" onContextMenu={handleNavContextMenu}>
+                      <SidebarMenu className="gap-0">
                         {panelSidebarNavIds.map((id) => {
                           const item = sidebarNavDescriptors[id];
                           return (
@@ -8753,7 +8757,7 @@ export default function Sidebar() {
                       onProjectContextMenu={handleProjectContextMenu}
                     />
                   ) : activityViewEnabled ? (
-                    <SidebarGroup className="px-1.5 py-1.5">
+                    <SidebarGroup className="px-2 py-1">
                       <SidebarActivityView
                         threads={activityThreads}
                         projectById={activityProjectById}
@@ -8956,7 +8960,7 @@ export default function Sidebar() {
             chatsSectionVisible ? (
               // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
               // animates in step with the keyed surface wrapper above.
-              <SidebarGroup className="sidebar-surface-enter px-1.5 pt-1 pb-2">
+              <SidebarGroup className="sidebar-surface-enter px-2 pt-1 pb-2">
                 <div className="group/collapsible">
                   <div className="group/project-header relative">
                     <SidebarMenuButton
@@ -8976,7 +8980,7 @@ export default function Sidebar() {
                       }}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-                        <span className="truncate font-system-ui text-ui font-normal text-muted-foreground">
+                        <span className={cn("truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
                           {t("workspace:general_chats")}
                         </span>
                         <DisclosureChevron
@@ -9005,10 +9009,18 @@ export default function Sidebar() {
                     </SidebarSectionToolbar>
                   </div>
 
-                  <div className={cn(disclosureShellClassName(chatSectionExpanded), "pt-1")}>
+                  <div
+                    className={cn(
+                      disclosureShellClassName(chatSectionExpanded),
+                      SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
+                    )}
+                  >
                     <div className={DISCLOSURE_INNER_CLASS}>
                       <SidebarMenu
-                        className={cn("gap-1", disclosureContentClassName(chatSectionExpanded))}
+                        className={cn(
+                          SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
+                          disclosureContentClassName(chatSectionExpanded),
+                        )}
                       >
                         {mergedChatRows.length > 0 ? (
                           renderedChatEntries.map((entry) =>
@@ -9030,7 +9042,7 @@ export default function Sidebar() {
                             ),
                           )
                         ) : (
-                          <div className="px-2 py-2 text-ui text-[var(--color-text-foreground-tertiary)]">
+                          <div className="p-2 text-ui text-muted-foreground">
                             {t("workspace:emptyStates_noChats")}
                           </div>
                         )}

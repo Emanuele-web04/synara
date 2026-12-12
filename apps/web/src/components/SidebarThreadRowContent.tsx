@@ -9,7 +9,7 @@ import { pluralize } from "~/i18n/pluralize";
 
 import { useThreadHasPendingDraft } from "../composerDraftStore";
 import { resolveThreadHandoffBadgeLabel } from "../lib/threadHandoff";
-import { SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME } from "../sidebarRowStyles";
+import { SIDEBAR_NAV_LABEL_CLASS_NAME } from "../sidebarRowStyles";
 import type { SidebarThreadSummary } from "../types";
 import { TerminalIcon } from "../lib/icons";
 import { cn } from "../lib/utils";
@@ -174,7 +174,7 @@ export function SidebarThreadRowContent({
             // Pinned rows size the title from its text so the suffix yields width first.
             "min-w-0 truncate-fade text-ui leading-5",
             variant === "pinned" ? "flex-auto" : "flex-1",
-            isActive ? "text-foreground" : SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
+            isActive ? "text-foreground" : SIDEBAR_NAV_LABEL_CLASS_NAME,
           )}
           data-testid={variant === "pinned" ? `thread-title-${thread.id}` : undefined}
         >
