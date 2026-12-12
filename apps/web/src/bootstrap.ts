@@ -1,4 +1,10 @@
-import { readExecutionContext } from "./lib/hosts/executionContext";
+// FILE: bootstrap.ts
+// Purpose: Completes synchronous renderer storage migration before any app store can hydrate.
+
+import "./storageOriginMigration";
+
+import { isElectron } from "./env";
+import { executionNamespace, readExecutionContext } from "./lib/hosts/executionContext";
 import { readWorkspaceFrame, workspaceRoute } from "./lib/hosts/workspaceFrame";
 import {
   addWorkspaceSession,
@@ -7,11 +13,6 @@ import {
 } from "./lib/hosts/workspaceSessions";
 import { clearLegacyActiveHost, readLegacyActiveHost } from "./lib/hosts/activeHost";
 import { readVerifiedControllerForRecovery } from "./lib/hosts/controllerRecovery";
-// FILE: bootstrap.ts
-// Purpose: Completes synchronous renderer storage migration before any app store can hydrate.
-
-import "./storageOriginMigration";
-
 import { migrateLocalComposerImageBlobs } from "./lib/composerImageBlobStore";
 import {
   bootstrapExecutionContext,
@@ -60,19 +61,22 @@ function preloadBootAssets(): void {
   head.append(fragment);
 }
 
-// The thread the app will open first: the remembered one when booting onto `/` (the app
-// restores it) or onto that thread's own route. Mirrors `speculativeRestoredThreadId`.
+// Start the direct chat subscription with the shell, even if the previously
+// visited chat differs. Never speculate across execution scopes or on a Space landing.
 function readStartupThreadId(): string | null {
+  const scope = window.history.state?.synaraExecution;
+  if (scope && scope !== executionNamespace()) return null;
+  const { hash, pathname, search } = window.location;
+  const [path, query] = isElectron
+    ? (hash.startsWith("#/") ? hash.slice(1) : "/").split("?", 2)
+    : [pathname, search];
+  if (!path || new URLSearchParams(query).has("space")) return null;
+  // New chat ids are UUIDs. Restrict speculative reads to this shape so static
+  // routes like /settings never open a thread stream.
+  if (/^\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(path)) return path.slice(1);
+  if (path !== "/" && path.indexOf("/", 1) !== -1) return null;
   const remembered = readSidebarUiState().lastThreadRoute?.threadId?.trim();
-  if (!remembered) return null;
-  // The desktop app uses hash history: no hash yet is the root route.
-  const usesHashHistory = !/^https?:$/.test(window.location.protocol);
-  const path = usesHashHistory
-    ? window.location.hash.startsWith("#/")
-      ? window.location.hash.slice(1).split("?")[0]
-      : "/"
-    : window.location.pathname;
-  return path === "/" || path === `/${remembered}` ? remembered : null;
+  return remembered && (path === "/" || path === `/${remembered}`) ? remembered : null;
 }
 
 if (!bootstrapSignedOutScreen()) {
@@ -83,26 +87,16 @@ if (!bootstrapSignedOutScreen()) {
         executionContextReady = true;
       });
       preloadBootAssets();
-      // Evaluate pure, stateless stylesheets and UI libraries in small yielded
-      // slices while waiting for the backend handshake so `whenBackendReady` /
-      // WebSocket connect and `import("./main")` never stall behind one big task.
-      const yieldToMain = () =>
-        new Promise<void>((resolve) => {
-          window.setTimeout(resolve, 0);
-        });
-      // Styles can load while the independent UI libraries evaluate.
+      // Let styles load alongside the stateless UI modules. Yield between modules so
+      // the backend handshake and the main import can take priority.
       void import("./bootWarmupCss").catch(() => undefined);
       void (async () => {
-        for (const warm of [() => import("./bootWarmupCore"), () => import("./bootWarmupRouter")]) {
-          if (executionContextReady) return;
-          try {
-            await warm();
-          } catch {
-            return;
-          }
-          await yieldToMain();
-        }
-      })();
+        if (executionContextReady) return;
+        await import("./bootWarmupCore");
+        if (executionContextReady) return;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        if (!executionContextReady) await import("./bootWarmupRouter");
+      })().catch(() => undefined);
       return executionContextPromise
         .then(() => {
           if (!readWorkspaceFrame()) {

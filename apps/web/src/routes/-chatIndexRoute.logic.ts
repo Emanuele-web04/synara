@@ -16,6 +16,7 @@ import { isGroupThreadRoute } from "../components/SidebarGroupsSurface.logic";
 import { resolveRestorableThreadRoute, type LastThreadRoute } from "../chatRouteRestore";
 import type { ServerWorkspacePaths } from "../lib/serverWorkspacePaths";
 import { isThreadReachableFromSpace } from "../lib/spaceNavigation";
+import type { DraftThreadState } from "../composerDraftStore";
 import type { Project } from "../types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
@@ -30,6 +31,19 @@ export interface ChatIndexLandingSpace {
   readonly spaceId: SpaceId | null;
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly workspacePaths: ServerWorkspacePaths;
+}
+
+// A restore checks only the remembered chat and, for a Space, its split panes.
+// Look those up directly instead of copying every local draft at each render.
+export function chatDraftProjects(drafts: Readonly<Record<ThreadId, DraftThreadState>>) {
+  return {
+    get(id: string) {
+      const draft = drafts[id as ThreadId];
+      return draft?.entryPoint === "chat" && draft.promotedTo === undefined
+        ? draft.projectId
+        : undefined;
+    },
+  };
 }
 
 export function resolveChatIndexRestoreRoute(input: {
@@ -57,7 +71,7 @@ export function resolveChatIndexRestoreRoute(input: {
    * lookup below never matches them — mirrors the /groups landing's draft handling so a cold
    * start on "/" can reopen an unsent draft instead of always minting a new one.
    */
-  readonly draftProjectIdByThreadId: ReadonlyMap<string, ProjectId>;
+  readonly draftProjectIdByThreadId: Pick<ReadonlyMap<string, ProjectId>, "get">;
   /**
    * Populated panes from the split named by `lastThreadRoute`. `undefined` means the current
    * client state could not resolve that split, so a Space-scoped restore must fail closed.
@@ -78,14 +92,14 @@ export function resolveChatIndexRestoreRoute(input: {
     for (const id of input.rememberedSplitViewThreadIds ?? []) candidates.add(id);
   }
   for (const threadId of candidates) {
-    if (!draftProjectIdByThreadId.has(threadId) && !input.threadIds.includes(threadId as ThreadId))
-      continue;
+    const draftProjectId = draftProjectIdByThreadId.get(threadId);
+    if (draftProjectId === undefined && !input.threadIds.includes(threadId as ThreadId)) continue;
     // Fail closed: a thread we can't classify is not restorable from "/". Summaries are built
     // from the same snapshot as threadIds, so this only ever excludes a thread if that invariant
     // breaks — and then a fresh draft beats restoring into the wrong segment.
     const threadSummary = sidebarThreadSummaryById[threadId];
     if (threadSummary && isSidechatThread(threadSummary)) continue;
-    const projectId = threadSummary?.projectId ?? draftProjectIdByThreadId.get(threadId);
+    const projectId = threadSummary?.projectId ?? draftProjectId;
     if (projectId === undefined) continue;
     // Hub members belong to Hubs even when their project is a linked repository;
     // restoring one from "/" would silently
