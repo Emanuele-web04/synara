@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Paired phones manage connectors.** From the Connectors tab, a paired iPhone or iPad can add a remote connector from the catalog or by a URL it enters, reconnect it and remove it, when the computer's sign-in redirect URL is loopback. A connector whose server needs no sign-in connects right away, with no confirmation on the computer; check Settings → Connectors there to see or remove it. Stdio connectors and connector proposals stay on the computer. [#2542](https://github.com/Emanuele-web04/synara/pull/2542)
+
 ### Changed
 
 - **⌘S toggles the sidebar.** On Windows and Linux the chord is Ctrl+S. While the in-app code editor has focus it still saves the file, a focused terminal on Windows and Linux keeps Ctrl+S for the shell, and ⌘B toggles the sidebar everywhere.
