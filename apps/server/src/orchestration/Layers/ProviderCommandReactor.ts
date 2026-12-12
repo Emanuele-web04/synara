@@ -92,6 +92,7 @@ import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../commandInvariants.ts";
 import { resolveExecutionWorkingDirectory, resolveWslWorkspace } from "@synara/shared/wslBridge";
 import {
   formatProviderDeliveryBlockDetail,
+  matchesProviderDeliveryBlockDetail,
   PROVIDER_DELIVERY_BLOCK_SUMMARY,
 } from "@synara/shared/providerDeliveryBlock";
 import { buildStalePendingRequestFailureDetail } from "@synara/shared/threadSummary";
@@ -5899,10 +5900,12 @@ const make = Effect.gen(function* () {
                   failure instanceof ProviderAdapterValidationError &&
                   failure.operation === "startClaudeCompaction.cancelled";
                 const detail = Cause.pretty(cause);
-                const rejectedNativeSubagentSteer =
-                  (thread.creationSource === "provider_native" ||
-                    thread.id.startsWith("subagent:")) &&
+                const rejected =
                   classifyProviderAttemptOutcome(Exit.failCause(cause))._tag === "rejected";
+                const rejectedNativeSubagentSteer =
+                  rejected &&
+                  (thread.creationSource === "provider_native" ||
+                    thread.id.startsWith("subagent:"));
                 const failedAntigravitySteer =
                   isNativeSteer && liveSession?.provider === "antigravity";
                 if (event.payload.initialGoalStartedAt !== undefined) {
@@ -5921,9 +5924,7 @@ const make = Effect.gen(function* () {
                     detail: rejectedNativeSubagentSteer
                       ? `Your message was not sent to the subagent. ${failure instanceof Error ? failure.message : detail}`
                       : detail,
-                    ...(rejectedNativeSubagentSteer || failedAntigravitySteer
-                      ? { messageId: message.id }
-                      : {}),
+                    ...(rejected || failedAntigravitySteer ? { messageId: message.id } : {}),
                     turnId: null,
                     createdAt: event.payload.createdAt,
                   });
@@ -6362,6 +6363,7 @@ const make = Effect.gen(function* () {
           eventSequence: attempt.compactionResponseEventSequence,
           expectedState: delivery.value.state,
           outcome: "accepted",
+          replaySkipped: false,
           reconciledBy: "claude-compaction-terminal",
           note: "The matching native compaction terminal event confirms that the operation was accepted.",
         });
@@ -10092,15 +10094,16 @@ const make = Effect.gen(function* () {
       );
     };
 
-    // The "Unblock thread" action only renders for the block-detail contract.
-    // Merge its current reason over the durable session without flattening a
-    // live turn, and lose the conditional write if another session moved on.
+    // Preserve live turns and lose the conditional write if the session moved on.
     const surfaceQuarantinedThreadBlock = Effect.fnUntraced(function* (input: {
       readonly threadId: ThreadId;
       readonly detail: string;
     }) {
       if (!(yield* resolveThreadShell(input.threadId))) return;
-      const detail = formatProviderDeliveryBlockDetail(input.detail);
+      const detail = sanitizeUserFacingErrorMessage(
+        formatProviderDeliveryBlockDetail(input.detail),
+        PROVIDER_DELIVERY_BLOCK_SUMMARY,
+      );
       const session = yield* readLatestThreadSession(input.threadId);
       const createdAt = new Date().toISOString();
       if (session === null) {
@@ -10224,7 +10227,10 @@ const make = Effect.gen(function* () {
             threadId: event.payload.threadId,
             kind: "provider.turn.start.failed",
             summary: PROVIDER_DELIVERY_BLOCK_SUMMARY,
-            detail: `The message was not sent to the provider. Blocking failure: ${blockerDetail}`,
+            detail:
+              "The message was not sent to the provider. Check the previous message before sending this one.",
+            messageId: event.payload.messageId,
+            settlementStatus: "retryable",
             turnId: null,
             createdAt,
           });
@@ -10953,6 +10959,7 @@ const make = Effect.gen(function* () {
     });
 
     const resumeRetryableDelivery = Effect.fnUntraced(function* (input: {
+      readonly replaySkipped?: boolean;
       readonly eventSequence: number;
       readonly threadId: string;
     }) {
@@ -10966,6 +10973,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* processClaimedProviderIntentWithRecovery(event);
+      if (!input.replaySkipped) return;
       const delivery = yield* deliveryRepository.getDelivery({
         consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
         eventSequence: input.eventSequence,
@@ -10994,7 +11002,9 @@ const make = Effect.gen(function* () {
               if (
                 Option.isNone(delivery) ||
                 delivery.value.threadId !== input.threadId ||
-                delivery.value.state !== input.expectedState
+                delivery.value.state !== input.expectedState ||
+                (input.expectedAttemptCount !== undefined &&
+                  delivery.value.attemptCount !== input.expectedAttemptCount)
               )
                 return null;
               const reconciledEvent = yield* readProviderIntentEvent(input.eventSequence);
@@ -11024,6 +11034,7 @@ const make = Effect.gen(function* () {
                 eventSequence: input.eventSequence,
                 threadId: input.threadId,
                 expectedState: input.expectedState,
+                expectedAttemptCount: delivery.value.attemptCount,
                 outcome: input.outcome,
                 reconciledBy: input.reconciledBy,
                 ...(input.note === undefined ? {} : { note: input.note }),
@@ -11061,6 +11072,10 @@ const make = Effect.gen(function* () {
               }
 
               if (input.outcome === "safe_retry") {
+                const retry = resumeRetryableDelivery({
+                  ...input,
+                  replaySkipped: input.replaySkipped !== false,
+                });
                 if (reconciledEvent.type === "thread.claude-cache-response-requested") {
                   const previousWorker = pendingClaudeCacheResponses.get(input.eventSequence);
                   if (previousWorker)
@@ -11069,12 +11084,10 @@ const make = Effect.gen(function* () {
                   awaitCacheRetry = Deferred.await(settled);
                   yield* runClaudeCacheResponseDelivery(
                     reconciledEvent,
-                    resumeRetryableDelivery(input).pipe(
-                      Effect.onExit((exit) => Deferred.done(settled, exit)),
-                    ),
+                    retry.pipe(Effect.onExit((exit) => Deferred.done(settled, exit))),
                   ).pipe(Scope.provide(providerIntentScope));
                 } else {
-                  yield* resumeRetryableDelivery(input);
+                  yield* retry;
                 }
               } else {
                 quarantinedThreads.delete(input.threadId);
@@ -11086,7 +11099,7 @@ const make = Effect.gen(function* () {
                   currentReview?.reviewId !== reconciledEvent.payload.review.reviewId;
                 // Settling a cancelled control is not permission to retry other
                 // sends that were rejected while this thread was quarantined.
-                if (!revokedCompaction) {
+                if (!revokedCompaction && input.replaySkipped !== false) {
                   yield* replayQuarantinedThreadSideEffects({
                     threadId: input.threadId,
                     afterSequence: input.eventSequence,
@@ -11104,12 +11117,15 @@ const make = Effect.gen(function* () {
                   });
                 } else {
                   const session = yield* readLatestThreadSession(input.threadId);
-                  const reconciledDetail = formatProviderDeliveryBlockDetail(
-                    delivery.value.lastError ?? "an earlier provider command failed",
-                  );
                   // Reconciliation only owns this block's error. A replay or
                   // another session writer may already have supplied a newer one.
-                  if (session?.lastError === reconciledDetail) {
+                  if (
+                    session &&
+                    matchesProviderDeliveryBlockDetail(
+                      session.lastError,
+                      delivery.value.lastError ?? "an earlier provider command failed",
+                    )
+                  ) {
                     const createdAt = new Date().toISOString();
                     yield* setThreadSession({
                       threadId: input.threadId,
@@ -11244,6 +11260,76 @@ const make = Effect.gen(function* () {
         );
     });
 
+    // Older Antigravity builds journaled a timeout creating the first ACP
+    // session as uncertain. The prompt is sent only after session/new returns.
+    // Require the original fresh start, never a resume, edit, or second attempt.
+    const freshAntigravityTimeout = Effect.fnUntraced(function* (
+      blocker: ProviderBlockingDeliveryEvidence,
+    ) {
+      if (
+        blocker.eventType !== "thread.turn-start-requested" ||
+        blocker.state !== "uncertain" ||
+        blocker.attemptCount !== 1 ||
+        blocker.lastReconciliationOutcome !== null ||
+        blocker.lastReconciledAt !== null ||
+        !blocker.lastError
+      )
+        return null;
+      const [summary, ...trace] = blocker.lastError.split("\n");
+      const timeout = "ACP agent did not respond to session/new within 20s.";
+      if (
+        summary !==
+          `Error: Provider adapter request failed (antigravity) for session/start: ${timeout}` ||
+        trace.some(
+          (line) =>
+            line.trim() !== "" &&
+            !line.startsWith("    at ") &&
+            line.trim() !== `[cause]: Error: ${timeout}` &&
+            !line.startsWith("      at ") &&
+            line !== "}",
+        )
+      )
+        return null;
+      const event = yield* readOrchestrationEventAtSequence(blocker.eventSequence);
+      if (
+        event?.type !== "thread.turn-start-requested" ||
+        event.eventId !== blocker.eventId ||
+        event.payload.threadId !== blocker.threadId ||
+        event.payload.dispatchMode === "steer" ||
+        event.payload.initialGoalStartedAt !== undefined ||
+        event.payload.usageLimitRecovery !== undefined ||
+        (event.payload.dispatchOrigin ?? "user") !== "user"
+      )
+        return null;
+      const owner = yield* resolveDeliverySessionThread(blocker.threadId);
+      if (
+        owner?.id !== blocker.threadId ||
+        (event.payload.modelSelection ?? owner.modelSelection).provider !== "antigravity" ||
+        (yield* hasUnsettledProviderWork(blocker.threadId))
+      )
+        return null;
+      if (
+        providerService.hasLiveRuntimeTasks &&
+        (yield* providerService.hasLiveRuntimeTasks({ threadId: blocker.threadId }))
+      )
+        return null;
+      if (
+        providerService.listRetainedSessions &&
+        (yield* providerService.listRetainedSessions()).some(
+          (session) => session.threadId === blocker.threadId,
+        )
+      )
+        return null;
+      const previous = yield* orchestrationEngine
+        .readThreadEventsThrough(blocker.threadId, 0, blocker.eventSequence - 1, [
+          "thread.turn-start-requested",
+          "thread.message-edit-resend-requested",
+          "thread.session-set",
+        ])
+        .pipe(Stream.runHead);
+      return Option.isNone(previous) ? event : null;
+    });
+
     // Recover only proven pre-write failures, quit interrupts whose provider
     // had already stopped, and interrupts whose claim expired with an earlier
     // process. Exit-unproven failures remain quarantined.
@@ -11268,6 +11354,7 @@ const make = Effect.gen(function* () {
             ))
           )
             continue;
+          const freshStart = yield* freshAntigravityTimeout(blocker);
           const settledQuit = yield* isSettledQuitInterruptBlocker(blocker);
           // Every claim in a blocker found at startup belonged to an earlier
           // process, so an expired interrupt claim targeted a dead binding.
@@ -11283,11 +11370,10 @@ const make = Effect.gen(function* () {
             !settledQuit &&
             !expiredInterrupt &&
             !expiredSend &&
+            !freshStart &&
             !isSafeLegacyProviderBlocker(blocker.lastError)
           ) {
-            // A surviving blocker keeps the thread quarantined across the
-            // restart; without this the "Unblock thread" contract only appears
-            // after another message is skipped. Surface it once per thread.
+            // Surface unresolved delivery once, before another message is skipped.
             if (!startupRecoverySurfacedThreads.has(blocker.threadId)) {
               startupRecoverySurfacedThreads.add(blocker.threadId);
               yield* surfaceQuarantinedThreadBlock({
@@ -11310,6 +11396,7 @@ const make = Effect.gen(function* () {
             eventSequence: blocker.eventSequence,
             threadId: blocker.threadId,
             expectedState: blocker.state,
+            expectedAttemptCount: blocker.attemptCount,
             outcome: "abandon",
             reconciledBy: "system:provider-command-reactor",
             note: settledQuit
@@ -11324,7 +11411,7 @@ const make = Effect.gen(function* () {
           if (Option.isNone(reconciled)) continue;
 
           quarantinedThreads.delete(blocker.threadId);
-          if (settledQuit || expiredInterrupt || expiredSend) {
+          if (blocker.lastError !== null) {
             // Clear the block banner this blocker put on the session, and only
             // that one: an expired interrupt's banner can sit on a session in
             // any status, so leave the status alone unless it is the error the
@@ -11339,8 +11426,7 @@ const make = Effect.gen(function* () {
               session != null &&
               (session.status === "error" || expiredInterrupt || expiredSend) &&
               session.activeTurnId === null &&
-              blocker.lastError !== null &&
-              session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError)
+              matchesProviderDeliveryBlockDetail(session.lastError, blocker.lastError)
             ) {
               const createdAt = new Date().toISOString();
               yield* setThreadSession({
@@ -11361,22 +11447,35 @@ const make = Effect.gen(function* () {
               threadId: blocker.threadId,
               afterSequence: blocker.eventSequence,
             });
-            if (expiredSend || skippedPromptCount > 0) {
+            if (expiredSend || freshStart || skippedPromptCount > 0) {
               const single = skippedPromptCount === 1;
               const createdAt = new Date().toISOString();
               const skippedDetail =
                 skippedPromptCount > 0
-                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped while the thread was blocked. Resend ${single ? "it" : "them"} to continue.`
+                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped. Review before sending.`
                   : "";
               yield* appendProviderFailureActivity({
                 threadId: blocker.threadId,
                 kind: "provider.turn.start.failed",
                 summary: expiredSend
                   ? "Previous message delivery is uncertain"
-                  : "Previous messages were not sent",
+                  : freshStart
+                    ? "Message not sent"
+                    : "Previous messages were not sent",
+                ...(freshStart
+                  ? {
+                      messageId: freshStart.payload.messageId,
+                      settlementStatus: "retryable" as const,
+                    }
+                  : {}),
                 detail: (expiredSend
                   ? [EXPIRED_SEND_RECOVERY_DETAIL, skippedDetail]
-                  : [skippedDetail]
+                  : freshStart
+                    ? [
+                        "Antigravity did not finish starting. You can send this message again.",
+                        skippedDetail,
+                      ]
+                    : [skippedDetail]
                 )
                   .filter(Boolean)
                   .join(" "),
@@ -11863,6 +11962,7 @@ const make = Effect.gen(function* () {
               eventSequence: review.compactionResponseEventSequence,
               expectedState: delivery.value.state,
               outcome: "abandon",
+              replaySkipped: false,
               reconciledBy: "claude-compaction-recovery",
               note: LOST_CLAUDE_COMPACTION_ERROR,
             });

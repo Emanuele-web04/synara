@@ -1,7 +1,7 @@
 // FILE: providerDeliveryBlock.ts
 // Purpose: Single source for the "thread blocked by an earlier provider failure" message contract.
 // Layer: Shared runtime utilities
-// Exports: PROVIDER_DELIVERY_BLOCK_SUMMARY, formatProviderDeliveryBlockDetail, isProviderDeliveryBlockDetail
+import { sanitizeUserFacingErrorMessage } from "./errorMessages";
 
 /**
  * Summary the provider command reactor records when it refuses to run a command
@@ -26,5 +26,17 @@ export function isProviderDeliveryBlockDetail(detail: string | null | undefined)
   return (
     normalized === PROVIDER_DELIVERY_BLOCK_SUMMARY ||
     normalized.startsWith(PROVIDER_DELIVERY_BLOCK_DETAIL_PREFIX)
+  );
+}
+
+// Older session snapshots can contain either the full cause or its first line.
+export function matchesProviderDeliveryBlockDetail(
+  displayed: string | null | undefined,
+  reason: string,
+): boolean {
+  const full = formatProviderDeliveryBlockDetail(reason);
+  return (
+    displayed === full ||
+    displayed === sanitizeUserFacingErrorMessage(full, PROVIDER_DELIVERY_BLOCK_SUMMARY)
   );
 }

@@ -3334,6 +3334,8 @@ export type ProviderDeliveryReconciliationOutcome =
   typeof ProviderDeliveryReconciliationOutcome.Type;
 
 export const ProviderDeliveryBlockingEvidence = Schema.Struct({
+  // Older servers replay skipped work on abandonment. They omit this capability.
+  canSetAside: Schema.optional(Schema.Literal(true)),
   consumerName: Schema.String,
   eventSequence: NonNegativeInt,
   eventId: EventId,
@@ -3365,6 +3367,7 @@ export type OrchestrationListProviderDeliveryBlockersResult =
   typeof OrchestrationListProviderDeliveryBlockersResult.Type;
 
 export const OrchestrationReconcileProviderDeliveryInput = Schema.Struct({
+  expectedAttemptCount: Schema.optional(NonNegativeInt),
   eventSequence: NonNegativeInt,
   threadId: ThreadId,
   expectedState: Schema.Literals(["dead", "uncertain"]),
