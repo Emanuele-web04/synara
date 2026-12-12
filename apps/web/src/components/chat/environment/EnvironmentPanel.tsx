@@ -22,7 +22,7 @@ import type {
 } from "@synara/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode } from "react";
 
 import { useAppSettings } from "~/appSettings";
 import { SETTINGS_TARGETS } from "~/settingsNavigation";
@@ -58,7 +58,7 @@ import {
 } from "./EnvironmentAutomationsSection";
 import { EnvironmentUsageSection } from "./EnvironmentUsageSection";
 import { EnvironmentLocalServersSection } from "./EnvironmentLocalServersSection";
-import { EnvironmentPullRequestSection } from "./EnvironmentPullRequestSection";
+import { MountOnFirstOpen } from "~/components/MountOnFirstOpen";
 import { EnvironmentStudioOutputsSection } from "./EnvironmentStudioOutputsSection";
 import {
   EnvironmentSidechatsSection,
@@ -84,6 +84,12 @@ import {
 } from "./EnvironmentRow";
 import { useTranslation } from "~/i18n";
 import type { RateLimitStatus } from "~/lib/rateLimitStatus";
+
+const EnvironmentPullRequestSection = lazy(() =>
+  import("./EnvironmentPullRequestSection").then((module) => ({
+    default: module.EnvironmentPullRequestSection,
+  })),
+);
 
 // Horizontal space (px) the docked card reserves on the right edge of the chat area.
 // Mirrors the card footprint — w-72 (288px) plus the p-3 wrapper gutters — so insetting
@@ -560,16 +566,18 @@ export function EnvironmentPanel({
       ) : null}
 
       {settings.showEnvironmentPullRequest && isGitRepo && onOpenGithubRepository ? (
-        <EnvironmentPullRequestSection
-          gitCwd={gitCwd}
-          enabled={open}
-          activeThreadId={activeThreadId}
-          projectId={activeProjectId}
-          configuredRepositories={githubRepositories}
-          showDiffColors={settings.showPullRequestDiffColors}
-          onOpenUrl={onOpenGithubRepository}
-          onClose={onClose}
-        />
+        <MountOnFirstOpen open={open}>
+          <EnvironmentPullRequestSection
+            gitCwd={gitCwd}
+            enabled={open}
+            activeThreadId={activeThreadId}
+            projectId={activeProjectId}
+            configuredRepositories={githubRepositories}
+            showDiffColors={settings.showPullRequestDiffColors}
+            onOpenUrl={onOpenGithubRepository}
+            onClose={onClose}
+          />
+        </MountOnFirstOpen>
       ) : null}
 
       {isGroupChat && activeThreadId ? (
