@@ -1,4 +1,4 @@
-import { EventId, MessageId, TurnId } from "@synara/contracts";
+import { EventId, MessageId, TurnId, type OrchestrationThreadActivity } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import { resolveTurnResumeTarget, type TurnResumeMessage } from "./turnResume";
@@ -37,6 +37,40 @@ describe("resolveTurnResumeTarget", () => {
         latestTurn: { turnId, state: "completed" },
       }),
     ).toEqual({ kind: "resend", messageId: MessageId.makeUnsafe("unsent"), rejectionSequence: 12 });
+  });
+
+  // The screen must never offer a resend that the server cannot prove was never sent.
+  it("offers no resend for an unanswered request without a recorded rejection", () => {
+    expect(
+      resolveTurnResumeTarget({
+        messages: [user("first", { turnId }), assistant("reply"), user("may-have-run")],
+        latestTurn: { turnId, state: "completed" },
+      }),
+    ).toBeNull();
+  });
+
+  it("offers no resend from another message's rejection or one without a durable sequence", () => {
+    const rejection = (messageId: string, durable = true): OrchestrationThreadActivity => ({
+      id: EventId.makeUnsafe(`rejection-${messageId}-${durable}`),
+      tone: "error",
+      kind: "provider.turn.start.failed",
+      summary: "Startup failed",
+      turnId: null,
+      sequence: 12,
+      ...(durable ? { sequenceSource: "orchestration" as const } : {}),
+      createdAt: "2026-05-01T00:00:00Z",
+      payload: { messageId, settlementStatus: "retryable" },
+    });
+    const thread = {
+      messages: [user("first", { turnId }), assistant("reply"), user("unsent")],
+      latestTurn: { turnId, state: "completed" as const },
+    };
+    expect(
+      resolveTurnResumeTarget({ ...thread, activities: [rejection("other", true)] }),
+    ).toBeNull();
+    expect(
+      resolveTurnResumeTarget({ ...thread, activities: [rejection("unsent", false)] }),
+    ).toBeNull();
   });
 
   it.each(["interrupted", "error"] as const)(

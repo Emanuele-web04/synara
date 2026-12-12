@@ -38,7 +38,7 @@ import {
   type AntigravityAcpRuntimeInput,
   makeAntigravityAcpRuntime,
 } from "../acp/AntigravityAcpSupport";
-import type { AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime";
+import { acpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime";
 import { makeFakeAcpSessionRuntime } from "../acp/testing/fakeAcpSessionRuntime";
 import {
   createBoundedProcessOutput,
@@ -80,6 +80,8 @@ function makeControllableRuntime(
     readonly nativeMode?: string;
     readonly ignoredConfigUpdate?: string;
     readonly modelChanged?: (value: string) => Acp.SessionConfigOption | undefined;
+    /** Runs inside each ACP handshake, before its session result is returned. */
+    readonly handshake?: (attempt: number) => Effect.Effect<void, AcpErrors.AcpRequestError>;
   } = {},
 ) {
   const events = Effect.runSync(Queue.unbounded<AcpParsedSessionEvent>());
@@ -92,6 +94,7 @@ function makeControllableRuntime(
   let configOptions = options.configOptions ?? [];
   let nativeMode = options.nativeMode ?? "default";
   let enqueued = 0;
+  let attempts = 0;
   let cancels = 0;
   let permissionHandler: Parameters<AcpSessionRuntimeShape["handleRequestPermission"]>[0];
 
@@ -112,21 +115,25 @@ function makeControllableRuntime(
   const runtime = {
     ...makeFakeAcpSessionRuntime({ sessionId }),
     start: () =>
-      Effect.succeed({
-        sessionId,
-        initializeResult: {
-          protocolVersion: 1,
-          ...(options.agentVersion
-            ? { agentInfo: { name: "agy", version: options.agentVersion } }
-            : {}),
-        } as Acp.InitializeResponse,
-        sessionSetupResult: {
+      Effect.gen(function* () {
+        attempts += 1;
+        if (options.handshake) yield* options.handshake(attempts);
+        return {
           sessionId,
-          ...(options.omitLegacyModels ? {} : { models: options.models ?? MODELS }),
-          configOptions,
-        } as Acp.NewSessionResponse,
-        modelConfigId: "model",
-        sessionSetupMethod: options.sessionSetupMethod ?? "new",
+          initializeResult: {
+            protocolVersion: 1,
+            ...(options.agentVersion
+              ? { agentInfo: { name: "agy", version: options.agentVersion } }
+              : {}),
+          } as Acp.InitializeResponse,
+          sessionSetupResult: {
+            sessionId,
+            ...(options.omitLegacyModels ? {} : { models: options.models ?? MODELS }),
+            configOptions,
+          } as Acp.NewSessionResponse,
+          modelConfigId: "model",
+          sessionSetupMethod: options.sessionSetupMethod ?? "new",
+        };
       }),
     getEvents: () => Stream.fromQueue(events),
     awaitExit: Deferred.await(exited),
@@ -203,6 +210,7 @@ function makeControllableRuntime(
     requests,
     prompts,
     runtimeInputs,
+    attempts: () => attempts,
     cancels: () => cancels,
   };
 }
@@ -1694,6 +1702,85 @@ describe("Antigravity ACP adapter", () => {
         .pipe(Effect.flip),
     );
     expect(String((failure as Error).message)).toContain("could not resume");
+  });
+
+  it("retries a fresh session/new timeout once and prompts the retried process", async () => {
+    const fake = makeControllableRuntime({
+      handshake: (attempt) =>
+        attempt === 1 ? Effect.fail(acpStartupTimeoutError("session/new", 30_000)) : Effect.void,
+    });
+    await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-fresh-retry");
+        yield* adapter.startSession(startInput(threadId));
+        expect(fake.attempts()).toBe(2);
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "Carry on after the retry",
+          attachments: [],
+        });
+        yield* Effect.promise(() => waitFor(() => fake.prompts.length === 1));
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+      }),
+    );
+  });
+
+  it("reports a fresh session/new timeout as startup-failed after one retry, never a third attempt", async () => {
+    const fake = makeControllableRuntime({
+      handshake: () => Effect.fail(acpStartupTimeoutError("session/new", 30_000)),
+    });
+    const failure = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      adapter
+        .startSession(startInput(ThreadId.makeUnsafe("thread-agy-fresh-exhausted")))
+        .pipe(Effect.flip),
+    );
+    expect(failure).toMatchObject({
+      _tag: "ProviderAdapterProcessError",
+      reason: "startup-failed",
+    });
+    expect(fake.attempts()).toBe(2);
+    expect(fake.prompts).toHaveLength(0);
+  });
+
+  it("does not retry or reject a resumed handshake timeout", async () => {
+    const fake = makeControllableRuntime({
+      handshake: () => Effect.fail(acpStartupTimeoutError("session/load", 30_000)),
+    });
+    const failure = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      adapter
+        .startSession(
+          startInput(ThreadId.makeUnsafe("thread-agy-resume-timeout"), {
+            resumeCursor: SESSION_ID,
+          }),
+        )
+        .pipe(Effect.flip),
+    );
+    expect(failure).toMatchObject({ _tag: "ProviderAdapterRequestError" });
+    expect(fake.attempts()).toBe(1);
+  });
+
+  it("cancels a fresh handshake on Stop without prompting or keeping the process", async () => {
+    // The handshake never answers; Stop is the only thing that can settle it.
+    const gate = Effect.runSync(Deferred.make<void>());
+    const stop = Effect.runSync(Deferred.make<void>());
+    const fake = makeControllableRuntime({ handshake: () => Deferred.await(gate) });
+    const failure = await runWithAdapter({ makeRuntime: fake.makeRuntime }, (adapter) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.makeUnsafe("thread-agy-fresh-stop");
+        const starting = yield* adapter
+          .startSession(startInput(threadId, { freshStartCancellation: stop }))
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Effect.promise(() => waitFor(() => fake.attempts() === 1));
+        yield* Deferred.succeed(stop, undefined);
+        return yield* Fiber.join(starting);
+      }),
+    );
+    expect(failure).toMatchObject({
+      _tag: "ProviderAdapterValidationError",
+      operation: "session/start.cancelled",
+    });
+    expect(fake.attempts()).toBe(1);
+    expect(fake.prompts).toHaveLength(0);
   });
 });
 

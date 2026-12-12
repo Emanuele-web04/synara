@@ -1167,6 +1167,8 @@ it.effect.each([
     Layer.provideMerge(
       OrchestrationEventDeliveryRepositoryLive.pipe(Layer.provide(SqlitePersistenceMemory)),
     ),
+    // The leased-reconcile case seeds its delivery source row in the same database.
+    Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(seededDirectoryLayer),
     Layer.provide(Layer.succeed(ProviderAdapterRegistry, registry)),
     Layer.provide(ServerSettingsService.layerTest()),
