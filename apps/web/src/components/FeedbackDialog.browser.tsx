@@ -70,6 +70,7 @@ it("submits the entered report and keeps it in the form after a failed delivery"
   await submit.click();
 
   await expect.element(submit).toBeEnabled();
+  await expect.element(report).toHaveFocus();
   await expect.element(report).toHaveValue("Synthetic composer report.");
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(JSON.parse(String(fetchFeedback.mock.calls[0]?.[1]?.body))).toEqual({
@@ -80,4 +81,37 @@ it("submits the entered report and keeps it in the form after a failed delivery"
   await submit.click();
   await expect.poll(() => onOpenChange.mock.calls).toEqual([[false]]);
   expect(fetchFeedback.mock.calls[1]?.[1]?.body).toEqual(fetchFeedback.mock.calls[0]?.[1]?.body);
+});
+
+it("keeps one pending report open and lets the keyboard retry after a failure", async () => {
+  let resolveDelivery!: (response: Response) => void;
+  const delivery = new Promise<Response>((resolve) => {
+    resolveDelivery = resolve;
+  });
+  const fetchFeedback = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(delivery)
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetchFeedback);
+  await render(<FeedbackEntrypoints />);
+  await page.getByRole("button", { name: "Report a bug" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share feedback" });
+  const report = page.getByRole("textbox", { name: "Feedback details" });
+  await report.fill("Keyboard report.");
+  const form = report.element().closest("form")!;
+  form.requestSubmit();
+  form.requestSubmit();
+  await expect.element(report).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).toBeVisible();
+  expect(fetchFeedback).toHaveBeenCalledTimes(1);
+
+  resolveDelivery(Response.json({ error: "Unavailable." }, { status: 503 }));
+  await expect.element(report).toHaveFocus();
+  await expect.element(report).toHaveValue("Keyboard report.");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Submit" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(fetchFeedback).toHaveBeenCalledTimes(2);
 });

@@ -261,14 +261,6 @@ export interface DiagnosticsRedactionOptions {
 }
 
 const REDACTED = "[redacted]";
-/**
- * Sensitive key detection runs inside a replacer over whole key tokens, not as
- * wildcards around the alternation — greedy `*` on both sides of a group is
- * quadratic on adversarial input.
- */
-const SENSITIVE_KEY =
-  /token|secret|password|api[_-]?key|auth|cookie|session|credential|key|sess|sid/i;
-
 /** URL schemes that address this machine or the app bundle, never a remote org. */
 const LOCAL_URL_SCHEME =
   /^(?:file|synara(?:-[a-z]+)?|node|electron|devtools|chrome|chrome-extension)$/i;
@@ -287,7 +279,8 @@ interface Replacement {
  */
 // PEM blocks are replaced before input truncation so a key split across the
 // maxLength boundary never leaks material.
-const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const PEM_BLOCK =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
 
 const RULES: ReadonlyArray<Replacement> = [
   // Git remotes carry org/repo names: ssh://git@host/org/repo and the
@@ -333,6 +326,11 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /(~|<user>)[\\/](?:[^\r\n'"()\\/]+[\\/])*([^\s'"()\\/]+)/g,
     replace: (_match, _prefix, basename) => `~/…/${basename}`,
   },
+  // Digest credentials contain several comma-separated, often quoted fields.
+  {
+    pattern: /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*/giu,
+    replace: "Authorization: [redacted]",
+  },
   // Bearer tokens and Authorization header values.
   {
     pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
@@ -363,22 +361,15 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: REDACTED,
   },
-  // key=value / key: value / "key": "value" for sensitive keys. The key match
-  // is a single bounded token ({1,64} keeps backtracking linear on long
-  // alphanumeric runs); sensitivity is decided in the replacer.
+  // Match sensitive keys before consuming the value. Otherwise "config: token=..."
+  // is swallowed as one harmless config field. Bound key scans on long inputs.
   {
-    pattern: /\b(["']?)([A-Za-z0-9_-]{1,64})(["']?)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g,
-    replace: (match, openQ, key, closeQ, separator, value) => {
-      if (typeof key !== "string" || !SENSITIVE_KEY.test(key)) return match;
-      // The dedicated header rule handles unquoted Authorization with single-line separators.
-      if (!openQ && !closeQ && /^authorization$/i.test(key)) return match;
-      const v = String(value);
-      const redacted = v.startsWith('"')
-        ? `"${REDACTED}"`
-        : v.startsWith("'")
-          ? `'${REDACTED}'`
-          : REDACTED;
-      return `${openQ}${key}${closeQ}${separator}${redacted}`;
+    pattern:
+      /\b(?!authorization[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))([\w-]{1,64})(["']?)([\t\p{Zs}]*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))|[^\s,;&]+)/giu,
+    replace: (_match, key, closeQ, separator, value) => {
+      const quote = String(value)[0];
+      const redacted = quote === '"' || quote === "'" ? quote + REDACTED + quote : REDACTED;
+      return [key, closeQ, separator, redacted].join("");
     },
   },
   // IPv4 addresses.

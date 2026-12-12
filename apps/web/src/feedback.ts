@@ -23,18 +23,42 @@ function feedbackEndpoint(): string {
   return import.meta.env.VITE_FEEDBACK_ENDPOINT?.trim() || DEFAULT_FEEDBACK_ENDPOINT;
 }
 
+// Older endpoints require the original shape and accept null for each field.
+// Never derive values from the session, browser or user-provided metadata.
+const LEGACY_EMPTY_DIAGNOSTICS = {
+  appVersion: null,
+  submittedAt: null,
+  provider: null,
+  model: null,
+  projectKind: null,
+  environmentMode: null,
+  runtimeMode: null,
+  interactionMode: null,
+  sessionStatus: null,
+  latestTurnState: null,
+  messageCount: null,
+  activityCount: null,
+  hasPendingApproval: null,
+  hasPendingUserInput: null,
+  hasThreadError: null,
+  userAgent: null,
+  platform: null,
+  language: null,
+  viewport: null,
+};
+
 export async function submitFeedback(
   submission: FeedbackSubmission,
   fetchImplementation: typeof fetch = fetch,
 ): Promise<void> {
   const { category, details } = decodeFeedback(submission);
-  const body = JSON.stringify({
+  const report = {
     category,
     details: redactDiagnosticText(details, { maxLength: FEEDBACK_DETAILS_MAX_LENGTH }),
-  });
+  };
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FEEDBACK_REQUEST_TIMEOUT_MS);
-  try {
+  const send = async (body: string) => {
     const response = await fetchImplementation(feedbackEndpoint(), {
       method: "POST",
       headers: {
@@ -48,19 +72,28 @@ export async function submitFeedback(
       ok?: unknown;
       error?: unknown;
     } | null;
-    if (response.ok) {
-      if (payload?.ok === true) return;
-      throw new Error("Feedback could not be delivered.");
+    return { response, payload };
+  };
+  let status: number;
+  try {
+    let result = await send(JSON.stringify(report));
+    // Only an explicit validation failure proves the server did not send the email.
+    if (
+      result.response.status === 400 &&
+      result.payload?.error === "Feedback payload is invalid."
+    ) {
+      result = await send(JSON.stringify({ ...report, diagnostics: LEGACY_EMPTY_DIAGNOSTICS }));
     }
-
-    const message = typeof payload?.error === "string" ? payload.error.trim() : "";
-    throw new Error(message || `Feedback could not be sent (${response.status}).`);
+    if (result.response.ok && result.payload?.ok === true) return;
+    status = result.response.status;
   } catch (error) {
     if (controller.signal.aborted) {
       throw new Error("Feedback delivery timed out. Please try again.", { cause: error });
     }
-    throw error;
+    throw new Error("Feedback could not be delivered.", { cause: error });
   } finally {
     clearTimeout(timeout);
   }
+  if (status === 429) throw new Error("Too many feedback reports. Please try again later.");
+  throw new Error("Feedback could not be delivered.");
 }

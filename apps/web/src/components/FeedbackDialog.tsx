@@ -27,12 +27,14 @@ export function FeedbackDialog({
   const { t } = useTranslation();
 
   const [isSending, setIsSending] = useState(false);
+  const sending = useRef(false);
 
   const handleSubmit = async (category: FeedbackCategory | null, details: string) => {
+    if (sending.current) return;
+    sending.current = true;
     setIsSending(true);
     try {
       await submitFeedback({ category, details });
-      setIsSending(false);
       onOpenChange(false);
       toastManager.add({
         type: "success",
@@ -40,13 +42,15 @@ export function FeedbackDialog({
         description: t("common:thanksForHelpingMakeSynaraBetter"),
       });
     } catch (error) {
-      setIsSending(false);
       toastManager.add({
         type: "error",
         title: t("common:couldNotSendFeedback"),
         description:
           error instanceof Error ? error.message : t("common:anUnexpectedDeliveryErrorOccurred"),
       });
+    } finally {
+      sending.current = false;
+      setIsSending(false);
     }
   };
 
@@ -54,7 +58,7 @@ export function FeedbackDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!isSending) onOpenChange(nextOpen);
+        if (!sending.current) onOpenChange(nextOpen);
       }}
     >
       <DialogPopup className="max-w-xl" showCloseButton={!isSending}>
@@ -91,9 +95,10 @@ function FeedbackDialogForm({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (isSending) return;
     const frame = window.requestAnimationFrame(() => textareaRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [isSending]);
 
   const canSubmit = details.trim().length > 0 && !isSending;
 

@@ -5,6 +5,11 @@
 
 import { FEEDBACK_DETAILS_MAX_LENGTH, FeedbackSubmission } from "@synara/contracts";
 import { redactDiagnosticText } from "@synara/shared/diagnosticsRedaction";
+import {
+  SYNARA_CANARY_DESKTOP_ORIGIN,
+  SYNARA_DESKTOP_ORIGIN,
+  SYNARA_REMOTE_DESKTOP_ORIGIN,
+} from "@synara/shared/desktopIdentity";
 import { Schema } from "effect";
 
 import { consumeFeedbackRateLimit } from "../../../lib/feedbackRateLimit";
@@ -30,7 +35,12 @@ const decodeFeedback = Schema.decodeUnknownSync(FeedbackSubmission);
 function corsOrigin(request: Request): string | null {
   const origin = request.headers.get("origin");
   if (!origin) return null;
-  if (origin === "synara://app") return origin;
+  if (
+    origin === SYNARA_DESKTOP_ORIGIN ||
+    origin === SYNARA_REMOTE_DESKTOP_ORIGIN ||
+    origin === SYNARA_CANARY_DESKTOP_ORIGIN
+  )
+    return origin;
 
   try {
     const url = new URL(origin);
