@@ -62,6 +62,8 @@ import { OrchestrationProjectionSnapshotQueryLive } from "../src/orchestration/L
 import { RuntimeReceiptBusLive } from "../src/orchestration/Layers/RuntimeReceiptBus.ts";
 import { OrchestrationReactorLive } from "../src/orchestration/Layers/OrchestrationReactor.ts";
 import { AgentGatewayOperationRepositoryLive } from "../src/agentGateway/Layers/AgentGatewayOperationRepository.ts";
+import { ProviderCommandReactor } from "../src/orchestration/Services/ProviderCommandReactor.ts";
+import type { AntigravityAdapterShape } from "../src/provider/Services/AntigravityAdapter.ts";
 import { ProviderCommandReactorLive } from "../src/orchestration/Layers/ProviderCommandReactor.ts";
 import { ProviderRuntimeIngestionLive } from "../src/orchestration/Layers/ProviderRuntimeIngestion.ts";
 import { TurnCheckpointCoordinatorLive } from "../src/orchestration/Layers/TurnCheckpointCoordinator.ts";
@@ -174,6 +176,7 @@ const tryRuntimePromise = <A>(operation: string, run: () => Promise<A>) =>
   });
 
 export interface OrchestrationIntegrationHarness {
+  readonly commands: ProviderCommandReactor["Service"];
   readonly rootDir: string;
   readonly workspaceDir: string;
   readonly dbPath: string;
@@ -228,6 +231,14 @@ export interface OrchestrationIntegrationHarness {
 interface MakeOrchestrationIntegrationHarnessOptions {
   readonly provider?: ProviderKind;
   readonly realCodex?: boolean;
+  readonly recoveryEval?: {
+    rootDir: string;
+    adapter: Effect.Effect<
+      AntigravityAdapterShape,
+      never,
+      Layer.Success<typeof NodeServices.layer> | ServerConfig | Scope.Scope
+    >;
+  };
   readonly serverSettings?: Parameters<typeof ServerSettingsService.layerTest>[0];
   readonly runtimeReconcilerOptions?: Parameters<typeof makeProviderRuntimeReconcilerLive>[0];
 }
@@ -241,11 +252,12 @@ export const makeOrchestrationIntegrationHarness = (
 
     const provider = options?.provider ?? "codex";
     const useRealCodex = options?.realCodex === true;
-    const adapterHarness = useRealCodex
-      ? null
-      : yield* makeTestProviderAdapterHarness({
-          provider,
-        });
+    const adapterHarness =
+      useRealCodex || options?.recoveryEval
+        ? null
+        : yield* makeTestProviderAdapterHarness({
+            provider,
+          });
     const fakeRegistry = adapterHarness
       ? Layer.succeed(ProviderAdapterRegistry, {
           getByProvider: (resolvedProvider) =>
@@ -255,16 +267,18 @@ export const makeOrchestrationIntegrationHarness = (
           listProviders: () => Effect.succeed([adapterHarness.provider]),
         } as typeof ProviderAdapterRegistry.Service)
       : null;
-    const rootDir = yield* fileSystem.makeTempDirectoryScoped({
-      prefix: "synara-orchestration-integration-",
-    });
+    const rootDir =
+      options?.recoveryEval?.rootDir ??
+      (yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "synara-orchestration-integration-",
+      }));
     const workspaceDir = path.join(rootDir, "workspace");
     const { stateDir, dbPath } = yield* deriveServerPaths(rootDir, undefined).pipe(
       Effect.provideService(Path.Path, path),
     );
     yield* fileSystem.makeDirectory(workspaceDir, { recursive: true });
     yield* fileSystem.makeDirectory(stateDir, { recursive: true });
-    yield* initializeGitWorkspace(workspaceDir);
+    if (!options?.recoveryEval) yield* initializeGitWorkspace(workspaceDir);
 
     const persistenceLayer = makeSqlitePersistenceLive(dbPath);
     const orchestrationLayer = OrchestrationEngineLive.pipe(
@@ -295,7 +309,23 @@ export const makeOrchestrationIntegrationHarness = (
       Layer.provideMerge(NodeServices.layer),
       Layer.provideMerge(providerSessionDirectoryLayer),
     );
-    const providerRegistryLayer = fakeRegistry ?? realCodexRegistry;
+    const providerRegistryLayer = options?.recoveryEval
+      ? Layer.effect(
+          ProviderAdapterRegistry,
+          options.recoveryEval.adapter.pipe(
+            Effect.map(
+              (adapter) =>
+                ({
+                  getByProvider: (kind: ProviderKind) =>
+                    kind === "antigravity"
+                      ? Effect.succeed(adapter)
+                      : Effect.fail(new ProviderUnsupportedError({ provider: kind })),
+                  listProviders: () => Effect.succeed(["antigravity"] as const),
+                }) as typeof ProviderAdapterRegistry.Service,
+            ),
+          ),
+        )
+      : (fakeRegistry ?? realCodexRegistry);
     const settingsLayer = ServerSettingsService.layerTest(options?.serverSettings);
     const providerLayer = makeProviderServiceLive().pipe(
       Layer.provide(providerSessionDirectoryLayer),
@@ -420,6 +450,9 @@ export const makeOrchestrationIntegrationHarness = (
       runtime.runPromise(Effect.service(RuntimeReceiptBus)),
     ).pipe(Effect.orDie);
 
+    const commands = yield* tryRuntimePromise("load ProviderCommandReactor service", () =>
+      runtime.runPromise(Effect.service(ProviderCommandReactor)),
+    ).pipe(Effect.orDie);
     const scope = yield* Scope.make("sequential");
     yield* tryRuntimePromise("start OrchestrationReactor", () =>
       runtime.runPromise(reactor.start.pipe(Scope.provide(scope))),
@@ -559,6 +592,7 @@ export const makeOrchestrationIntegrationHarness = (
     });
 
     return {
+      commands,
       rootDir,
       workspaceDir,
       dbPath,
