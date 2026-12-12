@@ -470,6 +470,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useOptionalSidebar,
 } from "./ui/sidebar";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import {
@@ -1555,6 +1556,7 @@ export default function Sidebar() {
   // Nav destinations live in the rail (portaled next to this panel) and the panel shows
   // Home or Spaces.
   const isMobile = useIsMobile();
+  const showAccountRow = useOptionalSidebar()?.open || isMobile;
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const railSpacesProjectId = useRailShellStore((store) => store.spacesProjectId);
@@ -8544,7 +8546,7 @@ export default function Sidebar() {
             onClick={handleDesktopUpdateButtonClick}
           />
         ) : null}
-        <AccountFooterControl />
+        {!showAccountRow ? <AccountFooterControl /> : null}
       </>
     ),
     onContextMenu: handleNavContextMenu,
@@ -9094,10 +9096,8 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          <SidebarFooter
-            // Help and the update button live in the rail; the footer only carries debug tools.
-            className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui"
-          >
+          <SidebarFooter className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui">
+            {showAccountRow ? <AccountFooterControl expanded /> : null}
             <SidebarMenu>
               <SidebarMenuItem>
                 <div className="flex flex-col gap-1">
