@@ -2,6 +2,7 @@
 // Purpose: Normalize models.dev/OpenCode reasoning option metadata.
 // Layer: Server provider discovery utility
 import { reasoningValueSemantics } from "@synara/shared/model";
+import { nonEmptyTrimmed } from "@synara/shared/text";
 
 export interface OpenCodeReasoningDescriptor {
   readonly value: string;
@@ -14,12 +15,7 @@ export interface OpenCodeReasoningDescriptor {
 }
 
 function trimNonEmptyString(value: unknown): string | undefined {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  return typeof value === "string" ? nonEmptyTrimmed(value) : undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
