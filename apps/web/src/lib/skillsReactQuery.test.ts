@@ -12,7 +12,7 @@ import {
   deleteSkill,
   importSkill,
   invalidateSkillsQueries,
-  readSkill,
+  skillContentQueryOptions,
   skillMutationErrorMessage,
   skillsInventoryQueryOptions,
   skillsQueryKeys,
@@ -139,6 +139,7 @@ describe("invalidateSkillsQueries", () => {
     const keys = invalidateQueries.mock.calls.map(([filters]) => filters?.queryKey);
     expect(keys).toEqual([
       ["skills", "inventory"],
+      ["skills", "content"],
       ["provider-discovery", "skills"],
       ["provider-discovery", "skills-catalog"],
     ]);
@@ -188,18 +189,28 @@ describe("skill mutation helpers", () => {
     queryClient.clear();
   });
 
-  it("reads a skill without refreshing the inventory", async () => {
+  it("keys a skill body under the skills prefix and never refreshes for a read", async () => {
     const expected = { ok: true, operation: "read" };
     const nativeCall = vi.fn(async () => expected);
     stubSkillsApi({ read: nativeCall, getInventory: vi.fn() });
-    const queryClient = new QueryClient();
-    const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+    const options = skillContentQueryOptions({ cwd: "/repo", path: "/tmp/SKILL.md" });
 
-    await expect(readSkill(queryClient, { path: "/tmp/SKILL.md" })).resolves.toBe(expected);
+    // A body sits under the prefix invalidateSkillsQueries refreshes, so a write
+    // cannot leave a stale SKILL.md cached.
+    expect(options.queryKey.slice(0, 2)).toEqual(skillsQueryKeys.contentAll);
+    expect(skillsQueryKeys.content("/repo", null)).toEqual(["skills", "content", "/repo", null]);
+    await expect(options.queryFn?.({} as never)).resolves.toBe(expected);
+    expect(nativeCall).toHaveBeenCalledWith({ path: "/tmp/SKILL.md", cwd: "/repo" });
+  });
 
-    expect(nativeCall).toHaveBeenCalledWith({ path: "/tmp/SKILL.md" });
-    expect(invalidateQueries).not.toHaveBeenCalled();
-    queryClient.clear();
+  it("does not fetch a body without a path", async () => {
+    const nativeCall = vi.fn();
+    stubSkillsApi({ read: nativeCall, getInventory: vi.fn() });
+    const options = skillContentQueryOptions({ path: null });
+
+    expect(options.enabled).toBe(false);
+    await expect(options.queryFn?.({} as never)).resolves.toBeNull();
+    expect(nativeCall).not.toHaveBeenCalled();
   });
 
   it("does not refresh when the native call fails", async () => {

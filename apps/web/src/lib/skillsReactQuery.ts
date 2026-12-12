@@ -3,9 +3,9 @@
 //   plain async helpers for the read/write/create/delete/import operations, so
 //   every mutation path refreshes the same inventory after it lands.
 // Layer: Web data access
-// Exports: skillsQueryKeys, skillsInventoryQueryOptions, invalidateSkillsQueries,
-//   skillTargetFor, skillMutationErrorMessage, readSkill, writeSkill, createSkill,
-//   deleteSkill, importSkill, and the contract input/result types.
+// Exports: skillsQueryKeys, skillsInventoryQueryOptions, skillContentQueryOptions,
+//   invalidateSkillsQueries, skillTargetFor, skillMutationErrorMessage, writeSkill,
+//   createSkill, deleteSkill, importSkill, and the contract input/result types.
 
 import type {
   ProviderKind,
@@ -42,7 +42,29 @@ export const skillsQueryKeys = {
   inventoryAll: ["skills", "inventory"] as const,
   inventory: (cwd: string | null, provider?: string | null, instanceId?: string | null) =>
     ["skills", "inventory", cwd, provider ?? null, instanceId ?? null] as const,
+  // One key for a SKILL.md body, under the prefix invalidateSkillsQueries refreshes.
+  // cwd is part of the key because the same path resolves differently per workspace.
+  contentAll: ["skills", "content"] as const,
+  content: (cwd: string | null, path: string | null) => ["skills", "content", cwd, path] as const,
 };
+
+/** The one definition of a SKILL.md body query; the detail sheet and editor share it. */
+export function skillContentQueryOptions(input: {
+  cwd?: string | null;
+  path: string | null;
+  enabled?: boolean;
+}) {
+  const cwd = input.cwd ?? null;
+  const path = input.path;
+  return queryOptions({
+    queryKey: skillsQueryKeys.content(cwd, path),
+    queryFn: async (): Promise<SkillReadResult | null> => {
+      if (path === null) return null;
+      return ensureNativeApi().skills.read({ path, ...(cwd ? { cwd } : {}) });
+    },
+    enabled: (input.enabled ?? true) && path !== null,
+  });
+}
 
 export function skillsInventoryQueryOptions(input: {
   cwd?: string | null;
@@ -78,6 +100,7 @@ export function skillsInventoryQueryOptions(input: {
 export async function invalidateSkillsQueries(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: skillsQueryKeys.inventoryAll }),
+    queryClient.invalidateQueries({ queryKey: skillsQueryKeys.contentAll }),
     queryClient.invalidateQueries({ queryKey: LEGACY_SKILL_LIST_QUERY_KEY }),
     queryClient.invalidateQueries({ queryKey: LEGACY_SKILL_CATALOG_QUERY_KEY }),
   ]);
@@ -174,14 +197,7 @@ export function skillMutationErrorMessage(error: unknown): string {
 
 // Every helper below is a plain async function, not a hook: the skill UI owns its
 // own pending/error state, and the panel's dialogs can await a single call.
-
-export async function readSkill(
-  _queryClient: QueryClient,
-  input: SkillReadInput,
-): Promise<SkillReadResult> {
-  // Reading is not a mutation: never invalidate the inventory for a preview.
-  return ensureNativeApi().skills.read(input);
-}
+// A successful write refreshes the inventory and every cached SKILL.md body.
 
 function skillMutation<TInput, TResult>(
   call: (input: TInput) => Promise<TResult>,

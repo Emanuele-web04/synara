@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import type { SkillScope } from "@synara/contracts";
 
-import { ensureNativeApi } from "~/nativeApi";
+import { skillContentQueryOptions } from "~/lib/skillsReactQuery";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -50,18 +50,13 @@ export function SkillEditorDialog(props: {
   const [saving, setSaving] = useState(false);
 
   const path = props.entry?.actionCopy?.path ?? props.entry?.primaryCopy?.path ?? null;
-  const contentQuery = useQuery({
-    queryKey: ["skills", "edit", path],
-    queryFn: async () => {
-      if (!path) return null;
-      return ensureNativeApi().skills.read({
-        path,
-        ...(props.cwd ? { cwd: props.cwd } : {}),
-      });
-    },
-    enabled: props.open && props.mode === "edit" && path !== null,
-    staleTime: 0,
-  });
+  const contentQuery = useQuery(
+    skillContentQueryOptions({
+      cwd: props.cwd,
+      path,
+      enabled: props.open && props.mode === "edit",
+    }),
+  );
 
   useEffect(() => {
     if (!props.open) return;
