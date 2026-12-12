@@ -5263,7 +5263,6 @@ export default function Sidebar() {
     () => visibleChatThreads.map((thread) => thread.id),
     [visibleChatThreads],
   );
-  const activeWorkspaceParams = new URLSearchParams(activeWorkspaceSearch);
   const selectedByEnvironment = useMemo(() => {
     const selected = new Map<string, ThreadId>();
     const params = new URLSearchParams(activeWorkspaceSearch);
@@ -5329,15 +5328,18 @@ export default function Sidebar() {
       })),
     [mergedChatRows],
   );
-  const chatEnvironmentId =
-    pathname === "/remote" ? activeWorkspaceParams.get("environment") : localEnvironmentId;
-  const activeChatThreadId = chatEnvironmentId
-    ? selectedByEnvironment.get(chatEnvironmentId)
-    : null;
+  const remoteActiveThreadKey = useMemo(() => {
+    if (pathname !== "/remote") return undefined;
+    const environmentId = new URLSearchParams(activeWorkspaceSearch).get("environment");
+    const threadId = environmentId ? selectedByEnvironment.get(environmentId) : undefined;
+    return environmentId && threadId ? workspaceThreadKey(environmentId, threadId) : undefined;
+  }, [pathname, activeWorkspaceSearch, selectedByEnvironment]);
   const activeChatPreviewEntryId =
-    chatEnvironmentId && activeChatThreadId
-      ? workspaceThreadKey(chatEnvironmentId, activeChatThreadId)
-      : undefined;
+    pathname === "/remote"
+      ? remoteActiveThreadKey
+      : routeActiveSidebarThreadId
+        ? workspaceThreadKey(localEnvironmentId, routeActiveSidebarThreadId)
+        : undefined;
   const chatPaging = resolveSidebarThreadListPaging({
     totalCount: visibleChatPreviewEntries.length,
     baseLimit: THREAD_PREVIEW_LIMIT,
@@ -6101,13 +6103,7 @@ export default function Sidebar() {
   );
   const activeWorkspaceThreadKey =
     pathname === "/remote"
-      ? (() => {
-          const environmentId = activeWorkspaceParams.get("environment");
-          const threadId = environmentId ? selectedByEnvironment.get(environmentId) : undefined;
-          return environmentId && threadId
-            ? workspaceThreadKey(environmentId, threadId)
-            : undefined;
-        })()
+      ? remoteActiveThreadKey
       : visualActiveSidebarThreadId
         ? workspaceThreadKey(localEnvironmentId, visualActiveSidebarThreadId)
         : undefined;
