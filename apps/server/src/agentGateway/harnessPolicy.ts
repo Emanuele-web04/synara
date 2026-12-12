@@ -8,7 +8,7 @@ import { computerToolInstructions } from "./computerGuidance.ts";
 import { AUTOMATION_AUTHORING_GUIDANCE } from "./automationAuthoringGuidance.ts";
 
 /** Canonical, versioned host policy delivered to every supported provider. */
-export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-07.1";
+export const SYNARA_HARNESS_POLICY_VERSION = "2026-12-13.1";
 export const SYNARA_HARNESS_POLICY_MARKER = `[Synara harness policy ${SYNARA_HARNESS_POLICY_VERSION}]`;
 
 export interface SynaraHarnessCapabilities {
@@ -35,6 +35,7 @@ export function renderSynaraHarnessPolicy(capabilities: SynaraHarnessCapabilitie
         "Verify with the checks that cover your change; run a whole suite only when the user or the repository's instructions ask for it.",
         "When explicitly asked for E2E/end-to-end tests, call synara_e2e_review. Do not load it for unrelated work.",
         "For any-language requests involving Synara's integrated/embedded/in-app browser, use browser_* autonomously as its canonical, complete control surface; never substitute Chrome, Computer Use, Playwright, OS-automation tools/skills, or change the user's active chat. Detailed rules live in each tool description.",
+        "Honor the requested browser. Otherwise use browser_* for localhost, loopback and development previews. For external HTTPS sites, if synara_browser_status is available and reports connected, prefer synara_browser_* in the paired profile. Reuse this thread's tab. Hand sensitive steps to the person with synara_browser_handoff. Never switch browsers to bypass a refusal.",
         "For any-language iOS app or simulator request, call device_* directly and autonomously as the canonical, complete control surface; never use xcrun simctl, AppleScript, Appium, idb, open Simulator.app, or substitute mobile/OS-automation tools/skills, because the user watches the streamed pane. Detailed rules live in each tool description.",
         "Other computers: call synara_list_connections.",
         "To read a private GitHub issue with a user-supplied token, use synara_request_secret. Never ask the user to paste a secret into chat.",

@@ -175,7 +175,11 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
     });
 
     try {
-      expect(host.getPairingStatus()).toEqual({ pairingPending: false, browsers: [] });
+      expect(host.getPairingStatus()).toEqual({
+        pairingPending: false,
+        browsers: [],
+        settings: { idleMinutes: 30, blockedHosts: [], allowedHosts: [] },
+      });
       const minted = await host.pair();
       expect(minted.port).toBeGreaterThan(0);
       const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));

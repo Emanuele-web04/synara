@@ -108,8 +108,12 @@ it("writes the site policy the relay enforces, and only from the trusted frame",
     ).rejects.toThrow("denied");
     expect(FS.existsSync(settingsFile)).toBe(false);
 
+    await expect(update(trusted, { blockedHosts: ["Example.COM", "bad host"] })).rejects.toThrow(
+      "hostname",
+    );
+    expect(FS.existsSync(settingsFile)).toBe(false);
     const saved = await update(trusted, {
-      blockedHosts: ["Example.COM", "bad host", "*.ads.example"],
+      blockedHosts: ["Example.COM", "*.ads.example"],
       idleMinutes: 5,
     });
     expect(saved).toEqual({

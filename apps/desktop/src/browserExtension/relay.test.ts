@@ -65,6 +65,28 @@ it("uses a different default port per desktop flavor and preserves the operator 
 });
 
 describe("pairing boundary", () => {
+  it("preserves site restrictions on invalid input and blocks access on a corrupt file", async () => {
+    const { relay, directory } = await startRelay();
+    relay.updateSettings({
+      allowedHosts: ["DOCS.example", "docs.example"],
+      blockedHosts: ["*.ads.example"],
+    });
+    for (const allowedHosts of [
+      ["https://docs.example"],
+      ["a:443"],
+      ["*bad"],
+      Array(501).fill("example.test"),
+    ]) {
+      expect(() => relay.updateSettings({ allowedHosts })).toThrow();
+    }
+    expect(relay.settings.load()).toMatchObject({
+      allowedHosts: ["docs.example"],
+      blockedHosts: ["*.ads.example"],
+    });
+    FS.writeFileSync(Path.join(directory, "settings.json"), "{");
+    expect(relay.settings.load().blockedHosts).toEqual(["*"]);
+  });
+
   it("pairs with a code, then reconnects with its token and runs a command", async () => {
     const { relay, port } = await startRelay();
     const minted = await relay.mintPairingCode();

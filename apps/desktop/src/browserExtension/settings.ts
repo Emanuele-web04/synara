@@ -25,17 +25,33 @@ export const DEFAULT_SETTINGS: BrowserExtensionSettings = {
 const MAX_HOSTS = 500;
 
 function hosts(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const out: string[] = [];
-  for (const entry of value) {
-    if (typeof entry !== "string") continue;
-    const host = entry.trim().toLowerCase();
-    if (host === "" || host.length > 253) continue;
-    if (!/^[a-z0-9.*-]+$/.test(host)) continue;
-    if (!out.includes(host)) out.push(host);
-    if (out.length >= MAX_HOSTS) break;
+  if (!Array.isArray(value) || value.length > MAX_HOSTS) {
+    throw new Error("Enter at most 500 sites per list.");
   }
-  return out;
+  const out = new Set<string>();
+  for (const entry of value) {
+    const host = typeof entry === "string" ? entry.trim().toLowerCase() : "";
+    if (host === "*") {
+      out.add(host);
+      continue;
+    }
+    const wildcard = host.startsWith("*.");
+    const name = wildcard ? host.slice(2) : host;
+    if (
+      !name ||
+      name.length > 253 ||
+      /[\\/?#@%\s*]/u.test(name) ||
+      (!name.startsWith("[") && name.includes(":"))
+    ) {
+      throw new Error("Enter a hostname without a scheme, path or port.");
+    }
+    const canonical = new URL(`https://${name}`).hostname.replace(/\.$/u, "");
+    if (!canonical || canonical.includes("..") || canonical.startsWith(".")) {
+      throw new Error("Invalid hostname.");
+    }
+    out.add(wildcard ? `*.${canonical}` : canonical);
+  }
+  return [...out];
 }
 
 export function normalizeSettings(raw: unknown): BrowserExtensionSettings {
@@ -102,8 +118,11 @@ export class SettingsStore {
   load(): BrowserExtensionSettings {
     try {
       this.current = normalizeSettings(JSON.parse(FS.readFileSync(this.file, "utf8")) as unknown);
-    } catch {
-      this.current = { ...DEFAULT_SETTINGS, ...this.current };
+    } catch (error) {
+      // A missing first-run file is normal. Corrupt settings must never enable every site.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.current = { ...DEFAULT_SETTINGS, blockedHosts: ["*"] };
+      }
     }
     return this.current;
   }

@@ -17,6 +17,8 @@ describe("Synara harness policy", () => {
       automationAuthoring: "tool-descriptions",
     });
     assert.equal(deferred, inline.replace(`${AUTOMATION_AUTHORING_GUIDANCE}\n`, ""));
+    assert.include(deferred, "browser_* for localhost");
+    assert.include(deferred, "synara_browser_status is available and reports connected");
     assert.include(deferred, "synara_create_automation");
     assert.include(deferred, "synara_view_automation");
     assert.include(deferred, "synara_report_automation_result");
@@ -26,6 +28,7 @@ describe("Synara harness policy", () => {
   it("never advertises gateway mutation to providers without scoped MCP", () => {
     const policy = renderSynaraHarnessPolicy({ gatewayControlAvailable: false });
     assert.include(policy, "Synara MCP control is unavailable");
+    assert.notInclude(policy, "synara_browser_status");
     assert.notInclude(policy, "Use synara_create_threads for each exact batch");
   });
 
