@@ -271,6 +271,7 @@ export interface Thread extends ThreadWorkspaceState {
   claudeCacheReviewSequence?: number;
   /** Last snapshot/event sequence carrying snooze metadata. */
   snoozeSequence?: number;
+  parallelRun?: import("@synara/contracts").ParallelRunAttempt;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
   latestUserMessageAt?: string | null;
@@ -333,6 +334,7 @@ export interface ThreadShell extends ThreadWorkspaceState {
   claudeCacheReviewSequence?: number;
   /** Last snapshot/event sequence carrying snooze metadata. */
   snoozeSequence?: number;
+  parallelRun?: import("@synara/contracts").ParallelRunAttempt;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
   latestUserMessageAt?: string | null;
@@ -397,6 +399,7 @@ export interface SidebarThreadSummary {
   sidechatLastActivityAt?: string | null;
   sidechatExpiredAt?: string | null;
   handoff?: ThreadHandoff | null;
+  parallelRun?: import("@synara/contracts").ParallelRunAttempt;
   lastKnownPr?: OrchestrationThreadPullRequest | null;
   pullRequests?: ReadonlyArray<OrchestrationThreadPullRequestLink>;
   /** Plain-text head of the newest assistant reply, for list rows. */

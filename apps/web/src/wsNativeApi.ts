@@ -987,6 +987,9 @@ export function createWsNativeApi(): NativeApi {
         executionRequest(ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers, input),
       reconcileProviderDelivery: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.reconcileProviderDelivery, input),
+      requireParallelRunsAvailable: () => transport.requireParallelRunsAvailable(),
+      startParallelRun: (input) =>
+        executionRequest(ORCHESTRATION_WS_METHODS.startParallelRun, input),
       prepareQuitResume: (input) =>
         executionRequest(ORCHESTRATION_WS_METHODS.prepareQuitResume, input),
       subscribeShell: () => transport.request<void>(ORCHESTRATION_WS_METHODS.subscribeShell, {}),

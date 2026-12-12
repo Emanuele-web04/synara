@@ -35,6 +35,7 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_PARALLEL_RUNS_CAPABILITY,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -1658,6 +1659,15 @@ export class WsTransport {
             ? (params as { command: unknown }).command
             : (params ?? {});
         const normalizedRpcInput = omitNullUserInputAnswers(rpcInput);
+        if (method === ORCHESTRATION_WS_METHODS.startParallelRun) {
+          this.assertParallelRunsCapability();
+        } else if (
+          method === ORCHESTRATION_WS_METHODS.dispatchCommand &&
+          (normalizedRpcInput as ClientOrchestrationCommand | undefined)?.type ===
+            "thread.parallel-run.keep"
+        ) {
+          this.assertParallelRunsCapability("Failed to dispatch orchestration command");
+        }
         if (
           method === ORCHESTRATION_WS_METHODS.dispatchCommand &&
           this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)
@@ -1930,6 +1940,28 @@ export class WsTransport {
 
   getCompatibility(): WsBootstrapNegotiateResult | null {
     return this.compatibility;
+  }
+
+  async requireParallelRunsAvailable(): Promise<void> {
+    const wait = makeRequestAbortScope({
+      signal: this.lifetime.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    });
+    try {
+      await awaitWithAbort(this.getClient(), wait.signal);
+      this.assertParallelRunsCapability();
+    } catch (cause) {
+      if (wait.signal?.aborted) throw new Error("Failed to start parallel run", { cause });
+      throw cause;
+    } finally {
+      wait.cleanup();
+    }
+  }
+
+  private assertParallelRunsCapability(message = "Failed to start parallel run"): void {
+    if (!this.compatibility?.capabilities.includes(WS_PARALLEL_RUNS_CAPABILITY)) {
+      throw new WsRpcError({ message, code: "FEATURE_UNAVAILABLE", retryable: false });
+    }
   }
 
   onCompatibilityChange(

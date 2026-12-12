@@ -9,8 +9,10 @@ import { Socket } from "effect/unstable/socket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CommandId,
+  DEFAULT_MATE_SETTINGS,
   MessageId,
   type ClientOrchestrationCommand,
+  type OrchestrationStartParallelRunInput,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
   ThreadId,
@@ -27,6 +29,8 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_PARALLEL_RUNS_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -305,6 +309,19 @@ const NEGOTIATION_RESULT: WsBootstrapNegotiateResult = {
   serverBuild: "test-server",
   serverInstanceId: "server-instance-1",
   capabilities: ["transport.http-negotiate"],
+};
+
+const parallelRunInput: OrchestrationStartParallelRunInput = {
+  runId: "5400c2ed-3c70-4309-abd4-502616e47a71",
+  sourceThreadId: ThreadId.makeUnsafe("parallel-source"),
+  createdAt: "2026-12-02T00:00:00.000Z",
+  prompt: "Review the implementation",
+  attempts: [
+    { provider: "codex", model: "gpt-5" },
+    { provider: "claudeAgent", model: "opus" },
+  ],
+  runtimeMode: "approval-required",
+  interactionMode: "default",
 };
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -4150,6 +4167,116 @@ it("does not poll server runtime status on an open socket that advertises it", a
     vi.useRealTimers();
   }
 });
+
+it.each([false, true])(
+  "keeps Parallel Runs and unrelated RPCs on the same socket when supported: %s",
+  async (supported) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(200, {
+          ...NEGOTIATION_RESULT,
+          capabilities: [
+            ...NEGOTIATION_RESULT.capabilities,
+            WS_MATES_CAPABILITY,
+            WS_INBOX_CHAT_RECAPS_CAPABILITY,
+            ...(supported ? [WS_PARALLEL_RUNS_CAPABILITY] : []),
+          ],
+        }),
+      ),
+    );
+    const transport = new WsTransport("ws://localhost:3020");
+    const recaps = { recaps: [], nextCursor: null, unreadCount: 0 };
+    const mates = { mates: [], settings: DEFAULT_MATE_SETTINGS, delegations: [], tasks: [] };
+    const batch = { threadIds: ["attempt-1", "attempt-2"], baseCommit: "a".repeat(40) };
+    const keep = {
+      type: "thread.parallel-run.keep",
+      commandId: CommandId.makeUnsafe("keep-attempt"),
+      threadId: ThreadId.makeUnsafe("attempt-1"),
+      runId: parallelRunInput.runId,
+    } satisfies ClientOrchestrationCommand;
+    const unavailable = { code: "FEATURE_UNAVAILABLE", retryable: false };
+    let pendingRecaps: string | undefined;
+    const parallelFrames: unknown[] = [];
+    const readiness = transport.requireParallelRunsAvailable().catch((error: unknown) => error);
+    try {
+      await waitForSockets(1);
+      const socket = sockets[0]!;
+      const succeed = (id: string, value: unknown) =>
+        socket.receive(
+          JSON.stringify({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } }),
+        );
+      socket.onSend = (data) => {
+        const frame = JSON.parse(data);
+        if (frame._tag === "Ping") socket.receive(JSON.stringify({ _tag: "Pong" }));
+        if (frame._tag !== "Request") return;
+        switch (frame.tag) {
+          case WS_METHODS.inboxRecapsList:
+            pendingRecaps = frame.id;
+            return;
+          case WS_METHODS.matesList:
+            succeed(frame.id, mates);
+            return;
+          case ORCHESTRATION_WS_METHODS.startParallelRun:
+            parallelFrames.push(frame.payload);
+            if (supported) {
+              succeed(frame.id, batch);
+              return;
+            }
+            break;
+          case ORCHESTRATION_WS_METHODS.dispatchCommand:
+            parallelFrames.push(frame.payload);
+            if (supported) {
+              succeed(frame.id, { sequence: 7 });
+              return;
+            }
+            break;
+          default:
+            succeed(frame.id, null);
+            return;
+        }
+        const defect = Schema.encodeSync(Schema.toCodecJson(Schema.Defect))(
+          new Error(`Unsupported RPC request: ${frame.tag}`),
+        );
+        socket.receive(JSON.stringify({ _tag: "Defect", defect }));
+      };
+      socket.open();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
+
+      const pending = transport
+        .request(WS_METHODS.inboxRecapsList, {})
+        .catch((error: unknown) => error);
+      await waitUntil(() => expect(pendingRecaps).toBeDefined());
+      const run = transport.request(ORCHESTRATION_WS_METHODS.startParallelRun, parallelRunInput);
+      if (supported) {
+        expect(await readiness).toBeUndefined();
+        await expect(run).resolves.toEqual(batch);
+        await expect(
+          transport.request(ORCHESTRATION_WS_METHODS.dispatchCommand, { command: keep }),
+        ).resolves.toEqual({ sequence: 7 });
+        expect(parallelFrames).toEqual([parallelRunInput, keep]);
+      } else {
+        expect(await readiness).toMatchObject(unavailable);
+        await expect(run).rejects.toMatchObject(unavailable);
+        await expect(
+          transport.request(ORCHESTRATION_WS_METHODS.dispatchCommand, { command: keep }),
+        ).rejects.toMatchObject({
+          ...unavailable,
+          message: "Failed to dispatch orchestration command",
+        });
+        expect(parallelFrames).toEqual([]);
+      }
+
+      succeed(pendingRecaps!, recaps);
+      expect(await pending).toEqual(recaps);
+      await expect(transport.request(WS_METHODS.matesList)).resolves.toEqual(mates);
+      expect(transport.getState()).toBe("open");
+      expect(sockets).toHaveLength(1);
+    } finally {
+      await transport.dispose();
+    }
+  },
+);
 
 describe("terminal remote recovery", () => {
   const remoteUrl = "ws://localhost:3020/ws/remote/host/ws";

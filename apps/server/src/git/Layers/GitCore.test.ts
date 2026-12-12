@@ -3914,6 +3914,67 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("returns local status and refuses ref writes without a Git common directory", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const source = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        const { initialBranch } = yield* initRepoWithCommit(source);
+        yield* git(source, ["remote", "add", "origin", remote]);
+        yield* git(source, ["push", "-u", "origin", initialBranch]);
+
+        const realCore = yield* GitCore;
+        const foregroundLookup = "GitCore.writeRemoteTrackingRefs.commonDir";
+        const failedLookups: string[] = [];
+        const refWrites: string[] = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (
+            input.operation === "GitCore.fetchUpstreamRefForStatus.commonDir" ||
+            input.operation === "GitCore.withMutation.commonDir" ||
+            input.operation === foregroundLookup
+          ) {
+            failedLookups.push(input.operation);
+            return Effect.fail(
+              new GitCommandError({
+                operation: input.operation,
+                command: "git rev-parse --git-common-dir",
+                cwd: input.cwd,
+                detail: "Could not read Git common directory",
+              }),
+            );
+          }
+          if (["fetch", "pull"].includes(input.args[0] ?? "")) {
+            refWrites.push(input.operation);
+            return Effect.succeed({ code: 0, stdout: "", stderr: "" });
+          }
+          return realCore.execute(input);
+        });
+
+        expect(yield* core.status({ cwd: source })).toMatchObject({
+          branch: initialBranch,
+          hasUpstream: true,
+          aheadCount: 0,
+          behindCount: 0,
+        });
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(failedLookups).toHaveLength(1), { timeout: 5_000 }),
+        );
+
+        const pull = yield* Effect.result(core.pullCurrentBranch(source));
+        const fetch = yield* Effect.result(
+          core.fetchRemoteBranch({
+            cwd: source,
+            remoteName: "origin",
+            remoteBranch: initialBranch,
+            localBranch: "materialized-upstream",
+          }),
+        );
+        expect(refWrites).toEqual([]);
+        expect(pull).toMatchObject({ _tag: "Failure", failure: { operation: foregroundLookup } });
+        expect(fetch).toMatchObject({ _tag: "Failure", failure: { operation: foregroundLookup } });
+      }),
+    );
+
     for (const method of ["statusDetails", "readActionStatus"] as const) {
       it.effect(`bounds ${method} when a filesystem monitor stalls Git status`, () =>
         Effect.gen(function* () {
@@ -4146,6 +4207,127 @@ it.layer(TestLayer)("git integration", (it) => {
         expect(skipped.status).toBe("skipped_up_to_date");
       }),
     );
+
+    for (const method of ["pull", "fetchRemoteBranch"] as const) {
+      const isPull = method === "pull";
+      const description = isPull ? "pulling" : "materializing a remote branch";
+      const commandOperation = isPull
+        ? "GitCore.pullCurrentBranch.pull"
+        : "GitCore.fetchRemoteBranch.fetch";
+      const preflightOperation = isPull
+        ? "GitCore.pullCurrentBranch.beforeSha"
+        : "GitCore.withMutation.commonDir";
+      it.effect(`waits for a linked worktree's upstream refresh before ${description}`, () =>
+        Effect.gen(function* () {
+          const remote = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          const sibling = yield* makeTmpDir();
+          const publisher = yield* makeTmpDir();
+          yield* git(remote, ["init", "--bare"]);
+          const { initialBranch } = yield* initRepoWithCommit(source);
+          yield* git(source, ["remote", "add", "origin", remote]);
+          yield* git(source, ["push", "-u", "origin", initialBranch]);
+          yield* git(source, [
+            "worktree",
+            "add",
+            "--track",
+            "-b",
+            "status-peer",
+            sibling,
+            `origin/${initialBranch}`,
+          ]);
+
+          yield* git(publisher, ["clone", "--branch", initialBranch, remote, "."]);
+          yield* git(publisher, ["config", "user.email", "test@test.com"]);
+          yield* git(publisher, ["config", "user.name", "Test"]);
+          yield* git(publisher, ["commit", "--allow-empty", "-m", "Advance upstream"]);
+          yield* git(publisher, ["push", "origin", initialBranch]);
+          const upstreamHead = yield* git(publisher, ["rev-parse", "HEAD"]);
+
+          const realCore = yield* GitCore;
+          const releaseRefresh = yield* Deferred.make<void>();
+          let refreshStarted = false;
+          let refreshFinished = false;
+          let preflightFinished = false;
+          let commandStartedDuringRefresh = false;
+          const upstreamLookups: string[] = [];
+          const core = yield* makeIsolatedGitCore((input) =>
+            Effect.gen(function* () {
+              if (input.operation === "GitCore.resolveCurrentUpstream") {
+                upstreamLookups.push(input.cwd);
+              }
+              if (
+                input.operation === "GitCore.fetchUpstreamRefForStatus" &&
+                input.cwd === sibling
+              ) {
+                refreshStarted = true;
+                yield* Deferred.await(releaseRefresh);
+                const result = yield* realCore.execute(input);
+                refreshFinished = true;
+                return result;
+              }
+              // Observe entry before the delegated command needs its own admission slot.
+              if (input.operation === commandOperation && !refreshFinished) {
+                commandStartedDuringRefresh = true;
+                return yield* new GitCommandError({
+                  operation: input.operation,
+                  command: `git ${input.args.join(" ")}`,
+                  cwd: input.cwd,
+                  detail: "Git command entered while the status refresh was held",
+                });
+              }
+              const result = yield* realCore.execute(input);
+              if (input.operation === preflightOperation && input.cwd === source) {
+                preflightFinished = true;
+              }
+              return result;
+            }),
+          );
+
+          yield* Effect.gen(function* () {
+            expect(yield* core.status({ cwd: sibling })).toMatchObject({
+              branch: "status-peer",
+              hasUpstream: true,
+            });
+            yield* Effect.promise(() =>
+              vi.waitFor(() => expect(refreshStarted).toBe(true), { timeout: 5_000 }),
+            );
+            const materializedBranch = "materialized-upstream";
+            const writeTrackingRef = isPull
+              ? core.pullCurrentBranch(source).pipe(
+                  Effect.tap((result) => Effect.sync(() => expect(result.status).toBe("pulled"))),
+                  Effect.asVoid,
+                )
+              : core.fetchRemoteBranch({
+                  cwd: source,
+                  remoteName: "origin",
+                  remoteBranch: initialBranch,
+                  localBranch: materializedBranch,
+                });
+            const writing = yield* core
+              .withMutation(source, writeTrackingRef)
+              .pipe(Effect.forkChild);
+            yield* Effect.promise(() =>
+              vi.waitFor(() => expect(preflightFinished).toBe(true), { timeout: 5_000 }),
+            );
+            yield* TestClock.adjust(1);
+            expect(commandStartedDuringRefresh).toBe(false);
+
+            yield* Deferred.succeed(releaseRefresh, undefined);
+            yield* Fiber.join(writing);
+            const localRef = isPull ? "HEAD" : `refs/heads/${materializedBranch}`;
+            expect(yield* git(source, ["rev-parse", localRef])).toBe(upstreamHead);
+            expect(yield* git(source, ["rev-parse", `refs/remotes/origin/${initialBranch}`])).toBe(
+              upstreamHead,
+            );
+            if (isPull) {
+              expect((yield* core.pullCurrentBranch(source)).status).toBe("skipped_up_to_date");
+            }
+            expect(upstreamLookups).toEqual([sibling]);
+          }).pipe(Effect.ensuring(Deferred.succeed(releaseRefresh, undefined)));
+        }),
+      );
+    }
 
     it.effect("top-level pullGitBranch rejects when no upstream exists", () =>
       Effect.gen(function* () {

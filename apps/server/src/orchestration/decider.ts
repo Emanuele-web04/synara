@@ -2017,13 +2017,18 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         return yield* cannotKeep;
       }
 
-      const attempts = readModel.threads.filter(
-        (thread) => thread.deletedAt === null && thread.parallelRun?.runId === group.runId,
+      // A deleted attempt has left the group for good: it can never finish or be
+      // stopped, so counting only the threads that are still here would refuse
+      // every later selection. Count the members that left, and act on the ones
+      // that remain.
+      const groupAttempts = readModel.threads.filter(
+        (thread) => thread.parallelRun?.runId === group.runId,
       );
+      const attempts = groupAttempts.filter((thread) => thread.deletedAt === null);
       if (
-        attempts.length !== group.count ||
-        new Set(attempts.map((attempt) => attempt.parallelRun?.index)).size !== group.count ||
-        attempts.some((attempt) => {
+        groupAttempts.length !== group.count ||
+        new Set(groupAttempts.map((attempt) => attempt.parallelRun?.index)).size !== group.count ||
+        groupAttempts.some((attempt) => {
           const metadata = attempt.parallelRun;
           return (
             !metadata ||

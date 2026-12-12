@@ -13,6 +13,7 @@ export function PickerTriggerButton(
   props: {
     icon: ReactNode;
     label: ReactNode;
+    labelId?: string;
     compact?: boolean;
     // Icon-only mode for narrow composers; the label stays available to
     // assistive tech and as a hover title.
@@ -25,6 +26,7 @@ export function PickerTriggerButton(
   const {
     icon,
     label,
+    labelId,
     compact,
     hideLabel,
     hideChevron,
@@ -56,9 +58,13 @@ export function PickerTriggerButton(
           <span className="inline-flex size-3.5 shrink-0 items-center justify-center">{icon}</span>
         ) : null}
         {hideLabel ? (
-          <span className="sr-only">{label}</span>
+          <span id={labelId} className="sr-only">
+            {label}
+          </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span id={labelId} className="min-w-0 flex-1 truncate">
+            {label}
+          </span>
         )}
         {hideChevron ? null : (
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
