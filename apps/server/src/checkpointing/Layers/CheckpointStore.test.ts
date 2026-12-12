@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Fiber, Layer, ManagedRuntime, Option } from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, ManagedRuntime, Option } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CheckpointStoreLive } from "./CheckpointStore.ts";
@@ -666,6 +666,113 @@ describe("CheckpointStoreLive", () => {
     );
 
     expect(result).toBe("success");
+  });
+
+  it("reports a git probe failure as a failure instead of reporting no repository", async () => {
+    // A spawn error or timeout means the probe never ran. Reporting it as
+    // "not a repository" would silently turn the turn's checkpoint baseline
+    // into not-applicable and lose diff and file undo without a notice.
+    const probeFailure = new GitCommandError({
+      operation: "CheckpointStore.isGitRepository",
+      command: "git rev-parse --is-inside-work-tree",
+      cwd: "/repo",
+      detail: "git rev-parse --is-inside-work-tree timed out.",
+    });
+    const execute = vi.fn<GitCoreShape["execute"]>(() => Effect.fail(probeFailure));
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/repo"));
+      }),
+    );
+
+    expect(Exit.isFailure(outcome)).toBe(true);
+    const error = Exit.isFailure(outcome) ? Cause.findErrorOption(outcome.cause) : Option.none();
+    expect(Option.getOrThrow(error)).toBe(probeFailure);
+  });
+
+  it("reports a refused repository as a failure with git's own reason", async () => {
+    // Git refuses a worktree owned by another user with exit 128 as well, so
+    // absence must be recognised by its fatal line, not by a non-zero exit.
+    const stderr = "fatal: detected dubious ownership in repository at '/repo'";
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({ code: 128, stdout: "", stderr: `${stderr}\n` }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/repo"));
+      }),
+    );
+
+    expect(Exit.isFailure(outcome)).toBe(true);
+    const error = Exit.isFailure(outcome) ? Cause.findErrorOption(outcome.cause) : Option.none();
+    expect(Option.getOrThrow(error).detail).toBe(stderr);
+  });
+
+  it("treats git's own not-a-repository exit as absence", async () => {
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+      }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    const outcome = await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* Effect.exit(store.isGitRepository("/plain"));
+      }),
+    );
+
+    expect(outcome).toEqual(Exit.succeed(false));
+  });
+
+  it("probes a real worktree and a plain directory through git", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "synara-checkpoint-probe-"));
+    try {
+      runtime = ManagedRuntime.make(
+        CheckpointStoreLive.pipe(
+          Layer.provide(
+            GitCoreLive.pipe(
+              Layer.provide(ServerConfig.layerTest(cwd, { prefix: "synara-checkpoint-probe-" })),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+      const probe = () =>
+        runtime!.runPromise(
+          Effect.gen(function* () {
+            const store = yield* CheckpointStore;
+            return yield* store.isGitRepository(cwd);
+          }),
+        );
+
+      await expect(probe()).resolves.toBe(false);
+      execFileSync("git", ["init", "-q", "--initial-branch=main"], { cwd });
+      await expect(probe()).resolves.toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
 

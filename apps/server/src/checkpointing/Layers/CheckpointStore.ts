@@ -178,8 +178,28 @@ const makeCheckpointStore = Effect.gen(function* () {
         allowNonZeroExit: true,
       })
       .pipe(
-        Effect.map((result) => result.code === 0 && result.stdout.trim() === "true"),
-        Effect.catch(() => Effect.succeed(false)),
+        Effect.flatMap((result) => {
+          if (result.code === 0) {
+            return Effect.succeed(result.stdout.trim() === "true");
+          }
+          // Git reports a plain directory with exit 128 and this fatal line.
+          // Every other non-zero exit (a repository git refuses to open) is a
+          // probe failure: reporting it as absence would silently downgrade the
+          // turn's checkpoint baseline to not-applicable.
+          if (result.code === 128 && result.stderr.toLowerCase().includes("not a git repository")) {
+            return Effect.succeed(false);
+          }
+          return Effect.fail(
+            new GitCommandError({
+              operation: "CheckpointStore.isGitRepository",
+              command: "git rev-parse --is-inside-work-tree",
+              cwd,
+              detail:
+                result.stderr.trim() ||
+                `git rev-parse --is-inside-work-tree failed with code ${result.code}.`,
+            }),
+          );
+        }),
       );
 
   const captureCheckpointOnce: CheckpointStoreShape["captureCheckpoint"] = (input) =>
