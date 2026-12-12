@@ -8,6 +8,7 @@
 import type { ReactNode } from "react";
 
 import { SidebarHeaderNavigationControls } from "~/components/SidebarHeaderNavigationControls";
+import { useHasFullWidthShellTopBar } from "~/components/shellTopBarContext";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
   useDesktopTopBarWindowControlsGutterClassName,
@@ -52,6 +53,7 @@ export function RouteSurfaceHeader({
 }) {
   const trafficLightGutterClassName = useDesktopTopBarTrafficLightGutterClassName();
   const windowControlsGutterClassName = useDesktopTopBarWindowControlsGutterClassName();
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
   return (
     <header
       className={cn(
@@ -66,7 +68,7 @@ export function RouteSurfaceHeader({
       <div
         className={cn(
           "flex items-center gap-2 sm:gap-3",
-          CHAT_SURFACE_HEADER_HEIGHT_CLASS,
+          hasFullWidthTopBar ? "h-9" : CHAT_SURFACE_HEADER_HEIGHT_CLASS,
           rowClassName,
         )}
       >

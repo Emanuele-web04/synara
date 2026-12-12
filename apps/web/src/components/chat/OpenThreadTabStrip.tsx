@@ -55,10 +55,10 @@ const CLOSE_TABS_MENU_ROWS: readonly { scope: OpenThreadTabCloseScope; labelKey:
 ];
 
 export function OpenThreadTabStrip(props: {
-  activeThreadId: ThreadId;
+  activeThreadId: ThreadId | null;
   keybindings: ResolvedKeybindingsConfig;
   closeActiveTabRef?: RefObject<(() => boolean) | null>;
-  onRenameActiveThread: () => void;
+  onRenameActiveThread?: (() => void) | undefined;
   /**
    * Creates a thread in the active workspace, rendered as the strip's trailing `+` right
    * after the last tab. Null hides it: a thread with no project has no workspace to inherit.
@@ -113,7 +113,7 @@ export function OpenThreadTabStrip(props: {
     event.stopPropagation();
     const nextThreadId = getNextVisibleSidebarThreadId({
       visibleThreadIds: tabs.map((tab) => tab.threadId),
-      activeThreadId: shownThreadId,
+      activeThreadId: shownThreadId ?? undefined,
       direction: command === "threadTab.previous" ? "backward" : "forward",
     });
     if (nextThreadId && nextThreadId !== shownThreadId) selectTab(nextThreadId);
@@ -170,6 +170,7 @@ export function OpenThreadTabStrip(props: {
   // looking at (the optimistically-painted one), exactly like its close button. A false
   // return tells the caller to leave the chord untouched (e.g. no matching tab).
   const closeActiveTab = useStableCallback(() => {
+    if (!shownThreadId) return false;
     const tab = tabs.find((candidate) => candidate.threadId === shownThreadId);
     if (!tab) return false;
     closeTab(tab.threadId, tab.projectId);
@@ -272,7 +273,9 @@ export function OpenThreadTabStrip(props: {
           },
           onClose: () => closeTab(tab.threadId, tab.projectId),
           onTitleDoubleClick:
-            tab.threadId === activeThreadId ? props.onRenameActiveThread : undefined,
+            activeThreadId !== null && tab.threadId === activeThreadId
+              ? props.onRenameActiveThread
+              : undefined,
           onContextMenu: (position) => openTabContextMenu(tab, position),
         };
       })}

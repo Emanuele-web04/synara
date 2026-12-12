@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useHasFullWidthShellTopBar } from "~/components/shellTopBarContext";
 import {
   DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS,
   MACOS_FULLSCREEN_ATTRIBUTE,
@@ -284,8 +285,11 @@ export function SidebarHeaderNavigationControls({
   collapsedGapClassName?: string;
 }) {
   const { isMobile, open } = useSidebar();
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
   const register = useContext(LeadingControlsDockContext);
   const shown = isMobile || !open;
+
+  if (hasFullWidthTopBar) return null;
 
   if (!register) {
     return shown ? <SidebarLeadingControls {...(className ? { className } : {})} /> : null;

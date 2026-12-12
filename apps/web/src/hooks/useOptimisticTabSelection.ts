@@ -18,13 +18,13 @@ import { useStableCallback } from "./useStableCallback";
  * straight to the router so the earlier commit cannot discard its intent.
  */
 export function useOptimisticTabSelection<Key extends string>(input: {
-  activeKey: Key;
+  activeKey: Key | null;
   // Whether a key still has a tab to highlight (it may close while its switch is pending).
   hasTab: (key: Key) => boolean;
   activate: (key: Key) => Promise<unknown>;
-}): { shownKey: Key; select: (key: Key) => void; cancel: () => void } {
+}): { shownKey: Key | null; select: (key: Key) => void; cancel: () => void } {
   const { activeKey, hasTab, activate } = input;
-  const [pending, setPending] = useState<{ from: Key; to: Key } | null>(null);
+  const [pending, setPending] = useState<{ from: Key | null; to: Key } | null>(null);
   const cancelPendingRef = useRef<(() => void) | null>(null);
   const activationRef = useRef<Promise<unknown> | null>(null);
 
@@ -43,7 +43,7 @@ export function useOptimisticTabSelection<Key extends string>(input: {
 
   const shownKey = pending?.from === activeKey && hasTab(pending.to) ? pending.to : activeKey;
 
-  const activatePending = useStableCallback((from: Key, key: Key) => {
+  const activatePending = useStableCallback((from: Key | null, key: Key) => {
     if (activeKey !== from || !hasTab(key)) {
       cancel();
       return;

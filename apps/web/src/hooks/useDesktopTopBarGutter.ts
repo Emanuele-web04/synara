@@ -11,8 +11,9 @@ import {
 import type { DesktopWindowState } from "@synara/contracts";
 import { useLayoutEffect } from "react";
 
-import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { useOptionalSidebar } from "~/components/ui/sidebar";
+import { useHasFullWidthShellTopBar } from "~/components/shellTopBarContext";
+import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import {
   resolveDesktopWindowButtonLayout,
   useDesktopCustomTitleBarState,
@@ -170,6 +171,7 @@ export function useSyncDesktopTopBarTrafficLightGutterZoom(): void {
  * window's left edge: chat header, settings header, workspace header, etc.
  */
 export function useDesktopTopBarTrafficLightGutterClassName(): string {
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
   // Surfaces such as the right dock can render outside a SidebarProvider; with no
   // sidebar there is nothing covering the window's left edge, so it reads as closed.
   const sidebar = useOptionalSidebar();
@@ -184,7 +186,7 @@ export function useDesktopTopBarTrafficLightGutterClassName(): string {
   })
     ? DESKTOP_TOP_BAR_TRAFFIC_LIGHT_GUTTER_CLASS
     : null;
-  return withTopBarClass(gutterClassName);
+  return hasFullWidthTopBar ? "" : withTopBarClass(gutterClassName);
 }
 
 /**
@@ -251,6 +253,7 @@ export function shouldReserveDesktopTopBarWindowControlsGutter(input: {
  * right edge: chat header, workspace header, plugin nav, the right dock header, etc.
  */
 export function useDesktopTopBarWindowControlsGutterClassName(): string {
+  const hasFullWidthTopBar = useHasFullWidthShellTopBar();
   const titleBar = useDesktopCustomTitleBarState();
   const gutterClassName = shouldReserveDesktopTopBarWindowControlsGutter({
     isElectron: isDesktopPresentation,
@@ -260,5 +263,5 @@ export function useDesktopTopBarWindowControlsGutterClassName(): string {
         resolveDesktopWindowButtonLayout(titleBar).right.length,
       )
     : null;
-  return withTopBarClass(gutterClassName);
+  return hasFullWidthTopBar ? "" : withTopBarClass(gutterClassName);
 }

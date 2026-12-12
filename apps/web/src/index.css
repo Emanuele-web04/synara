@@ -3724,6 +3724,32 @@ diffs-container {
   height: auto;
 }
 
+/* With a full-width thread tab bar, the inset block begins below that bar rather than
+   beneath a split header band. The card's own overflow clip rounds the same corners its
+   body and border draw, and fixed side surfaces never overlap the bar. */
+[data-sidebar-layout="rail"][data-shell-top-bar="full"] .chat-content-card {
+  --app-rail-card-radii: var(--app-rail-block-radii);
+}
+
+[data-sidebar-layout="rail"][data-shell-top-bar="full"] .chat-content-card::before,
+[data-sidebar-layout="rail"][data-shell-top-bar="full"] .chat-content-card::after {
+  inset: 0;
+}
+
+[data-sidebar-layout="rail"][data-shell-top-bar="full"] .chat-content-card.h-dvh {
+  height: calc(100% - var(--app-rail-inset-gap));
+}
+
+[data-sidebar-layout="rail"][data-shell-top-bar="full"] [data-slot="sidebar-inset-surface"].h-dvh {
+  height: 100%;
+}
+
+[data-sidebar-layout="rail"][data-shell-top-bar="full"]
+  [data-slot="sidebar"][data-side="right"]
+  > [data-slot="sidebar-container"] {
+  top: var(--app-top-strip-height);
+}
+
 /* Collapsed, the dock slides its own width off-screen; the gap above would leave its
    left border and a sliver of content peeking at the window edge, so it slides the gap too. */
 [data-sidebar-layout="rail"]
