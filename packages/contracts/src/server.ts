@@ -279,6 +279,11 @@ export const ServerProviderUsageLimit = Schema.Struct({
 export type ServerProviderUsageLimit = typeof ServerProviderUsageLimit.Type;
 
 export const ServerProviderUsageLine = Schema.Struct({
+  // A balance can have a known cap, a balance alone, or an explicit unlimited entitlement.
+  kind: Schema.optional(Schema.Literals(["credits", "spending", "unlimited"])),
+  usedPercent: Schema.optional(
+    Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(100)),
+  ),
   label: TrimmedNonEmptyString,
   value: TrimmedNonEmptyString,
   subtitle: Schema.optional(TrimmedNonEmptyString),
