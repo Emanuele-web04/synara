@@ -4244,6 +4244,8 @@ it.layer(TestLayer)("git integration", (it) => {
         yield* git(remote, ["init", "--bare"]);
 
         yield* initRepoWithCommit(source);
+        // Rebase rejects a dirty checkout before Git can report the conflicting file.
+        yield* git(source, ["config", "pull.rebase", "false"]);
         const initialBranch = yield* currentBranchName(source);
         yield* git(source, ["remote", "add", "origin", remote]);
         yield* git(source, ["push", "-u", "origin", initialBranch]);
