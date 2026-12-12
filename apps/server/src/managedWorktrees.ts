@@ -4,6 +4,11 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
 import type { OrchestrationThreadPullRequest, ServerManagedWorktree } from "@synara/contracts";
+import {
+  normalizeGitHubPullRequestUrl,
+  parseGitHubRepositoryNameWithOwnerFromRemoteUrl,
+  parseGitHubRepositoryNameWithOwnerFromPullRequestUrl,
+} from "@synara/shared/githubRepository";
 import { isPathInside } from "@synara/shared/pathContainment";
 import { Effect, Option } from "effect";
 
@@ -74,8 +79,12 @@ export function archivedWorktreeHasNoOtherOwners(input: {
       for (const thread of input.threads) {
         for (const recorded of [thread.worktreePath, thread.associatedWorktreePath]) {
           if (!recorded) continue;
-          if ((await canonicalizeRemovedPath(recorded)) !== target) continue;
-          if (thread.id !== input.threadId) return false;
+          const matches = (await canonicalizeRemovedPath(recorded)) === target;
+          if (thread.id !== input.threadId) {
+            if (matches) return false;
+            continue;
+          }
+          if (!matches) return false;
           targetOwnsPath = true;
         }
       }
@@ -153,17 +162,58 @@ function mergedWorktreeCandidate(input: {
       args: ["rev-parse", "HEAD"],
       timeoutMs: 5_000,
     })).stdout.trim();
-    if (!/^[a-f0-9]{40,64}$/u.test(head)) return null;
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head)) return null;
+    const cwd = input.entry.workspaceRoot;
+    const listing = yield* input.git.execute({
+      cwd,
+      operation: "ManagedWorktrees.verifyRegistration",
+      args: ["worktree", "list", "--porcelain", "-z"],
+      timeoutMs: 5_000,
+    });
+    if (
+      listing.stdoutTruncated ||
+      listing.stdout.includes("\uFFFD") ||
+      !listing.stdout.endsWith("\0\0")
+    )
+      return null;
+    const [primary, ...linked] = listing.stdout.split("\0\0");
+    if (!primary?.startsWith(`worktree ${cwd}\0`)) return null;
+    const registeredPath = input.entry.path.split(path.sep).join("/");
+    const matches = linked.filter((row) => row.startsWith(`worktree ${registeredPath}\0`));
+    // Locked, prunable and unknown fields all veto removal before snapshot or relocation.
+    if (
+      matches.length !== 1 ||
+      matches[0] !== `worktree ${registeredPath}\0HEAD ${head}\0branch refs/heads/${status.branch}`
+    )
+      return null;
+    // gh can inherit GH_REPO. Require a configured fetch remote even for a numeric lookup.
+    const remotes = yield* input.git.execute({
+      cwd,
+      operation: "ManagedWorktrees.verifyRepository",
+      args: ["remote", "-v"],
+      timeoutMs: 5_000,
+    });
+    if (remotes.stdoutTruncated) return null;
+    const repositories = new Set<string>();
+    for (const line of remotes.stdout.split(/\r?\n/u)) {
+      const url = /^(?:origin|upstream)\s+(\S+)\s+\(fetch\)$/u.exec(line)?.[1];
+      const repository = parseGitHubRepositoryNameWithOwnerFromRemoteUrl(url);
+      if (repository) repositories.add(repository.toLowerCase());
+    }
     for (const owner of liveOwners) {
-      const cwd = input.entry.workspaceRoot;
-      const reference = owner.lastKnownPr!.url;
+      const recorded = owner.lastKnownPr!;
+      const reference = normalizeGitHubPullRequestUrl(recorded.url);
+      if (!reference || !reference.endsWith(`/pull/${recorded.number}`)) return null;
+      const repository = parseGitHubRepositoryNameWithOwnerFromPullRequestUrl(reference);
+      if (!repository || !repositories.has(repository)) return null;
       const key = JSON.stringify([cwd, reference]);
       let proof = input.proofs.get(key);
       if (!proof) {
         // A new PR reference needs a fresh sweep. Never wait for GitHub under the removal lock.
         if (input.rechecking) return null;
         proof = yield* Effect.cached(
-          input.policy.github.getPullRequestWithChecks({ cwd, reference }),
+          // Resolve in the checkout's repository. A URL would select its own repository.
+          input.policy.github.getPullRequestWithChecks({ cwd, reference: String(recorded.number) }),
         );
         input.proofs.set(key, proof);
       }
@@ -171,6 +221,9 @@ function mergedWorktreeCandidate(input: {
       // Equality also proves squash/rebase merges without accepting follow-up commits.
       if (
         pr.summary.state !== "merged" ||
+        pr.summary.number !== recorded.number ||
+        normalizeGitHubPullRequestUrl(pr.summary.url) !== reference ||
+        recorded.headBranch !== status.branch ||
         pr.headSha !== head ||
         pr.summary.headRefName !== status.branch
       )
@@ -736,7 +789,11 @@ function removeManagedWorktreeSafely(input: {
       if (!(yield* ignoredFilesMatchSnapshot({ git: input.git, cwd: entry.path, snapshotPath }))) {
         return yield* Effect.fail(new Error("Ignored files changed after snapshot"));
       }
+      if (query.merged && (yield* revalidate) !== "remove") {
+        return yield* Effect.fail(new Error("Worktree changed before removal"));
+      }
       yield* input.git.removeWorktree({
+        skipGlobalPrune: true,
         cwd: entry.workspaceRoot,
         path: entry.path,
         force: false,
@@ -891,6 +948,14 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
         if (owners.some((thread) => thread.busy !== false)) return "retry" as const;
         const owner = owners.find((thread) => thread.id === candidate.thread.id);
         if (!owner) return "keep" as const;
+        for (const other of owners) {
+          if (
+            other.worktreePath &&
+            other.associatedWorktreePath &&
+            canonical.get(other.worktreePath) !== canonical.get(other.associatedWorktreePath)
+          )
+            return "keep" as const;
+        }
         const ownerPath = threadManagedWorktreePath(owner);
         const canonicalOwnerPath = ownerPath ? (canonical.get(ownerPath) ?? null) : null;
         if (canonicalOwnerPath !== candidate.entry.path) return "keep" as const;

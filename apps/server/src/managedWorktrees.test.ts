@@ -256,7 +256,7 @@ describe("managed worktrees", () => {
     const threads = [
       thread,
       ...(scenario === "shared-unmerged"
-        ? [{ ...thread, id: "sibling", lastKnownPr: { ...pr, url: pr.url + "2" } }]
+        ? [{ ...thread, id: "sibling", lastKnownPr: { ...pr, number: 12, url: pr.url + "2" } }]
         : []),
       ...(scenario === "shared-busy-deleted"
         ? [
@@ -296,10 +296,22 @@ describe("managed worktrees", () => {
               yield* base.removeWorktree(input);
             })
           : base.removeWorktree(input),
-      execute: (input) =>
-        input.args[0] === "rev-parse"
+      execute: (input) => {
+        if (input.operation === "ManagedWorktrees.verifyRepository") {
+          return Effect.succeed({
+            code: 0,
+            stdout: "origin\thttps://github.com/example/repo.git (fetch)\n",
+            stderr: "",
+          });
+        }
+        if (input.operation === "ManagedWorktrees.verifyRegistration") {
+          const stdout = `worktree ${input.cwd}\0HEAD abc\0\0worktree ${paths[0]!.split(path.sep).join("/")}\0HEAD ${head}\0branch refs/heads/synara/test\0\0`;
+          return Effect.succeed({ code: 0, stdout, stderr: "" });
+        }
+        return input.args[0] === "rev-parse"
           ? Effect.succeed({ code: 0, stdout: head + "\n", stderr: "" })
-          : base.execute(input),
+          : base.execute(input);
+      },
       statusDetails: (cwd) =>
         scenario === "detached"
           ? base.statusDetails(cwd).pipe(Effect.map((status) => ({ ...status, branch: null })))
@@ -326,9 +338,9 @@ describe("managed worktrees", () => {
             ? Effect.fail(new Error("GitHub unavailable") as never)
             : Effect.succeed({
                 summary: {
-                  number: 1,
+                  number: Number(input.reference),
                   title: "Change",
-                  url: input.reference,
+                  url: `https://github.com/example/repo/pull/${input.reference}`,
                   headRefName: "synara/test",
                   baseRefName: "main",
                   state:
@@ -367,6 +379,8 @@ describe("managed worktrees", () => {
     await fs.mkdir(repo);
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
     git("init", "-b", "main");
+    git("config", "protocol.https.allow", "never");
+    git("remote", "add", "origin", "https://github.com/example/repo.git");
     git("config", "user.name", "Synara Fixture");
     git("config", "user.email", "fixture@example.invalid");
     git("config", "commit.gpgsign", "false");

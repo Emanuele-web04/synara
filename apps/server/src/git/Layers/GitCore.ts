@@ -4325,6 +4325,8 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
             ),
           ),
         );
+        // Automatic cleanup owns only the selected checkout and preserves its branch.
+        if (input.skipGlobalPrune && temporaryBranch === null) return;
         // Drop administrative entries for worktrees whose directories vanished
         // out of band, so stale `.git/worktrees/<name>` metadata cannot pin their
         // branches or confuse later listings. The removal itself already

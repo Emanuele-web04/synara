@@ -750,7 +750,12 @@ export function removeWorktreeForWsRequest(
     ) {
       return yield* Effect.fail(unsafeArchiveWorktreeRemoval());
     }
-    yield* git.removeWorktree({ ...input, force: false, reclaimTemporaryBranch: false });
+    yield* git.removeWorktree({
+      ...input,
+      force: false,
+      reclaimTemporaryBranch: false,
+      skipGlobalPrune: true,
+    });
   });
   // The caller holds Git's mutation lock. Exclude new lifecycle users only
   // from validation and removal, then release before residue cleanup.
