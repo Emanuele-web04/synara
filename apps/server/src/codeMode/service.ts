@@ -385,7 +385,7 @@ export class CodeModeService {
 
       // Aborting the interpreter can finish the run. Preserve its ownership
       // until the terminal supervisor has a durable cancellation request.
-      await this.cancelTerminalJobs(record);
+      await Promise.all(this.terminalJobIds(record).map((id) => this.terminal.cancel(id)));
       this.approvals.cancelRun(runId);
       if (active) {
         active.cancelRequested = true;
@@ -404,19 +404,22 @@ export class CodeModeService {
     });
   }
 
-  private async cancelTerminalJobs(record: PersistedCodeModeRun): Promise<void> {
+  private terminalJobIds(record: PersistedCodeModeRun): string[] {
     const keys = new Set(
       record.approvals
         .filter((request) => request.name === "terminal.run" && request.status === "accepted")
         .map((request) => request.key),
     );
     const pending = record.pendingHostCall;
-    if (pending?.name === "terminal.run") {
+    // Older records may have a job key but no approval history. A pending
+    // or expired prompt alone never started a shell.
+    if (
+      pending?.name === "terminal.run" &&
+      !record.approvals.some((request) => request.key === pending.key)
+    ) {
       keys.add(pending.key);
     }
-    await Promise.all(
-      [...keys].map((key) => this.terminal.cancel(codeModeTerminalJobId(record.id, key))),
-    );
+    return [...keys].map((key) => codeModeTerminalJobId(record.id, key));
   }
 
   /** Registers one event subscription's thread scopes and returns its cleanup. */
@@ -570,7 +573,7 @@ export class CodeModeService {
             };
             state.view = interrupted;
             await this.store.writeRun(interrupted);
-            this.emit({ type: "run-changed", run: this.toView(interrupted) });
+            this.emit({ type: "run-changed", run: await this.viewOf(interrupted) });
           }
         } finally {
           this.approvals.cancelRun(entry.id);
@@ -748,7 +751,7 @@ export class CodeModeService {
       active.parked = true;
       this.active.delete(runId);
     }
-    this.emit({ type: "run-changed", run: this.toView(waiting, true) });
+    this.emit({ type: "run-changed", run: await this.viewOf(waiting) });
   }
 
   private pendingFromState(approvals: ReadonlyArray<CodeModeApprovalRequest>) {
@@ -775,7 +778,7 @@ export class CodeModeService {
     state.approvals = [...withLogs.approvals];
     await this.store.writeRun(withLogs);
     this.active.delete(runId);
-    this.emit({ type: "run-changed", run: this.toView(withLogs) });
+    this.emit({ type: "run-changed", run: await this.viewOf(withLogs) });
   }
 
   private stateFor(view: PersistedCodeModeRun): RunState {
@@ -891,7 +894,18 @@ export class CodeModeService {
       !this.active.has(run.id) &&
       (run.status === "interrupted" || run.status === "waiting") &&
       (await this.store.hasSnapshot(run.id));
-    return this.toView(run, resumable);
+    const view = this.toView(run, resumable);
+    if (run.status !== "interrupted" && run.status !== "cancelled") return view;
+    const jobs = this.terminalJobIds(run);
+    if (!jobs.length) return view;
+    const statuses = await Promise.all(
+      jobs.map((id) => this.terminal.status(id).catch(() => "unconfirmed" as const)),
+    );
+    const terminalStatus =
+      (["running", "cancelling", "unconfirmed", "stopped"] as const).find((status) =>
+        statuses.includes(status),
+      ) ?? "unconfirmed";
+    return { ...view, terminalStatus };
   }
 
   private eventThreadId(event: CodeModeStreamEvent): CodeModeSubscriptionThread | undefined {

@@ -226,7 +226,7 @@ export class CodeModeTerminalJobs {
     return { jobId: spec.jobId };
   }
 
-  async read(jobId: string): Promise<CodeModeTerminalJobResult> {
+  private async inspect(jobId: string) {
     let directory = this.directory(jobId);
     const reservation = await readRecord<JobReservation>(path.join(directory, "job.json"));
     if (!reservation) directory = this.legacyDirectory(jobId);
@@ -249,9 +249,29 @@ export class CodeModeTerminalJobs {
       } else {
         // Retry the result after checking the owner: it may have published its
         // outcome and exited between the two observations.
-        result = (await readExit(directory)) ?? { status: "interrupted", exitCode: null };
+        result = await readExit(directory);
       }
     }
+    return { directory, result };
+  }
+
+  /** Status polling must not repeatedly load stdout and stderr. */
+  async status(jobId: string) {
+    const { directory, result } = await this.inspect(jobId);
+    if (!result || (result.status === "interrupted" && result.error)) return "unconfirmed";
+    if (result.status !== "running") return "stopped";
+    try {
+      await fs.access(path.join(directory, DURABLE_SHELL_CANCEL_FILE));
+      return "cancelling";
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+      return "running";
+    }
+  }
+
+  async read(jobId: string): Promise<CodeModeTerminalJobResult> {
+    const { directory, result: observed } = await this.inspect(jobId);
+    const result: ExitRecord = observed ?? { status: "interrupted", exitCode: null };
     const [stdout, stderr] = await Promise.all([
       readLog(directory, "stdout.log"),
       readLog(directory, "stderr.log"),

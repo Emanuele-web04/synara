@@ -165,6 +165,10 @@ export const CodeModeRun = Schema.Struct({
   approvals: Schema.Array(CodeModeApprovalRequest),
   /** True once a snapshot exists on disk, i.e. `resume` can continue this run. */
   resumable: Schema.Boolean,
+  /** Detached commands can outlive their interpreter. Cancellation only requests a stop. */
+  terminalStatus: Schema.optional(
+    Schema.Literals(["running", "cancelling", "stopped", "unconfirmed"]),
+  ),
   /** Which host function, if any, the last failure or cancel interrupted. */
   interruptedHostCall: Schema.NullOr(TrimmedNonEmptyString),
 });

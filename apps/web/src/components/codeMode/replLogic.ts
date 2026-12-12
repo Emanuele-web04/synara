@@ -152,7 +152,28 @@ export function formatValue(value: CodeModeValue | null): string {
   return String(value.json);
 }
 
+// A cancellation event can precede the supervisor's durable exit record.
+function shellStatus(run: CodeModeRun) {
+  if (run.terminalStatus) return run.terminalStatus;
+  if (
+    run.approvals.some(
+      (request) => request.name === "terminal.run" && request.status === "accepted",
+    )
+  ) {
+    return "unconfirmed";
+  }
+  return undefined;
+}
+
 export function describeRunStatus(run: CodeModeRun): string {
+  if (run.status === "interrupted" || run.status === "cancelled") {
+    const shell = shellStatus(run);
+    if (shell === "cancelling" || (shell === "running" && run.status === "cancelled")) {
+      return "Cancellation requested";
+    }
+    if (shell === "running") return "Interrupted · shell command still running";
+    if (shell === "unconfirmed") return "Shell exit unconfirmed · check the command";
+  }
   switch (run.status) {
     case "running":
       return "Running";
@@ -176,8 +197,23 @@ export function canResume(run: CodeModeRun): boolean {
   return (run.status === "interrupted" || run.status === "waiting") && run.resumable;
 }
 
-export function canCancel(run: CodeModeRun): boolean {
+export function isRunActive(run: CodeModeRun): boolean {
   return run.status === "running" || run.status === "waiting";
+}
+
+export function canCancel(run: CodeModeRun): boolean {
+  if (isRunActive(run)) return true;
+  if (run.status !== "interrupted") return false;
+  const shell = shellStatus(run);
+  return shell === "running" || shell === "unconfirmed";
+}
+
+export function needsRunRefresh(run: CodeModeRun): boolean {
+  if (isRunActive(run)) return true;
+  return (
+    (run.status === "cancelled" || run.status === "interrupted") &&
+    (run.terminalStatus === "running" || run.terminalStatus === "cancelling")
+  );
 }
 
 export function pendingApproval(run: CodeModeRun) {

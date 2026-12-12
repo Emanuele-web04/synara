@@ -89,15 +89,15 @@ New REPL runs use a SHA-256 hash of the run id for the directory name. Under
 ```
 runs/.by-id/<hash>/run.json      status, saved logs, approvals and file write receipts
 runs/.by-id/<hash>/snapshot.bin  suspended interpreter state, when available
-jobs/<jobId>/                    terminal job metadata, output and exit status
+jobs/.by-id/<hash>/             terminal job metadata, output and exit status
 ```
 
 Older runs stay in their original directories. The server checks the stored run id
 before loading them.
 
-- **Graceful stop.** `CodeModeService.shutdown()` suspends every live run and writes its snapshot;
-  the record becomes `interrupted` with `resumable: true`. After a restart, reading a run left
-  `running` or `waiting` reports it as `interrupted` and checks whether a snapshot survived.
+- **Server stop.** During a graceful shutdown the server tries to save a snapshot
+  of each live run. A forced quit can leave a run without a snapshot. After a restart,
+  the server reports these runs as `interrupted`. Resume requires a saved snapshot.
   Unanswered approvals expire when execution stops. Resuming asks again for unanswered calls.
   Replaying a thread creation uses the same thread and command ids.
 - **Resume.** `codeMode.resume(runId)` consumes the snapshot once before re-entering
@@ -105,9 +105,14 @@ before loading them.
   result, preserving later edits. An unconfirmed write raises `InterruptedWrite`.
   A terminal job reads its existing output and exit files. If the process dies
   before saving another snapshot, the previous snapshot cannot be replayed.
-- **Terminal jobs are detached** from the server and write their own `stdout`, `stderr` and exit
-  status, so they survive the server (not the machine). A command whose process died without an exit
-  record reports `JobInterrupted` after a 3 second grace period rather than a fabricated success.
+- **Terminal jobs.** A detached supervisor runs each approved shell command and records
+  its output and exit status. A command can keep running after a server crash or restart,
+  even when the interpreter cannot resume. Its original timeout still applies (two minutes
+  by default, up to 15 minutes). If the supervisor disappears without an exit record,
+  waiting for the result raises `JobInterrupted`.
+- **Cancellation.** You can cancel a running command after a restart. Cancelling the
+  interpreter writes a stop request for its terminal jobs. The supervisor processes
+  that request asynchronously. Check `terminalStatus` before repeating a command.
 - **Writes can be guarded.** A resumed run whose program computed a write from an older view is the
   one real staleness hazard: `files.read` returns an opaque `version`, and
   `files.write(path, contents, { expectedVersion })` refuses with kind `Conflict` when the file no
@@ -136,6 +141,15 @@ REPL scope only. Events arrive on the `codeMode.event` channel:
 
 `start` accepts a client-minted `clientRunId`, so a retried start cannot create two runs. The run
 projection never includes snapshot bytes.
+
+For interrupted or cancelled runs with approved terminal jobs, the optional
+`terminalStatus` field describes the jobs separately from the interpreter.
+
+- `running` means a command can still be active.
+- `cancelling` means a stop was requested and exit is pending.
+- `stopped` means the supervisor confirmed that all jobs stopped.
+- `unconfirmed` means a result is missing or the supervisor could not verify that the
+  process tree stopped. Check the host before running the command again.
 
 ## Limits
 

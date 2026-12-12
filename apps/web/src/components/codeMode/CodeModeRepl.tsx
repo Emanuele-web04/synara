@@ -27,7 +27,9 @@ import {
   describeRunStatus,
   formatLogLine,
   isHistoryShortcut,
+  isRunActive,
   isRunShortcut,
+  needsRunRefresh,
   pendingApproval,
   readHistory,
   recordHistory,
@@ -65,6 +67,8 @@ const LOG_LEVEL_CLASS: Record<CodeModeLogEntry["level"], string> = {
 function applyRunProjection(current: CodeModeRun | null, next: CodeModeRun): CodeModeRun {
   if (current?.id !== next.id) return next;
   if (current.updatedAt > next.updatedAt) return current;
+  // A late poll or event for the same cancellation must not undo a confirmed exit.
+  if (current.status === "cancelled" && current.terminalStatus === "stopped") return current;
   // An RPC reply can share its timestamp with a completed event from the same run.
   if (current.finishedAt !== null && next.finishedAt === null) return current;
   return next;
@@ -87,7 +91,7 @@ export function CodeModeRepl() {
   const draft = useRef("");
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [acting, setActing] = useState(false);
-  const activeId = run && canCancel(run) ? run.id : null;
+  const activeId = run && needsRunRefresh(run) ? run.id : null;
   const selectedRun = useRef<{ id: string; announced: boolean } | null>(null);
   const startInFlight = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -117,7 +121,8 @@ export function CodeModeRepl() {
         if (cancelled) return;
         const parked = runs.find(
           (candidate) =>
-            candidate.threadId === null && (canCancel(candidate) || canResume(candidate)),
+            candidate.threadId === null &&
+            (needsRunRefresh(candidate) || canCancel(candidate) || canResume(candidate)),
         );
         if (parked && selectedRun.current === null && !editorRef.current?.value) {
           selectedRun.current = { id: parked.id, announced: true };
@@ -176,7 +181,7 @@ export function CodeModeRepl() {
       if (event.type === "approval") {
         setRun((current) =>
           current &&
-          canCancel(current) &&
+          isRunActive(current) &&
           current.id === event.runId &&
           current.id === selectedRun.current?.id
             ? {
@@ -195,7 +200,7 @@ export function CodeModeRepl() {
       if (event.type === "host-call") {
         setRun((current) =>
           current &&
-          canCancel(current) &&
+          isRunActive(current) &&
           current.id === event.runId &&
           current.id === selectedRun.current?.id
             ? {
@@ -232,12 +237,12 @@ export function CodeModeRepl() {
         if (disposed || selectedRun.current?.id !== activeId) return;
         setRefreshFailed(false);
         setRun((current) => {
-          if (!current || current.id !== activeId || !canCancel(current)) return current;
+          if (!current || current.id !== activeId || !needsRunRefresh(current)) return current;
           // Streamed logs can outlive the server's last durable snapshot.
           // Keep them without hiding an interruption after a server restart.
           if ((current.logs.at(-1)?.seq ?? -1) > (latest.logs.at(-1)?.seq ?? -1)) {
-            if (canCancel(latest) && !canResume(latest)) return current;
-            return { ...latest, logs: current.logs };
+            if (isRunActive(latest) && !canResume(latest)) return current;
+            return applyRunProjection(current, { ...latest, logs: current.logs });
           }
           return applyRunProjection(current, latest);
         });
@@ -376,7 +381,7 @@ export function CodeModeRepl() {
     [recallHistory, start],
   );
 
-  const approval = run && canCancel(run) ? pendingApproval(run) : null;
+  const approval = run && isRunActive(run) ? pendingApproval(run) : null;
   let statusLabel = run ? describeRunStatus(run) : "Ready";
   if (busy && !activeId) statusLabel = "Starting…";
   else if (approval) statusLabel = "Approval needed";
@@ -420,7 +425,8 @@ export function CodeModeRepl() {
               run?.status === "waiting" && "text-amber-700 dark:text-amber-400",
             )}
           >
-            {refreshFailed ? "Reconnecting…" : statusLabel}
+            {statusLabel}
+            {refreshFailed ? " · reconnecting…" : ""}
           </span>
           {run && canCancel(run) ? (
             <Button
@@ -429,7 +435,7 @@ export function CodeModeRepl() {
               disabled={acting}
               onClick={() => void updateRun(() => codeMode.cancel({ runId: run.id }))}
             >
-              Cancel
+              {run.status === "interrupted" ? "Cancel command" : "Cancel"}
             </Button>
           ) : null}
           {run && !approval && canResume(run) ? (
