@@ -206,6 +206,7 @@ function assertWritableSkillMarkdown(contents: string): void {
 async function requireRealRoot(root: string, workspaceRoot?: string): Promise<string> {
   let realRoot: string;
   try {
+    await assertNoSymlinkedComponents(workspaceRoot ?? nodePath.dirname(root), root);
     const confinedRoot =
       workspaceRoot === undefined
         ? root
@@ -368,6 +369,7 @@ async function notifyChanged(listener: SkillChangeListener | undefined): Promise
 async function ensureRootDirectory(target: ResolvedSkillRoot): Promise<string> {
   const { cwd, root } = target;
   try {
+    await assertNoSymlinkedComponents(cwd ?? nodePath.dirname(root), root, { allowMissing: true });
     if (cwd === undefined) {
       await fs.mkdir(root, { recursive: true, mode: 0o700 });
     } else {
@@ -404,6 +406,7 @@ async function moveEntryToTrash(input: {
       path: trashRoot,
     });
   }
+  await assertNoSymlinkedComponents(trashOwner, trashRoot, { allowMissing: true });
   const realTrashRoot = await resolveOwnedSkillDirectory({
     owner: trashOwner,
     directory: trashRoot,
@@ -546,6 +549,9 @@ export interface SkillReadAtPathInput {
  * roots. Reads may follow a provider symlink; writes never use this path.
  */
 export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<SkillReadResult> {
+  if (!nodePath.isAbsolute(input.path) || input.path.includes("\0")) {
+    throw new SkillOperationError("INVALID", "Expected an absolute skill path");
+  }
   const lexicalPath = nodePath.resolve(input.path);
   if (!lexicalPath.toLowerCase().endsWith(".md")) {
     throw new SkillOperationError("INVALID", "Only markdown skill files can be read", {
@@ -585,14 +591,17 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
   const realFile = await fs.realpath(lexicalPath).catch((cause) => {
     throw mapFsError(cause, `Skill file ${lexicalPath}`, "NOT_FOUND");
   });
-  if ("origin" in matchingRoot && matchingRoot.origin === "synara") {
-    const owner = matchingRoot.scope === "project" ? (input.cwd ?? undefined) : undefined;
-    const realRoot = await requireRealRoot(matchingRoot.path, owner);
-    if (!isContainedPath(realRoot, realFile)) {
-      throw new SkillOperationError("FORBIDDEN", "Skill file resolves outside the skills root", {
-        path: lexicalPath,
-      });
-    }
+  // The catalog includes ancestor projects. Check each project root against
+  // its own workspace, not the subdirectory from which discovery started.
+  const owner =
+    matchingRoot.scope === "project"
+      ? nodePath.dirname(nodePath.dirname(matchingRoot.path))
+      : undefined;
+  const realRoot = await requireRealRoot(matchingRoot.path, owner);
+  if (!isContainedPath(realRoot, realFile) || !realFile.toLowerCase().endsWith(".md")) {
+    throw new SkillOperationError("FORBIDDEN", "Expected a Markdown file inside the skills root", {
+      path: lexicalPath,
+    });
   }
   const realStat = await statOrNull(realFile);
   if (realStat === null || !realStat.isFile()) {
