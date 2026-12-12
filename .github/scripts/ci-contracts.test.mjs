@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,28 +193,66 @@ test("docs-only detection keeps code in docs-like trees on the code path", () =>
   assert.equal(hasCodeChanges(["README.md", "apps/web/src/a.ts"]), true);
   assert.equal(hasCodeChanges([]), true);
 });
-test("change lists that are unavailable or may be truncated run every lane", async () => {
-  const pull = { eventName: "pull_request", event: { pull_request: { number: 7 } } };
-  const page = (count, filename) => Array.from({ length: count }, () => ({ filename }));
-  assert.deepEqual(
-    await changedPaths({
-      ...pull,
-      request: async (_api, path) =>
-        path.endsWith("page=1")
-          ? page(100, "a.md")
-          : [{ filename: "b.md", previous_filename: "b.ts" }],
-    }),
-    [...page(100, "a.md").map((file) => file.filename), "b.md", "b.ts"],
-  );
-  assert.equal(await changedPaths({ ...pull, request: async () => page(100, "a.md") }), null);
-  const push = (event, files) =>
-    changedPaths({ eventName: "push", event, request: async () => ({ files }) });
-  assert.deepEqual(await push({ before: "abc", after: "def" }, page(1, "a.md")), ["a.md"]);
-  assert.equal(await push({ before: "abc", after: "def" }, page(300, "a.md")), null);
-  assert.equal(await push({ before: "0000000", after: "def" }, page(1, "a.md")), null);
-  assert.equal(await push({ before: "abc", after: "def", forced: true }, page(1, "a.md")), null);
-  for (const eventName of ["merge_group", "workflow_dispatch", "schedule"])
-    assert.equal(await changedPaths({ eventName, event: {}, request: async () => [] }), null);
+test("only an exact local parent diff can declare docs-only changes", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "synara-ci-diff-"));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  try {
+    git("init", "--quiet");
+    git("config", "user.name", "CI fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    writeFileSync(join(cwd, "source.ts"), "export {};");
+    git("add", ".");
+    const commit = (...parents) =>
+      git(
+        "commit-tree",
+        git("write-tree"),
+        ...parents.flatMap((id) => ["-p", id]),
+        "-m",
+        "fixture",
+      );
+    const base = commit();
+    writeFileSync(join(cwd, "note.md"), "docs");
+    git("add", ".");
+    const head = commit(base);
+    const merge = commit(base, head);
+    git("update-ref", "HEAD", merge);
+    const pull = (sha) =>
+      changedPaths({
+        cwd,
+        eventName: "pull_request",
+        event: {
+          pull_request: { base: { sha: base }, head: { sha } },
+        },
+      });
+    assert.deepEqual(pull(head), ["note.md"]);
+    assert.equal(pull(base), null);
+    const push = (before, after, forced = false) =>
+      changedPaths({ cwd, eventName: "push", event: { before, after, forced } });
+    assert.deepEqual(push(base, merge), ["note.md"]);
+    assert.equal(push(head, merge), null);
+    assert.equal(push(base, head), null);
+    assert.equal(push(base, merge, true), null);
+    assert.equal(push("0".repeat(40), merge), null);
+    // Hide a deletion behind a rename into docs. It must still invoke all checks.
+    git("mv", "source.ts", "source.md");
+    const renamed = commit(base);
+    git("update-ref", "HEAD", commit(base, renamed));
+    assert.equal(hasCodeChanges(pull(renamed)), true);
+    for (const eventName of ["merge_group", "workflow_dispatch", "schedule"])
+      assert.equal(changedPaths({ eventName, event: {}, cwd }), null);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+test("merge groups always run the full suite and change detection needs no API token", () => {
+  const config = yaml.parse(workflow);
+  assert.ok(Object.hasOwn(config.on, "merge_group"));
+  assert.deepEqual(config.permissions, { contents: "read" });
+  for (const name of heavyJobs) {
+    const { steps } = jobs[name];
+    assert.equal(steps[0].with["fetch-depth"], name === "static-typecheck" ? 0 : 2);
+    assert.equal(steps[2].env, undefined);
+  }
 });
 test("required check and independent static lane stay intact", () => {
   // Branch protection requires the aggregate by this display name.
@@ -283,6 +321,53 @@ test("the web build skips dependency builds but still hashes dependency sources"
   // Dropping the build edge is only sound while web resolves contracts from source.
   const contracts = JSON.parse(read("../../packages/contracts/package.json"));
   assert.equal(contracts.exports["."].import, "./src/index.ts");
+});
+test("AppSnap release builds require an exact toolchain hit and intact bytes", () => {
+  const action = yaml.parse(read("../actions/appsnap-helper/action.yml"));
+  const steps = action.runs.steps;
+  const restore = steps.find((step) => step.id === "restore");
+  const select = steps.find((step) => step.name === "Select exact AppSnap build");
+  const compile = steps.find((step) => step.id === "compile");
+  const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+  assert.equal(action.inputs["save-cache"].default, "false");
+  assert.ok(compile.if.includes("inputs.save-cache == 'true'"));
+  assert.ok(compile.if.includes("github.event.repository.default_branch"));
+  assert.equal(save.if, "steps.compile.outcome == 'success'");
+  assert.equal(save.with.key, "${{ steps.restore.outputs.cache-primary-key }}");
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(select.if, "steps.restore.outputs.cache-hit == 'true'");
+  assert.equal(restore.with["restore-keys"], undefined);
+  for (const input of [
+    "runner.arch",
+    "steps.toolchain.outputs.digest",
+    "apps/desktop/native/appsnap/*.swift",
+    "build-appsnap-helper.mjs",
+    "native-build-cache.mjs",
+    ".github/actions/appsnap-helper/action.yml",
+  ])
+    assert.ok(restore.with.key.includes(input), input);
+
+  const root = mkdtempSync(join(tmpdir(), "appsnap-release-"));
+  try {
+    const dir = join(root, "appsnap-release");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "helper"), "fixture", { mode: 0o755 });
+    writeFileSync(join(dir, "helper.build.json"), "{}");
+    const env = { ...process.env, RUNNER_TEMP: root, GITHUB_ENV: join(root, "env") };
+    const check = () => spawnSync("bash", ["-eo", "pipefail", "-c", select.run], { env }).status;
+    execFileSync("bash", ["-ec", "shasum -a 256 helper helper.build.json > helper.sha256"], {
+      cwd: dir,
+    });
+    assert.equal(check(), 0);
+    assert.ok(readFileSync(env.GITHUB_ENV, "utf8").includes("SYNARA_APPSNAP_RELEASE_HELPER="));
+    writeFileSync(join(dir, "helper"), "changed");
+    assert.notEqual(check(), 0);
+    writeFileSync(join(dir, "helper"), "fixture");
+    writeFileSync(join(dir, "helper.build.json"), "changed");
+    assert.notEqual(check(), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 test("caches restore in every consumer and save from one owner per key", () => {
   const modulesConsumers =
@@ -1031,7 +1116,7 @@ test("measured critical-path distribution stays three-way and skips redundant ap
     jobs.unit.strategy.matrix.include
       .filter((lane) => lane.filters === "--filter=@synara/cli")
       .map((lane) => lane["test-args"]),
-    ["--shard=1/3", "--shard=2/3", "--shard=3/3"],
+    [1, 2, 3].map((index) => `--config=vitest.unit.ci.config.ts --shard=${index}/3`),
   );
   // Pinned placement only moves whole files between shards; each shard runs
   // its files on every core of its runner.

@@ -4,7 +4,7 @@ import {
   BUNDLED_DEPS_GUARD_ENV,
   bundledDepsGuard,
   bundledDepsOptimizer,
-} from "./scripts/unit-test-deps";
+} from "../../vitest.unit-deps";
 import viteConfig from "./vite.config";
 
 // ChatView.tsx dominates the hot-path compile time, so it is a separate file

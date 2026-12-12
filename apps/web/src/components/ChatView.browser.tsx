@@ -10009,18 +10009,17 @@ describe("ChatView transcript geometry (full app)", () => {
       terminalDock: true,
     },
   ])("preserves the $picker picker on first window activation", async ({ label, terminalDock }) => {
-    let releaseTerminalOpen: () => void = noop;
-    let terminalOpenStarted = false;
-    let terminalOpenSettled = false;
-    const terminalOpenBarrier = new Promise<void>((resolve) => {
-      releaseTerminalOpen = resolve;
-    });
+    // The first restored dock may still be loading the terminal module when
+    // the composer appears. Synchronize on the RPC itself before activating.
+    const terminalOpenStarted = deferred<void>();
+    const terminalOpenBarrier = deferred<void>();
+    const terminalOpenSettled = deferred<void>();
     const restoreNativeApi = terminalDock
       ? installDeterministicSendNativeApi({
           beforeTerminalOpen: async () => {
-            terminalOpenStarted = true;
-            await terminalOpenBarrier;
-            terminalOpenSettled = true;
+            terminalOpenStarted.resolve();
+            await terminalOpenBarrier.promise;
+            terminalOpenSettled.resolve();
           },
         })
       : () => {};
@@ -10053,7 +10052,7 @@ describe("ChatView transcript geometry (full app)", () => {
       const trigger = page.getByRole("button", { name: label, exact: true });
       await expect.element(trigger).toBeVisible();
       if (terminalDock) {
-        await vi.waitFor(() => expect(terminalOpenStarted).toBe(true));
+        await terminalOpenStarted.promise;
       }
       await waitForLayout();
       expect(document.hasFocus()).toBe(false);
@@ -10065,8 +10064,8 @@ describe("ChatView transcript geometry (full app)", () => {
       if (terminalDock) {
         // The terminal starts in the background, then finishes opening only
         // after the activation click has chosen the picker instead.
-        releaseTerminalOpen();
-        await vi.waitFor(() => expect(terminalOpenSettled).toBe(true));
+        terminalOpenBarrier.resolve();
+        await terminalOpenSettled.promise;
       }
       // Let both the activation frame and subsequent popup work settle; a
       // fleeting visible popup during its close transition cannot satisfy this.
@@ -10080,7 +10079,7 @@ describe("ChatView transcript geometry (full app)", () => {
       await userEvent.keyboard("{Escape}");
       await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
     } finally {
-      releaseTerminalOpen();
+      terminalOpenBarrier.resolve();
       await mounted?.cleanup();
       restoreNativeApi();
       if (originalTabIndex === null) parentBody.removeAttribute("tabindex");

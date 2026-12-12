@@ -3,7 +3,7 @@
 // Layer: Desktop IPC + ChatGPT upload bridge
 // Depends on: Codex auth discovery, Electron net uploads, and the shared server voice contract.
 
-import { spawnProcess } from "@synara/shared/processRuntime";
+import { signalOwnedChildProcess, spawnProcess } from "@synara/shared/processRuntime";
 
 import { app, ipcMain } from "electron";
 import type {
@@ -84,6 +84,51 @@ function readNonEmptyString(value: unknown): string | null {
 
 // --- Auth discovery --------------------------------------------------------
 
+const VOICE_DISCOVERY_FORCE_KILL_MS = 1_000;
+const VOICE_DISCOVERY_EXIT_DEADLINE_MS = 2_000;
+
+/** The part of a spawned discovery child that teardown needs. */
+export interface VoiceDiscoveryChild {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  kill(signal?: NodeJS.Signals): unknown;
+  once(event: "exit" | "close", listener: () => void): unknown;
+}
+
+/**
+ * Stops one auth-discovery child and waits for it to exit. An npm-installed
+ * Codex is a `.cmd` shim on Windows, so only the owned-tree signal reaches the
+ * node process behind cmd.exe; signalling the wrapper would leave it running
+ * once per voice message.
+ */
+export async function stopVoiceDiscoveryChild(
+  child: VoiceDiscoveryChild,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", resolve);
+    child.once("close", resolve);
+  });
+  signalOwnedChildProcess(child, "SIGTERM", platform);
+
+  const forceKill = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      signalOwnedChildProcess(child, "SIGKILL", platform);
+    }
+  }, VOICE_DISCOVERY_FORCE_KILL_MS);
+  forceKill.unref();
+
+  // A discovery child that never reports exit must not hold the voice message open.
+  const deadline = new Promise<void>((resolve) => {
+    setTimeout(resolve, VOICE_DISCOVERY_EXIT_DEADLINE_MS).unref();
+  });
+  await Promise.race([exited, deadline]);
+  clearTimeout(forceKill);
+}
+
 async function resolveDesktopVoiceAuth(
   cwd: string,
 ): Promise<{ token: string; transcriptionUrl: string }> {
@@ -97,21 +142,23 @@ async function resolveDesktopVoiceAuth(
 
     let settled = false;
     let stdoutBuffer = "";
+    let stopping: Promise<void> | null = null;
+    // The handshake result waits for the child's exit, so a stopped voice
+    // message leaves no app-server process behind.
+    const stopDiscovery = (): Promise<void> => (stopping ??= stopVoiceDiscoveryChild(child));
     const rejectOnce = (error: Error) => {
       if (settled) {
         return;
       }
       settled = true;
-      child.kill();
-      reject(error);
+      void stopDiscovery().then(() => reject(error));
     };
     const resolveOnce = (value: { token: string; transcriptionUrl: string }) => {
       if (settled) {
         return;
       }
       settled = true;
-      child.kill();
-      resolve(value);
+      void stopDiscovery().then(() => resolve(value));
     };
     const send = (payload: Record<string, unknown>) => {
       if (!settled && child.stdin.writable) {
