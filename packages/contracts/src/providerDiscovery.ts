@@ -46,6 +46,14 @@ export type ProviderSkillDescriptor = typeof ProviderSkillDescriptor.Type;
 export const ProviderSkillReference = Schema.Struct({
   name: TrimmedNonEmptyString,
   path: TrimmedNonEmptyString,
+  // The copy a menu pick names, so a queued turn re-checks the hide lists by the
+  // catalog's own rule instead of the union of both scopes: `scope` is the root the
+  // pick came from ("project" for a project copy, its origin otherwise) and
+  // `hasGlobalCopy` marks a project copy of a name that also has a global copy.
+  // Both are absent on references saved before this field existed, which then read
+  // as "a global copy exists" and keep the global hide.
+  scope: Schema.optional(TrimmedNonEmptyString),
+  hasGlobalCopy: Schema.optional(Schema.Boolean),
 });
 export type ProviderSkillReference = typeof ProviderSkillReference.Type;
 

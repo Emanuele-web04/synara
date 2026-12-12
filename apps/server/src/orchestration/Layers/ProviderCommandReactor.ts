@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
-import { disabledSkillNamesForCwd } from "@synara/shared/skills";
+import { isSkillHiddenForPick, skillHasGlobalCopy } from "@synara/shared/skills";
 import { makeKeyedLock } from "../../provider/keyedLock.ts";
 import { reportReliabilityIssue } from "../../reliability";
 
@@ -1407,11 +1407,12 @@ const make = Effect.gen(function* () {
     const projectCwd = yield* Effect.promise(() =>
       canonicalSkillProjectCwd(input.cwd, settings.skills.projectDisabled),
     );
-    // Attached references are explicit picks and carry no scope, so they are only
-    // re-checked against the union of both lists.
+    // A pick carries the scope it was attached with, so it is re-checked by the same
+    // rule the catalog answers: a hide for this project always refuses it, and a
+    // global name only hides it while a global copy of that name still exists.
     const attached = input.attached?.filter(
       (skill) =>
-        !disabledSkillNamesForCwd(settings.skills, projectCwd).includes(skillNameKey(skill.name)),
+        !isSkillHiddenForPick(settings.skills, projectCwd, skill.name, skillHasGlobalCopy(skill)),
     );
 
     // Automatic discovery needs the active profile's native catalog. Other

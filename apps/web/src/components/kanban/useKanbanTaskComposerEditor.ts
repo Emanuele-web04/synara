@@ -12,6 +12,7 @@ import type {
   ProviderSkillReference,
   ThreadId,
 } from "@synara/contracts";
+import { skillReferenceForPick } from "@synara/shared/skills";
 import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 
 import type { ComposerPromptEditorHandle } from "~/components/ComposerPromptEditor";
@@ -252,10 +253,7 @@ export function useKanbanTaskComposerEditor(input: UseKanbanTaskComposerEditorIn
         trigger,
         base: `${skillMentionPrefix(selectedProvider)}${item.skill.name} `,
         onApplied: () => {
-          const nextSkill = {
-            name: item.skill.name,
-            path: item.skill.path,
-          } satisfies ProviderSkillReference;
+          const nextSkill = skillReferenceForPick(item.skill) satisfies ProviderSkillReference;
           const exists = composerSkills.some(
             (skill) => skill.name === nextSkill.name && skill.path === nextSkill.path,
           );
