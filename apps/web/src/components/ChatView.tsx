@@ -70,9 +70,9 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { useComputerPreviewBudgetPx } from "~/hooks/useComputerPreviewBudgetPx";
 import { useNewChatDefault } from "~/hooks/useNewChatDefault";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
 import { useRepoDiffTotals } from "~/hooks/useRepoDiffTotals";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { closeDockTerminalPane } from "~/hooks/useTerminalSurfaceController";
 import { useThreadRecap } from "~/hooks/useThreadRecap";
 import { useComposerPrediction } from "~/hooks/useComposerPrediction";
@@ -2086,6 +2086,11 @@ export default function ChatView({
     hasLiveTurn || isSendBusy || isConnecting || isRevertingCheckpoint || isAwaitingTurnStart;
   // The failed turn the transcript offers to continue, and when that offer is disabled.
   const deliveryPending = isProviderDeliveryBlockDetail(activeThread?.error);
+  // Send reads the live delivery state at click time. A derived value in a manual
+  // dependency array is not compiler-preservable (chatHotPath.compiler.test.ts).
+  const deliveryIsPending = useStableCallback(() =>
+    isProviderDeliveryBlockDetail(activeThread?.error),
+  );
   const recoverableTurnId =
     !deliveryPending && activeLatestTurnState === "error" ? activeLatestTurnId : null;
   const turnRecoveryDisabled =
@@ -5236,7 +5241,7 @@ export default function ChatView({
   }, [onResumeTurn]);
   const onSend = useCallback(
     async (...args: Parameters<typeof submitComposerTurn>) => {
-      if (deliveryPending || isNativeSubagentMessagingUnavailable) {
+      if (deliveryIsPending() || isNativeSubagentMessagingUnavailable) {
         args[0]?.preventDefault();
         return false;
       }
@@ -5258,7 +5263,7 @@ export default function ChatView({
     [
       claudeSwitchKey,
       composerReply,
-      deliveryPending,
+      deliveryIsPending,
       isNativeSubagentMessagingUnavailable,
       onResumeTurn,
       showComposerResume,
