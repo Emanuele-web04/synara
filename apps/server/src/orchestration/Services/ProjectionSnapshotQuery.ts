@@ -440,6 +440,30 @@ export interface ProjectionSnapshotQueryShape {
   ) => Effect.Effect<Option.Option<OrchestrationThread>, ProjectionRepositoryError>;
 
   /**
+   * Read restart state under the provider lease in one transaction. Includes
+   * only streaming assistant messages, unwindowed task and checkpoint revert
+   * transitions, and the last provider activity for sequence allocation.
+   */
+  readonly getThreadRestartContextById: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    Option.Option<
+      Pick<
+        OrchestrationThread,
+        | "id"
+        | "modelSelection"
+        | "runtimeMode"
+        | "session"
+        | "latestTurn"
+        | "activities"
+        | "messages"
+        | "pendingInteractions"
+      >
+    >,
+    ProjectionRepositoryError
+  >;
+
+  /**
    * Read the same active thread detail as `getThreadDetailById` (messages,
    * plans, pending interactions, checkpoints, session, latest turn and summary
    * flags) without loading the activity timeline, the most expensive part of a
