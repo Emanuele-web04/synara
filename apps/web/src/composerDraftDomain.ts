@@ -927,6 +927,18 @@ function clonePromptHistorySavedDraft(
   };
 }
 
+/** Publish one draft update without leaving empty drafts in persisted state. */
+export function withThreadDraft(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadId">,
+  threadId: ThreadId,
+  draft: ComposerThreadDraftState,
+) {
+  const draftsByThreadId = { ...state.draftsByThreadId };
+  if (shouldRemoveDraft(draft)) delete draftsByThreadId[threadId];
+  else draftsByThreadId[threadId] = draft;
+  return { draftsByThreadId };
+}
+
 export function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   return (
     Object.keys(draft.pendingUserInputDrafts ?? {}).length === 0 &&
