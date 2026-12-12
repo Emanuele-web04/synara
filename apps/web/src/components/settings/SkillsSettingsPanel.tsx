@@ -15,7 +15,6 @@ import { useStore } from "~/store";
 import { useFocusedChatContext } from "~/focusedChatContext";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import {
-  copySkill,
   createSkill,
   deleteSkill,
   importSkill,
@@ -325,11 +324,9 @@ export function SkillsSettingsPanel() {
   const handleCopy = async (entry: SkillEntryView) => {
     const copy = entry.primaryCopy;
     if (!copy) return;
-    const sourceCwd = copy.scope === "project" ? (inventory?.projectCwd ?? projectCwd) : null;
     try {
-      await copySkill(queryClient, {
+      await importSkill(queryClient, {
         sourcePath: copy.directory,
-        ...(sourceCwd ? { sourceCwd } : {}),
         target: skillTargetFor("global", null, entry.name),
       });
       toastManager.add({ type: "success", title: t("settings:skillsManager_copied") });

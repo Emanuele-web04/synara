@@ -21,7 +21,6 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
-  copySkill,
   createSkill,
   deleteSkill,
   importSkill,
@@ -109,7 +108,6 @@ function versionOf(contents: string | Uint8Array): string {
 }
 
 type MutationOptions = { expectedVersion?: string; onChanged?: () => void };
-type CopyOptions = { sourceCwd?: string; overwrite?: boolean };
 
 const baseOptions = (env: Environment) => ({ baseDir: env.baseDir, homeDir: env.homeDir });
 
@@ -145,15 +143,11 @@ function deleteGlobal(env: Environment, relativePath: string, opts: MutationOpti
   return deleteSkill({ ...baseOptions(env), target: globalTarget(relativePath), ...opts });
 }
 
-function copyGlobal(env: Environment, sourcePath: string, target: string, opts: CopyOptions = {}) {
-  return copySkill({ ...baseOptions(env), sourcePath, target: globalTarget(target), ...opts });
-}
-
 function importGlobal(
   env: Environment,
   sourcePath: string,
   target: string,
-  opts: CopyOptions = {},
+  opts: { overwrite?: boolean } = {},
 ) {
   return importSkill({ ...baseOptions(env), sourcePath, target: globalTarget(target), ...opts });
 }
@@ -482,140 +476,6 @@ describe("deleteSkill", () => {
   });
 });
 
-describe("copySkill", () => {
-  it("copies a skill tree and skips hidden and vcs directories", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source, SKILL_MARKDOWN, {
-      "notes.md": "notes",
-      "reference/deep.md": "deep",
-      ".git/config": "git",
-      "node_modules/pkg/index.js": "module",
-      ".hidden/secret.md": "secret",
-      ".env": "SECRET=1",
-      ".DS_Store": "store",
-    });
-
-    const result = await copyGlobal(env, source, "alpha");
-
-    expect(result.directory).toBe(await fs.realpath(nodePath.join(env.skillsRoot, "alpha")));
-    expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
-    expect(await fs.readFile(nodePath.join(result.directory, "reference", "deep.md"), "utf8")).toBe(
-      "deep",
-    );
-    expect(await fs.readdir(result.directory)).not.toEqual(
-      expect.arrayContaining([".git", "node_modules", ".hidden", ".env", ".DS_Store"]),
-    );
-  });
-
-  it("copies a project-owned skill into the portable library when its project is supplied", async () => {
-    const source = nodePath.join(env.projectSkillsRoot, "project-alpha");
-    await writeSkillFixture(source);
-
-    const result = await copyGlobal(env, source, "project-alpha", { sourceCwd: env.cwd });
-
-    expect(result.directory).toBe(
-      await fs.realpath(nodePath.join(env.skillsRoot, "project-alpha")),
-    );
-  });
-
-  it("refuses a source outside the home directory", async () => {
-    const source = nodePath.join(env.root, "external", "alpha");
-    await writeSkillFixture(source);
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "FORBIDDEN");
-  });
-
-  it("rejects a symlink in the source tree without leaving a partial folder", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source, SKILL_MARKDOWN, { "notes.md": "notes" });
-    await fs.symlink(nodePath.join(env.root, "outside.txt"), nodePath.join(source, "linked.md"));
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "INVALID");
-    const entries = await fs.readdir(env.skillsRoot);
-    expect(entries).not.toContain("alpha");
-    expect(entries.filter((entry) => entry.startsWith(".skill-stage-"))).toHaveLength(0);
-  });
-
-  it("rejects an oversized SKILL.md", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await fs.mkdir(source, { recursive: true });
-    await fs.writeFile(
-      nodePath.join(source, "SKILL.md"),
-      Buffer.alloc(SKILL_FILE_MAX_BYTES + 1, 0x61),
-    );
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "TOO_LARGE");
-  });
-
-  it("rejects more files than the cap allows", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source);
-    for (let start = 0; start < SKILL_IMPORT_MAX_FILES; start += 200) {
-      await Promise.all(
-        Array.from({ length: Math.min(200, SKILL_IMPORT_MAX_FILES - start) }, (_, index) =>
-          fs.writeFile(nodePath.join(source, `file-${start + index}.txt`), ""),
-        ),
-      );
-    }
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "TOO_LARGE");
-    expect(await fs.readdir(env.skillsRoot)).not.toContain("alpha");
-  });
-
-  it("rejects a tree that exceeds the total byte cap", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source);
-    const bigFile = nodePath.join(source, "big.bin");
-    await fs.writeFile(bigFile, "");
-    await fs.truncate(bigFile, SKILL_IMPORT_MAX_BYTES + 1);
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "TOO_LARGE");
-  });
-
-  it("rejects a case-insensitive name collision", async () => {
-    await writeSkillFixture(nodePath.join(env.skillsRoot, "MySkill"));
-    const source = nodePath.join(env.homeDir, "sources", "myskill");
-    await writeSkillFixture(source);
-
-    await expectSkillError(copyGlobal(env, source, "myskill", { overwrite: true }), "CONFLICT");
-  });
-
-  it("refuses an existing destination unless overwrite is set, then moves the old copy to trash", async () => {
-    const destination = nodePath.join(env.skillsRoot, "alpha");
-    await writeSkillFixture(destination, "old contents");
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source);
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "CONFLICT");
-    expect(await fs.readFile(nodePath.join(destination, "SKILL.md"), "utf8")).toBe("old contents");
-
-    const result = await copyGlobal(env, source, "alpha", { overwrite: true });
-    expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
-
-    const trashEntries = await fs.readdir(nodePath.join(env.baseDir, "trash", "skills"));
-    expect(trashEntries).toHaveLength(1);
-    const manifest = JSON.parse(
-      await fs.readFile(
-        nodePath.join(env.baseDir, "trash", "skills", trashEntries[0]!, "manifest.json"),
-        "utf8",
-      ),
-    ) as Record<string, unknown>;
-    expect(manifest).toMatchObject({ relativePath: "alpha", version: versionOf("old contents") });
-  });
-
-  it("rejects an over-deep source tree", async () => {
-    const source = nodePath.join(env.homeDir, "sources", "alpha");
-    await writeSkillFixture(source);
-    let current = source;
-    for (let index = 0; index < 18; index += 1) {
-      current = nodePath.join(current, `level-${index}`);
-      await fs.mkdir(current);
-    }
-
-    await expectSkillError(copyGlobal(env, source, "alpha"), "TOO_LARGE");
-  });
-});
-
 describe("importSkill", () => {
   it("imports a folder from outside the home directory and reports skipped entries", async () => {
     const source = nodePath.join(env.root, "external", "beta");
@@ -657,6 +517,120 @@ describe("importSkill", () => {
 
   it("refuses to create a skill without name and description frontmatter", async () => {
     await expectSkillError(createGlobal(env, "no-frontmatter", "# No frontmatter\n"), "INVALID");
+  });
+
+  it("installs a skill tree and skips hidden and vcs directories", async () => {
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await writeSkillFixture(source, SKILL_MARKDOWN, {
+      "notes.md": "notes",
+      "reference/deep.md": "deep",
+      ".git/config": "git",
+      "node_modules/pkg/index.js": "module",
+      ".hidden/secret.md": "secret",
+      ".env": "SECRET=1",
+      ".DS_Store": "store",
+    });
+
+    const result = await importGlobal(env, source, "alpha");
+
+    expect(result.directory).toBe(await fs.realpath(nodePath.join(env.skillsRoot, "alpha")));
+    expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
+    expect(await fs.readFile(nodePath.join(result.directory, "reference", "deep.md"), "utf8")).toBe(
+      "deep",
+    );
+    expect(await fs.readdir(result.directory)).not.toEqual(
+      expect.arrayContaining([".git", "node_modules", ".hidden", ".env", ".DS_Store"]),
+    );
+  });
+
+  it("installs a project-owned skill into the portable library", async () => {
+    const source = nodePath.join(env.projectSkillsRoot, "project-alpha");
+    await writeSkillFixture(source);
+
+    const result = await importGlobal(env, source, "project-alpha");
+
+    expect(result.directory).toBe(
+      await fs.realpath(nodePath.join(env.skillsRoot, "project-alpha")),
+    );
+  });
+
+  it("rejects an oversized SKILL.md", async () => {
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await fs.mkdir(source, { recursive: true });
+    await fs.writeFile(
+      nodePath.join(source, "SKILL.md"),
+      Buffer.alloc(SKILL_FILE_MAX_BYTES + 1, 0x61),
+    );
+
+    await expectSkillError(importGlobal(env, source, "alpha"), "TOO_LARGE");
+  });
+
+  it("rejects more files than the cap allows", async () => {
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await writeSkillFixture(source);
+    for (let start = 0; start < SKILL_IMPORT_MAX_FILES; start += 200) {
+      await Promise.all(
+        Array.from({ length: Math.min(200, SKILL_IMPORT_MAX_FILES - start) }, (_, index) =>
+          fs.writeFile(nodePath.join(source, `file-${start + index}.txt`), ""),
+        ),
+      );
+    }
+
+    await expectSkillError(importGlobal(env, source, "alpha"), "TOO_LARGE");
+    expect(await fs.readdir(env.skillsRoot)).not.toContain("alpha");
+  });
+
+  it("rejects a tree that exceeds the total byte cap", async () => {
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await writeSkillFixture(source);
+    const bigFile = nodePath.join(source, "big.bin");
+    await fs.writeFile(bigFile, "");
+    await fs.truncate(bigFile, SKILL_IMPORT_MAX_BYTES + 1);
+
+    await expectSkillError(importGlobal(env, source, "alpha"), "TOO_LARGE");
+  });
+
+  it("rejects a case-insensitive name collision", async () => {
+    await writeSkillFixture(nodePath.join(env.skillsRoot, "MySkill"));
+    const source = nodePath.join(env.homeDir, "sources", "myskill");
+    await writeSkillFixture(source);
+
+    await expectSkillError(importGlobal(env, source, "myskill"), "CONFLICT");
+  });
+
+  it("refuses an existing destination unless overwrite is set, then moves the old copy to trash", async () => {
+    const destination = nodePath.join(env.skillsRoot, "alpha");
+    await writeSkillFixture(destination, "old contents");
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await writeSkillFixture(source);
+
+    await expectSkillError(importGlobal(env, source, "alpha"), "CONFLICT");
+    expect(await fs.readFile(nodePath.join(destination, "SKILL.md"), "utf8")).toBe("old contents");
+
+    const result = await importGlobal(env, source, "alpha", { overwrite: true });
+    expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
+
+    const trashEntries = await fs.readdir(nodePath.join(env.baseDir, "trash", "skills"));
+    expect(trashEntries).toHaveLength(1);
+    const manifest = JSON.parse(
+      await fs.readFile(
+        nodePath.join(env.baseDir, "trash", "skills", trashEntries[0]!, "manifest.json"),
+        "utf8",
+      ),
+    ) as Record<string, unknown>;
+    expect(manifest).toMatchObject({ relativePath: "alpha", version: versionOf("old contents") });
+  });
+
+  it("rejects an over-deep source tree", async () => {
+    const source = nodePath.join(env.homeDir, "sources", "alpha");
+    await writeSkillFixture(source);
+    let current = source;
+    for (let index = 0; index < 18; index += 1) {
+      current = nodePath.join(current, `level-${index}`);
+      await fs.mkdir(current);
+    }
+
+    await expectSkillError(importGlobal(env, source, "alpha"), "TOO_LARGE");
   });
 
   const itPosix = process.platform === "win32" ? it.skip : it;

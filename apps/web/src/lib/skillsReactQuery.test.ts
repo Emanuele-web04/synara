@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureNativeApi } from "~/nativeApi";
 import {
-  copySkill,
   createSkill,
   deleteSkill,
   importSkill,
@@ -164,7 +163,6 @@ describe("skill mutation helpers", () => {
     ["write", writeSkill, {}],
     ["create", createSkill, {}],
     ["delete", deleteSkill, {}],
-    ["copy", copySkill, {}],
     ["import", importSkill, {}],
   ] as const;
 

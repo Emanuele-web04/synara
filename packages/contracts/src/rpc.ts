@@ -425,8 +425,6 @@ import {
   ProviderReadPluginResult,
 } from "./providerDiscovery";
 import {
-  SkillCopyInput,
-  SkillCopyResult,
   SkillCreateInput,
   SkillCreateResult,
   SkillDeleteInput,
@@ -1981,12 +1979,6 @@ export const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
   error: WsRpcError,
 });
 
-export const WsSkillsCopyRpc = Rpc.make(WS_METHODS.skillsCopy, {
-  payload: SkillCopyInput,
-  success: SkillCopyResult,
-  error: WsRpcError,
-});
-
 export const WsSkillsImportRpc = Rpc.make(WS_METHODS.skillsImport, {
   payload: SkillImportInput,
   success: SkillImportResult,
@@ -2852,7 +2844,6 @@ export type WsFeatureRpc =
   | typeof WsSkillsWriteRpc
   | typeof WsSkillsCreateRpc
   | typeof WsSkillsDeleteRpc
-  | typeof WsSkillsCopyRpc
   | typeof WsSkillsImportRpc
   | typeof WsAccountStatusRpc
   | typeof WsAccountRecordOpeningRpc
@@ -3100,7 +3091,6 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsSkillsWriteRpc,
   WsSkillsCreateRpc,
   WsSkillsDeleteRpc,
-  WsSkillsCopyRpc,
   WsSkillsImportRpc,
   WsAccountStatusRpc,
   WsAccountRecordOpeningRpc,

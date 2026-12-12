@@ -226,21 +226,6 @@ export const SkillDeleteResult = Schema.Struct({
 });
 export type SkillDeleteResult = typeof SkillDeleteResult.Type;
 
-export const SkillCopyInput = Schema.Struct({
-  sourcePath: SkillAbsolutePath,
-  // Project folder for a project-scoped source copy; omitted for home roots.
-  sourceCwd: Schema.optional(SkillAbsolutePath),
-  target: SkillTarget,
-  overwrite: Schema.optional(Schema.Boolean),
-});
-export type SkillCopyInput = typeof SkillCopyInput.Type;
-
-export const SkillCopyResult = Schema.Struct({
-  path: SkillAbsolutePath,
-  directory: SkillAbsolutePath,
-});
-export type SkillCopyResult = typeof SkillCopyResult.Type;
-
 export const SkillImportInput = Schema.Struct({
   sourcePath: SkillAbsolutePath,
   target: SkillTarget,

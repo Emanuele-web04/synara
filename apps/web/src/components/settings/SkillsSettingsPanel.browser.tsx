@@ -133,9 +133,10 @@ const api = {
       directory: "/Users/test/.synara/skills/beta",
       version: "sha256:beta",
     })),
-    copy: vi.fn(async () => ({
+    import: vi.fn(async () => ({
       path: "/Users/test/.synara/skills/beta/SKILL.md",
       directory: "/Users/test/.synara/skills/beta",
+      warnings: [],
     })),
   },
   server: {
@@ -220,7 +221,7 @@ it("renders the inventory, toggles visibility, opens details, and creates a skil
   await page.getByRole("button", { name: "Skill actions" }).nth(1).click();
   await page.getByText("Copy to portable library").click();
   await vi.waitFor(() => {
-    expect(api.skills.copy).toHaveBeenCalledWith({
+    expect(api.skills.import).toHaveBeenCalledWith({
       sourcePath: "/Users/test/.agents/skills/beta",
       target: { scope: "global", relativePath: "beta" },
     });

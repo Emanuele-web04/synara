@@ -685,7 +685,6 @@ describe("wsNativeApi", () => {
       ["write", WS_METHODS.skillsWrite, { target, contents: "# alpha\n" }],
       ["create", WS_METHODS.skillsCreate, { target, contents: "# alpha\n" }],
       ["delete", WS_METHODS.skillsDelete, { target }],
-      ["copy", WS_METHODS.skillsCopy, { sourcePath: "/tmp/source", target }],
       ["import", WS_METHODS.skillsImport, { sourcePath: "/tmp/source", target }],
     ] as const;
 

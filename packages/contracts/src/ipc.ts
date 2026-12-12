@@ -505,8 +505,6 @@ import type {
   ProviderReadPluginResult,
 } from "./providerDiscovery";
 import type {
-  SkillCopyInput,
-  SkillCopyResult,
   SkillCreateInput,
   SkillCreateResult,
   SkillDeleteInput,
@@ -1608,7 +1606,6 @@ export interface NativeApi {
     write: (input: SkillWriteInput) => Promise<SkillWriteResult>;
     create: (input: SkillCreateInput) => Promise<SkillCreateResult>;
     delete: (input: SkillDeleteInput) => Promise<SkillDeleteResult>;
-    copy: (input: SkillCopyInput) => Promise<SkillCopyResult>;
     import: (input: SkillImportInput) => Promise<SkillImportResult>;
   };
   orchestration: {

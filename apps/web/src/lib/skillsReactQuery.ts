@@ -1,16 +1,14 @@
 // FILE: skillsReactQuery.ts
 // Purpose: The one react-query definition of the cross-provider skill inventory plus
-//   plain async helpers for the read/write/create/delete/copy/import operations, so
+//   plain async helpers for the read/write/create/delete/import operations, so
 //   every mutation path refreshes the same inventory after it lands.
 // Layer: Web data access
 // Exports: skillsQueryKeys, skillsInventoryQueryOptions, invalidateSkillsQueries,
 //   skillTargetFor, skillMutationErrorMessage, readSkill, writeSkill, createSkill,
-//   deleteSkill, copySkill, importSkill, and the contract input/result types.
+//   deleteSkill, importSkill, and the contract input/result types.
 
 import type {
   ProviderKind,
-  SkillCopyInput,
-  SkillCopyResult,
   SkillCreateInput,
   SkillCreateResult,
   SkillDeleteInput,
@@ -218,15 +216,6 @@ export async function deleteSkill(
   return result;
 }
 
-export async function copySkill(
-  queryClient: QueryClient,
-  input: SkillCopyInput,
-): Promise<SkillCopyResult> {
-  const result = await ensureNativeApi().skills.copy(input);
-  await invalidateSkillsQueries(queryClient);
-  return result;
-}
-
 export async function importSkill(
   queryClient: QueryClient,
   input: SkillImportInput,
@@ -237,8 +226,6 @@ export async function importSkill(
 }
 
 export type {
-  SkillCopyInput,
-  SkillCopyResult,
   SkillCreateInput,
   SkillCreateResult,
   SkillDeleteInput,

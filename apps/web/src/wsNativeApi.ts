@@ -945,7 +945,6 @@ export function createWsNativeApi(): NativeApi {
       write: (input) => executionRequest(WS_METHODS.skillsWrite, input),
       create: (input) => executionRequest(WS_METHODS.skillsCreate, input),
       delete: (input) => executionRequest(WS_METHODS.skillsDelete, input),
-      copy: (input) => executionRequest(WS_METHODS.skillsCopy, input),
       import: (input) => executionRequest(WS_METHODS.skillsImport, input),
     },
     orchestration: {

@@ -5,7 +5,7 @@
 //          every provider-native folder stays read-only.
 // Layer: Server provider helper
 // Exports: SkillOperationError, readSkillAtPath, writeSkill, createSkill, deleteSkill,
-//          copySkill, importSkill
+//          importSkill
 
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, type Stats } from "node:fs";
@@ -17,7 +17,6 @@ import {
   SKILL_IMPORT_MAX_BYTES,
   SKILL_IMPORT_MAX_DEPTH,
   SKILL_IMPORT_MAX_FILES,
-  type SkillCopyResult,
   type SkillCreateResult,
   type SkillDeleteResult,
   type SkillImportResult,
@@ -96,17 +95,10 @@ export interface SkillDeleteOperationInput extends SkillMutationInput {
   readonly expectedVersion?: string;
 }
 
-export interface SkillCopyOperationInput extends SkillMutationInput {
+export interface SkillImportOperationInput extends SkillMutationInput {
   readonly sourcePath: string;
-  readonly sourceCwd?: string;
-  readonly claudeConfigDir?: string;
-  readonly codexHomePath?: string;
-  readonly piAgentDir?: string;
-  readonly ompAgentDir?: string;
   readonly overwrite?: boolean;
 }
-
-export type SkillImportOperationInput = SkillCopyOperationInput;
 
 // ── Shared helpers ───────────────────────────────────────────────────
 
@@ -1180,65 +1172,6 @@ async function installSkillFolder(input: {
     directory: destinationDirectory,
     warnings: counters.warnings,
   };
-}
-
-export async function copySkill(input: SkillCopyOperationInput): Promise<SkillCopyResult> {
-  const sourceDirectory = await resolveSkillSourceDirectory(input.sourcePath);
-  let realHome: string;
-  try {
-    realHome = await fs.realpath(input.homeDir.trim());
-  } catch (cause) {
-    throw mapFsError(cause, "Home directory");
-  }
-  const sourceCwd = input.sourceCwd?.trim() || null;
-  const sourceRoots = [
-    ...skillsCatalogRoots({
-      cwd: sourceCwd,
-      homeDir: input.homeDir,
-      synaraBaseDir: input.baseDir,
-      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-      ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
-      ...(input.piAgentDir ? { piAgentDir: input.piAgentDir } : {}),
-      ...(input.ompAgentDir ? { ompAgentDir: input.ompAgentDir } : {}),
-      includeDuplicateOrigins: true,
-    }),
-    ...(await discoverClaudePluginSkillRoots({
-      homeDir: input.homeDir,
-      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-      ...(sourceCwd ? { cwd: sourceCwd } : {}),
-    })),
-  ];
-  const realSourceRoots = (
-    await Promise.all(
-      sourceRoots.map(async (root) => {
-        try {
-          return await fs.realpath(root.path);
-        } catch {
-          return null;
-        }
-      }),
-    )
-  ).filter((root): root is string => root !== null);
-  if (
-    !isContainedPath(realHome, sourceDirectory) &&
-    !realSourceRoots.some((root) => isContainedPath(root, sourceDirectory))
-  ) {
-    throw new SkillOperationError(
-      "FORBIDDEN",
-      "Source skill is outside the home directory and the known project skill folders",
-      { path: sourceDirectory },
-    );
-  }
-
-  const target = resolveSkillTarget(input);
-  const installed = await installSkillFolder({
-    baseDir: input.baseDir,
-    target,
-    sourceDirectory,
-    overwrite: input.overwrite === true,
-  });
-  await notifyChanged(input.onChanged);
-  return { path: installed.path, directory: installed.directory };
 }
 
 export async function importSkill(input: SkillImportOperationInput): Promise<SkillImportResult> {

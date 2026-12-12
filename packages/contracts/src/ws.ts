@@ -296,7 +296,6 @@ import {
   ProviderSkillsCatalogInput,
 } from "./providerDiscovery";
 import {
-  SkillCopyInput,
   SkillCreateInput,
   SkillDeleteInput,
   SkillImportInput,
@@ -517,7 +516,6 @@ export const WS_METHODS = {
   skillsWrite: "skills.write",
   skillsCreate: "skills.create",
   skillsDelete: "skills.delete",
-  skillsCopy: "skills.copy",
   skillsImport: "skills.import",
 
   // Account (Synara account session brokered by the server)
@@ -932,7 +930,6 @@ const WebSocketRequestBody = Schema.Union([
   tagRequestBody(WS_METHODS.skillsWrite, SkillWriteInput),
   tagRequestBody(WS_METHODS.skillsCreate, SkillCreateInput),
   tagRequestBody(WS_METHODS.skillsDelete, SkillDeleteInput),
-  tagRequestBody(WS_METHODS.skillsCopy, SkillCopyInput),
   tagRequestBody(WS_METHODS.skillsImport, SkillImportInput),
 
   // Account

@@ -262,7 +262,6 @@ import {
 } from "./provider/skillsCatalog";
 import { buildSkillsInventory } from "./provider/skillsInventory";
 import {
-  copySkill,
   createSkill,
   deleteSkill,
   importSkill,
@@ -1082,6 +1081,22 @@ const makeWsRpcHandlersLayer = () =>
           ...(ompAgentDir ? { ompAgentDir: expandHomePath(ompAgentDir, config.homeDir) } : {}),
         };
       });
+      // The four optional provider homes travel with every skills call that reads
+      // or installs files; one builder keeps them from drifting apart.
+      const skillEnvironmentArgs = Effect.fnUntraced(function* () {
+        const environment = yield* resolveSkillEnvironment();
+        return {
+          settings: environment.settings,
+          overrides: {
+            ...(environment.claudeConfigDir
+              ? { claudeConfigDir: environment.claudeConfigDir }
+              : {}),
+            ...(environment.codexHomePath ? { codexHomePath: environment.codexHomePath } : {}),
+            ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
+            ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
+          },
+        };
+      });
       const canonicalSkillWorkspace = Effect.fnUntraced(function* (requested: string) {
         const cwd = yield* canonicalizeProjectWorkspaceRoot(requested);
         const registeredRoots = yield* Effect.gen(function* () {
@@ -1116,6 +1131,18 @@ const makeWsRpcHandlersLayer = () =>
           });
         }
         return { ...target, cwd: yield* canonicalSkillWorkspace(target.cwd) };
+      });
+      // One promise-to-WsRpcError bridge for every skills handler.
+      const skillOperation = <A>(run: () => Promise<A>, failure: string) =>
+        Effect.tryPromise({ try: run, catch: (cause) => toWsRpcError(cause, failure) });
+      // Every skills write names the same manager inputs; only the operation differs.
+      const skillMutationArgs = Effect.fnUntraced(function* (target: SkillTarget) {
+        return {
+          baseDir: config.baseDir,
+          homeDir: config.homeDir,
+          target: yield* canonicalSkillTarget(target),
+          onChanged: invalidateSkillsCatalogCache,
+        };
       });
       // One mkdir loop shared by every container kind; the relative directory set is the
       // only thing that varies (general chats scaffold work/outputs, Studio mirrors the
@@ -3468,146 +3495,87 @@ const makeWsRpcHandlersLayer = () =>
           ),
         [WS_METHODS.skillsGetInventory]: (input) =>
           Effect.gen(function* () {
-            const environment = yield* resolveSkillEnvironment();
+            const environment = yield* skillEnvironmentArgs();
             const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
             const disabled = {
               global: environment.settings.skills.disabled,
               project: cwd ? (environment.settings.skills.projectDisabled[cwd] ?? []) : [],
             };
-            return yield* Effect.tryPromise({
-              try: () =>
+            return yield* skillOperation(
+              () =>
                 buildSkillsInventory({
                   cwd,
                   homeDir: config.homeDir,
                   synaraBaseDir: config.baseDir,
-                  ...(environment.claudeConfigDir
-                    ? { claudeConfigDir: environment.claudeConfigDir }
-                    : {}),
-                  ...(environment.codexHomePath
-                    ? { codexHomePath: environment.codexHomePath }
-                    : {}),
-                  ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
-                  ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
+                  ...environment.overrides,
                   ...(input.provider ? { provider: input.provider } : {}),
                   ...(input.instanceId ? { providerInstanceId: input.instanceId } : {}),
                   disabled,
                 }),
-              catch: (cause) => toWsRpcError(cause, "Failed to load skills"),
-            });
+              "Failed to load skills",
+            );
           }),
         [WS_METHODS.skillsRead]: (input) =>
           Effect.gen(function* () {
-            const environment = yield* resolveSkillEnvironment();
+            const environment = yield* skillEnvironmentArgs();
             const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
-            return yield* Effect.tryPromise({
-              try: () =>
+            return yield* skillOperation(
+              () =>
                 readSkillAtPath({
                   baseDir: config.baseDir,
                   homeDir: config.homeDir,
                   cwd,
                   path: input.path,
-                  ...(environment.claudeConfigDir
-                    ? { claudeConfigDir: environment.claudeConfigDir }
-                    : {}),
-                  ...(environment.codexHomePath
-                    ? { codexHomePath: environment.codexHomePath }
-                    : {}),
-                  ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
-                  ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
+                  ...environment.overrides,
                 }),
-              catch: (cause) => toWsRpcError(cause, "Failed to read skill"),
-            });
+              "Failed to read skill",
+            );
           }),
         [WS_METHODS.skillsWrite]: (input) =>
           Effect.gen(function* () {
-            const target = yield* canonicalSkillTarget(input.target);
-            return yield* Effect.tryPromise({
-              try: () =>
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
                 writeSkill({
-                  baseDir: config.baseDir,
-                  homeDir: config.homeDir,
-                  target,
+                  ...args,
                   contents: input.contents,
                   ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
-                  onChanged: invalidateSkillsCatalogCache,
                 }),
-              catch: (cause) => toWsRpcError(cause, "Failed to write skill"),
-            });
+              "Failed to write skill",
+            );
           }),
         [WS_METHODS.skillsCreate]: (input) =>
           Effect.gen(function* () {
-            const target = yield* canonicalSkillTarget(input.target);
-            return yield* Effect.tryPromise({
-              try: () =>
-                createSkill({
-                  baseDir: config.baseDir,
-                  homeDir: config.homeDir,
-                  target,
-                  contents: input.contents,
-                  onChanged: invalidateSkillsCatalogCache,
-                }),
-              catch: (cause) => toWsRpcError(cause, "Failed to create skill"),
-            });
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () => createSkill({ ...args, contents: input.contents }),
+              "Failed to create skill",
+            );
           }),
         [WS_METHODS.skillsDelete]: (input) =>
           Effect.gen(function* () {
-            const target = yield* canonicalSkillTarget(input.target);
-            return yield* Effect.tryPromise({
-              try: () =>
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
                 deleteSkill({
-                  baseDir: config.baseDir,
-                  homeDir: config.homeDir,
-                  target,
+                  ...args,
                   ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
-                  onChanged: invalidateSkillsCatalogCache,
                 }),
-              catch: (cause) => toWsRpcError(cause, "Failed to delete skill"),
-            });
-          }),
-        [WS_METHODS.skillsCopy]: (input) =>
-          Effect.gen(function* () {
-            const environment = yield* resolveSkillEnvironment();
-            const target = yield* canonicalSkillTarget(input.target);
-            const sourceCwd = input.sourceCwd
-              ? yield* canonicalSkillWorkspace(input.sourceCwd)
-              : undefined;
-            return yield* Effect.tryPromise({
-              try: () =>
-                copySkill({
-                  baseDir: config.baseDir,
-                  homeDir: config.homeDir,
-                  target,
-                  sourcePath: input.sourcePath,
-                  ...(sourceCwd ? { sourceCwd } : {}),
-                  ...(environment.claudeConfigDir
-                    ? { claudeConfigDir: environment.claudeConfigDir }
-                    : {}),
-                  ...(environment.codexHomePath
-                    ? { codexHomePath: environment.codexHomePath }
-                    : {}),
-                  ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
-                  ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
-                  ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
-                  onChanged: invalidateSkillsCatalogCache,
-                }),
-              catch: (cause) => toWsRpcError(cause, "Failed to copy skill"),
-            });
+              "Failed to delete skill",
+            );
           }),
         [WS_METHODS.skillsImport]: (input) =>
           Effect.gen(function* () {
-            const target = yield* canonicalSkillTarget(input.target);
-            return yield* Effect.tryPromise({
-              try: () =>
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
                 importSkill({
-                  baseDir: config.baseDir,
-                  homeDir: config.homeDir,
-                  target,
+                  ...args,
                   sourcePath: input.sourcePath,
                   ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
-                  onChanged: invalidateSkillsCatalogCache,
                 }),
-              catch: (cause) => toWsRpcError(cause, "Failed to import skill"),
-            });
+              "Failed to import skill",
+            );
           }),
         [WS_METHODS.providerListPlugins]: (input) =>
           rpcEffect(providerDiscoveryService.listPlugins(input), "Failed to list plugins"),
