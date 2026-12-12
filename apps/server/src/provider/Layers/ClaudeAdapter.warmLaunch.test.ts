@@ -24,14 +24,6 @@ import { ClaudeAdapter, type ClaudeAdapterShape } from "../Services/ClaudeAdapte
 import { ProviderHealth } from "../Services/ProviderHealth.ts";
 import { makeClaudeAdapterLive } from "./ClaudeAdapter.ts";
 
-const host = vi.hoisted(() => ({ flavor: "unknown" }));
-vi.mock("../../betaFeatureGate.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../betaFeatureGate.ts")>()),
-  get SERVER_DESKTOP_FLAVOR() {
-    return host.flavor;
-  },
-}));
-
 const DRAFT = ThreadId.makeUnsafe("thread-warm-draft");
 const OTHER_DRAFT = ThreadId.makeUnsafe("thread-warm-other-draft");
 
@@ -90,7 +82,6 @@ class FakeQuery implements AsyncIterable<SDKMessage> {
 
 let baseDir: string;
 beforeEach(() => {
-  host.flavor = "unknown";
   baseDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "synara-claude-warm-launch-")));
 });
 afterEach(() => {
@@ -244,7 +235,6 @@ const prewarm = (adapter: ClaudeAdapterShape, input: StartInput) => {
 
 describe("Claude chat identity", () => {
   beforeEach(() => {
-    host.flavor = "canary";
     for (const key of [
       "ANTHROPIC_AUTH_TOKEN",
       "ANTHROPIC_API_KEY",
@@ -261,15 +251,10 @@ describe("Claude chat identity", () => {
 
   const chat = () => startInput(DRAFT, { cwd: baseDir, interactiveChat: {} });
 
-  it("defaults on only for Canary chats and respects the host kill switch", () => {
+  it("defaults on for chats and respects the host kill switch", () => {
     assert.isTrue(shouldCheckClaudeChatIdentity(chat()));
     vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "1");
     assert.isTrue(shouldCheckClaudeChatIdentity(chat()));
-    for (const flavor of ["production", "remote", "cua", "development", "unknown"]) {
-      host.flavor = flavor;
-      assert.isFalse(shouldCheckClaudeChatIdentity(chat()));
-    }
-    host.flavor = "canary";
     for (const flag of ["0", "", "custom"]) {
       vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", flag);
       assert.isFalse(shouldCheckClaudeChatIdentity(chat()));
@@ -311,10 +296,10 @@ describe("Claude chat identity", () => {
           options: { effort: "high" },
         },
       } as const;
-      host.flavor = "production";
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", "0");
       yield* adapter.startSession(input);
       assert.equal(vi.mocked(claudeUsage.hasNativeClaudeChatProfile).mock.calls.length, 0);
-      host.flavor = "canary";
+      vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
       yield* adapter.startSession({ ...input, threadId: OTHER_DRAFT });
       const [ordinary, experimental] = harness.launches;
       assert.isDefined(ordinary);
@@ -330,6 +315,7 @@ describe("Claude chat identity", () => {
       assert.deepEqual(experimental.settings, {
         ...(typeof ordinary.settings === "object" ? ordinary.settings : {}),
         enableArtifact: false,
+        autoDreamEnabled: false,
       });
     }).pipe(Effect.provide(harness.layer));
   });

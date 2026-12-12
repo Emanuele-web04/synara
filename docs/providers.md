@@ -788,6 +788,56 @@ keeps the message on hold. If delivery is uncertain, Synara does not automatical
 See [cache recovery behavior and verification](claude-cache-recovery.md) for the implementation
 boundaries and remaining live validation.
 
+### Claude client identity
+
+Synara tells Claude Code which app is driving it. Eligible Claude processes start with
+`CLAUDE_AGENT_SDK_CLIENT_APP=synara/<version>`, which the
+[Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript#options) documents for
+identifying an app, and with `CLAUDE_CODE_ENTRYPOINT=synara`, which Anthropic does not document.
+The SDK version stays visible in every request. Model, effort, prompt, tools and approvals are
+unchanged.
+
+The Agent SDK otherwise labels its processes `sdk-ts`, and `claude -p` labels them `sdk-cli`.
+Users of several Claude Code front ends have measured those labels using the five-hour usage
+window faster than the Claude Code terminal for the same tokens
+([anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074)).
+Anthropic has not confirmed the cause or said whether a custom entrypoint is supported, so the
+effect on usage is not guaranteed and may change.
+
+The identity applies to chat turns and to auxiliary text generation (titles, commit messages,
+pull request text, recaps and similar) in every Synara flavor when all of these hold:
+
+- The default Claude CLI and account are in use on macOS or Linux, with a Pro, Max or Team login.
+- The most recent live CLI account check matches the local Claude profile. This comparison makes
+  no extra sign-in or usage request. The on-disk readiness cache omits account identifiers, so
+  after a server restart Claude keeps the SDK defaults until a live provider check succeeds.
+  **Settings → Providers → Refresh status** runs one.
+- No custom account route is configured: no provider-instance home, environment or binary path,
+  no API key or token in the environment, and no conflicting entry in Claude settings.
+
+Chat turns also keep the SDK defaults in Auto mode, in multi-folder projects and for launches the
+user did not send, such as goal continuations, reviews and usage-limit recovery. A running process
+keeps the identity it started with. For a linked worktree, the Git pointer must match the server's
+project root and both checkouts must pass the settings check. The main checkout is never added as
+a tool directory.
+
+Outside the SDK entrypoints Claude Code changes some defaults. Synara pins them so the identity
+adds no requests: the Artifacts opt-in in Settings stays authoritative, background memory
+consolidation stays off, and auxiliary generation supplies a session name so Claude Code does not
+spend a request naming it. Auxiliary generation still sends a few hundred more prompt tokens per
+call than under `sdk-cli`.
+
+To restore the SDK defaults, start Synara with `SYNARA_CLAUDE_CHAT_IDENTITY=0` in its environment.
+No profile or database edits are needed. The server logs `claude.chat_identity_enabled` at startup
+while the identity is on, and `claude.session.synara_chat_identity` for each chat session that
+uses it.
+
+To compare usage yourself, run blocks of equivalent tasks with distinct inputs of the same size
+with the switch on and off, alternating the order across windows. Keep the account, CLI version,
+model, effort and tools matched, avoid other usage on the account, and read the five-hour and
+weekly percentages from the same source at block boundaries. The meter moves in whole points, so
+a block must move it by several points before the rates can be compared.
+
 ### OpenCode
 
 Synara detects the server protocol with a read-only `GET /api/info` request.

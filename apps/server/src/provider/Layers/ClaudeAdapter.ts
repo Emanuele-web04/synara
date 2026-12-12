@@ -2664,7 +2664,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const serverConfig = yield* ServerConfig;
     const providerHealth = Option.getOrUndefined(yield* Effect.serviceOption(ProviderHealth));
     if (isClaudeChatIdentityEnabled()) {
-      yield* Effect.logInfo("claude.canary.chat_identity_enabled");
+      yield* Effect.logInfo("claude.chat_identity_enabled");
     }
     // Optional so adapter tests can run without the gateway layer; when
     // present, every session gets the synara_* MCP tools.
@@ -8286,6 +8286,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ...(synaraChatIdentity && !providerOptions?.enableArtifacts
             ? { enableArtifact: false }
             : {}),
+          // SDK entrypoints never run background memory consolidation. Keep
+          // it off so the identity adds no requests the user did not send.
+          ...(synaraChatIdentity ? { autoDreamEnabled: false } : {}),
           // Pass an explicit window override when selected, and leave the
           // auto-compact switch and defaults to the native Claude profile.
           ...(requestedAutoCompactWindowTokens !== undefined

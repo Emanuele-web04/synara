@@ -1,11 +1,10 @@
-// Only the Canary host controls this experiment. A workspace, provider environment
-// or persisted session cannot enable it or choose an arbitrary client identity.
+// The host decides how Claude Code identifies Synara. A workspace, provider
+// environment or persisted session cannot enable it or choose another identity.
+// Chat sessions and auxiliary text generation share the same rules.
 import { defaultInstanceIdForDriver } from "@synara/contracts";
-import { CLAUDE_CHAT_IDENTITY_FEATURE } from "@synara/shared/betaFeatures";
 import { Effect } from "effect";
 
 import { version } from "../../package.json" with { type: "json" };
-import { isServerBetaFeatureEnabled, SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate.ts";
 import { hasNativeClaudeChatProfile } from "../providerUsage/providers/claude.ts";
 import type {
   ProviderAdapterSessionStartInput,
@@ -14,30 +13,44 @@ import type {
 import type { ProviderHealthShape } from "./Services/ProviderHealth.ts";
 import { CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS } from "./claudeProcessEnv.ts";
 
+type ClaudeAgentOptions = NonNullable<
+  ProviderAdapterSessionStartInput["providerOptions"]
+>["claudeAgent"];
+
+/** On in every flavor. `SYNARA_CLAUDE_CHAT_IDENTITY=0` on the host restores the SDK defaults. */
 export function isClaudeChatIdentityEnabled(): boolean {
   const flag = process.env.SYNARA_CLAUDE_CHAT_IDENTITY;
+  return flag === undefined || flag === "1";
+}
+
+/** The default CLI account with no custom route. Anything else keeps the SDK defaults. */
+export function isDefaultClaudeIdentityRoute(input: {
+  readonly instanceId?: string | undefined;
+  readonly options?: ClaudeAgentOptions;
+}): boolean {
+  const { instanceId, options } = input;
   return (
-    SERVER_DESKTOP_FLAVOR === "canary" &&
-    isServerBetaFeatureEnabled(CLAUDE_CHAT_IDENTITY_FEATURE) &&
-    (flag === undefined || flag === "1")
+    isClaudeChatIdentityEnabled() &&
+    (instanceId === undefined || instanceId === defaultInstanceIdForDriver("claudeAgent")) &&
+    !options?.homePath &&
+    !options?.environment &&
+    (!options?.binaryPath || options.binaryPath === "claude") &&
+    CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS.every((key) => !process.env[key]?.trim())
   );
 }
 
 export function shouldCheckClaudeChatIdentity(input: ProviderAdapterSessionStartInput): boolean {
   const options = input.providerOptions?.claudeAgent;
-  const instance = input.providerInstanceId ?? input.modelSelection?.instanceId;
   return (
-    isClaudeChatIdentityEnabled() &&
+    isDefaultClaudeIdentityRoute({
+      instanceId: input.providerInstanceId ?? input.modelSelection?.instanceId,
+      options,
+    }) &&
     input.interactiveChat !== undefined &&
     input.runtimeMode !== "auto" &&
     options?.permissionMode !== "auto" &&
-    (instance === undefined || instance === defaultInstanceIdForDriver("claudeAgent")) &&
-    !options?.homePath &&
-    !options?.environment &&
-    (!options?.binaryPath || options.binaryPath === "claude") &&
     !input.additionalDirectories?.length &&
-    !input.autoApproveSynaraTools &&
-    CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS.every((key) => !process.env[key]?.trim())
+    !input.autoApproveSynaraTools
   );
 }
 
@@ -87,8 +100,9 @@ export function checkClaudeChatIdentity(
   );
 }
 
-// Keep the SDK's own version and transport metadata intact. The entrypoint
-// is experimental and must remain behind the host gate until supported.
+// Keep the SDK's own version and transport metadata intact. Anthropic documents
+// the client app identifier; the entrypoint is undocumented, so the host switch
+// above stays as the rollback.
 export const SYNARA_CLAUDE_CHAT_ENV = {
   CLAUDE_AGENT_SDK_CLIENT_APP: `synara/${version}`,
   CLAUDE_CODE_ENTRYPOINT: "synara",
