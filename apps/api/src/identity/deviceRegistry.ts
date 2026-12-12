@@ -5,11 +5,12 @@ import {
   SYNARA_DEVICE_ISSUER,
   type AccountDevice,
 } from "@synara/contracts";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Schema } from "effect";
 import { decodeJwt } from "jose";
 import type * as schema from "../db/schema";
+import { SESSION_FENCE_WINDOW_SQL } from "./sessionRevocationWindow";
 import { devices, hosts, deviceAccountSessions, deviceRevocationDeliveries } from "../db/schema";
 import { HostAuthDomainError, type DeviceRegistry } from "./interfaces";
 import { publicJwkThumbprint, verifyJwtWithEmbeddedJwk } from "./signing";
@@ -81,6 +82,15 @@ export function createDeviceRegistry(
             "This device key was revoked. Create a new device identity and pair it explicitly.",
           );
         }
+        // Same rule as the request fence: a revocation blocks this session
+        // until its provider-side revocation has been delivered and the token
+        // it was asked to revoke has had time to expire. `verifyAccessToken`
+        // is stateless, so a delivered revocation stops the next refresh, not
+        // an access token already in hand; verification refuses every token
+        // old enough to outlast the window. Past that window the provider
+        // refuses the credential itself, and a tombstone kept any longer would
+        // permanently refuse a `(device, session id)` pair the provider may
+        // legitimately reissue — a device locked out of registering for good.
         const [revokedSession] = await tx
           .select()
           .from(deviceAccountSessions)
@@ -89,6 +99,10 @@ export function createDeviceRegistry(
               eq(deviceAccountSessions.userId, userId),
               eq(deviceAccountSessions.sessionId, verifiedSessionId),
               isNotNull(deviceAccountSessions.revokedAt),
+              or(
+                isNull(deviceAccountSessions.deliveredAt),
+                gt(deviceAccountSessions.deliveredAt, sql`now() - ${SESSION_FENCE_WINDOW_SQL}`),
+              ),
             ),
           )
           .limit(1);
@@ -110,7 +124,16 @@ export function createDeviceRegistry(
         await tx
           .insert(deviceAccountSessions)
           .values({ deviceId: row.id, userId, sessionId: verifiedSessionId })
-          .onConflictDoNothing();
+          .onConflictDoUpdate({
+            target: [deviceAccountSessions.deviceId, deviceAccountSessions.sessionId],
+            set: { revokedAt: null, deliveredAt: null },
+            // A provider can reissue a session ID after the old credential's
+            // fence expires. Its new binding must be revocable again. The
+            // token registering here is younger than the access-token age
+            // bound, so the provider issued it after confirming the revocation.
+            setWhere: sql`${deviceAccountSessions.revokedAt} IS NOT NULL
+              AND ${deviceAccountSessions.deliveredAt} <= now() - ${SESSION_FENCE_WINDOW_SQL}`,
+          });
         return toAccountDevice(row);
       });
     },
@@ -145,16 +168,19 @@ export function createDeviceRegistry(
           confirmed++;
           continue;
         }
+        const revokedAt = binding.revokedAt;
+        if (revokedAt === null) continue;
         try {
           await deliver(binding.sessionId);
           await db
             .update(deviceAccountSessions)
-            .set({ deliveredAt: new Date() })
+            .set({ deliveredAt: sql`now()` })
             .where(
               and(
-                eq(deviceAccountSessions.userId, userId),
+                eq(deviceAccountSessions.deviceId, binding.deviceId),
                 eq(deviceAccountSessions.sessionId, binding.sessionId),
-                isNotNull(deviceAccountSessions.revokedAt),
+                eq(deviceAccountSessions.revokedAt, revokedAt),
+                isNull(deviceAccountSessions.deliveredAt),
               ),
             );
           confirmed++;

@@ -62,6 +62,7 @@ it.effect(
           cookies: { synara_session: "stale-browser-session" },
           url: new URL("http://127.0.0.1/ws?token=desktop-secret"),
         },
+        sessionCookieName: "synara_session",
         serverAuth: { authenticateWebSocketUpgrade },
       };
       assert.equal(yield* authenticateRpcWebSocketUpgrade(input), null);
@@ -106,6 +107,7 @@ it.effect("rejects an unauthorized websocket upgrade on a non-loopback bind", ()
         cookies: {},
         url: new URL("http://192.168.1.50:3773/ws"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     }).pipe(Effect.flip);
 
@@ -134,6 +136,7 @@ it.effect("does not accept a legacy query token on a non-loopback bind", () =>
         cookies: {},
         url: new URL("http://192.168.1.50:3773/ws?token=remote-secret"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     }).pipe(Effect.flip);
 
@@ -161,10 +164,47 @@ it.effect("accepts an authenticated session on a non-loopback bind", () =>
         cookies: { "synara-session": "paired-session-credential" },
         url: new URL("http://192.168.1.50:3773/ws?token=remote-secret"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     });
 
     assert.equal(session, authenticatedSession);
+    assert.equal(authenticateWebSocketUpgrade.mock.calls.length, 1);
+  }),
+);
+
+it.effect("only treats the current desktop install cookie as a credential", () =>
+  Effect.gen(function* () {
+    const authenticatedSession = {
+      sessionId: "browser-session" as never,
+      subject: "paired-client",
+      method: "browser-session-cookie" as const,
+      role: "client" as const,
+    };
+    const authenticateWebSocketUpgrade = vi.fn(() => Effect.succeed(authenticatedSession));
+    const input = {
+      remoteSessions: new RemoteSessionRegistry(),
+      config: { host: "127.0.0.1", authToken: undefined, publicUrl: undefined },
+      legacyToken: null,
+      request: {
+        headers: {},
+        cookies: { synara_session_beta: "beta-credential" },
+        url: new URL("http://127.0.0.1:3773/ws"),
+      },
+      sessionCookieName: "synara_session_synara",
+      serverAuth: { authenticateWebSocketUpgrade },
+    };
+
+    assert.equal(yield* authenticateRpcWebSocketUpgrade(input), null);
+    assert.equal(authenticateWebSocketUpgrade.mock.calls.length, 0);
+    const ownCookie = {
+      ...input.request,
+      cookies: { ...input.request.cookies, synara_session_synara: "stable-credential" },
+    };
+    assert.equal(
+      yield* authenticateRpcWebSocketUpgrade({ ...input, request: ownCookie }),
+      authenticatedSession,
+    );
     assert.equal(authenticateWebSocketUpgrade.mock.calls.length, 1);
   }),
 );
@@ -184,6 +224,7 @@ it.effect("preserves the legacy query token for loopback desktop sessions", () =
         cookies: {},
         url: new URL("http://127.0.0.1:3773/ws?token=desktop-secret"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     });
 
@@ -207,6 +248,7 @@ it.effect("preserves the legacy loopback token on the device frame socket", () =
         cookies: {},
         url: new URL("http://127.0.0.1:3773/ws/device-frames?token=desktop-secret&udid=device-1"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     });
 
@@ -230,6 +272,7 @@ it.effect("rejects an invalid legacy token on a remotely exposed device frame so
         cookies: {},
         url: new URL("http://192.168.1.50:3773/ws/device-frames?token=wrong-secret&udid=device-1"),
       },
+      sessionCookieName: "synara_session",
       serverAuth: { authenticateWebSocketUpgrade },
     });
 
@@ -263,6 +306,7 @@ it.effect(
           cookies: { "synara-session": "paired-session-credential" },
           url: new URL("http://127.0.0.1:3773/ws?token=proxy-secret"),
         },
+        sessionCookieName: "synara_session",
         serverAuth: { authenticateWebSocketUpgrade },
       });
 

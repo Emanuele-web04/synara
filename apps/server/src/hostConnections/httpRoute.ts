@@ -76,11 +76,10 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
         if (!url || url.searchParams.has("token"))
           return HttpServerResponse.text("Invalid resource request", { status: 400 });
         const authRequest = makeEffectAuthRequest(request);
-        const hasCredential =
-          Boolean(request.headers.authorization) ||
-          Object.entries(authRequest.cookies).some(
-            ([name, value]) => /^synara_session(?:_\d+)?$/.test(name) && Boolean(value),
-          );
+        const { cookieName } = yield* SessionCredentialService;
+        const hasCredential = Boolean(
+          request.headers.authorization || authRequest.cookies[cookieName],
+        );
         // Match the controller's auth-optional loopback policy. Explicit credentials
         // always retain their role; public/SSH-forwarded servers still require auth.
         const session = (yield* decideWithBillingPolicy(
@@ -166,6 +165,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
           config,
           legacyToken: url.searchParams.get("token"),
           request: makeEffectAuthRequest(request),
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions: yield* RemoteSessionRegistryService,
         }).pipe(Effect.catch(() => Effect.succeed("refused" as const)));
@@ -267,6 +267,7 @@ export const hostConnectionRouteLayer = Layer.effectDiscard(
           config,
           legacyToken: url.searchParams.get("token"),
           request: makeEffectAuthRequest(request),
+          sessionCookieName: (yield* SessionCredentialService).cookieName,
           serverAuth,
           remoteSessions: yield* RemoteSessionRegistryService,
         }).pipe(Effect.catch(() => Effect.succeed("refused" as const)));

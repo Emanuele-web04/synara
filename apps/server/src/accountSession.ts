@@ -501,8 +501,11 @@ export function createAccountSession(
    * Rethrows as-is: callers decide whether an expired session is a state to
    * report or a failure to surface.
    */
-  async function withSession<A>(fn: (accessToken: string, client: AccountClient) => Promise<A>) {
-    const credentials = await readAccountCredentials(credentialDir);
+  async function withSession<A>(
+    fn: (accessToken: string, client: AccountClient) => Promise<A>,
+    credentialReadOptions?: Parameters<typeof readAccountCredentials>[1],
+  ) {
+    const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
     if (!credentials) throw new SessionExpiredError();
     const client = clientFor(credentials.accountUrl);
     return withFreshAccessToken({ baseDir: credentialDir, client, credentials }, (accessToken) =>
@@ -841,7 +844,7 @@ export function createAccountSession(
   }
 
   async function signedInStatus(me: AccountMe): Promise<AccountStatus> {
-    const current = await readAccountCredentials(credentialDir);
+    const current = await readAccountCredentials(credentialDir, { throwOnReadError: true });
     if (!current || current.userId !== me.id || current.organizationId !== me.organization.id)
       return SIGNED_OUT;
     return { state: "signed-in", me, accountAuthority: accountApiIssuer(current.accountUrl) };
@@ -970,7 +973,8 @@ export function createAccountSession(
   async function readStatus(): Promise<AccountStatus> {
     // Cheap and common: no credential file means signed out without a single
     // network call, which is the state every cold start begins in.
-    const credentials = await readAccountCredentials(credentialDir);
+    const credentialReadOptions = { throwOnReadError: true };
+    const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
     if (!credentials) return SIGNED_OUT;
 
     try {
@@ -980,7 +984,7 @@ export function createAccountSession(
         // An already verified identity stays signed in; legacy files may only
         // acquire an identity from the exact token that produced this response.
         await withLockedAccountFile(credentialDir, async () => {
-          const current = await readAccountCredentials(credentialDir);
+          const current = await readAccountCredentials(credentialDir, credentialReadOptions);
           const changed = !current
             ? "session"
             : current.accountUrl !== credentials.accountUrl
@@ -1001,7 +1005,7 @@ export function createAccountSession(
             await writeAccountCredentials(credentialDir, { ...current, userId: verified.id });
         });
         return verified;
-      });
+      }, credentialReadOptions);
       // Bounded like a sign-in: a stalled enrollment finishes in the background.
       await settleWithin(
         ensureDesktopEnrollment(me.id),
@@ -1009,7 +1013,12 @@ export function createAccountSession(
       );
       return await signedInStatus(me);
     } catch (error) {
-      if (isSignedOut(error)) return SIGNED_OUT;
+      if (isSignedOut(error)) {
+        // Refresh also checks the stored session. If the file is temporarily
+        // unreadable, surface the I/O failure rather than asserting sign-out.
+        await readAccountCredentials(credentialDir, credentialReadOptions);
+        return SIGNED_OUT;
+      }
       // A rejected token that survived the refresh attempt is a dead session
       // too — but an unreachable account is not, and reporting it as signed
       // out would make a network blip look like being logged out.

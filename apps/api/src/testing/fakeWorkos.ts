@@ -82,6 +82,11 @@ export type FakeWorkos = {
      * token, or `null` to omit the claim entirely.
      */
     clientId?: string | null;
+    /**
+     * The `iat` claim in epoch seconds. Defaults to now; pass an earlier time
+     * to mint a token that has been in hand for a while, or `null` to omit it.
+     */
+    issuedAt?: number | null;
   }): Promise<string>;
   /**
    * Mints an authorization code bound to a PKCE challenge, as completing the
@@ -260,6 +265,7 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     issuer: issuerOverride,
     orgId,
     clientId: clientIdClaim,
+    issuedAt,
   }: {
     sub: string;
     sid?: string;
@@ -267,6 +273,7 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     issuer?: string;
     orgId?: string;
     clientId?: string | null;
+    issuedAt?: number | null;
   }): Promise<string> {
     const claims: Record<string, unknown> = { sub };
     if (sid !== undefined) claims.sid = sid;
@@ -275,12 +282,12 @@ export async function startFakeWorkos(options: StartFakeWorkosOptions = {}): Pro
     // a double that omitted it would let a service skip the application
     // binding and still pass its whole suite.
     if (clientIdClaim !== null) claims.client_id = clientIdClaim ?? clientId;
-    return new SignJWT(claims)
+    const jwt = new SignJWT(claims)
       .setProtectedHeader({ alg: "RS256", kid: KID })
       .setIssuer(issuerOverride ?? issuer)
-      .setIssuedAt()
-      .setExpirationTime(expiresIn)
-      .sign(privateKey);
+      .setExpirationTime(expiresIn);
+    if (issuedAt !== null) jwt.setIssuedAt(issuedAt);
+    return jwt.sign(privateKey);
   }
 
   /**

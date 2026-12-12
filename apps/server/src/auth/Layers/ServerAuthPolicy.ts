@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { ServerConfig } from "../../config";
 import { isLoopbackHost, isWildcardHost } from "../../startupAccess";
 import { ServerAuthPolicy, type ServerAuthPolicyShape } from "../Services/ServerAuthPolicy";
+import { desktopInstallName } from "../installIdentity";
 import { resolveSessionCookieName } from "../utils";
 
 export const makeServerAuthPolicy = Effect.gen(function* () {
@@ -33,6 +34,7 @@ export const makeServerAuthPolicy = Effect.gen(function* () {
     sessionCookieName: resolveSessionCookieName({
       mode: config.mode,
       port: config.port,
+      installName: desktopInstallName(),
     }),
   };
 

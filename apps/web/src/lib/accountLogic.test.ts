@@ -14,6 +14,7 @@ import {
   isSignInCancellation,
   profileShareUrl,
   publicProfileDisplayUrl,
+  resolveAccountAvailability,
   publicProfileUrl,
   readAccountErrorCode,
   sanitizeHandleInput,
@@ -222,4 +223,41 @@ describe("display derivations", () => {
       expect(profileShareUrl(profile, available)).toBe(expected);
     },
   );
+});
+
+describe("resolveAccountAvailability", () => {
+  it("treats an unanswered read as unknown, never as a sign-out", () => {
+    // The boot, wake-from-sleep and network-blip cases: no data, the read is
+    // pending or has failed. Presenting these as signed-out is the false
+    // sign-out this helper exists to prevent.
+    expect(resolveAccountAvailability({ status: null, pending: true, error: false })).toEqual({
+      me: null,
+      statusPending: true,
+      statusUnavailable: false,
+      signedOut: false,
+    });
+    expect(resolveAccountAvailability({ status: null, pending: false, error: true })).toEqual({
+      me: null,
+      statusPending: false,
+      statusUnavailable: true,
+      signedOut: false,
+    });
+  });
+
+  it("reports a real signed-out answer as the only signed-out state", () => {
+    expect(
+      resolveAccountAvailability({ status: { state: "signed-out" }, pending: false, error: false }),
+    ).toEqual({ me: null, statusPending: false, statusUnavailable: false, signedOut: true });
+  });
+
+  it("keeps the signed-in identity when a later read fails", () => {
+    const me = makeMe();
+    expect(
+      resolveAccountAvailability({
+        status: { state: "signed-in", me },
+        pending: false,
+        error: true,
+      }),
+    ).toEqual({ me, statusPending: false, statusUnavailable: false, signedOut: false });
+  });
 });

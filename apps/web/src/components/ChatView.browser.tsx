@@ -1369,6 +1369,13 @@ function resolveWsRpc(body: WsRequestEnvelope["body"]): unknown {
   if (tag === WS_METHODS.automationCreate) {
     return createAutomationDefinitionFromCreateRequest(body);
   }
+  if (tag === WS_METHODS.accountStatus) {
+    // The app asks for the account on every mount. An unanswered RPC would
+    // leave the rail on its "still checking" entry point, so this harness
+    // answers the local-only mode the rest of the fixtures describe: no
+    // account, no sign-out prompt in flight.
+    return { state: "signed-out" } as const;
+  }
   if (tag === WS_METHODS.serverGetSettings) {
     return fixture.serverSettings;
   }

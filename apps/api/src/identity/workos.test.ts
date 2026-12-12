@@ -4,6 +4,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WorkosApiConfig } from "../config";
 import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
+import { ACCESS_TOKEN_MAX_AGE_SECONDS } from "./sessionRevocationWindow";
 import {
   classifyAuthorizationCodeFailure,
   classifyMagicAuthFailure,
@@ -163,6 +164,51 @@ describe("verifyAccessToken", () => {
       expiresIn: "-1s",
     });
     await expect(auth.verifyAccessToken(token)).rejects.toThrow();
+  });
+
+  // The access-token lifetime is a provider dashboard setting. A delivered
+  // session revocation only fences for a bounded window, so a long-lived
+  // token issued before it must stop verifying by age, whatever its `exp`.
+  it("rejects an unexpired token older than the accepted age", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const stale = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      expiresIn: "24h",
+      issuedAt: nowSeconds - ACCESS_TOKEN_MAX_AGE_SECONDS - 60,
+    });
+    await expect(auth.verifyAccessToken(stale)).rejects.toThrow(/older than the accepted age/u);
+
+    const inHand = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      expiresIn: "24h",
+      issuedAt: nowSeconds - ACCESS_TOKEN_MAX_AGE_SECONDS + 60,
+    });
+    await expect(auth.verifyAccessToken(inHand)).resolves.toMatchObject({ userId: "user_123" });
+  });
+
+  it("rejects a token without an iat claim, whose age cannot be bounded", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      issuedAt: null,
+    });
+    await expect(auth.verifyAccessToken(token)).rejects.toThrow(/older than the accepted age/u);
+  });
+
+  // A provider clock slightly ahead of this one must not look like a bad
+  // token: that would turn clock drift into a sign-out.
+  it("accepts a token whose iat is slightly ahead of this clock", async () => {
+    const auth = createWorkosAuth(workos.config());
+    const token = await workos.signAccessToken({
+      sub: "user_123",
+      sid: "session_456",
+      issuedAt: Math.floor(Date.now() / 1000) + 30,
+    });
+    await expect(auth.verifyAccessToken(token)).resolves.toMatchObject({ userId: "user_123" });
   });
 
   it("rejects a token signed by a key the JWKS does not publish", async () => {
