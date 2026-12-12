@@ -522,7 +522,14 @@ export function parseClaudeUsage(input: { json: unknown; nowMs: number; planName
         monthlyLimit && monthlyLimit > 0
           ? `${usedUsd} of ${formatUsd(monthlyLimit / 100)}`
           : `${usedUsd} spent`;
-      usageLines.push({ label: "Extra usage", value });
+      usageLines.push({
+        label: "Extra usage",
+        value,
+        kind: "spending",
+        ...(monthlyLimit && monthlyLimit > 0
+          ? { usedPercent: clampPercent((usedCredits / monthlyLimit) * 100) }
+          : {}),
+      });
     }
   }
 

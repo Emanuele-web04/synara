@@ -316,6 +316,8 @@ export function parseGrokBilling(input: {
   if (onDemandCap !== undefined && onDemandCap > 0 && onDemandUsed !== undefined) {
     usageLines.push({
       label: "On-demand",
+      kind: "spending",
+      usedPercent: clampPercent((onDemandUsed / onDemandCap) * 100),
       value: `${formatUsd(onDemandUsed)} of ${formatUsd(onDemandCap)}`,
     });
   }
