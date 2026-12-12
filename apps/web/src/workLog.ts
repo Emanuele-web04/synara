@@ -4775,7 +4775,8 @@ function coalesceAdjacentMessageSegments(entries: TimelineEntry[]): TimelineEntr
   return runs.map((run) => (Array.isArray(run) ? (replacements.get(run) ?? run[0]!) : run));
 }
 
-function startsNewUserTurn(message: ChatMessage): boolean {
+/** Whether a user message opens a turn of its own; a steer continues the running one. */
+export function startsNewUserTurn(message: ChatMessage): boolean {
   return (
     message.role === "user" &&
     // Effective dispatch semantics are recorded before an emulated steer waits
