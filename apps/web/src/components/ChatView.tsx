@@ -1634,6 +1634,12 @@ export default function ChatView({
     // changes engine in place (the mate keeps its one chat), so it may pick any provider.
     allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
   });
+  useLiveThreadModelSelection({
+    threadId,
+    serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
+    composerModelSelection: selectedModelSelection,
+    ...(mateEngine ? { sync: mateEngineSync } : {}),
+  });
   const usageAccount = resolveBranchToolbarUsageAccount(
     activeThread?.session ?? null,
     selectedModelSelection,
@@ -1660,12 +1666,6 @@ export default function ChatView({
     activeRateLimitBannerDismissalKey === dismissedRateLimitBannerKey
       ? null
       : enabledRateLimitStatus;
-  useLiveThreadModelSelection({
-    threadId,
-    serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
-    composerModelSelection: selectedModelSelection,
-    ...(mateEngine ? { sync: mateEngineSync } : {}),
-  });
   useDraftProviderPrewarm({
     threadId,
     enabled:
