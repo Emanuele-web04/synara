@@ -83,7 +83,7 @@ describe("computer permission copy", () => {
   it("withholds the tccutil sentence when no responsible bundle id is known", () => {
     // Better to say nothing than to hand the user a command that resets some
     // other Synara. The System Settings advice still stands on its own.
-    for (const bundleId of [undefined, "", "   "]) {
+    for (const bundleId of [undefined, "", "   ", "not a bundle identifier", "com.example/path"]) {
       const advice = computerStaleGrantAdvice(["accessibility"], "adhoc", bundleId);
       expect(advice).toContain("add the current build again");
       expect(advice).not.toContain("tccutil");
@@ -135,7 +135,11 @@ describe("naming the System Settings pane a grant lives in", () => {
     expect(computerPermissionPaneKey("screenRecording", "15.0")).toBe(
       "screenAndSystemAudioRecording",
     );
-    expect(computerPermissionPaneKey("screenRecording", "14.6")).toBe("screenRecording");
+    expect(computerPermissionPaneKey("screenRecording", "14.4")).toBe(
+      "screenAndSystemAudioRecording",
+    );
+    expect(listComputerPermissionPages(["screenRecording"], "14.2")).toBeNull();
+    expect(computerPermissionPaneKey("screenRecording", "13.6")).toBe("screenRecording");
     expect(computerPermissionPaneKey("inputMonitoring", "27.0.1")).toBe("inputMonitoring");
     // No version is a claim of its own: every page name would be a guess, and
     // on a browser tab that guess named a pane macOS 15 had already renamed.
@@ -168,7 +172,9 @@ describe("naming the System Settings pane a grant lives in", () => {
     expect(listComputerPermissionPages(["screenRecording"], "15.0")).toBe(
       "Screen & System Audio Recording",
     );
-    expect(listComputerPermissionPages(["screenRecording"], "14.6")).toBe("Screen Recording");
+    expect(listComputerPermissionPages(["screenRecording"], "14.6")).toBe(
+      "Screen & System Audio Recording",
+    );
     expect(listComputerPermissionPages(["screenRecording", "inputMonitoring"], null)).toBeNull();
 
     const known = computerPermissionSetupMessage(["accessibility"], "signed", undefined, "27.0.1");
@@ -184,7 +190,7 @@ describe("naming the System Settings pane a grant lives in", () => {
     expect(computerPermissionGrantMessageKey("screen-recording")).toBe("settings:screenRecording");
     expect(computerPermissionGrantMessageKey("input-monitoring")).toBe("settings:inputMonitoring");
     // macOS 27 renamed the accessibility grant along with its page, while screen
-    // recording kept its grant name under a page renamed back in macOS 15.
+    // recording kept its grant name under a page renamed in Sonoma.
     expect(listComputerPermissions(["accessibility", "screenRecording"], "27.0.1")).toBe(
       "Device Control and Data Access and Screen Recording",
     );

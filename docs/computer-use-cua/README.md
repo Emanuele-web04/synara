@@ -1,7 +1,5 @@
 # Computer Use: current implementation and qualification
 
-> Superseded: the app no longer asks for a drag into the permission list. The guide opens the pane the running macOS shows and points at the app's switch, or at the list's Add button when macOS has not listed the app.
-
 This directory contains implementation notes and historical experiments. It is
 not a release certification. Results belong to the exact application, driver
 revision, platform and provider named in each report; an older passing fixture
@@ -228,14 +226,16 @@ guide. Computer requests three macOS grants:
 | Input Monitoring | Detect physical Escape during Computer use. |
 | Screen Recording | Capture screenshots and preview frames.     |
 
-Choose **Set up** in Computer settings. The guide checks the running app and
-opens only its next missing pane, in Accessibility → Input Monitoring → Screen
-Recording order. Use the app chip where the pane accepts drag and drop, or
-enable the exact existing app entry. Fresh helper checks advance the guide
-while System Settings is in front; merely dropping the app or seeing its name
-in the list never counts as granted. The renderer also refreshes when returning
-from Settings. Guide monitoring stops on completion, dismissal or its bounded
-timeout; setup does not make model calls or send screenshots.
+Choose **Set up** in Computer settings. The guide checks each grant in the
+order above. On macOS 27.0–27.2, look for **Device Control and Data Access**.
+On 27.3 and later, open **System & App Protection Override** under Privacy &
+Security and select only the apps you want Synara to control. On macOS 14.4
+and later, look for **Screen & System Audio Recording** for capture.
+
+Turn on the running copy of Synara. If missing, use **Add** to select it from
+Applications. The guide advances when the helper confirms the grant. It stops
+on completion, dismissal or timeout. Setup makes no model calls and sends no
+screenshots.
 
 Before an explicit setup attempt, the shared service verifies that macOS can
 locate this exact app bundle. It tries the supported LaunchServices registration

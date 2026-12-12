@@ -96,22 +96,12 @@ const COMPUTER_PERMISSION_PAGE_LABELS: Readonly<Record<ComputerPermissionPaneKey
   inputMonitoring: "Input Monitoring",
 };
 
-/**
- * The macOS a version string names, or null when the string is not one.
- *
- * `process.getSystemVersion()` is the only source that answers: the Chromium
- * user agent a renderer sees is frozen at 10.15.7. The minor version is kept
- * because pages have been renamed between minors — 27.3 splits the one 27.0
- * calls a single page.
- */
+// Electron supplies the system version. Chromium reports a frozen 10.15.7.
 function macOsVersion(version: string | null | undefined): { major: number; minor: number } | null {
   const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)*$/.exec(version?.trim() ?? "");
   if (!match) return null;
   const major = Number.parseInt(match[1]!, 10);
   const minor = Number.parseInt(match[2] ?? "0", 10);
-  // macOS 11 was the first versioned 11; anything below it is either the frozen
-  // "10.15.7" a Chromium user agent reports or not a macOS at all, and reading
-  // it as a real version would name a modern Mac's pages with 2019's names.
   if (!Number.isSafeInteger(major) || major < 11 || !Number.isSafeInteger(minor)) return null;
   return { major, minor };
 }
@@ -137,7 +127,10 @@ export function computerPermissionPaneKey(
       }
       return version.major === 27 ? "deviceControlAndDataAccess" : "accessibility";
     case "screenRecording":
-      return version.major >= 15 ? "screenAndSystemAudioRecording" : "screenRecording";
+      // Later Sonoma releases already show the combined pane. Avoid guessing
+      // the title on earlier 14.x releases.
+      if (version.major === 14 && version.minor < 4) return null;
+      return version.major >= 14 ? "screenAndSystemAudioRecording" : "screenRecording";
     case "inputMonitoring":
       return "inputMonitoring";
   }
@@ -240,11 +233,12 @@ export function listComputerPermissionPages(
   permissions: readonly ComputerPermission[],
   osVersion?: string | null,
 ): string | null {
-  if (!macOsVersion(osVersion)) return null;
-  const names = sortComputerPermissions(permissions).map((permission) => {
+  const names: string[] = [];
+  for (const permission of sortComputerPermissions(permissions)) {
     const paneKey = computerPermissionPaneKey(permission, osVersion);
-    return COMPUTER_PERMISSION_PAGE_LABELS[paneKey ?? permission];
-  });
+    if (!paneKey) return null;
+    names.push(COMPUTER_PERMISSION_PAGE_LABELS[paneKey]);
+  }
   return joinLabels(names);
 }
 
@@ -254,32 +248,8 @@ function joinLabels(labels: readonly string[]): string {
   return `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
 }
 
-/**
- * What to tell a user whose System Settings already shows Synara switched on
- * while the helper still reports the grant missing — or null when that cannot be
- * what happened.
- *
- * macOS pins an ad-hoc signature's grant to the binary's cdhash, so a local
- * rebuild invalidates it without changing anything the user can see. A
- * Developer ID signature keys on identifier plus team and survives rebuilds, so
- * this advice would be a red herring on a release build and is withheld there.
- * The grant is filed against the app, not the helper bundle it spawns, which is
- * why the reset names the app's identifier.
- *
- * The application does not reset grants automatically. The user can remove
- * and re-add this specific build in System Settings, or reset its own bundle
- * explicitly when the responsible identity is known.
- *
- * `bundleId` is the *responsible* app's identifier — the Synara the grant is
- * actually filed against, which `.dev` and `.canary` builds do not share with a
- * released one. It is optional because nothing can derive it: a server started
- * outside the desktop shell has no app behind it, and the desktop tells the
- * backend which flavor it is through
- * `SYNARA_DESKTOP_BUNDLE_ID_ENV`. When it is unknown the whole `tccutil`
- * sentence is withheld rather than printed with a guess, because the guess a
- * user would paste into Terminal resets a *different* Synara's grants — the one
- * they have installed — and leaves this one exactly as broken as before.
- */
+// A local rebuild can invalidate ad-hoc grants. Only offer targeted reset
+// commands for a known app identifier, never a helper or assumed flavor.
 export function computerStaleGrantAdvice(
   permissions: readonly ComputerPermission[],
   buildSignature: ComputerBuildSignature,
@@ -293,7 +263,8 @@ export function computerStaleGrantAdvice(
     "an earlier build. Remove this app from the permission list, add the current build again, " +
     "then fully quit and reopen it.";
   const responsibleBundleId = bundleId?.trim();
-  if (!responsibleBundleId) return base;
+  if (!responsibleBundleId || !/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/u.test(responsibleBundleId))
+    return base;
   const commands = sorted
     .map((permission) => `tccutil reset ${TCC_SERVICE_NAMES[permission]} ${responsibleBundleId}`)
     .join(", then ");

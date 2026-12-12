@@ -52,11 +52,17 @@ describe("AppSnapPermissionGuide", () => {
     expect(guide).toContain("Turn Synara on in the list");
   });
 
-  it("follows the screen recording page rename from macOS 15", () => {
+  it("shows the combined screen recording pane on later Sonoma releases", () => {
     expect(renderGuide("screen-recording", "15.0")).toContain(
       "Open Screen &amp; System Audio Recording settings",
     );
-    expect(renderGuide("screen-recording", "14.6")).toContain("Open Screen Recording settings");
+    expect(renderGuide("screen-recording", "14.6")).toContain(
+      "Open Screen &amp; System Audio Recording settings",
+    );
+    expect(renderGuide("screen-recording", "14.2")).toContain(
+      "Open Privacy &amp; Security settings",
+    );
+    expect(renderGuide("screen-recording", "13.6")).toContain("Open Screen Recording settings");
   });
 
   it("asks for the list's own add control, never a drag", () => {
