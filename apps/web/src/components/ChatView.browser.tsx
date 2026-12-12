@@ -4499,8 +4499,11 @@ describe("ChatView transcript geometry (full app)", () => {
       await page.getByRole("menuitem", { name: "Customize…", exact: true }).click();
       await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Done", exact: true }).click();
-      // Settings remains available from the account menu while using the local-only mode.
-      await rail.getByRole("button", { name: "Sign in", exact: true }).click();
+      // While the sheet is open the account menu sits in the sidebar footer, not the rail.
+      await expect
+        .element(rail.getByRole("button", { name: "Sign in", exact: true }))
+        .not.toBeInTheDocument();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("menuitem", { name: /^Settings\b/ }).click();
       await expect.poll(() => mounted.router.state.location.pathname).toBe("/settings");
     } finally {
