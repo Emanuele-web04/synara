@@ -324,6 +324,9 @@ export const makeOrchestrationIntegrationHarness = (
                 }) as typeof ProviderAdapterRegistry.Service,
             ),
           ),
+        ).pipe(
+          Layer.provide(ServerConfig.layerTest(workspaceDir, rootDir)),
+          Layer.provide(NodeServices.layer),
         )
       : (fakeRegistry ?? realCodexRegistry);
     const settingsLayer = ServerSettingsService.layerTest(options?.serverSettings);
