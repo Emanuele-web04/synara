@@ -82,7 +82,7 @@ const STATUS_UPSTREAM_REFRESH_FAILURE_INTERVAL_MAX = Duration.seconds(300);
 // latency). Align with the success refresh interval.
 const STATUS_UPSTREAM_REFRESH_TIMEOUT = Duration.seconds(15);
 const STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY = 2_048;
-type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped";
+type StatusUpstreamRefreshResult = "refreshed" | "failed" | "skipped" | "missing-remote";
 
 interface StatusUpstreamRefreshCacheKeyFields {
   readonly cwd: string;
@@ -110,7 +110,7 @@ export function makeStatusUpstreamRefreshCacheTimeToLive() {
     ): Duration.Duration {
       const mapKey = statusUpstreamRefreshBackoffMapKey(key);
       if (Exit.isSuccess(exit) && exit.value === "skipped") return Duration.seconds(1);
-      if (Exit.isSuccess(exit) && exit.value === "refreshed") {
+      if (Exit.isSuccess(exit) && (exit.value === "refreshed" || exit.value === "missing-remote")) {
         consecutiveFailures.delete(mapKey);
         return STATUS_UPSTREAM_REFRESH_INTERVAL;
       }
@@ -1368,6 +1368,32 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         };
       });
 
+    // `git remote get-url` exits 2 for a remote that is not configured, which is
+    // the only answer that proves a remote is gone. Any other failure proves
+    // nothing, so callers must treat "unknown" as "still there".
+    const remotePresence = (
+      cwd: string,
+      remoteName: string,
+      operation: string,
+    ): Effect.Effect<"present" | "missing" | "unknown", GitCommandError> =>
+      tryExecute({
+        operation,
+        cwd,
+        args: ["remote", "get-url", "--", remoteName],
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+      }).pipe(
+        Effect.map((result) =>
+          Option.isNone(result)
+            ? ("unknown" as const)
+            : result.value.code === 0
+              ? ("present" as const)
+              : result.value.code === 2
+                ? ("missing" as const)
+                : ("unknown" as const),
+        ),
+      );
+
     const fetchUpstreamRefForStatus = (
       cwd: string,
       upstream: { upstreamRef: string; remoteName: string; upstreamBranch: string },
@@ -1411,10 +1437,16 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
     const statusUpstreamRefreshCache = yield* Cache.makeWith({
       capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
       lookup: (cacheKey: StatusUpstreamRefreshCacheKey) =>
-        fetchUpstreamRefForStatus(cacheKey.cwd, {
-          upstreamRef: cacheKey.upstreamRef,
-          remoteName: cacheKey.remoteName,
-          upstreamBranch: cacheKey.upstreamBranch,
+        Effect.gen(function* () {
+          // An upstream can still resolve from tracking configuration after its
+          // remote is removed. A gone remote is configuration, not a failure.
+          const presence = yield* remotePresence(
+            cacheKey.cwd,
+            cacheKey.remoteName,
+            "GitCore.checkStatusUpstreamRemote",
+          );
+          if (presence === "missing") return "missing-remote" as const;
+          return yield* fetchUpstreamRefForStatus(cacheKey.cwd, cacheKey);
         }).pipe(
           Effect.catch((cause) => {
             const failures = upstreamRefreshPolicy.getFailureCount(cacheKey);
@@ -1498,9 +1530,9 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
       ).pipe(Effect.map((result) => result.code === 0));
 
     const originRemoteExists = (cwd: string): Effect.Effect<boolean, GitCommandError> =>
-      executeGit("GitCore.originRemoteExists", cwd, ["remote", "get-url", "origin"], {
-        allowNonZeroExit: true,
-      }).pipe(Effect.map((result) => result.code === 0));
+      remotePresence(cwd, "origin", "GitCore.originRemoteExists").pipe(
+        Effect.map((presence) => presence === "present"),
+      );
 
     const listRemoteNames = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitCommandError> =>
       runGitStdout("GitCore.listRemoteNames", cwd, ["remote"]).pipe(
