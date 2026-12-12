@@ -504,7 +504,8 @@ export class HostConnectionRegistry {
           desired.state =
             code === 4503 || code === 4403 || code === 1008
               ? "revoked"
-              : code === 1000 || code === 1001
+              : // 1005: a close frame arrived without a status, so the far side chose to leave.
+                code === 1000 || code === 1001 || code === 1005
                 ? "idle"
                 : "reconnecting";
         }
