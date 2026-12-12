@@ -7,6 +7,7 @@
 import * as Path from "node:path";
 import type {
   DesktopBrowserExtensionPairing,
+  DesktopBrowserExtensionSettings,
   DesktopBrowserExtensionStatus,
 } from "@synara/contracts";
 
@@ -116,9 +117,10 @@ export class BrowserExtensionHost {
   }
 
   getPairingStatus(): DesktopBrowserExtensionStatus {
-    const { pairingPending, browsers } = this.relay.status();
+    const { pairingPending, browsers, settings } = this.relay.status();
     return {
       pairingPending,
+      settings,
       browsers: browsers.map(({ profileId, name, profileName, connected }) => ({
         profileId,
         name: profileName || name,
@@ -139,8 +141,12 @@ export class BrowserExtensionHost {
     return revoked;
   }
 
-  updateSettings(patch: unknown): unknown {
-    return this.relay.running ? this.relay.updateSettings(patch) : null;
+  /**
+   * Writes the person's relay settings through the same store the controller reads,
+   * so the guard obeys the new values without waiting for the relay to restart.
+   */
+  updateSettings(patch: unknown): DesktopBrowserExtensionSettings {
+    return this.relay.updateSettings(patch);
   }
 
   // A paired extension backs off for up to 20 seconds while the app is down.

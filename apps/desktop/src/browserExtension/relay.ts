@@ -112,6 +112,9 @@ export class BrowserExtensionRelay {
     const paths = relayPaths(options.dataDir);
     this.pairing = new PairingAuthority(new PairingStore(paths.pairings, options.now));
     this.settings = new SettingsStore(paths.settings, DEFAULT_SETTINGS);
+    // The site policy is person-owned state read before the relay starts, so a
+    // settings surface and the guard always answer from the same file.
+    this.settings.load();
     this.log = (event, fields) => {
       this.record(event, fields);
       this.options.log?.(event, fields);

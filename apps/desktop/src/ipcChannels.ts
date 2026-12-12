@@ -110,6 +110,7 @@ export const DESKTOP_IPC_CHANNELS = {
       getStatus: "desktop:browser-extension-status",
       pair: "desktop:browser-extension-pair",
       revoke: "desktop:browser-extension-revoke",
+      updateSettings: "desktop:browser-extension-update-settings",
     },
     vault: {
       snapshot: "desktop:browser-vault-snapshot",

@@ -1,3 +1,4 @@
+import type { DesktopBrowserExtensionSettings } from "@synara/contracts";
 import type { IpcMain } from "electron";
 import type { BrowserExtensionHost } from "./browserExtension/host";
 import { validProfileId } from "./browserExtension/wire";
@@ -7,7 +8,7 @@ import { BROWSER_IPC_CHANNELS } from "./ipcChannels";
 export function registerBrowserExtensionIpc(
   ipcMain: Pick<IpcMain, "handle" | "removeHandler">,
   manager: Pick<DesktopBrowserManager, "isTrustedRenderer">,
-  host: Pick<BrowserExtensionHost, "getPairingStatus" | "pair" | "revoke">,
+  host: Pick<BrowserExtensionHost, "getPairingStatus" | "pair" | "revoke" | "updateSettings">,
   trustedRendererUrl: string,
 ): void {
   const channels = BROWSER_IPC_CHANNELS.extension;
@@ -36,5 +37,11 @@ export function registerBrowserExtensionIpc(
   handle(channels.revoke, (profileId) => {
     if (!validProfileId(profileId)) throw new Error("Invalid browser profile.");
     return host.revoke(profileId);
+  });
+  handle(channels.updateSettings, (settings) => {
+    if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
+      throw new Error("Invalid browser extension settings.");
+    }
+    return host.updateSettings(settings as Partial<DesktopBrowserExtensionSettings>);
   });
 }

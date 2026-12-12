@@ -302,6 +302,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     getStatus: () => ipcRenderer.invoke(IPC.browser.extension.getStatus),
     pair: () => ipcRenderer.invoke(IPC.browser.extension.pair),
     revoke: (profileId) => ipcRenderer.invoke(IPC.browser.extension.revoke, profileId),
+    updateSettings: (settings) =>
+      ipcRenderer.invoke(IPC.browser.extension.updateSettings, settings),
   },
   ...(betaDiagnosticsBridge ? { betaDiagnostics: betaDiagnosticsBridge } : {}),
   memoryReclamation: memoryReclamationBridge,
