@@ -259,7 +259,7 @@ function ThreadToastVisibleAutoDismiss({
     let pointerMoved = false;
     const ringFrame = window.requestAnimationFrame(() => {
       if (disposed) return;
-      if (!pointerMoved && hoverCapable) {
+      if (showCountdown && !pointerMoved && hoverCapable) {
         hovered = readToastElement()?.matches(":hover") ?? false;
       }
       syncRing(startedAtMs !== null);

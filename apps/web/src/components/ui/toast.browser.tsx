@@ -2,6 +2,7 @@ import { ThreadId } from "@synara/contracts";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
 
 import "../../index.css";
 
@@ -33,6 +34,15 @@ const TIMED_TOAST_DATA = {
   threadId: ThreadId.makeUnsafe("toast-thread"),
   dismissAfterVisibleMs: 1_000,
 };
+
+function stubAnimationFrames() {
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  return () => frames.splice(0).forEach((frame) => frame(0));
+}
 
 function addTimedToast(onClose: () => void, showCountdown = false) {
   flushSync(() =>
@@ -144,6 +154,42 @@ describe("toast focus and visible lifetime", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onClose).not.toHaveBeenCalled();
     expect(getComputedStyle(ring).animationPlayState).toBe("paused");
+  });
+
+  it("still expires an ordinary toast that mounts under a resting pointer", async () => {
+    const onClose = vi.fn();
+    const onClick = vi.fn();
+    const runFirstFrame = stubAnimationFrames();
+    flushSync(() =>
+      toastManager.add({
+        title: "Thread notice",
+        timeout: 0,
+        onClose,
+        actionProps: { children: "Review", onClick },
+        data: TIMED_TOAST_DATA,
+      }),
+    );
+    await userEvent.hover(dismissButton());
+    runFirstFrame();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("holds a countdown toast that mounts under a resting pointer, then spends its remaining time", async () => {
+    const onClose = vi.fn();
+    const runFirstFrame = stubAnimationFrames();
+    addTimedToast(onClose, true);
+    await userEvent.hover(dismissButton());
+    runFirstFrame();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.hover(host.querySelector<HTMLButtonElement>('button[data-testid="outside"]')!);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(onClose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("does not spend a countdown toast's seconds while another toast covers it", async () => {
