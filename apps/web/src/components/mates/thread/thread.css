@@ -606,9 +606,20 @@
    HoloBot's ChatText look: the bubble's own size and color, tight paragraphs, soft code. */
 .hb .bubble .chat-markdown {
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   color: inherit;
   font-size: inherit;
   line-height: inherit;
+}
+.hb .bubble .chat-markdown .chat-markdown-codeblock {
+  max-width: 100%;
+  min-width: 0;
+}
+.hb .bubble .chat-markdown pre {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
 }
 .hb .bubble .chat-markdown p,
 .hb .bubble .chat-markdown ul,

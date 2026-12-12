@@ -175,6 +175,8 @@ interface ChatMarkdownProps {
    */
   directionMode?: "off" | "auto-blocks";
   isStreaming?: boolean;
+  /** Initial soft-wrap state for fenced code blocks (defaults to false). */
+  defaultWrapCode?: boolean | undefined;
   className?: string | undefined;
   style?: CSSProperties | undefined;
   onImageExpand?:
@@ -1324,16 +1326,18 @@ function MarkdownCodeBlock({
   fence,
   children,
   direction,
+  defaultWrap: defaultWrapProp,
 }: {
   code: string;
   fence: CodeFenceInfo;
   children: ReactNode;
   direction?: "ltr" | undefined;
+  defaultWrap?: boolean | undefined;
 }) {
   const { t } = useTranslation();
 
   const [copied, setCopied] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(defaultWrapProp ?? false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleCopy = () => {
     void copyTextToClipboard(code)
@@ -1442,6 +1446,7 @@ interface AsyncShikiCodeBlockProps {
   code: string;
   themeName: DiffThemeName;
   isStreaming: boolean;
+  defaultWrapCode: boolean;
   sourceOffset: number;
   fallback: ReactNode;
 }
@@ -1602,6 +1607,7 @@ interface MarkdownRenderContextValue {
   knownAbsoluteFilePaths: string[] | undefined;
   diffThemeName: DiffThemeName;
   isStreaming: boolean;
+  defaultWrapCode: boolean;
   isUserVariant: boolean;
   usesAutomaticBlockDirection: boolean;
   mentionReferences: ChatMarkdownProps["mentionReferences"];
@@ -1801,8 +1807,13 @@ const MARKDOWN_COMPONENTS: Components = {
     );
   },
   pre: function MarkdownPre({ node, children, ...props }) {
-    const { diffThemeName, isStreaming, isUserVariant, usesAutomaticBlockDirection } =
-      useContext(MarkdownRenderContext)!;
+    const {
+      diffThemeName,
+      isStreaming,
+      defaultWrapCode,
+      isUserVariant,
+      usesAutomaticBlockDirection,
+    } = useContext(MarkdownRenderContext)!;
     const sourceText = useContext(MarkdownSourceTextContext);
     const renderInlineVisual = useContext(InlineVisualEmbedContext);
     const codeBlock = extractCodeBlock(children);
@@ -1843,6 +1854,7 @@ const MARKDOWN_COMPONENTS: Components = {
         code={code}
         fence={fence}
         direction={usesAutomaticBlockDirection ? "ltr" : undefined}
+        defaultWrap={defaultWrapCode}
       >
         {code.length > MAX_SYNTAX_HIGHLIGHT_INPUT_CHARS ? (
           highlightedFallback
@@ -2063,6 +2075,7 @@ function ChatMarkdown({
   directionMode: directionModeProp,
   wikiLinkRoot,
   isStreaming: isStreamingProp,
+  defaultWrapCode: defaultWrapCodeProp,
   className: classNameProp,
   style,
   onImageExpand,
@@ -2082,6 +2095,7 @@ function ChatMarkdown({
   // values in parameter destructuring make React Compiler 1.0.0 bail on the
   // whole component (BuildHIR AssignmentPattern), losing its auto-memoization.
   const isStreaming = isStreamingProp ?? false;
+  const defaultWrapCode = defaultWrapCodeProp ?? false;
   const className = classNameProp ?? "text-chat leading-relaxed";
   const variant = variantProp ?? "assistant";
   const directionMode = directionModeProp ?? "off";
@@ -2271,6 +2285,7 @@ function ChatMarkdown({
       knownAbsoluteFilePaths,
       diffThemeName,
       isStreaming,
+      defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
       mentionReferences,
@@ -2288,6 +2303,7 @@ function ChatMarkdown({
       knownAbsoluteFilePaths,
       diffThemeName,
       isStreaming,
+      defaultWrapCode,
       isUserVariant,
       usesAutomaticBlockDirection,
       mentionReferences,
