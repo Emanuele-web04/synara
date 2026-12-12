@@ -111,35 +111,46 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
     // marker (its own copy of the tool output would otherwise re-blow the
     // budget), while source/method/messageType survive for diagnostics.
     // A valid detail can end in whitespace when cut at the byte budget.
-    const compactedEvent = normalizeOptionalRuntimeDetail({
-      ...event,
-      // Never turn distinct approvals into the same command during replay.
-      payload:
-        event.type === "request.opened"
-          ? { ...event.payload, detail: shrinkRuntimeEventStrings(event.payload.detail) }
-          : shrinkRuntimeEventStrings(event.payload),
-      ...(event.raw !== undefined
-        ? {
-            raw: {
-              source: event.raw.source,
-              ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
-              ...(event.raw.messageType !== undefined
-                ? { messageType: event.raw.messageType }
-                : {}),
-              payload: {
-                synaraTruncated: true,
-                reason: "provider runtime event exceeded the durable journal size limit",
-                originalBytes,
-              },
-            },
-          }
-        : {}),
-    } as ProviderRuntimeEvent);
-    const compactedJson = yield* encodeEvent(compactedEvent).pipe(
-      Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
-    );
-    if (Buffer.byteLength(compactedJson, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES) {
-      return { event: compactedEvent, eventJson: compactedJson };
+    const compact = (shrinkWholePayload: boolean) =>
+      Effect.gen(function* () {
+        const compactedEvent = normalizeOptionalRuntimeDetail({
+          ...event,
+          // Stage one keeps an approval's args whole so distinct approvals stay
+          // distinct during replay. Stage two shrinks them too: a truncated
+          // approval can still be answered, a quarantined one never reaches the
+          // projection, so losing it is the worse failure.
+          payload:
+            event.type === "request.opened" && !shrinkWholePayload
+              ? { ...event.payload, detail: shrinkRuntimeEventStrings(event.payload.detail) }
+              : shrinkRuntimeEventStrings(event.payload),
+          ...(event.raw !== undefined
+            ? {
+                raw: {
+                  source: event.raw.source,
+                  ...(event.raw.method !== undefined ? { method: event.raw.method } : {}),
+                  ...(event.raw.messageType !== undefined
+                    ? { messageType: event.raw.messageType }
+                    : {}),
+                  payload: {
+                    synaraTruncated: true,
+                    reason: "provider runtime event exceeded the durable journal size limit",
+                    originalBytes,
+                  },
+                },
+              }
+            : {}),
+        } as ProviderRuntimeEvent);
+        const compactedJson = yield* encodeEvent(compactedEvent).pipe(
+          Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
+        );
+        return Buffer.byteLength(compactedJson, "utf8") <= PROVIDER_RUNTIME_EVENT_MAX_BYTES
+          ? { event: compactedEvent, eventJson: compactedJson }
+          : null;
+      });
+
+    for (const shrinkWholePayload of event.type === "request.opened" ? [false, true] : [true]) {
+      const compacted = yield* compact(shrinkWholePayload);
+      if (compacted) return compacted;
     }
 
     return yield* new PersistenceDecodeError({

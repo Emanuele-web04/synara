@@ -910,6 +910,38 @@ layer("ProviderRuntimeEventRepository", (it) => {
     }),
   );
 
+  it.effect("truncates an oversized approval instead of quarantining it", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      const content = "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES + 1);
+      const request = {
+        ...runtimeEvent("runtime-event-oversized-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail: "Write the generated file",
+          args: { input: { content } },
+        },
+      } satisfies ProviderRuntimeEvent;
+
+      const appended = yield* repository.append(request);
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: appended.sequence - 1,
+        throughSequenceInclusive: appended.sequence,
+        limit: 1,
+      });
+
+      // A truncated approval can still be answered; a quarantined one cannot.
+      assert.strictEqual(rows.length, 1);
+      const persisted = rows[0]!.event as Extract<ProviderRuntimeEvent, { type: "request.opened" }>;
+      assert.strictEqual(persisted.payload.detail, "Write the generated file");
+      const persistedContent = (persisted.payload.args as { input: { content: string } }).input
+        .content;
+      assert.isBelow(persistedContent.length, content.length);
+      assert.strictEqual(persistedContent, content.slice(0, persistedContent.length));
+    }),
+  );
+
   it.effect("still rejects an event whose oversized bulk is not string leaves", () =>
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;
