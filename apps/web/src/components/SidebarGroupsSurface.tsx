@@ -256,6 +256,8 @@ export function SidebarGroupsSurface({
     requestId: string;
     fingerprint: string;
     created: boolean;
+    // The title the created project carries on the server, null until it exists.
+    projectTitle: string | null;
   } | null>(null);
   const createGroup = async (title: string) => {
     const trimmed = title.trim();
@@ -266,23 +268,47 @@ export function SidebarGroupsSurface({
     const api = readNativeApi()?.projectAgent;
     if (!api || !defaultModelSelection) throw new Error("Missing Hub defaults");
     creating.current = true;
-    const fingerprint = JSON.stringify([goal, instructions, defaultModelSelection]);
+    const fingerprint = JSON.stringify([trimmed, goal, instructions, defaultModelSelection]);
     const previous = attempt.current;
-    const projectId = previous?.title === trimmed ? previous.projectId : newProjectId();
+    // A project that already exists is the one to finish, whatever the name is now:
+    // a new id would leave it half set up next to a second Hub.
+    const projectId =
+      previous && (previous.created || previous.title === trimmed)
+        ? previous.projectId
+        : newProjectId();
     const requestId =
       previous?.projectId === projectId && previous.fingerprint === fingerprint
         ? previous.requestId
         : crypto.randomUUID();
     let created = previous?.projectId === projectId && previous.created;
-    const currentAttempt = { title: trimmed, projectId, requestId, fingerprint, created };
+    const currentAttempt = {
+      title: trimmed,
+      projectId,
+      requestId,
+      fingerprint,
+      created,
+      projectTitle: created ? (previous?.projectTitle ?? null) : null,
+    };
     attempt.current = currentAttempt;
     const submit = async () => {
       const id = created ? projectId : await createGroupProject({ title: trimmed, projectId });
       if (!id) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
       if (id !== projectId) throw new Error(t("workspace:hubDuplicate"));
       if (api !== readNativeApi()?.projectAgent) return;
+      if (!created) currentAttempt.projectTitle = trimmed;
       created = true;
       currentAttempt.created = true;
+      if (currentAttempt.projectTitle !== trimmed) {
+        const orchestration = readNativeApi()?.orchestration;
+        if (!orchestration) throw new Error(t("workspace:theHubsWorkspaceIsNotReadyYetTryAgain"));
+        await orchestration.dispatchCommand({
+          type: "project.meta.update",
+          commandId: newCommandId(),
+          projectId,
+          title: trimmed,
+        });
+        currentAttempt.projectTitle = trimmed;
+      }
       const baseline = buildGroupSettingsBaseline({
         config: null,
         projectName: trimmed,
@@ -301,6 +327,8 @@ export function SidebarGroupsSurface({
       );
       if (api !== readNativeApi()?.projectAgent) return;
       useProjectAgentSummariesStore.getState().applyOverview(overview);
+      // Setup is done: the next Hub starts from a fresh project.
+      if (attempt.current === currentAttempt) attempt.current = null;
       if (overview.config) (onCreated ?? onOpenThread)(overview.config.coordinatorThreadId);
       else onOpenGroupSettings(projectId, "onboarding");
     };

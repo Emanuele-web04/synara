@@ -313,6 +313,38 @@ describe("SidebarGroupsSurface", () => {
     },
   );
 
+  it("finishes the Hub it already created when setup is retried under a new name", async () => {
+    const { callbacks } = await mount({ projects: [], threadsHydrated: true });
+    vi.spyOn(useStore.getState(), "syncServerShellSnapshot").mockImplementation(() => {});
+    harness.configure.mockImplementation(async ({ projectId }) => ({
+      projectId,
+      config: { projectId, coordinatorThreadId: THREAD_A, coordinatorName: "Atlas", revision: 1 },
+      linkedProjectIds: [],
+      coordinatorStatus: "idle",
+    }));
+    harness.configure.mockRejectedValueOnce(new Error("Connection lost"));
+    await page.getByRole("button", { name: "New hub", exact: true }).click();
+    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas");
+    await page.getByRole("button", { name: "Create hub" }).click();
+    await vi.waitFor(() => expect(harness.configure).toHaveBeenCalledTimes(1));
+    await page.getByRole("textbox", { name: "New hub" }).fill("Atlas Docs");
+    await page.getByRole("button", { name: "Create hub" }).click();
+    await vi.waitFor(() => expect(callbacks.onOpenThread).toHaveBeenCalledWith(THREAD_A));
+
+    const commands = harness.dispatchCommand.mock.calls.map(
+      ([command]) => command as { type: string; projectId: ProjectId; title: string },
+    );
+    const projectId = commands[0]!.projectId;
+    expect(commands.map(({ type, projectId, title }) => ({ type, projectId, title }))).toEqual([
+      { type: "project.create", projectId, title: "Atlas" },
+      { type: "project.meta.update", projectId, title: "Atlas Docs" },
+    ]);
+    expect(harness.configure.mock.calls.map(([input]) => input.projectId)).toEqual([
+      projectId,
+      projectId,
+    ]);
+  });
+
   it("shows the Hubs empty state before and after hydration", async () => {
     await mount({ projects: [], threadsHydrated: false });
     await waitForText("Loading hubs…");
