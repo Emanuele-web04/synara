@@ -64,11 +64,18 @@ import { useProjectAgent } from "./useProjectAgent";
 import { useProjectAgentSummaries } from "./useProjectAgentSummaries";
 import { useTranslation } from "~/i18n";
 
-const GroupSettingsDialog = lazy(() =>
+const LazyGroupSettingsDialog = lazy(() =>
   import("../group/GroupSettingsDialog").then((module) => ({
     default: module.GroupSettingsDialog,
   })),
 );
+function GroupSettingsDialog(props: React.ComponentProps<typeof LazyGroupSettingsDialog>) {
+  return (
+    <MountOnFirstOpen open={props.open}>
+      <LazyGroupSettingsDialog {...props} />
+    </MountOnFirstOpen>
+  );
+}
 
 const EMPTY_SIDEBAR_THREADS: readonly SidebarThreadSummary[] = [];
 const EMPTY_GROUP_THREAD_ROWS: readonly GroupThreadRowData[] = [];
@@ -587,24 +594,23 @@ export function ProjectPanel({
         {content}
       </SidePanelOverlay>
       {projectId !== null ? (
-        <MountOnFirstOpen open={agentDialogOpen} key={projectId}>
-          <GroupSettingsDialog
-            open={agentDialogOpen}
-            mode={configured ? "edit" : "onboarding"}
-            projectId={projectId}
-            projectName={projectName}
-            workspacePath={workspacePath}
-            defaultModelSelection={defaultModelSelection}
-            initialSection={settingsInitialSection}
-            importedInstructions={importedInstructions}
-            onOpenChange={setAgentDialogOpen}
-            onSaved={(overview) => {
-              if (configured) return;
-              const coordinatorThreadId = overview.config?.coordinatorThreadId;
-              if (coordinatorThreadId) onOpenCoordinator(coordinatorThreadId);
-            }}
-          />
-        </MountOnFirstOpen>
+        <GroupSettingsDialog
+          key={projectId}
+          open={agentDialogOpen}
+          mode={configured ? "edit" : "onboarding"}
+          projectId={projectId}
+          projectName={projectName}
+          workspacePath={workspacePath}
+          defaultModelSelection={defaultModelSelection}
+          initialSection={settingsInitialSection}
+          importedInstructions={importedInstructions}
+          onOpenChange={setAgentDialogOpen}
+          onSaved={(overview) => {
+            if (configured) return;
+            const coordinatorThreadId = overview.config?.coordinatorThreadId;
+            if (coordinatorThreadId) onOpenCoordinator(coordinatorThreadId);
+          }}
+        />
       ) : null}
     </>
   );
