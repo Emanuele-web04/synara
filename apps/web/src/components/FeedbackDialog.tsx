@@ -67,7 +67,10 @@ export function FeedbackDialog({
             {t("common:shareFeedback")}
           </DialogTitle>
         </DialogHeader>
-        {/* Keep form state below the popup so it survives the close transition. */}
+        {/* Keep form state below the popup so it survives the close transition.
+            The key changes only when the category changes, so re-triggering the same
+            category keeps a half-written draft; the store clears the category on
+            close, which is what makes the next open start from a fresh form. */}
         <FeedbackDialogForm
           key={initialCategory ?? "general"}
           initialCategory={initialCategory}
