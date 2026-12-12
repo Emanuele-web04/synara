@@ -833,7 +833,7 @@ async function renewSession(
   answeredDuring: RenewalCooldown | undefined,
 ): Promise<SessionRenewal> {
   return withLockedAccountFile(baseDir, async (): Promise<SessionRenewal> => {
-    const current = await readAccountFile(baseDir);
+    const current = await readAccountFile(baseDir, { throwOnReadError: true });
     // Signed out (or the file vanished) while this caller was in flight:
     // there is no session left to renew.
     if (!current?.refreshToken || !current.organizationId) return { kind: "expired" };
@@ -1044,7 +1044,7 @@ export async function withFreshAccessToken<A>(
 
   const renewal = await renewSession(baseDir, client, credentials, answeredDuring);
   if (renewal.kind === "expired") throw new SessionExpiredError();
-  const current = await readAccountCredentials(baseDir);
+  const current = await readAccountCredentials(baseDir, { throwOnReadError: true });
   if (!current) throw new SessionExpiredError();
   // Renewal's verified user includes the permitted legacy backfill. Host metadata
   // may change independently; explicit background identity fences still apply below.
