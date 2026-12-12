@@ -1,31 +1,44 @@
-import { executionSessionStorage } from "./lib/hosts/executionStorage";
 // FILE: spacesUiStore.ts
 // Purpose: Keeps per-window Space selection and last working-context restoration.
 
 import type { ProjectId, SpaceId, ThreadId } from "@synara/contracts";
 import { create } from "zustand";
 
-import { spaceKey } from "~/lib/spaceGrouping";
+import { APP_SETTINGS_STORAGE_KEY } from "./appSettingsStorage";
+import { executionSessionStorage } from "./lib/hosts/executionStorage";
+import type { ThreadRef } from "./lib/projectCatalog/model";
+import { resolveActiveSpaceId, spaceKey } from "~/lib/spaceGrouping";
+import { useStore } from "./store";
 
 const STORAGE_KEY = "synara:spaces-ui:v1";
 
 interface PersistedSpacesUiState {
+  allProjects: boolean;
   activeSpaceId: SpaceId | null;
-  lastThreadIdBySpace: Record<string, ThreadId>;
+  lastThreadIdBySpace: Record<string, ThreadId | ThreadRef>;
   lastProjectIdBySpace: Record<string, ProjectId>;
 }
 
 function readPersisted(): PersistedSpacesUiState {
   if (typeof window === "undefined") {
-    return { activeSpaceId: null, lastThreadIdBySpace: {}, lastProjectIdBySpace: {} };
+    return {
+      allProjects: true,
+      activeSpaceId: null,
+      lastThreadIdBySpace: {},
+      lastProjectIdBySpace: {},
+    };
   }
   try {
     const parsed = JSON.parse(
       executionSessionStorage.getItem(STORAGE_KEY) ?? "null",
     ) as Partial<PersistedSpacesUiState> | null;
     return {
+      // An existing null selection meant unassigned. New windows start unfiltered.
+      allProjects: parsed?.allProjects ?? parsed?.activeSpaceId === undefined,
       activeSpaceId:
-        typeof parsed?.activeSpaceId === "string" ? (parsed.activeSpaceId as SpaceId) : null,
+        !parsed?.allProjects && typeof parsed?.activeSpaceId === "string"
+          ? (parsed.activeSpaceId as SpaceId)
+          : null,
       lastThreadIdBySpace:
         parsed?.lastThreadIdBySpace && typeof parsed.lastThreadIdBySpace === "object"
           ? parsed.lastThreadIdBySpace
@@ -36,18 +49,22 @@ function readPersisted(): PersistedSpacesUiState {
           : {},
     };
   } catch {
-    return { activeSpaceId: null, lastThreadIdBySpace: {}, lastProjectIdBySpace: {} };
+    return {
+      allProjects: true,
+      activeSpaceId: null,
+      lastThreadIdBySpace: {},
+      lastProjectIdBySpace: {},
+    };
   }
 }
 
-function persist(
-  state: Pick<SpacesUiState, "activeSpaceId" | "lastThreadIdBySpace" | "lastProjectIdBySpace">,
-): void {
+function persist(state: PersistedSpacesUiState): void {
   if (typeof window === "undefined") return;
   try {
     executionSessionStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
+        allProjects: state.allProjects,
         activeSpaceId: state.activeSpaceId,
         lastThreadIdBySpace: state.lastThreadIdBySpace,
         lastProjectIdBySpace: state.lastProjectIdBySpace,
@@ -58,10 +75,7 @@ function persist(
   }
 }
 
-function recordsEqual<T extends string>(
-  left: Record<string, T>,
-  right: Record<string, T>,
-): boolean {
+function recordsEqual<T>(left: Record<string, T>, right: Record<string, T>): boolean {
   const leftEntries = Object.entries(left);
   return (
     leftEntries.length === Object.keys(right).length &&
@@ -71,9 +85,10 @@ function recordsEqual<T extends string>(
 
 interface SpacesUiState extends PersistedSpacesUiState {
   pendingActiveSpace: { spaceId: SpaceId; minSequence: number } | null;
+  setAllProjects: () => void;
   setActiveSpaceId: (spaceId: SpaceId | null) => void;
   setOptimisticActiveSpaceId: (spaceId: SpaceId, minSequence: number) => void;
-  rememberThread: (spaceId: SpaceId | null, threadId: ThreadId) => void;
+  rememberThread: (spaceId: SpaceId | null, threadId: ThreadId, environmentId?: string) => void;
   rememberProject: (spaceId: SpaceId | null, projectId: ProjectId) => void;
   getLastThreadId: (spaceId: SpaceId | null) => ThreadId | null;
   getLastProjectId: (spaceId: SpaceId | null) => ProjectId | null;
@@ -90,19 +105,38 @@ const persisted = readPersisted();
 export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
   ...persisted,
   pendingActiveSpace: null,
+  setAllProjects: () => {
+    set({ allProjects: true, activeSpaceId: null, pendingActiveSpace: null });
+    persist(get());
+  },
   setActiveSpaceId: (activeSpaceId) => {
-    set({ activeSpaceId, pendingActiveSpace: null });
+    set({ allProjects: false, activeSpaceId, pendingActiveSpace: null });
     persist(get());
   },
   setOptimisticActiveSpaceId: (activeSpaceId, minSequence) => {
-    set({ activeSpaceId, pendingActiveSpace: { spaceId: activeSpaceId, minSequence } });
+    set({
+      allProjects: false,
+      activeSpaceId,
+      pendingActiveSpace: { spaceId: activeSpaceId, minSequence },
+    });
     persist(get());
   },
-  rememberThread: (spaceId, threadId) => {
+  rememberThread: (spaceId, threadId, environmentId) => {
     const key = spaceKey(spaceId);
-    if (get().lastThreadIdBySpace[key] === threadId && !(key in get().lastProjectIdBySpace)) return;
+    const previous = get().lastThreadIdBySpace[key];
+    if (
+      environmentId
+        ? typeof previous === "object" &&
+          previous?.environmentId === environmentId &&
+          previous.threadId === threadId
+        : previous === threadId
+    )
+      return;
     set((state) => ({
-      lastThreadIdBySpace: { ...state.lastThreadIdBySpace, [key]: threadId },
+      lastThreadIdBySpace: {
+        ...state.lastThreadIdBySpace,
+        [key]: environmentId ? { environmentId, threadId } : threadId,
+      },
       lastProjectIdBySpace: Object.fromEntries(
         Object.entries(state.lastProjectIdBySpace).filter(([entryKey]) => entryKey !== key),
       ) as Record<string, ProjectId>,
@@ -117,11 +151,14 @@ export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
       lastProjectIdBySpace: { ...state.lastProjectIdBySpace, [key]: projectId },
       lastThreadIdBySpace: Object.fromEntries(
         Object.entries(state.lastThreadIdBySpace).filter(([entryKey]) => entryKey !== key),
-      ) as Record<string, ThreadId>,
+      ) as PersistedSpacesUiState["lastThreadIdBySpace"],
     }));
     persist(get());
   },
-  getLastThreadId: (spaceId) => get().lastThreadIdBySpace[spaceKey(spaceId)] ?? null,
+  getLastThreadId: (spaceId) => {
+    const ref = get().lastThreadIdBySpace[spaceKey(spaceId)];
+    return typeof ref === "string" ? ref : null;
+  },
   getLastProjectId: (spaceId) => get().lastProjectIdBySpace[spaceKey(spaceId)] ?? null,
   reconcile: ({ activeSpaceIds, snapshotSequence, projectSpaceById, threadProjectById }) => {
     const current = get();
@@ -140,8 +177,14 @@ export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
       )
         ? null
         : current.activeSpaceId;
-    const lastThreadIdBySpace: Record<string, ThreadId> = {};
+    const lastThreadIdBySpace: PersistedSpacesUiState["lastThreadIdBySpace"] = {};
     for (const [key, threadId] of Object.entries(current.lastThreadIdBySpace)) {
+      // Remote summaries can be temporarily absent. Validate the host and project on restore.
+      if (typeof threadId !== "string") {
+        if (threadId && (key === spaceKey(null) || activeSpaceIds.has(key as SpaceId)))
+          lastThreadIdBySpace[key] = threadId;
+        continue;
+      }
       const projectId = threadProjectById.get(threadId);
       if (!projectId) continue;
       const assignedSpaceId = projectSpaceById.get(projectId) ?? null;
@@ -169,6 +212,30 @@ export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
   },
 }));
 
+// undefined leaves projects unfiltered. null is the explicit Unassigned filter.
+export function useSpaceFilter(enabled: boolean): SpaceId | null | undefined {
+  const spaces = useStore((state) => state.spaces);
+  return useSpacesUiStore((state) =>
+    !enabled || state.allProjects
+      ? undefined
+      : resolveActiveSpaceId(state.activeSpaceId, spaces, state.pendingActiveSpace?.spaceId),
+  );
+}
+
 export function readActiveSpaceId(): SpaceId | null {
-  return useSpacesUiStore.getState().activeSpaceId;
+  const { allProjects, activeSpaceId, pendingActiveSpace } = useSpacesUiStore.getState();
+  if (allProjects || !activeSpaceId) return null;
+  // Non-React project creation can run while the sidebar is unmounted.
+  try {
+    const settings = JSON.parse(
+      globalThis.localStorage?.getItem(APP_SETTINGS_STORAGE_KEY) ?? "null",
+    );
+    if (settings?.spacesEnabled === false) return null;
+    const shell = useStore.getState();
+    return shell.threadsHydrated
+      ? resolveActiveSpaceId(activeSpaceId, shell.spaces, pendingActiveSpace?.spaceId)
+      : activeSpaceId;
+  } catch {
+    return null;
+  }
 }

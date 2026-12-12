@@ -4,16 +4,23 @@ import { getExecutionStorage } from "./lib/hosts/executionStorage";
 // Layer: UI state store
 // Exports: usePinnedProjectsStore
 
-import { MAX_PINNED_PROJECTS, type ProjectId } from "@synara/contracts";
+import { MAX_PINNED_PROJECTS, type ProjectId, type SpaceId } from "@synara/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { normalizePinnedIds, pinId, prunePinnedIds, unpinId } from "./pinning.logic";
+import { spaceKey } from "./lib/spaceGrouping";
+import type { Project } from "./types";
 
 interface PinnedProjectsStoreState {
   pinnedProjectIds: ProjectId[];
+  pinnedBySpace: Record<string, ProjectId[]>;
+  toggleSpaceProjectPin: (spaceId: SpaceId | null, projectId: ProjectId) => boolean;
   pinProject: (projectId: ProjectId) => boolean;
   unpinProject: (projectId: ProjectId) => void;
-  prunePinnedProjects: (projectIds: readonly ProjectId[]) => void;
+  prunePinnedProjects: (
+    projectIds: readonly ProjectId[],
+    projectsById?: ReadonlyMap<ProjectId, Pick<Project, "spaceId">>,
+  ) => void;
 }
 
 const PINNED_PROJECTS_STORAGE_KEY = "synara:pinned-projects:v1";
@@ -23,6 +30,18 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
   persist(
     (set, get) => ({
       pinnedProjectIds: [],
+      pinnedBySpace: {},
+      toggleSpaceProjectPin: (spaceId, projectId) => {
+        const key = spaceKey(spaceId);
+        const pins = get().pinnedBySpace[key] ?? [];
+        const result = pins.includes(projectId)
+          ? unpinId(pins, projectId)
+          : pinId(pins, projectId, PINNED_PROJECTS_OPTIONS);
+        if (result.changed) {
+          set((state) => ({ pinnedBySpace: { ...state.pinnedBySpace, [key]: result.pinnedIds } }));
+        }
+        return !result.rejected;
+      },
       pinProject: (projectId) => {
         if (projectId.length === 0) return false;
         const result = pinId(get().pinnedProjectIds, projectId, PINNED_PROJECTS_OPTIONS);
@@ -46,16 +65,30 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
           };
         });
       },
-      prunePinnedProjects: (projectIds) => {
+      prunePinnedProjects: (projectIds, projectsById) => {
         set((state) => {
           const nextPinnedProjectIds = prunePinnedIds(state.pinnedProjectIds, projectIds).slice(
             0,
             MAX_PINNED_PROJECTS,
           );
-          return nextPinnedProjectIds.length === state.pinnedProjectIds.length &&
+          let pinnedBySpace = state.pinnedBySpace;
+          if (projectsById) {
+            for (const [key, pins] of Object.entries(state.pinnedBySpace)) {
+              const kept = pins.filter((id) => {
+                const project = projectsById.get(id);
+                return project && spaceKey(project.spaceId ?? null) === key;
+              });
+              if (kept.length === pins.length && kept.length > 0) continue;
+              if (pinnedBySpace === state.pinnedBySpace) pinnedBySpace = { ...state.pinnedBySpace };
+              if (kept.length) pinnedBySpace[key] = kept;
+              else delete pinnedBySpace[key];
+            }
+          }
+          return pinnedBySpace === state.pinnedBySpace &&
+            nextPinnedProjectIds.length === state.pinnedProjectIds.length &&
             nextPinnedProjectIds.every((id, index) => id === state.pinnedProjectIds[index])
             ? state
-            : { pinnedProjectIds: nextPinnedProjectIds };
+            : { pinnedProjectIds: nextPinnedProjectIds, pinnedBySpace };
         });
       },
     }),
@@ -63,18 +96,23 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
       name: PINNED_PROJECTS_STORAGE_KEY,
       storage: createJSONStorage(getExecutionStorage),
       partialize: (state) => ({
+        pinnedBySpace: state.pinnedBySpace,
         pinnedProjectIds: normalizePinnedIds(state.pinnedProjectIds, PINNED_PROJECTS_OPTIONS),
       }),
       merge: (persistedState, currentState) => {
-        const candidate =
-          (
-            persistedState as
-              | Partial<Pick<PinnedProjectsStoreState, "pinnedProjectIds">>
-              | undefined
-          )?.pinnedProjectIds ?? [];
+        const saved = persistedState as Partial<PinnedProjectsStoreState> | undefined;
         return {
           ...currentState,
-          pinnedProjectIds: normalizePinnedIds(candidate, PINNED_PROJECTS_OPTIONS),
+          pinnedProjectIds: normalizePinnedIds(
+            saved?.pinnedProjectIds ?? [],
+            PINNED_PROJECTS_OPTIONS,
+          ),
+          pinnedBySpace: Object.fromEntries(
+            Object.entries(saved?.pinnedBySpace ?? {}).map(([key, pins]) => [
+              key,
+              normalizePinnedIds(Array.isArray(pins) ? pins : [], PINNED_PROJECTS_OPTIONS),
+            ]),
+          ),
         };
       },
     },
