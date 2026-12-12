@@ -104,6 +104,7 @@ import {
   tryDecodeProjectionThreadRowFast,
   tryDecodeProjectionThreadShellRowFast,
   tryDecodeThreadLatestReplyRowFast,
+  tryDecodeThreadActivityRowFast,
 } from "./projectionRowDecoders.ts";
 import {
   ProjectionSnapshotQuery,
@@ -2515,11 +2516,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
-  const listThreadActivityRowsByThread = SqlSchema.findAll({
-    Request: ThreadIdLookupInput,
-    Result: ProjectionThreadActivityDbRowSchema,
-    execute: ({ threadId }) =>
-      sql`
+  const listThreadActivityRowsByThread = ({ threadId }: { threadId: ThreadId }) =>
+    sql`
         WITH failure_turns AS MATERIALIZED (
           SELECT DISTINCT thread_id, turn_id
           FROM projection_thread_activities
@@ -2808,8 +2806,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         -- Oldest first in the window's own order, so a client that trims its
         -- oldest rows trims by time rather than by a mixed sequence.
         ORDER BY ranked.window_rank DESC
-      `,
-  });
+      `.pipe(
+      Effect.flatMap((rows) =>
+        decodeRowsWithSchemaFallback<ProjectionThreadActivityDbRow>(
+          rows,
+          tryDecodeThreadActivityRowFast,
+          ProjectionThreadActivityDbRowSchema,
+        ),
+      ),
+    );
 
   const listPendingInteractionRowsByThread = SqlSchema.findAll({
     Request: ThreadIdLookupInput,
