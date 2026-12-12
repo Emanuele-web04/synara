@@ -6148,6 +6148,12 @@ describe("ChatView transcript geometry (full app)", () => {
             await serverReply.promise;
           },
         );
+        // The barrier below has no deadline of its own. If the handoff is never dispatched the
+        // test ends by its timeout with the body still parked, so `finally` never runs.
+        onTestFinished(async () => {
+          serverReply.resolve();
+          await mounted.cleanup();
+        });
         try {
           useComposerDraftStore.getState().setModelSelectionAndSticky(THREAD_ID, {
             provider: "claudeAgent",
@@ -6199,6 +6205,14 @@ describe("ChatView transcript geometry (full app)", () => {
           await serverReply.promise;
         },
       );
+      // The barrier below has no deadline of its own. If the handoff is never dispatched the
+      // test ends by its timeout with the body still parked, so `finally` never runs.
+      onTestFinished(async () => {
+        releaseUpload();
+        serverReply.resolve();
+        attachmentUploadBarrier = null;
+        await mounted.cleanup();
+      });
       try {
         useComposerDraftStore.getState().addImage(
           THREAD_ID,
