@@ -672,6 +672,33 @@ describe("skill name validation", () => {
   });
 });
 
+describe("reserved device names", () => {
+  const reserved = ["con", "CON", "Con", "prn", "aux", "nul", "com1", "lpt9", "con/my-skill"];
+
+  it("refuses a reserved segment on create without touching the filesystem", async () => {
+    for (const name of reserved) {
+      await expectSkillError(createGlobal(env, name, SKILL_MARKDOWN), "INVALID");
+    }
+    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
+  });
+
+  it("refuses a reserved segment on import", async () => {
+    const source = nodePath.join(env.root, "external", "good-source");
+    await writeSkillFixture(source);
+    for (const name of reserved) {
+      await expectSkillError(importGlobal(env, source, name), "INVALID");
+    }
+    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
+  });
+
+  it("accepts names that only contain a device name", async () => {
+    for (const name of ["console", "my-con", "com0", "lpt10", "team/con-radar"]) {
+      const result = await createGlobal(env, name, SKILL_MARKDOWN);
+      expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
+    }
+  });
+});
+
 describe("readSkillAtPath", () => {
   it("reads a provider skill by absolute path without making it writable", async () => {
     const directory = nodePath.join(env.homeDir, ".claude", "skills", "gamma");

@@ -233,6 +233,22 @@ describe("buildSkillsInventory", () => {
     expect(read.writable).toBe(false);
   });
 
+  it("still lists and reads a foreign skill whose folder name is a Windows device", async () => {
+    const directory = path.join(homeDir, ".claude", "skills", "con");
+    await writeSkill(directory, "con", "Foreign device name");
+
+    const inventory = await buildSkillsInventory({ homeDir, synaraBaseDir });
+    expect(inventory.entries.map((entry) => entry.name)).toContain("con");
+
+    const read = await readSkillAtPath({
+      baseDir: synaraBaseDir,
+      homeDir,
+      path: path.join(directory, "SKILL.md"),
+    });
+    expect(read.contents).toContain("Foreign device name");
+    expect(read.writable).toBe(false);
+  });
+
   it("marks a symlinked provider skill without following it into the inventory path", async () => {
     const realDirectory = path.join(root, "linked", "linked-skill");
     await writeSkill(realDirectory, "linked-skill", "Linked");

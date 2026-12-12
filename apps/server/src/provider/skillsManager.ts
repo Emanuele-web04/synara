@@ -463,6 +463,11 @@ async function moveEntryToTrash(input: {
  * deep (`<root>/skills-sh/find-skills`), and that leading segment is a grouping
  * label the caller chooses, not a skill name; a target like `my-team/my-skill`
  * therefore creates the `my-team` directory the caller asked for.
+ *
+ * Windows device names (`con`, `prn`, `aux`, `nul`, `com1`-`com9`, `lpt1`-`lpt9`)
+ * are refused for every written segment by parseSkillRelativePath, not here: that
+ * is a filesystem constraint on the path, so it belongs to the parser that already
+ * walks the segments, and a second copy of the rule is how the two would drift.
  */
 function assertValidSkillName(relativePath: string): void {
   const name = relativePath.split(supportsPosixPermissions() ? /\//u : /[\\/]/u).at(-1) ?? "";
