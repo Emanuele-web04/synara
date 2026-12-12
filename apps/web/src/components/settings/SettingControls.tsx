@@ -78,7 +78,11 @@ export function SettingsSelectControl({
       }}
     >
       <SelectTrigger
-        className={cn(SETTINGS_CONTROL_RADIUS_CLASS_NAME, triggerClassName)}
+        className={cn(
+          SETTINGS_CONTROL_RADIUS_CLASS_NAME,
+          "min-w-0 max-w-full motion-reduce:transition-none",
+          triggerClassName,
+        )}
         aria-label={ariaLabel}
       >
         <SelectValue>{valueContent}</SelectValue>
@@ -121,7 +125,7 @@ export function SettingsSegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
-      className="inline-flex w-full items-center gap-1 sm:w-auto"
+      className="inline-flex w-full min-w-0 max-w-full flex-wrap items-center gap-1 sm:w-auto"
     >
       {options.map((option) => {
         const isActive = option.value === value;
@@ -134,7 +138,7 @@ export function SettingsSegmentedControl<T extends string>({
             variant={isActive ? "secondary" : "ghost"}
             className={cn(
               SETTINGS_CONTROL_RADIUS_CLASS_NAME,
-              "flex-1 sm:flex-none",
+              "h-auto min-h-8 max-w-full flex-auto whitespace-normal wrap-anywhere sm:h-auto sm:flex-initial pointer-coarse:min-h-11",
               !isActive && "text-muted-foreground",
             )}
             disabled={disabled}

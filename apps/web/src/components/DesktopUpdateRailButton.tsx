@@ -28,6 +28,7 @@ export function DesktopUpdateRailButton({
       label={label}
       tooltip={label}
       tooltipSide="right"
+      tooltipClassName="transition-none"
       size="lg"
       aria-disabled={disabled || undefined}
       disabled={disabled}

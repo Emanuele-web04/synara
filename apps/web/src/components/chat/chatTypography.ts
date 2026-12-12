@@ -6,13 +6,11 @@
 import type { CSSProperties } from "react";
 import { DEFAULT_CHAT_FONT_SIZE_PX, normalizeChatFontSizePx } from "../../appSettings";
 
-// Transcript work rhythm: one 14px step everywhere. Work rows are 24px and stack
-// 14px apart, and text keeps the same 14px from a stack, live or folded into
-// "Worked for" (see MessagesTimeline).
-export const WORK_ROW_STACK_CLASS_NAME = "flex flex-col gap-3.5";
-// The rows a summary or group row discloses, hung one step under it on a branching
-// guide line (`.work-row-branches` in index.css).
-export const WORK_ROW_DISCLOSED_CLASS_NAME = "work-row-branches flex flex-col gap-3.5 pt-3.5";
+// A 24px tool line and an 8px gap give a 32px step. Keep the guide length
+// in sync with the gap in disclosed groups (`.work-row-branches` in index.css).
+export const WORK_ROW_STACK_CLASS_NAME = "flex flex-col gap-2";
+export const WORK_ROW_DISCLOSED_CLASS_NAME =
+  WORK_ROW_STACK_CLASS_NAME + " work-row-branches [--work-branch-gap:0.5rem] pt-2";
 
 // One-line user bubbles are capsules: `--radius-user-message` (index.css) is half their
 // height. No squircle smoothing there, which would flatten the round ends.
@@ -22,9 +20,7 @@ export const USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME =
 // `--radius-user-message-multiline` with the composer's continuous (squircle) corners.
 export const USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME =
   "chat-user-message-bubble squircle rounded-[var(--radius-user-message-multiline)]";
-// Same grey as the highlighted row of the recent-view switcher (RecentViewSwitcher.tsx), a
-// step stronger than the code-surface tint so the bubble reads on light and dark themes.
-export const USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME = "bg-zinc-500/8 dark:bg-zinc-400/10";
+export const USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME = "bg-foreground/5 dark:bg-foreground/10";
 export const USER_MESSAGE_BUBBLE_SHELL_PADDING_CLASS_NAME = "py-2.5";
 export const USER_MESSAGE_BUBBLE_SHELL_HORIZONTAL_PADDING_CLASS_NAME = "px-3.5";
 export const USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME = [

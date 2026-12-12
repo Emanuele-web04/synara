@@ -1,9 +1,10 @@
 // FILE: AccountFooterControl.tsx
-// Purpose: The rail's account entry point — a signed-in avatar opening the
+// Purpose: The sidebar and rail account entry point — a signed-in avatar opening the
 // account menu, or a signed-out user icon opening the local-mode menu. Settings
 // lives inside both menus.
 // Layer: Web account feature (sidebar footer).
 
+import type { ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Menu,
@@ -23,6 +24,7 @@ import { appRailButtonClassName } from "~/components/AppRail";
 import { ProfileAvatar } from "@synara/profile-ui/avatar";
 import {
   ArrowUpCircleIcon,
+  ChevronDownIcon,
   ExternalLinkIcon,
   GlobeIcon,
   SettingsIcon,
@@ -30,7 +32,8 @@ import {
   UserIcon,
 } from "~/lib/icons";
 import { openExternalLink } from "~/lib/linkChips";
-import { isMacPlatform } from "~/lib/utils";
+import { SIDEBAR_HEADER_ROW_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME } from "~/sidebarRowStyles";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useAccount } from "~/hooks/useAccount";
 import { useTranslation } from "~/i18n";
 import { accountInitial, profileShareUrl } from "~/lib/accountLogic";
@@ -46,12 +49,59 @@ function settingsShortcutLabel(): string {
   return isMacPlatform(navigator.platform) ? "⌘," : "Ctrl+,";
 }
 
-export function AccountFooterControl() {
+export function AccountFooterControl({ expanded = false }: { expanded?: boolean }) {
   const account = useAccount();
-  return account.me ? <SignedInFooter /> : <SignedOutFooter />;
+  return account.me ? (
+    <SignedInFooter expanded={expanded} />
+  ) : (
+    <SignedOutFooter expanded={expanded} />
+  );
 }
 
-function SignedInFooter() {
+function AccountMenuTrigger({
+  expanded,
+  name,
+  children,
+}: {
+  expanded: boolean;
+  name?: string;
+  children?: ReactNode;
+}) {
+  const label = name ? `Account: ${name}` : "Sign in";
+  if (!expanded) {
+    return (
+      <SidebarIconButton
+        render={<MenuTrigger />}
+        icon={UserIcon}
+        iconClassName="size-5"
+        label={label}
+        tooltip={name ?? label}
+        tooltipSide="right"
+        className={appRailButtonClassName(false)}
+      >
+        {children}
+      </SidebarIconButton>
+    );
+  }
+  return (
+    <MenuTrigger
+      aria-label={label}
+      className={cn(
+        SIDEBAR_HEADER_ROW_CLASS_NAME,
+        SIDEBAR_ROW_HOVER_CLASS_NAME,
+        "h-auto min-h-9 text-foreground data-popup-open:bg-sidebar-accent",
+      )}
+    >
+      {children ?? <UserIcon className="size-5 shrink-0 text-muted-foreground" />}
+      <span className="min-w-0 flex-1 truncate text-start" dir="auto">
+        {name ?? label}
+      </span>
+      <ChevronDownIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+    </MenuTrigger>
+  );
+}
+
+function SignedInFooter({ expanded }: { expanded: boolean }) {
   const account = useAccount();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -77,23 +127,20 @@ function SignedInFooter() {
 
   return (
     <Menu>
-      <SidebarIconButton
-        render={<MenuTrigger />}
-        icon={UserIcon}
-        label={`Account: ${displayName}`}
-        tooltip={displayName}
-        tooltipSide="right"
-        className={appRailButtonClassName(false)}
-      >
+      <AccountMenuTrigger expanded={expanded} name={displayName}>
         <ProfileAvatar
           initials={accountInitial(displayName)}
           color={avatarColor}
           image={avatarImage}
-          className="size-7 shrink-0"
+          className={expanded ? "size-5 shrink-0" : "size-7 shrink-0"}
           textClassName="text-ui-xs"
         />
-      </SidebarIconButton>
-      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+      </AccountMenuTrigger>
+      <ComposerPickerMenuPopup
+        side={expanded ? "top" : "right"}
+        align={expanded ? "start" : "end"}
+        className="w-64 min-w-64"
+      >
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
             <span className="truncate text-ui font-medium text-foreground">{displayName}</span>
@@ -182,22 +229,18 @@ function SignedInFooter() {
   );
 }
 
-function SignedOutFooter() {
+function SignedOutFooter({ expanded }: { expanded: boolean }) {
   const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
 
   return (
     <Menu>
-      <SidebarIconButton
-        render={<MenuTrigger />}
-        icon={UserIcon}
-        iconClassName="size-5"
-        label="Sign in"
-        tooltip="Sign in"
-        tooltipSide="right"
-        className={appRailButtonClassName(false)}
-      />
-      <ComposerPickerMenuPopup side="right" align="end" className="w-64 min-w-64">
+      <AccountMenuTrigger expanded={expanded} />
+      <ComposerPickerMenuPopup
+        side={expanded ? "top" : "right"}
+        align={expanded ? "start" : "end"}
+        className="w-64 min-w-64"
+      >
         <MenuGroup>
           <div className="flex flex-col gap-0.5 px-2 py-1.5">
             <span className="text-ui font-medium text-foreground">You&rsquo;re in local mode</span>
