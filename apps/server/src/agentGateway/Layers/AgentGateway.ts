@@ -1010,21 +1010,28 @@ export const makeAgentGateway = Effect.gen(function* () {
     requiresActiveTurn: true,
     definition: {
       name: "synara_set_thread_title",
-      description: "Rename a Synara thread.",
+      description:
+        "Rename a Synara thread. Omit threadId to rename your own thread, for example when the user asks for a new title or the conversation's goal has changed.",
       inputSchema: {
         type: "object",
         properties: {
-          threadId: { type: "string", description: "Thread to rename." },
+          threadId: {
+            type: "string",
+            description:
+              "Thread to rename. Defaults to your own thread when omitted; required with environmentId.",
+          },
           title: { type: "string", description: "New title." },
         },
-        required: ["threadId", "title"],
+        required: ["title"],
         additionalProperties: false,
       },
       annotations: { title: "Rename a Synara thread", ...WRITE_TOOL_ANNOTATIONS },
     },
     handler: (args, context) =>
       Effect.gen(function* () {
-        const threadId = readStringArg(args, "threadId", { required: true })!;
+        // Forwarded calls never reach here without threadId: the remote gateway
+        // requires it for every synara_set_thread_* mutation.
+        const threadId = readStringArg(args, "threadId") ?? context.callerThreadId;
         const title = readStringArg(args, "title", { required: true })!;
         const caller = context.remoteCaller ?? (yield* requireThreadShell(context.callerThreadId));
         const target = yield* requireThreadShell(threadId);
