@@ -17,10 +17,7 @@ interface PinnedProjectsStoreState {
   toggleSpaceProjectPin: (spaceId: SpaceId | null, projectId: ProjectId) => boolean;
   pinProject: (projectId: ProjectId) => boolean;
   unpinProject: (projectId: ProjectId) => void;
-  restorePinnedProjects: (pins: {
-    pinnedProjectIds: readonly ProjectId[];
-    pinnedBySpace: Readonly<Record<string, readonly ProjectId[]>>;
-  }) => void;
+  restoreProjectPin: (projectId: ProjectId, before: PinnedProjectsStoreState) => void;
   prunePinnedProjects: (
     projectIds: readonly ProjectId[],
     projectsById?: ReadonlyMap<ProjectId, Pick<Project, "spaceId">>,
@@ -80,12 +77,24 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
           };
         });
       },
-      restorePinnedProjects: (pins) => {
-        set({
-          pinnedProjectIds: [...pins.pinnedProjectIds],
-          pinnedBySpace: Object.fromEntries(
-            Object.entries(pins.pinnedBySpace).map(([key, ids]) => [key, [...ids]]),
-          ),
+      restoreProjectPin: (projectId, before) => {
+        // Other pins may have changed while this project's request was in flight.
+        const restore = (current: ProjectId[], previous: ProjectId[]) => {
+          const index = previous.indexOf(projectId);
+          if (index < 0) return current.filter((id) => id !== projectId);
+          if (current.includes(projectId) || current.length >= MAX_PINNED_PROJECTS) return current;
+          return current.toSpliced(index, 0, projectId);
+        };
+        set((state) => {
+          const pinnedBySpace = { ...state.pinnedBySpace };
+          for (const [key, pins] of Object.entries(before.pinnedBySpace)) {
+            if (pins.includes(projectId))
+              pinnedBySpace[key] = restore(pinnedBySpace[key] ?? [], pins);
+          }
+          return {
+            pinnedBySpace,
+            pinnedProjectIds: restore(state.pinnedProjectIds, before.pinnedProjectIds),
+          };
         });
       },
       prunePinnedProjects: (projectIds, projectsById) => {

@@ -1615,7 +1615,7 @@ export default function Sidebar() {
   );
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
   const unpinProject = usePinnedProjectsStore((store) => store.unpinProject);
-  const restorePinnedProjects = usePinnedProjectsStore((store) => store.restorePinnedProjects);
+  const restoreProjectPin = usePinnedProjectsStore((store) => store.restoreProjectPin);
   const prunePinnedProjects = usePinnedProjectsStore((store) => store.prunePinnedProjects);
   const pinnedProjectAgentIds = usePinnedProjectAgentsStore((store) => store.pinnedProjectAgentIds);
   const toggleProjectAgentPinned = usePinnedProjectAgentsStore(
@@ -2634,10 +2634,6 @@ export default function Sidebar() {
       latestPinnedMutationVersionByProjectIdRef.current.set(projectId, requestVersion);
 
       const pinsBefore = usePinnedProjectsStore.getState();
-      const pinnedProjectsBefore = {
-        pinnedProjectIds: pinsBefore.pinnedProjectIds,
-        pinnedBySpace: pinsBefore.pinnedBySpace,
-      };
       setOptimisticProjectPinned(projectId, isPinned);
       if (isPinned) {
         const accepted = pinProjectLocally(projectId);
@@ -2663,9 +2659,7 @@ export default function Sidebar() {
           return;
         }
 
-        // A failed change restores the exact pins it replaced: an unpin that cleared
-        // a space pin must not come back pinned in the all-projects list instead.
-        restorePinnedProjects(pinnedProjectsBefore);
+        restoreProjectPin(projectId, pinsBefore);
         clearOptimisticProjectPinned(projectId);
         throw error;
       }
@@ -2674,7 +2668,7 @@ export default function Sidebar() {
       clearOptimisticProjectPinned,
       dispatchProjectPinnedState,
       pinProjectLocally,
-      restorePinnedProjects,
+      restoreProjectPin,
       setOptimisticProjectPinned,
       unpinProject,
       showProjectPinLimit,

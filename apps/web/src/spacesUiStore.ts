@@ -20,14 +20,13 @@ interface PersistedSpacesUiState {
 }
 
 function readPersisted(): PersistedSpacesUiState {
-  if (typeof window === "undefined") {
-    return {
-      allProjects: true,
-      activeSpaceId: null,
-      lastThreadIdBySpace: {},
-      lastProjectIdBySpace: {},
-    };
-  }
+  const empty: PersistedSpacesUiState = {
+    allProjects: true,
+    activeSpaceId: null,
+    lastThreadIdBySpace: {},
+    lastProjectIdBySpace: {},
+  };
+  if (typeof window === "undefined") return empty;
   try {
     const parsed = JSON.parse(
       executionSessionStorage.getItem(STORAGE_KEY) ?? "null",
@@ -49,12 +48,7 @@ function readPersisted(): PersistedSpacesUiState {
           : {},
     };
   } catch {
-    return {
-      allProjects: true,
-      activeSpaceId: null,
-      lastThreadIdBySpace: {},
-      lastProjectIdBySpace: {},
-    };
+    return empty;
   }
 }
 
@@ -187,8 +181,8 @@ export const useSpacesUiStore = create<SpacesUiState>((set, get) => ({
       }
       const projectId = threadProjectById.get(threadId);
       if (!projectId) continue;
-      const assignedSpaceId = projectSpaceById.get(projectId) ?? null;
-      if (spaceKey(assignedSpaceId) === key) {
+      const assignedSpaceId = projectSpaceById.get(projectId);
+      if (assignedSpaceId !== undefined && spaceKey(assignedSpaceId) === key) {
         lastThreadIdBySpace[key] = threadId;
       }
     }

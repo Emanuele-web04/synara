@@ -29,7 +29,23 @@ describe("spacesUiStore", () => {
     });
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    useSpacesUiStore.setState(useSpacesUiStore.getInitialState(), true);
+    vi.unstubAllGlobals();
+  });
+
+  it("does not restore a missing project as an unassigned chat", () => {
+    const id = ThreadId.makeUnsafe("orphan");
+    const state = useSpacesUiStore.getState();
+    state.rememberThread(null, id);
+    state.reconcile({
+      activeSpaceIds: new Set(),
+      snapshotSequence: 1,
+      projectSpaceById: new Map(),
+      threadProjectById: new Map([[id, ProjectId.makeUnsafe("removed")]]),
+    });
+    expect(state.getLastThreadId(null)).toBeNull();
+  });
 
   it("stores independent last-thread targets for Void and custom spaces", () => {
     const workSpaceId = SpaceId.makeUnsafe("space-work");

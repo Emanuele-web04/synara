@@ -76,16 +76,14 @@ describe("usePinnedProjectsStore", () => {
     const projectId = "project-1" as ProjectId;
     usePinnedProjectsStore.getState().toggleSpaceProjectPin(spaceId, projectId);
     const before = usePinnedProjectsStore.getState();
-    const snapshot = {
-      pinnedProjectIds: before.pinnedProjectIds,
-      pinnedBySpace: before.pinnedBySpace,
-    };
-
-    usePinnedProjectsStore.getState().unpinProject(projectId);
-    usePinnedProjectsStore.getState().restorePinnedProjects(snapshot);
+    const other = "another" as ProjectId;
+    before.unpinProject(projectId);
+    before.pinProject(other);
+    before.toggleSpaceProjectPin(spaceId, other);
+    before.restoreProjectPin(projectId, before);
 
     const after = usePinnedProjectsStore.getState();
-    expect(after.pinnedBySpace[spaceKey(spaceId)]).toEqual([projectId]);
-    expect(after.pinnedProjectIds).toEqual([]);
+    expect(after.pinnedBySpace[spaceKey(spaceId)]).toEqual([projectId, other]);
+    expect(after.pinnedProjectIds).toEqual([other]);
   });
 });
