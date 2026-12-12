@@ -153,7 +153,7 @@ import {
   isFormElicitationRequest,
 } from "../acp/AcpElicitationSupport.ts";
 import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   parseAntigravityCliModelLabel,
   parseAntigravityModelLines,
@@ -452,9 +452,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -2006,7 +2006,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               });
             }
             if (
-              result.prompt === "timedOut" ||
+              promptNeedsTeardown(result.prompt) ||
               result.cancelRequest !== "sent" ||
               ctx.activeSteerRequests > 0
             ) {

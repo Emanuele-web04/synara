@@ -16,24 +16,30 @@ export interface SessionTeardownGate {
 }
 
 export function makeSessionTeardownGate(): SessionTeardownGate {
-  const pendingByThreadId = new Map<ThreadId, Deferred.Deferred<void>>();
+  const pendingByThreadId = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
 
   return {
     track: (threadId, completion) => {
-      pendingByThreadId.set(threadId, completion);
+      const pending = pendingByThreadId.get(threadId);
+      if (pending) pending.add(completion);
+      else pendingByThreadId.set(threadId, new Set([completion]));
     },
     isPending: (threadId) => pendingByThreadId.has(threadId),
     awaitPending: (threadId) =>
-      Effect.suspend(() => {
-        const pending = pendingByThreadId.get(threadId);
-        return pending === undefined ? Effect.void : Deferred.await(pending);
+      Effect.gen(function* () {
+        // Another session can begin closing while this caller is suspended.
+        while (true) {
+          const next = pendingByThreadId.get(threadId)?.values().next().value;
+          if (!next) return;
+          yield* Deferred.await(next);
+        }
       }),
     complete: (threadId, completion) =>
-      Effect.gen(function* () {
-        yield* Deferred.succeed(completion, undefined);
-        if (pendingByThreadId.get(threadId) === completion) {
-          pendingByThreadId.delete(threadId);
-        }
+      Effect.sync(() => {
+        // Remove ownership and wake waiters in the same synchronous step.
+        const pending = pendingByThreadId.get(threadId);
+        if (pending?.delete(completion) && pending.size === 0) pendingByThreadId.delete(threadId);
+        Deferred.doneUnsafe(completion, Effect.void);
       }),
   };
 }
