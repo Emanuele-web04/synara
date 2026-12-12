@@ -36,7 +36,10 @@ describe("session revocation window", () => {
     expect(isAccessTokenAgeAcceptable(issuedAt, at(ACCESS_TOKEN_MAX_AGE_SECONDS))).toBe(true);
     expect(isAccessTokenAgeAcceptable(issuedAt, at(ACCESS_TOKEN_MAX_AGE_SECONDS + 1))).toBe(false);
     // A provider clock slightly ahead is drift, not a bad token.
-    expect(isAccessTokenAgeAcceptable(issuedAt, at(-30))).toBe(true);
+    expect(isAccessTokenAgeAcceptable(issuedAt, at(-SESSION_FENCE_CLOCK_SKEW_SECONDS))).toBe(true);
+    expect(isAccessTokenAgeAcceptable(issuedAt, at(-SESSION_FENCE_CLOCK_SKEW_SECONDS - 1))).toBe(
+      false,
+    );
   });
 
   it("refuses a token whose age cannot be bounded", () => {

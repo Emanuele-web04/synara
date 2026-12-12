@@ -73,6 +73,7 @@ import {
   accountStateDirectory,
   ensureLocalAccountHostLinked,
   logAccountSession,
+  type AccountCredentials,
   readAccountCredentials,
   readAccountFile,
   deleteAccountCredentials,
@@ -503,9 +504,9 @@ export function createAccountSession(
    */
   async function withSession<A>(
     fn: (accessToken: string, client: AccountClient) => Promise<A>,
-    credentialReadOptions?: Parameters<typeof readAccountCredentials>[1],
+    snapshot?: AccountCredentials,
   ) {
-    const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
+    const credentials = snapshot ?? (await readAccountCredentials(credentialDir));
     if (!credentials) throw new SessionExpiredError();
     const client = clientFor(credentials.accountUrl);
     return withFreshAccessToken({ baseDir: credentialDir, client, credentials }, (accessToken) =>
@@ -977,8 +978,10 @@ export function createAccountSession(
     const credentials = await readAccountCredentials(credentialDir, credentialReadOptions);
     if (!credentials) return SIGNED_OUT;
 
+    let checkedToken = credentials.accessToken;
     try {
       const me = await withSession(async (token, client) => {
+        checkedToken = token;
         const verified = await client.me(token);
         // A concurrent refresh may rotate the token while /me is in flight.
         // An already verified identity stays signed in; legacy files may only
@@ -1005,7 +1008,7 @@ export function createAccountSession(
             await writeAccountCredentials(credentialDir, { ...current, userId: verified.id });
         });
         return verified;
-      }, credentialReadOptions);
+      }, credentials);
       // Bounded like a sign-in: a stalled enrollment finishes in the background.
       await settleWithin(
         ensureDesktopEnrollment(me.id),
@@ -1027,6 +1030,18 @@ export function createAccountSession(
         error.status === 401 &&
         error.code === "unauthorized"
       ) {
+        // A second renderer may have renewed again while /me was pending.
+        // Let the status query verify that session instead of declaring it dead.
+        const latest = await readAccountCredentials(credentialDir, credentialReadOptions);
+        if (
+          latest &&
+          latest.accessToken !== checkedToken &&
+          latest.accountUrl === credentials.accountUrl &&
+          latest.userId === credentials.userId &&
+          latest.organizationId === credentials.organizationId
+        ) {
+          throw new Error("The account session changed during verification.");
+        }
         logAccountSession(credentialDir, "status_unauthorized", {
           status: error.status,
           code: error.code,

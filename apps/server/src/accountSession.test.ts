@@ -543,6 +543,29 @@ describe("status", () => {
     }
   });
 
+  it("does not report signed out when a renewed token is superseded during verification", async () => {
+    const baseDir = makeBaseDir();
+    const pair = (n: number) =>
+      credentials({ userId: "user_1", accessToken: `access-${n}`, refreshToken: `refresh-${n}` });
+    await writeAccountCredentials(baseDir, pair(1));
+    const session = sessionFor(
+      baseDir,
+      makeClient({
+        me: async (token) => {
+          if (token === "access-3") return meResponse();
+          if (token === "access-2") await writeAccountCredentials(baseDir, pair(3));
+          throw new AccountApiError({ code: "unauthorized", status: 401, message: "Expired" });
+        },
+        refreshAccessToken: async () => ({
+          ...pair(2),
+          user: { id: "user_1", email: "ada@example.com" },
+        }),
+      }),
+    );
+    await expect(session.status()).rejects.toThrow("changed during verification");
+    await expect(session.status()).resolves.toMatchObject({ state: "signed-in" });
+  });
+
   it("logs once, without secrets, why status reports signed out after a renewed token is refused", async () => {
     const baseDir = makeBaseDir();
     await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));

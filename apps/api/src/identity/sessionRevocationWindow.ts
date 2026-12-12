@@ -51,5 +51,6 @@ export const SESSION_FENCE_WINDOW_SQL = sql.raw(
  */
 export function isAccessTokenAgeAcceptable(issuedAt: unknown, nowMs: number = Date.now()): boolean {
   if (typeof issuedAt !== "number" || !Number.isFinite(issuedAt)) return false;
-  return nowMs / 1000 - issuedAt <= ACCESS_TOKEN_MAX_AGE_SECONDS;
+  const age = nowMs / 1000 - issuedAt;
+  return age >= -SESSION_FENCE_CLOCK_SKEW_SECONDS && age <= ACCESS_TOKEN_MAX_AGE_SECONDS;
 }
