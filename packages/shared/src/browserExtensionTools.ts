@@ -11,6 +11,7 @@ export const BROWSER_EXTENSION_TOOL_NAMES = [
   "synara_browser_forward",
   "synara_browser_reload",
   "synara_browser_read",
+  "synara_browser_network",
   "synara_browser_select",
   "synara_browser_press",
   "synara_browser_wait",

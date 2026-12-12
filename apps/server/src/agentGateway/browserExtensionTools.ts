@@ -140,6 +140,30 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     readOnlyHint: true,
     defaultTimeoutMs: 30_000,
   },
+  synara_browser_network: {
+    title: "See the tab's failing requests",
+    description: `The tab's recent requests: method, URL, status, failure reason and duration, newest last. Only what failed is useful when a page looks broken. Values that look like credentials are redacted, and there are no headers, bodies or cookies. ${SHARED_GUIDANCE}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: TAB,
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 200,
+          default: 50,
+          description: "How many of the newest requests to return.",
+        },
+        failedOnly: {
+          type: "boolean",
+          description: "Return only requests that failed or answered 4xx/5xx.",
+        },
+      },
+      additionalProperties: false,
+    },
+    readOnlyHint: true,
+    defaultTimeoutMs: 20_000,
+  },
   synara_browser_select: elementTool(
     "Choose an option",
     "Select one enabled option from a native dropdown.",

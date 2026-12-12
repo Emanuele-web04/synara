@@ -540,3 +540,40 @@ describe("file input and downloads", () => {
     TEST_TIMEOUT_MS,
   );
 });
+
+describe("request visibility", () => {
+  it(
+    "reports the tab's requests and nothing while the person has the tab",
+    async () => {
+      const { controller, browser } = await start();
+      const opened = await controller.open(
+        { url: "https://example.test/" },
+        { threadId: "thread-1" },
+      );
+      browser.requests.push({
+        method: "GET",
+        url: "https://example.test/api?token=redacted",
+        status: 500,
+        durationMs: 12,
+      });
+      await expect(
+        controller.network({ tabId: opened.tabId, failedOnly: true }, { threadId: "thread-1" }),
+      ).resolves.toMatchObject({
+        tabId: opened.tabId,
+        requests: [
+          {
+            method: "GET",
+            url: "https://example.test/api?token=redacted",
+            status: 500,
+            durationMs: 12,
+          },
+        ],
+      });
+      await controller.handoff({ tabId: opened.tabId, wait: false }, { threadId: "thread-1" });
+      await expect(
+        controller.network({ tabId: opened.tabId }, { threadId: "thread-1" }),
+      ).rejects.toMatchObject({ code: "HandoffRequired" });
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

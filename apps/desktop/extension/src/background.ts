@@ -14,6 +14,7 @@ import {
   stringParam,
   type JsonObject,
 } from "./protocol";
+import { NetworkLog } from "./network";
 import {
   ecdhKeyPair,
   normalizePairingCode,
@@ -76,6 +77,7 @@ const lentTabs = new Set<number>();
 const keepOpenTabs = new Set<number>();
 /** Attached tabs a handoff released: still the agent's, just not being driven right now. */
 const handedOffTabs = new Set<number>();
+const network = new NetworkLog();
 
 function text(value: unknown): string {
   return value instanceof Error ? value.message : String(value);
@@ -292,6 +294,7 @@ function forgetTab(tabId: number): void {
   for (const [popup, opener] of popupOpeners) {
     if (opener === tabId) popupOpeners.delete(popup);
   }
+  network.forget(tabId);
   agentTabs.delete(tabId);
   lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
@@ -373,6 +376,9 @@ async function run(
       handedOffTabs.delete(tabId);
       saveTabs();
       await setTabBadge(tabId, "S");
+      // Observed in the worker: requests are summarised here rather than pushed
+      // over the socket one event at a time.
+      await chrome.debugger.sendCommand({ tabId }, "Network.enable", {}).catch(() => undefined);
       return {};
     }
     case "debugger.detach": {
@@ -450,6 +456,10 @@ async function run(
         .sendCommand({ tabId }, "Browser.setDownloadBehavior", { behavior: "default" })
         .catch(() => undefined);
       return {};
+    }
+    case "network.list": {
+      const tabId = numberParam(params, "tabId");
+      return { requests: network.summarize(tabId, params?.limit, params?.failedOnly) };
     }
     case "tabs.inspect": {
       const tabId = numberParam(params, "tabId");
@@ -785,6 +795,10 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     if (method === "Page.windowOpen") {
       send({ method: "debugger.event", params: { tabId: source.tabId, method, params: {} } });
     }
+    return;
+  }
+  if (method.startsWith("Network.")) {
+    network.record(source.tabId, method, isJsonObject(params) ? params : {});
     return;
   }
   send({

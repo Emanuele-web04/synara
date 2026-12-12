@@ -105,6 +105,15 @@ interface ActionResult extends TabSummary {
 
 export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected";
 
+/** One request the tab made. Never headers, bodies, cookies or a raw URL. */
+export interface NetworkRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly status?: number;
+  readonly failure?: string;
+  readonly durationMs: number;
+}
+
 interface PendingHandoff {
   readonly tab: AgentTab;
   readonly settle: (stop: HandoffStop) => void;
@@ -732,6 +741,43 @@ export class BrowserExtensionController {
       textTruncated: page.textTruncated,
       elements: page.elements,
       elementsTruncated: page.elementsTruncated,
+    };
+  }
+
+  /**
+   * What the tab's last requests did, so an agent can see the request that failed
+   * instead of inferring it from a blank page. The relay keeps the bounded,
+   * redacted summary; the agent never receives headers, bodies or cookies.
+   */
+  async network(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly limit?: number | undefined;
+      readonly failedOnly?: boolean | undefined;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & { readonly requests: readonly NetworkRequest[] }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    this.assertPageAvailable(tab);
+    const answer = await link
+      .call<{ requests?: readonly NetworkRequest[] }>("network.list", {
+        tabId: tab.tabId,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+        ...(input.failedOnly === true ? { failedOnly: true } : {}),
+      })
+      .catch((error: unknown) => {
+        throw toBrowserActionError(error, tab.tabId);
+      });
+    this.touch(tab, context);
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      requests: answer.requests ?? [],
     };
   }
 

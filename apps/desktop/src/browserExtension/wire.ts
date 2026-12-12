@@ -119,6 +119,7 @@ export const EXTENSION_COMMANDS = [
   "tabs.list",
   "tabs.inspect",
   "tabs.keepOpen",
+  "network.list",
   "downloads.arm",
   "downloads.disarm",
   "pageStatus.set",

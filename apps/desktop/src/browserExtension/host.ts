@@ -302,6 +302,15 @@ export class BrowserExtensionHost {
             tabId,
           );
         }
+        case "synara_browser_network":
+          return await controller.network(
+            {
+              tabId: numberArgument(args, "tabId"),
+              limit: numberArgument(args, "limit"),
+              failedOnly: booleanArgument(args, "failedOnly"),
+            },
+            context,
+          );
         case "synara_browser_upload_file": {
           const paths = Array.isArray(args.paths)
             ? args.paths.filter((path): path is string => typeof path === "string")

@@ -45,6 +45,22 @@ function hmac(value: string | Uint8Array, message: string | Uint8Array): string 
   return Crypto.createHmac("sha256", value).update(message).digest("base64url");
 }
 
+function relatedRequests(
+  requests: Array<Record<string, unknown>>,
+  params: Record<string, unknown>,
+): Array<Record<string, unknown>> {
+  const limit = typeof params.limit === "number" ? params.limit : 50;
+  const failedOnly = params.failedOnly === true;
+  return requests
+    .filter(
+      (request) =>
+        !failedOnly ||
+        request.failure !== undefined ||
+        (typeof request.status === "number" && request.status >= 400),
+    )
+    .slice(-limit);
+}
+
 function endpoint(port: number): string {
   return `127.0.0.1:${port}/extension`;
 }
@@ -87,6 +103,8 @@ export class FakeBrowser {
   /** Tabs a handoff released: the worker still refuses CDP on them. */
   readonly handedOff = new Set<number>();
   readonly downloadsArmed = new Set<number>();
+  /** Requests the tab made, as the worker would summarise them. */
+  readonly requests: Array<Record<string, unknown>> = [];
   /** When set, the next trusted click produces this download, as a real page would. */
   autoDownload: { name: string; path: string } | undefined;
   readonly overlayShown = new Set<number>();
@@ -356,6 +374,10 @@ export class FakeBrowser {
           this.emit("tabs.removed", { tabId });
         }
         return {};
+      case "network.list":
+        return {
+          requests: relatedRequests(this.requests, params),
+        };
       case "downloads.arm":
         if (tabId !== undefined) this.downloadsArmed.add(tabId);
         return {};
