@@ -16558,6 +16558,8 @@ describe("ChatView transcript geometry (full app)", () => {
   });
 
   it("Cmd/Ctrl+W yields to the editor surface and keeps its commands working", async () => {
+    // Test keyboard ownership independently of the first Monaco download.
+    await import("./codeEditor/MonacoEditorSurface");
     const previousNativeApi = window.nativeApi;
     const api = readNativeApi()!;
     Object.defineProperty(window, "nativeApi", {
