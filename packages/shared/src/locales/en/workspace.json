@@ -299,7 +299,6 @@
   "searchPalette_darkColorTheme": "Dark color theme",
   "editCoordinator": "Edit coordinator",
   "fromClaudeCode": "From Claude Code",
-  "fromDevin": "From Devin",
   "fromAllTools": "From all supported tools",
   "goTo": "Go to {{value0}}",
   "hubInstructions": "Hub instructions",
