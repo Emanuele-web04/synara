@@ -15,6 +15,7 @@ import { Schema } from "effect";
 import { useId, useMemo, useState } from "react";
 import { ensureNativeApi } from "~/nativeApi";
 import { useStore } from "~/store";
+import { deepEqualJson } from "~/storeNormalization";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useTemporaryThreadStore } from "~/temporaryThreadStore";
 
@@ -174,6 +175,9 @@ export function ParallelRunsControl(props: {
     perform(async () => {
       const api = ensureNativeApi();
       let operation = comparison;
+      if (operation && !deepEqualJson(operation.create.modelSelection, props.selection)) {
+        throw new Error("Use the original account and model settings to retry this comparison.");
+      }
       if (!operation) {
         const threads: OrchestrationThread[] = [];
         for (const attempt of attempts) {
