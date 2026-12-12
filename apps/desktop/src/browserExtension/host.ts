@@ -31,6 +31,7 @@ export interface BrowserExtensionExecuteInput {
   readonly arguments: Record<string, unknown>;
   readonly threadId?: string;
   readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
 }
 
 function stringArgument(args: Record<string, unknown>, key: string): string | undefined {
@@ -52,6 +53,7 @@ export class BrowserExtensionHost {
   private readonly relay: BrowserExtensionRelay;
   private controller: BrowserExtensionController | null = null;
   private starting: Promise<void> | null = null;
+  private readonly shutdown = new AbortController();
   private stopping: Promise<void> | null = null;
 
   constructor(options: BrowserExtensionHostOptions) {
@@ -93,6 +95,7 @@ export class BrowserExtensionHost {
   }
 
   stop(): Promise<void> {
+    this.shutdown.abort();
     this.stopping ??= this.dispose();
     return this.stopping;
   }
@@ -138,9 +141,47 @@ export class BrowserExtensionHost {
     return this.relay.running ? this.relay.updateSettings(patch) : null;
   }
 
+  // A paired extension backs off for up to 20 seconds while the app is down.
+  // Wait only before dispatch. Replaying tabs.create after a timeout can duplicate tabs.
+  private async waitForBrowser(signal: AbortSignal, remainingMs: number): Promise<void> {
+    if (this.relay.link()?.isOpen || !this.relay.status().browsers.length) return;
+    await new Promise<void>((resolve, reject) => {
+      const unsubscribe = this.relay.subscribe((link) => {
+        if (link?.isOpen) finish();
+      });
+      const timer = setTimeout(
+        () => finish("The paired browser did not reconnect in time."),
+        Math.max(0, Math.min(25_000, remainingMs)),
+      );
+      const cancel = () => finish("Browser connection cancelled.");
+      function finish(message?: string) {
+        clearTimeout(timer);
+        unsubscribe();
+        signal.removeEventListener("abort", cancel);
+        if (message) reject(new BrowserExtensionError("ExtensionNotConnected", message));
+        else resolve();
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) cancel();
+    });
+  }
+
   /** Runs one `browser_ext_*` tool call, bounded by the caller's deadline. */
   async execute(input: BrowserExtensionExecuteInput): Promise<unknown> {
+    const deadline = Date.now() + input.timeoutMs;
+    const signal = input.signal
+      ? AbortSignal.any([input.signal, this.shutdown.signal])
+      : this.shutdown.signal;
+    signal.throwIfAborted();
     await this.start();
+    if (input.name === "browser_ext_open") await this.waitForBrowser(signal, deadline - Date.now());
+    signal.throwIfAborted();
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0)
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Browser call timed out before dispatch.",
+      );
     const controller = this.controller;
     if (!controller)
       throw new BrowserExtensionError("ExtensionNotConnected", "The relay did not start.");
@@ -221,7 +262,7 @@ export class BrowserExtensionHost {
           );
       }
     })();
-    return await this.bound(work, input.timeoutMs, input.name);
+    return await this.bound(work, remainingMs, input.name);
   }
 
   /** A call that outlives its budget fails as a timeout; the browser keeps working. */
@@ -236,7 +277,7 @@ export class BrowserExtensionHost {
               `${name} did not finish within ${Math.round(timeoutMs / 1000)}s.`,
             ),
           ),
-        Math.max(1_000, timeoutMs),
+        timeoutMs,
       );
       timer.unref?.();
     });

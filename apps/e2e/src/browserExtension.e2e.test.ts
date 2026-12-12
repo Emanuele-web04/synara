@@ -275,11 +275,16 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       restarted = new BrowserExtensionHost({ dataDir, port: minted.port });
       expect(restarted.getPairingStatus().browsers).toEqual([{ ...browser, connected: false }]);
       expect(restarted.port).toBeNull();
-      await restarted.start();
+      // The first call starts the relay. Do not wait for authentication in the test.
+      const reopened = await restarted.execute({
+        name: "browser_ext_open",
+        arguments: {},
+        timeoutMs: 30_000,
+        threadId: THREAD,
+      });
+      expect(reopened).toMatchObject({ profileId: browser!.profileId, existed: false });
       expect(restarted.port).toBe(minted.port);
-      await expect
-        .poll(() => restarted?.getPairingStatus().browsers[0]?.connected, { timeout: 10_000 })
-        .toBe(true);
+      expect(restarted.list(THREAD)).toHaveLength(1);
       expect(restarted.revoke(browser!.profileId)).toBe(true);
       expect(restarted.getPairingStatus().browsers).toEqual([]);
       await expect

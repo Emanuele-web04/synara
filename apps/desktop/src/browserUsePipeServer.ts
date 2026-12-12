@@ -600,6 +600,7 @@ export class BrowserHostPipeServer {
       return await this.extensionHost.execute({
         name,
         arguments: requested ?? {},
+        signal,
         threadId,
         timeoutMs,
       });

@@ -107,6 +107,9 @@ function optionalPageResult(error: unknown): undefined {
 export class BrowserExtensionController {
   private readonly relay: BrowserExtensionRelay;
   private readonly tabs = new Map<number, AgentTab>();
+  // A disconnected tab is never actionable. Restore its thread ownership only
+  // after the same browser explicitly announces it on the new connection.
+  private readonly disconnected = new Map<string, Map<number, AgentTab>>();
   private readonly handoffs = new Map<string, PendingHandoff>();
   private handoffCounter = 0;
   private cleanupTimer: NodeJS.Timeout | null = null;
@@ -125,6 +128,10 @@ export class BrowserExtensionController {
     link: ExtensionLink,
     event: { readonly method: string; readonly params: Record<string, unknown> },
   ): void {
+    if (event.method === "ready") {
+      this.disconnected.delete(link.profileId);
+      return;
+    }
     const tabId = typeof event.params.tabId === "number" ? event.params.tabId : undefined;
     if (event.method === "pageStatus") {
       const handoffId = event.params.handoffId;
@@ -139,8 +146,13 @@ export class BrowserExtensionController {
     if (tabId === undefined) return;
     if (event.method === "debugger.attached") {
       const existing = this.tabs.get(tabId);
-      if (existing?.profileId === link.profileId) existing.detached = false;
-      if (event.params.agent === false) this.trackLentTab(link, tabId, existing);
+      if (existing && existing.profileId !== link.profileId) return;
+      const previous = this.disconnected.get(link.profileId)?.get(tabId);
+      if (event.params.agent === false) {
+        this.trackLentTab(link, tabId, existing);
+      } else if (!existing && previous && !previous.lent) {
+        this.tabs.set(tabId, previous);
+      }
       return;
     }
     const tab = this.tabs.get(tabId);
@@ -200,10 +212,14 @@ export class BrowserExtensionController {
   }
 
   private onLinkLost(): void {
-    // Tabs stay tracked so a reconnect picks them up again; handoffs cannot be
-    // honoured without a socket, so they resolve now and the agent re-checks.
-    for (const [id, handoff] of this.handoffs) {
-      if (!this.relay.link(handoff.tab.profileId)) this.finishHandoff(id, "disconnected");
+    for (const [id, tab] of this.tabs) {
+      if (this.relay.link(tab.profileId)) continue;
+      this.endHandoffsFor(id, "disconnected");
+      this.tabs.delete(id);
+      if (tab.lent) continue;
+      const pending = this.disconnected.get(tab.profileId) ?? new Map<number, AgentTab>();
+      pending.set(id, tab);
+      this.disconnected.set(tab.profileId, pending);
     }
   }
 
@@ -239,6 +255,7 @@ export class BrowserExtensionController {
   }
 
   forgetRevokedProfile(profileId: string): void {
+    this.disconnected.delete(profileId);
     for (const [tabId, tab] of this.tabs) {
       if (tab.profileId !== profileId) continue;
       this.endHandoffsFor(tabId, "closed");
@@ -260,7 +277,7 @@ export class BrowserExtensionController {
       } catch {
         /* The tab is already gone; forget it either way. */
       }
-      this.tabs.delete(tab.tabId);
+      if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
     }
   }
 
@@ -816,7 +833,7 @@ export class BrowserExtensionController {
     } catch {
       /* Already closed by the person. */
     }
-    this.tabs.delete(tab.tabId);
+    if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
     return { tabId: tab.tabId, closed: true };
   }
 }

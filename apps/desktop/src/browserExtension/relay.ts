@@ -356,6 +356,7 @@ export class BrowserExtensionRelay {
         if (previous) {
           this.links.delete(link.profileId);
           previous.close(4001, "Extension replaced");
+          this.emit(null);
         }
         this.links.set(link.profileId, link);
         link.subscribe((source, event) => {
@@ -365,6 +366,7 @@ export class BrowserExtensionRelay {
         this.emit(link);
       },
       onClosed: (link) => {
+        link.close();
         this.log("extension.link.closed", { profile: link.profileId });
         if (this.links.get(link.profileId) === link) {
           this.links.delete(link.profileId);

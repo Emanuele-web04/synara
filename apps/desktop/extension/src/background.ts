@@ -59,7 +59,14 @@ let confirming = false;
 let handshake: Handshake | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = RETRY_MIN_MS;
-let connecting = false;
+// Chrome can wake the worker for startup, installation and alarms concurrently.
+// Serialize only connection and credential transitions, never browser commands.
+let transitions = Promise.resolve();
+function transition(task: () => Promise<void>): void {
+  transitions = transitions.then(task).catch((error: unknown) => {
+    console.warn("Synara Browser connection failed:", text(error));
+  });
+}
 const agentTabs = new Set<number>();
 /** Agent-controlled tabs the person lent from the toolbar rather than an agent opening. */
 const lentTabs = new Set<number>();
@@ -247,10 +254,12 @@ async function finishPairing(
   confirming = true;
 }
 
-async function onWelcome(): Promise<void> {
+async function onWelcome(current: WebSocket): Promise<void> {
   trusted = true;
   await chrome.storage.local.remove(PAIRING_ERROR_KEY);
+  if (socket !== current) return;
   await setBadge(true);
+  if (socket !== current) return;
   announceTabs();
   send({ method: "ready" });
 }
@@ -262,24 +271,32 @@ function announceTabs(): void {
 
 // ---- commands -------------------------------------------------------------------
 
-async function handleCommand(command: {
-  id?: unknown;
-  method?: unknown;
-  params?: unknown;
-}): Promise<void> {
+async function handleCommand(
+  current: WebSocket,
+  command: {
+    id?: unknown;
+    method?: unknown;
+    params?: unknown;
+  },
+): Promise<void> {
   const id = typeof command.id === "number" ? command.id : undefined;
   const method = typeof command.method === "string" ? command.method : "";
   const params = isJsonObject(command.params) ? command.params : undefined;
   if (id === undefined) return;
   try {
-    const result = await run(method, params);
-    socket?.send(JSON.stringify({ id, result: result ?? {} }));
+    const result = await run(current, method, params);
+    if (socket === current && trusted && current.readyState === WebSocket.OPEN)
+      current.send(JSON.stringify({ id, result: result ?? {} }));
   } catch (error) {
-    socket?.send(JSON.stringify({ id, error: text(error) }));
+    if (socket === current) send({ id, error: text(error) });
   }
 }
 
-async function run(method: string, params: Record<string, unknown> | undefined): Promise<unknown> {
+async function run(
+  current: WebSocket,
+  method: string,
+  params: Record<string, unknown> | undefined,
+): Promise<unknown> {
   switch (method) {
     case "ping":
       await chrome.runtime.getPlatformInfo().catch(() => undefined);
@@ -287,6 +304,10 @@ async function run(method: string, params: Record<string, unknown> | undefined):
     case "debugger.attach": {
       const tabId = numberParam(params, "tabId");
       await chrome.debugger.attach({ tabId }, "1.3");
+      if (socket !== current) {
+        await chrome.debugger.detach({ tabId }).catch(() => undefined);
+        return {};
+      }
       agentTabs.add(tabId);
       handedOffTabs.delete(tabId);
       await setTabBadge(tabId, "S");
@@ -301,8 +322,9 @@ async function run(method: string, params: Record<string, unknown> | undefined):
       } catch {
         /* Already detached. */
       }
+      if (socket !== current) return {};
       await setTabBadge(tabId, "");
-      if (!keep) {
+      if (!keep && socket === current) {
         agentTabs.delete(tabId);
         lentTabs.delete(tabId);
         keepOpenTabs.delete(tabId);
@@ -322,7 +344,9 @@ async function run(method: string, params: Record<string, unknown> | undefined):
       const tab = await chrome.tabs.create({ url, active: false });
       if (tab.id === undefined) throw new Error("The browser opened no tab");
       const group = typeof params?.group === "string" ? params.group : undefined;
+      if (socket !== current) return {};
       if (group) await groupTab(tab.id, group, tab.windowId);
+      if (socket !== current) return {};
       if (params?.keepOpen === true) keepOpenTabs.add(tab.id);
       if (params?.agent === true) agentTabs.add(tab.id);
       return { tabId: tab.id };
@@ -498,34 +522,31 @@ function schedule(): void {
   if (retryTimer) return;
   retryTimer = setTimeout(() => {
     retryTimer = undefined;
-    void connect();
+    transition(connect);
   }, retryDelay);
   retryDelay = Math.min(RETRY_MAX_MS, Math.round(retryDelay * 1.6));
 }
 
 async function connect(): Promise<void> {
-  if (connecting) return;
-  if (
-    socket &&
-    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
-  )
-    return;
+  if (socket) return;
   const using = await credential();
   if (!using) {
     await setBadge(false);
     return;
   }
-  connecting = true;
   const port = await relayPort();
   const current = new WebSocket(`ws://127.0.0.1:${port}${EXTENSION_PATH}`);
   socket = current;
   trusted = false;
   current.addEventListener("open", () => {
-    connecting = false;
-    confirming = false;
-    void hello(current).catch(() => current.close(4006, "Hello failed"));
+    transition(async () => {
+      if (socket !== current) return;
+      confirming = false;
+      await hello(current).catch(() => current.close(4006, "Hello failed"));
+    });
   });
   current.addEventListener("message", (event: MessageEvent) => {
+    if (socket !== current || current.readyState !== WebSocket.OPEN) return;
     const data = typeof event.data === "string" ? event.data : "";
     const message = parseMessage(data);
     if (message?.method === "welcome") {
@@ -533,41 +554,40 @@ async function connect(): Promise<void> {
       // program posing as the relay cannot talk the extension into trusting it.
       if (confirming) {
         confirming = false;
-        void onWelcome();
+        void onWelcome(current);
       }
       return;
     }
     if (!trusted) {
-      void verify(current, data).catch(() => current.close(4006, "Pairing failed"));
+      transition(async () => {
+        if (socket === current)
+          await verify(current, data).catch(() => current.close(4006, "Pairing failed"));
+      });
       return;
     }
     if (message && typeof message.id === "number") {
-      void handleCommand(message);
+      void handleCommand(current, message);
     }
   });
   current.addEventListener("close", (event: CloseEvent) => {
-    connecting = false;
-    if (socket === current) socket = undefined;
-    trusted = false;
-    confirming = false;
-    handshake = undefined;
-    void setBadge(false);
-    // 4001: another worker replaced this one, unless the relay says the person
-    // revoked this browser. 4006: pairing refused; only a timeout may retry a
-    // token, because every other refusal means that token is no longer valid.
-    if (event.code === 4001) {
-      if (/revoked/i.test(event.reason)) {
-        void (async () => {
+    transition(async () => {
+      if (socket !== current) return;
+      socket = undefined;
+      trusted = false;
+      confirming = false;
+      handshake = undefined;
+      await setBadge(false);
+      if (event.code === 4001) {
+        if (/revoked/i.test(event.reason)) {
+          await releaseTabs();
           await chrome.storage.local.set({
             [PAIRING_ERROR_KEY]: "Pairing revoked in Synara. Pair this browser again to reconnect.",
           });
           await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY]);
-        })();
+        }
+        return;
       }
-      return;
-    }
-    if (event.code === 4006) {
-      void (async () => {
+      if (event.code === 4006) {
         const reason =
           event.reason.trim() || "Pairing failed: make a new code in Synara and try again.";
         const token = await stored<string>(TOKEN_KEY);
@@ -580,38 +600,51 @@ async function connect(): Promise<void> {
         });
         await chrome.storage.local.remove(PAIRING_CODE_KEY);
         if (!token) return;
-        if (retryableToken) {
-          schedule();
+        if (!retryableToken) {
+          await releaseTabs();
+          await chrome.storage.local.remove(TOKEN_KEY);
           return;
         }
-        await chrome.storage.local.remove(TOKEN_KEY);
-      })();
-      return;
-    }
-    schedule();
+      }
+      schedule();
+    });
   });
-  current.addEventListener("error", () => {
-    connecting = false;
-  });
+}
+
+// Pairing belongs to one desktop flavor. Never announce the old relay's tabs to another.
+async function releaseTabs(): Promise<void> {
+  const current = socket;
+  socket = undefined;
+  trusted = false;
+  handshake = undefined;
+  confirming = false;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  current?.close(1000, "Pairing changed");
+  await Promise.all([...agentTabs].map((tabId) => returnAgentTab(tabId, "pairing-changed")));
+  keepOpenTabs.clear();
+  handedOffTabs.clear();
+  await setBadge(false);
 }
 
 // ---- toolbar, events, lifecycle ----------------------------------------------------
 
 async function returnAgentTab(tabId: number, reason: string): Promise<void> {
   agentTabs.delete(tabId);
-  lentTabs.delete(tabId);
+  const lent = lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
   handedOffTabs.delete(tabId);
   await chrome.debugger.detach({ tabId }).catch(() => undefined);
   await setTabBadge(tabId, "");
-  await ungroupTab(tabId).catch(() => undefined);
+  if (!lent) await ungroupTab(tabId).catch(() => undefined);
   send({ method: "debugger.detached", params: { tabId, reason } });
 }
 
 chrome.action.onClicked.addListener((tab) => {
   const tabId = tab.id;
   if (tabId === undefined) return;
-  if (!trusted) {
+  const current = socket;
+  if (!trusted || !current) {
     void chrome.runtime.openOptionsPage();
     return;
   }
@@ -627,10 +660,14 @@ chrome.action.onClicked.addListener((tab) => {
       console.warn("Synara Browser could not lend this tab:", text(error));
       return;
     }
+    if (socket !== current) {
+      await chrome.debugger.detach({ tabId }).catch(() => undefined);
+      return;
+    }
     agentTabs.add(tabId);
     lentTabs.add(tabId);
     await setTabBadge(tabId, "S");
-    send({ method: "debugger.attached", params: { tabId, agent: false } });
+    if (socket === current) send({ method: "debugger.attached", params: { tabId, agent: false } });
   })();
 });
 
@@ -703,44 +740,37 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   return true;
 });
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   if (!isJsonObject(message)) return undefined;
-  if (message.type === "synara.pair") {
-    const code = normalizePairingCode(message.code);
-    if (!code) return undefined;
-    void (async () => {
-      const port = validRelayPort(message.port) ? message.port : DEFAULT_PORT;
-      await chrome.storage.local.set({ [PAIRING_CODE_KEY]: code, [PORT_KEY]: port });
-      await chrome.storage.local.remove([TOKEN_KEY, PAIRING_ERROR_KEY]);
-      handshake = undefined;
-      const current = socket;
-      socket = undefined;
-      trusted = false;
-      current?.close(1000, "Pairing again");
-      retryDelay = RETRY_MIN_MS;
-      void connect();
-    })();
-  }
   if (message.type === "synara.reconnect") {
     retryDelay = RETRY_MIN_MS;
-    void connect();
+    transition(connect);
+    return undefined;
   }
-  if (message.type === "synara.unpair") {
-    void (async () => {
+  if (message.type !== "synara.pair" && message.type !== "synara.unpair") return undefined;
+  const code = message.type === "synara.pair" ? normalizePairingCode(message.code) : undefined;
+  if (message.type === "synara.pair" && !code) return undefined;
+  transition(async () => {
+    try {
+      await releaseTabs();
       await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY, PAIRING_ERROR_KEY]);
-      socket?.close(1000, "Unpaired");
-      socket = undefined;
-      trusted = false;
-      await setBadge(false);
-    })();
-  }
-  return undefined;
+      if (code) {
+        const port = validRelayPort(message.port) ? message.port : DEFAULT_PORT;
+        await chrome.storage.local.set({ [PAIRING_CODE_KEY]: code, [PORT_KEY]: port });
+        retryDelay = RETRY_MIN_MS;
+        await connect();
+      }
+    } finally {
+      respond();
+    }
+  });
+  return true;
 });
 
 chrome.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM_NAME && !trusted) void connect();
+  if (alarm.name === ALARM_NAME && !trusted) transition(connect);
 });
-chrome.runtime.onStartup.addListener(() => void connect());
-chrome.runtime.onInstalled.addListener(() => void connect());
-void connect();
+chrome.runtime.onStartup.addListener(() => transition(connect));
+chrome.runtime.onInstalled.addListener(() => transition(connect));
+transition(connect);
