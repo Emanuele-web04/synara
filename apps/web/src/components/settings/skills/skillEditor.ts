@@ -3,7 +3,10 @@
 //          the generated SKILL.md template, and root-relative path display.
 // Layer: Settings UI logic
 
-export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+import { SkillNamePattern } from "@synara/contracts";
+
+// The contract declares the name rule; the dialog must not carry a second one.
+export const SKILL_NAME_PATTERN = SkillNamePattern;
 
 export function validateSkillName(name: string): string | null {
   const trimmed = name.trim();

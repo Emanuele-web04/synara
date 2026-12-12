@@ -22,6 +22,20 @@ describe("skill editor helpers", () => {
     expect(SKILL_NAME_PATTERN.test("code-review")).toBe(true);
   });
 
+  it("accepts exactly the names the contract schema accepts", () => {
+    // The contract's SkillNamePattern allows leading, trailing and doubled dashes,
+    // so the dialog accepts them too; the dialog is not a stricter schema than
+    // the one the server stores.
+    for (const name of ["my--skill", "my-skill-", "a"]) {
+      expect(SKILL_NAME_PATTERN.test(name)).toBe(true);
+      expect(validateSkillName(name)).toBeNull();
+    }
+    for (const name of ["-my-skill", "My Skill", "my_skill"]) {
+      expect(SKILL_NAME_PATTERN.test(name)).toBe(false);
+      expect(validateSkillName(name)).toBe("Use lowercase letters, numbers, and dashes.");
+    }
+  });
+
   it("validates a description and builds the SKILL.md template", () => {
     expect(validateSkillDescription("Use when reviewing code.")).toBeNull();
     expect(validateSkillDescription("")).toBe("Enter a short description.");
