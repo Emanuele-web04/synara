@@ -120,7 +120,7 @@ import {
   type DroidAcpRuntimeSettings,
 } from "../acp/DroidAcpSupport.ts";
 import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
   elicitationResponseFromAnswers,
@@ -620,9 +620,9 @@ export function makeDroidAdapter(
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -689,7 +689,7 @@ export function makeDroidAdapter(
           promptFiber,
           graceMs: DROID_CANCEL_GRACE_MS,
         });
-        if (result.cancelRequest !== "sent" || result.prompt === "timedOut") {
+        if (result.cancelRequest !== "sent" || promptNeedsTeardown(result.prompt)) {
           yield* Effect.logWarning("droid.acp.cancel_escalated", {
             threadId: ctx.threadId,
             turnId: ctx.activeTurnId,
@@ -728,7 +728,7 @@ export function makeDroidAdapter(
           }
           const result = yield* cancelDroidPromptWithGrace(ctx, ctx.activePromptFiber);
           if (
-            result.prompt === "timedOut" ||
+            promptNeedsTeardown(result.prompt) ||
             (result.prompt === "notStarted" && result.cancelRequest !== "sent")
           ) {
             yield* stopSessionInternal(ctx, {

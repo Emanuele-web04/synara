@@ -19,6 +19,7 @@ import { initialState } from "../storeState";
 import { makeActivity, makeState, makeThread } from "../storeTestFixtures";
 import type { Thread, ThreadSession } from "../types";
 import { updateThreadDispatch, useThreadDispatchStore } from "./chatDispatchStore";
+import * as queuedDispatch from "./queuedComposerDispatch";
 import {
   armQueuedComposerSteerGate,
   cancelQueuedComposerWorktreeHandoff,
@@ -361,11 +362,56 @@ describe("queued composer drain watcher", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     resetQueuedComposerDrainForTests();
     resetComposerDraftStore();
-    useThreadDispatchStore.setState({ threads: {} });
-    useStore.setState(initialState);
+    useThreadDispatchStore.setState(useThreadDispatchStore.getInitialState(), true);
+    useStore.setState(useStore.getInitialState(), true);
   });
+
+  it.each([1, 2])(
+    "keeps draining when one of two watchers unsubscribes %i times",
+    async (times) => {
+      const leave = startQueuedComposerDrainWatcher();
+      for (let i = 0; i < times; i++) leave();
+      seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+      useComposerDraftStore
+        .getState()
+        .enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("remaining"));
+      await flushDrain();
+      expect(dispatch).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["pending tick", "late view release"])(
+    "leaves the queue intact after the last watcher stops (%s)",
+    async (trigger) => {
+      resetQueuedComposerDrainForTests();
+      const headless = vi
+        .spyOn(queuedDispatch, "dispatchQueuedComposerTurnHeadless")
+        .mockResolvedValue(true);
+      const stop = startQueuedComposerDrainWatcher({ dispatch });
+      seedThread(makeThread({ id: THREAD_ID, session: makeSession("ready") }));
+      if (trigger === "late view release") {
+        claimQueuedComposerAutoDispatch(THREAD_ID);
+        stop();
+      }
+      useComposerDraftStore.getState().enqueueQueuedTurn(THREAD_ID, makeQueuedChatTurn("deferred"));
+      if (trigger === "pending tick") stop();
+      else releaseQueuedComposerAutoDispatch(THREAD_ID);
+      await flushDrain();
+      expect(headless).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.queuedTurns[0]?.id).toBe(
+        "deferred",
+      );
+
+      const stopNext = startQueuedComposerDrainWatcher({ dispatch });
+      await flushDrain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      stopNext();
+    },
+  );
 
   it.each([null, "waiting", "resuming"] as const)(
     "sends a closed provider's failed queue head after Resume once host recovery %s clears",
