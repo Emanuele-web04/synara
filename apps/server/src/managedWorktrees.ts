@@ -1099,9 +1099,7 @@ export function pruneProjectedArchivedManagedWorktrees(
 }
 
 /** The same sweep, reporting what automatic cleanup removed so the app can say so. */
-export function pruneProjectedMergedManagedWorktrees(
-  input: ProjectedManagedWorktreeCleanupInput,
-) {
+export function pruneProjectedMergedManagedWorktrees(input: ProjectedManagedWorktreeCleanupInput) {
   return runProjectedWorktreeCleanup(input).pipe(
     Effect.map((result) =>
       managedWorktreeCleanupReport({
