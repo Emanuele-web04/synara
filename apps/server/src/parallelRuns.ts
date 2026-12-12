@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { canonicalizeJson } from "./orchestration/commandFingerprint";
 import { autoRuntimeModeSelectionIssue } from "@synara/shared/runtimeMode";
 import { createHash } from "node:crypto";
@@ -85,6 +85,7 @@ export function startParallelRun(
     const baseCommit = yield* deps.git.withMutation(
       cwd,
       Effect.gen(function* () {
+        const branchForAttempt = (index: number) => `synara/parallel/${input.runId}/${index + 1}`;
         const existing = yield* deps.query.getThreadShellsByIds(threadIds);
         for (const thread of existing) {
           const group = thread.parallelRun;
@@ -104,7 +105,17 @@ export function startParallelRun(
           const receipt = yield* deps.getCommandReceipt({
             commandId: parallelRunAttemptCommandId(input.runId, "start", group.index),
           });
-          if (Option.isNone(receipt)) continue;
+          if (Option.isNone(receipt)) {
+            if (thread.usageLimitRecoveryCancelledAt != null)
+              return yield* Effect.fail(new Error("This attempt was stopped. Start a new run."));
+            if (
+              thread.latestTurn ||
+              thread.envMode !== "worktree" ||
+              thread.branch !== branchForAttempt(group.index)
+            )
+              return yield* Effect.fail(changedAttempt());
+            continue;
+          }
           if (receipt.value.aggregateKind !== "thread" || receipt.value.aggregateId !== thread.id)
             return yield* Effect.fail(new Error("The attempt's recorded launch does not match."));
           if (receipt.value.status === "rejected")
@@ -164,9 +175,10 @@ export function startParallelRun(
           if (entry.code !== 0 || entry.stdout.trim() !== "tree")
             return yield* Effect.fail(missingSourceWorkspace());
         }
-        const branchForAttempt = (index: number) => `synara/parallel/${input.runId}/${index + 1}`;
         const requireMaterializedWorkspace = Effect.fnUntraced(function* (
           worktreePath: string,
+          index: number,
+          created: boolean,
           attachment?: { readonly registeredPath: string; readonly workingDirectory: string },
         ) {
           const [worktreeRoot, workingDirectory] = yield* Effect.all([
@@ -190,31 +202,58 @@ export function startParallelRun(
             .execute({
               cwd: workingDirectory,
               operation: "ParallelRuns.attemptWorkspace",
-              args: ["rev-parse", "--show-toplevel", "HEAD"],
+              args: ["rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD"],
               timeoutMs: 5_000,
             })
             .pipe(Effect.mapError(changedAttempt));
-          const [root, head] = stdout.trim().split(/\r?\n/u);
-          if (!root || head !== base) return yield* Effect.fail(changedAttempt());
+          const [root, gitDir, head] = stdout.trim().split(/\r?\n/u);
+          if (!root || !gitDir || head !== base) return yield* Effect.fail(changedAttempt());
           const gitWorktreeRoot = yield* physicalPath(root, changedAttempt);
-          if (!samePath(gitWorktreeRoot, worktreeRoot)) return yield* Effect.fail(changedAttempt());
+          if (!samePath(gitWorktreeRoot, worktreeRoot) || samePath(worktreeRoot, repositoryRoot))
+            return yield* Effect.fail(changedAttempt());
+          // The branch name alone cannot prove we created a checkout. Keep the
+          // marker in Git's per-worktree directory, outside the working tree.
+          const marker = path.join(gitDir, "synara-parallel-owner");
+          const owner = `${requestHash}:${index}`;
+          yield* Effect.tryPromise({
+            try: async () => {
+              if (created) await writeFile(marker, owner, { flag: "wx" });
+              else if ((await readFile(marker, "utf8")) !== owner) throw changedAttempt();
+            },
+            catch: changedAttempt,
+          });
+          const status = yield* deps.git.execute({
+            cwd: worktreeRoot,
+            operation: "ParallelRuns.verifyAttempt",
+            args: [
+              "status",
+              "--porcelain=v1",
+              "--branch",
+              "--untracked-files=normal",
+              "--ignore-submodules=none",
+            ],
+            timeoutMs: 5_000,
+          });
+          if (status.stdout.trim() !== `## ${branchForAttempt(index)}`)
+            return yield* Effect.fail(changedAttempt());
         });
         const branches = yield* deps.git.listBranches({ cwd });
         for (const thread of existing) {
           const worktreePath = thread.worktreePath;
           if (!worktreePath || admitted.has(thread.id)) continue;
-          const branch = branchForAttempt(threadIds.indexOf(thread.id));
+          const index = threadIds.indexOf(thread.id);
+          const branch = branchForAttempt(index);
           const registeredPath = branches.branches.find(
             (entry) => entry.name === branch,
           )?.worktreePath;
           if (!registeredPath) return yield* Effect.fail(changedAttempt());
-          yield* requireMaterializedWorkspace(worktreePath, {
+          yield* requireMaterializedWorkspace(worktreePath, index, false, {
             registeredPath,
             workingDirectory: thread.workingDirectory ?? worktreePath,
           });
         }
         // Persist the canonical batch before any Git mutation. A reload can
-        // recover even a crash between the first worktree and its association.
+        // recover marked worktrees even before their thread association.
         for (const [index, selection] of input.attempts.entries()) {
           if (existing.some((thread) => thread.id === threadIds[index])) continue;
           if (yield* deps.query.threadIdExistsIncludingDeleted(threadIds[index]!))
@@ -266,8 +305,6 @@ export function startParallelRun(
                   `The branch ${branch} exists without a worktree. Preserve it and start a new run.`,
                 ),
               );
-            const status = yield* deps.git.statusDetails(previous.worktreePath);
-            if (status.hasWorkingTreeChanges) return yield* Effect.fail(changedAttempt());
             worktreePath = previous.worktreePath;
           } else {
             worktreePath = (yield* deps.git.createWorktree({
@@ -277,7 +314,7 @@ export function startParallelRun(
               path: null,
             })).worktree.path;
           }
-          yield* requireMaterializedWorkspace(worktreePath);
+          yield* requireMaterializedWorkspace(worktreePath, index, !previous);
           yield* deps.dispatch({
             type: "thread.meta.update",
             commandId: parallelRunAttemptCommandId(input.runId, "attach", index),
@@ -292,6 +329,18 @@ export function startParallelRun(
     // Attempts run concurrently through the existing per-thread provider reactors.
     // Do not stop/delete earlier attempts if a later admission has an unknown outcome.
     const staged = yield* deps.query.getThreadShellsByIds(threadIds);
+    if (
+      staged.length !== threadIds.length ||
+      staged.some(
+        (thread) =>
+          !admitted.has(thread.id) &&
+          (thread.usageLimitRecoveryCancelledAt != null ||
+            thread.archivedAt ||
+            !thread.worktreePath ||
+            thread.parallelRun?.baseCommit !== baseCommit),
+      )
+    )
+      return yield* Effect.fail(changedAttempt());
     for (const [index, selection] of input.attempts.entries()) {
       const attempt = staged.find((thread) => thread.id === threadIds[index]);
       if (!attempt || attempt.archivedAt)

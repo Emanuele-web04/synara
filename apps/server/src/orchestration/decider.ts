@@ -133,10 +133,28 @@ const GROUP_CONTAINER_PROJECT_KIND_SET = new Set<ProjectKind>(["studio", "group"
 // use placeholder roots (e.g. the home dir) that legitimately coexist with real projects.
 const WORKSPACE_OWNING_PROJECT_KIND_SET = new Set<ProjectKind>(["project", "studio", "group"]);
 
-function validateSidechatExecutionAvailable(
-  command: Pick<OrchestrationCommand, "type">,
-  thread: Pick<OrchestrationThread, "sidechatExpiredAt">,
+function validateThreadExecutionAvailable(
+  command: OrchestrationCommand,
+  thread: OrchestrationThread,
 ) {
+  // A placeholder is visible before its worktree is attached. Only the batch
+  // admission path has checked the checkout and the original permissions.
+  const attempt = thread.parallelRun;
+  if (
+    attempt &&
+    !thread.latestTurn &&
+    !thread.latestUserMessageAt &&
+    thread.messages.length === 0 &&
+    (command.type !== "thread.turn.start" ||
+      command.commandId !== parallelRunAttemptCommandId(attempt.runId, "start", attempt.index))
+  ) {
+    return Effect.fail(
+      new OrchestrationCommandInvariantError({
+        commandType: command.type,
+        detail: "Finish launching the parallel run before sending work to this attempt.",
+      }),
+    );
+  }
   return isExpiredSidechat(thread)
     ? Effect.fail(
         new OrchestrationCommandInvariantError({
@@ -2108,6 +2126,24 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
+      const attempt = thread.parallelRun;
+      if (
+        attempt &&
+        !thread.latestTurn &&
+        command.commandId !== parallelRunAttemptCommandId(attempt.runId, "attach", attempt.index) &&
+        (command.envMode !== undefined ||
+          command.branch !== undefined ||
+          command.worktreePath !== undefined ||
+          command.workingDirectory !== undefined ||
+          command.associatedWorktreePath !== undefined ||
+          command.associatedWorktreeBranch !== undefined ||
+          command.associatedWorktreeRef !== undefined)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "An unfinished parallel attempt cannot change its workspace.",
+        });
+      }
       if (
         command.expectedModelSelection !== undefined &&
         !isDeepStrictEqual(thread.modelSelection, command.expectedModelSelection)
@@ -2228,6 +2264,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         },
       };
       if (!startsWithMessage) return metadataEvent;
+      yield* validateThreadExecutionAvailable(command, thread);
 
       // The engine has already materialized large objectives. The same bounded
       // reference is recorded in the message; no second raw-goal payload is sent.
@@ -2487,6 +2524,9 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command.commandId ===
           parallelRunAttemptCommandId(parallelRun.runId, "start", parallelRun.index) &&
         (targetThread.archivedAt != null ||
+          targetThread.usageLimitRecoveryCancelledAt != null ||
+          targetThread.latestTurn != null ||
+          targetThread.envMode !== "worktree" ||
           !targetThread.worktreePath ||
           targetThread.runtimeMode !== command.runtimeMode ||
           targetThread.interactionMode !== command.interactionMode ||
@@ -2497,7 +2537,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: "The unfinished parallel attempt changed. Preserve it and start a new run.",
         });
       }
-      yield* validateSidechatExecutionAvailable(command, targetThread);
+      yield* validateThreadExecutionAvailable(command, targetThread);
       const gatewayCompletion = command.gatewayCompletionPrecondition;
       // Stop and session-stop requests record this turn's cancellation. A stopped
       // session status alone is not one: idle provider runtimes are released routinely.
@@ -2948,7 +2988,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       if (threadHasCheckpointRevertInProgress(thread)) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
@@ -3099,7 +3139,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       yield* requireApprovalNotResponded({
         readModel,
         command,
@@ -3138,7 +3178,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       const answers = omitNullUserInputAnswers(command);
       return {
         ...withEventBase({
@@ -3271,7 +3311,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       if (threadHasCheckpointRevertInProgress(thread)) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
@@ -3398,7 +3438,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       return {
         ...withEventBase({
           aggregateKind: "thread",
@@ -3423,7 +3463,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
         command,
         threadId: command.threadId,
       });
-      yield* validateSidechatExecutionAvailable(command, thread);
+      yield* validateThreadExecutionAvailable(command, thread);
       if (command.resumePrecondition !== undefined) {
         const violation = threadResumePreconditionViolation(thread, command.resumePrecondition);
         if (violation !== null) {

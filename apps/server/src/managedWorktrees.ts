@@ -71,9 +71,13 @@ export function archivedWorktreeHasNoOtherOwners(input: {
       for (const thread of input.threads) {
         for (const recorded of [thread.worktreePath, thread.associatedWorktreePath]) {
           if (!recorded) continue;
-          if ((await canonicalizeRemovedPath(recorded)) !== target) continue;
-          if (thread.id !== input.threadId) return false;
-          targetOwnsPath = true;
+          const ownerPath = await canonicalizeRemovedPath(recorded);
+          if (ownerPath === target) {
+            if (thread.id !== input.threadId || thread.retainOnArchive) return false;
+            targetOwnsPath = true;
+          } else if (isManagedWorktreePath({ worktreesDir: target, worktreePath: ownerPath })) {
+            return false;
+          }
         }
       }
       return targetOwnsPath;
@@ -275,7 +279,17 @@ export function classifyManagedWorktreeRemovalCandidates(input: {
       !(thread.retainOnArchive && isArchivedOnlyManagedWorktreeThread(thread))
     )
       continue;
-    for (const worktreePath of canonicalThreadPaths(thread)) retainedPaths.add(worktreePath);
+    for (const worktreePath of canonicalThreadPaths(thread)) {
+      retainedPaths.add(worktreePath);
+      // Removing a parent directory would also discard a nested checkout.
+      for (
+        let parent = path.dirname(worktreePath);
+        parent !== path.dirname(parent);
+        parent = path.dirname(parent)
+      ) {
+        if (inventoryByPath.has(parent)) retainedPaths.add(parent);
+      }
+    }
   }
 
   const deletedCandidates: ManagedWorktreeRemovalCandidate[] = [];
