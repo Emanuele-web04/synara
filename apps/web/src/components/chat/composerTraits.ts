@@ -83,6 +83,7 @@ function primaryTraitSelectDescriptor(
     descriptors.find(
       (candidate): candidate is Extract<ProviderOptionDescriptor, { type: "select" }> =>
         candidate.type === "select" &&
+        candidate.role === undefined &&
         candidate.id !== "contextWindow" &&
         candidate.id !== "autoCompactWindow",
     );
@@ -182,7 +183,7 @@ function presentTraitDescriptor(
   const labelKey = TRAIT_LABEL_KEYS[descriptor.id];
   const label = labelKey ? translate(labelKey) : descriptor.label;
   if (descriptor.type !== "select") return { ...descriptor, label };
-  const isContext = descriptor.id === "contextWindow" || descriptor.id === "autoCompactWindow";
+  const isContext = descriptor.role === "context";
   return {
     ...descriptor,
     label,
@@ -254,11 +255,9 @@ export function getComposerTraitSelection(
         descriptor.role === "context" &&
         descriptor.id === "autoCompactWindow",
     ) ??
-      descriptors.find((descriptor) => descriptor.id === "autoCompactWindow") ??
       descriptors.find(
         (descriptor) => descriptor.type === "select" && descriptor.role === "context",
-      ) ??
-      descriptors.find((descriptor) => descriptor.id === "contextWindow"),
+      ),
   );
   const fastModeDescriptor = asBooleanDescriptor(
     descriptors.find((descriptor) => descriptor.id === "fastMode"),
@@ -466,11 +465,9 @@ export function planComposerEffortCycle(input: {
   const { selection } = input;
   if (selection.ultrathinkPromptControlled) return null;
   // Cycle only through real levels. Modes and presets stay in the menu.
-  const levels = selection.reasoningControl.levels;
-  if (levels.length < 2) return null;
-  const currentValue = selection.reasoningControl.activeLevelValue ?? selection.effort;
-  const currentIndex = levels.findIndex((level) => level.value === currentValue);
-  const nextLevel = levels[(currentIndex + 1) % levels.length];
+  const ladder = resolveComposerOrderedEffortLadder(selection);
+  if (!ladder) return null;
+  const nextLevel = ladder.levels[(ladder.index + 1) % ladder.levels.length];
   return nextLevel ? planComposerEffortChange({ ...input, value: nextLevel.value }) : null;
 }
 

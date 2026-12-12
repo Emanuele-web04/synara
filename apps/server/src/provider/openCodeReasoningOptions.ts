@@ -110,13 +110,18 @@ export function inferOpenCodeDefaultReasoningEffort(
   return undefined;
 }
 
+export function isOpenCodeVariantDisabled(value: unknown): boolean {
+  const variant = asRecord(value);
+  return variant?.disabled === true || variant?.enabled === false;
+}
+
 export function parseOpenCodeVariants(
   variants: Record<string, unknown>,
 ): OpenCodeReasoningDescriptor[] {
   const descriptors: OpenCodeReasoningDescriptor[] = [];
   for (const [value, raw] of Object.entries(variants)) {
     const variant = asRecord(raw);
-    if (!variant || !value.trim()) continue;
+    if (!variant || !value.trim() || isOpenCodeVariantDisabled(variant)) continue;
     const effort = readOpenCodeEffortSetting(variant);
     if (
       !effort &&
@@ -171,8 +176,6 @@ export function resolveOpenCodeVariantDefault(
 export function openCodeEffortOption({ effort, ...option }: OpenCodeReasoningDescriptor) {
   return {
     ...option,
-    ...(option.kind === "level" && effort && effort !== option.value
-      ? { apiEffortValue: effort }
-      : {}),
+    ...(effort && effort !== option.value ? { apiEffortValue: effort } : {}),
   };
 }

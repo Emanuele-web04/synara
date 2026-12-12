@@ -23,26 +23,6 @@ import {
 import { normalizeCursorModelVariantBaseId } from "../../cursorModelVariants";
 import { normalizeClaudeModelOptionSlug } from "../../providerModelOptions";
 
-function reasoningControlSourceFields(
-  controlSource: string | undefined,
-  apiEffortValue: string | undefined,
-): Partial<Pick<EffortOption, "controlSource" | "apiEffortValue">> {
-  switch (controlSource) {
-    case "api-effort":
-      return { controlSource: "api-effort" };
-    case "prompt-prefix":
-      return { controlSource: "prompt-prefix" };
-    case "model-variant":
-      return { controlSource: "model-variant" };
-    case "provider-setting":
-      return apiEffortValue
-        ? { controlSource: "provider-setting", apiEffortValue }
-        : { controlSource: "provider-setting" };
-    default:
-      return {};
-  }
-}
-
 function runtimeEffortLabel(value: string): string {
   switch (value) {
     case "none":
@@ -179,7 +159,8 @@ function runtimeEffortOption(
     ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
     ...(effort.kind ? { kind: effort.kind } : {}),
     ...(effort.rank !== undefined ? { rank: effort.rank } : {}),
-    ...reasoningControlSourceFields(effort.controlSource, effort.apiEffortValue),
+    ...(effort.controlSource ? { controlSource: effort.controlSource } : {}),
+    ...(effort.apiEffortValue ? { apiEffortValue: effort.apiEffortValue } : {}),
   };
 }
 

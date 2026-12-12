@@ -18,7 +18,10 @@ import type {
 } from "@opencode-ai/sdk/v2";
 import { reasoningValueSemantics } from "@synara/shared/model";
 import type { OpenCodeModelInventory } from "./OpenCodeDiscovery.ts";
-import { readOpenCodeEffortSetting } from "./openCodeReasoningOptions.ts";
+import {
+  isOpenCodeVariantDisabled,
+  readOpenCodeEffortSetting,
+} from "./openCodeReasoningOptions.ts";
 
 const nativeActions: Readonly<Record<string, string>> = {
   bash: "shell",
@@ -88,7 +91,9 @@ export function openCodeV2Inventory(
               variants: Object.fromEntries(
                 model.variants.map((variant) => [
                   variant.id,
-                  inventoryReasoningOptions(variant.settings),
+                  isOpenCodeVariantDisabled(variant) || isOpenCodeVariantDisabled(variant.settings)
+                    ? { disabled: true }
+                    : inventoryReasoningOptions(variant.settings),
                 ]),
               ),
             },

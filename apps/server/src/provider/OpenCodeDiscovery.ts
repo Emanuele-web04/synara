@@ -17,6 +17,7 @@ import {
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
   parseOpenCodeVariants,
+  isOpenCodeVariantDisabled,
   resolveOpenCodeVariantDefault,
   openCodeEffortOption,
   type OpenCodeReasoningDescriptor,
@@ -460,17 +461,16 @@ export function buildOpenCodeModelContextLimitMap(
 
 export function buildOpenCodeModelReasoningVariantMap(
   inventory: OpenCodeModelInventory,
-): ReadonlyMap<string, ReadonlyMap<string, string>> {
-  const variantsBySlug = new Map<string, ReadonlyMap<string, string>>();
+): ReadonlyMap<string, ReadonlyMap<string, string | null>> {
+  const variantsBySlug = new Map<string, ReadonlyMap<string, string | null>>();
   for (const provider of inventory.providerList.all) {
     for (const model of Object.values(provider.models)) {
       const { descriptors, defaultReasoningEffort } = resolveOpenCodeModelReasoningSupport(model);
-      if (descriptors.length === 0) continue;
 
       const defaultVariant =
         defaultReasoningEffort ?? inferOpenCodeDefaultReasoningEffort(provider.id, descriptors);
-      const variants = new Map(
-        descriptors.map((descriptor) => [descriptor.value, descriptor.value]),
+      const variants = new Map<string, string | null>(
+        descriptors.map((descriptor) => [descriptor.value, descriptor.value] as const),
       );
       for (const descriptor of descriptors) {
         const legacyValue = descriptor.effort;
@@ -484,7 +484,12 @@ export function buildOpenCodeModelReasoningVariantMap(
           variants.set(legacyValue, descriptor.value);
         }
       }
-      variantsBySlug.set(`${provider.id}/${model.id}`, variants);
+      // An explicit opt-out must also block already saved keys. Unknown keys
+      // still pass through when a host only advertises part of its catalog.
+      for (const [key, variant] of Object.entries(model.variants ?? {})) {
+        if (isOpenCodeVariantDisabled(variant)) variants.set(key, null);
+      }
+      if (variants.size > 0) variantsBySlug.set(`${provider.id}/${model.id}`, variants);
     }
   }
   return variantsBySlug;

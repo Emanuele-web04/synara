@@ -33,6 +33,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  Fiber,
   Layer,
   Option,
   Queue,
@@ -1543,9 +1544,10 @@ function resolveSessionModelVariant(
 ): string | undefined {
   const saved = requested?.trim();
   if (!saved || !model) return saved;
-  return (
-    metadata?.reasoningVariants.get(`${model.providerID}/${model.modelID}`)?.get(saved) ?? saved
-  );
+  const variant = metadata?.reasoningVariants
+    .get(`${model.providerID}/${model.modelID}`)
+    ?.get(saved);
+  return variant === null ? undefined : (variant ?? saved);
 }
 
 function buildOpenCodeThreadSnapshot(input: {
@@ -4991,7 +4993,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                         );
                     // Model metadata is optional. A slow discovery endpoint
                     // must not hold a usable session behind the startup deadline.
-                    yield* openCodeRuntime.loadOpenCodeInventory(client).pipe(
+                    const discovery = yield* openCodeRuntime.loadOpenCodeInventory(client).pipe(
                       Effect.map(sessionModelMetadata),
                       Effect.tap((metadata) =>
                         Effect.sync(() => {
@@ -5003,6 +5005,11 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       Effect.ignore,
                       Effect.forkIn(sessionScope, { startImmediately: true }),
                     );
+                    // Saved variants may be aliases or disabled. Give discovery a short
+                    // head start without blocking launch on an unresponsive host.
+                    if (initialParsedModel && initialVariant && !modelMetadata.current) {
+                      yield* Fiber.await(discovery).pipe(Effect.timeoutOption("100 millis"));
+                    }
                     const openCodeSessionId = yield* createSessionId;
 
                     return {

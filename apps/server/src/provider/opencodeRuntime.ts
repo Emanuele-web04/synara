@@ -65,6 +65,7 @@ import {
   inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
   parseOpenCodeVariants,
+  isOpenCodeVariantDisabled,
   resolveOpenCodeVariantDefault,
   openCodeEffortOption,
 } from "./openCodeReasoningOptions.ts";
@@ -240,7 +241,7 @@ export interface OpenCodeCliModelDescriptor {
     readonly description?: string;
     readonly kind?: "level" | "mode" | "preset";
     readonly rank?: number;
-    readonly effort?: string;
+    readonly apiEffortValue?: string;
   }>;
   readonly defaultReasoningEffort?: string;
   readonly contextWindowOptions?: ReadonlyArray<{
@@ -592,6 +593,7 @@ function parseOpenCodeCliModelJson(
     !Array.isArray(object.variants);
   const variantsObject = hasNormalizedVariants ? (object.variants as Record<string, unknown>) : {};
   const variants = Object.keys(variantsObject)
+    .filter((key) => !isOpenCodeVariantDisabled(variantsObject[key]))
     .map((variant) => variant.trim())
     .filter((variant) => variant.length > 0)
     .toSorted((left, right) => left.localeCompare(right));

@@ -629,7 +629,7 @@ const EMPTY_REASONING_CONTROL: ReasoningControlView = {
 function isReasoningSelect(
   descriptor: ProviderOptionDescriptor,
 ): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> {
-  return descriptor.type === "select";
+  return descriptor.type === "select" && descriptor.role !== "context";
 }
 
 /**
