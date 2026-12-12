@@ -152,3 +152,28 @@ export function resolveTranscriptSelectionActionLayout(input: {
     placement,
   };
 }
+
+// Markdown blockquote for a transcript selection, ready to reply under. Blank lines stay
+// inside the quote as bare `>` so a multi-paragraph selection remains one block. A selection
+// that crosses block boundaries (e.g. into a code block) can carry several blank lines in a
+// row; they collapse to one so the quote has no empty gaps.
+export function formatSelectionAsMarkdownQuote(text: string): string {
+  const quoted = text
+    .replace(/\r\n/g, "\n")
+    .trim()
+    .replace(/\n[^\S\n]*(?:\n[^\S\n]*)+\n/g, "\n\n")
+    .split("\n")
+    .map((line) => (line.trim().length > 0 ? `> ${line.trimEnd()}` : ">"))
+    .join("\n");
+  return `${quoted}\n\n`;
+}
+
+// Appends a quote block to the composer prompt, separated from existing text by a blank line.
+export function appendQuoteToPrompt(currentPrompt: string, text: string): string | null {
+  if (text.trim().length === 0) {
+    return null;
+  }
+  const quote = formatSelectionAsMarkdownQuote(text);
+  const existing = currentPrompt.trimEnd();
+  return existing.length === 0 ? quote : `${existing}\n\n${quote}`;
+}

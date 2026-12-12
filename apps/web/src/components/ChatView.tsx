@@ -532,6 +532,7 @@ import { useComposerVoiceController } from "./chat/useComposerVoiceController";
 import { useStopBackgroundTask } from "./chat/useThreadBackgroundTasks";
 import { useThreadErrorToast } from "./chat/useThreadErrorToast";
 import { useTranscriptAssistantSelectionAction } from "./chat/useTranscriptAssistantSelectionAction";
+import { appendQuoteToPrompt } from "./chat/chatSelectionActions";
 import {
   COMPOSER_FOOTER_MODEL_LABEL_TIER,
   COMPOSER_MODEL_LABEL_MIN_VISIBLE_WIDTH_PX,
@@ -3351,6 +3352,21 @@ export default function ChatView({
     },
     [promptRef, setComposerCursor, setComposerTrigger, scheduleComposerFocus, setPrompt],
   );
+  const insertQuoteIntoComposer = useCallback(
+    (text: string) => {
+      const nextPrompt = appendQuoteToPrompt(promptRef.current, text);
+      if (!nextPrompt) {
+        return false;
+      }
+
+      promptRef.current = nextPrompt;
+      setPrompt(nextPrompt);
+      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+      setComposerTrigger(null);
+      return true;
+    },
+    [promptRef, setComposerCursor, setComposerTrigger, setPrompt],
+  );
   const {
     isVoiceRecording,
     isVoiceStarting,
@@ -3771,6 +3787,7 @@ export default function ChatView({
   const {
     pendingTranscriptSelectionAction,
     commitTranscriptAssistantSelection,
+    replyWithTranscriptSelection,
     dismissTranscriptSelectionAction,
     onMessagesClickCapture,
     onMessagesMouseUp,
@@ -3796,6 +3813,7 @@ export default function ChatView({
     addComposerAssistantSelectionToDraft,
     canReferenceAssistantSelection: (selection) =>
       !isPendingSetupBubbleId(MessageId.makeUnsafe(selection.assistantMessageId)),
+    insertQuoteIntoComposer,
     scheduleComposerFocus,
     onMessagesClickCaptureBase,
     onMessagesPointerCancelBase,
@@ -7909,6 +7927,7 @@ export default function ChatView({
           canAddToSide={isServerThread && !isSidechatThread(activeThread)}
           onDismiss={dismissTranscriptSelectionAction}
           onAddToChat={commitTranscriptAssistantSelection}
+          onReply={replyWithTranscriptSelection}
           onAddToSide={(selection) =>
             addSelectionToSide({
               selection,
