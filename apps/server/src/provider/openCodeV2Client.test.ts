@@ -317,7 +317,9 @@ describe("OpenCode V2 client boundary", () => {
     const inventory = (await server.client.provider.list()).data!;
 
     expect(inventory.connected).toEqual(["local"]);
-    expect(inventory.all[0]!.models.model?.variants).toEqual({ high: {} });
+    expect(inventory.all[0]!.models.model?.variants).toEqual({
+      high: { reasoningEffort: "high" },
+    });
     expect(server.calls.filter((call) => call.path === "/api/model").length).toBeGreaterThanOrEqual(
       3,
     );
@@ -340,7 +342,10 @@ describe("OpenCode V2 client boundary", () => {
 
     expect(inventory.connected).toEqual(["acme"]);
     expect(inventory.all.map((provider) => provider.id)).toEqual(["acme"]);
-    expect(inventory.all[0]!.models.configured?.variants).toEqual({ none: {}, low: {} });
+    expect(inventory.all[0]!.models.configured?.variants).toEqual({
+      none: { reasoningEffort: "none" },
+      low: { reasoningEffort: "low" },
+    });
   });
 
   it("keeps polling when variants change under an existing provider", async () => {
@@ -354,7 +359,10 @@ describe("OpenCode V2 client boundary", () => {
 
     const inventory = (await server.client.provider.list()).data!;
 
-    expect(inventory.all[0]?.models.model?.variants).toEqual({ low: {}, high: {} });
+    expect(inventory.all[0]?.models.model?.variants).toEqual({
+      low: { reasoningEffort: "low" },
+      high: { reasoningEffort: "high" },
+    });
   });
 
   it("reads a healthy external catalog without a startup wait", async () => {
@@ -363,7 +371,9 @@ describe("OpenCode V2 client boundary", () => {
       signal: AbortSignal.timeout(1_000),
     });
 
-    expect(data.data?.all[0]?.models.model?.variants).toEqual({ high: {} });
+    expect(data.data?.all[0]?.models.model?.variants).toEqual({
+      high: { reasoningEffort: "high" },
+    });
   });
 
   it("accepts explicitly disabled external models as an authoritative empty catalog", async () => {
@@ -409,7 +419,7 @@ describe("OpenCode V2 client boundary", () => {
 
     expect(
       inventory.all.find((provider) => provider.id === "acme")?.models.model?.variants,
-    ).toEqual({ high: {} });
+    ).toEqual({ high: { reasoningEffort: "high" } });
   });
 
   it("keeps child session pagination scoped to its parent", async () => {
@@ -502,7 +512,7 @@ describe("OpenCode V2 client boundary", () => {
       sessionID: session.id,
       agent: "plan",
       model: { providerID: "local", modelID: "model" },
-      variant: "high",
+      variant: "provider-balanced",
       parts: [
         { type: "text", text: "Hello" },
         { type: "file", mime: "image/png", url: "data:image/png;base64,aGVsbG8=" },
@@ -514,6 +524,9 @@ describe("OpenCode V2 client boundary", () => {
       "/api/session/ses_root/model",
       "/api/session/ses_root/prompt",
     ]);
+    expect(calls.find((call) => call.path === "/api/session/ses_root/model")?.body).toMatchObject({
+      model: { providerID: "local", id: "model", variant: "provider-balanced" },
+    });
     expect(calls.at(-1)?.body).toMatchObject({
       text: "Hello",
       delivery: "steer",

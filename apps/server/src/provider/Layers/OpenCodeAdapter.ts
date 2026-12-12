@@ -33,6 +33,7 @@ import {
   Deferred,
   Effect,
   Exit,
+  Fiber,
   Layer,
   Option,
   Queue,
@@ -118,6 +119,7 @@ import {
 } from "../openCodeBackgroundTasks.ts";
 import {
   buildOpenCodeModelContextLimitMap,
+  buildOpenCodeModelReasoningVariantMap,
   emptyOpenCodeModelInventory,
   flattenOpenCodeAgents,
   flattenOpenCodeCommands,
@@ -129,7 +131,11 @@ import {
 } from "../OpenCodeDiscovery.ts";
 import { nonNegativeFiniteNumber, nonNegativeInteger, positiveInteger } from "../tokenUsage.ts";
 import type { NormalizedOpenCodeEvent } from "../openCodeV2Messages.ts";
-import { isOpenCodeV2Client, openCodeV2ExecutionOutcome } from "../openCodeV2Client.ts";
+import {
+  allowsUnlistedOpenCodeVariants,
+  isOpenCodeV2Client,
+  openCodeV2ExecutionOutcome,
+} from "../openCodeV2Client.ts";
 
 export { flattenOpenCodeCliModels, flattenOpenCodeModels, resolvePreferredOpenCodeModelProviders };
 
@@ -308,7 +314,7 @@ interface OpenCodeSessionContext extends OpenCodeMessageState<Part> {
     readonly providerParentThreadId: string;
   };
   readonly subagentRoot?: OpenCodeSessionContext;
-  readonly modelContextLimitBySlug: Map<string, number>;
+  readonly modelMetadata: { current?: OpenCodeSessionModelMetadata };
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   lastEmittedTokenUsageKey: string | undefined;
   latestTurnCostUsd: number | undefined;
@@ -1526,14 +1532,28 @@ function buildOpenCodeTokenUsageKey(input: {
   ].join(":");
 }
 
-function replaceModelContextLimits(
-  context: OpenCodeSessionContext,
-  limits: ReadonlyMap<string, number>,
-): void {
-  context.modelContextLimitBySlug.clear();
-  for (const [slug, limit] of limits) {
-    context.modelContextLimitBySlug.set(slug, limit);
-  }
+function sessionModelMetadata(inventory: OpenCodeInventory) {
+  return {
+    contextLimits: buildOpenCodeModelContextLimitMap(inventory),
+    reasoningVariants: buildOpenCodeModelReasoningVariantMap(inventory),
+  };
+}
+
+type OpenCodeSessionModelMetadata = ReturnType<typeof sessionModelMetadata>;
+
+function resolveSessionModelVariant(
+  client: OpencodeClient,
+  metadata: OpenCodeSessionModelMetadata | undefined,
+  model: ReturnType<typeof parseOpenCodeModelSlug>,
+  requested: string | undefined,
+): string | undefined {
+  const saved = requested?.trim();
+  if (!saved || !model) return undefined;
+  const variant = metadata?.reasoningVariants
+    .get(`${model.providerID}/${model.modelID}`)
+    ?.get(saved);
+  if (variant !== undefined) return variant ?? undefined;
+  return allowsUnlistedOpenCodeVariants(client) ? saved : undefined;
 }
 
 function buildOpenCodeThreadSnapshot(input: {
@@ -2789,7 +2809,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
         const selectedModel = context.session.model;
         const maxTokens =
           selectedModel !== undefined
-            ? context.modelContextLimitBySlug.get(selectedModel)
+            ? context.modelMetadata.current?.contextLimits.get(selectedModel)
             : undefined;
         const normalizedUsage = normalizeOpenCodeTokenUsage(
           (input.assistantEntry.info as Partial<AssistantMessage>).tokens,
@@ -3328,7 +3348,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
               const selectedModel = context.session.model;
               const maxTokens =
                 selectedModel !== undefined
-                  ? context.modelContextLimitBySlug.get(selectedModel)
+                  ? context.modelMetadata.current?.contextLimits.get(selectedModel)
                   : undefined;
               const normalizedUsage = normalizeOpenCodeTokenUsage(
                 assistantMessage.tokens,
@@ -4175,7 +4195,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
             const selectedModel = context.session.model;
             const maxTokens =
               selectedModel !== undefined
-                ? context.modelContextLimitBySlug.get(selectedModel)
+                ? context.modelMetadata.current?.contextLimits.get(selectedModel)
                 : undefined;
             const normalizedUsage = normalizeOpenCodeTokenUsage(event.properties.tokens, maxTokens);
             if (normalizedUsage !== undefined) {
@@ -4884,6 +4904,9 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                     const client = openCodeRuntime.createOpenCodeSdkClient({
                       baseUrl: server.url,
                       ...(server.external ? { external: true } : {}),
+                      ...(initialParsedModel && initialVariant
+                        ? { sessionModel: initialParsedModel }
+                        : {}),
                       directory,
                       cliSpec: adapterConfig.cliSpec,
                       ...(clientServerPassword ? { serverPassword: clientServerPassword } : {}),
@@ -4920,6 +4943,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                         ),
                       );
                     }
+                    const modelMetadata: OpenCodeSessionContext["modelMetadata"] = {};
                     const createSessionId = resumedSessionId
                       ? // A resumed provider may still be executing an interrupted Plan turn.
                         // Install the read-only ruleset until Synara dispatches a new turn with a
@@ -4940,13 +4964,19 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                           Effect.as(resumedSessionId),
                         )
                       : runOpenCodeSdk("session.create", () => {
+                          const variant = resolveSessionModelVariant(
+                            client,
+                            modelMetadata.current,
+                            initialParsedModel,
+                            initialVariant,
+                          );
                           const sessionCreateInput = {
                             ...(initialParsedModel
                               ? {
                                   model: {
                                     providerID: initialParsedModel.providerID,
                                     id: initialParsedModel.modelID,
-                                    ...(initialVariant ? { variant: initialVariant } : {}),
+                                    ...(variant ? { variant } : {}),
                                   },
                                 }
                               : {}),
@@ -4971,23 +5001,27 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                                 ),
                           ),
                         );
-                    const modelContextLimitBySlug = new Map<string, number>();
-                    // Context metadata is optional. A slow discovery endpoint
+                    // Model metadata is optional. A slow discovery endpoint
                     // must not hold a usable session behind the startup deadline.
-                    yield* openCodeRuntime.loadOpenCodeInventory(client).pipe(
-                      Effect.map(buildOpenCodeModelContextLimitMap),
-                      Effect.timeoutOption("10 seconds"),
-                      Effect.map(Option.getOrElse(() => new Map<string, number>())),
-                      Effect.catchCause(() => Effect.succeed(new Map<string, number>())),
-                      Effect.tap((limits) =>
-                        Effect.sync(() => {
-                          for (const [slug, limit] of limits) {
-                            modelContextLimitBySlug.set(slug, limit);
-                          }
-                        }),
-                      ),
-                      Effect.forkIn(sessionScope),
-                    );
+                    const discovery = yield* openCodeRuntime
+                      .loadOpenCodeInventory(client, { modelsOnly: true })
+                      .pipe(
+                        Effect.map(sessionModelMetadata),
+                        Effect.tap((metadata) =>
+                          Effect.sync(() => {
+                            // An explicit discovery may have refreshed this session already.
+                            modelMetadata.current ??= metadata;
+                          }),
+                        ),
+                        Effect.timeoutOption("10 seconds"),
+                        Effect.ignore,
+                        Effect.forkIn(sessionScope, { startImmediately: true }),
+                      );
+                    // Saved variants may be aliases or disabled. Give discovery a short
+                    // head start without blocking launch on an unresponsive host.
+                    if (initialParsedModel && initialVariant && !modelMetadata.current) {
+                      yield* Fiber.await(discovery).pipe(Effect.timeoutOption("100 millis"));
+                    }
                     const openCodeSessionId = yield* createSessionId;
 
                     return {
@@ -4995,7 +5029,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                       server,
                       client,
                       openCodeSessionId,
-                      modelContextLimitBySlug,
+                      modelMetadata,
                       gatewayControlAvailable,
                     };
                   }).pipe(Effect.provideService(Scope.Scope, sessionScope)),
@@ -5134,7 +5168,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                   backgroundTaskIdAliases: new Map(),
                   toolInputByCallId: new Map(),
                   subagentSessions: new Map(),
-                  modelContextLimitBySlug: started.modelContextLimitBySlug,
+                  modelMetadata: started.modelMetadata,
                   lastKnownTokenUsage: undefined,
                   lastEmittedTokenUsageKey: undefined,
                   latestTurnCostUsd: undefined,
@@ -5286,14 +5320,17 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
           input.modelSelection?.provider === provider
             ? input.modelSelection.options?.agent
             : undefined;
-        const variant =
-          input.modelSelection?.provider === provider
-            ? input.modelSelection.options?.variant
-            : undefined;
-
         const interactionMode = input.interactionMode ?? "default";
         const permissionInteractionMode = interactionMode === "plan" ? "plan" : "default";
         yield* applyPermissionInteractionMode(context, permissionInteractionMode);
+        const variant = resolveSessionModelVariant(
+          context.client,
+          context.modelMetadata.current,
+          parsedModel,
+          input.modelSelection?.provider === provider
+            ? input.modelSelection.options?.variant
+            : undefined,
+        );
 
         context.activeTurnId = turnId;
         context.allowNativeContinuation = true;
@@ -6054,10 +6091,7 @@ export function makeOpenCodeAdapterLive(options?: OpenCodeAdapterLiveOptions) {
                 .loadOpenCodeInventory(client)
                 .pipe(Effect.mapError(toAdapterRequestError));
               if (activeContext) {
-                replaceModelContextLimits(
-                  activeContext,
-                  buildOpenCodeModelContextLimitMap(inventory),
-                );
+                activeContext.modelMetadata.current = sessionModelMetadata(inventory);
               }
               const credentialProviderIDs =
                 yield* openCodeRuntime.loadOpenCodeCredentialProviderIDs(
