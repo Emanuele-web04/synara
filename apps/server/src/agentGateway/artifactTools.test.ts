@@ -5,6 +5,12 @@ import { EventId, ThreadId, TurnId, type OrchestrationThreadActivity } from "@sy
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactAccess, handleArtifactRequest } from "../artifacts";
+import {
+  artifactDeviceAllowed,
+  artifactDeviceForSession,
+  bindArtifactDevice,
+  CurrentArtifactDevice,
+} from "../artifactSessions";
 import { readInlineVisual } from "../inlineVisualStore";
 import { registerProEntitlement } from "../proEntitlementRegistry";
 import { makeArtifactTools, convertLocalWebsite } from "./artifactTools";
@@ -117,6 +123,29 @@ function fixture() {
 }
 
 describe("private artifact revisions", () => {
+  it("binds artifact permissions to the verified device, account and current scope", async () => {
+    const allowed = (scope: string, grant?: () => boolean) =>
+      Effect.runPromise(
+        artifactDeviceAllowed(scope).pipe(Effect.provideService(CurrentArtifactDevice, grant)),
+      );
+    const scope = artifactAccess().scope;
+    expect(await allowed(scope)).toBe(false);
+    bindArtifactDevice("unrelated", "other")();
+    expect(artifactDeviceForSession("unrelated")).toBeUndefined();
+    const revoke = bindArtifactDevice("verified", userId);
+    const grant = artifactDeviceForSession("verified");
+    try {
+      expect(await allowed(scope, grant)).toBe(true);
+      expect(await allowed("stale", grant)).toBe(false);
+      userId = "other";
+      expect(await allowed(artifactAccess().scope, grant)).toBe(false);
+      userId = "creator";
+      expect(await allowed(scope, grant)).toBe(false);
+    } finally {
+      revoke();
+    }
+    expect(await allowed(artifactAccess().scope, grant)).toBe(false);
+  });
   it("keeps local websites free, preserves the original and requires Alto for an explicit conversion", async () => {
     const f = fixture();
     pro = false;
@@ -138,12 +167,13 @@ describe("private artifact revisions", () => {
         convertLocalWebsite(f.inputs, { ...request, threadId: ThreadId.makeUnsafe("elsewhere") }),
       ),
     ).rejects.toThrow();
-    await convert();
-    await convert();
+    const result = await convert();
+    await expect(convert()).resolves.toEqual(result);
     expect(f.activities).toHaveLength(2);
     expect(f.activities[1]?.payload).toMatchObject({
       format: "artifact",
       converted: true,
+      visualId: result.revision,
       artifactId: request.artifactId,
     });
     expect(await readInlineVisual({ attachmentsDir, threadId, visualId: request.revision })).toBe(

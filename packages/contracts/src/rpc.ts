@@ -481,6 +481,8 @@ import {
   ServerLifecycleStreamEvent,
   ServerGetSettingsResult,
   ServerKeepAwakeUpdatedPayload,
+  ServerPreviewWebsiteInput,
+  ServerPreviewWebsiteResult,
   ServerListLocalServersResult,
   ServerListWorktreesResult,
   ServerProviderUpdateError,
@@ -1720,6 +1722,12 @@ export const WsServerListWorktreesRpc = Rpc.make(WS_METHODS.serverListWorktrees,
   error: WsRpcError,
 });
 
+export const WsServerPreviewWebsiteRpc = Rpc.make(WS_METHODS.serverPreviewWebsite, {
+  payload: ServerPreviewWebsiteInput,
+  success: ServerPreviewWebsiteResult,
+  error: WsRpcError,
+});
+
 export const WsServerListLocalServersRpc = Rpc.make(WS_METHODS.serverListLocalServers, {
   payload: Schema.Struct({}),
   success: ServerListLocalServersResult,
@@ -2763,6 +2771,7 @@ export type WsFeatureRpc =
   | typeof WsServerDisconnectMcpConnectorRpc
   | typeof WsServerGetMcpConnectorSetupRpc
   | typeof WsServerListWorktreesRpc
+  | typeof WsServerPreviewWebsiteRpc
   | typeof WsServerListLocalServersRpc
   | typeof WsServerStopLocalServerRpc
   | typeof WsServerGetProviderUsageSnapshotRpc
@@ -3005,6 +3014,7 @@ const wsApplicationRpcGroup = RpcGroup.make(
   WsServerDisconnectMcpConnectorRpc,
   WsServerGetMcpConnectorSetupRpc,
   WsServerListWorktreesRpc,
+  WsServerPreviewWebsiteRpc,
   WsServerListLocalServersRpc,
   WsServerStopLocalServerRpc,
   WsServerGetProviderUsageSnapshotRpc,

@@ -41,10 +41,12 @@ export const ArtifactRequest = Schema.Struct({
   threadId: ThreadId,
   artifactId: ArtifactId,
   revision: InlineVisualId,
+  scope: Schema.optional(Schema.String),
   action: Schema.Literals(["preview", "status", "publish", "revoke", "convert", "export"]),
 });
 export type ArtifactRequest = typeof ArtifactRequest.Type;
 export const ArtifactResult = Schema.Struct({
+  revision: Schema.optional(InlineVisualId),
   html: Schema.optional(Schema.String),
   publication: Schema.optional(Schema.NullOr(ArtifactPublication)),
 });

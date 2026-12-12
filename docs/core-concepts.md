@@ -345,6 +345,20 @@ Edits stay private until you choose **Update public page**, which keeps the link
 Revoke before deleting the chat, since deleting a local draft leaves the public
 snapshot online and removes the chat’s sharing controls.
 
+On a paired iPhone, **Open** shows the local website full screen. A local
+pairing can preview websites without Alto. Managing private Artifacts and
+links requires a verified Remote connection for the creator’s account.
+The computer checks the current account and subscription before publishing.
+**Comment** adds a proposed edit to the composer for review.
+
+For development, choose **Preview website** in the chat menu or tap an HTTP
+localhost link with an explicit port. The paired computer must be online and
+the listener must run inside the chat’s project or worktree. This preview
+supports read-only HTTP requests for the selected server, up to 3 MiB per
+resource. Use **Reload** after edits. Redirects, cookies, external assets,
+WebSockets and form submissions are unavailable. A live server is never
+published. To share a result, ask for a self-contained website in chat.
+
 If Alto expires, signed-in creators can still open and export their local copy
 and revoke a link. Editing an Artifact, commenting and publishing require Alto.
 Public hosting pauses after the renewal grace period and resumes when the

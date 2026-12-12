@@ -199,7 +199,7 @@ export function convertLocalWebsite(input: VisualInputs, request: ArtifactReques
       source: local.source.trim(),
     };
     if (!Schema.is(ArtifactSource)(draft)) return yield* Effect.fail(new Error("Invalid website."));
-    yield* storeDraft(input, {
+    const result = yield* storeDraft(input, {
       owner,
       threadId,
       turnId: local.turnId,
@@ -207,7 +207,7 @@ export function convertLocalWebsite(input: VisualInputs, request: ArtifactReques
       converted: true,
       assertActive: () => Effect.void,
     });
-    return {};
+    return { revision: result.revision };
   });
 }
 

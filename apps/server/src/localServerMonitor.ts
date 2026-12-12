@@ -138,7 +138,10 @@ function execFileText(command: string, args: readonly string[]): Promise<string>
       [...args],
       { encoding: "utf8", maxBuffer: PROCESS_OUTPUT_MAX_BUFFER_BYTES },
       (error, stdout) => {
-        if (error) {
+        // lsof returns 1 for a batch when even one process has gone away or
+        // is inaccessible. Preserve only the cwd records it actually returned.
+        const partialCwds = command === "lsof" && args.includes("cwd") && error?.code === 1;
+        if (error && !partialCwds) {
           reject(error);
           return;
         }
@@ -969,13 +972,23 @@ export function buildLocalServerProcesses(
   );
 }
 
-async function scanLocalServers(): Promise<ServerLocalServerProcess[]> {
+export async function scanLocalServers(options?: {
+  requireListenerCwd: boolean;
+}): Promise<ServerLocalServerProcess[]> {
   const listeners = await readLsofListeners();
   const pids = [...new Set(listeners.map((listener) => listener.pid))];
   const processInfoByPid = await readProcessInfoWithAncestors(pids);
   // Resolve cwd across the full lineage so a generic port-holding child can fall
   // back to its dev-tool parent's directory (cwd is inherited across fork/exec).
   const cwdByPid = await readProcessCwdBatch([...new Set([...pids, ...processInfoByPid.keys()])]);
+  // An ancestor is useful for display, but cannot establish project ownership.
+  if (options?.requireListenerCwd) {
+    return buildLocalServerProcesses(
+      listeners.filter(({ pid }) => cwdByPid.has(pid)),
+      processInfoByPid,
+      cwdByPid,
+    );
+  }
   return buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
 }
 

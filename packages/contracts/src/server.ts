@@ -239,6 +239,7 @@ export type ServerDesignCanvasAccess = typeof ServerDesignCanvasAccess.Type;
 
 /** Opaque per-session cache scope. A switch between two subscribers also clears the preview. */
 export const ServerArtifactAccess = Schema.Struct({
+  canManage: Schema.optional(Schema.Boolean),
   signedIn: Schema.optional(Schema.Boolean),
   access: Schema.Literals(["granted", "locked"]),
   scope: Schema.String,
@@ -414,6 +415,29 @@ export const ServerLocalServerProcess = Schema.Struct({
   stopDisabledReason: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
 });
 export type ServerLocalServerProcess = typeof ServerLocalServerProcess.Type;
+
+// Read-only paired preview. Only paths on a project-owned development
+// listener are accepted. Omit the resource to list that chat's listeners.
+export const ServerPreviewWebsiteInput = Schema.Struct({
+  threadId: ThreadId,
+  resource: Schema.optional(
+    Schema.Struct({
+      pid: PositiveInt,
+      port: PositiveInt.check(Schema.isLessThanOrEqualTo(65535)),
+      path: Schema.String.check(Schema.isMaxLength(8192)),
+    }),
+  ),
+});
+export type ServerPreviewWebsiteInput = typeof ServerPreviewWebsiteInput.Type;
+export const ServerPreviewWebsiteResult = Schema.Struct({
+  servers: Schema.optional(
+    Schema.Array(Schema.Struct({ pid: PositiveInt, port: PositiveInt, name: Schema.String })),
+  ),
+  response: Schema.optional(
+    Schema.Struct({ status: PositiveInt, contentType: Schema.String, base64: Schema.String }),
+  ),
+});
+export type ServerPreviewWebsiteResult = typeof ServerPreviewWebsiteResult.Type;
 
 export const ServerListLocalServersResult = Schema.Struct({
   generatedAt: IsoDateTime,

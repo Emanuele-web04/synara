@@ -8,6 +8,12 @@ import {
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
 import { convertLocalWebsite } from "./agentGateway/artifactTools";
 import { makeVisualInputs } from "./agentGateway/visualInputs";
+import {
+  artifactDeviceForSession,
+  artifactDeviceAllowed,
+  hasArtifactDevice,
+} from "./artifactSessions";
+import { previewWebsite } from "./websitePreview";
 import { artifactAccess, handleArtifactRequest } from "./artifacts";
 import { onProEntitlementChange } from "./proEntitlementRegistry";
 import { designCanvasAccess } from "./designCanvasAccess";
@@ -1244,8 +1250,20 @@ const makeWsRpcHandlersLayer = () =>
             ),
           ),
           designCanvas: designCanvasAccess(),
-          artifacts: artifactAccess(),
+          artifacts: { ...artifactAccess(), canManage: yield* hasArtifactDevice },
         };
+      });
+
+      const previewThreadWorkspace = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const thread = yield* projectionReadModelQuery.getThreadShellById(threadId);
+        if (Option.isNone(thread)) {
+          return yield* new WsRpcError({ message: "Preview thread was not found." });
+        }
+        const project = yield* projectionReadModelQuery.getProjectShellById(thread.value.projectId);
+        return resolveThreadWorkspaceCwd({
+          thread: thread.value,
+          projects: Option.isSome(project) ? [project.value] : [],
+        });
       });
 
       const refreshGitStatusAfter = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
@@ -1950,7 +1968,8 @@ const makeWsRpcHandlersLayer = () =>
             "Failed to load full thread diff",
           ),
         [ORCHESTRATION_WS_METHODS.artifact]: (input) =>
-          requireOwnerRole.pipe(
+          artifactDeviceAllowed(input.scope).pipe(
+            Effect.flatMap((allowed) => (allowed ? Effect.void : requireOwnerRole)),
             Effect.flatMap(() =>
               input.action === "convert"
                 ? rpcEffect(
@@ -2354,17 +2373,7 @@ const makeWsRpcHandlersLayer = () =>
               }
               let workspaceCwd = input.cwd;
               if (input.threadId !== undefined) {
-                const thread = yield* projectionReadModelQuery.getThreadShellById(input.threadId);
-                if (Option.isNone(thread)) {
-                  return yield* new WsRpcError({ message: "Preview thread was not found." });
-                }
-                const project = yield* projectionReadModelQuery.getProjectShellById(
-                  thread.value.projectId,
-                );
-                workspaceCwd = resolveThreadWorkspaceCwd({
-                  thread: thread.value,
-                  projects: Option.isSome(project) ? [project.value] : [],
-                });
+                workspaceCwd = yield* previewThreadWorkspace(input.threadId);
               }
               if (!workspaceCwd) {
                 return yield* new WsRpcError({
@@ -3033,6 +3042,23 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             pruneManagedWorktrees.pipe(Effect.map((worktrees) => ({ worktrees }))),
             "Failed to list managed worktrees",
+          ),
+        [WS_METHODS.serverPreviewWebsite]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const cwd = yield* previewThreadWorkspace(input.threadId);
+              if (!cwd)
+                return yield* new WsRpcError({ message: "This chat has no preview workspace." });
+              return yield* Effect.tryPromise({
+                try: (signal) => previewWebsite(cwd, input.resource, signal),
+                catch: () =>
+                  new WsRpcError({
+                    message: "This development server is unavailable for this chat.",
+                    retryable: false,
+                  }),
+              });
+            }),
+            "Unable to preview website",
           ),
         [WS_METHODS.serverListLocalServers]: () =>
           rpcEffect(
@@ -4321,6 +4347,7 @@ export function makeWebsocketRpcRouteLayer<R>(
             runWithConnectionSession(request, {
               role: authenticatedSession.role,
               attachmentPrincipal,
+              artifactDevice: artifactDeviceForSession(authenticatedSession.sessionId),
               desktopUpdateAuthority: desktopUpdateAuthorityForSession(
                 authenticatedSession.sessionId,
                 authenticatedSession.role,
