@@ -130,23 +130,23 @@ export function createBinaryFrameSource<Frame>(
   socket.binaryType = "arraybuffer";
 
   const now = options.now ?? (() => Date.now());
-  let closed = false;
-  let open = false;
+  // A pre-open gap needs one keyframe on open. Closing either end discards that
+  // intent permanently, even if a late open arrives during reconnect.
+  let phase: "connecting" | "resync-pending" | "open" | "closed" = "connecting";
   let lastResyncAt: number | null = null;
-  // A gap can be detected before the socket finishes opening (the first frames
-  // of a fresh connection). Remember the intent and send it on open rather than
-  // dropping it, or the canvas waits for the server's next natural keyframe.
-  let resyncPending = false;
 
   const reset = (reason: FrameSourceResetReason) => {
-    if (closed) return;
+    if (phase === "closed") return;
+    if (reason === "closed") phase = "closed";
     options.handlers.onReset(reason);
   };
 
-  const sendResync = (): boolean => {
-    if (closed) return false;
+  const sendJson = (payload: unknown): boolean => {
+    if (phase !== "open") return false;
+    // A browser can silently discard sends after closing starts.
+    if (socket.readyState !== undefined && socket.readyState !== WebSocket.OPEN) return false;
     try {
-      socket.send(JSON.stringify({ type: options.resyncMessage }));
+      socket.send(JSON.stringify(payload));
       return true;
     } catch {
       // A socket that dropped between the readyState check and the send; the
@@ -155,15 +155,17 @@ export function createBinaryFrameSource<Frame>(
     }
   };
 
+  const sendResync = () => sendJson({ type: options.resyncMessage });
+
   socket.addEventListener("open", (() => {
-    open = true;
-    if (!resyncPending) return;
-    resyncPending = false;
-    sendResync();
+    if (phase === "closed") return;
+    const pending = phase === "resync-pending";
+    phase = "open";
+    if (pending) sendResync();
   }) as (event: never) => void);
 
   socket.addEventListener("message", ((event: { data: unknown }) => {
-    if (closed) return;
+    if (phase === "closed") return;
     if (typeof event.data === "string") {
       options.handlers.onText?.(event.data);
       return;
@@ -187,31 +189,22 @@ export function createBinaryFrameSource<Frame>(
 
   return {
     requestResync: () => {
-      if (closed) return false;
+      if (phase === "closed") return false;
       const at = now();
       if (lastResyncAt !== null && at - lastResyncAt < options.resyncCooldownMs) {
         return false;
       }
       lastResyncAt = at;
-      if (!open) {
-        resyncPending = true;
+      if (phase !== "open") {
+        phase = "resync-pending";
         return false;
       }
       return sendResync();
     },
-    sendJson: (payload: unknown) => {
-      if (closed || !open) return false;
-      try {
-        socket.send(JSON.stringify(payload));
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    sendJson,
     close: () => {
-      if (closed) return;
-      closed = true;
-      resyncPending = false;
+      if (phase === "closed") return;
+      phase = "closed";
       try {
         socket.close();
       } catch {

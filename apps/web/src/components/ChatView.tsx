@@ -808,6 +808,7 @@ export default function ChatView({
   const isEditorRail = presentationMode === "editor";
   const environmentEnabled = !isEditorRail && !hideHeader;
   const isInactiveSplitPane = surfaceMode === "split" && !isFocusedPane;
+  const draftState = useChatComposerDraft({ threadId });
   const {
     composerDraft,
     prompt,
@@ -834,7 +835,6 @@ export default function ChatView({
     setComposerDraftInteractionMode,
     setComposerDraftComputerControlMode,
     setComposerDraftComputerControl,
-    enqueueQueuedComposerTurn,
     insertQueuedComposerTurn,
     removeQueuedComposerTurnFromDraft,
     removeComposerDraftFile,
@@ -850,11 +850,6 @@ export default function ChatView({
     clearProjectDraftThreadId,
     promptRef,
     composerAssistantSelectionsRef,
-    composerBrowserAnnotationsRef,
-    composerTerminalContextsRef,
-    composerFileCommentsRef,
-    composerPastedTextsRef,
-    composerPullRequestContextsRef,
     composerCursor,
     setComposerCursor,
     composerTrigger,
@@ -885,7 +880,7 @@ export default function ChatView({
     removeComposerPullRequestContextFromDraft,
     removeComposerBrowserAnnotationFromDraft,
     showComposerPastedTextInField,
-  } = useChatComposerDraft({ threadId });
+  } = draftState;
   const draftThread = useComposerDraftStore(
     (store) => store.draftThreadsByThreadId[threadId] ?? null,
   );
@@ -1612,6 +1607,18 @@ export default function ChatView({
     mateEngine != null &&
     activeThread != null &&
     canSwitchThreadProviderNow({ thread: activeThread });
+  const providerModels = useChatProviderModels({
+    threadId,
+    activeThread,
+    activeProject,
+    composerDraft,
+    settings,
+    newChatDefault,
+    resolvedThreadWorktreePath,
+    // Same gate as the Hand off menu: a coordinator is one per-group identity. A mate's chat
+    // changes engine in place (the mate keeps its one chat), so it may pick any provider.
+    allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
+  });
   const {
     lockedProvider,
     boundProvider,
@@ -1640,18 +1647,7 @@ export default function ChatView({
     selectedModelForPickerWithCustomFallback,
     showComposerModelBootstrapSkeleton,
     searchableModelOptions,
-  } = useChatProviderModels({
-    threadId,
-    activeThread,
-    activeProject,
-    composerDraft,
-    settings,
-    newChatDefault,
-    resolvedThreadWorktreePath,
-    // Same gate as the Hand off menu: a coordinator is one per-group identity. A mate's chat
-    // changes engine in place (the mate keeps its one chat), so it may pick any provider.
-    allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
-  });
+  } = providerModels;
   useLiveThreadModelSelection({
     threadId,
     serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
@@ -1685,20 +1681,19 @@ export default function ChatView({
   });
   // Cursor model variants always render collapsed in the composer picker.
   const showExpandedCursorModelVariants = false;
-  const {
-    selectedComposerSkills,
-    selectedComposerMentions,
-    selectedComposerSkillsRef,
-    selectedComposerMentionsRef,
-    updateSelectedComposerSkills,
-    updateSelectedComposerMentions,
-  } = useComposerReferences({
+  const composerReferences = useComposerReferences({
     threadId,
     selectedProvider,
     prompt,
     composerSkills,
     composerMentions,
   });
+  const {
+    selectedComposerSkills,
+    selectedComposerMentions,
+    updateSelectedComposerSkills,
+    updateSelectedComposerMentions,
+  } = composerReferences;
   // A command enables only this draft's turn. Settings remains a separate
   // explicit default; clearing the draft removes request activation.
   const computerControlMode = resolveComputerInvocationMode({
@@ -1836,6 +1831,16 @@ export default function ChatView({
     }, 0);
     return () => window.clearTimeout(settle);
   }, [setOpenAgentActivityId, agentActivityTimelineState.detailById, openAgentActivityId]);
+  const pendingInteractions = useChatPendingInteractions({
+    threadId,
+    activeThread,
+    runtimeMode,
+    promptRef,
+    setPrompt,
+    setComposerCursor,
+    setComposerTrigger,
+    setComposerHighlightedItemId,
+  });
   const {
     respondingRequestKeys,
     pendingApprovals,
@@ -1859,16 +1864,7 @@ export default function ChatView({
     onChangeActivePendingUserInputCustomAnswer,
     onAdvanceActivePendingUserInput,
     onPreviousActivePendingUserInputQuestion,
-  } = useChatPendingInteractions({
-    threadId,
-    activeThread,
-    runtimeMode,
-    promptRef,
-    setPrompt,
-    setComposerCursor,
-    setComposerTrigger,
-    setComposerHighlightedItemId,
-  });
+  } = pendingInteractions;
   // Mates (Beta): a mate's task thread offers "Always allow for <mate>" on a command approval.
   const approvalRuleAction = useMateRuleAction(
     threadId,
@@ -1984,25 +1980,7 @@ export default function ChatView({
     latestTurnSettled &&
     hasActionableProposedPlan(activeProposedPlan);
 
-  const {
-    localDispatch,
-    worktreeSetupResolutionRef,
-    worktreeSetupPendingAction,
-    setWorktreeSetupPendingAction,
-    turnTakenOver,
-    isSendBusy,
-    isAwaitingTurnStart,
-    isSettlingTurnDispatch,
-    activeWorktreeSetup,
-    isPreparingWorktree,
-    beginLocalDispatch,
-    failLocalDispatchWorktreeSetup,
-    resetLocalDispatch,
-    clearLocalDispatchWorktreeSetup,
-    onResolveWorktreeSetup,
-    armLocalDispatchAckFallback,
-    scheduleFailedWorktreeSetupDispatchReset,
-  } = useChatLocalDispatch({
+  const localDispatchState = useChatLocalDispatch({
     threadId,
     phase,
     activeLatestTurn,
@@ -2010,6 +1988,20 @@ export default function ChatView({
     activePendingApproval,
     activePendingUserInput,
   });
+  const {
+    localDispatch,
+    worktreeSetupPendingAction,
+    turnTakenOver,
+    isSendBusy,
+    isAwaitingTurnStart,
+    isSettlingTurnDispatch,
+    activeWorktreeSetup,
+    isPreparingWorktree,
+    beginLocalDispatch,
+    resetLocalDispatch,
+    onResolveWorktreeSetup,
+    armLocalDispatchAckFallback,
+  } = localDispatchState;
   const hasLiveTurn = phase === "running";
   // Providers that clear `activeTurnId` on every terminal event (Claude) would
   // otherwise leave the transcript with no active turn while work is still in
@@ -2044,39 +2036,31 @@ export default function ChatView({
   const canQueueFollowUp =
     (hasLiveTurn && activeThread?.session?.activeTurnId != null) ||
     (isAwaitingTurnStart && !isSendBusy);
-  const {
-    automationProjects,
-    automationThreads,
-    automationData,
-    automationDraftForm,
-    setAutomationDraftForm,
-    automationDraftWarnings,
-    setAutomationDraftWarnings,
-    setAutomationDraftWarningContext,
-    acknowledgedAutomationWarnings,
-    setAcknowledgedAutomationWarnings,
-    automationDraftOpen,
-    setAutomationDraftOpen,
-    setAutomationDraftDialogOpen,
-    isAutomationDraftSubmitting,
-    setIsAutomationDraftSubmitting,
-    automationDraftSubmittingRef,
-    pendingAutomationConversation,
-    setPendingAutomationConversation,
-    activeThreadIdRef,
-    pendingAutomationConversationRef,
-    hasLiveTurnRef,
-    isPendingSetupBubbleId,
-    cancelAutomationConversation,
-    toggleAutomationWarning,
-    updateAutomationDraftForm,
-    resetAutomationDraftState,
-  } = useChatAutomationSetup({
+  const automationState = useChatAutomationSetup({
     threadId,
     hasLiveTurn,
     promptRef,
     setComposerDraftPrompt,
   });
+  const {
+    automationProjects,
+    automationThreads,
+    automationData,
+    automationDraftForm,
+    automationDraftWarnings,
+    acknowledgedAutomationWarnings,
+    automationDraftOpen,
+    setAutomationDraftDialogOpen,
+    isAutomationDraftSubmitting,
+    setIsAutomationDraftSubmitting,
+    automationDraftSubmittingRef,
+    pendingAutomationConversation,
+    isPendingSetupBubbleId,
+    cancelAutomationConversation,
+    toggleAutomationWarning,
+    updateAutomationDraftForm,
+    resetAutomationDraftState,
+  } = automationState;
   // Keep Thinking through the post-ack gap where the server has the message /
   // turn request but the provider session is not live yet (common on first send).
   const isWorking =
@@ -4833,27 +4817,27 @@ export default function ChatView({
     ],
   );
 
-  const { createAutomationFromForm, prepareAutomationFormForCreate, submitAutomationDraft } =
-    useChatAutomationCreation({
-      threadId,
-      activeProject,
-      automationDraftSubmittingRef,
-      isServerThread,
-      activeThread,
-      providerOptionsForDispatch,
-      setIsAutomationDraftSubmitting,
-      queryClient,
-      clearComposerInput,
-      resetAutomationDraftState,
-      activeThreadAssociatedWorktree,
-      threadNotes,
-      selectedModelSelection,
-      runtimeMode,
-      interactionMode,
-      automationDraftForm,
-      automationDraftWarnings,
-      acknowledgedAutomationWarnings,
-    });
+  const automationCreation = useChatAutomationCreation({
+    threadId,
+    activeProject,
+    automationDraftSubmittingRef,
+    isServerThread,
+    activeThread,
+    providerOptionsForDispatch,
+    setIsAutomationDraftSubmitting,
+    queryClient,
+    clearComposerInput,
+    resetAutomationDraftState,
+    activeThreadAssociatedWorktree,
+    threadNotes,
+    selectedModelSelection,
+    runtimeMode,
+    interactionMode,
+    automationDraftForm,
+    automationDraftWarnings,
+    acknowledgedAutomationWarnings,
+  });
+  const { submitAutomationDraft } = automationCreation;
 
   const lateComposerSendHandlersRef = useRef<LateComposerSendHandlers | null>(null);
   const {
@@ -4964,7 +4948,6 @@ export default function ChatView({
     threadId,
     composerReplyQuoteRef,
     hasLiveTurn,
-    isAwaitingTurnStart,
     // A mate's chat has no queue: what is sent while it works steers the running turn.
     steerFollowUps: isMateChat,
     canSendWithProviderHandoff,
@@ -4976,7 +4959,6 @@ export default function ChatView({
     sendInFlightRef,
     turnDispatchSettings,
     computerControlChangeSequence,
-    setComposerDraftComputerControlMode,
     showPlanFollowUpPrompt,
     activeProposedPlan,
     canQueueFollowUp,
@@ -5013,88 +4995,22 @@ export default function ChatView({
     planSidebarDismissedForTurnRef,
     setPlanSidebarOpen,
     settings,
-    isSendBusy,
-    worktreeSetupResolutionRef,
-    setWorktreeSetupPendingAction,
-    beginLocalDispatch,
-    clearLocalDispatchWorktreeSetup,
-    armLocalDispatchAckFallback,
-    failLocalDispatchWorktreeSetup,
-    scheduleFailedWorktreeSetupDispatchReset,
-    resetLocalDispatch,
     isVoiceTranscribing,
     waitForPendingComposerImages,
-    activePendingProgress,
-    activePendingUserInputKey,
-    pendingUserInputAnswersByRequestIdRef,
-    setPendingUserInputAnswersByRequestId,
-    composerEditorRef,
-    promptRef,
-    composerImages,
-    composerFiles,
-    composerAssistantSelections,
-    composerBrowserAnnotations,
-    composerFileComments,
-    composerTerminalContexts,
-    composerPastedTexts,
-    composerPullRequestContexts,
-    restoredQueuedSourceProposedPlanRef,
-    enqueueQueuedComposerTurn,
-    setComposerDraftPrompt,
-    setComposerTrigger,
-    clearProjectDraftThreadId,
-    setDraftThreadContext,
-    promptHistoryNavigationRef,
-    applyingPromptHistoryNavigationRef,
-    expectedPromptHistoryPromptRef,
-    clearComposerDraftContent,
-    setComposerDraftInteractionMode,
-    setComposerCursor,
-    setRestoredQueuedSourceProposedPlan,
-    composerImagesRef,
-    composerFilesRef,
-    composerAssistantSelectionsRef,
-    composerBrowserAnnotationsRef,
-    composerFileCommentsRef,
-    composerTerminalContextsRef,
-    composerPastedTextsRef,
-    composerPullRequestContextsRef,
-    setPrompt,
-    addComposerImagesToDraft,
-    addComposerFilesToDraft,
-    addComposerAssistantSelectionToDraft,
-    addComposerDraftBrowserAnnotations,
-    addComposerFileCommentToDraft,
-    addComposerTerminalContextsToDraft,
-    addComposerPastedTextsToDraft,
-    addComposerPullRequestContextsToDraft,
-    selectedComposerSkillsRef,
-    selectedComposerMentionsRef,
-    updateSelectedComposerSkills,
-    updateSelectedComposerMentions,
-    selectedProvider,
-    selectedModel,
-    selectedPromptEffort,
-    pendingAutomationConversationRef,
-    setPendingAutomationConversation,
-    pendingAutomationConversation,
-    activeThreadIdRef,
-    hasLiveTurnRef,
-    automationProjects,
-    setAutomationDraftWarningContext,
-    setAutomationDraftForm,
-    setAutomationDraftWarnings,
-    setAcknowledgedAutomationWarnings,
-    setAutomationDraftOpen,
     armTranscriptAutoFollow,
     tailAnchorScrollInFlightRef,
-    prepareAutomationFormForCreate,
-    createAutomationFromForm,
     providerStatuses,
     rememberCustomBinaryPathForDispatch,
     setOptimisticUserMessages,
     runProjectScript,
     persistThreadSettingsForNextTurn,
+    draftState,
+    providerModels,
+    composerReferences,
+    pendingInteractions,
+    localDispatchState,
+    automationState,
+    automationCreation,
   });
 
   const {

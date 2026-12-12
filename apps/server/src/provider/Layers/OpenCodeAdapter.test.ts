@@ -7567,6 +7567,76 @@ describe("OpenCode background subagent tasks", () => {
     );
   });
 
+  it("acknowledges the root abort on a shared server while a child abort hangs to the deadline", async () => {
+    const eventQueue = createSubscribedEventQueue();
+    const childSessionId = "child-session-1";
+    const timeoutMs = 1_000;
+    const childAbortEntered = Deferred.makeUnsafe<void>();
+    let hangChildAbort = true;
+    const runtime = createMockOpenCodeRuntime({
+      abortBarrier: async ({ sessionID }) => {
+        if (sessionID !== childSessionId || !hangChildAbort) return;
+        Deferred.doneUnsafe(childAbortEntered, Effect.void);
+        await new Promise<void>(() => {});
+      },
+    });
+    routeEventsTo(runtime, eventQueue);
+    const threadId = asThreadId("thread-child-abort-hangs-shared");
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const childStarted = yield* Stream.runHead(
+          Stream.filter(
+            adapter.streamEvents,
+            (event) => event.type === "turn.started" && event.providerRefs !== undefined,
+          ),
+        ).pipe(Effect.forkChild);
+        yield* startFullAccess(adapter, threadId);
+        yield* sendTestTurn(adapter, threadId, "delegate this");
+        pushOpenCodePart(eventQueue, backgroundTaskToolPart(childSessionId));
+        yield* Fiber.join(childStarted);
+
+        const stop = yield* Effect.forkChild(Effect.exit(adapter.stopSession(threadId)));
+        yield* Deferred.await(childAbortEntered);
+        yield* TestClock.adjust(timeoutMs);
+        const stopped = yield* Fiber.join(stop);
+
+        // Only the hung child is unconfirmed; the root abort was acknowledged.
+        expect(retirementDefects(stopped)).toEqual([
+          expect.objectContaining({
+            operation: "session.abort",
+            detail: "The provider did not answer the abort before the stop deadline.",
+          }),
+        ]);
+        expect(runtime.abortCalls.map((call) => call.sessionID).toSorted()).toEqual([
+          childSessionId,
+          "opencode-session-1",
+        ]);
+        expect(yield* isRetained(adapter, threadId)).toBe(true);
+
+        // The next Stop asks again only for the child.
+        hangChildAbort = false;
+        yield* adapter.stopSession(threadId);
+        expect(runtime.abortCalls.slice(2)).toEqual([{ sessionID: childSessionId }]);
+        expect(yield* isRetained(adapter, threadId)).toBe(false);
+      }).pipe(
+        // Layer shutdown retries pending aborts while the test clock stands still.
+        Effect.ensuring(
+          Effect.sync(() => {
+            hangChildAbort = false;
+            eventQueue.close();
+          }),
+        ),
+        Effect.provide(
+          makeAdapterTestLayer({ runtime: runtime.runtime, nativeAbortTimeoutMs: timeoutMs }),
+        ),
+        Effect.provide(TestClock.layer()),
+        Effect.scoped,
+      ),
+    );
+  });
+
   it("interrupts only the requested child's active turn", async () => {
     const eventQueue = createSubscribedEventQueue();
     const runtime = createMockOpenCodeRuntime();

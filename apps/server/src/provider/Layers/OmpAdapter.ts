@@ -5,7 +5,6 @@
  */
 import {
   ApprovalRequestId,
-  EventId,
   type ProviderComposerCapabilities,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
@@ -15,13 +14,11 @@ import {
   type ProviderSession,
   type ProviderUserInputAnswers,
   RuntimeRequestId,
-  RuntimeTaskId,
   ThreadId,
   TurnId,
 } from "@synara/contracts";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -30,7 +27,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Semaphore,
   Scope,
   Stream,
@@ -55,7 +51,7 @@ import {
   startAgentGatewaySessionLeaseExitWatcher,
   type AgentGatewaySessionLease,
 } from "../../agentGateway/sessionLease.ts";
-import { ServerConfig, type ServerConfigShape } from "../../config.ts";
+import { ServerConfig } from "../../config.ts";
 import { appendFileAttachmentsPromptBlock } from "../attachmentProjection.ts";
 import { loadProviderPromptImageBlocks } from "../promptAttachments.ts";
 import { settleConcurrentTeardowns } from "../settleConcurrentTeardowns.ts";
@@ -77,10 +73,10 @@ import {
   selectAcpPermissionOptionId,
 } from "../acp/AcpAdapterSupport.ts";
 import {
-  acceptAcpPlanUpdate,
   clearAcpActiveTurn,
   finalizeAcpActiveTurnCost,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   resolveAcpTurnInteractionMode,
@@ -89,19 +85,23 @@ import {
   settleAcpPendingApprovalsAsCancelled,
   settleAcpPendingUserInputsAsEmptyAnswers,
   withAcpPlanModePrompt,
+  readAcpResumeSessionId,
+  setAcpDiscoveryCacheEntry,
+  isRenderableAcpAssistantDelta,
+  shouldIgnoreAcpInterrupt,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
   makeAcpTranscriptItemEvent,
   makeAcpContentDeltaEvent,
-  makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
-import { type AcpToolCallState, parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
+import { parsePermissionRequest } from "../acp/AcpRuntimeModel.ts";
 import { makeAcpDebugLoggers, makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
 import {
   forkAcpTurnIdleWatchdog,
@@ -123,7 +123,7 @@ import {
   type OmpAcpRuntimeSettings,
 } from "../acp/OmpAcpSupport.ts";
 import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
   elicitationResponseFromAnswers,
@@ -169,7 +169,6 @@ const OMP_CANCEL_GRACE_MS = 5_000;
 const OMP_ACP_REQUEST_TIMEOUT_MS = 30_000;
 const OMP_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const OMP_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
-const OMP_DISCOVERY_CACHE_MAX_ENTRIES = 16;
 const OMP_PLAN_MODE_PROMPT_PREFIX = [
   "Synara OMP plan mode is active.",
   "Do not implement or mutate files in this turn.",
@@ -244,7 +243,6 @@ interface OmpSessionContext {
   readonly lastSettledAssistantItemsWithContent: Set<string>;
   // Omp executes `Task` subagents outside the parent ACP event stream. Track
   // their parent tool rows so the watchdog can use a longer, still-finite cap.
-  readonly activeNestedTaskToolCallIds: Set<string>;
   readonly nestedTaskLifecycleByToolCallId: Map<string, "active" | "completed">;
   resumeReplayReady: Deferred.Deferred<void> | undefined;
   resumeReplayLastSuppressedAt: number | undefined;
@@ -271,94 +269,6 @@ interface OmpSessionContext {
   // guard honors it so a cancelled turn is never prompted.
   pendingTurnInterrupted: boolean;
   stopped: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function scopeOmpRuntimeItemIdForTurn(turnId: TurnId, itemId: string): string {
-  return scopeAcpRuntimeItemIdForTurn(PROVIDER, turnId, itemId);
-}
-
-// Omp can close a stale assistant segment before any visible text arrives.
-export function isRenderableOmpAssistantDelta(input: {
-  readonly streamKind?: string | undefined;
-  readonly text: string;
-}): boolean {
-  return input.streamKind !== "reasoning_text" && input.text.trim().length > 0;
-}
-
-export function classifyOmpPromptTurnCompletion(input: {
-  readonly stopReason: string | null | undefined;
-  readonly failedToolDetail?: string | undefined;
-}): { readonly state: "completed" | "cancelled" | "failed"; readonly errorMessage?: string } {
-  return classifyAcpPromptTurnCompletion({
-    stopReason: input.stopReason,
-    ...(input.failedToolDetail !== undefined ? { failedToolDetail: input.failedToolDetail } : {}),
-  });
-}
-
-// Identifies OMP's parent `Task` tool row; child-session progress is not
-// forwarded over ACP, so this marker is the only reliable liveness signal.
-export function isOmpNestedTaskToolCall(toolCall: AcpToolCallState): boolean {
-  if (toolCall.title?.trim().toLowerCase() === "task") {
-    return true;
-  }
-  const rawInput = toolCall.data.rawInput;
-  return (
-    typeof rawInput === "object" &&
-    rawInput !== null &&
-    "subagent_type" in rawInput &&
-    typeof rawInput.subagent_type === "string"
-  );
-}
-
-// A turn-specific stop is valid only while that exact turn is active. During
-// startup no caller can know the new provider turn id yet, so a supplied id is stale.
-export function shouldIgnoreOmpInterrupt(
-  requestedTurnId: TurnId | undefined,
-  activeTurnId: TurnId | undefined,
-): boolean {
-  return requestedTurnId !== undefined && requestedTurnId !== activeTurnId;
-}
-
-// Omp may reuse ACP item ids across resumed history; DP runtime ids must stay turn-local.
-export function scopeOmpToolCallStateForTurn(
-  turnId: TurnId,
-  toolCall: AcpToolCallState,
-): AcpToolCallState {
-  return scopeAcpToolCallStateForTurn(PROVIDER, turnId, toolCall);
-}
-
-function parseOmpResume(raw: unknown): { sessionId: string } | undefined {
-  if (!isRecord(raw)) return undefined;
-  if (raw.schemaVersion !== OMP_RESUME_VERSION) return undefined;
-  if (typeof raw.sessionId !== "string" || !raw.sessionId.trim()) return undefined;
-  return { sessionId: raw.sessionId.trim() };
-}
-
-export function resolveOmpSessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-  sessionCwd?: string,
-): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    sessionCwd,
-    serverCwd: serverConfig.cwd,
-    homeDir: serverConfig.homeDir,
-  });
-}
-
-function setOmpDiscoveryCacheEntry<T>(cache: Map<string, T>, key: string, value: T): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > OMP_DISCOVERY_CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) break;
-    cache.delete(oldestKey);
-  }
 }
 
 export function makeOmpAdapter(
@@ -395,10 +305,6 @@ export function makeOmpAdapter(
     const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
-
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
 
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
@@ -508,125 +414,12 @@ export function makeOmpAdapter(
         return { models, source: "omp-cli", cached: false } satisfies ProviderListModelsResult;
       }).pipe(Effect.scoped);
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative, emitPlanUpdate, emitNestedTaskLifecycle } =
+      makeAcpSessionEvents<OmpSessionContext>(PROVIDER, nativeEventLogger, (ctx, event) =>
+        offerRuntimeEvent(ctx.lifecycleGeneration, event),
+      );
 
-    const emitPlanUpdate = (
-      ctx: OmpSessionContext,
-      payload: {
-        readonly explanation?: string | null;
-        readonly plan: ReadonlyArray<{
-          readonly step: string;
-          readonly status: "pending" | "inProgress" | "completed";
-        }>;
-      },
-      rawPayload: unknown,
-    ) =>
-      Effect.gen(function* () {
-        if (!acceptAcpPlanUpdate(ctx, payload)) return;
-        yield* offerRuntimeEvent(
-          ctx.lifecycleGeneration,
-          makeAcpPlanUpdatedEvent({
-            stamp: yield* makeEventStamp(),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: ctx.activeTurnId,
-            payload,
-            source: "acp.jsonrpc",
-            method: "session/update",
-            rawPayload,
-          }),
-        );
-      });
-
-    const emitNestedTaskLifecycle = (
-      ctx: OmpSessionContext,
-      toolCall: AcpToolCallState,
-      turnId: TurnId,
-    ) =>
-      Effect.gen(function* () {
-        if (!isOmpNestedTaskToolCall(toolCall)) {
-          return;
-        }
-        const previous = ctx.nestedTaskLifecycleByToolCallId.get(toolCall.toolCallId);
-        const terminal = toolCall.status === "completed" || toolCall.status === "failed";
-        if (terminal) {
-          ctx.activeNestedTaskToolCallIds.delete(toolCall.toolCallId);
-          if (previous === "completed") {
-            return;
-          }
-          ctx.nestedTaskLifecycleByToolCallId.set(toolCall.toolCallId, "completed");
-          yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-            type: "task.completed",
-            ...(yield* makeEventStamp()),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId,
-            payload: {
-              taskId: RuntimeTaskId.makeUnsafe(toolCall.toolCallId),
-              status: toolCall.status === "failed" ? "failed" : "completed",
-              ...(toolCall.detail ? { summary: toolCall.detail } : {}),
-            },
-          });
-          return;
-        }
-
-        ctx.activeNestedTaskToolCallIds.add(toolCall.toolCallId);
-        if (previous !== undefined) {
-          return;
-        }
-        ctx.nestedTaskLifecycleByToolCallId.set(toolCall.toolCallId, "active");
-        const rawInput = toolCall.data.rawInput;
-        const description =
-          typeof rawInput === "object" &&
-          rawInput !== null &&
-          "description" in rawInput &&
-          typeof rawInput.description === "string"
-            ? rawInput.description
-            : toolCall.detail;
-        yield* offerRuntimeEvent(ctx.lifecycleGeneration, {
-          type: "task.started",
-          ...(yield* makeEventStamp()),
-          provider: PROVIDER,
-          threadId: ctx.threadId,
-          turnId,
-          payload: {
-            taskId: RuntimeTaskId.makeUnsafe(toolCall.toolCallId),
-            taskType: "subagent",
-            ...(description ? { description } : {}),
-          },
-        });
-      });
-
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<OmpSessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (
       ctx: OmpSessionContext,
@@ -640,9 +433,9 @@ export function makeOmpAdapter(
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -721,7 +514,7 @@ export function makeOmpAdapter(
           promptFiber,
           graceMs: OMP_CANCEL_GRACE_MS,
         });
-        if (result.cancelRequest !== "sent" || result.prompt === "timedOut") {
+        if (result.cancelRequest !== "sent" || promptNeedsTeardown(result.prompt)) {
           yield* Effect.logWarning("omp.acp.cancel_escalated", {
             threadId: ctx.threadId,
             turnId: ctx.activeTurnId,
@@ -829,7 +622,7 @@ export function makeOmpAdapter(
             });
           }
           yield* sessionTeardownGate.awaitPending(input.threadId);
-          const cwd = resolveOmpSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -865,7 +658,7 @@ export function makeOmpAdapter(
           );
           let ctx!: OmpSessionContext;
 
-          const resumeSessionId = parseOmpResume(input.resumeCursor)?.sessionId;
+          const resumeSessionId = readAcpResumeSessionId(input.resumeCursor, OMP_RESUME_VERSION);
           const acpNativeLoggers = makeAcpNativeLoggers({
             nativeEventLogger,
             provider: PROVIDER,
@@ -1132,7 +925,6 @@ export function makeOmpAdapter(
             turnToolCallIds: new Map(),
             lastSettledTurnId: undefined,
             lastSettledAssistantItemsWithContent: new Set(),
-            activeNestedTaskToolCallIds: new Set(),
             nestedTaskLifecycleByToolCallId: new Map(),
             resumeReplayReady,
             resumeReplayLastSuppressedAt: resumeReplayReady !== undefined ? Date.now() : undefined,
@@ -1182,7 +974,11 @@ export function makeOmpAdapter(
                       if (activeTurnId === undefined) {
                         return;
                       }
-                      const scopedItemId = scopeOmpRuntimeItemIdForTurn(activeTurnId, event.itemId);
+                      const scopedItemId = scopeAcpRuntimeItemIdForTurn(
+                        PROVIDER,
+                        activeTurnId,
+                        event.itemId,
+                      );
                       const assistantItems =
                         lateTurnId !== undefined
                           ? ctx.lastSettledAssistantItemsWithContent
@@ -1247,7 +1043,11 @@ export function makeOmpAdapter(
                             provider: PROVIDER,
                             threadId: ctx.threadId,
                             turnId: lateTurnId,
-                            toolCall: scopeOmpToolCallStateForTurn(lateTurnId, event.toolCall),
+                            toolCall: scopeAcpToolCallStateForTurn(
+                              PROVIDER,
+                              lateTurnId,
+                              event.toolCall,
+                            ),
                             rawPayload: event.rawPayload,
                           }),
                         );
@@ -1271,7 +1071,11 @@ export function makeOmpAdapter(
                           provider: PROVIDER,
                           threadId: ctx.threadId,
                           turnId: activeTurnId,
-                          toolCall: scopeOmpToolCallStateForTurn(activeTurnId, event.toolCall),
+                          toolCall: scopeAcpToolCallStateForTurn(
+                            PROVIDER,
+                            activeTurnId,
+                            event.toolCall,
+                          ),
                           rawPayload: event.rawPayload,
                         }),
                       );
@@ -1291,9 +1095,9 @@ export function makeOmpAdapter(
                       if (lateTurnId !== undefined) {
                         yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                         const lateScopedItemId = event.itemId
-                          ? scopeOmpRuntimeItemIdForTurn(lateTurnId, event.itemId)
+                          ? scopeAcpRuntimeItemIdForTurn(PROVIDER, lateTurnId, event.itemId)
                           : undefined;
-                        if (isRenderableOmpAssistantDelta(event)) {
+                        if (isRenderableAcpAssistantDelta(event)) {
                           if (lateScopedItemId !== undefined) {
                             ctx.lastSettledAssistantItemsWithContent.add(lateScopedItemId);
                           }
@@ -1319,9 +1123,9 @@ export function makeOmpAdapter(
                       }
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                       const scopedItemId = event.itemId
-                        ? scopeOmpRuntimeItemIdForTurn(activeTurnId, event.itemId)
+                        ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
                         : undefined;
-                      if (isRenderableOmpAssistantDelta(event)) {
+                      if (isRenderableAcpAssistantDelta(event)) {
                         ctx.activeTurnHadAssistantContent = true;
                         if (scopedItemId !== undefined) {
                           ctx.activeAssistantItemsWithContent.add(scopedItemId);
@@ -1671,7 +1475,6 @@ export function makeOmpAdapter(
         ctx.turnToolCallIds.clear();
         ctx.lastSettledTurnId = undefined;
         ctx.lastSettledAssistantItemsWithContent.clear();
-        ctx.activeNestedTaskToolCallIds.clear();
         ctx.nestedTaskLifecycleByToolCallId.clear();
         ctx.activeInteractionMode = interactionMode;
         ctx.lastPlanFingerprint = undefined;
@@ -1785,7 +1588,7 @@ export function makeOmpAdapter(
                     hasUsage: result.usage !== undefined,
                   });
                 }
-                const completion = classifyOmpPromptTurnCompletion({
+                const completion = classifyAcpPromptTurnCompletion({
                   stopReason: result.stopReason,
                   ...(failedToolDetail !== undefined ? { failedToolDetail } : {}),
                 });
@@ -1848,7 +1651,7 @@ export function makeOmpAdapter(
           yield* forkAcpTurnIdleWatchdog({
             idleTimeoutMs,
             currentIdleTimeoutMs: () =>
-              ctx.activeNestedTaskToolCallIds.size > 0
+              Array.from(ctx.nestedTaskLifecycleByToolCallId.values()).includes("active")
                 ? Math.max(idleTimeoutMs, OMP_NESTED_TASK_IDLE_TIMEOUT_MS)
                 : idleTimeoutMs,
             checkIntervalMs: OMP_TURN_WATCHDOG_INTERVAL_MS,
@@ -1875,7 +1678,7 @@ export function makeOmpAdapter(
     const interruptTurn: OmpAdapterShape["interruptTurn"] = (threadId, turnId) =>
       Effect.gen(function* () {
         const ctx = yield* requireSession(threadId);
-        if (shouldIgnoreOmpInterrupt(turnId, ctx.activeTurnId)) {
+        if (shouldIgnoreAcpInterrupt(turnId, ctx.activeTurnId)) {
           yield* Effect.logWarning("omp.acp.stale_interrupt_ignored", {
             threadId,
             requestedTurnId: turnId,
@@ -2016,8 +1819,8 @@ export function makeOmpAdapter(
 
     const forkThread: NonNullable<OmpAdapterShape["forkThread"]> = (input) =>
       Effect.gen(function* () {
-        const sourceCwd = resolveOmpSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
-        const targetCwd = resolveOmpSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
+        const sourceCwd = resolveAcpSessionCwd(input.sourceCwd ?? input.cwd, serverConfig);
+        const targetCwd = resolveAcpSessionCwd(input.cwd ?? input.sourceCwd, serverConfig);
         if (!sourceCwd || !targetCwd) {
           return yield* new ProviderAdapterValidationError({
             provider: PROVIDER,
@@ -2061,7 +1864,10 @@ export function makeOmpAdapter(
         const forked = activeSource
           ? yield* forkRuntime(activeSource.acp)
           : yield* Effect.gen(function* () {
-              const sourceSessionId = parseOmpResume(input.sourceResumeCursor)?.sessionId;
+              const sourceSessionId = readAcpResumeSessionId(
+                input.sourceResumeCursor,
+                OMP_RESUME_VERSION,
+              );
               if (!sourceSessionId) {
                 return yield* new ProviderAdapterValidationError({
                   provider: PROVIDER,
@@ -2238,7 +2044,7 @@ export function makeOmpAdapter(
               modelCount: catalog.models.length,
               source: catalog.source,
             });
-            setOmpDiscoveryCacheEntry(modelDiscoveryCache, cacheKey, {
+            setAcpDiscoveryCacheEntry(modelDiscoveryCache, cacheKey, {
               expiresAt: Date.now() + OMP_MODEL_DISCOVERY_CACHE_MS,
               result: catalog,
             });
@@ -2250,7 +2056,7 @@ export function makeOmpAdapter(
     const listCommands: NonNullable<OmpAdapterShape["listCommands"]> = (input) =>
       discoveryLock.withPermits(1)(
         Effect.gen(function* () {
-          const cwd = resolveOmpSessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (!cwd) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -2289,7 +2095,7 @@ export function makeOmpAdapter(
           // A slow first advertise can leave the 500ms poll empty; caching that
           // would pin "no slash commands" for the whole TTL.
           if (commands.length > 0) {
-            setOmpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
+            setAcpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
               expiresAt: Date.now() + OMP_MODEL_DISCOVERY_CACHE_MS,
               result,
             });

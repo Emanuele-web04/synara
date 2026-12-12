@@ -1,5 +1,5 @@
 /**
- * DrainableWorker - Bounded single-consumer work admission with staged shutdown.
+ * DrainableWorker - Bounded FIFO and keyed work admission with staged shutdown.
  *
  * The capacity covers both the item currently being processed and queued items.
  * `enqueue` applies backpressure, while `tryEnqueue` rejects overload immediately.
@@ -7,7 +7,7 @@
  *
  * @module DrainableWorker
  */
-import { Cause, Data, Deferred, Effect, Exit, Queue, Ref, Scope } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Fiber, Queue, Ref, Scope } from "effect";
 
 export const DEFAULT_DRAINABLE_WORKER_CAPACITY = 256;
 
@@ -71,6 +71,15 @@ export const startDrainableWorkerProducers = <A, E, R>(
     yield* Scope.provide(producers, producerScope);
   });
 
+export interface KeyedDrainableWorkerOptions<A> extends DrainableWorkerOptions {
+  readonly key: (item: A) => string;
+  readonly concurrency: number;
+  /** Lower values run first; only ready heads participate in priority. */
+  readonly priority?: (item: A) => number;
+  /** Continue a successful bounded quantum with its existing admission reservation. */
+  readonly shouldContinue?: (item: A) => boolean;
+}
+
 type WorkerState = {
   readonly phase: DrainableWorkerPhase;
   readonly outstanding: number;
@@ -83,21 +92,26 @@ type AdmissionReservation =
   | { readonly _tag: "wait"; readonly signal: Deferred.Deferred<void> }
   | { readonly _tag: "rejected"; readonly phase: DrainableWorkerPhase };
 
-function normalizeCapacity(value: number | undefined): number {
-  if (value === undefined) return DEFAULT_DRAINABLE_WORKER_CAPACITY;
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new RangeError("DrainableWorker capacity must be a positive safe integer");
-  }
-  return value;
-}
-
-export const makeDrainableWorker = <A, E, R>(
-  process: (item: A) => Effect.Effect<void, E, R>,
-  options?: DrainableWorkerOptions,
-): Effect.Effect<DrainableWorker<A>, never, Scope.Scope | R> =>
-  Effect.gen(function* () {
-    const capacity = normalizeCapacity(options?.capacity);
-    const queue = yield* Queue.bounded<A>(capacity);
+// Compute the scheduling key and priority once, before reserving a slot.
+// Only run the returned offer after admission, with interruption masked.
+function makeWorker<A, R>(
+  capacity: number = DEFAULT_DRAINABLE_WORKER_CAPACITY,
+  start: (
+    capacity: number,
+    finishOne: Effect.Effect<void>,
+  ) => Effect.Effect<
+    {
+      prepareOffer: (item: A) => Effect.Effect<void>;
+      shutdown: Effect.Effect<void>;
+    },
+    never,
+    Scope.Scope | R
+  >,
+): Effect.Effect<DrainableWorker<A>, never, Scope.Scope | R> {
+  return Effect.gen(function* () {
+    if (!Number.isSafeInteger(capacity) || capacity <= 0) {
+      throw new RangeError("DrainableWorker capacity must be a positive safe integer");
+    }
     const initialIdle = yield* Deferred.make<void>();
     const initialSlotAvailable = yield* Deferred.make<void>();
     yield* Deferred.succeed(initialIdle, undefined).pipe(Effect.orDie);
@@ -159,38 +173,17 @@ export const makeDrainableWorker = <A, E, R>(
       ),
     );
 
-    const offerReserved = (item: A) =>
-      Queue.offer(queue, item).pipe(
-        Effect.flatMap((accepted) => (accepted ? Effect.void : finishOne)),
-      );
-
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Queue.take(queue).pipe(
-          Effect.flatMap((item) =>
-            process(item).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause)
-                  : Effect.logError("drainable worker item failed", {
-                      cause: Cause.pretty(cause),
-                    }),
-              ),
-              Effect.ensuring(finishOne),
-            ),
-          ),
-        ),
-      ),
-    );
+    const { prepareOffer, shutdown } = yield* start(capacity, finishOne);
 
     const enqueue: DrainableWorker<A>["enqueue"] = (item) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const offer = prepareOffer(item);
           while (true) {
             const reservation = yield* reserve;
             switch (reservation._tag) {
               case "accepted":
-                yield* offerReserved(item);
+                yield* offer;
                 return true;
               case "rejected":
                 return false;
@@ -204,10 +197,11 @@ export const makeDrainableWorker = <A, E, R>(
     const tryEnqueue: DrainableWorker<A>["tryEnqueue"] = (item) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
+          const offer = prepareOffer(item);
           const reservation = yield* reserve;
           switch (reservation._tag) {
             case "accepted":
-              yield* offerReserved(item);
+              yield* offer;
               return;
             case "wait":
               return yield* new DrainableWorkerAdmissionError({
@@ -259,7 +253,7 @@ export const makeDrainableWorker = <A, E, R>(
           ),
         ),
         Effect.andThen(drain),
-        Effect.andThen(Queue.shutdown(queue).pipe(Effect.asVoid)),
+        Effect.andThen(shutdown),
         Effect.andThen(
           Ref.update(
             state,
@@ -295,3 +289,159 @@ export const makeDrainableWorker = <A, E, R>(
       status,
     } satisfies DrainableWorker<A>;
   });
+}
+
+export const makeDrainableWorker = <A, E, R>(
+  process: (item: A) => Effect.Effect<void, E, R>,
+  options?: DrainableWorkerOptions,
+): Effect.Effect<DrainableWorker<A>, never, Scope.Scope | R> =>
+  makeWorker<A, R>(options?.capacity, (capacity, finishOne) =>
+    Effect.gen(function* () {
+      const queue = yield* Queue.bounded<A>(capacity);
+      const prepareOffer = (item: A) =>
+        Queue.offer(queue, item).pipe(
+          Effect.flatMap((accepted) => (accepted ? Effect.void : finishOne)),
+        );
+
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Queue.take(queue).pipe(
+            Effect.flatMap((item) =>
+              Effect.suspend(() => process(item)).pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.failCause(cause)
+                    : Effect.logError("drainable worker item failed", {
+                        cause: Cause.pretty(cause),
+                      }),
+                ),
+                Effect.ensuring(finishOne),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      return { prepareOffer, shutdown: Queue.shutdown(queue).pipe(Effect.asVoid) };
+    }),
+  );
+
+export const makeKeyedDrainableWorker = <A, E, R>(
+  process: (item: A) => Effect.Effect<void, E, R>,
+  options: KeyedDrainableWorkerOptions<A>,
+): Effect.Effect<DrainableWorker<A>, never, Scope.Scope | R> =>
+  makeWorker<A, R>(options.capacity, (_, finishOne) =>
+    Effect.gen(function* () {
+      if (!Number.isSafeInteger(options.concurrency) || options.concurrency <= 0) {
+        throw new RangeError("KeyedDrainableWorker concurrency must be a positive safe integer");
+      }
+      type Entry = { readonly item: A; readonly priority: number; readonly order: number };
+      type Lane = { readonly entries: Entry[]; active: boolean };
+      const lanes = new Map<string, Lane>();
+      let admissionOrder = 0;
+      // Only ready heads compete for a consumer. A busy key's followers never
+      // occupy a concurrency permit while waiting for their predecessor.
+      // Pulses have no item identity. Coalesce them to at most one per consumer:
+      // one token per item would accumulate forever while full producers refill
+      // every completed slot before consumers empty the notification queue.
+      const wake = yield* Queue.sliding<void>(options.concurrency);
+      const takeReady = Effect.sync(() => {
+        let selected: { key: string; lane: Lane; entry: Entry } | undefined;
+        for (const [key, lane] of lanes) {
+          const entry = lane.entries[0];
+          if (lane.active || entry === undefined) continue;
+          if (
+            selected === undefined ||
+            entry.priority < selected.entry.priority ||
+            (entry.priority === selected.entry.priority && entry.order < selected.entry.order)
+          ) {
+            selected = { key, lane, entry };
+          }
+        }
+        if (selected !== undefined) {
+          selected.lane.active = true;
+          selected.lane.entries.shift();
+        }
+        return selected;
+      });
+      const prepareOffer = (item: A) => {
+        const key = options.key(item);
+        const priority = options.priority?.(item) ?? 0;
+        return Effect.sync(() => {
+          let lane = lanes.get(key);
+          if (lane === undefined) {
+            lane = { entries: [], active: false };
+            lanes.set(key, lane);
+          }
+          lane.entries.push({ item, priority, order: admissionOrder++ });
+          Queue.offerUnsafe(wake, undefined);
+        });
+      };
+
+      const consume = Effect.forever(
+        Queue.take(wake).pipe(
+          Effect.andThen(takeReady),
+          Effect.flatMap((selected) =>
+            selected === undefined
+              ? Effect.void
+              : Effect.suspend(() => {
+                  let continuation: { readonly priority: number } | undefined;
+                  return Effect.gen(function* () {
+                    // Process and continuation callbacks share the isolated child:
+                    // self-interruption or a throwing predicate cannot kill the
+                    // persistent consumer or leak its admission reservation.
+                    const itemFiber = yield* Effect.forkChild(
+                      Effect.suspend(() => process(selected.entry.item)).pipe(
+                        Effect.andThen(
+                          Effect.sync(() =>
+                            options.shouldContinue?.(selected.entry.item)
+                              ? { priority: options.priority?.(selected.entry.item) ?? 0 }
+                              : undefined,
+                          ),
+                        ),
+                      ),
+                    );
+                    const outcome = yield* Fiber.await(itemFiber);
+                    if (outcome._tag === "Success") {
+                      continuation = outcome.value;
+                    } else if (!Cause.hasInterruptsOnly(outcome.cause)) {
+                      yield* Effect.logError("keyed drainable worker item failed", {
+                        cause: Cause.pretty(outcome.cause),
+                      });
+                    }
+                  }).pipe(
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        selected.lane.active = false;
+                        if (continuation !== undefined) {
+                          // Keep logical FIFO within this key, but reconsider it
+                          // after older ready peers without reserving another slot.
+                          selected.lane.entries.unshift({
+                            item: selected.entry.item,
+                            priority: continuation.priority,
+                            order: admissionOrder++,
+                          });
+                        } else if (selected.lane.entries.length === 0) {
+                          lanes.delete(selected.key);
+                        }
+                        Queue.offerUnsafe(wake, undefined);
+                      }).pipe(
+                        Effect.andThen(
+                          Effect.suspend(() =>
+                            continuation === undefined ? finishOne : Effect.void,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+          ),
+        ),
+      );
+      for (let index = 0; index < options.concurrency; index += 1) {
+        yield* Effect.forkScoped(consume);
+      }
+
+      return { prepareOffer, shutdown: Queue.shutdown(wake).pipe(Effect.asVoid) };
+    }),
+  );

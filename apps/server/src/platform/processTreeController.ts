@@ -3,7 +3,12 @@
 // Layer: Server platform runtime
 
 import { resolveWindowsTaskkillExecutable } from "@synara/shared/platformEnvironment";
-import { execProcessFile, spawnProcessSync } from "@synara/shared/processRuntime";
+import {
+  execProcessFile,
+  signalOwnedChildProcess,
+  spawnProcessSync,
+  type TerminalKillSignal,
+} from "@synara/shared/processRuntime";
 
 import { captureWindowsProcessChildrenMap } from "./windowsProcessSnapshot.ts";
 
@@ -44,7 +49,10 @@ export interface CapturedProcessTreeInspection {
   readonly survivors: CapturedProcess[];
 }
 
-export type TerminalKillSignal = "SIGTERM" | "SIGKILL";
+export type { TerminalKillSignal };
+
+// One owned-child signal boundary for every layer; the desktop imports the same one.
+export { signalOwnedChildProcess };
 
 export interface ProcessTreeKiller {
   capture(rootPid: number): CapturedProcessTree;
@@ -516,26 +524,6 @@ export function signalProcessTree(input: {
     includeRootTree: input.includeRootTree,
     onError: input.onError ?? (() => undefined),
   });
-}
-
-/**
- * Signal one owned child the way the host platform can honor it. POSIX callers
- * keep Node's direct, synchronous `child.kill` (a stopped git or CLI must not
- * depend on `ps`/`pgrep` being installed); Windows routes through the tree
- * boundary because a `.cmd` shim runs under cmd.exe and only `taskkill /T`
- * reaches the real command behind it.
- */
-export function signalOwnedChildProcess(
-  child: { readonly pid?: number | undefined; kill(signal?: NodeJS.Signals): unknown },
-  signal: TerminalKillSignal,
-  platform: NodeJS.Platform = process.platform,
-): void {
-  if (child.pid === undefined || !isSignalablePid(child.pid)) return;
-  if (platform === "win32") {
-    signalProcessTree({ rootPid: child.pid, signal });
-    return;
-  }
-  child.kill(signal);
 }
 
 export const defaultProcessTreeKiller: ProcessTreeKiller = createProcessTreeKiller();

@@ -11,7 +11,6 @@ import {
   ApprovalRequestId,
   type ChatAttachment,
   type DevinModelOptions,
-  EventId,
   MODEL_OPTIONS_BY_PROVIDER,
   type ProviderApprovalDecision,
   type ProviderComposerCapabilities,
@@ -45,7 +44,6 @@ import {
 import { unsupportedAutoRuntimeModeMessage } from "@synara/shared/runtimeMode";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -54,7 +52,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Semaphore,
   Scope,
   Stream,
@@ -76,6 +73,7 @@ import {
   type AgentGatewaySessionLease,
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
+import { isObject } from "effect/Predicate";
 import { ServerConfig } from "../../config.ts";
 import { buildProviderChildEnvironment } from "../../providerChildEnvironment.ts";
 import { collectUint8StreamText } from "../../stream/collectUint8StreamText.ts";
@@ -98,11 +96,11 @@ import {
   selectAcpPermissionOptionId,
 } from "../acp/AcpAdapterSupport.ts";
 import {
-  acceptAcpPlanUpdate,
   clearAcpActiveTurn,
   finalizeAcpActiveTurnCost,
   forkAcpAdapterTurnIdleWatchdog,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   resolveAcpTurnInteractionMode,
@@ -112,21 +110,22 @@ import {
   settleAcpPendingUserInputsAsEmptyAnswers,
   waitForAcpQueuedTurnEventsDrained,
   withAcpPlanModePrompt,
+  setAcpDiscoveryCacheEntry,
+  isRenderableAcpAssistantDelta,
 } from "../acp/AcpAdapterSessionSupport.ts";
 import {
   canonicalRequestTypeFromAcpKind,
   makeAcpTranscriptItemEvent,
   makeAcpContentDeltaEvent,
-  makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import {
   type AcpPermissionRequest,
-  type AcpPlanUpdate,
   type AcpSessionMode,
   type AcpSessionModeState,
   type AcpToolCallState,
@@ -308,7 +307,6 @@ const DEVIN_MODEL_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEVIN_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const DEVIN_COMMAND_DISCOVERY_TIMEOUT_MS = 15_000;
 const DEVIN_COMMAND_DISCOVERY_CACHE_MS = 5 * 60_000;
-const DEVIN_DISCOVERY_CACHE_MAX_ENTRIES = 16;
 const DEVIN_ACP_TRANSPORT_DEBUG_MARKER = "devin-acp-meta-stripper-v2";
 const DEVIN_ACP_LOG_PAYLOAD_LIMIT = 4_000;
 const DEVIN_ACP_DEBUG_ENV = "SYNARA_DEVIN_ACP_DEBUG";
@@ -554,10 +552,6 @@ interface DevinSessionContext extends SynaraHarnessPolicyDeliveryState {
   gatewaySessionLease: AgentGatewaySessionLease | undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function taskReconciliation(
   taskId: string,
   task: DevinSubagentState | DevinBackgroundShellState,
@@ -594,7 +588,7 @@ function restoreTaskCorrelation<T extends DevinSubagentState | DevinBackgroundSh
 }
 
 function metadataString(value: unknown, ...keys: string[]): string | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isObject(value)) return undefined;
   for (const key of keys) {
     const candidate = value[key];
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
@@ -615,7 +609,7 @@ function readDevinSubagentStart(
   turnId: TurnId | undefined,
 ): DevinSubagentState | undefined {
   const start = toolCall.metadata?.[DEVIN_SUBAGENT_STARTED_META];
-  if (!isRecord(start)) return undefined;
+  if (!isObject(start)) return undefined;
   const agentId = metadataString(start, "agentId", "agent_id", "id") ?? toolCall.toolCallId;
   const title = metadataString(start, "title", "name", "nickname");
   const profile = metadataString(start, "profile", "agentType", "agent_type", "role");
@@ -637,7 +631,7 @@ function readDevinSubagentCompletion(
   toolCall: AcpToolCallState,
 ): { readonly agentId: string; readonly success: boolean; readonly summary?: string } | undefined {
   const completion = toolCall.metadata?.[DEVIN_SUBAGENT_COMPLETED_META];
-  if (!isRecord(completion)) return undefined;
+  if (!isObject(completion)) return undefined;
   const agentId = metadataString(completion, "agentId", "agent_id", "id") ?? toolCall.toolCallId;
   const summary = metadataString(completion, "summary", "message");
   return {
@@ -678,8 +672,8 @@ function asDevinSubagentToolCallState(
   toolCall: AcpToolCallState,
   subagent: DevinSubagentState,
 ): AcpToolCallState {
-  const currentAgentStates = isRecord(toolCall.data.agentsStates) ? toolCall.data.agentsStates : {};
-  const currentAgentState: Record<string, unknown> = isRecord(currentAgentStates[subagent.agentId])
+  const currentAgentStates = isObject(toolCall.data.agentsStates) ? toolCall.data.agentsStates : {};
+  const currentAgentState: Record<string, unknown> = isObject(currentAgentStates[subagent.agentId])
     ? (currentAgentStates[subagent.agentId] as Record<string, unknown>)
     : {};
   const receiverAgent = {
@@ -729,12 +723,12 @@ function readDevinProviderStartOptions(providerOptions: unknown):
       readonly environment?: Readonly<Record<string, string>>;
     }
   | undefined {
-  if (!isRecord(providerOptions) || !isRecord(providerOptions.devin)) {
+  if (!isObject(providerOptions) || !isObject(providerOptions.devin)) {
     return undefined;
   }
   const binaryPath = providerOptions.devin.binaryPath;
   const rawEnvironment = providerOptions.devin.environment;
-  const environment = isRecord(rawEnvironment)
+  const environment = isObject(rawEnvironment)
     ? Object.fromEntries(
         Object.entries(rawEnvironment).filter(
           (entry): entry is [string, string] => typeof entry[1] === "string",
@@ -750,7 +744,7 @@ function readDevinProviderStartOptions(providerOptions: unknown):
 function parseDevinResume(
   resumeCursor: unknown,
 ): { readonly sessionId: string; readonly model?: string } | undefined {
-  if (!isRecord(resumeCursor)) {
+  if (!isObject(resumeCursor)) {
     return undefined;
   }
   const schemaVersion = resumeCursor.schemaVersion;
@@ -930,41 +924,6 @@ export function applyDevinSessionConfiguration(input: {
   });
 }
 
-export function scopeDevinRuntimeItemIdForTurn(turnId: TurnId, itemId: string): string {
-  return scopeAcpRuntimeItemIdForTurn(PROVIDER, turnId, itemId);
-}
-
-// Devin can close a stale assistant segment before any visible text arrives.
-export function isRenderableDevinAssistantDelta(input: {
-  readonly streamKind?: string | undefined;
-  readonly text: string;
-}): boolean {
-  return input.streamKind !== "reasoning_text" && input.text.trim().length > 0;
-}
-
-export function scopeDevinToolCallStateForTurn(
-  turnId: TurnId,
-  toolCall: AcpToolCallState,
-): AcpToolCallState {
-  return scopeAcpToolCallStateForTurn(PROVIDER, turnId, toolCall);
-}
-
-function setDevinDiscoveryCacheEntry<Result>(
-  cache: Map<string, { readonly expiresAt: number; readonly result: Result }>,
-  key: string,
-  value: { readonly expiresAt: number; readonly result: Result },
-): void {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > DEVIN_DISCOVERY_CACHE_MAX_ENTRIES) {
-    const oldestKey = cache.keys().next().value;
-    if (oldestKey === undefined) {
-      break;
-    }
-    cache.delete(oldestKey);
-  }
-}
-
 function devinDiscoveryCacheKey(input: {
   readonly binaryPath: string;
   readonly cwd?: string;
@@ -1029,7 +988,7 @@ export function makeCachedDevinModelDiscovery<E, R>(input: {
         }
         const result = yield* input.discover(resolvedBinaryPath, options?.environment);
         if (result.error === undefined) {
-          setDevinDiscoveryCacheEntry(cache, cacheKey, {
+          setAcpDiscoveryCacheEntry(cache, cacheKey, {
             expiresAt: Date.now() + DEVIN_MODEL_DISCOVERY_CACHE_MS,
             result,
           });
@@ -1096,7 +1055,7 @@ function readDevinModelNumber(
 }
 
 function parseDevinModelVariant(value: unknown): DevinModelVariantSeed | undefined {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return undefined;
   }
   const model = readDevinModelString(value, ["model_uid", "modelUid", "uid", "model", "id"]);
@@ -1158,7 +1117,7 @@ function collectDevinModelDescriptors(
     }
     return;
   }
-  if (!isRecord(value) || seen.has(value)) {
+  if (!isObject(value) || seen.has(value)) {
     return;
   }
   seen.add(value);
@@ -1172,7 +1131,7 @@ function collectDevinModelDescriptors(
       if (key === "variants") {
         continue;
       }
-      if (Array.isArray(nested) || isRecord(nested)) {
+      if (Array.isArray(nested) || isObject(nested)) {
         collectDevinModelDescriptors(nested, models, seen);
       }
     }
@@ -1189,7 +1148,7 @@ function collectDevinModelDescriptors(
   }
 
   for (const nested of Object.values(value)) {
-    if (Array.isArray(nested) || isRecord(nested)) {
+    if (Array.isArray(nested) || isObject(nested)) {
       collectDevinModelDescriptors(nested, models, seen);
     }
   }
@@ -1607,7 +1566,7 @@ function readDevinPermissionToolName(toolCall: AcpToolCallState | undefined): st
     return dataName.trim();
   }
   const rawInput = toolCall?.data.rawInput;
-  if (isRecord(rawInput)) {
+  if (isObject(rawInput)) {
     for (const key of ["_toolName", "toolName", "tool_name"] as const) {
       const value = rawInput[key];
       if (typeof value === "string" && value.trim().length > 0) {
@@ -1648,7 +1607,7 @@ export function summarizeDevinPermissionToolCall(toolCall: AcpToolCallState | un
       ? toolCall.detail
       : undefined;
   const rawInput = toolCall?.data.rawInput;
-  const toolInput = isRecord(rawInput)
+  const toolInput = isObject(rawInput)
     ? (rawInput.arguments ?? rawInput.input ?? rawInput)
     : rawInput;
   let paramsPreview: string | undefined;
@@ -1682,7 +1641,7 @@ function settleDevinActiveTurn(ctx: DevinSessionContext, turnId: TurnId): boolea
   const childItems = [...ctx.assistantItemOwners]
     .filter(([, owner]) => owner.parentAgentId)
     .map(([itemId, owner]) =>
-      owner.turnId ? scopeDevinRuntimeItemIdForTurn(owner.turnId, itemId) : itemId,
+      owner.turnId ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId) : itemId,
     )
     .filter((itemId) => ctx.activeAssistantItemsWithContent.has(itemId));
   if (!clearAcpActiveTurn(ctx, turnId)) {
@@ -1784,10 +1743,6 @@ export function makeDevinAdapter(
     const runtimeEventPubSub = yield* PubSub.bounded<ProviderRuntimeEvent>(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
-
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
 
     const makeDevinDiscoveryRuntime = (input: {
       readonly binaryPath?: string;
@@ -1896,48 +1851,10 @@ export function makeDevinAdapter(
         stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
       ).pipe(Effect.asVoid);
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
-
-    const emitPlanUpdate = (
-      ctx: DevinSessionContext,
-      payload: AcpPlanUpdate,
-      rawPayload: unknown,
-    ) =>
-      Effect.gen(function* () {
-        if (!acceptAcpPlanUpdate(ctx, payload)) return;
-        yield* offerRuntimeEvent(
-          ctx.lifecycleGeneration,
-          makeAcpPlanUpdatedEvent({
-            stamp: yield* makeEventStamp(),
-            provider: PROVIDER,
-            threadId: ctx.threadId,
-            turnId: ctx.activeTurnId,
-            payload,
-            source: "acp.jsonrpc",
-            method: "session/update",
-            rawPayload,
-          }),
-        );
-      });
+    const { nowIso, makeEventStamp, logNative, emitPlanUpdate } =
+      makeAcpSessionEvents<DevinSessionContext>(PROVIDER, nativeEventLogger, (ctx, event) =>
+        offerRuntimeEvent(ctx.lifecycleGeneration, event),
+      );
 
     const devinProviderRefsForAgent = (ctx: DevinSessionContext, agentId: string | undefined) =>
       agentId
@@ -2039,7 +1956,8 @@ export function makeDevinAdapter(
             threadId: ctx.threadId,
             turnId,
             toolCall: turnId
-              ? scopeDevinToolCallStateForTurn(
+              ? scopeAcpToolCallStateForTurn(
+                  PROVIDER,
                   turnId,
                   asDevinSubagentToolCallState(toolCall, subagent),
                 )
@@ -2121,18 +2039,7 @@ export function makeDevinAdapter(
         });
       });
 
-    const requireSession = (threadId: ThreadId) => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({
-            provider: PROVIDER,
-            threadId,
-          }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const closeOwnedChildAssistantItems = (
       ctx: DevinSessionContext,
@@ -2142,7 +2049,7 @@ export function makeDevinAdapter(
         for (const [itemId, owner] of ctx.assistantItemOwners) {
           if (!owner.parentAgentId || (owners && !owners.has(owner.parentAgentId))) continue;
           const scopedItemId = owner.turnId
-            ? scopeDevinRuntimeItemIdForTurn(owner.turnId, itemId)
+            ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId)
             : itemId;
           if (!ctx.activeAssistantItemsWithContent.has(scopedItemId)) continue;
           yield* offerRuntimeEvent(
@@ -2474,11 +2381,7 @@ export function makeDevinAdapter(
             });
           }
 
-          const cwd = resolveAcpSessionCwd({
-            inputCwd: input.cwd,
-            serverCwd: serverConfig.cwd,
-            homeDir: serverConfig.homeDir,
-          });
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -2700,7 +2603,7 @@ export function makeDevinAdapter(
                   permissionRequest.toolCall === undefined
                     ? trackedToolCall
                     : mergeToolCallState(trackedToolCall, permissionRequest.toolCall);
-                const toolCallRawInput = isRecord(toolCall?.data.rawInput)
+                const toolCallRawInput = isObject(toolCall?.data.rawInput)
                   ? toolCall.data.rawInput
                   : params.toolCall.rawInput;
 
@@ -3109,7 +3012,7 @@ export function makeDevinAdapter(
                         return;
                       }
                       const scopedItemId = activeTurnId
-                        ? scopeDevinRuntimeItemIdForTurn(activeTurnId, event.itemId)
+                        ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
                         : event.itemId;
                       if (
                         event._tag === "AssistantItemCompleted" &&
@@ -3518,7 +3421,7 @@ export function makeDevinAdapter(
                             threadId: ctx.threadId,
                             turnId: recordedTurnId,
                             toolCall: recordedTurnId
-                              ? scopeDevinToolCallStateForTurn(recordedTurnId, toolCall)
+                              ? scopeAcpToolCallStateForTurn(PROVIDER, recordedTurnId, toolCall)
                               : toolCall,
                             providerRefs: devinProviderRefsForAgent(ctx, providerParentAgentId),
                             rawPayload: event.rawPayload,
@@ -3547,7 +3450,7 @@ export function makeDevinAdapter(
                           provider: PROVIDER,
                           threadId: ctx.threadId,
                           turnId: activeTurnId,
-                          toolCall: scopeDevinToolCallStateForTurn(activeTurnId, toolCall),
+                          toolCall: scopeAcpToolCallStateForTurn(PROVIDER, activeTurnId, toolCall),
                           providerRefs: devinProviderRefsForAgent(ctx, providerParentAgentId),
                           rawPayload: event.rawPayload,
                         }),
@@ -3570,10 +3473,10 @@ export function makeDevinAdapter(
                       yield* logNative(ctx.threadId, "session/update", event.rawPayload);
                       const scopedItemId = event.itemId
                         ? activeTurnId
-                          ? scopeDevinRuntimeItemIdForTurn(activeTurnId, event.itemId)
+                          ? scopeAcpRuntimeItemIdForTurn(PROVIDER, activeTurnId, event.itemId)
                           : event.itemId
                         : undefined;
-                      if (isRenderableDevinAssistantDelta(event)) {
+                      if (isRenderableAcpAssistantDelta(event)) {
                         if (!parent) ctx.activeTurnHadAssistantContent = true;
                         if (scopedItemId !== undefined) {
                           ctx.activeAssistantItemsWithContent.add(scopedItemId);
@@ -4116,7 +4019,7 @@ export function makeDevinAdapter(
           if (owner.parentAgentId) continue;
           ctx.assistantItemOwners.delete(itemId);
           ctx.activeAssistantItemsWithContent.delete(
-            owner.turnId ? scopeDevinRuntimeItemIdForTurn(owner.turnId, itemId) : itemId,
+            owner.turnId ? scopeAcpRuntimeItemIdForTurn(PROVIDER, owner.turnId, itemId) : itemId,
           );
         }
         ctx.activeTurnFailedToolDetail = undefined;
@@ -4717,11 +4620,7 @@ export function makeDevinAdapter(
     const listCommands: NonNullable<DevinAdapterShape["listCommands"]> = (
       input: ProviderListCommandsInput,
     ) => {
-      const cwd = resolveAcpSessionCwd({
-        inputCwd: input.cwd,
-        serverCwd: serverConfig.cwd,
-        homeDir: serverConfig.homeDir,
-      });
+      const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
       const cacheKey =
         cwd === undefined
           ? undefined
@@ -4744,11 +4643,7 @@ export function makeDevinAdapter(
       }
       return discoveryLock.withPermits(1)(
         Effect.gen(function* () {
-          const cwd = resolveAcpSessionCwd({
-            inputCwd: input.cwd,
-            serverCwd: serverConfig.cwd,
-            homeDir: serverConfig.homeDir,
-          });
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (!cwd) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
@@ -4788,7 +4683,7 @@ export function makeDevinAdapter(
             source: "devin-acp",
             cached: false,
           } satisfies ProviderListCommandsResult;
-          setDevinDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
+          setAcpDiscoveryCacheEntry(commandDiscoveryCache, cacheKey, {
             expiresAt: Date.now() + DEVIN_COMMAND_DISCOVERY_CACHE_MS,
             result,
           });
