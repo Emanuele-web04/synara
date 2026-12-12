@@ -1516,6 +1516,7 @@ describe("ProviderRuntimeIngestion", () => {
       const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
       const { now, turnId, itemId } = await startStreamingTurn(harness, "burst");
       const deltas = Array.from({ length: 40 }, (_, index) => `chunk-${index} `);
+      const dispatch = vi.spyOn(harness.engine, "dispatch");
 
       emitDeltas(harness, { now, turnId, itemId, suffix: "burst", deltas });
       emitCodex(harness, now, {
@@ -1526,7 +1527,14 @@ describe("ProviderRuntimeIngestion", () => {
       });
       await harness.drain();
 
-      expect(await countDeltaCommands(sql)).toBeLessThan(5);
+      const first = dispatch.mock.calls.find(
+        ([command]) => command.type === "thread.message.assistant.delta",
+      );
+      dispatch.mockRestore();
+      expect(first?.[0]).toMatchObject({ delta: deltas[0] });
+      const commits = await countDeltaCommands(sql);
+      expect(commits).toBeGreaterThanOrEqual(2);
+      expect(commits).toBeLessThan(5);
       const message = await projectedMessage(harness, `assistant:${itemId}`);
       expect(message?.text).toBe(deltas.join(""));
       expect(message?.streaming).toBe(false);
@@ -2001,7 +2009,9 @@ describe("ProviderRuntimeIngestion", () => {
         }
         expect(await cursor()).toBe(suffix.sequence);
         expect((await projectedMessage(harness, messageId))?.text).toBe(`${text} tail`);
-        expect(await countDeltaCommands(sql)).toBe(failure === "after-commit" ? 2 : 1);
+        // Either the original receipt plus the suffix, or the recovered
+        // first fragment plus one batch containing the rest.
+        expect(await countDeltaCommands(sql)).toBe(2);
       },
       30_000,
     );

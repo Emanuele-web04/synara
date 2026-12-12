@@ -231,7 +231,7 @@ const REASONING_PREVIEW_INTERVAL_MS = 250;
 // text, and after the delivery window so streamed text keeps appearing while
 // the provider is quiet.
 const LIVE_ASSISTANT_BATCH_MAX_CHARS = 1_024;
-export const LIVE_ASSISTANT_BATCH_WINDOW_MS = 250;
+export const LIVE_ASSISTANT_BATCH_WINDOW_MS = 60;
 const LIVE_ASSISTANT_BATCH_STATE_CAPACITY = 2_048;
 const BUFFERED_TEXT_TRUNCATION_MARKER = "... [truncated]";
 const STRICT_PROVIDER_LIFECYCLE_GUARD = process.env.SYNARA_STRICT_PROVIDER_LIFECYCLE_GUARD !== "0";
@@ -2758,7 +2758,12 @@ const make = Effect.gen(function* () {
         pendingLiveAssistantBatchKeys.add(key);
         yield* Queue.offer(liveTextFlushWakeups, state.pending.openedAtMs);
       }
-      if ((state.pending?.text.length ?? 0) >= LIVE_ASSISTANT_BATCH_MAX_CHARS) {
+      // Display the first fragment without waiting for the batch timer. Keep
+      // the same receipt and retry path as every subsequent batch.
+      if (
+        state.deliveredThroughSequence === 0 ||
+        (state.pending?.text.length ?? 0) >= LIVE_ASSISTANT_BATCH_MAX_CHARS
+      ) {
         yield* flushLiveAssistantBatch(key);
       }
     });
