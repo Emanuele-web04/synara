@@ -143,9 +143,15 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCond
   const required = ${JSON.stringify(waitFor?.selector ?? null)};
   if (expected && !text.includes(expected)) return null;
   if (required && !Array.from(document.querySelectorAll(required)).some(visible)) return null;
-  // Keep a reverse lookup for this read only. DOM order never determines identity.
+  // Refs outlive one read: a page-wide re-read keeps them, so an agent does not
+  // have to read again between two steps of the same task. Navigation replaces the
+  // document and with it this world, and dead or detached nodes are pruned here.
   const state = globalThis[key] ??= { ids: new WeakMap(), refs: new Map() };
-  state.refs.clear();
+  for (const [held, weak] of state.refs) {
+    const element = weak.deref();
+    if (!element || !element.isConnected) state.refs.delete(held);
+  }
+  if (state.refs.size > ${elementLimit} * 8 + 500) state.refs.clear();
   let counter = 0;
   const selector = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[role=slider],[role=option],[role=treeitem],[role=gridcell],[draggable=true],[contenteditable=true]";
   const elements = [];
@@ -162,7 +168,7 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCond
       state.ids.set(element, entry);
     }
     const { ref } = entry;
-    state.refs.set(ref, element);
+    state.refs.set(ref, new WeakRef(element));
     const tag = element.tagName.toLowerCase();
     const role = element.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : undefined);
     const options = [];
@@ -261,10 +267,10 @@ export const TARGET_SCRIPT = (target: ElementTarget) => `
   let element;
   if (target.ref) {
     const state = globalThis[key];
-    element = state?.refs.get(target.ref);
-    if (!element?.isConnected || element.ownerDocument !== document ||
+    element = state?.refs.get(target.ref)?.deref();
+    if (!element || !element.isConnected || element.ownerDocument !== document ||
         state.ids.get(element)?.signature !== identity(element)) {
-      return { error: "stale element ref. Call synara_browser_read again and use the new ref." };
+      return { error: "this ref is stale. The page changed since it was read: call synara_browser_read again and use the new ref." };
     }
   } else {
     const selector = target.selector || "a,button,[role=button],[role=link],input[type=submit]";
