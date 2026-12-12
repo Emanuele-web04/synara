@@ -149,13 +149,22 @@ describe("toast focus and visible lifetime", () => {
   });
 
   it("holds the ring with the timer while the window is unfocused", async () => {
-    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const runFirstFrame = stubAnimationFrames();
     const onClose = vi.fn();
     addTimedToast(onClose, true);
-    const ring = document.querySelector<SVGElement>('[data-slot="toast-countdown"]')!;
+    const ring = document.querySelector<SVGElement>('[data-slot="toast-countdown"]');
+    expect(ring).not.toBeNull();
+    runFirstFrame();
+    // The ring mounts paused, so a paused reading alone proves nothing: the
+    // countdown has to run first, and only then be held by the timer.
+    expect(getComputedStyle(ring!).animationName).toBe("toast-countdown");
+    expect(getComputedStyle(ring!).animationPlayState).toBe("running");
+
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    expect(getComputedStyle(ring!).animationPlayState).toBe("paused");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onClose).not.toHaveBeenCalled();
-    expect(getComputedStyle(ring).animationPlayState).toBe("paused");
   });
 
   it("still expires an ordinary toast that mounts under a resting pointer", async () => {
