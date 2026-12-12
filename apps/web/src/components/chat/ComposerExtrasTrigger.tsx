@@ -21,9 +21,10 @@ export function ComposerExtrasTrigger(props: {
   return (
     <Button
       size="icon-sm"
-      variant="circle"
+      variant="ghost"
       className={cn(
         COMPOSER_ACTION_CIRCLE_CLASS_NAME,
+        "text-foreground",
         props.open && "bg-[var(--color-background-button-secondary-hover)]",
       )}
       aria-label={t("chat:composerExtras_extras")}
@@ -32,7 +33,7 @@ export function ComposerExtrasTrigger(props: {
       {...{ [COMPOSER_EXTRAS_TRIGGER_ATTRIBUTE]: "" }}
       onClick={props.onToggle}
     >
-      <PlusIcon aria-hidden="true" className="size-3.5" />
+      <PlusIcon aria-hidden="true" className="size-4" />
     </Button>
   );
 }

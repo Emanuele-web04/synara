@@ -49,6 +49,7 @@ import {
   DOCK_HEADER_ICON_BUTTON_CLASS,
 } from "./chatHeaderControls";
 import { SurfaceContentTabs } from "./SurfaceContentTabs";
+import { EnvironmentRow } from "./environment/EnvironmentRow";
 import {
   getRightDockPaneMeta,
   type RightDockLauncherItem,
@@ -123,23 +124,19 @@ function RightDockLauncher(props: {
   return (
     <nav
       aria-label={t("chat:openAPanel")}
-      className="flex h-full min-h-0 items-center justify-center overflow-y-auto p-6"
+      className="flex h-full min-h-0 flex-col items-center overflow-y-auto p-2"
     >
-      <div className="flex w-full max-w-sm flex-col gap-1.5">
+      <div className="flex w-full max-w-sm shrink-0 flex-col">
         {props.items.map(({ kind, Icon, label }) => (
-          <Button
+          <EnvironmentRow
             key={kind}
-            variant="subtle"
-            size="xl"
-            className="h-11 w-full justify-start gap-3 rounded-xl px-4 text-ui-lg font-normal"
+            icon={<Icon className="size-4 shrink-0" aria-hidden />}
+            label={label}
             disabled={remotePaneUnavailable(kind)}
             title={remotePaneUnavailable(kind) ? REMOTE_NATIVE_UNAVAILABLE : undefined}
             aria-label={t("workspace:open", { value0: label })}
             onClick={() => props.onOpen(kind)}
-          >
-            <Icon className="size-4 shrink-0" />
-            <span>{label}</span>
-          </Button>
+          />
         ))}
       </div>
     </nav>
@@ -371,7 +368,7 @@ export function RightDock(props: RightDockProps) {
           <div
             className={cn(
               CHAT_SURFACE_HEADER_ROW_CLASS_NAME,
-              "gap-1 px-1.5 [-webkit-app-region:no-drag]",
+              "gap-1 px-2 [-webkit-app-region:no-drag]",
               desktopTopBarWindowControlsGutterClassName,
               maximized && desktopTopBarTrafficLightGutterClassName,
             )}

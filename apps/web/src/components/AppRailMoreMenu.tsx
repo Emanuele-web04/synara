@@ -55,6 +55,7 @@ export function AppRailMoreMenu({
         label={t("common:more")}
         tooltip={t("common:more")}
         tooltipSide="right"
+        tooltipClassName="transition-none"
         aria-current={active ? "page" : undefined}
         className={appRailButtonClassName(active)}
       />

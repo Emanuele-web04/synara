@@ -17,6 +17,7 @@ import {
 
 import { useTranslation } from "~/i18n";
 import { cn } from "~/lib/utils";
+import { DisclosureChevron } from "../ui/DisclosureChevron";
 
 import {
   USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
@@ -113,7 +114,7 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           data-scroll-anchor-ignore
           className={
             props.toggleClassName ??
-            "mt-1 block text-[var(--color-text-foreground-tertiary)] transition-colors duration-150 hover:text-muted-foreground"
+            "mt-1 flex items-center gap-1 rounded-sm text-foreground/80 transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 motion-reduce:transition-none pointer-coarse:min-h-10"
           }
           style={props.toggleStyle}
           aria-expanded={props.expanded}
@@ -121,6 +122,9 @@ export const UserMessageCollapsibleText = memo(function UserMessageCollapsibleTe
           onClick={props.onToggle}
         >
           {props.expanded ? t("workspace:timeline_showLess") : t("workspace:timeline_showMore")}
+          {!props.toggleClassName && (
+            <DisclosureChevron open={props.expanded} className="text-current" />
+          )}
         </button>
       )}
     </>

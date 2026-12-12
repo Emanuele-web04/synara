@@ -42,7 +42,7 @@ import { DisclosureChevron } from "~/components/ui/DisclosureChevron";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
-import { EnvironmentPanelTitle } from "~/components/chat/environment/EnvironmentRow";
+import { EnvironmentPanelHeader } from "~/components/chat/environment/EnvironmentRow";
 import { FileEntryIcon } from "~/components/chat/FileEntryIcon";
 import { fileRowClassName } from "~/components/chat/fileRowStyles";
 import { PanelStateMessage } from "~/components/chat/PanelStateMessage";
@@ -339,48 +339,45 @@ export function LibraryPanel({ open, variant, projectId, onClose }: LibraryPanel
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 px-2 pb-1 pt-0.5">
-        <EnvironmentPanelTitle>{t("chat:library")}</EnvironmentPanelTitle>
-        <div className="ml-auto flex items-center gap-0.5">
-          <IconButton
-            type="button"
-            label={t("workspace:addFiles")}
-            tooltip={t("workspace:addFiles")}
-            disabled={library.busy}
-            onClick={() => pickUploadDirectory(undefined)}
-          >
-            <AddPlusIcon className="size-3.5" />
-          </IconButton>
-          <IconButton
-            type="button"
-            label={t("workspace:libraryHistory")}
-            tooltip={t("workspace:history")}
-            onClick={() => void showLibraryHistory()}
-          >
-            <HistoryIcon className="size-3.5" />
-          </IconButton>
-          <IconButton
-            type="button"
-            label={fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")}
-            tooltip={fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
-            onClick={() => setFullHeight((current) => !current)}
-          >
-            {fullHeight ? (
-              <PanelCollapseIcon className="size-3.5" />
-            ) : (
-              <PanelExpandIcon className="size-3.5" />
-            )}
-          </IconButton>
-          <IconButton
-            type="button"
-            label={t("workspace:closeLibrary")}
-            tooltip={t("common:app_close")}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" />
-          </IconButton>
-        </div>
-      </div>
+      <EnvironmentPanelHeader title={t("chat:library")} className="mx-2 mt-2 mb-1">
+        <IconButton
+          type="button"
+          label={t("workspace:addFiles")}
+          tooltip={t("workspace:addFiles")}
+          disabled={library.busy}
+          onClick={() => pickUploadDirectory(undefined)}
+        >
+          <AddPlusIcon className="size-3.5" />
+        </IconButton>
+        <IconButton
+          type="button"
+          label={t("workspace:libraryHistory")}
+          tooltip={t("workspace:history")}
+          onClick={() => void showLibraryHistory()}
+        >
+          <HistoryIcon className="size-3.5" />
+        </IconButton>
+        <IconButton
+          type="button"
+          label={fullHeight ? t("workspace:collapseLibrary") : t("workspace:expandLibrary")}
+          tooltip={fullHeight ? t("workspace:collapse") : t("chat:generatedImage_expand")}
+          onClick={() => setFullHeight((current) => !current)}
+        >
+          {fullHeight ? (
+            <PanelCollapseIcon className="size-3.5" />
+          ) : (
+            <PanelExpandIcon className="size-3.5" />
+          )}
+        </IconButton>
+        <IconButton
+          type="button"
+          label={t("workspace:closeLibrary")}
+          tooltip={t("common:app_close")}
+          onClick={onClose}
+        >
+          <XIcon className="size-3.5" />
+        </IconButton>
+      </EnvironmentPanelHeader>
 
       <div className="px-2 pb-1">
         <SearchInput

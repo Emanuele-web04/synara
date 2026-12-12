@@ -80,7 +80,7 @@ import {
   resolvePrStatePresentation,
 } from "~/components/pullRequest/pullRequestStatePresentation";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
-import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
+import { useTasksNeedingAttention, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import {
   getActiveComposerSendThreadIds,
@@ -210,7 +210,9 @@ import {
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
-import { countNeedsYouActions } from "./inbox/inbox.logic";
+import { ProviderIcon } from "./ProviderIcon";
+import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
+import { countNeedsYouActions, groupInboxThreads } from "./inbox/inbox.logic";
 import {
   resolveThreadPullRequestFallback,
   type ThreadPullRequest,
@@ -231,6 +233,7 @@ import {
   resolveNewThreadTarget,
 } from "../lib/projectShortcutTargets";
 import {
+  githubInboxListQueryOptions,
   githubInboxQueryKeys,
   githubInboxReviewBadgeQueryOptions,
   pullRequestQueryKeys,
@@ -282,6 +285,7 @@ import {
   railItemGlyphs,
   railProjectGlyphs,
   type AppRailItem,
+  type RailPreviewRow,
   useAppRailSlot,
 } from "./AppRail";
 import {
@@ -291,7 +295,7 @@ import {
 } from "./SidebarCustomizeList";
 import { AppRailMoreMenu } from "./AppRailMoreMenu";
 import { AppRailUsage } from "./AppRailUsage";
-import { ProjectDisclosureChevron, ProjectSidebarIcon } from "./ProjectSidebarIcon";
+import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
 import { ThreadHoverCardContent } from "./ThreadHoverCardContent";
 import { ProjectHoverCardContent } from "./ProjectHoverCardContent";
 import {
@@ -465,6 +469,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useOptionalSidebar,
 } from "./ui/sidebar";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import {
@@ -557,6 +562,8 @@ import {
   SIDEBAR_THREAD_ROW_FIRST_LINE_CENTER_CLASS_NAME,
   SIDEBAR_THREAD_GLYPH_CENTER_PX,
   SIDEBAR_THREAD_ROW_PADDING_PX,
+  SIDEBAR_PROJECT_GROUP_CLASS_NAME,
+  SIDEBAR_SESSION_HEIGHT_CLASS_NAME,
   SIDEBAR_HEADER_ROW_CLASS_NAME,
   SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
   SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
@@ -1100,6 +1107,7 @@ function SidebarHelpMenu({
           {...(inRail
             ? {
                 tooltipSide: "right" as const,
+                tooltipClassName: "transition-none",
                 iconClassName: APP_RAIL_GLYPH_CLASS_NAME,
                 className: appRailButtonClassName(false),
               }
@@ -1454,7 +1462,7 @@ function renderListSectionHeader(
     <div className="group/project-header relative my-1">
       <div
         className={cn(
-          "flex h-7 w-full min-w-0 items-center px-2 py-0.5 pr-[4.75rem]",
+          "flex min-h-8 w-full min-w-0 items-center pl-2 pr-[4.75rem]",
           SIDEBAR_SECTION_LABEL_CLASS_NAME,
         )}
       >
@@ -1559,6 +1567,7 @@ export default function Sidebar() {
   // Nav destinations live in the rail (portaled next to this panel) and the panel shows
   // Home or Spaces.
   const isMobile = useIsMobile();
+  const showAccountRow = useOptionalSidebar()?.open || isMobile;
   const railActiveItem = useRailShellStore((store) => store.activeItem);
   const railPanelView = useRailShellStore((store) => store.panelView);
   const railSpacesProjectId = useRailShellStore((store) => store.spacesProjectId);
@@ -1655,7 +1664,8 @@ export default function Sidebar() {
   // Subscribe to Tasks unless the connected server has refused it.
   const tasksSurfaceEnabled = useTasksSurfaceEnabled();
   useTodoEventSubscription(tasksSurfaceEnabled);
-  const tasksNeedingAttentionCount = useTasksNeedingAttentionCount(tasksSurfaceEnabled);
+  const tasksNeedingAttention = useTasksNeedingAttention(tasksSurfaceEnabled);
+  const tasksNeedingAttentionCount = tasksNeedingAttention.length;
   const tasksAttentionBadge = useMemo(
     () =>
       tasksNeedingAttentionCount > 0
@@ -6434,10 +6444,10 @@ export default function Sidebar() {
     }
     return (
       <div className="mb-3">
-        <div className="my-1 flex items-center justify-between px-2 py-1">
+        <div className="my-1 flex min-h-8 items-center px-2">
           <span className={SIDEBAR_SECTION_LABEL_CLASS_NAME}>{t("common:app_pinned")}</span>
         </div>
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0">
           {visiblePinnedEntries.map((entry) => renderPinnedThreadRow(entry.thread, entry))}
           {remotePinnedThreads.map((entry) => (
             <WorkspaceThreadRow
@@ -6653,7 +6663,7 @@ export default function Sidebar() {
             className={cn(
               SIDEBAR_HEADER_ROW_CLASS_NAME,
               // Metadata and shortcut hints occupy their actual width in the flex row.
-              "relative gap-1.5 pr-2 transition-colors",
+              "relative pr-2 transition-colors",
               isActive
                 ? SIDEBAR_ROW_ACTIVE_CLASS_NAME
                 : cn(
@@ -6834,7 +6844,7 @@ export default function Sidebar() {
       <SidebarMenuSubItem
         key={thread.id}
         data-thread-hover-anchor={hoverAnchorId}
-        className="group/thread-row w-full"
+        className={cn("group/thread-row w-full", SIDEBAR_SESSION_HEIGHT_CLASS_NAME)}
         data-thread-item
       >
         {renderChildThreadStems(nesting, SIDEBAR_THREAD_ROW_PADDING_PX)}
@@ -6864,8 +6874,7 @@ export default function Sidebar() {
                     isSelected,
                     isSnoozeReminder: threadStatus?.label === "Reminder",
                   }),
-                  topLevel ? "pl-2" : null,
-                  "pr-2",
+                  "pr-2 rounded-lg data-[active=true]:bg-foreground/8",
                 )}
                 style={
                   nestDepth > 0
@@ -6924,6 +6933,9 @@ export default function Sidebar() {
               terminalCount={terminalCount}
               isActive={isActive}
               variant="standard"
+              statusLabel={
+                threadStatus ? t(THREAD_STATUS_LABEL_KEYS[threadStatus.label]) : undefined
+              }
               pendingStatusColorClass={
                 threadStatus?.label === "Pending Approval" ? threadStatus.colorClass : null
               }
@@ -7127,7 +7139,7 @@ export default function Sidebar() {
     const projectRowLabel = resolveSidebarProjectRowLabel(project);
 
     return (
-      <div className="group/collapsible">
+      <div className={SIDEBAR_PROJECT_GROUP_CLASS_NAME}>
         <PreviewCard>
           <PreviewCardTrigger
             {...SIDEBAR_HOVER_CARD_TRIGGER_PROPS}
@@ -7139,6 +7151,7 @@ export default function Sidebar() {
             }
           >
             <SidebarMenuButton
+              aria-expanded={project.expanded}
               ref={isManualProjectSorting ? dragHandleProps?.setActivatorNodeRef : undefined}
               size="sm"
               className={cn(
@@ -7184,19 +7197,10 @@ export default function Sidebar() {
                 }
                 label={projectRowLabel}
                 labelAccessory={
-                  isProjectPinned ? (
-                    <DisclosureChevron
-                      open={project.expanded}
-                      className={PROJECT_ROW_CHEVRON_CLASS_NAME}
-                    />
-                  ) : (
-                    <ProjectDisclosureChevron
-                      cwd={project.cwd}
-                      expanded={project.expanded}
-                      appearance={project.appearance}
-                      className={PROJECT_ROW_CHEVRON_CLASS_NAME}
-                    />
-                  )
+                  <DisclosureChevron
+                    open={project.expanded}
+                    className={PROJECT_ROW_CHEVRON_CLASS_NAME}
+                  />
                 }
                 iconClassName={projectFolderIconClassName}
                 reserveClassName={projectToolbarReserveClassName}
@@ -7341,8 +7345,8 @@ export default function Sidebar() {
   function renderRailSpacesPanel() {
     if (railSpacesProject && railSpacesProjectSidebarData) {
       return (
-        <SidebarGroup className="px-1.5 py-1.5">
-          <div className="my-1 flex h-7 min-w-0 items-center gap-1.5 ps-1 pe-1.5">
+        <SidebarGroup className="px-2 py-1">
+          <div className="my-1 flex min-h-8 min-w-0 items-center gap-2 ps-1 pe-2">
             <SidebarIconButton
               icon={BackArrowIcon}
               label={t("workspace:backToProjects")}
@@ -8226,8 +8230,75 @@ export default function Sidebar() {
     ),
   );
   const railItemLabel = (id: RailOrderableItemId): string => t(APP_RAIL_LABEL_KEYS[id]);
+  const railPreviews: Partial<Record<RailOrderableItemId, AppRailItem["preview"]>> = {
+    home: () =>
+      standardProjects
+        .slice(0, 3)
+        .map((project) => ({ id: project.id, content: resolveSidebarProjectRowLabel(project) })),
+    spaces: () => spaces.slice(0, 3).map((space) => ({ id: space.id, content: space.name })),
+    studio: () =>
+      groupProjects
+        .slice(0, 3)
+        .map((project) => ({ id: project.id, content: resolveSidebarProjectRowLabel(project) })),
+    mates: () => matesMates.slice(0, 3).map((mate) => ({ id: mate.id, content: mate.name })),
+    automations: () =>
+      automationListQuery.data?.definitions
+        .slice(0, 3)
+        .map((entry) => ({ id: entry.id, content: entry.name })) ?? [],
+    tasks: () =>
+      tasksNeedingAttention.slice(0, 3).map(({ todo }) => ({ id: todo.id, content: todo.title })),
+    pullRequests: () => {
+      const { queryKey } = githubInboxListQueryOptions("open", appSettings.githubInboxSort);
+      return (
+        queryClient
+          .getQueryData(queryKey)
+          ?.items.slice(0, 3)
+          .map((item) => ({ id: item.url, content: `#${item.number} ${item.title}` })) ?? []
+      );
+    },
+    inbox: () => {
+      const groups = groupInboxThreads(
+        visibleNonGroupSidebarThreads.filter((thread) => thread.id !== activeSidebarThreadId),
+        dismissedThreadStatusKeyByThreadId,
+      );
+      const rows: RailPreviewRow[] = [];
+      for (const [status, threads] of [
+        [t("workspace:needsYou"), groups.needsYou.map(({ thread }) => thread)],
+        [t("chat:runStatus_failed"), groups.failed],
+        [t("git:readyForReview"), groups.finished],
+        [t("common:inProgress"), groups.working],
+      ] as const) {
+        for (const thread of threads) {
+          rows.push({
+            id: thread.id,
+            content: (
+              <div className="flex items-center gap-2">
+                <ProviderIcon
+                  provider={resolveThreadDisplayProvider(thread)}
+                  className="size-4 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="truncate" dir="auto">
+                    {thread.title || t("chat:sections_newThread")}
+                  </div>
+                  <div className="text-ui-sm text-muted-foreground">{status}</div>
+                </div>
+              </div>
+            ),
+          });
+          if (rows.length === 3) return rows;
+        }
+      }
+      return rows;
+    },
+  };
   const railItemFor = (id: RailOrderableItemId): AppRailItem => {
-    const base = { id, glyphs: railItemGlyphs(id), label: railItemLabel(id) };
+    const base = {
+      id,
+      glyphs: railItemGlyphs(id),
+      label: railItemLabel(id),
+      preview: railPreviews[id],
+    };
     if (id === "home" || id === "spaces") {
       return {
         ...base,
@@ -8540,7 +8611,7 @@ export default function Sidebar() {
             onClick={handleDesktopUpdateButtonClick}
           />
         ) : null}
-        <AccountFooterControl />
+        {!showAccountRow ? <AccountFooterControl /> : null}
       </>
     ),
     onContextMenu: handleNavContextMenu,
@@ -8599,7 +8670,14 @@ export default function Sidebar() {
             ref={setSidebarContentElement}
             // SynMate's panel scrolls its own mate list and keeps New mate / Stop all at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
-            className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
+            className={cn(
+              "gap-0 font-system-ui",
+              !isOnSettings &&
+                !showRailMatesPanel &&
+                !showRailAutomationsPanel &&
+                "[--app-density-row-height:calc(2rem*var(--density-scale,1))] pointer-coarse:[--app-density-row-height:calc(2.75rem*var(--density-scale,1))]",
+              showRailMatesPanel && "h-full",
+            )}
           >
             {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
               <SidebarGroup className="px-2 pt-2 pb-0">
@@ -8670,7 +8748,7 @@ export default function Sidebar() {
                     onSelectView={handleSidebarViewChange}
                     onPrewarmView={prewarmSidebarViewTarget}
                   />
-                  <div className="ml-auto flex items-center gap-1.5">
+                  <div className="ml-auto flex items-center gap-2">
                     <SidebarIconButton
                       icon={SearchIcon}
                       label={t("workspace:primaryActions_search")}
@@ -8701,11 +8779,8 @@ export default function Sidebar() {
                 <div key={sidebarSurfaceKey} className="sidebar-surface-enter">
                   {/* Primary sidebar actions stay limited to features we currently ship. */}
                   {!isOnGroups ? (
-                    <SidebarGroup
-                      className="px-1.5 pt-1 pb-1.5"
-                      onContextMenu={handleNavContextMenu}
-                    >
-                      <SidebarMenu className="gap-0.5">
+                    <SidebarGroup className="px-2 pt-1 pb-2" onContextMenu={handleNavContextMenu}>
+                      <SidebarMenu className="gap-0">
                         {panelSidebarNavIds.map((id) => {
                           const item = sidebarNavDescriptors[id];
                           return (
@@ -8749,7 +8824,7 @@ export default function Sidebar() {
                       onProjectContextMenu={handleProjectContextMenu}
                     />
                   ) : activityViewEnabled ? (
-                    <SidebarGroup className="px-1.5 py-1.5">
+                    <SidebarGroup className="px-2 py-1">
                       <SidebarActivityView
                         threads={activityThreads}
                         projectById={activityProjectById}
@@ -8873,7 +8948,7 @@ export default function Sidebar() {
                         )}
 
                         {isManualProjectSorting ? (
-                          <SidebarMenu data-testid="workspace-project-list" className="gap-3">
+                          <SidebarMenu data-testid="workspace-project-list" className="gap-1.5">
                             <SortableContext
                               items={workspaceProjects.map((entry) => entry.key)}
                               strategy={verticalListSortingStrategy}
@@ -8891,7 +8966,7 @@ export default function Sidebar() {
                           <SidebarMenu
                             data-testid="workspace-project-list"
                             ref={attachProjectListAutoAnimateRef}
-                            className="gap-3"
+                            className="gap-1.5"
                           >
                             {workspaceProjects.map((entry) => (
                               <SidebarMenuItem key={entry.key} className="rounded-md">
@@ -8959,7 +9034,7 @@ export default function Sidebar() {
             chatsSectionVisible ? (
               // sidebar-surface-enter: mounts on the Groups -> Projects switch, so it
               // animates in step with the keyed surface wrapper above.
-              <SidebarGroup className="sidebar-surface-enter px-1.5 pt-1 pb-2">
+              <SidebarGroup className="sidebar-surface-enter px-2 pt-1 pb-2">
                 <div className="group/collapsible">
                   <div className="group/project-header relative">
                     <SidebarMenuButton
@@ -8979,8 +9054,8 @@ export default function Sidebar() {
                       }}
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-                        <span className="truncate font-system-ui text-ui font-normal text-muted-foreground">
-                          {t("workspace:general_chats")}
+                        <span className={cn("truncate", SIDEBAR_SECTION_LABEL_CLASS_NAME)}>
+                          {t("workspace:recentChats")}
                         </span>
                         <DisclosureChevron
                           open={chatSectionExpanded}
@@ -9008,10 +9083,18 @@ export default function Sidebar() {
                     </SidebarSectionToolbar>
                   </div>
 
-                  <div className={cn(disclosureShellClassName(chatSectionExpanded), "pt-1")}>
+                  <div
+                    className={cn(
+                      disclosureShellClassName(chatSectionExpanded),
+                      SIDEBAR_NESTED_LIST_OFFSET_CLASS_NAME,
+                    )}
+                  >
                     <div className={DISCLOSURE_INNER_CLASS}>
                       <SidebarMenu
-                        className={cn("gap-1", disclosureContentClassName(chatSectionExpanded))}
+                        className={cn(
+                          SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
+                          disclosureContentClassName(chatSectionExpanded),
+                        )}
                       >
                         {mergedChatRows.length > 0 ? (
                           renderedChatEntries.map((entry) =>
@@ -9033,7 +9116,7 @@ export default function Sidebar() {
                             ),
                           )
                         ) : (
-                          <div className="px-2 py-2 text-ui text-[var(--color-text-foreground-tertiary)]">
+                          <div className="p-2 text-ui text-muted-foreground">
                             {t("workspace:emptyStates_noChats")}
                           </div>
                         )}
@@ -9085,10 +9168,8 @@ export default function Sidebar() {
             ) : null}
           </SidebarContent>
 
-          <SidebarFooter
-            // Help and the update button live in the rail; the footer only carries debug tools.
-            className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui"
-          >
+          <SidebarFooter className="gap-2 border-sidebar-border border-t-0 p-2 pt-0 font-system-ui">
+            {showAccountRow ? <AccountFooterControl expanded /> : null}
             <SidebarMenu>
               <SidebarMenuItem>
                 <div className="flex flex-col gap-1">

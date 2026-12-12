@@ -1,5 +1,5 @@
 // FILE: settingsPanelStyles.ts
-// Purpose: Shared layout tokens for the settings content panel (page bg, bordered cards, rows).
+// Purpose: Shared layout tokens for settings groups, cards and rows.
 // Layer: Settings UI styling
 // Exports: border, surface, card, row, and inset list class names
 
@@ -26,11 +26,14 @@ export const SETTINGS_CONTROL_BORDER_CLASS_NAME = "border border-[color:var(--co
  *  so cards/rows read as outline-only on the same background as the chat. */
 export const SETTINGS_PAGE_BACKGROUND_CLASS_NAME = "app-settings-surface";
 
-/** Section label above a settings card — same tone as sidebar "Threads"/"Pinned". */
+/** Section label for sidebar navigation. */
 export const SETTINGS_SECTION_LABEL_CLASS_NAME = `px-2 py-1 ${SIDEBAR_SECTION_LABEL_CLASS_NAME}`;
 
 /** Vertical rhythm between stacked settings groups in the content panel. */
-export const SETTINGS_PANEL_SECTION_CLASS_NAME = "flex flex-col gap-1.5 not-first:mt-4";
+export const SETTINGS_PANEL_SECTION_CLASS_NAME = "flex min-w-0 flex-col gap-1 not-first:mt-4";
+
+export const SETTINGS_PANEL_HEADING_CLASS_NAME =
+  "min-w-0 px-3 py-1 text-ui-lg font-medium text-foreground wrap-anywhere";
 
 /** Grouped settings card: the same faint fill as a `soft` input (the settings search
  *  field), so cards read as one material lifted just off the page surface. */
@@ -45,11 +48,11 @@ export const SETTINGS_CARD_CLASS_NAME = [
 export const SETTINGS_CARD_ROW_CLASS_NAME =
   "px-3 py-[var(--app-density-settings-row-padding-y,0.625rem)]";
 
-/** Row title — same UI font/size as the description; weight and color differ. */
-export const SETTINGS_CARD_ROW_TITLE_CLASS_NAME = "text-ui font-medium text-foreground";
-
-/** Row description — standard app UI typography. */
-export const SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME = "text-ui text-muted-foreground";
+/** Row title and supporting text. */
+export const SETTINGS_CARD_ROW_TITLE_CLASS_NAME =
+  "min-w-0 text-ui font-medium text-foreground wrap-anywhere";
+export const SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME =
+  "text-ui-sm leading-snug text-muted-foreground wrap-anywhere";
 
 /** Divider between stacked rows inside one card. */
 export const SETTINGS_CARD_ROW_DIVIDER_CLASS_NAME = "border-t border-[color:var(--color-border)]";
@@ -60,9 +63,7 @@ export const SETTINGS_CARD_ROW_DIVIDER_CLASS_NAME = "border-t border-[color:var(
 export const SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME =
   "divide-y divide-[color:var(--color-border)]";
 
-/** Outlined block nested inside a settings group (a reorderable row, a bordered panel).
- *  Outline-only: it already sits on a filled card, and stacking a second fill would read as
- *  a darker/lighter panel instead of the same material. */
+/** Outlined secondary panel or reorderable row within a settings group. */
 export const SETTINGS_OUTLINED_SURFACE_CLASS_NAME = [
   "bg-transparent",
   SETTINGS_CONTROL_BORDER_CLASS_NAME,
