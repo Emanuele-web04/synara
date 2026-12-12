@@ -2,8 +2,8 @@
 
 Code mode runs a JavaScript program inside [psychoscript](https://github.com/anomalyco/psychoscript),
 a confined interpreter with a bytecode VM: programs have no ambient file system, network, process,
-timers, or module loader, and the only way out is the host functions the server injects. A run that
-waits is saved as bytes and can be resumed in a later process — the same program, the same result.
+timers, or module loader, and the only way out is the host functions the server injects. The REPL can
+save a suspended program and resume it in a later process.
 
 The REPL at `/code` saves interactive runs, approvals, and logs on the Synara host.
 
@@ -83,23 +83,28 @@ program cannot read a credential the server happens to hold by echoing a variabl
 
 ## Durability
 
-A run has three things on disk under `<stateDir>/code-mode/`:
+New REPL runs use a SHA-256 hash of the run id for the directory name. Under
+`<stateDir>/code-mode/` the server stores these files.
 
 ```
-runs/<runId>/run.json      the record: status, logs, approvals, pending host call
-runs/<runId>/snapshot.bin  the interpreter's suspended state (written atomically)
-jobs/<jobId>/              a terminal job: job.json (pid), stdout.log, stderr.log, exit.json
+runs/.by-id/<hash>/run.json      status, saved logs, approvals and file write receipts
+runs/.by-id/<hash>/snapshot.bin  suspended interpreter state, when available
+jobs/<jobId>/                    terminal job metadata, output and exit status
 ```
+
+Older runs stay in their original directories. The server checks the stored run id
+before loading them.
 
 - **Graceful stop.** `CodeModeService.shutdown()` suspends every live run and writes its snapshot;
   the record becomes `interrupted` with `resumable: true`. After a restart, reading a run left
   `running` or `waiting` reports it as `interrupted` and checks whether a snapshot survived.
   Unanswered approvals expire when execution stops. Resuming asks again for unanswered calls.
   Replaying a thread creation uses the same thread and command ids.
-- **Resume.** `codeMode.resume(runId)` loads the snapshot and re-enters the exact host call the
-  program was waiting on. An idempotent call (every read, and `files.write` with the same content)
-  simply runs again; a `terminal.run` is a `Host.durableFn` whose `wait` re-reads the job's files, so
-  a command that was running while the server restarted still reports its real exit status.
+- **Resume.** `codeMode.resume(runId)` consumes the snapshot once before re-entering
+  the suspended call. Reads can run again. A completed file write returns its saved
+  result, preserving later edits. An unconfirmed write raises `InterruptedWrite`.
+  A terminal job reads its existing output and exit files. If the process dies
+  before saving another snapshot, the previous snapshot cannot be replayed.
 - **Terminal jobs are detached** from the server and write their own `stdout`, `stderr` and exit
   status, so they survive the server (not the machine). A command whose process died without an exit
   record reports `JobInterrupted` after a 3 second grace period rather than a fabricated success.

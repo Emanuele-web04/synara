@@ -233,7 +233,12 @@ export function CodeModeRepl() {
         setRefreshFailed(false);
         setRun((current) => {
           if (!current || current.id !== activeId || !canCancel(current)) return current;
-          if ((current.logs.at(-1)?.seq ?? -1) > (latest.logs.at(-1)?.seq ?? -1)) return current;
+          // Streamed logs can outlive the server's last durable snapshot.
+          // Keep them without hiding an interruption after a server restart.
+          if ((current.logs.at(-1)?.seq ?? -1) > (latest.logs.at(-1)?.seq ?? -1)) {
+            if (canCancel(latest) && !canResume(latest)) return current;
+            return { ...latest, logs: current.logs };
+          }
           return applyRunProjection(current, latest);
         });
       } catch {
@@ -372,7 +377,10 @@ export function CodeModeRepl() {
   );
 
   const approval = run && canCancel(run) ? pendingApproval(run) : null;
-  const statusLabel = busy && !activeId ? "Starting…" : run ? describeRunStatus(run) : "Ready";
+  let statusLabel = run ? describeRunStatus(run) : "Ready";
+  if (busy && !activeId) statusLabel = "Starting…";
+  else if (approval) statusLabel = "Approval needed";
+  else if (run?.status === "waiting" && canResume(run)) statusLabel = "Paused";
 
   if (!codeMode) {
     return (
@@ -479,7 +487,7 @@ export function CodeModeRepl() {
           {approval ? (
             <div className="shrink-0 rounded-md border border-border p-3 text-ui-xs">
               <div role="status" className="font-medium">
-                Approval needed · {approval.name}
+                {approval.name}
               </div>
               <pre className="mt-1 max-h-48 overflow-auto font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {approval.summary}
