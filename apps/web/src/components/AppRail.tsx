@@ -134,7 +134,7 @@ export const APP_RAIL_GLYPH_CLASS_NAME = "size-6";
  *  Keep idle destinations legible on both light and dark surfaces. */
 export function appRailButtonClassName(active: boolean): string {
   return cn(
-    "size-11 rounded-xl",
+    "size-11 rounded-lg motion-reduce:transition-none",
     SIDEBAR_ROW_FOCUS_CLASS_NAME,
     // In forced colors, a background mask otherwise paints in the window color.
     "forced-colors:[&_[data-slot=central-icon]]:forced-color-adjust-none forced-colors:[&_[data-slot=central-icon]]:bg-[ButtonText] forced-colors:aria-[current=page]:outline",
@@ -255,9 +255,9 @@ export function AppRail({
       <nav
         aria-label={t("common:primary")}
         onContextMenu={onContextMenu}
-        className="flex w-(--app-rail-width) shrink-0 flex-col items-center gap-0.5 pt-2.5 pb-2.5 font-system-ui"
+        className="flex w-(--app-rail-width) shrink-0 flex-col items-center gap-1 py-2 font-system-ui"
       >
-        <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]">
+        <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto [scrollbar-width:none]">
           {fixedItems.map((item) => (
             <AppRailButton key={item.id} item={item} />
           ))}
@@ -265,11 +265,11 @@ export function AppRail({
             <div
               role="group"
               aria-label={t("workspace:editorPanes")}
-              className="flex w-full flex-col items-center gap-0.5"
+              className="flex w-full flex-col items-center gap-1"
             >
               <div
                 aria-hidden
-                className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
+                className="my-1 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
               />
               {editorItems.map((item) => (
                 <AppRailButton key={item.id} item={editorRailItem(item)} />
@@ -280,7 +280,7 @@ export function AppRail({
             <>
               <div
                 aria-hidden
-                className="my-0.5 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
+                className="my-1 h-px w-5 shrink-0 bg-[var(--app-rail-inset-border)]"
               />
               {shortcuts.map((item) => (
                 <AppRailButton key={item.id} item={item} />
@@ -289,7 +289,7 @@ export function AppRail({
           ) : null}
           {moreSlot}
         </div>
-        <div className="flex shrink-0 flex-col items-center gap-0.5">
+        <div className="flex shrink-0 flex-col items-center gap-1">
           {bottomSlot}
           {bottomItems.map((item) => (
             <AppRailButton key={item.id} item={item} />
