@@ -1,7 +1,7 @@
 // FILE: Mascot.tsx
 // Purpose: SynMate's mascots: a soft 3D body baked ahead of time into an image
-//          (scripts/generate-mates-mascots.ts), a live SVG face on top, both moved with CSS
-//          transforms only. No WebGL or per-frame script runs in the app.
+//          (scripts/generate-mates-mascots.ts) with a live SVG face animated by CSS.
+//          No WebGL or per-frame script runs in the app.
 // Layer: SynMate kit
 // Exports: MateMascot, PebbleMascot, MascotSize, MascotMood
 
@@ -43,9 +43,9 @@ function matePhase(seed: string): number {
   return ((hash >>> 0) % 8000) / 1000;
 }
 
-/** The two eyes, placed where they sit on the baked body. A happy mate also carries the ^ ^
- * arcs; holobot.css shows them in place of the round eyes. */
-function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happy: boolean }) {
+/** A working eye is a round-ended curve. Shortening it to a point makes a circle.
+ * A happy mate also carries the ^ ^ arcs used in the intro. */
+function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood: MascotMood }) {
   const face = MASCOT_FACES[shape] ?? MASCOT_FACES.circle;
   return (
     <svg className="hb-mate__face" viewBox="0 0 100 100" aria-hidden>
@@ -58,8 +58,17 @@ function Face({ shape, happy }: { readonly shape: MateMascotShape; readonly happ
               key={`${eye.x}/${eye.y}`}
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
             >
-              <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
-              {happy ? (
+              {mood === "working" ? (
+                <path
+                  className="hb-mate__eye"
+                  transform={`scale(${eye.ry / 10})`}
+                  d="M -0.6 -5 Q 1.8 0 -0.6 5"
+                  strokeWidth={(20 * eye.rx) / eye.ry}
+                />
+              ) : (
+                <ellipse className="hb-mate__eye" cx={eye.cx} cy={eye.cy} rx={eye.rx} ry={eye.ry} />
+              )}
+              {mood === "happy" ? (
                 <path
                   className="hb-mate__smile"
                   d={smileArc(eye)}
@@ -140,7 +149,7 @@ export function MateMascot({
               draggable={false}
             />
           )}
-          <Face shape={known} happy={mood === "happy"} />
+          <Face shape={known} mood={mood} />
         </span>
       </span>
     </span>

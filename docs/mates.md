@@ -207,8 +207,9 @@ connected host and follows that host’s Alto requirement.
 Each mate is a soft 3D shape (velvet with a little felt grain) with two eyes. The 3D bodies are
 baked ahead of time into small WebP images in
 [`kit/mascots/`](../apps/web/src/components/mates/kit/mascots/); the app shows those images and
-moves them with CSS transforms only, so no 3D work runs while you use it. The eyes are drawn live
-on top, so they can blink, glance and show the mate's state. Every body carries pale eyes. The main
+moves them with CSS, so no 3D work runs while you use it. The eyes are drawn live in SVG.
+While a mate works, its head stays still. Its eyes glance around, changing smoothly from soft
+curves to small circles and larger capsules. Every body carries pale eyes. The main
 SynMate is the page's inverse: dark with pale eyes on a light theme, light with dark eyes on a dark
 one. Mates smaller than a sidebar row hold still, and all of them honor Reduce Motion.
 

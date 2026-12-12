@@ -174,8 +174,8 @@
   width: var(--hb-avatar-card, 18px);
   height: var(--hb-avatar-card, 18px);
 }
-/* A mate: a baked soft 3D body (an image), and its live face on top. Everything
-   moves with transforms only, so a moving mate costs the compositor and no script runs per frame.
+/* A mate: a baked soft 3D body (an image), and its live face on top. CSS moves the figure
+   and reshapes the working eyes without any per-frame script.
    Every body carries pale eyes; SynMate is the page's inverse, ink with pale eyes on a light page
    and paper with dark eyes on a dark one. */
 .hb-mate {
@@ -228,21 +228,18 @@
 
 /* Moods. Eyes hold the mood even when still; motion is only for mates at row size and up.
    - idle: blinks, glances aside now and then.
-   - working: sways side to side with a small bounce, eyes narrowed and following.
+   - working: the eyes glance around and change size while the head stays still.
    - waiting for you: leans in toward you, eyes widening.
    - done: a slow happy bounce, eyes in a content squint.
    - paused: tilted and drowsy, eyes nearly shut, colours dimmed.
    - happy: saying hi, eyes curved into ^ ^, the same slow bounce as done. */
-.hb-mate[data-mood="working"] .hb-mate__eyes {
-  scale: 1 0.85;
-}
 .hb-mate[data-mood="done"] .hb-mate__eyes {
   scale: 1.03 0.55;
 }
 .hb-mate[data-mood="paused"] .hb-mate__eyes {
   scale: 1 0.22;
 }
-/* happy: the round eyes give way to ^ ^ arcs in the same colour. */
+.hb-mate[data-mood="working"] .hb-mate__eye,
 .hb-mate__smile {
   fill: none;
   stroke: var(--hb-mate-eye);
@@ -272,18 +269,15 @@
   animation-duration: 4.2s;
   animation-timing-function: linear;
 }
-.hb-mate--alive[data-mood="working"] .hb-mate__body {
-  animation-name: hb-mate-sway;
-  animation-duration: 1.6s;
-}
-.hb-mate--alive[data-mood="working"] .hb-mate__bob {
-  animation-name: hb-mate-bounce;
-  animation-duration: 0.45s;
-  animation-delay: 0s;
+.hb-mate--alive[data-mood="working"] .hb-mate__eyes,
+.hb-mate--alive[data-mood="working"] .hb-mate__eye {
+  animation-duration: 7.2s;
 }
 .hb-mate--alive[data-mood="working"] .hb-mate__eyes {
   animation-name: hb-mate-look;
-  animation-duration: 1.6s;
+}
+.hb-mate--alive[data-mood="working"] .hb-mate__eye {
+  animation-name: hb-mate-focus;
 }
 .hb-mate--alive[data-mood="waiting"] .hb-mate__body {
   animation-name: hb-mate-lean;
@@ -326,15 +320,6 @@
     translate: 2.6px -0.6px;
   }
 }
-@keyframes hb-mate-sway {
-  0%,
-  100% {
-    transform: rotate(-5deg) translateX(-2%) scaleX(0.97);
-  }
-  50% {
-    transform: rotate(5deg) translateX(2%) scaleX(0.97);
-  }
-}
 @keyframes hb-mate-bounce {
   0%,
   100% {
@@ -346,11 +331,39 @@
 }
 @keyframes hb-mate-look {
   0%,
+  6%,
+  94%,
   100% {
-    translate: -3px 0;
+    translate: 0 0;
   }
-  50% {
-    translate: 3px 0;
+  16%,
+  32% {
+    translate: -8px 7px;
+  }
+  42%,
+  55% {
+    translate: 1px 5px;
+  }
+  67%,
+  81% {
+    translate: -6px -1px;
+  }
+}
+@keyframes hb-mate-focus {
+  18%,
+  29% {
+    d: path("M 0 0 Q 0 0 0 0");
+    stroke-width: 10px;
+  }
+  42%,
+  55% {
+    d: path("M -0.5 -4.5 Q 1.5 0 -0.5 4.5");
+    stroke-width: 9px;
+  }
+  68%,
+  78% {
+    d: path("M 0 -5.5 Q 0 0 0 5.5");
+    stroke-width: 11px;
   }
 }
 @keyframes hb-mate-lean {

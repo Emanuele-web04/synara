@@ -6,6 +6,34 @@ import { render } from "vitest-browser-react";
 import { MateMascot } from "./Mascot";
 
 describe("MateMascot", () => {
+  it("moves only the eyes while working and keeps small faces still", async () => {
+    const screen = await render(
+      <>
+        <MateMascot shape="square" color="blue" size="row" mood="working" />
+        <MateMascot shape="square" color="blue" size="pill" mood="working" />
+        <MateMascot shape="square" color="blue" size="tile" mood="working" still />
+      </>,
+    );
+    const mate = screen.container.querySelector<HTMLElement>(".hb-mate")!;
+    mate.style.setProperty("--hb-mate-phase", "0s");
+    const eyes = mate.querySelector(".hb-mate__eyes")!;
+    const motions = eyes.getAnimations({ subtree: true });
+    expect(screen.container.getAnimations({ subtree: true })).toEqual(motions);
+
+    const eye = eyes.querySelector("path")!;
+    const focus = eye.getAnimations()[0]!;
+    expect(getComputedStyle(eye).strokeLinecap).toBe("round");
+    focus.pause();
+    const duration = Number(focus.effect!.getComputedTiming().duration);
+    focus.currentTime = 0;
+    expect(eye.getBBox().width).toBeGreaterThan(0);
+    focus.currentTime = duration * 0.25;
+    expect(eye.getTotalLength()).toBeCloseTo(0);
+    focus.currentTime = duration * 0.75;
+    expect(eye.getBBox().width).toBeCloseTo(0);
+    expect(eye.getBBox().height).toBeGreaterThan(0);
+  });
+
   it("keeps each slot's size outside the kit's `.hb` scope (Settings → Mates lists faces there)", async () => {
     const screen = await render(
       <div data-testid="outside-kit">
