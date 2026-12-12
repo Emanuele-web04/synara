@@ -75,15 +75,17 @@ function resolveRemoteChat(
   const session = sessions.find(
     (entry) => entry.host.executionScope.environmentId === environmentId,
   );
-  const thread = session?.summary?.threads.find(
-    (entry) => !entry.archivedAt && `/${entry.id}` === path,
-  );
-  if (!session || !thread) return null;
-  const project = session.summary?.projects.find((entry) => entry.id === thread.projectId);
+  const summary = session?.summary;
+  if (!session || !summary) return null;
+  const thread = summary.threads.find((entry) => !entry.archivedAt && `/${entry.id}` === path);
+  // Drafts have no published thread row. Only trust the active project for this exact route.
+  if (!thread && summary.path.split("?")[0] !== path) return null;
+  const projectId = thread?.projectId ?? summary.activeProjectId;
+  const project = summary.projects.find((entry) => entry.id === projectId);
   if (project?.section !== "projects" || project.kind === "chat") return null;
   const saved = assignments[checkoutKey({ environmentId, projectId: project.id })];
   const spaceId = saved && spaces.some((space) => space.id === saved) ? saved : null;
-  return { session, environmentId, threadId: thread.id, projectId: project.id, spaceId };
+  return { session, environmentId, threadId: thread?.id, projectId: project.id, spaceId };
 }
 
 export function useSpacesController(input: {
@@ -250,7 +252,11 @@ export function useSpacesController(input: {
           remembered.environmentId,
           `/${remembered.threadId}`,
         );
-        if (target?.spaceId === spaceId && readAvailableWorkspaceNavigation(target.session)) {
+        if (
+          target?.threadId &&
+          target.spaceId === spaceId &&
+          readAvailableWorkspaceNavigation(target.session)
+        ) {
           openWorkspacePath(target.session, `/${target.threadId}`);
           return;
         }
