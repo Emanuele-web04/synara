@@ -67,6 +67,8 @@ export function buildWindowMaterialAddon({
     "AppKit",
     "-framework",
     "CoreGraphics",
+    "-framework",
+    "ApplicationServices",
     sourcePath,
   ];
   const resolvedOutputPath = resolve(outputPath);
