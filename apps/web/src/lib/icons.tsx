@@ -375,6 +375,9 @@ export {
   Download01Icon as UpdateDownloadIcon,
   ExpandIcon as PanelExpandIcon,
   EraserIcon as ClearReadIcon,
+  // Sidebar Activity header: its filter menu and the direct Mark all as read beside it.
+  FilterHorizontalIcon as ActivityFilterIcon,
+  TickDouble02Icon as MarkAllReadIcon,
   Folder02Icon as FolderOpenIcon,
   FolderAddIcon,
   FolderClosedIcon as FolderIcon,
