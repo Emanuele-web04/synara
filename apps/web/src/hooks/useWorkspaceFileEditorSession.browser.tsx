@@ -16,6 +16,7 @@ vi.mock("../nativeApi", () => ({
 }));
 
 import { useWorkspaceFileEditorSession } from "./useWorkspaceFileEditorSession";
+import { isCodeEditorFocused } from "../lib/codeEditorFocus";
 import { projectQueryKeys } from "../lib/projectReactQuery";
 import { flushWorkspaceEditors } from "../lib/workspaceEditorSession";
 import { WorkspaceFileEditorConflictBar } from "../components/chat/WorkspaceFileEditorChrome";
@@ -94,6 +95,16 @@ async function mount() {
   await expect.element(page.getByRole("textbox", { name: "Buffer" })).toHaveValue("initial\n");
   return { client, onClose, view };
 }
+
+it("counts focus on the pane's own buttons as editor focus, so the save chord stays with the editor", async () => {
+  const { view } = await mount();
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  (reload.element() as HTMLElement).focus();
+  expect(document.activeElement).toBe(reload.element());
+  expect(isCodeEditorFocused()).toBe(true);
+  await view.unmount();
+  expect(isCodeEditorFocused()).toBe(false);
+});
 
 it("saves edits made during a write before completing a deferred close", async () => {
   const { view, onClose } = await mount();

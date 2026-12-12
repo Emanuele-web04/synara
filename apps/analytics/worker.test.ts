@@ -214,6 +214,9 @@ describe("normalizeProductEvent", () => {
 
   it.each([
     ["bad channel", { channel: "other" }],
+    ["array-shaped surface", { surface: ["desktop"] }],
+    ["array-shaped platform", { platform: ["darwin"] }],
+    ["anonymous event with installation identity", { event: "app.crash" }],
     ["bad event", { event: "custom.event" }],
     ["bad outcome", { outcome: "unknown" }],
     ["bad feature", { feature: "free text" }],

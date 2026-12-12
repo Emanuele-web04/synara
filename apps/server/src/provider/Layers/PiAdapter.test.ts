@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
 import {
   applyPiRuntimeApiKeysFromEnvironment,
@@ -1207,6 +1207,36 @@ describe("getPiDiscoverableModels", () => {
       }
     },
   );
+
+  it("registers the legacy Azure alias offline during runtime startup", async () => {
+    const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-azure-start-"));
+    try {
+      vi.stubEnv("PI_OFFLINE", "1");
+      const runtime = await ModelRuntime.create({
+        authPath: path.join(agentDir, "auth.json"),
+        modelsPath: path.join(agentDir, "models.json"),
+      });
+      vi.spyOn(ModelRuntime, "create").mockResolvedValueOnce(runtime);
+      const snapshot = await runtime.refresh({ allowNetwork: false });
+      let registrationFinished = false;
+      const refresh = vi.spyOn(runtime, "refresh").mockResolvedValue(snapshot);
+      // Only the registration refresh waits for I/O. A competing call can
+      // finish immediately, without proving that the first one has returned.
+      refresh.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        registrationFinished = true;
+        return snapshot;
+      });
+      const ready = await createTestPiModelRuntime(agentDir, { ModelRuntime });
+      expect(ready.getProvider("azure-openai-responses")).toBeDefined();
+      expect(registrationFinished).toBe(true);
+      expect(refresh).toHaveBeenCalledExactlyOnceWith({ allowNetwork: false });
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
 
   it("preserves legacy Azure profiles and model selections alongside the renamed provider", async () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "synara-pi-azure-"));

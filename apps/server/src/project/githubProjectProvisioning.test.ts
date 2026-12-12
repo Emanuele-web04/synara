@@ -215,6 +215,41 @@ describe("GitHub project provisioning", () => {
     expect(failure.retryable).toBe(false);
   });
 
+  it("inspects an existing destination with Git's messages in English", async () => {
+    // A Git that translates its messages unless it is run with the C locale.
+    const failure = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parent = yield* fileSystem.makeTempDirectoryScoped({ prefix: "synara-provision-" });
+        yield* fileSystem.makeDirectory(path.join(parent, "codex"));
+        const git = {
+          execute: (input: Parameters<GitCoreShape["execute"]>[0]) =>
+            Effect.succeed({
+              code: 128,
+              stdout: "",
+              stderr:
+                input.env?.LC_ALL === "C"
+                  ? "fatal: not a git repository (or any of the parent directories): .git"
+                  : "fatal: kein Git-Repository (oder irgendein Elternverzeichnis): .git",
+            }),
+        } as unknown as GitCoreShape;
+        const provisioner = yield* makeGitHubProjectProvisioner({
+          homeDir: parent,
+          fileSystem,
+          path,
+          git,
+          github: unavailableGitHubCli(),
+        });
+        return yield* provisioner
+          .provisionCheckout(makeInput(parent), { publish: () => Effect.void })
+          .pipe(Effect.flip);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+
+    expect(failure.code).toBe("DESTINATION_CONFLICT");
+  });
+
   it("preserves transient Git failures while inspecting an existing checkout", async () => {
     const failure = await Effect.runPromise(
       Effect.gen(function* () {

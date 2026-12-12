@@ -1975,16 +1975,47 @@ function findSettledPrefixLength(
   activeTurnId: TurnId | null,
   lastRequestIndex: number,
 ): number {
-  if (activeTurnId == null) return lastRequestIndex;
+  if (activeTurnId == null) return findTurnOpeningRequestIndex(entries, lastRequestIndex);
   const activeRequestIndex = entries.findLastIndex(
     (entry) =>
       entry.kind === "message" &&
       entry.message.role === "user" &&
       entry.message.turnId === activeTurnId,
   );
-  return activeRequestIndex >= 0
-    ? Math.min(lastRequestIndex, activeRequestIndex)
-    : lastRequestIndex;
+  return findTurnOpeningRequestIndex(
+    entries,
+    activeRequestIndex >= 0 ? Math.min(lastRequestIndex, activeRequestIndex) : lastRequestIndex,
+  );
+}
+
+// A native steer is a user message inside the turn it steers. Splitting there
+// would leave that turn's rows on both sides of the boundary, and the per-turn
+// passes (stop markers, folding) read a turn from one range only. Walk back to
+// the request that opened the turn.
+function findTurnOpeningRequestIndex(
+  entries: ReadonlyArray<TimelineEntry>,
+  requestIndex: number,
+): number {
+  let openingIndex = requestIndex;
+  while (openingIndex > 0) {
+    const request = entries[openingIndex];
+    if (request?.kind !== "message" || request.message.role !== "user") break;
+    let previousRequestIndex = openingIndex - 1;
+    while (previousRequestIndex >= 0) {
+      const candidate = entries[previousRequestIndex]!;
+      if (candidate.kind === "message" && candidate.message.role === "user") break;
+      previousRequestIndex -= 1;
+    }
+    if (previousRequestIndex < 0) break;
+    const previousRequest = entries[previousRequestIndex]!;
+    const sameTurn =
+      request.message.turnId != null &&
+      previousRequest.kind === "message" &&
+      previousRequest.message.turnId === request.message.turnId;
+    if (!sameTurn && request.message.startsNewTurn !== false) break;
+    openingIndex = previousRequestIndex;
+  }
+  return openingIndex;
 }
 
 /**

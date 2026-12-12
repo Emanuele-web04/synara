@@ -194,7 +194,10 @@ it("preserves models.json overrides over live metadata", async () => {
     authPath: path.join(dir, "auth.json"),
     modelsPath: path.join(dir, "models.json"),
   });
+  const refresh = vi.spyOn(runtime, "refresh");
   await refreshPiOpenRouterModels(runtime, importTestPiPackage);
+  expect(runtime.refresh).toBe(refresh);
+  expect(refresh).toHaveBeenCalledTimes(1);
   expect(runtime.getModel("openrouter", "vendor/new-model")).toMatchObject({
     contextWindow: 8192,
     maxTokens: 1024,

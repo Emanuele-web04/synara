@@ -18,7 +18,6 @@ import {
   RuntimeMode,
   ThreadId,
   type ModelSelection,
-  type ProviderStartOptions,
 } from "@synara/contracts";
 import { buildTemporaryWorktreeBranchName } from "@synara/shared/git";
 import { getDefaultModel } from "@synara/shared/model";
@@ -39,6 +38,7 @@ import { dispatchThreadGoal } from "~/threadGoal";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
 import {
   useComposerDraftStore,
+  type ComposerDraftContent,
   type DraftThreadEnvMode,
   type QueuedComposerChatTurn,
 } from "../../composerDraftStore";
@@ -98,7 +98,6 @@ interface PreparedChatTurn {
   messageCreatedAt: string;
   turnAttachmentsPromise: ReturnType<typeof stageUploadComposerAttachments>;
   messageIdForSend: MessageId;
-  providerOptionsForDispatchForSend: ProviderStartOptions | undefined;
   outgoingMessageText: string;
   mentionedSkillsForSend: ProviderSkillReference[];
   mentionedPluginMentionsForSend: ProviderMentionReference[];
@@ -108,107 +107,71 @@ interface PreparedChatTurn {
   currentActiveGitBranchForSend: string | null;
   queuedChatTurn: QueuedComposerChatTurn | null;
   turnDispatchSettings: TurnDispatchSettings;
-  computerControlSequenceForSend: number;
-  promptForSend: string;
-  composerImagesSnapshot: ChatTurnSubmissionInput["composerImages"];
-  composerFilesSnapshot: ChatTurnSubmissionInput["composerFiles"];
-  composerAssistantSelectionsSnapshot: ChatTurnSubmissionInput["composerAssistantSelections"];
-  composerBrowserAnnotationsSnapshot: ChatTurnSubmissionInput["composerBrowserAnnotations"];
-  composerFileCommentsSnapshot: ChatTurnSubmissionInput["composerFileComments"];
-  composerTerminalContextsSnapshot: ChatTurnSubmissionInput["composerTerminalContexts"];
-  composerPastedTextsSnapshot: ChatTurnSubmissionInput["composerPastedTexts"];
-  composerPullRequestContextsSnapshot: ChatTurnSubmissionInput["composerPullRequestContexts"];
-  composerSkillsSnapshot: ProviderSkillReference[];
-  composerMentionsSnapshot: ProviderMentionReference[];
+  content: ComposerDraftContent;
 }
 type ChatTurnExecutionInput = Pick<
   ChatTurnSubmissionInput,
   | "prepareProviderHandoffForSend"
   | "isServerThread"
   | "setStoreThreadWorkspace"
-  | "clearLocalDispatchWorktreeSetup"
+  | "localDispatchState"
   | "createWorktreeMutation"
-  | "beginLocalDispatch"
   | "isLocalDraftThread"
   | "threadNotes"
   | "runProjectScript"
   | "persistThreadSettingsForNextTurn"
   | "rememberCustomBinaryPathForDispatch"
-  | "computerControlChangeSequence"
-  | "setComposerDraftComputerControlMode"
   | "setSettledThreadBranchWarningDismissedThreadId"
-  | "armLocalDispatchAckFallback"
   | "setQueuedSteerGate"
   | "threadId"
   | "planSidebarDismissedForTurnRef"
   | "setPlanSidebarOpen"
-  | "setRestoredQueuedSourceProposedPlan"
-  | "failLocalDispatchWorktreeSetup"
+  | "draftState"
   | "setOptimisticUserMessages"
-  | "activeThreadIdRef"
-  | "promptRef"
-  | "setPrompt"
-  | "setComposerCursor"
-  | "addComposerImagesToDraft"
-  | "addComposerFilesToDraft"
-  | "addComposerAssistantSelectionToDraft"
-  | "addComposerDraftBrowserAnnotations"
-  | "addComposerFileCommentToDraft"
-  | "addComposerTerminalContextsToDraft"
-  | "addComposerPastedTextsToDraft"
-  | "addComposerPullRequestContextsToDraft"
-  | "updateSelectedComposerSkills"
-  | "updateSelectedComposerMentions"
-  | "setComposerTrigger"
+  | "automationState"
+  | "composerReferences"
   | "setThreadError"
   | "sendInFlightRef"
-  | "worktreeSetupResolutionRef"
-  | "scheduleFailedWorktreeSetupDispatchReset"
-  | "resetLocalDispatch"
 >;
 
-export function useChatTurnExecution({
-  prepareProviderHandoffForSend,
-  isServerThread,
-  setStoreThreadWorkspace,
-  clearLocalDispatchWorktreeSetup,
-  createWorktreeMutation,
-  beginLocalDispatch,
-  isLocalDraftThread,
-  threadNotes,
-  runProjectScript,
-  persistThreadSettingsForNextTurn,
-  rememberCustomBinaryPathForDispatch,
-  setSettledThreadBranchWarningDismissedThreadId,
-  armLocalDispatchAckFallback,
-  setQueuedSteerGate,
-  threadId,
-  planSidebarDismissedForTurnRef,
-  setPlanSidebarOpen,
-  setRestoredQueuedSourceProposedPlan,
-  failLocalDispatchWorktreeSetup,
-  setOptimisticUserMessages,
-  activeThreadIdRef,
-  promptRef,
-  setPrompt,
-  setComposerCursor,
-  addComposerImagesToDraft,
-  addComposerFilesToDraft,
-  addComposerAssistantSelectionToDraft,
-  addComposerDraftBrowserAnnotations,
-  addComposerFileCommentToDraft,
-  addComposerTerminalContextsToDraft,
-  addComposerPastedTextsToDraft,
-  addComposerPullRequestContextsToDraft,
-  updateSelectedComposerSkills,
-  updateSelectedComposerMentions,
-  setComposerTrigger,
-  setThreadError,
-  sendInFlightRef,
-  worktreeSetupResolutionRef,
-  scheduleFailedWorktreeSetupDispatchReset,
-  resetLocalDispatch,
-}: ChatTurnExecutionInput) {
+export function useChatTurnExecution(input: ChatTurnExecutionInput) {
+  const {
+    prepareProviderHandoffForSend,
+    isServerThread,
+    setStoreThreadWorkspace,
+    createWorktreeMutation,
+    isLocalDraftThread,
+    threadNotes,
+    runProjectScript,
+    persistThreadSettingsForNextTurn,
+    rememberCustomBinaryPathForDispatch,
+    setSettledThreadBranchWarningDismissedThreadId,
+    setQueuedSteerGate,
+    threadId,
+    planSidebarDismissedForTurnRef,
+    setPlanSidebarOpen,
+    setOptimisticUserMessages,
+    setThreadError,
+    sendInFlightRef,
+  } = input;
+  const {
+    clearLocalDispatchWorktreeSetup,
+    beginLocalDispatch,
+    armLocalDispatchAckFallback,
+    failLocalDispatchWorktreeSetup,
+    worktreeSetupResolutionRef,
+    scheduleFailedWorktreeSetupDispatchReset,
+    resetLocalDispatch,
+  } = input.localDispatchState;
+  const {
+    setRestoredQueuedSourceProposedPlan,
+    promptRef,
+    setComposerCursor,
+    setComposerTrigger,
+    discardPromptHistoryNavigationForComposerMutation,
+  } = input.draftState;
+  const { activeThreadIdRef } = input.automationState;
+  const { updateSelectedComposerSkills, updateSelectedComposerMentions } = input.composerReferences;
   const execute = useCallback(
     async (preparedTurn: PreparedChatTurn): Promise<boolean> => {
       let {
@@ -248,17 +211,7 @@ export function useChatTurnExecution({
         currentActiveGitBranchForSend,
         queuedChatTurn,
         turnDispatchSettings: preparedTurnDispatchSettings,
-        promptForSend,
-        composerImagesSnapshot,
-        composerFilesSnapshot,
-        composerAssistantSelectionsSnapshot,
-        composerBrowserAnnotationsSnapshot,
-        composerFileCommentsSnapshot,
-        composerTerminalContextsSnapshot,
-        composerPastedTextsSnapshot,
-        composerPullRequestContextsSnapshot,
-        composerSkillsSnapshot,
-        composerMentionsSnapshot,
+        content,
       } = preparedTurn;
 
       const dispatchSettings = resolveQueuedTurnDispatchSettings(
@@ -885,77 +838,48 @@ export function useChatTurnExecution({
               const next = existing.filter((message) => message.id !== messageIdForSend);
               return next.length === existing.length ? existing : next;
             });
-          if (isFocusedSend) {
-            promptRef.current = promptForSend;
-            setPrompt(promptForSend);
-          } else {
-            useComposerDraftStore.getState().setPrompt(threadIdForSend, promptForSend);
-          }
+          const draft = useComposerDraftStore.getState();
+          const { prompt } = content;
+          if (isFocusedSend) promptRef.current = prompt;
+          draft.setPrompt(threadIdForSend, prompt);
           if (sourceProposedPlanForSend) {
-            (isFocusedSend
+            const restore = isFocusedSend
               ? setRestoredQueuedSourceProposedPlan
-              : useComposerDraftStore.getState().setRestoredSourceProposedPlan)(threadIdForSend, {
+              : draft.setRestoredSourceProposedPlan;
+            restore(threadIdForSend, {
               threadId: threadIdForSend,
-              restoredPrompt: promptForSend,
+              restoredPrompt: prompt,
               sourceProposedPlan: sourceProposedPlanForSend,
             });
           }
-          if (isFocusedSend)
-            setComposerCursor(collapseExpandedComposerCursor(promptForSend, promptForSend.length));
-          (isFocusedSend
-            ? addComposerImagesToDraft
-            : (value: Parameters<typeof addComposerImagesToDraft>[0]) =>
-                useComposerDraftStore.getState().addImages(threadIdForSend, value))(
-            composerImagesSnapshot.map(cloneComposerImageAttachment),
-          );
-          (isFocusedSend
-            ? addComposerFilesToDraft
-            : (value: Parameters<typeof addComposerFilesToDraft>[0]) =>
-                useComposerDraftStore.getState().addFiles(threadIdForSend, value))(
-            composerFilesSnapshot,
-          );
-          for (const selection of composerAssistantSelectionsSnapshot) {
-            (isFocusedSend
-              ? addComposerAssistantSelectionToDraft
-              : (value: Parameters<typeof addComposerAssistantSelectionToDraft>[0]) =>
-                  useComposerDraftStore.getState().addAssistantSelection(threadIdForSend, value))(
-              selection,
-            );
-          }
-          addComposerDraftBrowserAnnotations(threadIdForSend, composerBrowserAnnotationsSnapshot);
-          for (const comment of composerFileCommentsSnapshot) {
-            (isFocusedSend
-              ? addComposerFileCommentToDraft
-              : (value: Parameters<typeof addComposerFileCommentToDraft>[0]) =>
-                  useComposerDraftStore.getState().addFileComment(threadIdForSend, value))(comment);
-          }
-          (isFocusedSend
-            ? addComposerTerminalContextsToDraft
-            : (value: Parameters<typeof addComposerTerminalContextsToDraft>[0]) =>
-                useComposerDraftStore.getState().addTerminalContexts(threadIdForSend, value))(
-            composerTerminalContextsSnapshot,
-          );
-          (isFocusedSend
-            ? addComposerPastedTextsToDraft
-            : (value: Parameters<typeof addComposerPastedTextsToDraft>[0]) =>
-                useComposerDraftStore.getState().addPastedTexts(threadIdForSend, value))(
-            composerPastedTextsSnapshot,
-          );
-          (isFocusedSend
-            ? addComposerPullRequestContextsToDraft
-            : (value: Parameters<typeof addComposerPullRequestContextsToDraft>[0]) =>
-                value.forEach((context) =>
-                  useComposerDraftStore.getState().addPullRequestContext(threadIdForSend, context),
-                ))(composerPullRequestContextsSnapshot);
+          // The user may have switched threads while the send was in flight.
+          // Only the focused editor owns cursor, history and reference state.
           if (isFocusedSend) {
-            updateSelectedComposerSkills(composerSkillsSnapshot);
-            updateSelectedComposerMentions(composerMentionsSnapshot);
-          } else {
-            useComposerDraftStore.getState().setSkills(threadIdForSend, composerSkillsSnapshot);
-            useComposerDraftStore.getState().setMentions(threadIdForSend, composerMentionsSnapshot);
+            setComposerCursor(collapseExpandedComposerCursor(prompt, prompt.length));
+            discardPromptHistoryNavigationForComposerMutation();
           }
-          if (isFocusedSend)
-            setComposerTrigger(detectComposerTrigger(promptForSend, promptForSend.length));
+          draft.addImages(threadIdForSend, content.images.map(cloneComposerImageAttachment));
+          draft.addFiles(threadIdForSend, content.files);
+          for (const selection of content.assistantSelections) {
+            draft.addAssistantSelection(threadIdForSend, selection);
+          }
+          draft.addBrowserAnnotations(threadIdForSend, content.browserAnnotations);
+          for (const comment of content.fileComments) {
+            draft.addFileComment(threadIdForSend, comment);
+          }
+          draft.addTerminalContexts(threadIdForSend, content.terminalContexts);
+          draft.addPastedTexts(threadIdForSend, content.pastedTexts);
+          for (const context of content.pullRequestContexts) {
+            draft.addPullRequestContext(threadIdForSend, context);
+          }
+          if (isFocusedSend) {
+            updateSelectedComposerSkills(content.skills);
+            updateSelectedComposerMentions(content.mentions);
+            setComposerTrigger(detectComposerTrigger(prompt, prompt.length));
+          } else {
+            draft.setSkills(threadIdForSend, content.skills);
+            draft.setMentions(threadIdForSend, content.mentions);
+          }
           if (turnUnsettled) rememberRestoredComposerTurn(threadIdForSend, messageIdForSend);
         }
         // A handoff refused by the source's background tasks is explained by
@@ -1005,16 +929,8 @@ export function useChatTurnExecution({
       setOptimisticUserMessages,
       activeThreadIdRef,
       promptRef,
-      setPrompt,
       setComposerCursor,
-      addComposerImagesToDraft,
-      addComposerFilesToDraft,
-      addComposerAssistantSelectionToDraft,
-      addComposerDraftBrowserAnnotations,
-      addComposerFileCommentToDraft,
-      addComposerTerminalContextsToDraft,
-      addComposerPastedTextsToDraft,
-      addComposerPullRequestContextsToDraft,
+      discardPromptHistoryNavigationForComposerMutation,
       updateSelectedComposerSkills,
       updateSelectedComposerMentions,
       setComposerTrigger,
