@@ -86,6 +86,16 @@
         "wait-on": "^8.0.2",
       },
     },
+    "apps/download-stats": {
+      "name": "@synara/download-stats",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@cloudflare/workers-types": "^5.20260928.1",
+        "typescript": "catalog:",
+        "vitest": "catalog:",
+        "wrangler": "4.135.0",
+      },
+    },
     "apps/e2e": {
       "name": "@synara/e2e",
       "version": "0.0.1",
@@ -1476,6 +1486,8 @@
     "@synara/contracts": ["@synara/contracts@workspace:packages/contracts"],
 
     "@synara/desktop": ["@synara/desktop@workspace:apps/desktop"],
+
+    "@synara/download-stats": ["@synara/download-stats@workspace:apps/download-stats"],
 
     "@synara/e2e": ["@synara/e2e@workspace:apps/e2e"],
 
