@@ -896,7 +896,7 @@
   --app-shell-background: transparent;
   /* Width of the rail layout's fixed icon column (see AppRail): 44px buttons with 6px
      either side. */
-  --app-rail-width: 3.5rem;
+  --app-rail-width: 2.75rem;
   /* Short vertical hairline marking a boundary inside a top bar: the rail header divider
      and the dividers between surface tabs share it so they read as the same mark. */
   --app-chrome-divider-height: 1.25rem;

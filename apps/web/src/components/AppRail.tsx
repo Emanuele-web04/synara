@@ -20,11 +20,7 @@ import { useEditorRailStore, type EditorRailItem } from "~/editorRailStore";
 import { createCentralIconComponent } from "~/lib/central-icons";
 import { projectAppearanceKey, type ProjectAppearance } from "~/lib/projectAppearance";
 import { cn } from "~/lib/utils";
-import {
-  SIDEBAR_ROW_ACTIVE_CLASS_NAME,
-  SIDEBAR_ROW_FOCUS_CLASS_NAME,
-  SIDEBAR_ROW_HOVER_CLASS_NAME,
-} from "~/sidebarRowStyles";
+import { SIDEBAR_ROW_FOCUS_CLASS_NAME, SIDEBAR_ROW_HOVER_CLASS_NAME } from "~/sidebarRowStyles";
 import { ProjectSidebarIcon } from "./ProjectSidebarIcon";
 import { MatesMarkIcon } from "./mates/MatesMarkIcon";
 import type { SidebarActionBadge } from "./Sidebar.logic";
@@ -33,7 +29,7 @@ import { TooltipProvider } from "./ui/tooltip";
 import { useTranslation } from "~/i18n";
 
 type RailGlyph = ComponentType<{ className?: string }>;
-/** The rail uses the filled glyph. The customization menu uses the outline. */
+/** Keep the same outline when selecting a destination. */
 export type AppRailGlyphs = { readonly idle: RailGlyph; readonly active: RailGlyph };
 
 // Glyph components are cached so a shortcut keeps one component identity across renders.
@@ -44,10 +40,7 @@ export function railCentralGlyphs(name: string): AppRailGlyphs {
   const cacheKey = `central:${name}`;
   const cached = glyphCache.get(cacheKey);
   if (cached) return cached;
-  const glyphs = {
-    idle: createCentralIconComponent(name),
-    active: createCentralIconComponent(name, "fill"),
-  };
+  const glyphs = sameGlyphs(createCentralIconComponent(name));
   glyphCache.set(cacheKey, glyphs);
   return glyphs;
 }
@@ -128,17 +121,19 @@ type AppRailProps = {
 };
 
 /** Rail glyph size, shared with controls rendered into the rail slot (the Help menu). */
-export const APP_RAIL_GLYPH_CLASS_NAME = "size-6";
+export const APP_RAIL_GLYPH_CLASS_NAME = "size-5";
 
 /** Rail button box and active/idle tone, shared with controls rendered into the rail slot.
  *  Keep idle destinations legible on both light and dark surfaces. */
 export function appRailButtonClassName(active: boolean): string {
   return cn(
-    "size-11 rounded-lg motion-reduce:transition-none",
+    "size-11 rounded-xl motion-reduce:transition-none md:pointer-fine:size-9",
     SIDEBAR_ROW_FOCUS_CLASS_NAME,
     // In forced colors, a background mask otherwise paints in the window color.
     "forced-colors:[&_[data-slot=central-icon]]:forced-color-adjust-none forced-colors:[&_[data-slot=central-icon]]:bg-[ButtonText] forced-colors:aria-[current=page]:outline",
-    active ? SIDEBAR_ROW_ACTIVE_CLASS_NAME : cn("text-foreground/70", SIDEBAR_ROW_HOVER_CLASS_NAME),
+    active
+      ? "bg-foreground/8 text-foreground"
+      : cn("text-foreground/75", SIDEBAR_ROW_HOVER_CLASS_NAME),
   );
 }
 
@@ -195,7 +190,7 @@ function AppRailButton({ item }: { item: AppRailItem }) {
     : itemLabel;
   const button = (
     <SidebarIconButton
-      icon={item.glyphs.active}
+      icon={item.glyphs.idle}
       iconClassName={APP_RAIL_GLYPH_CLASS_NAME}
       label={label}
       size="lg"
