@@ -523,6 +523,18 @@ export class BrowserHostPipeServer {
     };
   }
 
+  private bindClientThread(client: PipeClient, threadId: string): void {
+    if (client.threadId && client.threadId !== threadId) {
+      throw new BrowserAutomationHostError({
+        code: "BrowserTabScopeViolation",
+        retryable: false,
+        phase: "routing",
+        effectMayHaveCommitted: false,
+      });
+    }
+    client.threadId = threadId as ThreadId;
+  }
+
   private executeTool(client: PipeClient, params: unknown, signal: AbortSignal): Promise<unknown> {
     const request = asObject(params);
     const sessionId = asString(request?.session_id);
@@ -533,15 +545,7 @@ export class BrowserHostPipeServer {
     if (!sessionId || sessionId !== client.sessionId || !provider || !threadId || !name) {
       throw new BrowserAutomationHostError({ code: "BrowserInputUnsupported" });
     }
-    if (client.threadId && client.threadId !== threadId) {
-      throw new BrowserAutomationHostError({
-        code: "BrowserTabScopeViolation",
-        retryable: false,
-        phase: "routing",
-        effectMayHaveCommitted: false,
-      });
-    }
-    client.threadId = threadId as ThreadId;
+    this.bindClientThread(client, threadId);
     const toolRequest = {
       sessionId,
       provider,
@@ -577,15 +581,7 @@ export class BrowserHostPipeServer {
     }
     if (!this.extensionHost) throw new Error("Synara Browser is not available in this build.");
     const workspaceRoot = asWorkspaceRoot(request?.workspace_root);
-    if (client.threadId && client.threadId !== threadId) {
-      throw new BrowserAutomationHostError({
-        code: "BrowserTabScopeViolation",
-        retryable: false,
-        phase: "routing",
-        effectMayHaveCommitted: false,
-      });
-    }
-    client.threadId = threadId as ThreadId;
+    this.bindClientThread(client, threadId);
     const requested = asObject(request?.arguments);
     const budget = asNumber(request?.timeout_ms);
     const timeoutMs = budget === null ? 60_000 : Math.max(1_000, Math.min(budget, 30 * 60_000));
