@@ -7762,6 +7762,13 @@ export default function Sidebar() {
     desktopUpdateState && showArm64IntelBuildWarning
       ? getArm64IntelBuildWarningDescription(desktopUpdateState)
       : null;
+  const remoteSpaceName = useCallback(
+    (ref: CheckoutRef) =>
+      spacesEnabled
+        ? spaceDisplayName(remoteProjectSpaces.get(checkoutKey(ref)), spaces, voidSpace, t)
+        : "",
+    [remoteProjectSpaces, spaces, spacesEnabled, voidSpace, t],
+  );
   const searchPaletteProjects = useMemo<SidebarSearchProject[]>(
     () =>
       projects.map((project) => ({
@@ -9590,6 +9597,7 @@ export default function Sidebar() {
           }}
           actions={[...searchPaletteActions, ...searchPaletteNavigationActions]}
           projects={searchPaletteProjects}
+          remoteSpaceName={remoteSpaceName}
           projectById={projectById}
           onCreateChat={() => void handleCreatePaletteChat()}
           onCreateThread={handlePrimaryNewThread}
@@ -9683,6 +9691,7 @@ function SidebarSearchPaletteController(props: {
   onOpenChange: (open: boolean) => void;
   actions: readonly SidebarSearchAction[];
   projects: readonly SidebarSearchProject[];
+  remoteSpaceName: (ref: CheckoutRef) => string;
   projectById: ReadonlyMap<ProjectId, { name: string; remoteName: string }>;
   onCreateChat: () => void;
   onCreateThread: () => void;
@@ -9699,7 +9708,7 @@ function SidebarSearchPaletteController(props: {
 }) {
   const sessions = useWorkspaceSessions();
   const remoteSearch = useMemo(() => {
-    const search = workspaceSidebarSearch(sessions);
+    const search = workspaceSidebarSearch(sessions, props.remoteSpaceName);
     const sessionBySearchHost = new Map<SidebarSearchHost, WorkspaceSession>();
     const sessionByEnvironmentId = new Map<string, WorkspaceSession>();
     for (const entry of sessions) {
@@ -9714,7 +9723,7 @@ function SidebarSearchPaletteController(props: {
       if (session) sessionBySearchHost.set(result.host, session);
     }
     return { ...search, sessionBySearchHost };
-  }, [sessions]);
+  }, [sessions, props.remoteSpaceName]);
   const searchProjects = useMemo(
     () => [...props.projects, ...remoteSearch.projects],
     [props.projects, remoteSearch.projects],

@@ -5059,6 +5059,16 @@ describe("ChatView transcript geometry (full app)", () => {
         ),
       );
 
+      await expect
+        .element(page.getByRole("button", { name: "Spaces, Remote destination" }))
+        .toBeVisible();
+      await page.getByRole("button", { name: "Search", exact: true }).click();
+      await page.getByPlaceholder("Search chats or run a command").fill("Remote destination");
+      await expect
+        .element(page.getByRole("option", { name: /Remote created project/ }))
+        .toBeVisible();
+      await userEvent.keyboard("{Escape}");
+
       // Closing the fresh remote draft must not hide an explicitly assigned empty project.
       updateWorkspaceSession(hostId, {
         summary: { state: "open", path: "/", projects, threads: [] },
