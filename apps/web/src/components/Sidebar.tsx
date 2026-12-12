@@ -8575,7 +8575,7 @@ export default function Sidebar() {
         <div className={isMobile ? "flex min-h-0 min-w-0 flex-1 flex-col" : "contents"}>
           <SidebarContent
             ref={setSidebarContentElement}
-            // SynMate's panel scrolls its own mate list and keeps New mate / Stop all at its foot,
+            // SynMate's panel scrolls its own mate list and keeps its Connectors row at its foot,
             // so it needs the panel's full height rather than growing inside the outer scroll.
             className={cn("gap-0 font-system-ui", showRailMatesPanel && "h-full")}
           >
