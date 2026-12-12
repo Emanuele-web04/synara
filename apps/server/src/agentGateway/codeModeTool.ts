@@ -131,6 +131,7 @@ function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unk
 export function executeGatewayCode(input: {
   readonly code: unknown;
   readonly find: (query: string, field?: string) => Effect.Effect<McpToolCallResult, unknown>;
+  readonly ordered?: (name: string) => boolean;
   readonly invoke: (
     name: string,
     args: Record<string, unknown>,
@@ -153,6 +154,9 @@ export function executeGatewayCode(input: {
         signal.throwIfAborted();
         const programSignal = AbortSignal.any([signal, cleanup.signal]);
         let calls = 0;
+        // Serialize side effects even under Promise.all. Reads can overlap.
+        // Only the active call counts as in flight while the VM is parked.
+        let previousCall = Promise.resolve();
         // A suspension saves only the VM. Each in-flight tool keeps its original
         // promise and cancellation scope, even when the VM resumes several times.
         const results = new Map<string, Promise<unknown>>();
@@ -187,6 +191,7 @@ export function executeGatewayCode(input: {
         const dispatch = (
           hostSignal: AbortSignal | undefined,
           request: (sequence: number) => Effect.Effect<McpToolCallResult, unknown>,
+          ordered = false,
         ) => {
           if (calls >= MAX_TOOL_CALLS) {
             throw Host.fail(
@@ -199,14 +204,25 @@ export function executeGatewayCode(input: {
             ? AbortSignal.any([programSignal, hostSignal])
             : programSignal;
           callSignal.throwIfAborted();
-          const pending = Effect.runPromise(request(++calls), { signal: callSignal });
-          pendingCalls.add(pending);
-          return pending
-            .then((result) => prepareToolValue(result, images))
-            .finally(() => {
+          const sequence = ++calls;
+          const invoke = async () => {
+            callSignal.throwIfAborted();
+            const pending = Effect.runPromise(request(sequence), { signal: callSignal });
+            pendingCalls.add(pending);
+            try {
+              return prepareToolValue(await pending, images);
+            } finally {
               pendingCalls.delete(pending);
               parkIfWaiting();
-            });
+            }
+          };
+          if (!ordered) return invoke();
+          const result = previousCall.then(invoke);
+          previousCall = result.then(
+            () => undefined,
+            () => cleanup.abort(),
+          );
+          return result;
         };
         const ignoreConsole = Host.fn(() => null);
         const runtime = Runtime.make({
@@ -244,8 +260,11 @@ export function executeGatewayCode(input: {
                   ) {
                     throw Host.fail("BadArguments", "Use tools.call(name, { ...arguments }).", []);
                   }
-                  const result = dispatch(undefined, (sequence) =>
-                    input.invoke(name, args as Record<string, unknown>, sequence, onApprovalWait),
+                  const result = dispatch(
+                    undefined,
+                    (sequence) =>
+                      input.invoke(name, args as Record<string, unknown>, sequence, onApprovalWait),
+                    input.ordered?.(name),
                   );
                   results.set(call.key, result);
                   return call.key;

@@ -301,7 +301,15 @@ export function makeAgentGatewayMcpTransport(input: {
             }
             // Ordered by invocation, bounded by the interpreter's call limit.
             const toolCalls: Array<{ tool: string; status: "failed" | "completed" }> = [];
+            let stopped = false;
+            const controlsInput = (name: string) =>
+              input.isComputerToolName?.(name) === true ||
+              toolsByName.get(name)?.requiredCapability === "device:control";
+            const ordered = (name: string) =>
+              controlsInput(name) ||
+              toolsByName.get(name)?.definition.annotations?.readOnlyHint !== true;
             const result = yield* executeGatewayCode({
+              ordered,
               code: asRecord(request.params.arguments)?.code,
               find: (query, field) =>
                 Effect.gen(function* () {
@@ -311,6 +319,11 @@ export function makeAgentGatewayMcpTransport(input: {
                 }),
               invoke: (name, args, sequence, onApprovalWait) =>
                 Effect.gen(function* () {
+                  if (stopped && ordered(name)) {
+                    return mcpToolResultError(
+                      "An earlier operation failed or consent was denied. Check the current state before starting a new program.",
+                    );
+                  }
                   // Nested calls must reach the same capability denial and audit hooks as
                   // direct requests. Transport entry points cannot call themselves.
                   if (name === RUN_CODE_TOOL_NAME || isToolFallbackName(name)) {
@@ -326,8 +339,30 @@ export function makeAgentGatewayMcpTransport(input: {
                       id: JSON.stringify([request.id, "code-mode", sequence]),
                       params: { name, arguments: args },
                     },
-                    { ...context, onApprovalWait },
+                    {
+                      ...context,
+                      onApprovalWait: (decision) => {
+                        onApprovalWait(decision);
+                        void decision.then(
+                          (answer) => {
+                            if (
+                              answer !== true &&
+                              answer !== "accept" &&
+                              asRecord(answer)?.status !== "saved"
+                            )
+                              stopped = true;
+                          },
+                          () => {
+                            stopped = true;
+                          },
+                        );
+                      },
+                    },
                     (tool, failed) => {
+                      // A caller lacking the capability never reached the handler.
+                      // A dispatched desktop failure invalidates later actions, even
+                      // if the script catches the failure or ignores the result.
+                      if (failed && controlsInput(tool)) stopped = true;
                       if (tool.length <= 128) {
                         toolCalls[sequence - 1] = { tool, status: failed ? "failed" : "completed" };
                       }
