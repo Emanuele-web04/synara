@@ -656,3 +656,62 @@ describe("deriveMessagesTimelineRowsIncremental under churn", () => {
     });
   }
 });
+describe("deriveMessagesTimelineRowsIncremental steered turns", () => {
+  // A native steer is a user message inside the turn it steers.
+  const steerEntry = (id: string, createdAt: string, turnId: string): TimelineEntry => {
+    const entry = userEntry(id, createdAt, turnId);
+    return isMessageEntry(entry)
+      ? { ...entry, message: { ...entry.message, startsNewTurn: false, dispatchMode: "steer" } }
+      : entry;
+  };
+  const steeredTurn = (): TimelineEntry[] => [
+    ...settledThread(2),
+    userEntry("x-u", isoAt(20), "turn-x"),
+    workEntry("x-w-a", isoAt(21), "Inspected files", { turnId: "turn-x" }),
+    assistantEntry("x-a", isoAt(22), { turnId: "turn-x", completedAt: isoAt(23) }),
+    steerEntry("steer-u", isoAt(26), "turn-x"),
+    workEntry("x-w-b", isoAt(27), "Ran tests", { turnId: "turn-x" }),
+  ];
+
+  it("keeps a stopped steered turn in one range so no stop marker appears on a cache hit", () => {
+    const entries = steeredTurn();
+    const overrides: InputOverrides = {
+      ...idleInput,
+      ...withTiming("turn-x", {
+        startedAt: isoAt(20),
+        completedAt: isoAt(28),
+        interrupted: true,
+        stoppedByUser: true,
+      }),
+    };
+    const test = harness();
+    const first = test.flush(entries, overrides);
+    const second = test.flush([...entries], overrides);
+    expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+    expect(second.cache?.settledCount).toBe(settledThread(2).length);
+    expect(second.rows).toEqual(first.rows);
+  });
+
+  it("keeps the live steered turn's opening request in the tail", () => {
+    const entries = [
+      ...steeredTurn(),
+      assistantEntry("x-live", isoAt(28), { turnId: "turn-x", text: "partial", streaming: true }),
+    ];
+    const overrides: InputOverrides = workingInput("turn-x", isoAt(20));
+    const test = harness();
+    test.flush(entries, overrides);
+    const next = test.flush(
+      replaceTail(
+        entries,
+        assistantEntry("x-live", isoAt(28), {
+          turnId: "turn-x",
+          text: "partial 2",
+          streaming: true,
+        }),
+      ),
+      overrides,
+    );
+    expect(test.stats()).toEqual({ hits: 1, misses: 1 });
+    expect(next.cache?.settledCount).toBe(settledThread(2).length);
+  });
+});
