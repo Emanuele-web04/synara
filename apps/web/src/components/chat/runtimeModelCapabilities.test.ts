@@ -1,11 +1,14 @@
 import type { ProviderModelDescriptor, ProviderOptionDescriptor } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
+import { getModelCapabilities } from "@synara/shared/model";
+
 import { providerModelSupportsAutoRuntimeMode } from "../../lib/runtimeMode";
 import { mergeDynamicModelOptions, type ProviderOptions } from "../../providerModelOptions";
 import { getComposerProviderState } from "./composerProviderRegistry";
 import { getComposerTraitSelection, resolveComposerOrderedEffortLadder } from "./composerTraits";
 import {
+  getRuntimeAwareModelCapabilities,
   matchesPersistedClaudeModel,
   resolveOpenCodeVariantKey,
   resolveRuntimeModelDescriptor,
@@ -254,5 +257,49 @@ describe("resolveOpenCodeVariantKey", () => {
 
   it("keeps a value when the catalog is unavailable", () => {
     expect(resolveOpenCodeVariantKey("high", undefined)).toBe("high");
+  });
+});
+
+describe("fast-mode ownership", () => {
+  const discovered = (slug: string): ProviderModelDescriptor => ({
+    slug,
+    name: slug,
+    supportedReasoningEfforts: [{ value: "low" }, { value: "high" }],
+  });
+
+  it("defers to the static table for Claude when discovery omits the flag", () => {
+    expect(getModelCapabilities("claudeAgent", "claude-opus-5").supportsFastMode).toBe(true);
+    expect(
+      getRuntimeAwareModelCapabilities({
+        provider: "claudeAgent",
+        model: "claude-opus-5",
+        runtimeModel: discovered("claude-opus-5"),
+      }).supportsFastMode,
+    ).toBe(true);
+  });
+
+  it("keeps an explicit Claude fast-mode denial", () => {
+    expect(
+      getRuntimeAwareModelCapabilities({
+        provider: "claudeAgent",
+        model: "claude-opus-5",
+        runtimeModel: { ...discovered("claude-opus-5"), supportsFastMode: false },
+      }).supportsFastMode,
+    ).toBe(false);
+  });
+
+  it("does not resurrect static fast mode for a discovered codex, cursor or devin model", () => {
+    const cases = [
+      ["codex", "gpt-6-astra"],
+      ["cursor", "composer-2.5"],
+      ["devin", "swe-1-6"],
+    ] as const;
+    for (const [provider, model] of cases) {
+      expect(getModelCapabilities(provider, model).supportsFastMode).toBe(true);
+      expect(
+        getRuntimeAwareModelCapabilities({ provider, model, runtimeModel: discovered(model) })
+          .supportsFastMode,
+      ).toBe(false);
+    }
   });
 });

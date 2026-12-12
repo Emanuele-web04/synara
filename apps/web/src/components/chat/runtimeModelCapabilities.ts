@@ -172,6 +172,14 @@ export function getRuntimeAwareModelCapabilities(input: {
 }): ModelCapabilities {
   const staticCapabilities = getModelCapabilities(input.provider, input.model);
   // Runtime discovery is authoritative when available; the static table is only a startup fallback.
+  //
+  // Two rules, deliberately. Claude's static table owns the fact, so an omission defers to it.
+  // Codex, Cursor and Devin emit `supportsFastMode: true` only when their own discovery found a
+  // fast tier (apps/server/src/provider/codexDiscoveryCatalog.ts:399-411 and :421,
+  // apps/server/src/provider/acp/CursorAcpSupport.ts:418 and :561,
+  // apps/server/src/provider/Layers/DevinAdapter.ts:1375), so for them an omission means "no".
+  // Collapsing this to `?? static` would turn that silence into the static `true` and dispatch
+  // fast mode to a CLI that never offered it.
   const supportsFastMode =
     input.provider === "claudeAgent"
       ? (input.runtimeModel?.supportsFastMode ?? staticCapabilities.supportsFastMode)
