@@ -313,6 +313,29 @@ describe("useTemporaryThreadLifecycle", () => {
     },
   );
 
+  it("waits for a replacement create when the initial send failed during cleanup", async () => {
+    const finishClose = gateTerminalClose();
+    renderThread(threadId);
+    const first = startPromotion();
+    renderThread(nextThreadId);
+    first.reject(new Error("offline"));
+    await expect(first.promotion).rejects.toThrow("offline");
+    await vi.waitFor(() => expect(api.terminal.close).toHaveBeenCalledOnce());
+    const replacement = startPromotion();
+    await finishClose();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const preserved = useComposerDraftStore.getState().getDraftThread(threadId)?.isTemporary;
+    replacement.acknowledge();
+    await replacement.promotion;
+    expect(preserved).toBe(true);
+    await vi.waitFor(() =>
+      expect(api.orchestration.dispatchCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      ),
+    );
+    expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+  });
+
   it("reports a failure instead of waiting forever on a create that never settles", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const create = startPromotion();

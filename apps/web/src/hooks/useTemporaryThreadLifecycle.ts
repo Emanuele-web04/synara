@@ -128,10 +128,8 @@ async function settleWithin<T>(promise: Promise<T>, fallback: T): Promise<T> {
 // optimizing the whole hook.
 export async function disposeTemporaryThread(
   input: TemporaryThreadDisposalInput & {
-    // A retry carries the create its first attempt already waited on: the
-    // in-flight record is gone once that promise settles, so re-reading it
-    // would answer "no create" for a create that did land.
     readonly pendingCreate?: PendingThreadCreate;
+    readonly onTimeout?: (pending: PendingThreadCreate) => void;
   },
 ): Promise<TemporaryThreadDisposal> {
   const { temporaryThreadId } = input;
@@ -150,23 +148,19 @@ export async function disposeTemporaryThread(
         readDraft()?.isTemporary === true);
     // The create acknowledgment proves the thread exists before its shell
     // snapshot arrives. Rejection alone does not give permission to delete it.
-    const confirmPendingCreate = () =>
-      (input.pendingCreate ?? readPendingThreadCreate(temporaryThreadId))?.then(
-        (result) => result === "created" || result === "exists",
+    const confirm = async (pending: PendingThreadCreate) => {
+      const result = pending.then(
+        (outcome) => outcome === "created" || outcome === "exists",
         () => false,
       );
-    const pendingCreate = confirmPendingCreate();
-    const firstDecision = pendingCreate
-      ? await settleWithin<boolean | "timeout">(
-          pendingCreate.then(
-            (ok) => ok === true,
-            () => false,
-          ),
-          "timeout",
-        )
-      : false;
-    if (firstDecision === "timeout") return { disposed: false, reason: "pending-create-timeout" };
-    let creationConfirmed = firstDecision === true;
+      const decision = await settleWithin<boolean | "timeout">(result, "timeout");
+      if (decision === "timeout") input.onTimeout?.(pending);
+      return decision;
+    };
+    const first = input.pendingCreate ?? readPendingThreadCreate(temporaryThreadId);
+    const initial = first ? await confirm(first) : false;
+    if (initial === "timeout") return { disposed: false, reason: "pending-create-timeout" };
+    let creationConfirmed = initial;
     if (!canDispose()) return { disposed: false, reason: "preserved" };
 
     const readServerThread = () => getThreadFromState(useStore.getState(), temporaryThreadId);
@@ -198,19 +192,16 @@ export async function disposeTemporaryThread(
 
       if (!canDispose()) return { disposed: false, reason: "preserved" };
       // An asynchronous send can reach thread creation after the route has left.
-      const lateCreate = confirmPendingCreate();
-      if (lateCreate) {
-        const lateDecision = await settleWithin<boolean | "timeout">(
-          lateCreate.then(
-            (ok) => ok === true,
-            () => false,
-          ),
-          "timeout",
-        );
+      // A failed create can be replaced during close. Read the live record
+      // after every wait so an earlier failure cannot discard the retry.
+      let lateCreate = readPendingThreadCreate(temporaryThreadId);
+      while (lateCreate && lateCreate !== first) {
+        const lateDecision = await confirm(lateCreate);
         if (lateDecision === "timeout") {
           return { disposed: false, reason: "pending-create-timeout" };
         }
-        creationConfirmed = lateDecision || creationConfirmed;
+        creationConfirmed ||= lateDecision;
+        lateCreate = readPendingThreadCreate(temporaryThreadId);
         if (!canDispose()) return { disposed: false, reason: "preserved" };
       }
       if (hasServerThread()) {
@@ -254,34 +245,30 @@ export async function disposeTemporaryThread(
   }
 }
 
-/**
- * Someone has to act on the disposal result: a create that missed the deadline
- * is retried the moment it settles, because that settlement is the only event
- * that can answer what the deadline left open.
- */
-export async function disposeTemporaryThreadWithRetry(
+// Release the disposal lock at the deadline. Follow the exact timed-out send,
+// unless a later cleanup has already taken ownership or the reader returned.
+async function disposeTemporaryThreadWithRetry(
   input: TemporaryThreadDisposalInput,
 ): Promise<TemporaryThreadDisposal> {
-  const pendingCreate = readPendingThreadCreate(input.temporaryThreadId);
-  const firstAttempt = await disposeTemporaryThread({
-    ...input,
-    ...(pendingCreate ? { pendingCreate } : {}),
-  });
-  if (firstAttempt.disposed || firstAttempt.reason !== "pending-create-timeout") {
-    return firstAttempt;
+  const { temporaryThreadId, disposingThreadIds } = input;
+  let pendingCreate: PendingThreadCreate | undefined;
+  for (;;) {
+    const retry: { pending?: PendingThreadCreate } = {};
+    const result = await disposeTemporaryThread({
+      ...input,
+      ...(pendingCreate ? { pendingCreate } : {}),
+      onTimeout: (pending) => {
+        retry.pending = pending;
+      },
+    });
+    if (!retry.pending) return result;
+    pendingCreate = retry.pending;
+    await pendingCreate.catch(() => undefined);
+    if (input.isThreadActive() || disposingThreadIds.has(temporaryThreadId)) {
+      return { disposed: false, reason: "preserved" };
+    }
+    disposingThreadIds.add(temporaryThreadId);
   }
-  // The create the deadline cut off is not always the one read above: a send
-  // can start promotion while the terminal is closing, after that read. Without
-  // this second read the timeout has no consumer and the create that finally
-  // lands is never acted on.
-  const timedOutCreate = pendingCreate ?? readPendingThreadCreate(input.temporaryThreadId);
-  if (timedOutCreate === undefined) return firstAttempt;
-  await timedOutCreate.then(
-    () => undefined,
-    () => undefined,
-  );
-  input.disposingThreadIds.add(input.temporaryThreadId);
-  return disposeTemporaryThread({ ...input, pendingCreate: timedOutCreate });
 }
 
 /** A cleanup that ends without disposing the thread leaves no other trace. */
@@ -289,9 +276,6 @@ function reportUnfinishedDisposal(
   temporaryThreadId: ThreadId,
   disposal: TemporaryThreadDisposal,
 ): void {
-  // A timed-out create is consumed by disposeTemporaryThreadWithRetry, and a
-  // preserved thread is a decision, not a failure: only a failed delete can
-  // leave a thread that nothing will dispose again.
   if (disposal.disposed || disposal.reason !== "delete-failed") return;
   // A reader still on the thread keeps its marker and leaving it disposes
   // again; only a thread with no marker left has nothing coming back for it.
