@@ -199,12 +199,12 @@
   }
 
   .sidebar-icon-button {
-    @apply items-center justify-center rounded-sm p-0.5 text-muted-foreground/60 transition-colors hover:text-foreground/82 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring;
+    @apply items-center justify-center rounded-sm p-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none;
     background: transparent;
   }
 
   .sidebar-icon-button:hover {
-    background: var(--color-background-button-secondary-hover);
+    background: var(--color-background-elevated-secondary);
   }
 
   /* Small circular icon badges that sit directly on the sidebar surface inside
@@ -212,13 +212,10 @@
      count badge. They take the SAME material as the sidebar (translucent or
      opaque, whatever the shell currently is) so they read as part of it instead
      of an opaque blob, plus a 1px ring so stacked/overlapping icons stay
-     visually separated. Ring + shadow are one box-shadow so they don't affect
-     layout. */
+     visually separated without affecting layout. */
   .sidebar-icon-chip {
     background: var(--app-sidebar-chip-surface, var(--app-sidebar-surface, var(--card)));
-    box-shadow:
-      0 0 0 1px var(--sidebar-border),
-      0 1px 2px 0 rgb(0 0 0 / 0.05);
+    box-shadow: 0 0 0 1px var(--sidebar-border);
   }
 
   /* Route content surface (chat column, route wrappers, dock body). Opaque, unless the
@@ -287,7 +284,11 @@
      their titles and actions, now on the shell band above the block. */
   [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 97%, black);
-    --app-rail-panel-background: var(--color-background-surface);
+    --app-rail-panel-background: color-mix(
+      in srgb,
+      var(--color-background-surface) 98%,
+      var(--foreground)
+    );
     --app-rail-shell-background: color-mix(
       in srgb,
       var(--app-rail-shell-tone) var(--app-rail-shell-opacity, 100%),
@@ -299,12 +300,11 @@
     --app-rail-inset-border: color-mix(in srgb, black 10%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, black 20%, transparent);
     --app-rail-inset-radius: calc(var(--radius) * 1.3);
-    --app-rail-inset-gap: 3px;
+    --app-rail-inset-gap: 4px;
   }
 
   .dark [data-sidebar-layout="rail"] {
     --app-rail-shell-tone: color-mix(in srgb, var(--color-background-surface) 95%, white);
-    --app-rail-panel-background: color-mix(in srgb, var(--color-background-surface) 98.3%, white);
     --app-rail-inset-border: color-mix(in srgb, white 9%, transparent);
     --app-rail-inset-border-hover: color-mix(in srgb, white 18%, transparent);
   }
