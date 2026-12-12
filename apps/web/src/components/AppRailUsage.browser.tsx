@@ -7,6 +7,7 @@ import {
   type ServerSettingsView,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
 import { page } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -178,6 +179,31 @@ describe("AppRailUsage", () => {
     root.classList.toggle("dark", previousDark);
     if (previousStyle === null) root.removeAttribute("style");
     else root.setAttribute("style", previousStyle);
+  });
+
+  it("advances to the next quota and expires cached readings without a poll", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const now = Date.now();
+      await renderUsage([
+        { window: "5h", usedPercent: 83, resetsAt: new Date(now + 1000).toISOString() },
+        { window: "Weekly", usedPercent: 46, resetsAt: new Date(now + 5000).toISOString() },
+      ]);
+      const button = page.getByRole("button", { name: /^Codex usage:/ });
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      expectMeter(button.element(), 17);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1100);
+      });
+      expectMeter(button.element(), 54);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(button.element()).toHaveAttribute("data-usage-state", "empty");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("starts the selected account's usage query only after rail deferral ends", async () => {

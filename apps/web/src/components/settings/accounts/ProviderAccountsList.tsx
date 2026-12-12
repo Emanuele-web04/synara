@@ -21,7 +21,7 @@ import {
   type AppSettings,
   type ProviderInstanceOption,
 } from "~/appSettings";
-import { resolveAccountUsage } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { t, useTranslation } from "~/i18n";
 import { ChevronRightIcon, FolderOpenIcon, PlusIcon } from "~/lib/icons";
 import { providerAccountIdentityLabel } from "~/lib/providerInstancePresentation";
@@ -359,7 +359,7 @@ function ProviderAccountUsageSummary({
   const { t } = useTranslation();
   const {
     overview: { rows, stale },
-  } = resolveAccountUsage(snapshot.provider, snapshot, t);
+  } = resolveAccountUsage(snapshot.provider, snapshot, t, useUsageWindowClock([snapshot]));
   if (rows.length === 0) return null;
   return (
     <span className="block truncate tabular-nums">

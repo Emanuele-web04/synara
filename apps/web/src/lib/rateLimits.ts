@@ -367,9 +367,9 @@ export function deriveAccountRateLimits(
 
 export function deriveVisibleRateLimitRows(
   rateLimits: ReadonlyArray<ProviderRateLimit>,
+  nowMs = Date.now(),
 ): VisibleRateLimitRow[] {
   const rowsByKey = new Map<string, VisibleRateLimitRow & { usedPercent: number }>();
-  const nowMs = Date.now();
 
   for (const rateLimit of rateLimits) {
     const limits =

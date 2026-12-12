@@ -34,7 +34,7 @@ import { SettingsSelectControl } from "~/components/settings/SettingControls";
 import { Button } from "~/components/ui/button";
 import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
-import { resolveAccountUsage } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import { RotateCcwIcon, TriangleAlertIcon } from "~/lib/icons";
 import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
@@ -140,7 +140,7 @@ export function ProviderUsageCard({
   const {
     summary: usageSummary,
     overview: { rows: meterRows, stale, kind },
-  } = resolveAccountUsage(provider, snapshot, t);
+  } = resolveAccountUsage(provider, snapshot, t, useUsageWindowClock([snapshot]));
   const usageLines = usageSummary.usageLines;
   const resetCredits = provider === "codex" ? snapshot.resetCredits : undefined;
   const hasResetCredits = Boolean(resetCredits && resetCredits.availableCount > 0);

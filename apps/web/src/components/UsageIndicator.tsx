@@ -7,7 +7,7 @@ import { deriveProviderInstances } from "@synara/shared/providerInstances";
 import { useQuery } from "@tanstack/react-query";
 
 import { useAppSettings } from "~/appSettings";
-import { resolveAccountUsage } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { useTranslation } from "~/i18n";
 import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
 import { formatRateLimitRemainingPercent } from "~/lib/rateLimits";
@@ -83,6 +83,7 @@ function VisibleUsage(props: UsageProps) {
       scope: "antigravity",
     }),
   );
+  const nowMs = useUsageWindowClock([...(other.data ?? []), ...(antigravity.data ?? [])]);
   if (!accounts.length) return null;
   const readings = accounts.map((account) => {
     const { driver: provider, instanceId } = account.instance;
@@ -95,6 +96,7 @@ function VisibleUsage(props: UsageProps) {
       provider,
       snapshot,
       t,
+      nowMs,
       active ? (props.model ?? undefined) : undefined,
     );
     const warning =

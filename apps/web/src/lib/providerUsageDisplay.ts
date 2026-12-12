@@ -145,8 +145,9 @@ export function deriveProviderUsageDisplayRow(
 export function deriveProviderUsageDisplayRows(
   rateLimits: ReadonlyArray<ProviderRateLimit>,
   translate: typeof t = t,
+  nowMs = Date.now(),
 ): ProviderUsageDisplayRow[] {
-  return deriveVisibleRateLimitRows(rateLimits).map((row) =>
+  return deriveVisibleRateLimitRows(rateLimits, nowMs).map((row) =>
     deriveProviderUsageDisplayRow(row, translate),
   );
 }
@@ -222,6 +223,7 @@ export function deriveProviderUsageOverview(
     model?: string | undefined;
   },
   translate: typeof t = t,
+  nowMs = Date.now(),
 ): ProviderUsageOverview {
   const { provider, snapshot, model } = input;
   if (isProviderUsageSnapshotNonOk(snapshot)) {
@@ -239,16 +241,14 @@ export function deriveProviderUsageOverview(
       limit.provider === provider &&
       (!snapshot?.instanceId || (limit.instanceId ?? provider) === snapshot.instanceId),
   );
-  const rows = deriveProviderUsageDisplayRows(limits, translate);
+  const rows = deriveProviderUsageDisplayRows(limits, translate, nowMs);
   const applicable = applicableUsageRows(rows, provider, model);
   const primaryRow = selectPrimaryProviderUsageDisplayRow(applicable);
   const stale =
     snapshot?.stale === true ||
     (rows.length === 0 &&
       limits.some((limit) =>
-        limit.limits?.some(
-          (window) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now(),
-        ),
+        limit.limits?.some((window) => window.resetsAt && Date.parse(window.resetsAt) <= nowMs),
       ));
   if (primaryRow) return { applicable, rows, primaryRow, kind: "quota", balanceLine: null, stale };
 

@@ -35,7 +35,7 @@ import { formatRateLimitResetCountdown } from "~/lib/rateLimits";
 import { serverAllProviderUsageQueryOptions } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { formatShortTimestamp } from "~/timestampFormat";
-import { resolveAccountUsage } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { ProviderUsageLimitRows } from "../ProviderUsageLimitRows";
 import { IconButton } from "../ui/icon-button";
 import { LiveStatusSpinner } from "../ui/spinner";
@@ -504,7 +504,12 @@ function UsageLimitWindows({
       entry.provider === provider && (entry.instanceId ?? entry.provider) === usageInstanceId,
   );
   const { t } = useTranslation();
-  const { overview: model } = resolveAccountUsage(provider, snapshot, t);
+  const { overview: model } = resolveAccountUsage(
+    provider,
+    snapshot,
+    t,
+    useUsageWindowClock([snapshot]),
+  );
   if (model.rows.length === 0) return null;
   return (
     <div className="mt-3 pl-[26px]">
