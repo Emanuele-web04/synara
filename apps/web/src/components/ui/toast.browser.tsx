@@ -78,6 +78,42 @@ afterEach(() => {
 });
 
 describe("toast focus and visible lifetime", () => {
+  it("counts down five visible seconds around dismiss without running either update action", async () => {
+    const onClose = vi.fn();
+    const onClick = vi.fn();
+    flushSync(() =>
+      toastManager.add({
+        type: "warning",
+        title: "3 provider updates available",
+        timeout: 0,
+        onClose,
+        actionProps: { children: "Review updates", onClick },
+        data: {
+          dismissAfterVisibleMs: 5_000,
+          showCountdown: true,
+          secondaryActionProps: { children: "Update all", onClick },
+        },
+      }),
+    );
+    const button = dismissButton();
+    const ring = button.querySelector('[data-slot="toast-countdown"]')!;
+    const toast = button.closest("[data-position]")!;
+    expect(ring.getAnimations()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1500);
+    toast.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    expect(ring.getAnimations()[0]?.playState).toBe("paused");
+    await vi.advanceTimersByTimeAsync(6000);
+    button.focus();
+    toast.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+    await vi.advanceTimersByTimeAsync(6000);
+    host.querySelector("button")!.focus();
+    await vi.advanceTimersByTimeAsync(3499);
+    expect(onClose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it("pauses while a toast control has focus and resumes the remaining visible time", async () => {
     const onClose = vi.fn();
     addTimedToast(onClose);
