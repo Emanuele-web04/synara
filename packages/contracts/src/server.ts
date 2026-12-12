@@ -272,10 +272,22 @@ export const ServerListWorktreesInput = Schema.Struct({
 });
 export type ServerListWorktreesInput = typeof ServerListWorktreesInput.Type;
 
+/**
+ * What the last automatic cleanup removed, so the app can say so and point at the
+ * recovery snapshots instead of deletion happening silently.
+ */
+export const ServerManagedWorktreeCleanup = Schema.Struct({
+  removedPaths: Schema.Array(TrimmedNonEmptyString),
+  snapshotsDir: TrimmedNonEmptyString,
+});
+export type ServerManagedWorktreeCleanup = typeof ServerManagedWorktreeCleanup.Type;
+
 export const ServerListWorktreesResult = Schema.Struct({
   worktrees: Schema.Array(ServerManagedWorktree),
   /** A detached cleanup sweep is still running; clients can refresh again shortly. */
   cleanupPending: Schema.optional(Schema.Boolean),
+  /** Present while the last sweep that removed something is still worth reporting. */
+  cleanup: Schema.optional(ServerManagedWorktreeCleanup),
 });
 export type ServerListWorktreesResult = typeof ServerListWorktreesResult.Type;
 

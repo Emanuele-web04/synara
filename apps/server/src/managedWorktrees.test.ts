@@ -24,6 +24,7 @@ import {
   isManagedWorktreePath,
   isManagedWorktreePathCanonical,
   listManagedWorktrees,
+  managedWorktreeCleanupReport,
   MANAGED_WORKTREE_RETENTION_COUNT,
   MANAGED_WORKTREE_SNAPSHOT_RETENTION_MS,
   pruneArchivedManagedWorktrees,
@@ -1166,6 +1167,23 @@ describe("managed worktrees", () => {
     expect(candidates.map((candidate) => [candidate.entry.path, candidate.reason])).toEqual([
       ["/wt/deleted", "deleted"],
     ]);
+  });
+});
+
+describe("managed worktree cleanup report", () => {
+  it("reports sorted removals with their snapshot directory, and nothing when empty", () => {
+    expect(
+      managedWorktreeCleanupReport({
+        removedPaths: ["/w/repo/b", "/w/repo/a"],
+        snapshotsDir: "/home/worktree-snapshots",
+      }),
+    ).toEqual({
+      removedPaths: ["/w/repo/a", "/w/repo/b"],
+      snapshotsDir: "/home/worktree-snapshots",
+    });
+    expect(managedWorktreeCleanupReport({ removedPaths: [], snapshotsDir: "/home" })).toBe(
+      undefined,
+    );
   });
 });
 

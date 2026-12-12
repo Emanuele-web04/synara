@@ -9,6 +9,7 @@ import { collectSubagentDescendants } from "@synara/shared/threadHierarchy";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useDeferredValue, useMemo, useState } from "react";
 
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { SearchInput } from "~/components/ui/search-input";
 import { Switch } from "~/components/ui/switch";
@@ -88,11 +89,50 @@ function WorktreeMergeCleanupSetting() {
   );
 }
 
+/** What the last automatic cleanup removed, above the inventory it removed it from. */
+function WorktreeCleanupNotice() {
+  const { t } = useTranslation();
+  const cleanup = useQuery(serverWorktreesQueryOptions()).data?.cleanup;
+  if (!cleanup) return null;
+  const count = cleanup.removedPaths.length;
+  return (
+    <Alert variant="info">
+      <AlertTitle>
+        {t("settings:worktreeCleanupAfterMergeTitle", {
+          value0: count,
+          value1: pluralize(count, "worktree"),
+        })}
+      </AlertTitle>
+      <AlertDescription>
+        <div>{t("settings:worktreeCleanupAfterMergeReason")}</div>
+        <div className="space-y-1">
+          {cleanup.removedPaths.slice(0, 3).map((path) => (
+            <div
+              key={path}
+              className={cn(SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME, "truncate font-mono")}
+            >
+              {path}
+            </div>
+          ))}
+          {count > 3 ? (
+            <div>{t("settings:worktreeCleanupAfterMergeMore", { value0: count - 3 })}</div>
+          ) : null}
+        </div>
+        <div>
+          {t("settings:worktreeCleanupAfterMergeSnapshots")}
+          <span className="ms-1 font-mono break-all">{cleanup.snapshotsDir}</span>
+        </div>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 export function WorktreesSettingsPanel({ active }: { readonly active: boolean }) {
   if (!active) return null;
   return (
     <div className="space-y-6">
       <WorktreeMergeCleanupSetting />
+      <WorktreeCleanupNotice />
       <WorktreesInventoryPanel />
     </div>
   );

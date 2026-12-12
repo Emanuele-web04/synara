@@ -3,7 +3,11 @@ import { constants, type BigIntStats, type Dirent } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import type { OrchestrationThreadPullRequest, ServerManagedWorktree } from "@synara/contracts";
+import type {
+  OrchestrationThreadPullRequest,
+  ServerManagedWorktree,
+  ServerManagedWorktreeCleanup,
+} from "@synara/contracts";
 import {
   normalizeGitHubPullRequestUrl,
   parseGitHubRepositoryNameWithOwnerFromRemoteUrl,
@@ -995,6 +999,7 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
         return "remove" as const;
       });
     const removedPaths = new Set<string>();
+    const mergedRemovals: string[] = [];
     let reclaim: ManagedWorktreeReclaimResult = "keep";
     const deletedOwner = input.threads.find(
       (thread) => thread.id === input.onlyDeletedThreadId && isDeletedManagedWorktreeThread(thread),
@@ -1023,7 +1028,10 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
           }).pipe(
             Effect.tap((outcome) =>
               Effect.sync(() => {
-                if (outcome === "removed") removedPaths.add(candidate.entry.path);
+                if (outcome === "removed") {
+                  removedPaths.add(candidate.entry.path);
+                  if (candidate.reason === "merged") mergedRemovals.push(candidate.entry.path);
+                }
                 if (input.onlyDeletedThreadId) reclaim = outcome;
               }),
             ),
@@ -1034,8 +1042,27 @@ function runManagedWorktreeCleanup(input: ManagedWorktreePruneInput) {
     // The age sweep runs on every pass (startup, retention, listing) even when
     // nothing was removed now, so snapshots from earlier passes still expire.
     yield* pruneExpiredManagedWorktreeSnapshots({ snapshotsDir: input.snapshotsDir });
-    return { inventory: inventory.filter((entry) => !removedPaths.has(entry.path)), reclaim };
+    return {
+      inventory: inventory.filter((entry) => !removedPaths.has(entry.path)),
+      reclaim,
+      mergedRemovals,
+    };
   });
+}
+
+/**
+ * The notice a sweep hands back to its caller: which merge-verified worktrees went
+ * away and where their recovery snapshots live. Undefined when nothing was removed.
+ */
+export function managedWorktreeCleanupReport(input: {
+  readonly removedPaths: ReadonlyArray<string>;
+  readonly snapshotsDir: string;
+}): ServerManagedWorktreeCleanup | undefined {
+  if (input.removedPaths.length === 0) return undefined;
+  return {
+    removedPaths: [...input.removedPaths].toSorted(),
+    snapshotsDir: input.snapshotsDir,
+  };
 }
 
 interface ProjectedManagedWorktreeCleanupInput {
@@ -1069,6 +1096,20 @@ export function pruneProjectedArchivedManagedWorktrees(
   input: ProjectedManagedWorktreeCleanupInput,
 ) {
   return runProjectedWorktreeCleanup(input).pipe(Effect.map((result) => result.inventory));
+}
+
+/** The same sweep, reporting what automatic cleanup removed so the app can say so. */
+export function pruneProjectedMergedManagedWorktrees(
+  input: ProjectedManagedWorktreeCleanupInput,
+) {
+  return runProjectedWorktreeCleanup(input).pipe(
+    Effect.map((result) =>
+      managedWorktreeCleanupReport({
+        removedPaths: result.mergedRemovals,
+        snapshotsDir: managedWorktreeSnapshotsDir(input.baseDir),
+      }),
+    ),
+  );
 }
 
 export function reclaimDeletedManagedWorktree(

@@ -90,6 +90,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerDiagnosticsResult,
   type ServerLifecycleStreamEvent,
+  type ServerManagedWorktreeCleanup,
   type ServerSettings,
   type ServerUpdateSettingsInput,
 } from "@synara/contracts";
@@ -224,7 +225,7 @@ import {
   isManagedWorktreePathCanonical,
   listManagedWorktrees,
   managedWorktreeSnapshotsDir,
-  pruneProjectedArchivedManagedWorktrees,
+  pruneProjectedMergedManagedWorktrees,
 } from "./managedWorktrees";
 import {
   attachmentPrincipalForSession,
@@ -768,10 +769,16 @@ export function removeWorktreeForWsRequest(
 
 export const makeManagedWorktreeInventory = <A, E, R, RPrune>(input: {
   readonly readWorktrees: Effect.Effect<A, E, R>;
+  // Resolves to the report of what the sweep removed, or undefined when it removed nothing.
   readonly pruneWorktrees: Effect.Effect<unknown, never, RPrune>;
 }) =>
   Effect.gen(function* () {
-    const sweep = yield* Ref.make({ pending: false, completedRevision: 0 });
+    const sweep = yield* Ref.make({
+      pending: false,
+      completedRevision: 0,
+      // Kept until a later sweep replaces it, so a notice survives the next poll.
+      cleanup: undefined as ServerManagedWorktreeCleanup | undefined,
+    });
     const startCleanup = Effect.gen(function* () {
       const shouldStart = yield* Ref.modify(sweep, (current) =>
         current.pending ? [false, current] : [true, { ...current, pending: true }],
@@ -779,10 +786,19 @@ export const makeManagedWorktreeInventory = <A, E, R, RPrune>(input: {
       if (!shouldStart) return false;
       yield* input.pruneWorktrees.pipe(
         Effect.interruptible,
+        Effect.tap((cleanup) =>
+          cleanup === undefined
+            ? Effect.void
+            : Ref.update(sweep, (current) => ({
+                ...current,
+                cleanup: cleanup as ServerManagedWorktreeCleanup,
+              })),
+        ),
         Effect.ensuring(
-          Ref.update(sweep, ({ completedRevision }) => ({
+          Ref.update(sweep, (current) => ({
+            ...current,
             pending: false,
-            completedRevision: completedRevision + 1,
+            completedRevision: current.completedRevision + 1,
           })),
         ),
         Effect.forkDetach,
@@ -798,7 +814,11 @@ export const makeManagedWorktreeInventory = <A, E, R, RPrune>(input: {
         // A read that crossed a completed sweep can still contain a removed checkout.
         const cleanupPending =
           after.pending || before.completedRevision !== after.completedRevision;
-        return { worktrees, ...(cleanupPending ? { cleanupPending: true } : {}) };
+        return {
+          worktrees,
+          ...(cleanupPending ? { cleanupPending: true } : {}),
+          ...(after.cleanup ? { cleanup: after.cleanup } : {}),
+        };
       });
     return { list, startCleanup };
   });
@@ -1495,29 +1515,19 @@ const makeWsRpcHandlersLayer = () =>
       };
 
       const mergeCleanup = yield* resolveManagedWorktreeMergeCleanup;
-      const pruneManagedWorktrees = pruneProjectedArchivedManagedWorktrees({
+      const pruneManagedWorktrees = pruneProjectedMergedManagedWorktrees({
         ...(mergeCleanup ? { mergeCleanup } : {}),
         baseDir: config.baseDir,
         worktreesDir: config.worktreesDir,
         snapshotQuery: projectionReadModelQuery,
         git,
       }).pipe(
-        // A retention failure must not present as an empty inventory: fall back
-        // to a plain scan so listing callers still see the real worktrees.
+        // A failed sweep reports nothing rather than claiming removals it never made.
+        // The inventory itself is read separately, so listing still sees real worktrees.
         Effect.catchCause((cause) =>
           Effect.logWarning("managed worktree retention failed", {
             cause: String(cause),
-          }).pipe(
-            Effect.andThen(
-              listManagedWorktrees({ worktreesDir: config.worktreesDir, git }).pipe(
-                Effect.catchCause((listCause) =>
-                  Effect.logWarning("managed worktree inventory scan failed", {
-                    cause: String(listCause),
-                  }).pipe(Effect.as([])),
-                ),
-              ),
-            ),
-          ),
+          }).pipe(Effect.as(undefined)),
         ),
       );
       const worktreeInventory = yield* makeManagedWorktreeInventory({

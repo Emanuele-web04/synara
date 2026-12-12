@@ -20,6 +20,10 @@ terminal's launch directory. Automatic removal, including archived-thread
 retention, rechecks usage, settings, and Git state under the same lifecycle
 fence as running turns.
 
+Cleanup is never silent: after a sweep removes merge-verified worktrees, Settings →
+Worktrees reports which checkouts went away and where their recovery snapshots live.
+The notice stays until a later sweep replaces it with its own removals.
+
 After a verified merge, cleanup moves ignored `node_modules` directories into
 the recovery snapshot under `dependencies/`, preserving their relative paths
 and local edits. This does not free their disk space until the snapshot expires.
