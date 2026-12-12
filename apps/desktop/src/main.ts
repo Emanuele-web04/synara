@@ -421,13 +421,12 @@ const shellEnvironmentSync = syncShellEnvironment();
 
 const IPC = DESKTOP_IPC_CHANNELS;
 const MAX_CLIPBOARD_IMAGE_DATA_URL_LENGTH = 16 * 1024 * 1024;
-const packagedDesktopFlavor = app.isPackaged
-  ? (
-      JSON.parse(FS.readFileSync(Path.join(app.getAppPath(), "package.json"), "utf8")) as {
-        synaraDesktopFlavor?: unknown;
-      }
-    ).synaraDesktopFlavor
-  : undefined;
+const { synaraDesktopFlavor: packagedDesktopFlavor, synaraCommitHash } = app.isPackaged
+  ? (JSON.parse(FS.readFileSync(Path.join(app.getAppPath(), "package.json"), "utf8")) as {
+      synaraDesktopFlavor?: unknown;
+      synaraCommitHash?: unknown;
+    })
+  : {};
 const isSourceDesktopBuild =
   requestedSourceBuildMarker === SYNARA_SOURCE_DESKTOP_BUILD_MARKER &&
   packagedDesktopFlavor === undefined;
@@ -639,6 +638,7 @@ let backendAuthToken = "";
 let backendHttpUrl = "";
 let backendWsUrl = "";
 let backendReadinessAbortController: AbortController | null = null;
+let desktopWindowIpcReady = false;
 let backendInitialWindowOpenInFlight: Promise<void> | null = null;
 // Guards every blocking backend-lifecycle dialog (startup block, give-up) so a
 // crash loop can never stack modal windows on top of each other.
@@ -663,7 +663,6 @@ let desktopStartupBlockedForDatabaseRestore = false;
 const migrationConsentHandoff = new MigrationConsentHandoff();
 let desktopShutdownComplete = false;
 let desktopProtocolRegistered = false;
-let aboutCommitHashCache: string | null | undefined;
 let appUpdateYmlCache: Record<string, string> | null | undefined;
 let desktopLogSink: RotatingFileSink | null = null;
 let backendLogSink: RotatingFileSink | null = null;
@@ -1134,6 +1133,7 @@ async function waitForBackendWindowReady(baseUrl: string): Promise<"listening" |
 }
 
 function ensureInitialBackendWindowOpen(baseUrl: string): void {
+  if (!desktopWindowIpcReady || isQuitting || desktopStartupBlockedForDatabaseRestore) return;
   openInitialBackendWindow({
     isDevelopment,
     baseUrl,
@@ -1573,21 +1573,6 @@ function normalizeCommitHash(value: unknown): string | null {
   return trimmed.slice(0, COMMIT_HASH_DISPLAY_LENGTH).toLowerCase();
 }
 
-function resolveEmbeddedCommitHash(): string | null {
-  const packageJsonPath = Path.join(resolveAppRoot(), "package.json");
-  if (!FS.existsSync(packageJsonPath)) {
-    return null;
-  }
-
-  try {
-    const raw = FS.readFileSync(packageJsonPath, "utf8");
-    const parsed = JSON.parse(raw) as { synaraCommitHash?: unknown };
-    return normalizeCommitHash(parsed.synaraCommitHash);
-  } catch {
-    return null;
-  }
-}
-
 declare const __SYNARA_WINDOWS_UPDATER_PUBLISHER__: string;
 
 function resolveEmbeddedWindowsPublisherSubjects(): string[] {
@@ -1597,28 +1582,6 @@ function resolveEmbeddedWindowsPublisherSubjects(): string[] {
 
   const subject = __SYNARA_WINDOWS_UPDATER_PUBLISHER__.trim();
   return subject ? [subject] : [];
-}
-
-function resolveAboutCommitHash(): string | null {
-  if (aboutCommitHashCache !== undefined) {
-    return aboutCommitHashCache;
-  }
-
-  const envCommitHash = normalizeCommitHash(process.env.SYNARA_COMMIT_HASH);
-  if (envCommitHash) {
-    aboutCommitHashCache = envCommitHash;
-    return aboutCommitHashCache;
-  }
-
-  // Only packaged builds are required to expose commit metadata.
-  if (!app.isPackaged) {
-    aboutCommitHashCache = null;
-    return aboutCommitHashCache;
-  }
-
-  aboutCommitHashCache = resolveEmbeddedCommitHash();
-
-  return aboutCommitHashCache;
 }
 
 function resolveBackendEntry(): string {
@@ -1639,8 +1602,11 @@ async function requireCurrentDesktopMigrationBundle(): Promise<boolean> {
       isPackaged: app.isPackaged,
       embeddedDigest: embeddedDesktopMigrationRuntimeSourceDigest(),
     });
-    return mismatch ? rejectDesktopMigrationBundleMismatch(mismatch) : true;
+    if (!mismatch) return true;
+    startDesktopShellSetup();
+    return rejectDesktopMigrationBundleMismatch(mismatch);
   } catch (error) {
+    startDesktopShellSetup();
     return rejectUnverifiableDesktopMigrationBundle(error);
   }
 }
@@ -1726,6 +1692,7 @@ async function handleDesktopMigrationRecovery(): Promise<DesktopMigrationRecover
     requiresRecovery: () => requiresDesktopMigrationRecovery(paths),
     markerRemains: () => hasPendingDesktopMigrationRecovery(paths),
     choose: async ({ previousFailure }) => {
+      startDesktopShellSetup();
       await ensureAutoUpdaterConfigured();
       productAnalytics.trackReliability({
         code: previousFailure === null ? "migration.startup_blocked" : "migration.recovery_failed",
@@ -2448,7 +2415,7 @@ function ensureMainWindowForAppSnap(): BrowserWindow | null {
   if (mainWindow?.isDestroyed()) {
     mainWindow = null;
   }
-  if (!mainWindow && backendPort > 0 && !isQuitting) {
+  if (!mainWindow && desktopWindowIpcReady && backendPort > 0 && !isQuitting) {
     mainWindow = createWindow();
   }
   if (!mainWindow || mainWindow.isDestroyed()) return null;
@@ -2680,17 +2647,20 @@ function repairBrowserProfileBeforeElectronReady(userDataPath: string): void {
 
 function configureAppIdentity(): void {
   app.setName(APP_DISPLAY_NAME);
-  const commitHash = resolveAboutCommitHash();
+  if (process.platform === "win32") {
+    app.setAppUserModelId(APP_USER_MODEL_ID);
+  }
+}
+
+function configureAboutPanel(): void {
+  const commitHash =
+    normalizeCommitHash(process.env.SYNARA_COMMIT_HASH) ?? normalizeCommitHash(synaraCommitHash);
   app.setAboutPanelOptions({
     applicationName: APP_DISPLAY_NAME,
     applicationVersion: app.getVersion(),
     version: commitHash ?? "unknown",
     copyright: `© ${new Date().getFullYear()} Emanuele Di Pietro`,
   });
-
-  if (process.platform === "win32") {
-    app.setAppUserModelId(APP_USER_MODEL_ID);
-  }
 }
 
 // Older macOS needs pre-rounded artwork as a runtime Dock override. macOS 26+
@@ -7070,7 +7040,7 @@ function startDesktopShellSetup(): void {
   }
   desktopShellSetupStarted = true;
 
-  configureAppIdentity();
+  configureAboutPanel();
   if (process.platform === "win32") {
     try {
       ensureWindowsShellAppUserModelHelper(Path.join(STATE_DIR, "taskbar-icons"));
@@ -7179,10 +7149,8 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   const earlyBackendStart = earlyBackendPreparedPromise;
 
   if (earlyBackendStart === null) {
-    // This branch runs on Linux and whenever the migration gate may block. Set up the
-    // shell first, as before the gate existed: a blocked launch returns below and must
-    // still have its menu, bundle-swap watcher, analytics and updater.
-    startDesktopShellSetup();
+    // The gate starts the menu and updater before any recovery dialog. On a
+    // clean launch Linux can defer this work just like macOS and Windows.
     if (!(await requireCurrentDesktopMigrationBundle())) {
       return;
     }
@@ -7240,6 +7208,14 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
     ]);
   }
 
+  if (isQuitting || desktopStartupBlockedForDatabaseRestore) return;
+  // Start the child as soon as its endpoints are ready so it can load modules
+  // while main registers IPC. No renderer is opened until registration finishes.
+  if (!backendProcess) {
+    startBackend();
+    writeDesktopLogHeader("bootstrap backend start requested");
+  }
+
   configureMediaPermissions();
   initializeDesktopAppSnap();
   registerIpcHandlers(() => browserToolsReady);
@@ -7254,39 +7230,9 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   app.once("will-quit", disposeRemoteResources);
   writeDesktopLogHeader("bootstrap ipc handlers registered");
 
-  if (!backendProcess) {
-    startBackend();
-    writeDesktopLogHeader("bootstrap backend start requested");
-  }
-
-  if (isDevelopment) {
-    scheduleDeferredDesktopStartupWork();
-    void waitForBackendWindowReady(backendHttpUrl)
-      .then((source) => {
-        writeDesktopLogHeader(`bootstrap backend ready source=${source}`);
-        if (!mainWindow) {
-          mainWindow = createWindow();
-          writeDesktopLogHeader("bootstrap main window created");
-        }
-      })
-      .catch((error) => {
-        if (isBackendReadinessAborted(error)) {
-          return;
-        }
-        writeDesktopLogHeader(
-          `bootstrap backend readiness warning message=${formatErrorMessage(error)}`,
-        );
-        console.warn("[desktop] backend readiness check timed out during dev bootstrap", error);
-        if (!mainWindow) {
-          mainWindow = createWindow();
-          writeDesktopLogHeader("bootstrap main window created after readiness warning");
-        }
-      });
-    return;
-  }
-
-  // Open the packaged app-shell window immediately so Chromium parses the renderer
-  // while the backend boots. Browser-partition webviews remain gated on browserToolsReady.
+  desktopWindowIpcReady = true;
+  // Vite and the packaged protocol both serve the shell independently of
+  // the backend. The renderer awaits IPC.backendReady before connecting.
   ensureInitialBackendWindowOpen(backendHttpUrl);
   scheduleDeferredDesktopStartupWork();
 }
@@ -7422,25 +7368,7 @@ if (hasSingleInstanceLock) {
         }
         handleDesktopAppForegrounded();
         if (BrowserWindow.getAllWindows().length === 0) {
-          if (!isDevelopment) {
-            ensureInitialBackendWindowOpen(backendHttpUrl);
-            return;
-          }
-          void waitForBackendWindowReady(backendHttpUrl)
-            .catch((error) => {
-              if (isBackendReadinessAborted(error)) {
-                return;
-              }
-              console.warn(
-                "[desktop] backend readiness check timed out during dev activate",
-                error,
-              );
-            })
-            .finally(() => {
-              if (!mainWindow) {
-                mainWindow = createWindow();
-              }
-            });
+          ensureInitialBackendWindowOpen(backendHttpUrl);
           return;
         }
         focusMainWindow();
