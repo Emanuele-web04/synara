@@ -179,6 +179,7 @@ import Migration0153 from "./Migrations/153_ArchivedAntigravityUsageIdentity.ts"
 import Migration0154 from "./Migrations/154_AutomationWatchGate.ts";
 import Migration0155 from "./Migrations/155_MateMemoryCapture.ts";
 import Migration0156 from "./Migrations/156_ShellSnapshotRevision.ts";
+import Migration0157 from "./Migrations/157_ParallelRuns.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -351,6 +352,7 @@ export const migrationEntries = [
   [154, "AutomationWatchGate", Migration0154],
   [155, "MateMemoryCapture", Migration0155],
   [156, "ShellSnapshotRevision", Migration0156],
+  [157, "ParallelRuns", Migration0157],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>
@@ -451,7 +453,7 @@ export const findFirstMigrationLineageDivergence = (
   migrationEntries.find(([id, name]) => id <= highWaterMark && recordedNamesById.get(id) !== name);
 
 /**
- * A tracker identity that a *released* Synara build wrote for a migration whose
+ * A tracker identity that an earlier Synara build wrote for a migration whose
  * canonical ID later changed.
  *
  * v0.5.5 shipped `[54, "ProjectPullRequestPins"]`; v0.6.0 reserved 54 for the
@@ -490,6 +492,12 @@ export const MIGRATION_LINEAGE_ALIASES: readonly MigrationLineageAlias[] = [
     currentId: 69,
     historicalSlotRequiresRerun: false,
   },
+  ...[135, 148, 152, 153].map((historicalId) => ({
+    historicalId,
+    historicalName: "ParallelRuns",
+    currentId: 157,
+    historicalSlotRequiresRerun: true,
+  })),
 ];
 
 export type MigrationLineageAliasRepair =
@@ -559,7 +567,7 @@ export const planMigrationLineageAliasRepairs = (
  * {@link LAST_SHARED_LINEAGE_MIGRATION_ID} is idempotent, so re-running them
  * over a legacy-evolved schema is safe and loses no data.
  *
- * Divergences caused by Synara renumbering one of its *own* released
+ * Divergences caused by Synara renumbering one of its own
  * migrations are handled first and separately, through
  * {@link MIGRATION_LINEAGE_ALIASES}: those trackers are repaired in place
  * rather than truncated, because the rows below the divergence are genuinely

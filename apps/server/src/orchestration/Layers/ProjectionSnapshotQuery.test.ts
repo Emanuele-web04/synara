@@ -3357,7 +3357,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       }),
   );
 
-  it.effect("lists managed worktree threads including soft-deleted owners", () =>
+  it.effect("lists managed worktree owners and archived parallel retention", () =>
     Effect.gen(function* () {
       const snapshotQuery = yield* ProjectionSnapshotQuery;
       const sql = yield* SqlClient.SqlClient;
@@ -3378,26 +3378,33 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         INSERT INTO projection_threads (
           thread_id, project_id, title, model_selection_json, branch, worktree_path,
           associated_worktree_path, latest_turn_id, created_at, updated_at,
-          archived_at, deleted_at
+          archived_at, deleted_at, parallel_run_json
         ) VALUES
           (
             'thread-worktree-active', 'project-worktrees', 'Active',
             '{"provider":"codex","model":"gpt-5-codex"}', NULL, '/tmp/wt/active',
             NULL, NULL, '2026-07-24T00:00:01.000Z', '2026-07-24T00:00:01.000Z',
-            NULL, NULL
+            NULL, NULL, NULL
           ),
           (
             'thread-worktree-deleted', 'project-worktrees', 'Retention deleted',
             '{"provider":"codex","model":"gpt-5-codex"}', NULL, '/tmp/wt/deleted',
             '/tmp/wt/deleted-assoc', NULL, '2026-07-24T00:00:02.000Z',
             '2026-07-24T00:00:09.000Z', '2026-07-24T00:00:08.000Z',
-            '2026-07-24T00:00:09.000Z'
+            '2026-07-24T00:00:09.000Z', NULL
           ),
           (
             'thread-no-worktree', 'project-worktrees', 'No worktree',
             '{"provider":"codex","model":"gpt-5-codex"}', NULL, NULL,
             NULL, NULL, '2026-07-24T00:00:03.000Z', '2026-07-24T00:00:03.000Z',
-            NULL, NULL
+            NULL, NULL, NULL
+          ),
+          (
+            'thread-parallel-archived', 'project-worktrees', 'Parallel attempt',
+            '{"provider":"codex","model":"gpt-5-codex"}', NULL, '/tmp/wt/parallel',
+            NULL, NULL, '2026-07-24T00:00:04.000Z', '2026-07-24T00:00:09.000Z',
+            '2026-07-24T00:00:09.000Z', NULL,
+            '{"runId":"parallel-fixture","index":0,"count":2,"baseCommit":"base","requestHash":"request"}'
           )
       `;
 
@@ -3409,6 +3416,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           deletedAt: null,
           worktreePath: "/tmp/wt/active",
           associatedWorktreePath: null,
+          retainOnArchive: false,
         },
         {
           id: asThreadId("thread-worktree-deleted"),
@@ -3416,6 +3424,15 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
           deletedAt: "2026-07-24T00:00:09.000Z",
           worktreePath: "/tmp/wt/deleted",
           associatedWorktreePath: "/tmp/wt/deleted-assoc",
+          retainOnArchive: false,
+        },
+        {
+          id: asThreadId("thread-parallel-archived"),
+          archivedAt: "2026-07-24T00:00:09.000Z",
+          deletedAt: null,
+          worktreePath: "/tmp/wt/parallel",
+          associatedWorktreePath: null,
+          retainOnArchive: true,
         },
       ]);
     }),
