@@ -192,9 +192,14 @@ function readStore<A>(database: ReadonlyDatabase, run: (database: ReadonlyDataba
   try {
     // Keep the session pointer and the message chain in the same read snapshot.
     database.exec("BEGIN");
-    requireColumns(database, "sessions", SESSION_COLUMNS);
-    requireColumns(database, "message_nodes", MESSAGE_NODE_COLUMNS);
-    return run(database);
+    try {
+      requireColumns(database, "sessions", SESSION_COLUMNS);
+      requireColumns(database, "message_nodes", MESSAGE_NODE_COLUMNS);
+      return run(database);
+    } finally {
+      // Bun may defer closing while statements are cached. Release the read lock now.
+      database.exec("ROLLBACK");
+    }
   } finally {
     database.close();
   }
@@ -376,25 +381,26 @@ export async function readDevinSession(input: {
       {
         nodeId: number;
         parentNodeId: number | null;
-        message: ReturnType<typeof parseChatMessage>;
+        chatMessage: unknown;
         fallbackCreatedAt: string | null;
       }
     >();
     let lastNodeId: number | null = null;
     for (const raw of statement(
       database,
-      `SELECT node_id, parent_node_id, chat_message, created_at
+      `SELECT node_id, parent_node_id,
+              CASE WHEN typeof(chat_message) = 'text' THEN chat_message END AS chat_message,
+              ${validEpochSeconds("created_at")} AS created_at
          FROM message_nodes WHERE session_id = ? ORDER BY node_id ASC`,
     ).all(input.sessionId)) {
       const row = raw as Record<string, unknown>;
       const nodeId = asNumber(row.node_id);
-      const message = parseChatMessage(row.chat_message);
-      if (nodeId === null || message === null) continue;
+      if (nodeId === null) continue;
       lastNodeId = nodeId;
       nodes.set(nodeId, {
         nodeId,
         parentNodeId: asNumber(row.parent_node_id),
-        message,
+        chatMessage: row.chat_message,
         fallbackCreatedAt: epochSecondsToIso(row.created_at),
       });
     }
@@ -410,15 +416,15 @@ export async function readDevinSession(input: {
       const node = nodes.get(cursor);
       if (node === undefined || seen.has(cursor)) break;
       seen.add(cursor);
+      // A damaged message still links the visible branch to its ancestors.
+      cursor = node.parentNodeId;
+      const message = parseChatMessage(node.chatMessage);
+      if (message === null) continue;
       chain.push({
         nodeId: node.nodeId,
-        messageId: node.message!.messageId,
-        role: node.message!.role,
-        content: node.message!.content,
-        isUserInput: node.message!.isUserInput,
-        createdAt: node.message!.createdAt ?? node.fallbackCreatedAt,
+        ...message,
+        createdAt: message.createdAt ?? node.fallbackCreatedAt,
       });
-      cursor = node.parentNodeId;
     }
     return { session, messages: chain.toReversed() };
   });

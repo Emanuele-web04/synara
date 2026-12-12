@@ -113,6 +113,7 @@ export async function readDevinImportHistory(
     sessionId: input.sessionId,
   });
   const seen = new Set<string>();
+  let previousTime = -Infinity;
   const messages: Array<ThreadHandoffImportedMessage> = [];
   for (const node of nodes) {
     const text =
@@ -122,16 +123,17 @@ export async function readDevinImportHistory(
           ? node.content.replace(SYNARA_HOST_CONTEXT_PATTERN, "").trim()
           : "";
     if (text.trim().length === 0) continue;
-    // Resumed Devin sessions re-materialize some messages as sibling nodes.
-    const upstreamId = node.messageId ?? `node-${node.nodeId}`;
-    if (seen.has(upstreamId)) continue;
-    seen.add(upstreamId);
-    const createdAt = node.createdAt ?? input.importedAt;
+    // Numeric node IDs must stay distinct from provider-supplied strings.
+    const identity = JSON.stringify([input.sessionId, node.messageId ?? node.nodeId]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    // Projections break timestamp ties by ID. Preserve parent order instead.
+    const timestamp = Date.parse(node.createdAt ?? input.importedAt);
+    previousTime = Math.max(timestamp, previousTime + 1);
+    const createdAt = new Date(previousTime).toISOString();
     messages.push({
-      // Stable per (session, upstream message) so a retried import replays the
-      // same identities instead of appending a second copy.
       messageId: MessageId.makeUnsafe(
-        `devin-import-${crypto.createHash("sha256").update(`${input.sessionId}:${upstreamId}`).digest("hex").slice(0, 32)}`,
+        `devin-import-${crypto.createHash("sha256").update(identity).digest("hex").slice(0, 32)}`,
       ),
       role: node.role === "user" ? "user" : "assistant",
       text,
