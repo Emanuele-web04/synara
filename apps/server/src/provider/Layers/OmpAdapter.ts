@@ -123,7 +123,7 @@ import {
   type OmpAcpRuntimeSettings,
 } from "../acp/OmpAcpSupport.ts";
 import { makeSessionTeardownGate } from "../acp/SessionTeardownGate.ts";
-import { cancelTurnAndWait } from "../acp/TurnCancellation.ts";
+import { cancelTurnAndWait, promptNeedsTeardown } from "../acp/TurnCancellation.ts";
 import {
   elicitationQuestionsFromRequest,
   elicitationResponseFromAnswers,
@@ -640,9 +640,9 @@ export function makeOmpAdapter(
         Effect.gen(function* () {
           if (!ctx.stopped) {
             ctx.stopped = true;
+            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             yield* cancelAgentGatewayTurn(ctx.gatewaySessionLease, ctx.activeTurnId);
             ctx.gatewaySessionLease?.release();
-            sessionTeardownGate.track(ctx.threadId, ctx.teardownComplete);
             if (sessions.get(ctx.threadId) === ctx) {
               sessions.delete(ctx.threadId);
             }
@@ -721,7 +721,7 @@ export function makeOmpAdapter(
           promptFiber,
           graceMs: OMP_CANCEL_GRACE_MS,
         });
-        if (result.cancelRequest !== "sent" || result.prompt === "timedOut") {
+        if (result.cancelRequest !== "sent" || promptNeedsTeardown(result.prompt)) {
           yield* Effect.logWarning("omp.acp.cancel_escalated", {
             threadId: ctx.threadId,
             turnId: ctx.activeTurnId,
