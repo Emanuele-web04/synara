@@ -21,7 +21,7 @@ import {
   type AppSettings,
   type ProviderInstanceOption,
 } from "~/appSettings";
-import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { t, useTranslation } from "~/i18n";
 import { ChevronRightIcon, FolderOpenIcon, PlusIcon } from "~/lib/icons";
 import { providerAccountIdentityLabel } from "~/lib/providerInstancePresentation";
@@ -30,8 +30,7 @@ import {
   providerAccountNeedsSignIn,
   providerAccountStatusSummary,
 } from "~/lib/providerSetupStatus";
-import { deriveProviderUsageDisplayRows } from "~/lib/providerUsageDisplay";
-import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
+import { formatRateLimitRemainingPercent, rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { providerAccountAnchorId, providerAccountsSectionId } from "~/settingsNavigation";
@@ -241,7 +240,12 @@ export function ProviderAccountsList(props: {
               {identity || planName ? (
                 <span className="truncate">{[identity, planName].filter(Boolean).join(" · ")}</span>
               ) : null}
-              {usageSnapshot ? <ProviderAccountUsageSummary snapshot={usageSnapshot} /> : null}
+              {usageSnapshot ? (
+                <ProviderAccountUsageSummary
+                  snapshot={usageSnapshot}
+                  display={props.settings.usageDisplay}
+                />
+              ) : null}
             </span>
           }
           actions={
@@ -345,23 +349,31 @@ export function ProviderAccountsList(props: {
 
 // "5h 58% left · Weekly 39% left": the account's limits at a glance, from the same rows
 // the Usage page draws as meters.
-function ProviderAccountUsageSummary({ snapshot }: { snapshot: ServerProviderUsageSnapshot }) {
+function ProviderAccountUsageSummary({
+  snapshot,
+  display,
+}: {
+  snapshot: ServerProviderUsageSnapshot;
+  display: AppSettings["usageDisplay"];
+}) {
   const { t } = useTranslation();
-  if ((snapshot.status ?? "ok") !== "ok") return null;
-  const summary = resolveProviderUsageSummary({
-    provider: snapshot.provider,
-    accountRateLimits: [],
-    authoritativeLiveSnapshot: snapshot,
-  });
-  const rows = deriveProviderUsageDisplayRows(summary.rateLimits, t);
+  const {
+    overview: { rows, stale },
+  } = resolveAccountUsage(snapshot.provider, snapshot, t, useUsageWindowClock([snapshot]));
   if (rows.length === 0) return null;
   return (
     <span className="block truncate tabular-nums">
+      {stale && t("common:usageStale") + " · "}
       {rows
         .map((row) =>
           t("settings:accounts_usageSummary", {
             window: rateLimitWindowDisplayLabel(row.label, t),
-            percent: row.leftText,
+            percent:
+              display === "used"
+                ? t("chat:usageLimit_used", {
+                    usage: formatRateLimitRemainingPercent(100 - row.remainingPercent),
+                  })
+                : row.leftText,
           }),
         )
         .join(" · ")}

@@ -11,7 +11,8 @@ import type {
   StatsGetUsageAnalyticsInput,
   ThreadId,
 } from "@synara/contracts";
-import { mutationOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
+import { mutationOptions, queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { ensureNativeApi } from "~/nativeApi";
 import {
   readLatestServerConfigSnapshot,
@@ -536,20 +537,31 @@ function filterProviderUsageScope(
   );
 }
 
-// Keep both rail queries current after an explicit Settings refresh of the full batch.
+function providerUsageQueryStates(queryClient: QueryClient) {
+  return (["antigravity", "other"] as const).map((scope) => {
+    const queryKey = serverQueryKeys.scopedProviderUsage(scope);
+    return { scope, queryKey, state: queryClient.getQueryState(queryKey) };
+  });
+}
+
+export async function refreshProviderUsage(queryClient: QueryClient) {
+  const queries = providerUsageQueryStates(queryClient);
+  const data = await fetchAllProviderUsage({ forceRefresh: true });
+  setProviderUsageQueryData(queryClient, data, queries);
+}
+
 export function setProviderUsageQueryData(
   queryClient: QueryClient,
   data: readonly ServerProviderUsageSnapshot[],
+  queries = providerUsageQueryStates(queryClient),
 ) {
-  queryClient.setQueryData(serverQueryKeys.allProviderUsage(), data);
-  queryClient.setQueryData(
-    serverQueryKeys.scopedProviderUsage("antigravity"),
-    filterProviderUsageScope(data, "antigravity"),
-  );
-  queryClient.setQueryData(
-    serverQueryKeys.scopedProviderUsage("other"),
-    filterProviderUsageScope(data, "other"),
-  );
+  for (const { scope, queryKey, state } of queries) {
+    // A sign-in or reset can start a newer read while the full batch is pending.
+    // Only replace scopes that stayed unchanged, including newly empty ones.
+    if (queryClient.getQueryState(queryKey) !== state) continue;
+    void queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData(queryKey, filterProviderUsageScope(data, scope));
+  }
 }
 
 export async function consumeCodexResetCredit(input: ServerConsumeCodexResetCreditInput) {
@@ -662,34 +674,46 @@ export function serverUsageAnalyticsQueryOptions(
   });
 }
 
-// Single-provider surfaces use scoped batches so Antigravity's CLI can't delay unrelated quota.
-// Other surfaces keep the shared full-batch cache.
-export function serverAllProviderUsageQueryOptions(
-  input:
-    | boolean
-    | {
-        enabled?: boolean;
-        scope?: ProviderUsageScope;
-      } = true,
-) {
-  const enabled = typeof input === "boolean" ? input : (input.enabled ?? true);
-  const scope = typeof input === "boolean" ? undefined : input.scope;
+// All surfaces share these two queries so Antigravity's CLI cannot delay other quotas.
+export function serverAllProviderUsageQueryOptions({
+  enabled = true,
+  scope,
+}: {
+  enabled?: boolean;
+  scope: ProviderUsageScope;
+}) {
   return queryOptions({
-    queryKey: scope
-      ? serverQueryKeys.scopedProviderUsage(scope)
-      : serverQueryKeys.allProviderUsage(),
+    queryKey: serverQueryKeys.scopedProviderUsage(scope),
     enabled,
     staleTime: 60_000,
     refetchInterval: 60_000,
     refetchOnWindowFocus: false,
     retry: false,
     queryFn: async () => {
-      if (!scope) return fetchAllProviderUsage();
       const data = await fetchAllProviderUsage(
         scope === "antigravity" ? { provider: "antigravity" } : { excludeProvider: "antigravity" },
       );
-      // Older remote hosts can ignore excludeProvider. Keep each rail cache scoped.
+      // Older remote hosts can ignore excludeProvider. Keep each cache scoped.
       return filterProviderUsageScope(data, scope);
     },
   });
+}
+
+export function useAllProviderUsage(enabled = true) {
+  const other = useQuery(serverAllProviderUsageQueryOptions({ enabled, scope: "other" }));
+  const antigravity = useQuery(
+    serverAllProviderUsageQueryOptions({ enabled, scope: "antigravity" }),
+  );
+  const data = useMemo(() => {
+    if (!other.data && !antigravity.data) return undefined;
+    return [...(other.data ?? []), ...(antigravity.data ?? [])].map((snapshot) => {
+      const failed = snapshot.provider === "antigravity" ? antigravity.isError : other.isError;
+      return failed ? { ...snapshot, stale: true } : snapshot;
+    });
+  }, [other.data, other.isError, antigravity.data, antigravity.isError]);
+  return {
+    data,
+    isPending: other.isPending || antigravity.isPending,
+    isFetching: other.isFetching || antigravity.isFetching,
+  };
 }

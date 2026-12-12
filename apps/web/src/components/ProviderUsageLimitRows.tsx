@@ -1,120 +1,13 @@
-import { rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
-// FILE: ProviderUsageLimitRows.tsx
-// Purpose: Shared provider usage limit-row renderer for Settings and compact
-// popovers. Keeps labels, progress tracks, pace details, and tones consistent.
-
-import {
-  providerUsagePaceDetails,
-  providerUsageProgressTrackProps,
-  type ProviderUsageDisplayRow,
-} from "~/lib/providerUsageDisplay";
-import { StatusDot } from "~/components/ui/status-chip";
+// Shared quota breakdown for settings, the sidebar and composer popovers.
+import { useAppSettings } from "~/appSettings";
+import { useTranslation } from "~/i18n";
+import type { ProviderUsageDisplayRow } from "~/lib/providerUsageDisplay";
+import { formatRateLimitRemainingPercent, rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
+import { formatDayAwareTimestamp } from "~/timestampFormat";
 
 import { UsageProgressTrack } from "./UsageProgressTrack";
-import { useTranslation } from "~/i18n";
 
 export type ProviderUsageLimitRowsSurface = "settings" | "popover";
-
-function ProviderUsagePaceLine({
-  row,
-  surface,
-}: {
-  row: ProviderUsageDisplayRow;
-  surface: ProviderUsageLimitRowsSurface;
-}) {
-  const paceDetails = providerUsagePaceDetails(row);
-  if (!paceDetails) return null;
-
-  if (surface === "popover") {
-    return (
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 text-muted-foreground">
-        {paceDetails.amountText ? (
-          <div className="min-w-0 truncate tabular-nums">{paceDetails.amountText}</div>
-        ) : (
-          <div />
-        )}
-        {paceDetails.etaText ? (
-          <div className="min-w-0 truncate text-right tabular-nums text-[var(--color-text-foreground-tertiary)]">
-            {paceDetails.etaText}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex items-center justify-between text-ui-sm tabular-nums text-muted-foreground">
-      {paceDetails.amountText ? <span>{paceDetails.amountText}</span> : <span />}
-      {paceDetails.etaText ? <span>{paceDetails.etaText}</span> : null}
-    </div>
-  );
-}
-
-function ProviderUsageTrack({
-  row,
-  surface,
-}: {
-  row: ProviderUsageDisplayRow;
-  surface: ProviderUsageLimitRowsSurface;
-}) {
-  const trackProps = providerUsageProgressTrackProps(row);
-
-  return (
-    <UsageProgressTrack
-      {...trackProps}
-      className={surface === "popover" ? "h-1.5 bg-muted/80" : undefined}
-      markerGapClassName={surface === "popover" ? "bg-popover" : undefined}
-    />
-  );
-}
-
-function SettingsUsageLimitRow({ row }: { row: ProviderUsageDisplayRow }) {
-  const { t } = useTranslation();
-
-  const trackProps = providerUsageProgressTrackProps(row);
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5">
-        <span className="text-ui leading-snug font-medium text-foreground">
-          {rateLimitWindowDisplayLabel(row.label, t)}
-        </span>
-        <StatusDot
-          className={trackProps.markerClassName}
-          title={row.pace ? t("common:usagePace", { value0: row.pace.status }) : undefined}
-          aria-hidden
-        />
-      </div>
-      <ProviderUsageTrack row={row} surface="settings" />
-      <div className="flex items-center justify-between text-ui-sm tabular-nums text-muted-foreground">
-        <span>{row.leftText}</span>
-        {row.resetText ? <span>{row.resetText}</span> : null}
-      </div>
-      <ProviderUsagePaceLine row={row} surface="settings" />
-    </div>
-  );
-}
-
-function PopoverUsageLimitRow({ row }: { row: ProviderUsageDisplayRow }) {
-  const { t } = useTranslation();
-  return (
-    <div className="space-y-1 text-chat-meta leading-tight">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-3">
-        <div className="flex min-w-0 items-baseline gap-1.5">
-          <span className="shrink-0 text-ui-sm font-medium text-foreground">
-            {rateLimitWindowDisplayLabel(row.label, t)}
-          </span>
-          <span className="min-w-0 truncate tabular-nums text-foreground">{row.leftText}</span>
-        </div>
-        <div className="min-w-0 text-right text-muted-foreground">
-          {row.resetText ? <div className="truncate tabular-nums">{row.resetText}</div> : null}
-        </div>
-      </div>
-      <ProviderUsageTrack row={row} surface="popover" />
-      <ProviderUsagePaceLine row={row} surface="popover" />
-    </div>
-  );
-}
 
 export function ProviderUsageLimitRows({
   rows,
@@ -123,17 +16,61 @@ export function ProviderUsageLimitRows({
   rows: ReadonlyArray<ProviderUsageDisplayRow>;
   surface: ProviderUsageLimitRowsSurface;
 }) {
+  const { t, formatLocale } = useTranslation();
+  const { settings } = useAppSettings();
   if (rows.length === 0) return null;
+  const used = settings.usageDisplay === "used";
+  const compact = surface === "popover";
+  const now = new Date();
 
   return (
-    <div className={surface === "settings" ? "space-y-3" : "space-y-1.5"}>
-      {rows.map((row) =>
-        surface === "settings" ? (
-          <SettingsUsageLimitRow key={row.id} row={row} />
-        ) : (
-          <PopoverUsageLimitRow key={row.id} row={row} />
-        ),
-      )}
+    <div className={compact ? "space-y-3 text-ui-sm" : "space-y-4 text-ui"}>
+      {rows.map((row) => {
+        const label = rateLimitWindowDisplayLabel(row.label, t);
+        const percent = used ? 100 - row.remainingPercent : row.remainingPercent;
+        const value = used
+          ? t("chat:usageLimit_used", { usage: formatRateLimitRemainingPercent(percent) })
+          : row.leftText;
+        const exhausted = row.remainingPercent === 0;
+
+        return (
+          <div key={row.id} className="space-y-1.5 leading-snug tabular-nums">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+              <span className="min-w-0 font-medium wrap-anywhere">{label}</span>
+              <span className="ms-auto whitespace-nowrap">{value}</span>
+            </div>
+            <UsageProgressTrack
+              label={
+                used
+                  ? t("chat:usageLimit_used", { usage: label })
+                  : t("settings:usageRemaining", { window: label })
+              }
+              remainingPercent={percent}
+              valueText={value}
+              className="h-1 bg-foreground/10"
+              fillClassName="bg-foreground/70 transition-none"
+            />
+            {exhausted || row.resetText ? (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-ui-sm text-muted-foreground">
+                {exhausted ? (
+                  <span className="font-medium text-foreground">{t("common:usageExhausted")}</span>
+                ) : null}
+                {row.resetText && row.resetsAt ? (
+                  <time dateTime={row.resetsAt}>
+                    {row.resetText} ·{" "}
+                    {formatDayAwareTimestamp(
+                      row.resetsAt,
+                      settings.timestampFormat,
+                      now,
+                      formatLocale,
+                    )}
+                  </time>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

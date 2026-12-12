@@ -56,25 +56,35 @@ export function useScratchComposerDraft(input: {
     () => getProviderInstanceOptions(input.settings),
     [input.settings],
   );
+  const activeSelection = activeProviderInstanceId
+    ? (scratchDraft.modelSelectionByProvider[activeProviderInstanceId] ??
+      stickyModelSelectionByProvider[activeProviderInstanceId])
+    : undefined;
   const selectedProvider: ProviderKind =
+    activeSelection?.provider ??
+    providerInstances.find((instance) => instance.instanceId === activeProviderInstanceId)
+      ?.provider ??
+    input.newChatDefault.defaultProvider;
+  // A saved pick is the answer even while that account is missing; only when nothing
+  // was saved may the resolver pick an enabled sibling.
+  const savedInstanceId =
+    activeSelection?.instanceId ??
     (activeProviderInstanceId
-      ? (scratchDraft.modelSelectionByProvider[activeProviderInstanceId]?.provider ??
-        stickyModelSelectionByProvider[activeProviderInstanceId]?.provider ??
-        providerInstances.find((instance) => instance.instanceId === activeProviderInstanceId)
-          ?.provider)
-      : null) ?? input.newChatDefault.defaultProvider;
-  const selectedProviderInstanceId: ProviderInstanceId = resolveSelectableProviderInstanceId(
-    input.settings,
-    selectedProvider,
-    activeProviderInstanceId ??
-      newChatDefaultInstanceIdFor(input.newChatDefault, selectedProvider, null) ??
-      Object.values(scratchDraft.modelSelectionByProvider).find(
-        (selection) => selection?.provider === selectedProvider,
-      )?.instanceId ??
-      Object.values(stickyModelSelectionByProvider).find(
-        (selection) => selection?.provider === selectedProvider,
-      )?.instanceId,
-  );
+      ? null
+      : newChatDefaultInstanceIdFor(input.newChatDefault, selectedProvider, null));
+  const selectedProviderInstanceId: ProviderInstanceId =
+    savedInstanceId ??
+    resolveSelectableProviderInstanceId(
+      input.settings,
+      selectedProvider,
+      activeProviderInstanceId ??
+        Object.values(scratchDraft.modelSelectionByProvider).find(
+          (selection) => selection?.provider === selectedProvider,
+        )?.instanceId ??
+        Object.values(stickyModelSelectionByProvider).find(
+          (selection) => selection?.provider === selectedProvider,
+        )?.instanceId,
+    );
   const selectionKey = providerInstanceModelSelectionKey(
     selectedProvider,
     selectedProviderInstanceId,

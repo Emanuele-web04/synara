@@ -30,7 +30,7 @@ export function deriveLatestRateLimitStatus(
     if (
       scope &&
       ((typeof payload.provider === "string" && payload.provider !== scope.provider) ||
-        (payload.providerInstanceId ?? payload.provider ?? scope.provider) !== scope.instanceId)
+        (payload.providerInstanceId ?? payload.provider) !== scope.instanceId)
     )
       continue;
     const status = payload.status;

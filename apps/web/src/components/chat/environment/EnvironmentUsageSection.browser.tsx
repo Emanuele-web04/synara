@@ -6,18 +6,24 @@ import "../../../index.css";
 import { DEFAULT_SERVER_SETTINGS_VIEW, type ServerProviderUsageSnapshot } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-const appSettingsMocks = vi.hoisted(() => ({
-  useAppSettings: vi.fn(() => ({ settings: { codexHomePath: "" } })),
+const settings = vi.hoisted(() => ({
+  codexHomePath: "",
+  disabledProviders: [] as string[],
+  usageLocation: "environment",
+  usageScope: "active",
+  usageAppearance: "percentage",
+  usageDisplay: "remaining",
+  railUsageInstanceIds: ["codex", "codex_work"],
 }));
 
 vi.mock("~/appSettings", () => ({
-  useAppSettings: appSettingsMocks.useAppSettings,
+  useAppSettings: () => ({ settings }),
 }));
 
-import { serverQueryKeys } from "~/lib/serverReactQuery";
+import { serverQueryKeys, setProviderUsageQueryData } from "~/lib/serverReactQuery";
 
 import { EnvironmentUsageSection } from "./EnvironmentUsageSection";
 
@@ -28,7 +34,7 @@ function snapshot(
 ): ServerProviderUsageSnapshot {
   return {
     provider,
-    updatedAt: "2026-08-30T12:00:00.000Z",
+    updatedAt: new Date().toISOString(),
     limits,
     usageLines,
     source: "test",
@@ -41,9 +47,13 @@ function createQueryClient(): QueryClient {
 }
 
 describe("EnvironmentUsageSection", () => {
+  beforeEach(() => {
+    settings.usageScope = "active";
+  });
+
   it("shows one live warning on its account even without a usage snapshot, then clears on recovery", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), []);
+    setProviderUsageQueryData(queryClient, []);
     queryClient.setQueryData(serverQueryKeys.settings(), {
       ...DEFAULT_SERVER_SETTINGS_VIEW,
       providerInstances: { claude_work: { driver: "claudeAgent", displayName: "Work" } },
@@ -80,7 +90,7 @@ describe("EnvironmentUsageSection", () => {
 
   it("keeps a named default account visible when its login expires", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       {
         ...snapshot("codex", []),
         instanceId: "codex",
@@ -115,7 +125,7 @@ describe("EnvironmentUsageSection", () => {
 
   it("shows only the active provider's usage and updates when the provider changes", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       snapshot("codex", [
         { window: "Weekly", usedPercent: 18, windowDurationMins: 10_080 },
         { window: "5h", usedPercent: 5, windowDurationMins: 300 },
@@ -135,8 +145,10 @@ describe("EnvironmentUsageSection", () => {
     });
     await expect.element(codex).toBeVisible();
     expect(page.getByRole("button", { name: /Claude usage:/ }).query()).toBeNull();
-    await expect.element(page.getByText("5h", { exact: true })).toBeVisible();
-    await expect.element(codex.getByText("Weekly", { exact: true })).toBeVisible();
+    await expect.element(codex).toHaveTextContent("82%");
+    expect(codex.getByText("95%", { exact: true }).query()).toBeNull();
+    expect(codex.getByText("5h", { exact: true }).query()).toBeNull();
+    expect(codex.getByText("Weekly", { exact: true }).query()).toBeNull();
 
     await codex.click();
 
@@ -155,10 +167,9 @@ describe("EnvironmentUsageSection", () => {
     expect(page.getByRole("button", { name: /Codex usage:/ }).query()).toBeNull();
   });
 
-  it("hides the section when only another provider has usage", async () => {
+  it("shows a dash when only another provider has usage", async () => {
     const queryClient = createQueryClient();
-    // Another provider's cached usage must not make the active provider's section appear.
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       snapshot("codex", [{ window: "Weekly", usedPercent: 18 }]),
     ]);
     queryClient.setQueryData(serverQueryKeys.settings(), DEFAULT_SERVER_SETTINGS_VIEW);
@@ -169,13 +180,15 @@ describe("EnvironmentUsageSection", () => {
       </QueryClientProvider>,
     );
 
-    expect(document.querySelector('button[aria-label^="Claude usage:"]')).toBeNull();
+    const claude = page.getByRole("button", { name: "Claude usage: No data" });
+    await expect.element(claude).toHaveTextContent("—");
     expect(document.querySelector('button[aria-label^="Codex usage:"]')).toBeNull();
   });
 
-  it("shows both named accounts and opens each account's own usage", async () => {
+  it("shows both selected accounts and opens each account's own usage", async () => {
+    settings.usageScope = "selected";
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       {
         ...snapshot("codex", [{ window: "Weekly", usedPercent: 18, windowDurationMins: 10_080 }]),
         instanceId: "codex",
@@ -215,9 +228,9 @@ describe("EnvironmentUsageSection", () => {
     expect(page.getByText("82% left", { exact: true }).query()).toBeNull();
   });
 
-  it("keeps an enabled sibling visible when the default account is disabled", async () => {
+  it("only shows an enabled sibling when it becomes active", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       {
         ...snapshot("codex", [{ window: "Weekly", usedPercent: 60, windowDurationMins: 10_080 }]),
         instanceId: "codex_work",
@@ -232,12 +245,18 @@ describe("EnvironmentUsageSection", () => {
       providerInstances: { codex_work: { driver: "codex", displayName: "Work", enabled: true } },
     });
 
-    await render(
+    const screen = await render(
       <QueryClientProvider client={queryClient}>
         <EnvironmentUsageSection provider="codex" />
       </QueryClientProvider>,
     );
 
+    expect(page.getByRole("button", { name: /Codex · Work usage:/ }).query()).toBeNull();
+    await screen.rerender(
+      <QueryClientProvider client={queryClient}>
+        <EnvironmentUsageSection provider="codex" activeInstanceId="codex_work" />
+      </QueryClientProvider>,
+    );
     await expect
       .element(
         page.getByRole("button", {
@@ -249,7 +268,7 @@ describe("EnvironmentUsageSection", () => {
 
   it("shows an expired additional account without borrowing another account's usage", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       {
         ...snapshot("codex", [{ window: "Weekly", usedPercent: 18, windowDurationMins: 10_080 }]),
         instanceId: "codex",
@@ -268,7 +287,7 @@ describe("EnvironmentUsageSection", () => {
 
     await render(
       <QueryClientProvider client={queryClient}>
-        <EnvironmentUsageSection provider="codex" />
+        <EnvironmentUsageSection provider="codex" activeInstanceId="codex_work" />
       </QueryClientProvider>,
     );
 
@@ -281,7 +300,7 @@ describe("EnvironmentUsageSection", () => {
 
   it("shows the row from usage lines alone when the provider reports no limit windows", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       snapshot(
         "droid",
         [],
@@ -303,7 +322,7 @@ describe("EnvironmentUsageSection", () => {
 
   it("hides the section when the active provider is disabled", async () => {
     const queryClient = createQueryClient();
-    queryClient.setQueryData(serverQueryKeys.allProviderUsage(), [
+    setProviderUsageQueryData(queryClient, [
       snapshot("cursor", [{ window: "Current", usedPercent: 30 }]),
       snapshot("codex", [{ window: "Weekly", usedPercent: 18 }]),
     ]);

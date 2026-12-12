@@ -9,8 +9,11 @@ import { render } from "vitest-browser-react";
 
 const settings = vi.hoisted(() => ({
   codexHomePath: "",
+  usageLocation: "sidebar",
+  usageScope: "selected",
+  usageAppearance: "percentage",
+  usageDisplay: "remaining",
   railUsageProviders: ["codex", "claudeAgent"],
-  railUsageWindow: "both",
 }));
 vi.mock("~/appSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/appSettings")>()),

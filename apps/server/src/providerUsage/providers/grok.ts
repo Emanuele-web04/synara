@@ -272,14 +272,6 @@ export function parseGrokBilling(input: {
   ) {
     usedPercent = clampPercent((totalUsed / monthlyLimit) * 100);
   }
-  if (
-    usedPercent === undefined &&
-    onDemandCap !== undefined &&
-    onDemandCap > 0 &&
-    onDemandUsed !== undefined
-  ) {
-    usedPercent = clampPercent((onDemandUsed / onDemandCap) * 100);
-  }
 
   const resetsAt =
     isoFromString(currentPeriod?.end) ??
@@ -316,6 +308,8 @@ export function parseGrokBilling(input: {
   if (onDemandCap !== undefined && onDemandCap > 0 && onDemandUsed !== undefined) {
     usageLines.push({
       label: "On-demand",
+      kind: "spending",
+      usedPercent: clampPercent((onDemandUsed / onDemandCap) * 100),
       value: `${formatUsd(onDemandUsed)} of ${formatUsd(onDemandCap)}`,
     });
   }

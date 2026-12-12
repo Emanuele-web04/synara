@@ -233,10 +233,6 @@ export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 export const MessageTrailAudioSource = Schema.Literals(["off", "system", "microphone", "both"]);
 export type MessageTrailAudioSource = typeof MessageTrailAudioSource.Type;
 export const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = "queue";
-/** Which account windows each app-rail usage ring draws: both, or only one of them. */
-export const RailUsageWindow = Schema.Literals(["both", "fiveHour", "weekly"]);
-export type RailUsageWindow = typeof RailUsageWindow.Type;
-export const DEFAULT_RAIL_USAGE_WINDOW: RailUsageWindow = "both";
 // What plain Enter does while a composer voice note is recording: "stop" only
 // transcribes into the draft, "send" also sends the draft once transcribed.
 export const VoiceEnterBehavior = Schema.Literals(["stop", "send"]);
@@ -401,7 +397,7 @@ const PersistedDesktopAppIcon = DesktopAppIcon.pipe(
   ),
 );
 
-export const AppSettingsSchema = Schema.Struct({
+const AppSettingsFields = Schema.Struct({
   claudeBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   claudeEnableArtifacts: Schema.Boolean.pipe(withDefaults(() => false)),
   claudeConfirmColdCacheResume: Schema.Boolean.pipe(withDefaults(() => true)),
@@ -531,18 +527,26 @@ export const AppSettingsSchema = Schema.Struct({
   // When false (default), normal chats start with the Environment panel closed. User toggles
   // also write back here so the last explicit open/close survives reloads.
   environmentPanelDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),
-  showEnvironmentUsage: Schema.Boolean.pipe(withDefaults(() => true)),
+  usageLocation: Schema.Literals(["composer", "sidebar", "environment", "hidden"]).pipe(
+    withDefaults(() => "composer" as const),
+  ),
+  usageAppearance: Schema.Literals(["percentage", "bars", "both"]).pipe(
+    withDefaults(() => "percentage" as const),
+  ),
+  usageDisplay: Schema.Literals(["remaining", "used"]).pipe(
+    withDefaults(() => "remaining" as const),
+  ),
+  usageScope: Schema.Literals(["active", "selected"]).pipe(withDefaults(() => "active" as const)),
+  showEnvironmentUsage: Schema.optional(Schema.Boolean),
   // Legacy provider selection, retained to migrate existing sidebar preferences.
   railUsageProviders: PersistedProviderKindList.pipe(
     withDefaults((): ReadonlyArray<ProviderKind> => ["codex", "claudeAgent"]),
   ),
-  // Accounts whose usage rings sit at the bottom of the app rail. Null migrates the
-  // legacy provider ids to their default accounts; an empty list explicitly hides all rings.
+  // Selected account ids survive location and scope changes. Null uses legacy provider ids.
   railUsageInstanceIds: Schema.NullOr(PersistedProviderInstanceIdList).pipe(
     withDefaults(() => null),
   ),
-  railUsageWindow: RailUsageWindow.pipe(withDefaults(() => DEFAULT_RAIL_USAGE_WINDOW)),
-  // Usage popovers (rail rings, chat header, branch toolbar) open on the limit rows only;
+  // Usage popovers open on the limit rows only;
   // reset credits, credits, and token totals sit behind a "Details" toggle. The toggle
   // writes back here, so the last choice sticks; Settings → Usage exposes it too.
   usageDetailsDefaultOpen: Schema.Boolean.pipe(withDefaults(() => false)),
@@ -693,6 +697,34 @@ export const AppSettingsSchema = Schema.Struct({
   // Model-level hiding caused too many edge cases, so the app now normalizes it away.
   hiddenModels: PersistedHiddenModels.pipe(withDefaults(() => [])),
 });
+// Read placement before defaults fill in the legacy account list. A saved location
+// always wins, including when a user changes accounts while usage is hidden.
+type StoredSettings = typeof AppSettingsFields.Encoded;
+export const AppSettingsSchema = AppSettingsFields.pipe(
+  Schema.encode(
+    SchemaTransformation.transform<StoredSettings, StoredSettings>({
+      decode: ({ showEnvironmentUsage, ...settings }) => {
+        if (settings.usageLocation !== undefined) return settings;
+        const accounts = settings.railUsageInstanceIds ?? settings.railUsageProviders;
+        if (accounts?.length) {
+          return {
+            ...settings,
+            usageLocation: "sidebar",
+            usageScope: settings.usageScope ?? "selected",
+          };
+        }
+        if (accounts || showEnvironmentUsage !== undefined) {
+          return {
+            ...settings,
+            usageLocation: showEnvironmentUsage === false ? "hidden" : "environment",
+          };
+        }
+        return settings;
+      },
+      encode: (settings) => settings,
+    }),
+  ),
+);
 export type AppSettings = typeof AppSettingsSchema.Type;
 
 export function defaultDesktopAppIconForFlavor(
@@ -1254,9 +1286,12 @@ export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChat
   return resolved;
 }
 
-/** A new-chat default pinned to `provider` on its default account, for explicit provider picks. */
-export function newChatDefaultForProvider(provider: ProviderKind): NewChatDefault {
-  return internNewChatDefault(provider, null);
+/** Keep explicit choices even while the account is absent from the settings list. */
+export function newChatDefaultForProvider(
+  provider: ProviderKind,
+  instanceId?: ProviderInstanceId,
+): NewChatDefault {
+  return internNewChatDefault(provider, isProviderInstanceId(instanceId) ? instanceId : null);
 }
 
 /**

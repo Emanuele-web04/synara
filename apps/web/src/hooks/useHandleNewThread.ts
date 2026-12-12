@@ -6,10 +6,10 @@ import { useMemo } from "react";
 import {
   getProviderInstanceOptions,
   newChatDefaultForProvider,
-  newChatDefaultInstanceIdFor,
   resolveSelectableProviderInstanceId,
   useAppSettings,
 } from "../appSettings";
+import { resolveDraftFallbackModelSelection } from "../lib/draftFallbackModelSelection";
 import { prefetchModelsForNewThread } from "../lib/providerModelPrefetch";
 import { hasActiveComposerSend } from "../lib/composerSendOwnership";
 import { useProviderStatusesForLocalConfig } from "../hooks/useProviderStatusesForLocalConfig";
@@ -240,6 +240,12 @@ export function useHandleNewThread() {
 
       const draft = useComposerDraftStore.getState().draftsByThreadId[threadId] ?? null;
       const stickyProviderInstanceId = draft?.activeProvider ?? null;
+      // Availability can change a recommendation, never a saved account pick.
+      if (
+        stickyProviderInstanceId &&
+        draft?.modelSelectionByProvider[stickyProviderInstanceId]?.instanceId
+      )
+        return;
       const stickyProvider = stickyProviderInstanceId
         ? resolveProviderForInstanceId(stickyProviderInstanceId)
         : null;
@@ -252,23 +258,17 @@ export function useHandleNewThread() {
         return;
       }
 
+      const fallbackSelection =
+        projectDefaultModelSelection ??
+        resolveDraftFallbackModelSelection({ projectDefault: null, newChatDefault });
+      if (fallbackSelection.instanceId) return setModelSelection(threadId, fallbackSelection);
       const fallbackProvider = resolveAvailableProviderPreference({
         preferredProvider: projectDefaultModelSelection?.provider ?? newChatDefault.defaultProvider,
         statuses: providerStatuses,
         providerOrder: settings.providerOrder,
         hiddenProviders: settings.hiddenProviders,
       });
-      const fallbackInstanceId = resolveSelectableProviderInstanceId(
-        settings,
-        fallbackProvider,
-        projectDefaultModelSelection?.provider === fallbackProvider
-          ? projectDefaultModelSelection.instanceId
-          : newChatDefaultInstanceIdFor(
-              newChatDefault,
-              fallbackProvider,
-              projectDefaultModelSelection?.provider,
-            ),
-      );
+      const fallbackInstanceId = resolveSelectableProviderInstanceId(settings, fallbackProvider);
       const fallbackStatus = findUsableProviderStatus(
         providerStatuses,
         fallbackProvider,

@@ -1,4 +1,3 @@
-import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
 // FILE: ProviderUsageSettingsPanel.tsx
 // Purpose: Settings → Usage panel. One card per supported provider account showing live remaining
 // quota/credits with linear progress meters, the provider brand icon, and plan/status pills.
@@ -13,7 +12,7 @@ import {
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { useAppSettings, type RailUsageWindow } from "~/appSettings";
+import { useAppSettings } from "~/appSettings";
 import {
   MAX_RAIL_USAGE_ACCOUNTS,
   getRailUsageAccounts,
@@ -31,27 +30,49 @@ import {
   SettingsSection,
   SettingsSectionShell,
 } from "~/components/settings/SettingsPanelPrimitives";
-import { SettingsSegmentedControl } from "~/components/settings/SettingControls";
+import { SettingsSelectControl } from "~/components/settings/SettingControls";
 import { Button } from "~/components/ui/button";
+import { SelectItem } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
-import { useProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
 import { RotateCcwIcon, TriangleAlertIcon } from "~/lib/icons";
-import { deriveProviderUsageDisplayRows } from "~/lib/providerUsageDisplay";
+import { localizedProviderUsageNeedsAuthDetail } from "~/lib/providerUsageDisplay";
 import {
-  fetchAllProviderUsage,
-  serverAllProviderUsageQueryOptions,
+  refreshProviderUsage,
   serverSettingsQueryOptions,
-  setProviderUsageQueryData,
+  useAllProviderUsage,
 } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { t, useTranslation } from "~/i18n";
 
-const RAIL_USAGE_WINDOW_OPTIONS = [
-  { value: "both", label: "settings:both" },
-  { value: "fiveHour", label: "common:5h" },
-  { value: "weekly", label: "common:schedule_weekly" },
-] as const satisfies ReadonlyArray<{ value: RailUsageWindow; label: string }>;
+const usageOptions = [
+  {
+    key: "usageLocation",
+    options: {
+      composer: "settings:usageLocationComposer",
+      sidebar: "settings:usageLocationSidebar",
+      environment: "settings:usageLocationEnvironment",
+      hidden: "settings:usageLocationHidden",
+    },
+  },
+  {
+    key: "usageAppearance",
+    options: {
+      percentage: "settings:usageAppearancePercentage",
+      bars: "settings:usageAppearanceBars",
+      both: "settings:both",
+    },
+  },
+  {
+    key: "usageDisplay",
+    options: { remaining: "settings:usageDisplayRemaining", used: "settings:usageDisplayUsed" },
+  },
+  {
+    key: "usageScope",
+    options: { active: "settings:usageScopeActive", selected: "settings:usageScopeSelected" },
+  },
+] as const;
 
 const PILL_CLASS_NAME = "shrink-0 rounded-full px-2 py-1 text-ui-sm font-medium leading-none";
 
@@ -115,16 +136,15 @@ export function ProviderUsageCard({
 
   const provider = snapshot.provider;
   const status = snapshot.status ?? "ok";
-  const usageSummary = useProviderUsageSummary({
-    provider,
-    instanceId: snapshot.instanceId ?? provider,
-    providerSnapshot: snapshot,
-  });
-  const meterRows = deriveProviderUsageDisplayRows(usageSummary.rateLimits, t);
+  const {
+    summary: usageSummary,
+    overview: { rows: meterRows, stale, kind },
+  } = resolveAccountUsage(provider, snapshot, t, useUsageWindowClock([snapshot]));
   const usageLines = usageSummary.usageLines;
   const resetCredits = provider === "codex" ? snapshot.resetCredits : undefined;
   const hasResetCredits = Boolean(resetCredits && resetCredits.availableCount > 0);
-  const hasUsage = meterRows.length > 0 || usageLines.length > 0 || hasResetCredits;
+  const hasUsage =
+    meterRows.length > 0 || usageLines.length > 0 || hasResetCredits || kind === "unlimited";
   const pill = status === "ok" ? null : statusPill(snapshot.status);
 
   return (
@@ -146,7 +166,9 @@ export function ProviderUsageCard({
               ) : null}
             </div>
           </div>
-          {status === "ok" && snapshot.planName ? (
+          {status === "ok" &&
+          snapshot.planName &&
+          snapshot.planName.toLowerCase() !== "unlimited" ? (
             <span className={cn(PILL_CLASS_NAME, "bg-muted text-muted-foreground")}>
               {snapshot.planName}
             </span>
@@ -157,6 +179,12 @@ export function ProviderUsageCard({
 
         {status === "ok" && hasUsage ? (
           <>
+            {stale ? (
+              <p className="text-ui-sm text-muted-foreground">{t("common:usageStale")}</p>
+            ) : null}
+            {kind === "unlimited" && !usageLines.length && !meterRows.length ? (
+              <p className="text-ui">{t("common:usageUnlimited")}</p>
+            ) : null}
             {usageSummary.usageNotice ? (
               <p className="flex items-start gap-1.5 text-ui leading-relaxed text-amber-600 dark:text-amber-300/90">
                 <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -184,7 +212,10 @@ export function ProviderUsageCard({
           <p className="text-ui leading-relaxed text-muted-foreground">
             {status === "ok"
               ? t("settings:noUsageDataReportedYet")
-              : (snapshot.detail ?? localizedProviderUsageNeedsAuthDetail(provider, t))}
+              : (snapshot.detail ??
+                (status === "needs-auth"
+                  ? localizedProviderUsageNeedsAuthDetail(provider, t)
+                  : t("common:usageIsCurrentlyUnavailable")))}
           </p>
         )}
       </div>
@@ -221,14 +252,9 @@ export function ProviderUsageSettingsPanel() {
     railUsageAccounts,
   ).map((account) => account.instance.instanceId);
   const railUsageFull = railUsageInstanceIds.length >= MAX_RAIL_USAGE_ACCOUNTS;
-  const usageQuery = useQuery(serverAllProviderUsageQueryOptions());
+  const usageQuery = useAllProviderUsage();
   const refreshMutation = useMutation({
-    mutationFn: () => fetchAllProviderUsage({ forceRefresh: true }),
-    onSuccess: (data) => {
-      // The batch owns account membership. Keeping omitted previous snapshots
-      // would restore accounts that were removed or disabled since the last fetch.
-      setProviderUsageQueryData(queryClient, data);
-    },
+    mutationFn: () => refreshProviderUsage(queryClient),
   });
 
   // Use the live payload only. Inventing error placeholders for omitted providers
@@ -252,63 +278,81 @@ export function ProviderUsageSettingsPanel() {
 
   const appUsageSettings = (
     <>
-      <SettingsSection
-        translateTitle={false}
-        title={t("settings:sidebarUsageAccountLimit", { count: MAX_RAIL_USAGE_ACCOUNTS })}
-      >
-        {railUsageAccounts.map(({ instance, label }) => {
-          const checked = railUsageInstanceIds.includes(instance.instanceId);
+      <SettingsSection title="settings:usageIndicator">
+        {usageOptions.map(({ key, options }) => {
+          if (key !== "usageLocation" && settings.usageLocation === "hidden") return null;
+          const label = t(`settings:${key}`);
+          const labels: Record<string, string> = options;
           return (
             <SettingsListRow
-              key={instance.instanceId}
-              title={
-                <span className="flex items-center gap-2">
-                  <ProviderAccountAvatar
-                    provider={instance.driver}
-                    accentColor={instance.raw.accentColor}
-                    className="size-6"
-                  />
-                  <span className="truncate">{label}</span>
-                </span>
-              }
+              key={key}
+              title={label}
               actions={
-                <Switch
-                  checked={checked}
-                  disabled={serverSettingsQuery.isPending || (!checked && railUsageFull)}
-                  onCheckedChange={(next) =>
-                    updateSettings({
-                      railUsageInstanceIds: toggleRailUsageAccount(
-                        savedRailUsageInstanceIds,
-                        instance.instanceId,
-                        Boolean(next),
-                        railUsageAccounts,
-                      ),
-                    })
-                  }
-                  aria-label={t("settings:showUsageAtTheBottomOfTheSidebar", {
-                    value0: label,
-                  })}
-                />
+                <SettingsSelectControl
+                  ariaLabel={label}
+                  value={settings[key]}
+                  valueContent={t(labels[settings[key]]!)}
+                  onValueChange={(value) => {
+                    if (Object.hasOwn(options, value)) updateSettings({ [key]: value });
+                  }}
+                >
+                  {Object.entries(options).map(([value, name]) => (
+                    <SelectItem key={value} value={value}>
+                      {t(name)}
+                    </SelectItem>
+                  ))}
+                </SettingsSelectControl>
               }
             />
           );
         })}
-        <SettingsListRow
-          title={t("settings:ring")}
-          description={t("settings:showBothLimitsAsTwoRingsOrASingle")}
-          actions={
-            <SettingsSegmentedControl
-              value={settings.railUsageWindow}
-              onValueChange={(value) => updateSettings({ railUsageWindow: value })}
-              ariaLabel={t("settings:sidebarUsageRing")}
-              options={RAIL_USAGE_WINDOW_OPTIONS.map((option) => ({
-                value: option.value,
-                label: t(option.label),
-              }))}
-            />
-          }
-        />
       </SettingsSection>
+      {settings.usageLocation !== "hidden" &&
+      settings.usageScope === "selected" &&
+      railUsageAccounts.length > 0 ? (
+        <SettingsSection
+          translateTitle={false}
+          title={t("settings:usageAccountLimit", { count: MAX_RAIL_USAGE_ACCOUNTS })}
+        >
+          {railUsageAccounts.map(({ instance, label }) => {
+            const checked = railUsageInstanceIds.includes(instance.instanceId);
+            return (
+              <SettingsListRow
+                key={instance.instanceId}
+                title={
+                  <span className="flex items-center gap-2">
+                    <ProviderAccountAvatar
+                      provider={instance.driver}
+                      accentColor={instance.raw.accentColor}
+                      className="size-6"
+                    />
+                    <span className="truncate">{label}</span>
+                  </span>
+                }
+                actions={
+                  <Switch
+                    checked={checked}
+                    disabled={!serverSettingsQuery.data || (!checked && railUsageFull)}
+                    onCheckedChange={(next) =>
+                      updateSettings({
+                        railUsageInstanceIds: toggleRailUsageAccount(
+                          savedRailUsageInstanceIds,
+                          instance.instanceId,
+                          Boolean(next),
+                          railUsageAccounts,
+                        ),
+                      })
+                    }
+                    aria-label={t("settings:showAccountUsage", {
+                      value0: label,
+                    })}
+                  />
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
       <SettingsSection title="settings:usagePopovers">
         <SettingsListRow
           title={t("settings:showDetailsByDefault")}
@@ -378,6 +422,12 @@ export function ProviderUsageSettingsPanel() {
               {t("settings:loadingProviderUsage")}
             </div>
           </SettingsCard>
+        ) : cards.length === 0 ? (
+          <p className="px-2 text-ui text-muted-foreground">
+            {usageQuery.data
+              ? t("settings:noUsageDataReportedYet")
+              : t("common:usageIsCurrentlyUnavailable")}
+          </p>
         ) : (
           <div className="flex flex-col gap-3">
             {cards.map((snapshot) => {

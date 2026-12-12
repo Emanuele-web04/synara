@@ -267,15 +267,19 @@ Claude's published-change notifications refresh the task's Git and pull-request 
 its existing repository lookup. They are system notifications, not additional tool calls or runtime
 warnings; the notification's URL and branch are unverified hints and do not replace that lookup.
 
-The Environment panel's Usage section shows enabled accounts for the active provider, with a
-separate row and detail menu for each account. Providers with multiple accounts show account names
-beside the provider label. Settings → Usage uses the same account-specific snapshots.
-In Settings → Usage → Sidebar, select up to four enabled accounts for the rail rings, including
-two accounts of the same provider (for example, personal and work Claude accounts). Each ring's
-hover card identifies the account and shows its own usage. The rings use the same account color
-dots as the model picker. Existing provider selections keep
-their default accounts selected. Temporarily disabled accounts keep their saved selection;
-only the first four available selected accounts appear in the rail.
+Settings → Usage controls a single usage indicator. New profiles show the active account's
+lowest applicable remaining percentage beside the composer model picker. Open the indicator
+to see individual windows, reset times and any credits or spending information the provider
+reports. A dash means no matching reading. A tilde marks a last-known reading.
+Chat warnings and recovery actions remain available even when the indicator is hidden.
+
+Choose the composer, sidebar, Environment panel or hidden. Show a percentage, a segmented
+meter or both, in remaining or used units. To compare accounts, select up to four, including
+multiple accounts of the same provider. The composer shows the active selected account or
+the first selection, with the rest in the popover. Sidebar and Environment show separate
+buttons. Disabled accounts keep their saved selection. Earlier sidebar account selections
+stay in the sidebar. If none were selected, the earlier Environment visibility is respected.
+
 Usage checks follow each account's configured credentials; unassigned thread telemetry and
 provider-wide local totals are not used as a fallback for an individual account.
 

@@ -85,12 +85,6 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:showACompactSummaryOfTheChatSSubagents",
   },
   {
-    target: "setting-usage",
-    section: "layout",
-    title: "chat:general_usage",
-    description: "settings:showTheProviderUsageRowInTheChatEnvironment",
-  },
-  {
     target: "setting-repository",
     section: "layout",
     title: "git:general_repository",

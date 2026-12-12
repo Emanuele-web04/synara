@@ -32,11 +32,9 @@ export function resolveDraftFallbackModelSelection(input: {
     (provider === input.projectDefault?.provider ? input.projectDefault.model : null) ??
     getDefaultModel(provider) ??
     DEFAULT_MODEL_BY_PROVIDER.codex;
-  const instanceId = newChatDefaultInstanceIdFor(
-    input.newChatDefault,
-    provider,
-    input.projectDefault?.provider,
-  );
+  const instanceId =
+    input.projectDefault?.instanceId ??
+    newChatDefaultInstanceIdFor(input.newChatDefault, provider, input.projectDefault?.provider);
   return instanceId
     ? buildModelSelection(provider, model, undefined, { instanceId })
     : buildModelSelection(provider, model);

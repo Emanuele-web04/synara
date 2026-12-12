@@ -2249,7 +2249,20 @@ export const checkAntigravityProviderStatus = (
       Effect.timeoutOption(CLAUDE_HEALTH_TIMEOUT_MS),
       Effect.result,
     );
+    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
+    // definitive unauthenticated answer instead of unknown, so the composer fallback and
+    // the send path do not treat a signed-out provider as usable.
+    const probeOutput =
+      Result.isSuccess(models) && Option.isSome(models.success)
+        ? `${models.success.value.stdout}
+${models.success.value.stderr}`
+        : "";
+    const signedOut =
+      /^\s*(?:error:\s*)?(?:please sign in|(?:you are )?not signed in|unauthorized|authentication required)\b/imu.test(
+        probeOutput,
+      );
     if (
+      !signedOut &&
       Result.isSuccess(models) &&
       Option.isSome(models.success) &&
       models.success.value.code === 0 &&
@@ -2267,23 +2280,13 @@ export const checkAntigravityProviderStatus = (
         message: "Antigravity CLI is installed, authenticated, and returned available models.",
       } satisfies ServerProviderStatus;
     }
-    // `agy models` prints a plain "Please sign in" error when logged out: read it as a
-    // definitive unauthenticated answer instead of unknown, so the composer fallback and
-    // the send path do not treat a signed-out provider as usable.
-    const probeOutput =
-      Result.isSuccess(models) && Option.isSome(models.success)
-        ? `${models.success.value.stdout}
-${models.success.value.stderr}`
-        : "";
-    const signedOut = /please sign in|not signed in|unauthorized|authentication required/i.test(
-      probeOutput,
-    );
     return {
       provider: ANTIGRAVITY_PROVIDER,
       instanceId: ANTIGRAVITY_PROVIDER,
       driver: ANTIGRAVITY_PROVIDER,
       status: "warning",
-      available: !signedOut,
+      // The installed CLI can sign in. authStatus blocks sends until it does.
+      available: true,
       authStatus: signedOut ? "unauthenticated" : "unknown",
       version: parsedVersion,
       checkedAt,
