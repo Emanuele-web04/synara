@@ -7,6 +7,7 @@
 //          claim/release, watcher start
 
 import type { AssistantDeliveryMode, MessageId, ThreadId } from "@synara/contracts";
+import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 
 import {
   createLocalDispatchSnapshot,
@@ -493,6 +494,7 @@ function readQueuedComposerAutoDispatchGates(threadId: ThreadId): QueuedComposer
     pendingUserInputCount: pendingUserInputs.length,
     queuedTurnCount: draft?.queuedTurns.length ?? 0,
     isQueuePaused:
+      isProviderDeliveryBlockDetail(thread?.error) ||
       deriveQueuedComposerPause({
         latestTurn: thread?.latestTurn,
         usageLimitRecovery: thread?.usageLimitRecovery,

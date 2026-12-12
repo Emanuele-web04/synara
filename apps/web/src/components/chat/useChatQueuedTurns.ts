@@ -1,4 +1,5 @@
 import { ThreadId } from "@synara/contracts";
+import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
@@ -340,6 +341,7 @@ export function useChatQueuedTurns({
       const thread = getThreadFromState(useStore.getState(), threadId);
       if (
         hasPendingCacheReview ||
+        isProviderDeliveryBlockDetail(thread?.error) ||
         thread?.claudeCacheReview != null ||
         thread?.usageLimitRecovery != null
       ) {
@@ -506,7 +508,7 @@ export function useChatQueuedTurns({
     activeThread.messages.length === 0 &&
     activeLatestTurn == null;
 
-  const isQueuePaused = queuePause !== null;
+  const isQueuePaused = queuePause !== null || isProviderDeliveryBlockDetail(activeThread?.error);
   const canResumeClosedSession = canResumeClosedQueuedComposerSession(
     activeThread,
     queueResumedTurnId,
