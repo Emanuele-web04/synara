@@ -33,21 +33,28 @@ it("opens the same form with Bug selected only for the bug shortcut", async () =
   await render(<FeedbackEntrypoints />);
 
   await page.getByRole("button", { name: "Report a bug" }).click();
-  const dialog = page.getByRole("dialog", { name: "Share feedback" });
+  const dialog = page.getByRole("dialog", { name: "Report a bug" });
   const report = page.getByRole("textbox", { name: "Feedback details" });
   const bug = page.getByRole("button", { name: "Bug", exact: true });
   await expect.element(dialog).toBeVisible();
   await expect.element(report).toHaveFocus();
   await expect.element(bug).toHaveAttribute("aria-pressed", "true");
-  await expect.element(page.getByRole("button", { name: "Submit" })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Send bug report" })).toBeDisabled();
+  await expect
+    .element(report)
+    .toHaveAttribute("placeholder", expect.stringContaining("What happened?"));
   await report.fill("Synthetic bug report.");
+  await bug.click();
+  await expect.element(page.getByRole("button", { name: "Submit" })).toBeEnabled();
+  await expect.element(report).toHaveValue("Synthetic bug report.");
+  await bug.click();
   expect(fetchFeedback).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Send feedback" }).click();
 
-  await expect.element(dialog).toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Share feedback" })).toBeVisible();
   await expect.element(report).toHaveFocus();
   await expect.element(report).toHaveValue("");
   await expect.element(bug).toHaveAttribute("aria-pressed", "false");
@@ -64,7 +71,7 @@ it("submits the entered report and keeps it in the form after a failed delivery"
   await render(<FeedbackDialog open onOpenChange={onOpenChange} />);
 
   const report = page.getByRole("textbox", { name: "Feedback details" });
-  const submit = page.getByRole("button", { name: "Submit" });
+  const submit = page.getByRole("button", { name: "Send bug report" });
   const details = [
     "Synthetic composer report.",
     'tool --password "example value"',
@@ -111,7 +118,7 @@ it("keeps one pending report open and lets the keyboard retry after a failure", 
   vi.stubGlobal("fetch", fetchFeedback);
   await render(<FeedbackEntrypoints />);
   await page.getByRole("button", { name: "Report a bug" }).click();
-  const dialog = page.getByRole("dialog", { name: "Share feedback" });
+  const dialog = page.getByRole("dialog", { name: "Report a bug" });
   const report = page.getByRole("textbox", { name: "Feedback details" });
   await report.fill("Keyboard report.");
   const form = report.element().closest("form")!;
@@ -126,7 +133,7 @@ it("keeps one pending report open and lets the keyboard retry after a failure", 
   await expect.element(report).toHaveFocus();
   await expect.element(report).toHaveValue("Keyboard report.");
   await userEvent.keyboard("{Tab}");
-  await expect.element(page.getByRole("button", { name: "Submit" })).toHaveFocus();
+  await expect.element(page.getByRole("button", { name: "Send bug report" })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(dialog).not.toBeInTheDocument();
   expect(fetchFeedback).toHaveBeenCalledTimes(2);

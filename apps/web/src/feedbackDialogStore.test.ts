@@ -1,8 +1,8 @@
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
 import { useFeedbackDialogStore } from "./feedbackDialogStore";
 
-beforeEach(() => {
+afterEach(() => {
   useFeedbackDialogStore.setState(useFeedbackDialogStore.getInitialState(), true);
 });
 

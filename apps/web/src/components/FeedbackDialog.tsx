@@ -62,15 +62,6 @@ export function FeedbackDialog({
       }}
     >
       <DialogPopup className="max-w-xl" showCloseButton={!isSending}>
-        <DialogHeader className="gap-0 px-5 pt-5 pb-3">
-          <DialogTitle className="text-xl tracking-[-0.01em]">
-            {t("common:shareFeedback")}
-          </DialogTitle>
-        </DialogHeader>
-        {/* Keep form state below the popup so it survives the close transition.
-            The key changes only when the category changes, so re-triggering the same
-            category keeps a half-written draft; the store clears the category on
-            close, which is what makes the next open start from a fresh form. */}
         <FeedbackDialogForm
           key={initialCategory ?? "general"}
           initialCategory={initialCategory}
@@ -105,20 +96,24 @@ function FeedbackDialogForm({
 
   const canSubmit = details.trim().length > 0 && !isSending;
 
-  const handleSubmit = async () => {
-    if (!canSubmit) return;
-    await onSubmit(category, details);
-  };
-
   return (
     <form
       className="flex min-h-0 flex-col gap-3 px-5 pb-5"
       onSubmit={(event) => {
         event.preventDefault();
-        void handleSubmit();
+        if (canSubmit) void onSubmit(category, details);
       }}
     >
-      <div className="flex flex-wrap gap-1.5" aria-label={t("common:feedbackCategory")}>
+      <DialogHeader className="gap-0 px-0 pt-5 pb-0">
+        <DialogTitle>
+          {category === "bug" ? t("workspace:reportABug") : t("common:shareFeedback")}
+        </DialogTitle>
+      </DialogHeader>
+      <div
+        role="group"
+        className="flex flex-wrap gap-1.5"
+        aria-label={t("common:feedbackCategory")}
+      >
         {FEEDBACK_CATEGORIES.map((option) => {
           const selected = category === option.value;
           return (
@@ -128,16 +123,11 @@ function FeedbackDialogForm({
               variant={selected ? "secondary" : "outline"}
               size="sm"
               aria-pressed={selected}
-              // Reference pills breathe at ~14px per side; the default `sm`
-              // padding (10px) crams the label against the pill wall.
               className="rounded-full px-3.5 font-normal"
               disabled={isSending}
-              // Keeps the caret (and the field's focus ring) in the details
-              // textarea, so picking a category never interrupts typing.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => setCategory(selected ? null : option.value)}
             >
-              <span aria-hidden="true">{selected ? "−" : "+"}</span>
               {option.label}
             </Button>
           );
@@ -148,7 +138,9 @@ function FeedbackDialogForm({
         ref={textareaRef}
         value={details}
         maxLength={FEEDBACK_DETAILS_MAX_LENGTH}
-        placeholder={t("common:shareDetailsRequired")}
+        placeholder={
+          category === "bug" ? t("common:bugReportPrompt") : t("common:shareDetailsRequired")
+        }
         aria-label={t("common:feedbackDetails")}
         disabled={isSending}
         className="[&_[data-slot=textarea]]:min-h-32 [&_[data-slot=textarea]]:resize-y"
@@ -165,6 +157,8 @@ function FeedbackDialogForm({
             <Spinner />
             {t("common:sending")}
           </>
+        ) : category === "bug" ? (
+          t("common:sendBugReport")
         ) : (
           t("common:submit")
         )}

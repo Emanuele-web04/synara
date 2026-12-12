@@ -578,6 +578,8 @@
   "loadingStashDetails": "Loading stash details...",
   "nothingOnTheBoardYet": "Nothing on the board yet",
   "readBrowserDiagnostics": "Read browser diagnostics",
+  "bugReportPrompt": "What happened? What did you expect? Include steps to reproduce if you can.",
+  "sendBugReport": "Send bug report",
   "shareDetailsRequired": "Share details (required)",
   "showAllDone": "Show all {{value0}} done",
   "synaraDownloadedAFile": "Synara downloaded a file",
