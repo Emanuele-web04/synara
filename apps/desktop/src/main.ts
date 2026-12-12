@@ -25,6 +25,7 @@ import { parseAttentionBadgeCount, resolveAppBadgeCount } from "./appBadge";
 import { readNotificationIconDataUrl } from "./notificationIcon";
 import { createDesktopNotificationRetainer } from "./notificationRetention";
 import { registerComputerDesktopLifecycle } from "./computerDesktopLifecycle";
+import { registerGlobalDictation } from "./globalDictation";
 import { COMPUTER_PERMISSION_KINDS } from "@synara/shared/computerGrants";
 import { CUA_HOST_SOCKET_ENV } from "@synara/shared/cuaDriverProtocol";
 import { MODEL_SCREEN_IMAGE_MAX_DIMENSION } from "@synara/shared/modelImageBudget";
@@ -257,7 +258,6 @@ import {
   shouldAcceptAvailableUpdate,
   shouldCheckForUpdatesOnForeground,
 } from "./updateState";
-import { registerDesktopVoiceTranscriptionHandler } from "./voiceTranscription";
 import {
   applyDesktopPhysicalZoomAction,
   DEFAULT_DESKTOP_MENU_ACCELERATORS,
@@ -2392,13 +2392,17 @@ function loadWindowMaterialAddon(): WindowMaterialAddon | null {
   try {
     const addonModule: { exports: Partial<WindowMaterialAddon> } = { exports: {} };
     process.dlopen(addonModule, addonPath);
-    const { setBackgroundBlurRadius, readScreenLocked } = addonModule.exports;
+    const { setBackgroundBlurRadius, readScreenLocked, beginDictation, endDictation } =
+      addonModule.exports;
     if (typeof setBackgroundBlurRadius !== "function") {
       throw new Error("setBackgroundBlurRadius export is missing");
     }
     windowMaterialAddon = {
       setBackgroundBlurRadius,
       ...(typeof readScreenLocked === "function" ? { readScreenLocked } : {}),
+      ...(typeof beginDictation === "function" && typeof endDictation === "function"
+        ? { beginDictation, endDictation }
+        : {}),
     };
   } catch (error) {
     console.warn(
@@ -4672,6 +4676,11 @@ function backendEnv(): NodeJS.ProcessEnv {
     : stableAccountUrl
       ? __SYNARA_STABLE_ACCOUNT_ISSUER__
       : undefined;
+  const bundledHexEnginePath = Path.join(
+    process.resourcesPath,
+    "hex",
+    process.platform === "win32" ? "hex.exe" : "hex",
+  );
   const env: NodeJS.ProcessEnv = {
     ...resolveBrowserHostPipeBackendEnv(
       process.env,
@@ -4704,6 +4713,11 @@ function backendEnv(): NodeJS.ProcessEnv {
     SYNARA_ACCOUNT_ISSUER: (accountUrl && accountIssuer) || "",
     ...(stableAccountUrl && process.env.SYNARA_REMOTE_CONNECTIONS === undefined
       ? { SYNARA_REMOTE_CONNECTIONS: "1" }
+      : {}),
+    // On-device dictation: point the backend at the helper this build ships.
+    // A build without it still starts; resolution then falls through to PATH.
+    ...(app.isPackaged && FS.existsSync(bundledHexEnginePath)
+      ? { SYNARA_HEX_ENGINE: bundledHexEnginePath }
       : {}),
     ...(app.isPackaged
       ? {
@@ -5659,7 +5673,7 @@ function isMainRendererAvailable(): boolean {
   );
 }
 
-/** Only the main window's own top frame may drive quit IPC. */
+/** Only the main window's own top frame may send privileged IPC. */
 function isMainRendererIpc(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   return (
     event.sender === mainWindow?.webContents &&
@@ -6339,7 +6353,6 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
       },
     });
   }
-  registerDesktopVoiceTranscriptionHandler();
   startBrowserPerformanceLogging();
   registerBrowserIpcHandlers(ipcMain, browserManager, {
     ...(waitForBrowserSessionReady ? { waitForBrowserSessionReady } : {}),
@@ -7224,6 +7237,21 @@ async function bootstrap(browserNetworkGuardReady: Promise<void>): Promise<void>
   configureMediaPermissions();
   initializeDesktopAppSnap();
   registerIpcHandlers(() => browserToolsReady);
+  if (process.platform === "darwin") {
+    const disposeDictation = registerGlobalDictation({
+      loadAddon: loadWindowMaterialAddon,
+      isTrusted: (event) =>
+        !isQuitting &&
+        isMainRendererIpc(event) &&
+        isTrustedMediaPermissionRequest(
+          event.sender,
+          mainWindow?.webContents ?? null,
+          { mediaTypes: ["audio"] },
+          isDevelopment ? process.env.VITE_DEV_SERVER_URL! : desktopIdentity.entryUrl,
+        ),
+    });
+    app.once("will-quit", disposeDictation);
+  }
   const disposeRemoteResources = registerRemoteResourceBroker({
     trustedRenderer: () =>
       mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null,

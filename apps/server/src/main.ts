@@ -5,6 +5,7 @@ import {
   saveRemoteInvitation,
 } from "./remotePairing/cli";
 import { shellQuote } from "@synara/shared/shell";
+import { closeLocalVoiceEngine } from "./localVoice";
 import { accountApiIssuer, accountStateDirectory, readAccountFile } from "./accountAuth";
 import { startRemoteBillingPolicy } from "./remoteBillingPolicy";
 import { DEFAULT_ACCOUNT_URL, resolveConfiguredAccountUrl } from "@synara/shared/account";
@@ -522,6 +523,7 @@ const makeServerProgram = (input: CliInput) =>
       }),
     );
     yield* Effect.sync(() => startServerMemoryDiagnostics({ mode: config.mode }));
+    yield* Effect.addFinalizer(() => Effect.promise(closeLocalVoiceEngine));
     // Usage snapshots read local archives, and live usage reads call the provider, in
     // promises that no request owns. Stop them on shutdown, and refuse new ones from then
     // on, so they do not hold the process open after the server has closed.

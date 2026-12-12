@@ -6,6 +6,7 @@ import type {
   DesktopBridge,
   DesktopComputerPreviewFrame,
   DesktopDiagnosticActivity,
+  DesktopGlobalDictationCommand,
   DesktopWindowTranslucency,
   ProductAnalyticsInput,
 } from "@synara/contracts";
@@ -409,6 +410,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
+  ...(process.platform === "darwin"
+    ? {
+        setGlobalDictationEnabled: (enabled) =>
+          ipcRenderer.invoke(IPC.globalDictation.setEnabled, enabled),
+        onGlobalDictationCommand: (listener) => {
+          const receive = (
+            _event: Electron.IpcRendererEvent,
+            command: DesktopGlobalDictationCommand,
+          ) => listener(command);
+          ipcRenderer.on(IPC.globalDictation.command, receive);
+          return () => {
+            ipcRenderer.removeListener(IPC.globalDictation.command, receive);
+          };
+        },
+        reportGlobalDictation: (report) => ipcRenderer.invoke(IPC.globalDictation.report, report),
+      }
+    : {}),
   onMenuAction: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
       if (typeof action !== "string") return;
@@ -531,9 +549,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ? null
         : ipcRenderer.sendSync(IPC.storageMigration.read),
     acknowledgeSnapshot: () => ipcRenderer.invoke(IPC.storageMigration.acknowledge),
-  },
-  server: {
-    transcribeVoice: (input) => ipcRenderer.invoke(IPC.transcribeVoice, input),
   },
   browser: {
     vault: {

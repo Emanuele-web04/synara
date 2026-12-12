@@ -55,6 +55,10 @@ export const SETTINGS_ROW_SOURCES: ReadonlyArray<{
     owners: { ChatsSettingsView: "behavior" },
   },
   {
+    file: "src/components/settings/DictationSettingsSection.tsx",
+    owners: { DictationSettingsSection: "behavior" },
+  },
+  {
     file: "src/components/settings/views/WorktreeDefaultsSection.tsx",
     owners: { WorktreeDefaultsSection: "worktrees" },
   },

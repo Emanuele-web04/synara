@@ -1148,6 +1148,33 @@ describe("voice helpers", () => {
       expect(deriveComposerVoiceState({ ...voiceBase, ...patch })).toEqual(expected);
     },
   );
+
+  it("offers dictation when the host has an on-device model, even signed out", () => {
+    expect(
+      deriveComposerVoiceState({
+        ...voiceBase,
+        available: false,
+        authStatus: "unauthenticated",
+        voiceTranscriptionAvailable: false,
+        localVoiceReady: true,
+      }),
+    ).toEqual({
+      canRenderVoiceNotes: true,
+      canStartVoiceNotes: true,
+      showVoiceNotesControl: true,
+    });
+  });
+
+  it("does not treat a missing on-device model as permission to dictate", () => {
+    expect(
+      deriveComposerVoiceState({
+        ...voiceBase,
+        authStatus: "unauthenticated",
+        voiceTranscriptionAvailable: false,
+        localVoiceReady: false,
+      }).canStartVoiceNotes,
+    ).toBe(false);
+  });
 });
 
 describe("environment panel visibility", () => {

@@ -54,10 +54,14 @@ export function formatVoiceRecordingDuration(durationMs: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+// A background shortcut and a composer must never share a microphone session.
+let microphoneOwner: symbol | null = null;
+
 export function useVoiceRecorder() {
+  const ownerRef = useRef<symbol | null>(null);
   const runtimeRef = useRef<RecorderRuntime | null>(null);
   const startGenerationRef = useRef(0);
-  const isStartingRef = useRef(false);
+  const pendingStreamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<number | null>(null);
   const waveformLevelsRef = useRef<number[]>([]);
   const waveformLastEmitAtRef = useRef(0);
@@ -75,8 +79,12 @@ export function useVoiceRecorder() {
   }, []);
 
   const teardownRuntime = useCallback(async () => {
+    if (microphoneOwner === ownerRef.current) microphoneOwner = null;
+    ownerRef.current = null;
     startGenerationRef.current += 1;
-    isStartingRef.current = false;
+    // AudioContext.resume can stay pending while Electron is in the background.
+    pendingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    pendingStreamRef.current = null;
     const runtime = runtimeRef.current;
     runtimeRef.current = null;
     clearTimer();
@@ -106,16 +114,18 @@ export function useVoiceRecorder() {
   }, [clearTimer]);
 
   const startRecording = useCallback(async () => {
-    if (runtimeRef.current || isStartingRef.current) {
+    if (microphoneOwner) {
       throw new Error("Voice recording is already running.");
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone recording is unavailable in this browser.");
     }
 
+    const owner = Symbol();
+    ownerRef.current = owner;
+    microphoneOwner = owner;
     const startGeneration = startGenerationRef.current + 1;
     startGenerationRef.current = startGeneration;
-    isStartingRef.current = true;
     setIsStarting(true);
     const assertStartIsCurrent = () => {
       if (startGenerationRef.current !== startGeneration) {
@@ -140,6 +150,7 @@ export function useVoiceRecorder() {
       });
       assertStartIsCurrent();
       audioContext = createVoiceAudioContext();
+      pendingStreamRef.current = stream;
       await audioContext.resume();
       assertStartIsCurrent();
 
@@ -229,7 +240,7 @@ export function useVoiceRecorder() {
       // generation. This keeps future async setup additions cancellation-safe.
       assertStartIsCurrent();
       runtimeRef.current = runtime;
-      isStartingRef.current = false;
+      pendingStreamRef.current = null;
       setIsStarting(false);
       waveformLevelsRef.current = [];
       waveformLastEmitAtRef.current = 0;
@@ -244,13 +255,16 @@ export function useVoiceRecorder() {
         setDurationMs(Math.max(0, performance.now() - activeRuntime.startedAt));
       }, 200);
     } catch (error) {
+      if (microphoneOwner === owner) microphoneOwner = null;
       processorNode?.disconnect();
       sourceNode?.disconnect();
       silentGainNode?.disconnect();
-      stream?.getTracks().forEach((track) => track.stop());
+      if (!audioContext || pendingStreamRef.current === stream) {
+        stream?.getTracks().forEach((track) => track.stop());
+        if (pendingStreamRef.current === stream) pendingStreamRef.current = null;
+      }
       await audioContext?.close().catch(() => undefined);
       if (startGenerationRef.current === startGeneration) {
-        isStartingRef.current = false;
         setIsStarting(false);
       }
       throw error;

@@ -299,6 +299,15 @@ import {
   wsRequestAdmissionMiddlewareLayer,
 } from "./wsRequestAdmission";
 import { voiceUploadAdmissionGate } from "./voiceUploadAdmission";
+import { decodeVoiceAudio } from "./voiceTranscription";
+import {
+  cancelLocalVoiceModelDownload,
+  getLocalVoiceStatus,
+  routeVoiceTranscription,
+  startLocalVoiceModelDownload,
+  transcribeVoiceLocally,
+  withFallbackReason,
+} from "./localVoice";
 import {
   withoutWsConnectionSessionHeaders,
   WS_CONNECTION_SESSION_HEADER,
@@ -3083,6 +3092,7 @@ const makeWsRpcHandlersLayer = () =>
           rpcEffect(
             Effect.gen(function* () {
               const settings = yield* serverSettings.getSettings;
+              if (settings.voice.engine === "on-device") return { ready: false };
               const instance = resolveProviderInstance(settings, {
                 provider: input.provider,
                 ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
@@ -3116,6 +3126,24 @@ const makeWsRpcHandlersLayer = () =>
             voiceUploadAdmissionGate.run(
               Effect.gen(function* () {
                 const settings = yield* serverSettings.getSettings;
+                // On-device first (the clip stays on this host). The attempt
+                // reports whether cloud may run; only a refusal throws.
+                const localAttempt = yield* Effect.tryPromise({
+                  try: (signal) =>
+                    transcribeVoiceLocally({
+                      wav: decodeVoiceAudio(input),
+                      onDeviceOnly: input.onDeviceOnly,
+                      stateDirectory: config.stateDir,
+                      settings,
+                      signal,
+                    }),
+                  catch: (error) => error,
+                });
+                const routing = routeVoiceTranscription(localAttempt);
+                if (routing.kind === "local") {
+                  return routing.result;
+                }
+
                 const instance = resolveProviderInstance(settings, {
                   provider: input.provider,
                   ...(input.providerInstanceId ? { instanceId: input.providerInstanceId } : {}),
@@ -3138,14 +3166,52 @@ const makeWsRpcHandlersLayer = () =>
                 const { providerOptions: _ignoredProviderOptions, ...transcriptionInput } = input;
                 void _ignoredProviderOptions;
                 const providerOptions = providerStartOptionsFromInstance(instance);
-                return yield* adapter.transcribeVoice({
+                const result = yield* adapter.transcribeVoice({
                   ...transcriptionInput,
                   providerInstanceId: instance.instanceId,
                   ...(providerOptions ? { providerOptions } : {}),
                 });
+                // A fallback is visible to the client instead of looking local.
+                return routing.fallbackReason === null
+                  ? result
+                  : withFallbackReason(result, routing.fallbackReason);
               }),
             ),
             "Voice transcription failed",
+          ),
+        [WS_METHODS.serverLocalVoiceStatus]: () =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: () => getLocalVoiceStatus({ stateDirectory: config.stateDir, settings }),
+                catch: (error) => error,
+              });
+            }),
+            "Could not read on-device dictation status",
+          ),
+        [WS_METHODS.serverPrepareLocalVoiceModel]: (input) =>
+          rpcEffect(
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings;
+              return yield* Effect.tryPromise({
+                try: () =>
+                  startLocalVoiceModelDownload({
+                    stateDirectory: config.stateDir,
+                    settings,
+                    ...(input.model ? { model: input.model } : {}),
+                  }),
+                catch: (error) => error,
+              });
+            }),
+            "Could not start the dictation model download",
+          ),
+        [WS_METHODS.serverCancelLocalVoiceDownload]: () =>
+          rpcEffect(
+            Effect.sync(() => {
+              cancelLocalVoiceModelDownload();
+            }),
+            "Could not cancel the dictation model download",
           ),
         [WS_METHODS.serverGenerateThreadRecap]: (input) =>
           rpcEffect(

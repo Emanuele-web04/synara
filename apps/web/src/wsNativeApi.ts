@@ -281,8 +281,9 @@ async function requestAuthJson<T>(
   return payload as T;
 }
 
-async function requestVoiceTranscriptionUpload(
+export async function requestVoiceTranscriptionUpload(
   input: Parameters<NativeApi["server"]["transcribeVoice"]>[0],
+  signal?: AbortSignal,
 ) {
   const decoded = atob(input.audioBase64);
   const bytes = new Uint8Array(decoded.length);
@@ -291,7 +292,7 @@ async function requestVoiceTranscriptionUpload(
   }
   const response = await fetchExecutionResource(
     {
-      kind: "voice-upload",
+      kind: input.onDeviceOnly ? "on-device-voice-upload" : "voice-upload",
       provider: input.provider,
       cwd: input.cwd,
       mimeType: input.mimeType,
@@ -302,6 +303,7 @@ async function requestVoiceTranscriptionUpload(
     },
     {
       body: bytes,
+      ...(signal ? { signal } : {}),
     },
   );
   if (response.status === 404 || response.status === 405) {
@@ -903,12 +905,21 @@ export function createWsNativeApi(): NativeApi {
           timeoutMs: null,
         }),
       prewarmVoice: (input) => executionRequest(WS_METHODS.serverPrewarmVoice, input),
+      getLocalVoiceStatus: () => executionRequest(WS_METHODS.serverLocalVoiceStatus, {}),
+      prepareLocalVoiceModel: (input) =>
+        executionRequest(WS_METHODS.serverPrepareLocalVoiceModel, input),
+      cancelLocalVoiceDownload: () =>
+        executionRequest(WS_METHODS.serverCancelLocalVoiceDownload, {}),
       transcribeVoice: async (input) => {
         try {
           return await requestVoiceTranscriptionUpload(input);
         } catch (error) {
           if (!(error instanceof VoiceUploadRouteUnavailableError)) {
             throw error;
+          }
+          // Older hosts may silently discard a new field on the legacy RPC.
+          if (input.onDeviceOnly) {
+            throw new Error("This host does not support on-device dictation.", { cause: error });
           }
           return executionRequest(WS_METHODS.serverTranscribeVoice, input, { timeoutMs: null });
         }

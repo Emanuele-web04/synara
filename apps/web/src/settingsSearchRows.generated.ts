@@ -361,6 +361,48 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:askBeforeClosingATerminalTabAndClearingIts",
   },
   {
+    target: "setting-dictation-engine",
+    section: "behavior",
+    title: "settings:dictationEngine",
+    description: "settings:dictationEngineDescription",
+  },
+  {
+    target: "setting-dictation-global",
+    section: "behavior",
+    title: "settings:dictationShortcut",
+    description: "settings:dictationShortcutDescription",
+  },
+  {
+    target: "setting-dictation-engine-path",
+    section: "behavior",
+    title: "settings:dictationEnginePath",
+    description: "settings:dictationEnginePathDescription",
+  },
+  {
+    target: "setting-dictation-model",
+    section: "behavior",
+    title: "settings:dictationModel",
+    description: "",
+  },
+  {
+    target: "setting-dictation-language",
+    section: "behavior",
+    title: "settings:dictationLanguage",
+    description: "settings:dictationLanguageDescription",
+  },
+  {
+    target: "setting-dictation-vocabulary",
+    section: "behavior",
+    title: "settings:dictationVocabulary",
+    description: "settings:dictationVocabularyDescription",
+  },
+  {
+    target: "setting-dictation-vocabulary-boost",
+    section: "behavior",
+    title: "settings:dictationVocabularyBoost",
+    description: "settings:dictationVocabularyBoostDescription",
+  },
+  {
     target: "setting-delete-worktree-on-archive",
     section: "worktrees",
     title: "settings:deleteWorktreeOnArchive",

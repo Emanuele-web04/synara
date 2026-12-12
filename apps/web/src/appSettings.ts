@@ -32,6 +32,8 @@ import {
   SourceControlCustomInstructions,
   type ProviderStartOptions,
   type ServerSettingsView,
+  VoiceSettings as VoiceSettingsSchema,
+  DEFAULT_SERVER_SETTINGS as DEFAULT_SERVER_SETTINGS_CONTRACT,
   type ServerSettingsPatch,
   type ServerUpdateSettingsInput,
 } from "@synara/contracts";
@@ -423,6 +425,7 @@ export const AppSettingsSchema = Schema.Struct({
     withDefaults(() => DEFAULT_CODEX_ACCOUNT_ID),
   ),
   providerInstances: ProviderInstanceConfigMap.pipe(withDefaults(() => ({}))),
+  voice: VoiceSettingsSchema.pipe(withDefaults(() => ({ ...DEFAULT_VOICE_SETTINGS }))),
   cursorBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   cursorApiEndpoint: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
   devinBinaryPath: Schema.String.check(Schema.isMaxLength(4096)).pipe(withDefaults(() => "")),
@@ -733,6 +736,7 @@ export interface AppModelOption extends ProviderModelOption {
   isCustom: boolean;
 }
 
+const DEFAULT_VOICE_SETTINGS = DEFAULT_SERVER_SETTINGS_CONTRACT.voice;
 const DEFAULT_APP_SETTINGS = AppSettingsSchema.makeUnsafe({});
 let serverSettingsMigrationInFlight = false;
 
@@ -1777,6 +1781,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     customOmpModels: settings.providers.omp.customModels,
     disabledProviders: getServerDisabledProviders(settings),
     providerInstances: settings.providerInstances,
+    voice: settings.voice,
     textGenerationProvider: settings.textGenerationModelSelection.provider,
     textGenerationProviderInstanceId: settings.textGenerationModelSelection.instanceId,
     textGenerationModel: settings.textGenerationModelSelection.model,
@@ -1884,6 +1889,9 @@ export function appSettingsPatchToServerSettingsPatch(
   const providers: MutableServerSettingsProvidersPatch = {};
   const serverPatch: MutableServerSettingsPatch = {};
 
+  if (hasOwn(patch, "voice") && patch.voice) {
+    serverPatch.voice = patch.voice;
+  }
   if (hasOwn(patch, "enableAssistantStreaming")) {
     serverPatch.enableAssistantStreaming = Boolean(patch.enableAssistantStreaming);
   }
@@ -2919,6 +2927,11 @@ let lastNormalizedMigrationCompleted: boolean | null = null;
 // Shared seed for every hook's mutation queue, so the ref initializer does not allocate
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
+
+// Desktop microphone consent belongs to this installation, never to a synced host.
+export function useGlobalDictationEnabled() {
+  return useLocalStorage<boolean, boolean>("synara:global-dictation:v1", false, Schema.Boolean);
+}
 
 export function useAppSettings() {
   const queryClient = useQueryClient();

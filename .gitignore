@@ -55,3 +55,8 @@ __screenshots__/
 
 # Local Cloudflare deployment bundles and source maps.
 .wrangler/
+
+# On-device dictation: the Hex helper binary and its model weights are
+# downloaded, never committed. `bun run hex-stt:engine` fetches a pinned build.
+/packages/hex-stt/vendor/
+/packages/hex-stt/models/

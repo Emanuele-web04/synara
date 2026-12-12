@@ -1,7 +1,7 @@
 // FILE: voiceTranscription.ts
 // Purpose: Validates Remodex-style WAV payloads and proxies them to ChatGPT transcription.
 // Layer: Server utility
-// Exports: transcribeVoiceWithChatGptSession
+// Exports: transcribeVoiceWithChatGptSession, decodeVoiceAudio
 // Depends on: ChatGPT session auth supplied by Codex app-server callers.
 
 import { Buffer } from "node:buffer";
@@ -71,7 +71,34 @@ export async function transcribeVoiceWithChatGptSession(input: {
 }
 
 // Keep the server-side contract strict so the private backend only sees normalized clips.
-function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
+export function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
+  validateVoiceAudioMetadata(input);
+  const normalizedBase64 = normalizeBase64(input.audioBase64);
+  if (!normalizedBase64 || !isLikelyBase64(normalizedBase64)) {
+    throw new Error("The recorded audio could not be decoded.");
+  }
+
+  const audioBuffer = Buffer.from(normalizedBase64, "base64");
+  // The alphabet and padding are already checked. Verify decoded length
+  // without re-encoding a potentially large clip.
+  if (!audioBuffer.length || audioBuffer.length !== expectedBase64DecodedLength(normalizedBase64)) {
+    throw new Error("The recorded audio could not be decoded.");
+  }
+  validateVoiceAudioBytes(audioBuffer);
+  return audioBuffer;
+}
+
+type VoiceAudioMetadata = Pick<
+  ServerVoiceTranscriptionInput,
+  "mimeType" | "sampleRateHz" | "durationMs"
+>;
+
+export function validateBinaryVoiceAudio(audio: Uint8Array, metadata: VoiceAudioMetadata): void {
+  validateVoiceAudioMetadata(metadata);
+  validateVoiceAudioBytes(Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength));
+}
+
+function validateVoiceAudioMetadata(input: VoiceAudioMetadata): void {
   if (input.mimeType !== "audio/wav") {
     throw new Error("Only WAV audio is supported for voice transcription.");
   }
@@ -84,27 +111,15 @@ function decodeVoiceAudio(input: ServerVoiceTranscriptionInput): Buffer {
   if (input.durationMs > SERVER_VOICE_TRANSCRIPTION_MAX_CLIP_DURATION_MS) {
     throw new Error("Voice messages are limited to 120 seconds.");
   }
+}
 
-  const normalizedBase64 = normalizeBase64(input.audioBase64);
-  if (!normalizedBase64 || !isLikelyBase64(normalizedBase64)) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
-
-  const audioBuffer = Buffer.from(normalizedBase64, "base64");
-  // `isLikelyBase64` already pins the alphabet and padding shape, so comparing
-  // the decoded length against what the base64 length implies catches a
-  // truncated or mis-padded payload without re-encoding ~13 MB just to compare.
-  if (!audioBuffer.length || audioBuffer.length !== expectedBase64DecodedLength(normalizedBase64)) {
-    throw new Error("The recorded audio could not be decoded.");
-  }
+function validateVoiceAudioBytes(audioBuffer: Buffer): void {
   if (audioBuffer.length > SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES) {
     throw new Error("Voice messages are limited to 10 MB.");
   }
   if (!isLikelyWavBuffer(audioBuffer)) {
     throw new Error("The recorded audio is not a valid WAV file.");
   }
-
-  return audioBuffer;
 }
 
 async function requestTranscription(input: {

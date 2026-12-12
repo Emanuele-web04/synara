@@ -380,6 +380,18 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     !(buildIndex < provenanceIndex && provenanceIndex < defenderIndex)
   )
     throw new Error("Restore, build, provenance and qualification order is unsafe.");
+  const hexStep = nativeSteps.find((step) => step.name === "Download verified Hex helper");
+  if (!hexStep || nativeSteps.indexOf(hexStep) >= buildIndex) {
+    throw new Error("The pinned Hex helper must be fetched before packaging.");
+  }
+  for (const required of [
+    "--if-supported",
+    'echo "SYNARA_HEX_ENGINE_DIR=$out" >> "$GITHUB_ENV"',
+    'if [[ -d "$out" ]]',
+    "packages/hex-stt/scripts/fetch-engine.ts",
+  ]) {
+    assertContains(hexStep.run ?? "", required, "Hex release provisioning is incomplete.");
+  }
   // A restored checkpoint skips the entire build, except the macOS SSH runtime
   // and the portable import it reads; a miss keeps the full path.
   const sshInputSteps = new Set(["portable_build", "ssh_runtime"]);

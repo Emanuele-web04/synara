@@ -22,6 +22,7 @@ import {
   ATTACHMENT_THUMBNAIL_ROUTE_PATH,
   ATTACHMENT_UPLOAD_ROUTE_PATH,
   LIBRARY_UPLOAD_ROUTE_PATH,
+  ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH,
   VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH,
 } from "@synara/shared/binaryTransfer";
 import { EDITOR_ICON_ROUTE_PATH } from "@synara/shared/editorIcons";
@@ -39,6 +40,8 @@ import {
   resolveAttachmentRelativePath,
 } from "./attachmentPaths";
 import { INLINE_VISUALS_DIRECTORY } from "./inlineVisualStore";
+import { routeVoiceTranscription, transcribeVoiceLocally, withFallbackReason } from "./localVoice";
+import { validateBinaryVoiceAudio } from "./voiceTranscription";
 import { resolveAttachmentPathById } from "./attachmentStore.ts";
 import { authErrorResponse, makeEffectAuthRequest } from "./auth/effectHttp";
 import { AuthError, ServerAuth } from "./auth/Services/ServerAuth";
@@ -1366,7 +1369,8 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
     );
   }
 
-  if (url.pathname === VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH) {
+  const onDeviceOnly = url.pathname === ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH;
+  if (onDeviceOnly || url.pathname === VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH) {
     const provider = url.searchParams.get("provider")?.trim() ?? "";
     const providerInstanceId = url.searchParams.get("providerInstanceId")?.trim() || undefined;
     const cwd = url.searchParams.get("cwd")?.trim() ?? "";
@@ -1396,9 +1400,35 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
     }
     return yield* Effect.gen(function* () {
       const bytes = yield* readEffectBinary(request, SERVER_VOICE_TRANSCRIPTION_MAX_AUDIO_BYTES);
+      yield* Effect.try({
+        try: () => validateBinaryVoiceAudio(bytes, { mimeType, sampleRateHz, durationMs }),
+        catch: (cause) =>
+          Object.assign(cause instanceof Error ? cause : new Error("Invalid voice recording."), {
+            status: 400,
+          }),
+      });
       const registry = yield* ProviderAdapterRegistry;
       const serverSettings = yield* ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
+      const config = yield* ServerConfig;
+      // On-device dictation first: the clip never leaves this host. The attempt
+      // reports whether cloud may run; only a refusal throws, and that throw is
+      // the on-device privacy promise, not a hint to try the network.
+      const localAttempt = yield* Effect.tryPromise({
+        try: (signal) =>
+          transcribeVoiceLocally({
+            wav: bytes,
+            onDeviceOnly,
+            stateDirectory: config.stateDir,
+            settings,
+            signal,
+          }),
+        catch: (error) => error,
+      });
+      const routing = routeVoiceTranscription(localAttempt);
+      if (routing.kind === "local") {
+        return HttpServerResponse.jsonUnsafe(routing.result, { status: 200, headers: corsHeaders });
+      }
       const instance = resolveProviderInstance(settings, {
         provider,
         ...(providerInstanceId ? { instanceId: providerInstanceId } : {}),
@@ -1430,7 +1460,12 @@ const binaryUploadEffectHandler = Effect.gen(function* () {
         durationMs,
         audioBase64: Buffer.from(bytes).toString("base64"),
       });
-      return HttpServerResponse.jsonUnsafe(result, { status: 200, headers: corsHeaders });
+      return HttpServerResponse.jsonUnsafe(
+        routing.fallbackReason === null
+          ? result
+          : withFallbackReason(result, routing.fallbackReason),
+        { status: 200, headers: corsHeaders },
+      );
     }).pipe(Effect.ensuring(Effect.sync(releaseUpload)));
   }
 
@@ -1471,6 +1506,7 @@ export const binaryUploadEffectRouteLayer = Layer.mergeAll(
   HttpRouter.add("*", ATTACHMENT_CANCEL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", ATTACHMENT_THUMBNAIL_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", VOICE_TRANSCRIPTION_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
+  HttpRouter.add("*", ON_DEVICE_VOICE_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
   HttpRouter.add("*", LIBRARY_UPLOAD_ROUTE_PATH, binaryUploadEffectHandler),
 );
 

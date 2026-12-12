@@ -60,6 +60,8 @@ export const MAC_WINDOW_VIBRANCY = "under-window";
 export interface WindowMaterialAddon {
   setBackgroundBlurRadius: (nativeWindowHandle: Buffer, radius: number) => boolean;
   readScreenLocked?: () => boolean | null;
+  beginDictation?: () => boolean;
+  endDictation?: (text?: string) => boolean;
 }
 
 type MaterialWindow = Pick<BrowserWindow, "getNativeWindowHandle" | "setVibrancy">;

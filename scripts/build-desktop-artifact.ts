@@ -10,6 +10,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+import { findHexEngineArtifact } from "@synara/hex-stt/engineManifest";
+
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
@@ -26,12 +28,14 @@ import { desktopIconAssetPaths } from "./lib/brand-assets.ts";
 import {
   createDesktopPlatformBuildConfig,
   MAC_APPSNAP_HELPER_STAGE_PATH,
+  MAC_SIGN_IGNORE_PATTERNS,
   MAC_DEVICE_HELPER_RESOURCE_PATH,
   MAC_ICON_ASSET_NAME,
   MAC_ICON_COMPOSER_DEPLOYMENT_TARGET,
   MAC_WINDOW_MATERIAL_ADDON_STAGE_PATH,
   validateDesktopNativeBuildHost,
 } from "./lib/desktop-platform-build-config.ts";
+import { MAC_HEX_SIGNED_PATHS, verifyMacHexBundle } from "./lib/mac-hex-signature.ts";
 import { stageCloudflared } from "./lib/cloudflared.ts";
 import { preserveDependencyDiagnostics } from "./lib/desktop-bundle-files.ts";
 import { stageDesktopRuntimeResources } from "./lib/desktop-runtime-resources.ts";
@@ -885,6 +889,43 @@ const installFrozenStageDependencies = Effect.fn("installFrozenStageDependencies
   yield* fs.remove(path.join(stageAppDir, RELEASE_PATCHES_PATH), { recursive: true });
 });
 
+/**
+ * The helper that ships must be the artifact this build pins. A staged directory
+ * with a different (or missing) binary fails the release rather than producing a
+ * bundle without the on-device dictation helper it was meant to ship.
+ */
+function assertStagedHexEngine(
+  directory: string,
+  build: { readonly platform: typeof BuildPlatform.Type; readonly arch: typeof BuildArch.Type },
+): void {
+  const targetPlatform =
+    build.platform === "mac" ? "darwin" : build.platform === "win" ? "win32" : "linux";
+  const artifact = findHexEngineArtifact(targetPlatform, build.arch);
+  if (!artifact) {
+    throw new Error(
+      `No pinned Hex helper for ${targetPlatform}-${build.arch}; unset SYNARA_HEX_ENGINE_DIR or add the artifact to packages/hex-stt/src/engineManifest.ts.`,
+    );
+  }
+  if (build.platform === "mac") {
+    verifyMacHexBundle(directory);
+    return;
+  }
+  const executable = join(
+    directory,
+    artifact.fileName.endsWith(".zip") ? "hex" : artifact.fileName,
+  );
+  if (!existsSync(executable)) {
+    throw new Error(`SYNARA_HEX_ENGINE_DIR=${directory} has no ${executable.split("/").pop()}.`);
+  }
+  const sha256 = createHash("sha256").update(readFileSync(executable)).digest("hex");
+  const expectedSha256 = artifact.executableSha256 ?? artifact.sha256;
+  if (sha256 !== expectedSha256) {
+    throw new Error(
+      `Staged Hex helper ${executable} does not match the pinned ${targetPlatform}-${build.arch} artifact (expected ${expectedSha256}, got ${sha256}). Run packages/hex-stt/scripts/fetch-engine.ts.`,
+    );
+  }
+}
+
 const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -893,6 +934,7 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   mockUpdates: boolean,
   mockUpdateServerPort: string | undefined,
   flavor: SynaraPackagedDesktopFlavor,
+  arch: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
     ...artifactIdentity.buildConfig,
@@ -941,6 +983,29 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   } as const;
 
   Object.assign(buildConfig, createDesktopPlatformBuildConfig(platformBuildConfigInput));
+
+  // On-device dictation ships a pinned Hex helper beside the app. The release
+  // workflow fetches it (packages/hex-stt/scripts/fetch-engine.ts) into
+  // SYNARA_HEX_ENGINE_DIR; a build without that variable still succeeds and
+  // dictation resolves an explicit or PATH helper instead, but a build that set
+  // it and finds nothing must stop rather than ship without the bundled helper.
+  const hexEngineDir = process.env.SYNARA_HEX_ENGINE_DIR?.trim();
+  if (hexEngineDir && !existsSync(hexEngineDir)) {
+    throw new Error(
+      `SYNARA_HEX_ENGINE_DIR is set to ${hexEngineDir}, but that directory does not exist. Run packages/hex-stt/scripts/fetch-engine.ts for this platform first.`,
+    );
+  }
+  if (hexEngineDir) {
+    assertStagedHexEngine(hexEngineDir, { platform, arch });
+    if (platform === "mac") {
+      const mac = buildConfig.mac as Record<string, unknown>;
+      mac.signIgnore = [...MAC_SIGN_IGNORE_PATTERNS, MAC_HEX_SIGNED_PATHS];
+    }
+    buildConfig.extraResources = [
+      ...((buildConfig.extraResources as unknown[]) ?? []),
+      { from: hexEngineDir, to: "hex" },
+    ];
+  }
 
   return {
     buildConfig,
@@ -1491,6 +1556,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     options.mockUpdates,
     options.mockUpdateServerPort,
     options.flavor,
+    options.arch,
   );
 
   const stagePackageJson: StagePackageJson = {

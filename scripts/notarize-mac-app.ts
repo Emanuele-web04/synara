@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
+import { verifyMacHexBundle } from "./lib/mac-hex-signature.ts";
 import { hashFile } from "./lib/file-digest.ts";
 import { join } from "node:path";
 import {
@@ -44,6 +45,10 @@ runMacCommand(
   ["--verify", "--deep", "--strict", "--verbose=4", app],
   "app-signature-validation",
 );
+const hexDirectory = join(app, "Contents", "Resources", "hex");
+if (process.env.SYNARA_HEX_ENGINE_DIR?.trim() || existsSync(hexDirectory)) {
+  verifyMacHexBundle(hexDirectory);
+}
 const digest = await appDigest(app);
 if (existsSync(inputPath)) {
   const input = JSON.parse(readFileSync(inputPath, "utf8"));

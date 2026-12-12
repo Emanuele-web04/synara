@@ -35,6 +35,9 @@
       "path": "packages/contracts"
     },
     {
+      "path": "packages/hex-stt"
+    },
+    {
       "path": "packages/profile-ui"
     },
     {
