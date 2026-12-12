@@ -5427,15 +5427,15 @@ export default function Sidebar() {
     (ids: readonly ThreadId[]) => handleActivityVisibleThreadIdsChange(ids),
     [handleActivityVisibleThreadIdsChange],
   );
-  const activityActiveThreadId =
-    pathname === "/remote"
-      ? ([...workspaceActivity.remoteById].find(
-          ([, entry]) =>
-            entry.session!.host.executionScope.environmentId ===
-              activeWorkspaceParams.get("environment") &&
-            `/${entry.thread.id}` === activeWorkspaceParams.get("path")?.split("?")[0],
-        )?.[0] ?? null)
-      : activeSidebarThreadId;
+  const activityActiveThreadId = useMemo(() => {
+    if (pathname !== "/remote") return activeSidebarThreadId;
+    const params = new URLSearchParams(activeWorkspaceSearch);
+    const environment = params.get("environment");
+    const path = params.get("path")?.split("?")[0];
+    if (!environment || !path?.startsWith("/")) return null;
+    const id = ThreadId.makeUnsafe(`workspace:${workspaceThreadKey(environment, path.slice(1))}`);
+    return workspaceActivity.remoteById.has(id) ? id : null;
+  }, [pathname, activeSidebarThreadId, activeWorkspaceSearch, workspaceActivity]);
   // Activity folds agent-created threads under their creator with the project list's state.
   const activityChildThreadNesting = useMemo(
     () =>
@@ -5860,11 +5860,10 @@ export default function Sidebar() {
   ]);
 
   useEffect(() => {
-    const retainedThreadIds = new Set(sidebarThreads.map((thread) => thread.id));
     const settle = window.setTimeout(() => {
       setDismissedThreadStatusKeyByThreadId((current) => {
         const nextEntries = Object.entries(current).filter(([threadId]) =>
-          retainedThreadIds.has(ThreadId.makeUnsafe(threadId)),
+          Object.hasOwn(sidebarThreadSummaryById, threadId),
         );
         if (nextEntries.length === Object.keys(current).length) {
           return current;
@@ -5873,7 +5872,7 @@ export default function Sidebar() {
       });
     }, 0);
     return () => window.clearTimeout(settle);
-  }, [sidebarThreads]);
+  }, [sidebarThreadSummaryById]);
 
   useEffect(() => {
     persistSidebarUiState({
@@ -6179,31 +6178,32 @@ export default function Sidebar() {
   const visibleThreadJumpLabelByKey = showThreadJumpHints
     ? threadJumpLabelByThreadId
     : EMPTY_THREAD_JUMP_LABELS;
-  const visibleThreadJumpLabelByThreadId = useMemo(
-    () =>
-      new Map(
-        [...visibleWorkspaceThreads].flatMap(([key, target]) => {
-          const label = visibleThreadJumpLabelByKey.get(key);
-          return !target.session && label ? [[target.threadId, label] as const] : [];
-        }),
-      ),
-    [visibleWorkspaceThreads, visibleThreadJumpLabelByKey],
-  );
-  const activityThreadJumpLabelByThreadId = useMemo(
-    () =>
-      new Map(
-        activityThreads.flatMap((thread) => {
-          const remote = workspaceActivity.remoteById.get(thread.id);
-          const key = workspaceThreadKey(
-            remote?.session?.host.executionScope.environmentId ?? localEnvironmentId,
-            remote?.thread.id ?? thread.id,
-          );
-          const label = visibleThreadJumpLabelByKey.get(key);
-          return label ? [[thread.id, label] as const] : [];
-        }),
-      ),
-    [activityThreads, localEnvironmentId, visibleThreadJumpLabelByKey, workspaceActivity],
-  );
+  // Only the numbered shortcuts have labels. Resolve those keys instead of walking
+  // the full activity history, including on every update with hints hidden.
+  const visibleThreadJumpLabelByThreadId = useMemo(() => {
+    const labels = new Map<ThreadId, string>();
+    for (const [key, label] of visibleThreadJumpLabelByKey) {
+      const target = visibleWorkspaceThreads.get(key);
+      if (target && !target.session) labels.set(target.threadId, label);
+    }
+    return labels;
+  }, [visibleWorkspaceThreads, visibleThreadJumpLabelByKey]);
+  const activityThreadJumpLabelByThreadId = useMemo(() => {
+    if (!activityViewEnabled || !visibleThreadJumpLabelByKey.size)
+      return visibleThreadJumpLabelByThreadId;
+    const labels = new Map(visibleThreadJumpLabelByThreadId);
+    for (const [key, label] of visibleThreadJumpLabelByKey) {
+      if (visibleWorkspaceThreads.get(key)?.session) {
+        labels.set(ThreadId.makeUnsafe(`workspace:${key}`), label);
+      }
+    }
+    return labels;
+  }, [
+    activityViewEnabled,
+    visibleWorkspaceThreads,
+    visibleThreadJumpLabelByKey,
+    visibleThreadJumpLabelByThreadId,
+  ]);
 
   useEffect(() => {
     const threadIdsToPrewarm = getSidebarThreadIdsToPrewarm({
