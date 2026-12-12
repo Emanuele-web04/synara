@@ -146,7 +146,15 @@ export function humanizeMcpToolPair(value: string): string | null {
   return pair ? humanizeMcpServerTool(pair.server, pair.tool) : null;
 }
 
-const CODE_MODE_TOOL_NAMES = new Set(["execute", "executecode", "codemode", "codemodeexecute"]);
+const CODE_MODE_TOOL_NAMES = new Set([
+  "execute",
+  "executecode",
+  "codemode",
+  "codemodeexecute",
+  "synararuncode",
+  "synarasynararuncode",
+  "mcpsynarasynararuncode",
+]);
 
 /** Whether a provider tool name is a Code Mode script wrapper such as `execute`. */
 export function isCodeModeToolName(value: string | null | undefined): boolean {
