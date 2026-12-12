@@ -7,7 +7,7 @@ import "../../index.css";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page, userEvent } from "vitest/browser";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render } from "vitest-browser-react";
 
 import {
@@ -128,6 +128,9 @@ const api = {
       writable: true,
       sizeBytes: 120,
     })),
+    write: vi.fn(async () => {
+      throw new Error("Changed on disk");
+    }),
     create: vi.fn(async () => ({
       path: "/Users/test/.synara/skills/beta/SKILL.md",
       directory: "/Users/test/.synara/skills/beta",
@@ -159,13 +162,17 @@ vi.mock("~/lib/hosts/workspaceFrame", async (importOriginal) => ({
   readWorkspaceFrame: () => undefined,
 }));
 
+import { skillsQueryKeys } from "~/lib/skillsReactQuery";
 import { serverQueryKeys } from "~/lib/serverReactQuery";
 import { SkillsSettingsPanel } from "./SkillsSettingsPanel";
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
-queryClient.setQueryData(serverQueryKeys.settings(), settings);
+beforeEach(() => {
+  queryClient.clear();
+  queryClient.setQueryData(serverQueryKeys.settings(), settings);
+});
 
 function Harness() {
   return (
@@ -245,4 +252,33 @@ it("requests the project scope when This project is selected", async () => {
       cwd: "/Users/test/repo",
     });
   });
+});
+
+it("keeps unsaved text and its original version across an external edit", async () => {
+  await page.viewport(1280, 900);
+  await render(<Harness />);
+  await page.getByRole("button", { name: "Skill actions" }).first().click();
+  await page.getByRole("menuitem", { name: /Edit/ }).click();
+  const editor = page.getByRole("dialog").getByRole("textbox");
+  await editor.fill("Local edits");
+  const source = await api.skills.read();
+  queryClient.setQueryData(skillsQueryKeys.content("/Users/test/repo", source.path), {
+    ...source,
+    contents: "Changed on disk",
+    version: "sha256:new",
+  });
+  await vi.waitFor(() =>
+    expect(
+      queryClient.getQueryData(skillsQueryKeys.content("/Users/test/repo", source.path)),
+    ).toMatchObject({ version: "sha256:new" }),
+  );
+  await page.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(api.skills.write).toHaveBeenCalledWith({
+      target: { scope: "global", relativePath: "alpha" },
+      contents: "Local edits",
+      expectedVersion: "sha256:alpha",
+    }),
+  );
+  await expect.element(editor).toHaveValue("Local edits");
 });

@@ -190,9 +190,8 @@ export function SkillsSettingsPanel() {
     );
   };
 
-  const revealEntry = async (entry: SkillEntryView) => {
-    const copy = entry.primaryCopy;
-    if (!copy) return;
+  const revealFolder = async (directory: string | undefined) => {
+    if (!directory) return;
     const canReveal =
       typeof window !== "undefined" &&
       Boolean(window.desktopBridge?.showInFolder) &&
@@ -206,31 +205,7 @@ export function SkillsSettingsPanel() {
       return;
     }
     await ensureNativeApi()
-      .shell.showInFolder(copy.directory)
-      .catch(() => {
-        toastManager.add({
-          type: "error",
-          title: t("settings:skillsManager_revealFailed"),
-        });
-      });
-  };
-
-  const openFolder = async () => {
-    if (!inventory?.synaraSkillsDir) return;
-    const canReveal =
-      typeof window !== "undefined" &&
-      Boolean(window.desktopBridge?.showInFolder) &&
-      !readWorkspaceFrame();
-    if (!canReveal) {
-      toastManager.add({
-        type: "info",
-        title: t("settings:skillsManager_revealUnavailable"),
-        description: inventory.synaraSkillsDir,
-      });
-      return;
-    }
-    await ensureNativeApi()
-      .shell.showInFolder(inventory.synaraSkillsDir)
+      .shell.showInFolder(directory)
       .catch(() => {
         toastManager.add({
           type: "error",
@@ -424,7 +399,11 @@ export function SkillsSettingsPanel() {
             </span>
           }
           control={
-            <Button size="sm" variant="outline" onClick={() => void openFolder()}>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void revealFolder(inventory?.synaraSkillsDir)}
+            >
               <FolderOpenIcon className="size-4" />
               {t("settings:skillsManager_openFolder")}
             </Button>
@@ -512,7 +491,7 @@ export function SkillsSettingsPanel() {
                     onDetails={() => setDetailEntry(entry)}
                     onEdit={() => setEditor({ mode: "edit", entry })}
                     onDelete={() => setDeleteEntry(entry)}
-                    onReveal={() => void revealEntry(entry)}
+                    onReveal={() => void revealFolder(entry.primaryCopy?.directory)}
                     onCopy={() => void handleCopy(entry)}
                   />
                 );
@@ -559,11 +538,12 @@ export function SkillsSettingsPanel() {
           setDeleteEntry(detailEntry);
         }}
         onReveal={() => {
-          if (detailEntry) void revealEntry(detailEntry);
+          void revealFolder(detailEntry?.primaryCopy?.directory);
         }}
       />
 
       <SkillEditorDialog
+        key={editor?.entry?.actionCopy?.path ?? editor?.mode ?? "closed"}
         mode={editor?.mode ?? "create"}
         open={editor !== null}
         entry={editor?.entry ?? null}

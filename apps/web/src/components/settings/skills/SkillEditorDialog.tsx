@@ -2,7 +2,7 @@
 // Purpose: Create a new portable/project skill or edit an existing SKILL.md.
 // Layer: Settings UI components
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import type { SkillScope } from "@synara/contracts";
@@ -45,7 +45,8 @@ export function SkillEditorDialog(props: {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [contents, setContents] = useState("");
+  // Keep the version the user edited, even if the query refreshes before Save.
+  const [draft, setDraft] = useState<{ contents: string; expectedVersion: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -58,47 +59,36 @@ export function SkillEditorDialog(props: {
     }),
   );
 
-  useEffect(() => {
-    if (!props.open) return;
-    setError(null);
-    setSaving(false);
-    if (props.mode === "create") {
-      setName("");
-      setDescription("");
-      setInstructions("");
-      setContents("");
-      return;
-    }
-    setName(props.entry?.name ?? "");
-    setDescription(props.entry?.description ?? "");
-  }, [props.mode, props.open, props.entry?.name, props.entry?.description]);
-
-  useEffect(() => {
-    if (props.mode === "edit" && contentQuery.data) {
-      setContents(contentQuery.data.contents);
-    }
-  }, [props.mode, contentQuery.data]);
+  const isEdit = props.mode === "edit";
+  const contents = draft?.contents ?? contentQuery.data?.contents ?? "";
+  const canSubmit =
+    !saving &&
+    (isEdit
+      ? draft !== null && contents.trim().length > 0
+      : name.trim().length > 0 && description.trim().length > 0);
 
   const targetLabel =
     props.scope === "project"
       ? (props.projectName ?? t("settings:skillsManager_scopeProject"))
       : t("settings:skillsManager_scopeComputer");
 
-  const handleCreate = async () => {
-    const nameError = validateSkillName(name);
-    const descriptionError = validateSkillDescription(description);
-    if (nameError) {
-      setError(nameError);
-      return;
-    }
-    if (descriptionError) {
-      setError(descriptionError);
-      return;
+  const submit = async () => {
+    if (!canSubmit) return;
+    if (!isEdit) {
+      const invalid = validateSkillName(name) ?? validateSkillDescription(description);
+      if (invalid) {
+        setError(invalid);
+        return;
+      }
     }
     setSaving(true);
     setError(null);
     try {
-      await props.onCreate({ name: name.trim(), description: description.trim(), instructions });
+      if (isEdit) {
+        if (draft) await props.onSave(draft);
+      } else {
+        await props.onCreate({ name: name.trim(), description: description.trim(), instructions });
+      }
       props.onOpenChange(false);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("settings:skillsManager_saveFailed"));
@@ -106,36 +96,14 @@ export function SkillEditorDialog(props: {
       setSaving(false);
     }
   };
-
-  const handleSave = async () => {
-    const version = contentQuery.data?.version;
-    if (!version) {
-      setError(t("settings:skillsManager_reloadRequired"));
-      return;
-    }
-    if (contents.trim().length === 0) {
-      setError(t("settings:skillsManager_fileEmpty"));
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await props.onSave({ contents, expectedVersion: version });
-      props.onOpenChange(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("settings:skillsManager_saveFailed"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const isEdit = props.mode === "edit";
-  const canSubmit = isEdit
-    ? contents.trim().length > 0 && !saving && contentQuery.isSuccess
-    : name.trim().length > 0 && description.trim().length > 0 && !saving;
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!saving) props.onOpenChange(open);
+      }}
+    >
       <DialogPopup className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -167,9 +135,9 @@ export function SkillEditorDialog(props: {
           ) : null}
 
           {isEdit ? (
-            contentQuery.isLoading ? (
+            !draft && contentQuery.isLoading ? (
               <Skeleton className="h-72 w-full rounded-xl" />
-            ) : contentQuery.isError ? (
+            ) : !draft && !contentQuery.data ? (
               <p className="text-ui-sm text-destructive">
                 {t("settings:skillsManager_detailLoadFailed")}
               </p>
@@ -181,7 +149,12 @@ export function SkillEditorDialog(props: {
                 <Textarea
                   id="skill-file-contents"
                   value={contents}
-                  onChange={(event) => setContents(event.target.value)}
+                  disabled={saving}
+                  onChange={(event) => {
+                    const expectedVersion = draft?.expectedVersion ?? contentQuery.data?.version;
+                    if (expectedVersion)
+                      setDraft({ contents: event.target.value, expectedVersion });
+                  }}
                   className="min-h-72 font-mono text-ui-sm leading-relaxed"
                   spellCheck={false}
                 />
@@ -201,6 +174,7 @@ export function SkillEditorDialog(props: {
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   placeholder="code-review"
+                  disabled={saving}
                   autoComplete="off"
                 />
                 <p className="text-ui-sm text-muted-foreground">
@@ -216,6 +190,7 @@ export function SkillEditorDialog(props: {
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder={t("settings:skillsManager_descriptionPlaceholder")}
+                  disabled={saving}
                   autoComplete="off"
                 />
               </div>
@@ -225,6 +200,7 @@ export function SkillEditorDialog(props: {
                 </label>
                 <Textarea
                   id="skill-instructions"
+                  disabled={saving}
                   value={instructions}
                   onChange={(event) => setInstructions(event.target.value)}
                   placeholder={t("settings:skillsManager_instructionsPlaceholder")}
@@ -248,7 +224,7 @@ export function SkillEditorDialog(props: {
           <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={saving}>
             {t("common:form_cancel")}
           </Button>
-          <Button onClick={isEdit ? handleSave : handleCreate} disabled={!canSubmit}>
+          <Button onClick={submit} disabled={!canSubmit}>
             {saving ? t("settings:skillsManager_saving") : t("settings:skillsManager_save")}
           </Button>
         </DialogFooter>
