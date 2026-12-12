@@ -24,7 +24,7 @@ import {
   type ProcessLaunchInput,
   type ProcessLaunchPlan,
 } from "./platformProcess.ts";
-import { resolveWindowsComSpec } from "./platformEnvironment.ts";
+import { resolveWindowsComSpec, resolveWindowsTaskkillExecutable } from "./platformEnvironment.ts";
 
 import { trackProcessSpawn } from "./processSpawnOutcome.ts";
 export { didProcessFailToSpawn } from "./processSpawnOutcome.ts";
@@ -200,6 +200,54 @@ export function execShellCommandSync(
     shell: platform === "win32" ? resolveWindowsComSpec(env) : "/bin/sh",
     windowsHide: platform === "win32",
   });
+}
+
+export type TerminalKillSignal = "SIGTERM" | "SIGKILL";
+
+/**
+ * Roots a teardown must never signal: pid <= 1 (launchd/init), out-of-range
+ * values, and this process itself.
+ */
+function isSignalableOwnedPid(pid: number): boolean {
+  return Number.isSafeInteger(pid) && pid > 1 && pid <= 0x7fffffff && pid !== process.pid;
+}
+
+/**
+ * Signals an owned Windows process tree with `taskkill /T /F`, the only
+ * tree-wide signal Windows provides. It runs through this boundary rather than
+ * a shell `exec`, because a shell-wrapped `taskkill` flashes a console window
+ * under a GUI parent.
+ */
+function signalWindowsProcessTree(rootPid: number): void {
+  try {
+    execProcessFile(
+      resolveWindowsTaskkillExecutable(),
+      ["/pid", String(rootPid), "/T", "/F"],
+      { encoding: "utf8" },
+      () => undefined,
+    );
+  } catch {
+    // A tree that is already gone needs no second signal.
+  }
+}
+
+/**
+ * Signal one owned child the way the host platform can honor it. POSIX callers
+ * keep Node's direct `child.kill`; Windows routes through the tree boundary
+ * because an npm-installed CLI is a `.cmd` shim whose real process runs under
+ * cmd.exe, so signalling the wrapper leaves the command itself running.
+ */
+export function signalOwnedChildProcess(
+  child: { readonly pid?: number | undefined; kill(signal?: NodeJS.Signals): unknown },
+  signal: TerminalKillSignal,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (child.pid === undefined || !isSignalableOwnedPid(child.pid)) return;
+  if (platform === "win32") {
+    signalWindowsProcessTree(child.pid);
+    return;
+  }
+  child.kill(signal);
 }
 
 /** Callback-compatible execFile for SDK hooks that require that interface. */
