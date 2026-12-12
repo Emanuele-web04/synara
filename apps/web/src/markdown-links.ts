@@ -15,6 +15,7 @@ const RELATIVE_FILE_PATH_PATTERN = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+(?::\d
 const RELATIVE_FILE_NAME_PATTERN = /^[A-Za-z0-9._-]+\.[A-Za-z0-9_-]+(?::\d+){0,2}$/;
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+)?$/;
+const EMBEDDED_FILE_URI_PATTERN = /[\s,;]+file:/i;
 const POSIX_FILE_ROOT_PREFIXES = [
   "/Users/",
   "/home/",
@@ -66,6 +67,14 @@ function parseFileUrlHref(
   } catch {
     return null;
   }
+}
+
+// Models sometimes pack several file URIs into one markdown href
+// ("file:///a.ts,file:///b.ts" — separators seen: ",", space, "%20").
+// Keep the first URI's path so the link still resolves to a real file.
+function firstFileUriPath(path: string): string {
+  const match = EMBEDDED_FILE_URI_PATTERN.exec(path);
+  return match ? path.slice(0, match.index) : path;
 }
 
 // Encode literal filesystem names before Markdown treats percent/hash/query
@@ -290,7 +299,9 @@ export function resolveMarkdownFileLinkTarget(
     ? parseFileUrlHref(rawHref)
     : null;
   const source = fileUrlTarget ?? stripSearchAndHash(rawHref);
-  const decodedPath = fileUrlTarget ? source.path.trim() : safeDecode(source.path.trim());
+  const decodedPath = fileUrlTarget
+    ? firstFileUriPath(source.path.trim())
+    : safeDecode(source.path.trim());
   const decodedHash = safeDecode(source.hash.trim());
 
   if (decodedPath.length === 0) return null;

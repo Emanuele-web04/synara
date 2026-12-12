@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { createServer, type RequestListener } from "node:http";
+import { text } from "node:stream/consumers";
 import { generateKeyPair, SignJWT } from "jose";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkosApiConfig } from "../config";
 import { startFakeWorkos, type FakeWorkos } from "../testing/fakeWorkos";
 import {
@@ -547,21 +549,30 @@ describe("getUser", () => {
   });
 });
 
-/** The server's bound port, once it is actually listening. */
-function boundPort(server: import("node:http").Server): Promise<number> {
-  return new Promise((resolve, reject) => {
-    if (server.listening) {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("failed to bind"));
-      return resolve(address.port);
+async function testWorkosAuth(
+  timeouts: Pick<WorkosApiConfig, "workosRequestTimeoutMs" | "workosGrantTimeoutMs">,
+  onGrant?: RequestListener,
+) {
+  const server = createServer((request, response) => {
+    // Without a handler, accept the request but never answer it.
+    if (!onGrant) return;
+    // Local port probes must not count as attempts or consume a scripted response.
+    if (request.method !== "POST" || request.url !== "/user_management/authenticate") {
+      response.writeHead(404).end();
+      return;
     }
-    server.once("listening", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("failed to bind"));
-      resolve(address.port);
-    });
-    server.once("error", reject);
+    onGrant(request, response);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    server.closeAllConnections();
+    return server[Symbol.asyncDispose]();
   });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("failed to bind");
+  return createWorkosAuth(
+    workos.config({ ...timeouts, workosApiUrl: `http://127.0.0.1:${address.port}` }),
+  );
 }
 
 describe("request deadlines", () => {
@@ -570,29 +581,12 @@ describe("request deadlines", () => {
   // refusal of whatever credential it carried, and never a hang that pins
   // the request behind it.
   it("aborts a hung provider call at the deadline as a 504 provider fault", async () => {
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    // Accept and never answer.
-    app.all("*", () => new Promise<Response>(() => {}));
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          workosRequestTimeoutMs: 200,
-        }),
-      );
-
-      const caught = await auth.getUser("user_1").catch((error: unknown) => error);
-      expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
-      // The message must name only the path — no request fields, which on
-      // credential routes include the secret.
-      expect((caught as Error).message).toBe("WorkOS /user_management/users/user_1 timed out");
-    } finally {
-      server.close();
-    }
+    const auth = await testWorkosAuth({ workosRequestTimeoutMs: 200 });
+    const caught = await auth.getUser("user_1").catch((error: unknown) => error);
+    expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
+    // The message must name only the path — no request fields, which on
+    // credential routes include the secret.
+    expect((caught as Error).message).toBe("WorkOS /user_management/users/user_1 timed out");
   });
 
   // The grant deadline is the timeout-regression fix's backbone: a grant that
@@ -603,78 +597,46 @@ describe("request deadlines", () => {
     const { WORKOS_GRANT_TIMEOUT_MS, WORKOS_REQUEST_TIMEOUT_MS } = await import("./workos");
     expect(WORKOS_GRANT_TIMEOUT_MS).toBeGreaterThan(WORKOS_REQUEST_TIMEOUT_MS);
 
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    // The grant answers AFTER the (tiny) request deadline but inside the
-    // grant one — a slow-but-successful provider.
-    app.post("/user_management/authenticate", async (c) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const body = (await c.req.json()) as Record<string, unknown>;
-      // Ride the real fake for token minting: answer through it.
-      const upstream = await fetch(`${workos.origin}/user_management/authenticate`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return c.json((await upstream.json()) as object, upstream.status as 200);
+    const auth = await testWorkosAuth(
+      { workosRequestTimeoutMs: 100, workosGrantTimeoutMs: 5_000 },
+      async (request, response) => {
+        // Forward to the token fixture after the short request deadline.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const upstream = await fetch(`${workos.origin}/user_management/authenticate`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: await text(request),
+        });
+        response
+          .writeHead(upstream.status, { "content-type": "application/json" })
+          .end(await upstream.text());
+      },
+    );
+
+    workos.addUser({ email: "slow-grant@example.com" });
+    // Mint a live magic auth directly against the real fake.
+    await fetch(`${workos.origin}/user_management/magic_auth`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "slow-grant@example.com" }),
     });
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          // A request deadline the slow grant clearly exceeds…
-          workosRequestTimeoutMs: 100,
-          // …and a grant deadline it comfortably fits inside.
-          workosGrantTimeoutMs: 5_000,
-        }),
-      );
+    const live = workos.currentMagicAuth("slow-grant@example.com");
+    if (!live) throw new Error("no live magic auth");
 
-      workos.addUser({ email: "slow-grant@example.com" });
-      // Mint a live magic auth directly against the real fake.
-      await fetch(`${workos.origin}/user_management/magic_auth`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "slow-grant@example.com" }),
-      });
-      const live = workos.currentMagicAuth("slow-grant@example.com");
-      if (!live) throw new Error("no live magic auth");
-
-      const tokens = await auth.authenticateWithOtp({
-        email: "slow-grant@example.com",
-        code: live.code,
-      });
-      expect(tokens.user.email).toBe("slow-grant@example.com");
-    } finally {
-      server.close();
-    }
+    const tokens = await auth.authenticateWithOtp({
+      email: "slow-grant@example.com",
+      code: live.code,
+    });
+    expect(tokens.user.email).toBe("slow-grant@example.com");
   });
 
   it("still aborts a grant call that exceeds the grant deadline", async () => {
-    const { serve } = await import("@hono/node-server");
-    const { Hono } = await import("hono");
-    const app = new Hono();
-    app.all("*", () => new Promise<Response>(() => {}));
-    const server = serve({ fetch: app.fetch, port: 0 });
-    try {
-      const port = await boundPort(server as unknown as import("node:http").Server);
-      const auth = createWorkosAuth(
-        workos.config({
-          workosApiUrl: `http://127.0.0.1:${port}`,
-          workosRequestTimeoutMs: 50,
-          workosGrantTimeoutMs: 200,
-        }),
-      );
-      const caught = await auth
-        .authenticateWithOtp({ email: "hang@example.com", code: "123456" })
-        .catch((error: unknown) => error);
-      expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
-      expect((caught as Error).message).toBe("WorkOS /user_management/authenticate timed out");
-    } finally {
-      server.close();
-    }
+    const auth = await testWorkosAuth({ workosRequestTimeoutMs: 50, workosGrantTimeoutMs: 200 });
+    const caught = await auth
+      .authenticateWithOtp({ email: "hang@example.com", code: "123456" })
+      .catch((error: unknown) => error);
+    expect(caught).toMatchObject({ name: "IdentityProviderError", status: 504 });
+    expect((caught as Error).message).toBe("WorkOS /user_management/authenticate timed out");
   });
 });
 
@@ -704,23 +666,6 @@ it("revokes the verified session across refresh rotations without ending other s
 });
 
 describe("refreshTokens", () => {
-  async function withRefreshServer<A>(
-    respond: RequestListener,
-    exercise: (auth: ReturnType<typeof createWorkosAuth>) => Promise<A>,
-    options?: Pick<WorkosApiConfig, "workosGrantTimeoutMs">,
-  ): Promise<A> {
-    const server = createServer(respond).listen(0, "127.0.0.1");
-    try {
-      const port = await boundPort(server);
-      return await exercise(
-        createWorkosAuth(workos.config({ ...options, workosApiUrl: `http://127.0.0.1:${port}` })),
-      );
-    } finally {
-      server.close();
-      server.closeAllConnections();
-    }
-  }
-
   // A 2s budget fits three attempts (backoff 250ms, then 500ms) and not a
   // fourth (1s more), with jitter pinned to its midpoint.
   const SHORT_REFRESH_BUDGET = { workosGrantTimeoutMs: 2_000 };
@@ -731,11 +676,10 @@ describe("refreshTokens", () => {
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     });
     const startedAt = performance.now();
-    const error = await withRefreshServer(
-      respond,
-      (auth) => auth.refreshTokens({ refreshToken: "rt_test" }).catch((error: unknown) => error),
-      SHORT_REFRESH_BUDGET,
-    );
+    const auth = await testWorkosAuth(SHORT_REFRESH_BUDGET, respond);
+    const error = await auth
+      .refreshTokens({ refreshToken: "rt_test" })
+      .catch((error: unknown) => error);
     return {
       error,
       attempts: respond.mock.calls.length,
@@ -773,33 +717,24 @@ describe("refreshTokens", () => {
   it("backs off contention and replays the same request until WorkOS answers", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const requests: Array<{ body: string; at: number }> = [];
-    const tokens = await withRefreshServer(
-      (request, response) => {
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          requests.push({ body, at: performance.now() });
-          if (requests.length < 3) {
-            response
-              .writeHead(429, { "content-type": "application/json" })
-              .end(JSON.stringify({ message: "slow down" }));
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" }).end(
-            JSON.stringify({
-              access_token: "access_rotated",
-              refresh_token: "refresh_rotated",
-              user: { id: "user_1", email: "ada@example.com" },
-            }),
-          );
-        });
-      },
-      (auth) => auth.refreshTokens({ refreshToken: "refresh_initial" }),
-      SHORT_REFRESH_BUDGET,
-    );
+    const auth = await testWorkosAuth(SHORT_REFRESH_BUDGET, async (request, response) => {
+      const body = await text(request);
+      requests.push({ body, at: performance.now() });
+      if (requests.length < 3) {
+        response
+          .writeHead(429, { "content-type": "application/json" })
+          .end(JSON.stringify({ message: "slow down" }));
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          access_token: "access_rotated",
+          refresh_token: "refresh_rotated",
+          user: { id: "user_1", email: "ada@example.com" },
+        }),
+      );
+    });
+    const tokens = await auth.refreshTokens({ refreshToken: "refresh_initial" });
 
     expect(tokens).toMatchObject({
       accessToken: "access_rotated",
@@ -821,30 +756,25 @@ describe("refreshTokens", () => {
       user: { id: "user_1", email: "ada@example.com" },
       organization_id: "org_1",
     };
-    const tokens = await withRefreshServer(
-      (request, response) => {
-        let body = "";
-        request.setEncoding("utf8");
-        request.on("data", (chunk: string) => {
-          body += chunk;
-        });
-        request.on("end", () => {
-          requests.push(body);
-          if (!minted) {
-            minted = JSON.stringify(pair);
-            response.writeHead(200, { "content-type": "application/json" });
-            response.write(minted.slice(0, 8), () => response.destroy());
-            return;
-          }
-          if (body !== requests[0]) {
-            response.writeHead(400).end(JSON.stringify({ error: "invalid_grant" }));
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" }).end(minted);
-        });
-      },
-      (auth) => auth.refreshTokens({ refreshToken: "refresh_initial", organizationId: "org_1" }),
-    );
+    const auth = await testWorkosAuth({}, async (request, response) => {
+      const body = await text(request);
+      requests.push(body);
+      if (!minted) {
+        minted = JSON.stringify(pair);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.write(minted.slice(0, 8), () => response.destroy());
+        return;
+      }
+      if (body !== requests[0]) {
+        response.writeHead(400).end(JSON.stringify({ error: "invalid_grant" }));
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" }).end(minted);
+    });
+    const tokens = await auth.refreshTokens({
+      refreshToken: "refresh_initial",
+      organizationId: "org_1",
+    });
 
     expect(requests).toHaveLength(2);
     expect(tokens).toMatchObject({
@@ -859,16 +789,11 @@ describe("refreshTokens", () => {
       response.writeHead(200, { "content-type": "application/json" });
       response.write('{"access_token":');
     });
-    await withRefreshServer(
-      respond,
-      async (auth) => {
-        await expect(auth.refreshTokens({ refreshToken: "rt_test" })).rejects.toMatchObject({
-          name: "IdentityProviderError",
-          status: 504,
-        });
-      },
-      { workosGrantTimeoutMs: 500 },
-    );
+    const auth = await testWorkosAuth({ workosGrantTimeoutMs: 500 }, respond);
+    await expect(auth.refreshTokens({ refreshToken: "rt_test" })).rejects.toMatchObject({
+      name: "IdentityProviderError",
+      status: 504,
+    });
     expect(respond).toHaveBeenCalledTimes(1);
   });
 });

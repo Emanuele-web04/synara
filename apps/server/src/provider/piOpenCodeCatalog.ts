@@ -2,6 +2,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { outboundHttp, decodeOutboundJson } from "@synara/shared/outboundHttp";
 
+import { registerPiNativeCatalog } from "./piNativeCatalog.ts";
 import type { PiPackageImporter } from "./piSdkImports.ts";
 
 const CATALOG_URL = "https://pi.dev/api/models/providers/opencode";
@@ -156,9 +157,10 @@ export async function refreshPiOpenCodeCatalog(
         "@earendil-works/pi-ai/utils/model-operations",
       ),
     ]);
+    if (signal.aborted) return;
     const base = opencodeProvider();
     const otherModels = base.getAllModels?.().filter((model) => !isModelType(model, "chat")) ?? [];
-    runtime.registerNativeProvider({
+    await registerPiNativeCatalog(runtime, {
       ...base,
       getModels: () => resolvedModels,
       getAllModels: () => [...resolvedModels, ...otherModels],
@@ -172,7 +174,6 @@ export async function refreshPiOpenCodeCatalog(
         });
       },
     });
-    await runtime.refresh({ allowNetwork: false });
   } catch {
     // Offline, malformed, or unavailable public catalogs retain the SDK baseline.
   } finally {

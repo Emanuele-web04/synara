@@ -111,7 +111,7 @@ interface QueuedComposerRetryState {
 const QUEUED_COMPOSER_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 const retryStateByThreadId = new Map<ThreadId, QueuedComposerRetryState>();
 
-let drainStartCount = 0;
+const drainWatchers = new Set<symbol>();
 let stopDrainSubscriptions: (() => void) | null = null;
 let tickScheduled = false;
 let drainWakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -242,7 +242,8 @@ export function startQueuedComposerDrainWatcher(options?: {
   now?: () => number;
   assistantDeliveryMode?: AssistantDeliveryMode;
 }): () => void {
-  drainStartCount += 1;
+  const watcher = Symbol();
+  drainWatchers.add(watcher);
   if (options?.dispatch) {
     dispatchQueuedTurn = options.dispatch;
   }
@@ -252,7 +253,7 @@ export function startQueuedComposerDrainWatcher(options?: {
   if (options?.assistantDeliveryMode) {
     assistantDeliveryMode = options.assistantDeliveryMode;
   }
-  if (drainStartCount === 1) {
+  if (drainWatchers.size === 1) {
     const unsubscribeDrafts = useComposerDraftStore.subscribe((current, previous) => {
       if (!haveQueuedTurnsChanged(current.draftsByThreadId, previous.draftsByThreadId)) {
         return;
@@ -290,8 +291,7 @@ export function startQueuedComposerDrainWatcher(options?: {
     requestQueuedComposerDrainPass();
   }
   return () => {
-    drainStartCount = Math.max(0, drainStartCount - 1);
-    if (drainStartCount > 0) {
+    if (!drainWatchers.delete(watcher) || drainWatchers.size > 0) {
       return;
     }
     stopDrainSubscriptions?.();
@@ -307,11 +307,15 @@ export function startQueuedComposerDrainWatcher(options?: {
 }
 
 function requestQueuedComposerDrainPass(): void {
-  if (tickScheduled || !hasQueuedComposerDrainWork()) {
+  const owner = stopDrainSubscriptions;
+  if (!owner || tickScheduled || !hasQueuedComposerDrainWork()) {
     return;
   }
   tickScheduled = true;
   queueMicrotask(() => {
+    // A view release can outlive the app session. Its tick must neither send
+    // nor clear a new session's scheduled pass after a remount.
+    if (stopDrainSubscriptions !== owner) return;
     tickScheduled = false;
     void runQueuedComposerDrainPass();
   });
@@ -323,7 +327,7 @@ export function resetQueuedComposerDrainForTests(): void {
   steerGatesByThreadId.clear();
   awaitingTurnStartsByThreadId.clear();
   retryStateByThreadId.clear();
-  drainStartCount = 0;
+  drainWatchers.clear();
   stopDrainSubscriptions?.();
   stopDrainSubscriptions = null;
   if (drainWakeTimer !== null) {
