@@ -267,19 +267,21 @@ export async function disposeTemporaryThreadWithRetry(
     ...input,
     ...(pendingCreate ? { pendingCreate } : {}),
   });
-  if (
-    pendingCreate === undefined ||
-    firstAttempt.disposed ||
-    firstAttempt.reason !== "pending-create-timeout"
-  ) {
+  if (firstAttempt.disposed || firstAttempt.reason !== "pending-create-timeout") {
     return firstAttempt;
   }
-  await pendingCreate.then(
+  // The create the deadline cut off is not always the one read above: a send
+  // can start promotion while the terminal is closing, after that read. Without
+  // this second read the timeout has no consumer and the create that finally
+  // lands is never acted on.
+  const timedOutCreate = pendingCreate ?? readPendingThreadCreate(input.temporaryThreadId);
+  if (timedOutCreate === undefined) return firstAttempt;
+  await timedOutCreate.then(
     () => undefined,
     () => undefined,
   );
   input.disposingThreadIds.add(input.temporaryThreadId);
-  return disposeTemporaryThread({ ...input, pendingCreate });
+  return disposeTemporaryThread({ ...input, pendingCreate: timedOutCreate });
 }
 
 /** A cleanup that ends without disposing the thread leaves no other trace. */
@@ -287,10 +289,12 @@ function reportUnfinishedDisposal(
   temporaryThreadId: ThreadId,
   disposal: TemporaryThreadDisposal,
 ): void {
-  // Preserved is a decision, not a failure: the reader is still on the thread.
-  if (disposal.disposed || disposal.reason === "preserved") return;
-  // A thread that kept its temporary marker is disposed again when the reader
-  // leaves it; only a thread with no marker left has nothing coming back for it.
+  // A timed-out create is consumed by disposeTemporaryThreadWithRetry, and a
+  // preserved thread is a decision, not a failure: only a failed delete can
+  // leave a thread that nothing will dispose again.
+  if (disposal.disposed || disposal.reason !== "delete-failed") return;
+  // A reader still on the thread keeps its marker and leaving it disposes
+  // again; only a thread with no marker left has nothing coming back for it.
   if (useTemporaryThreadStore.getState().temporaryThreadIds[temporaryThreadId] === true) return;
   console.warn("[temporary-thread] Temporary thread disposal did not complete", {
     threadId: temporaryThreadId,

@@ -412,6 +412,44 @@ describe("useTemporaryThreadLifecycle", () => {
     }
   });
 
+  it("retries a create that started while the terminal was closing and missed the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const finishClose = gateTerminalClose();
+    try {
+      renderThread(threadId);
+      renderThread(nextThreadId);
+      expect(api.terminal.close).toHaveBeenCalledTimes(1);
+
+      // The send reaches thread creation while the terminal is closing, after
+      // the disposal read the in-flight record: only the retry can consume the
+      // deadline that this create now misses.
+      const create = startPromotion();
+      await finishClose();
+      await vi.advanceTimersByTimeAsync(TEMPORARY_THREAD_DECISION_TIMEOUT_MS);
+      expect(api.orchestration.dispatchCommand).not.toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      );
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)?.isTemporary).toBe(true);
+
+      create.acknowledge();
+      await expect(create.promotion).resolves.toBe("created");
+      for (let turn = 0; turn < 60; turn += 1) {
+        if (useComposerDraftStore.getState().getDraftThread(threadId) === null) break;
+        await Promise.resolve();
+      }
+
+      expect(api.orchestration.dispatchCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      );
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+      expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("cleans up the local draft without deleting an unconfirmed server thread", async () => {
     renderThread(threadId);
     const create = startPromotion();
