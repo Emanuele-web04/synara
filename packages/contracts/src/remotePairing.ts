@@ -62,6 +62,15 @@ export const SshHostAlias = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
 );
 
+/** A config alias, hostname or explicit OpenSSH user@host destination (no options or URI). */
+export const SshHostTarget = Schema.Union([
+  SshHostAlias,
+  Schema.String.check(
+    Schema.isMaxLength(128),
+    Schema.isPattern(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}@[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+  ),
+]);
+
 /** An OpenSSH alias with the destination `ssh -G` resolves for it. */
 export const SshHostEntry = Schema.Struct({
   alias: SshHostAlias,
@@ -85,11 +94,11 @@ export const SshProbeProblem = Schema.Literals([
 export type SshProbeProblem = typeof SshProbeProblem.Type;
 
 export const RemoteAccessRequest = Schema.Union([
-  Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostAlias }),
-  Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("add-ssh-host"), alias: SshHostTarget }),
+  Schema.Struct({ operation: Schema.Literal("probe-ssh-host"), alias: SshHostTarget }),
   /** Download (once) and copy this desktop's runtime to the host. Long-running; cancellable. */
-  Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostAlias }),
-  Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostAlias }),
+  Schema.Struct({ operation: Schema.Literal("copy-ssh-runtime"), alias: SshHostTarget }),
+  Schema.Struct({ operation: Schema.Literal("ssh-runtime-progress"), alias: SshHostTarget }),
   Schema.Struct({ operation: Schema.Literal("ssh-host-versions") }),
   /** Stop an SSH host's server and start this desktop's runtime version on it. */
   Schema.Struct({
@@ -99,8 +108,8 @@ export const RemoteAccessRequest = Schema.Union([
   }),
   Schema.Struct({
     operation: Schema.Literal("list-ssh-aliases"),
-    /** Resolve only these aliases (the hosts a settings card shows) instead of every one. */
-    only: Schema.optional(Schema.Array(SshHostAlias)),
+    /** Resolve only configured aliases in this list of saved targets. */
+    only: Schema.optional(Schema.Array(SshHostTarget)),
   }),
   Schema.Struct({
     operation: Schema.Literal("revoke-account-sessions"),
