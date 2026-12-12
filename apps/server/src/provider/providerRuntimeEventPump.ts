@@ -13,6 +13,7 @@ import { Cause, Effect, Stream } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { reportReliabilityIssue } from "../reliability";
 
+import { normalizeOptionalRuntimeDetail } from "./providerRuntimeEventDetail.ts";
 import type {
   ProviderRuntimeEventPumpHealth,
   ProviderRuntimeEventPumpStatus,
@@ -237,11 +238,12 @@ export function runProviderRuntimeEventPump<R>(
     });
 
   const processEventReliably = (
-    event: ProviderRuntimeEvent,
+    rawEvent: ProviderRuntimeEvent,
     attempt = 1,
   ): Effect.Effect<void, never, R> =>
-    Effect.suspend(() =>
-      options.processEvent(event).pipe(
+    Effect.suspend(() => {
+      const event = normalizeOptionalRuntimeDetail(rawEvent);
+      return options.processEvent(event).pipe(
         Effect.tap(() =>
           Effect.suspend(() => {
             lastEventAt = event.createdAt;
@@ -307,8 +309,8 @@ export function runProviderRuntimeEventPump<R>(
             Effect.andThen(processEventReliably(event, attempt + 1)),
           );
         }),
-      ),
-    );
+      );
+    });
 
   const runStreamOnce = () => {
     if (options.batchAssistantText !== true) {

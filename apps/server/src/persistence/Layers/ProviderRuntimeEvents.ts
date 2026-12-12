@@ -2,6 +2,7 @@ import { NonNegativeInt, ProviderRuntimeEvent } from "@synara/contracts";
 import { Effect, Layer, Schema } from "effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
+import { normalizeOptionalRuntimeDetail } from "../../provider/providerRuntimeEventDetail.ts";
 import { stripDiagnosticImages } from "../../provider/stripDiagnosticImages.ts";
 import {
   PersistenceDecodeError,
@@ -96,7 +97,7 @@ export const shrinkRuntimeEventStrings = (value: unknown): unknown => {
 
 const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
   Effect.gen(function* () {
-    event = stripDiagnosticImages(event) as ProviderRuntimeEvent;
+    event = normalizeOptionalRuntimeDetail(stripDiagnosticImages(event) as ProviderRuntimeEvent);
     const eventJson = yield* encodeEvent(event).pipe(
       Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.encode")),
     );
@@ -109,9 +110,14 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
     // the live item in quarantine. The raw payload is replaced by a forensics
     // marker (its own copy of the tool output would otherwise re-blow the
     // budget), while source/method/messageType survive for diagnostics.
-    const compactedEvent = {
+    // A valid detail can end in whitespace when cut at the byte budget.
+    const compactedEvent = normalizeOptionalRuntimeDetail({
       ...event,
-      payload: shrinkRuntimeEventStrings(event.payload),
+      // Never turn distinct approvals into the same command during replay.
+      payload:
+        event.type === "request.opened"
+          ? { ...event.payload, detail: shrinkRuntimeEventStrings(event.payload.detail) }
+          : shrinkRuntimeEventStrings(event.payload),
       ...(event.raw !== undefined
         ? {
             raw: {
@@ -128,7 +134,7 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
             },
           }
         : {}),
-    } as ProviderRuntimeEvent;
+    } as ProviderRuntimeEvent);
     const compactedJson = yield* encodeEvent(compactedEvent).pipe(
       Effect.mapError(toPersistenceDecodeError("ProviderRuntimeEvent.append.compact")),
     );
