@@ -28,6 +28,7 @@ export type LocalTranscriptionErrorCode =
   | "model-not-ready"
   | "busy"
   | "cancelled"
+  | "timeout"
   | "engine-crashed"
   | "empty-transcript";
 
@@ -448,11 +449,14 @@ export class LocalTranscription {
     } catch (error) {
       if (signal.aborted || (error as { code?: unknown } | null)?.code === "cancelled") {
         await this.closeTranscriber();
-        throw new LocalTranscriptionError(
-          "cancelled",
-          signal.reason === timeoutError ? timeoutError.message : "Dictation was cancelled.",
-          { cause: error },
-        );
+        // Our own watchdog is not the caller cancelling: only a timeout carries
+        // its reason, so the caller can fall back or report it honestly.
+        if (signal.reason === timeoutError) {
+          throw new LocalTranscriptionError("timeout", timeoutError.message, { cause: error });
+        }
+        throw new LocalTranscriptionError("cancelled", "Dictation was cancelled.", {
+          cause: error,
+        });
       }
       throw this.toTranscriptionError(error);
     } finally {

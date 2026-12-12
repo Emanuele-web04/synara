@@ -273,6 +273,32 @@ describe("transcription", () => {
     await expect(pending).rejects.toMatchObject({ code: "cancelled" });
   });
 
+  it("reports a timed-out clip as a timeout, not as a cancellation", async () => {
+    const transcriber = fakeTranscriber(
+      (_audio, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+            once: true,
+          });
+        }),
+    );
+    const local = new StubTranscription(
+      {
+        stateDirectory: root,
+        enginePath,
+        transcribeTimeoutMs: 10,
+        transcriberFactory: async () => transcriber,
+      },
+      status([{}]),
+    );
+    await expect(
+      local.transcribe(new Uint8Array(44), { model: "parakeet_unified_en", language: "en" }),
+    ).rejects.toMatchObject({
+      code: "timeout",
+      message: "Local transcription timed out.",
+    });
+  });
+
   it("treats a dead helper as a crash so the next clip reloads the model", async () => {
     const transcriber = fakeTranscriber(async () => {
       throw Object.assign(new Error("Embedded HEX exited (1)"), { code: "service-exited" });

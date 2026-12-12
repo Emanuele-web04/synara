@@ -233,6 +233,8 @@ function describeLocalFailure(code: string): string {
       return "Another dictation is still running.";
     case "cancelled":
       return "Dictation was cancelled.";
+    case "timeout":
+      return "The on-device dictation engine took too long to finish. Record a shorter clip, or switch Settings › Chats › Dictation to cloud.";
     default:
       return "On-device dictation failed. Record again, or switch Settings › Chats › Dictation to cloud.";
   }

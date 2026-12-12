@@ -256,6 +256,7 @@ describe("transcribeVoiceLocally", () => {
     "model-not-ready",
     "busy",
     "cancelled",
+    "timeout",
     "model-missing",
     "engine-unavailable",
     "engine-crashed",
@@ -307,6 +308,40 @@ describe("transcribeVoiceLocally", () => {
       ).rejects.toBeInstanceOf(LocalVoiceUnavailableError);
     },
   );
+
+  // A timeout is the engine giving up, not the user changing their mind: the
+  // opted-in fallback still applies, and on-device still says what happened.
+  it("falls back when the on-device engine times out", async () => {
+    const { engine, transcribe } = fakeEngine({
+      error: new LocalTranscriptionError("timeout", "Local transcription timed out."),
+    });
+    await expect(
+      transcribeVoiceLocally({
+        wav: new Uint8Array(96),
+        stateDirectory,
+        settings: { voice: voiceSettings() },
+        overrides: overrides(engine),
+      }),
+    ).resolves.toEqual({ outcome: "fallback", reason: "on-device-timeout" });
+    expect(transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a timed-out clip on-device without calling it a cancellation", async () => {
+    const { engine, transcribe } = fakeEngine({
+      error: new LocalTranscriptionError("timeout", "Local transcription timed out."),
+    });
+    const failure = await transcribeVoiceLocally({
+      wav: new Uint8Array(96),
+      stateDirectory,
+      settings: { voice: voiceSettings({ engine: "on-device" }) },
+      overrides: overrides(engine),
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(LocalVoiceUnavailableError);
+    expect((failure as Error).message).toBe(
+      "The on-device dictation engine took too long to finish. Record a shorter clip, or switch Settings › Chats › Dictation to cloud.",
+    );
+    expect(transcribe).toHaveBeenCalledTimes(1);
+  });
 
   it("rejects already-cancelled audio before selecting even an explicit cloud engine", async () => {
     await expect(
