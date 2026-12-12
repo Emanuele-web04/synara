@@ -963,14 +963,14 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
         transport,
         "token-1",
         toolCallBody(RUN_CODE_TOOL_NAME, {
-          code: 'for (let i = 0; i < 25; i++) await tools.call("synara_read_thread", {});',
+          code: 'for (let i = 0; i < 65; i++) await tools.call("synara_read_thread", {});',
         }),
       );
       assert.include(
         JSON.stringify(limited.body),
-        "A program can make at most 24 searches and calls.",
+        "A program can make at most 64 searches and calls.",
       );
-      assert.equal(calls, 25);
+      assert.equal(calls, 65);
     }),
   );
 

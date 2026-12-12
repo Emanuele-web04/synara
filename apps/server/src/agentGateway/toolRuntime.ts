@@ -57,6 +57,8 @@ export interface ToolContext {
   readonly callerCapabilities: ReadonlySet<AgentGatewayCapability>;
   readonly callerTurnId: string | null;
   readonly assertCallerTurnActive: () => Effect.Effect<void, GatewayToolError>;
+  /** Only the host's bounded consent gates can park a running agent program. */
+  readonly onApprovalWait?: (decision: Promise<unknown>) => void;
   readonly jsonRpcRequestId: JsonRpcId;
 }
 

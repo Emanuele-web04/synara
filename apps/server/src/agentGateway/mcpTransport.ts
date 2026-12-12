@@ -233,6 +233,7 @@ export function makeAgentGatewayMcpTransport(input: {
   const handleRequest = (
     request: JsonRpcRequest,
     context: Omit<ToolContext, "jsonRpcRequestId">,
+    onOperation?: (tool: string, failed: boolean) => void,
   ): Effect.Effect<McpJsonRpcResponse, unknown> =>
     Effect.gen(function* () {
       switch (request.method) {
@@ -298,6 +299,8 @@ export function makeAgentGatewayMcpTransport(input: {
             if (authorityError !== null) {
               return jsonRpcResult(request.id, gatewayToolErrorResult(authorityError));
             }
+            // Ordered by invocation, bounded by the interpreter's call limit.
+            const toolCalls: Array<{ tool: string; status: "failed" | "completed" }> = [];
             const result = yield* executeGatewayCode({
               code: asRecord(request.params.arguments)?.code,
               find: (query, field) =>
@@ -306,7 +309,7 @@ export function makeAgentGatewayMcpTransport(input: {
                   if (stillActive !== null) return gatewayToolErrorResult(stillActive);
                   return yield* findTools({ query, field }, context);
                 }),
-              invoke: (name, args, sequence) =>
+              invoke: (name, args, sequence, onApprovalWait) =>
                 Effect.gen(function* () {
                   // Nested calls must reach the same capability denial and audit hooks as
                   // direct requests. Transport entry points cannot call themselves.
@@ -323,7 +326,12 @@ export function makeAgentGatewayMcpTransport(input: {
                       id: JSON.stringify([request.id, "code-mode", sequence]),
                       params: { name, arguments: args },
                     },
-                    context,
+                    { ...context, onApprovalWait },
+                    (tool, failed) => {
+                      if (tool.length <= 128) {
+                        toolCalls[sequence - 1] = { tool, status: failed ? "failed" : "completed" };
+                      }
+                    },
                   );
                   const error = asRecord(dispatched.error);
                   return error
@@ -331,6 +339,13 @@ export function makeAgentGatewayMcpTransport(input: {
                     : (dispatched.result as McpToolCallResult);
                 }),
             });
+            // Pi preserves MCP metadata in its tool details, outside model-facing content.
+            if (context.callerProvider === "pi" && toolCalls.length > 0) {
+              return jsonRpcResult(request.id, {
+                ...result,
+                _meta: { toolCalls: toolCalls.filter(Boolean) },
+              });
+            }
             return jsonRpcResult(request.id, result);
           }
           // Direct calls keep the same authorization and audit path.
@@ -460,6 +475,8 @@ export function makeAgentGatewayMcpTransport(input: {
           const result = yield* Effect.suspend(() => tool.handler(args, invocationContext)).pipe(
             Effect.catchDefect((defect) => Effect.succeed(mcpToolResultError(errorText(defect)))),
           );
+          // Use only catalog names after all permission and visibility checks pass.
+          onOperation?.(tool.definition.name, result.isError === true);
           return jsonRpcResult(request.id, result);
         }
         default:

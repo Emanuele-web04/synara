@@ -1344,6 +1344,23 @@ function toolLifecycleData(input: {
     ...(input.isError !== undefined ? { isError: input.isError } : {}),
   };
 
+  // Only completed gateway results carry dispatch evidence. Never infer calls
+  // from program text, tool arguments or model-facing output.
+  if (toolName === RUN_CODE_TOOL_NAME && input.result !== undefined) {
+    const calls = toolRecord(outputDetails?._meta)?.toolCalls;
+    if (Array.isArray(calls)) {
+      const toolCalls = calls.flatMap((call) =>
+        isRecord(call) &&
+        typeof call.tool === "string" &&
+        /^[A-Za-z0-9_.-]{1,128}$/u.test(call.tool) &&
+        (call.status === "completed" || call.status === "failed")
+          ? [{ tool: call.tool, status: call.status }]
+          : [],
+      );
+      if (toolCalls.length > 0) base.toolCalls = toolCalls;
+    }
+  }
+
   switch (toolName) {
     case "bash":
       return {

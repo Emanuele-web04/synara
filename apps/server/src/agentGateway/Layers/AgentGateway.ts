@@ -179,7 +179,7 @@ const providerInstanceAvailability = (
 // tool definition, so repeating the full policy here adds tens of thousands of
 // context characters per round without adding authority or safety.
 const AGENT_GATEWAY_INSTRUCTIONS =
-  "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_* only for Synara's shared in-app browser runtime; follow the provider-delivered <synara_host_context> for full policy.";
+  "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_* only for Synara's shared in-app browser. Follow <synara_host_context>.";
 
 function readThreadGoalArg(args: Record<string, unknown>): string {
   if (!("goal" in args)) {
@@ -1667,10 +1667,11 @@ export const makeAgentGateway = Effect.gen(function* () {
         signal,
         publish: publishComputerApproval(name, args, context, scope),
       };
-      const approved = scope
-        ? await computerApprovalGate.requestTask(request, scope)
-        : await computerApprovalGate.request(request);
-      if (!approved) return false;
+      const decision = scope
+        ? computerApprovalGate.requestTask(request, scope)
+        : computerApprovalGate.request(request);
+      context.onApprovalWait?.(decision);
+      if (!(await decision)) return false;
     }
     if (!deviceTool) {
       await Effect.runPromise(

@@ -180,6 +180,7 @@ export function makeAgentGatewaySecretTools(
               useSecret: (token, operationSignal) =>
                 readGitHubIssue({ owner, repo, issueNumber }, token, operationSignal),
               timeoutMs,
+              onApprovalWait: context.onApprovalWait,
               signal,
               publish: (requestId) =>
                 Effect.runPromise(

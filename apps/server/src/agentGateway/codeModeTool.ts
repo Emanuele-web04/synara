@@ -12,12 +12,12 @@ export const RUN_CODE_TOOL_NAME = "synara_run_code";
 const MAX_PROGRAM_BYTES = 16 * 1024;
 const MAX_TOOL_RESULT_BYTES = 128 * 1024;
 const MAX_REPLY_BYTES = 8 * 1024;
-const MAX_TOOL_CALLS = 24;
+const MAX_TOOL_CALLS = 64;
 
 export const RUN_CODE_TOOL_DEFINITION: McpToolDefinition = {
   name: RUN_CODE_TOOL_NAME,
   description:
-    "Run JavaScript with Synara permissions. await tools.find(query, field?) searches by purpose, exact name for schema, or field for one argument. await tools.call(name, args) runs a tool. Inspect {ok, value, error?, images?}. Return compact JSON. To share screenshots, return the call result or its images metadata. Max 24 searches and calls combined, 8 KiB text output. Console output is omitted.",
+    "Run JavaScript with Synara permissions. await tools.find(query, field?) searches by purpose, exact name for schema, or field for one argument. await tools.call(name, args) runs a tool. Inspect {ok, value, error?, images?}. Return compact JSON. To share screenshots, return the call result or its images metadata. Max 64 searches and calls combined, 8 KiB text output. For long computer sequences, set include_screenshot:false on supported actions and verify with fresh state. Stop on failure. Console output is omitted.",
   _meta: { "anthropic/alwaysLoad": true },
   inputSchema: {
     type: "object",
@@ -135,6 +135,7 @@ export function executeGatewayCode(input: {
     name: string,
     args: Record<string, unknown>,
     sequence: number,
+    onApprovalWait: (decision: Promise<unknown>) => void,
   ) => Effect.Effect<McpToolCallResult, unknown>;
 }): Effect.Effect<McpToolCallResult> {
   const code = input.code;
@@ -145,33 +146,67 @@ export function executeGatewayCode(input: {
     return Effect.succeed(mcpToolResultError("Program exceeded 16 KiB."));
   }
 
-  const runProgram = (pendingCalls: Set<Promise<McpToolCallResult>>, cleanupSignal: AbortSignal) =>
+  const runProgram = (pendingCalls: Set<Promise<McpToolCallResult>>, cleanup: AbortController) =>
     Effect.tryPromise({
       try: async (signal) => {
         const { Host, Runtime } = await import("psychoscript");
         signal.throwIfAborted();
+        const programSignal = AbortSignal.any([signal, cleanup.signal]);
         let calls = 0;
+        // A suspension saves only the VM. Each in-flight tool keeps its original
+        // promise and cancellation scope, even when the VM resumes several times.
+        const results = new Map<string, Promise<unknown>>();
+        const approvals = new Set<Promise<void>>();
+        let active: ReturnType<ReturnType<typeof Runtime.make>["program"]>;
+        let pauseScheduled = false;
+        const parkIfWaiting = () => {
+          if (pauseScheduled || approvals.size === 0) return;
+          pauseScheduled = true;
+          // Let already-granted decisions and other completed calls settle first.
+          setImmediate(() => {
+            pauseScheduled = false;
+            if (
+              programSignal.aborted ||
+              approvals.size === 0 ||
+              approvals.size !== pendingCalls.size
+            )
+              return;
+            // Oversized or unsavable programs retain the ordinary deadline.
+            void active.suspend({ maxBytes: 4 * 1024 * 1024 }).catch(() => undefined);
+          });
+        };
+        const onApprovalWait = (decision: Promise<unknown>) => {
+          const finish = () => {
+            approvals.delete(done);
+          };
+          const done = decision.then(finish, finish);
+          approvals.add(done);
+          parkIfWaiting();
+        };
         const images: ProgramImages = { byId: new Map(), bytes: 0 };
-        const dispatch = async (
-          hostSignal: AbortSignal,
+        const dispatch = (
+          hostSignal: AbortSignal | undefined,
           request: (sequence: number) => Effect.Effect<McpToolCallResult, unknown>,
         ) => {
           if (calls >= MAX_TOOL_CALLS) {
             throw Host.fail(
               "ToolCallLimit",
-              "A program can make at most 24 searches and calls.",
+              "A program can make at most 64 searches and calls.",
               [],
             );
           }
-          const callSignal = AbortSignal.any([signal, hostSignal, cleanupSignal]);
+          const callSignal = hostSignal
+            ? AbortSignal.any([programSignal, hostSignal])
+            : programSignal;
           callSignal.throwIfAborted();
           const pending = Effect.runPromise(request(++calls), { signal: callSignal });
           pendingCalls.add(pending);
-          try {
-            return prepareToolValue(await pending, images);
-          } finally {
-            pendingCalls.delete(pending);
-          }
+          return pending
+            .then((result) => prepareToolValue(result, images))
+            .finally(() => {
+              pendingCalls.delete(pending);
+              parkIfWaiting();
+            });
         };
         const ignoreConsole = Host.fn(() => null);
         const runtime = Runtime.make({
@@ -198,8 +233,8 @@ export function executeGatewayCode(input: {
                 },
                 { type: "async", idempotent: false },
               ),
-              call: Host.fn(
-                async ([name, args], call) => {
+              call: Host.durableFn<string>({
+                start: ([name, args], call) => {
                   if (
                     typeof name !== "string" ||
                     !name ||
@@ -209,23 +244,44 @@ export function executeGatewayCode(input: {
                   ) {
                     throw Host.fail("BadArguments", "Use tools.call(name, { ...arguments }).", []);
                   }
-                  return dispatch(call.signal, (sequence) =>
-                    input.invoke(name, args as Record<string, unknown>, sequence),
+                  const result = dispatch(undefined, (sequence) =>
+                    input.invoke(name, args as Record<string, unknown>, sequence, onApprovalWait),
                   );
+                  results.set(call.key, result);
+                  return call.key;
                 },
-                { type: "async", idempotent: false },
-              ),
+                wait: (key) => results.get(key),
+                cancel: () => cleanup.abort(),
+              }),
             },
           }),
         });
         const program = runtime.compile(code);
         if (!program.ok) return mcpToolResultError(program.error.message.slice(0, 1024));
 
-        const outcome = await runtime.program(program.value).run({ signal });
+        active = runtime.program(program.value);
+        let outcome = await active.run({ signal });
+        while (outcome.ok === "suspended") {
+          // The snapshot carries the elapsed part of the original 60s budget.
+          if (approvals.size > 0 && approvals.size === pendingCalls.size) {
+            const stopped = Promise.withResolvers<void>();
+            const wake = () => stopped.resolve();
+            programSignal.addEventListener("abort", wake, { once: true });
+            try {
+              programSignal.throwIfAborted();
+              await Promise.race([...approvals, stopped.promise]);
+            } finally {
+              programSignal.removeEventListener("abort", wake);
+            }
+          }
+          programSignal.throwIfAborted();
+          active = runtime.resume(outcome.state);
+          outcome = await active.run({ signal });
+        }
         if (outcome.ok === true) {
           return compactCodeModeReply({ value: outcome.value ?? null }, images.byId);
         }
-        const error = outcome.ok === "suspended" ? "Program interrupted." : outcome.error.message;
+        const error = outcome.error.message;
         return mcpToolResultError(
           error.slice(0, 1024) +
             (calls > 0
@@ -238,7 +294,7 @@ export function executeGatewayCode(input: {
   return Effect.suspend(() => {
     const pendingCalls = new Set<Promise<McpToolCallResult>>();
     const cleanup = new AbortController();
-    return runProgram(pendingCalls, cleanup.signal).pipe(
+    return runProgram(pendingCalls, cleanup).pipe(
       // The interpreter is promise-based. Keep the gateway's turn-drain
       // barrier open until the Effect fibers behind those promises settle.
       Effect.ensuring(
