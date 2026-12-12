@@ -83,7 +83,7 @@ to ChatGPT.
   outcome and the cloud response carries `fallbackReason`
   (`on-device-<code>`), so a fallback is never silent.
 - One helper stays alive across clips and keeps the model resident; it restarts
-  only when the model, language, or vocabulary changes. A crash is reported as a
+  only when the model, language, vocabulary, or vocabulary boost changes. A crash is reported as a
   failed dictation (and re-prepared on the next clip) rather than silently
   uploading audio the user expected to stay local.
 
@@ -103,7 +103,10 @@ Server-backed, so they apply to the host that transcribes:
 Vocabulary is written to `<stateDir>/hex/settings.json` before the helper
 starts, because Hex reads it once at startup and biases Parakeet through
 `transcription_bias` and Whisper/Qwen through `transcription_prompt`. Editing the
-list restarts the helper on the next clip. Nano does not support vocabulary hints.
+list restarts the helper on the next clip. Nano does not support vocabulary hints,
+so Settings › Chats › Dictation hides the vocabulary list and its boost strength
+while Nano is selected. **Vocabulary boost** picks one of `off`, `light`,
+`normal` (the default), and `strong`.
 
 Mic permission stays where it already was: `getUserMedia` in
 `apps/web/src/lib/voiceRecorder.ts` prompts on the first recording and reports a

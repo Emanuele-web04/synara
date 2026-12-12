@@ -397,6 +397,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:dictationVocabularyDescription",
   },
   {
+    target: "setting-dictation-vocabulary-boost",
+    section: "behavior",
+    title: "settings:dictationVocabularyBoost",
+    description: "settings:dictationVocabularyBoostDescription",
+  },
+  {
     target: "setting-delete-worktree-on-archive",
     section: "worktrees",
     title: "settings:deleteWorktreeOnArchive",

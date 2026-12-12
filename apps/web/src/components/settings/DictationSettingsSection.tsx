@@ -10,7 +10,11 @@ import {
   findHexModel,
   recommendHexModel,
 } from "@synara/hex-stt/modelCatalog";
-import { formatVocabularyText, parseVocabularyText } from "@synara/hex-stt/vocabulary";
+import {
+  VOCABULARY_BOOSTS,
+  formatVocabularyText,
+  parseVocabularyText,
+} from "@synara/hex-stt/vocabulary";
 import { useEffect, useState } from "react";
 
 import { type AppSettingsBinding, useGlobalDictationEnabled } from "~/appSettings";
@@ -346,16 +350,48 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
       />
 
       {!nanoSelected && (
-        <SettingsRow
-          id="setting-dictation-vocabulary"
-          title="settings:dictationVocabulary"
-          description="settings:dictationVocabularyDescription"
-        >
-          <VocabularyEditor
-            voice={voice}
-            onSave={(entries) => updateVoice({ vocabulary: [...entries] })}
+        <>
+          <SettingsRow
+            id="setting-dictation-vocabulary"
+            title="settings:dictationVocabulary"
+            description="settings:dictationVocabularyDescription"
+          >
+            <VocabularyEditor
+              voice={voice}
+              onSave={(entries) => updateVoice({ vocabulary: [...entries] })}
+            />
+          </SettingsRow>
+          <SettingsRow
+            id="setting-dictation-vocabulary-boost"
+            title="settings:dictationVocabularyBoost"
+            description="settings:dictationVocabularyBoostDescription"
+            resetAction={
+              voice.vocabularyBoost !== DEFAULT_VOICE.vocabularyBoost ? (
+                <SettingResetButton
+                  label={t("settings:dictationVocabularyBoost")}
+                  onClick={() => updateVoice({ vocabularyBoost: DEFAULT_VOICE.vocabularyBoost })}
+                />
+              ) : null
+            }
+            control={
+              <SettingsSelectControl
+                value={voice.vocabularyBoost}
+                onValueChange={(value) => {
+                  const next = VOCABULARY_BOOSTS.find((boost) => boost === value);
+                  if (next) updateVoice({ vocabularyBoost: next });
+                }}
+                ariaLabel={t("settings:dictationVocabularyBoost")}
+                valueContent={t(`settings:dictationVocabularyBoost_${voice.vocabularyBoost}`)}
+              >
+                {VOCABULARY_BOOSTS.map((boost) => (
+                  <SelectItem hideIndicator key={boost} value={boost}>
+                    {t(`settings:dictationVocabularyBoost_${boost}`)}
+                  </SelectItem>
+                ))}
+              </SettingsSelectControl>
+            }
           />
-        </SettingsRow>
+        </>
       )}
     </SettingsSection>
   );
