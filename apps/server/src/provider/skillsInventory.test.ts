@@ -196,6 +196,27 @@ describe("buildSkillsInventory", () => {
     expect(entry?.disabled).toBe(true);
   });
 
+  it("reports a stale disabled name once per scope that still holds it", async () => {
+    await writeSkill(path.join(synaraBaseDir, "skills", "known"), "known", "Global");
+
+    const inventory = await buildSkillsInventory({
+      cwd,
+      homeDir,
+      synaraBaseDir,
+      disabled: { global: ["gone-global"], project: ["gone-project", "known"] },
+    });
+
+    const stale = inventory.diagnostics.filter((issue) => issue.code === "stale-disabled");
+    expect(stale.map((issue) => issue.skillName).toSorted()).toEqual([
+      "gone-global",
+      "gone-project",
+    ]);
+    expect(stale.map((issue) => issue.message)).toEqual([
+      "This skill is disabled everywhere but no longer exists on disk.",
+      "This skill is disabled in this project but no longer exists on disk.",
+    ]);
+  });
+
   it("marks a symlinked provider skill without following it into the inventory path", async () => {
     const realDirectory = path.join(root, "linked", "linked-skill");
     await writeSkill(realDirectory, "linked-skill", "Linked");

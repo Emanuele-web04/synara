@@ -260,37 +260,26 @@ describe("buildSkillManagerView", () => {
     expect(view.counts.total).toBe(1);
   });
 
-  it("merges split inventory rows for one skill name", () => {
-    const first = copy({ name: "dup", id: "dup-a", origin: "codex" });
-    const second = copy({ name: "dup", id: "dup-b", origin: "claude", active: false });
-    const built = inventory({
-      entries: [
-        entry({ key: "dup", name: "dup", copies: [first] }),
-        entry({ key: "dup-again", name: "dup", copies: [second] }),
-      ],
-    });
-
-    const view = buildSkillManagerView(built, { query: "", scope: "global" });
-    expect(view.entries).toHaveLength(1);
-    expect(view.entries[0]?.copies.map((item) => item.id)).toEqual(["dup-a", "dup-b"]);
-    expect(view.counts.copies).toBe(2);
-  });
-
-  it("includes stale disabled names in diagnostics and issue count", () => {
+  it("reports the server's diagnostics without re-deriving them", () => {
+    const stale = {
+      code: "stale-disabled" as const,
+      severity: "info" as const,
+      message: "This skill is disabled everywhere but no longer exists on disk.",
+      skillName: "gone-global",
+    };
     const built = inventory({
       entries: [entry({ name: "known", copies: [copy({ name: "known" })] })],
-      disabled: { global: ["known", "gone-global"], project: ["gone-project"] },
+      disabled: { global: ["gone-global"], project: [] },
+      diagnostics: [stale],
     });
 
     const view = buildSkillManagerView(built, { query: "", scope: "global" });
-    expect(view.diagnostics.filter((issue) => issue.code === "stale-disabled")).toHaveLength(2);
-    expect(view.counts.issues).toBe(2);
-
-    const summary = buildSkillIssueSummary(built);
-    expect(summary).toContainEqual({
+    expect(view.diagnostics.filter((issue) => issue.code === "stale-disabled")).toEqual([stale]);
+    expect(view.counts.issues).toBe(1);
+    expect(buildSkillIssueSummary(built)).toContainEqual({
       code: "stale-disabled",
       label: "Disabled skill no longer exists",
-      count: 2,
+      count: 1,
       paths: [],
     });
   });

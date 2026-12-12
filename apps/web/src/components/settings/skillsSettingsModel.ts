@@ -366,30 +366,6 @@ function issueLocationKey(issue: SkillIssue): string {
   return `message:${issue.code}:${issue.message}`;
 }
 
-function staleDisabledIssues(inventory: SkillInventoryResult): SkillIssue[] {
-  const knownNames = new Set(inventory.entries.map((entry) => settingsSkillNameKey(entry.name)));
-  const reportedNames = new Set(
-    inventory.diagnostics
-      .filter((issue) => issue.code === "stale-disabled" && issue.skillName)
-      .map((issue) => settingsSkillNameKey(issue.skillName!)),
-  );
-  const issues: SkillIssue[] = [];
-  for (const scope of ["global", "project"] as const) {
-    for (const name of inventory.disabled[scope]) {
-      const trimmed = name.trim();
-      const key = settingsSkillNameKey(trimmed);
-      if (!trimmed || knownNames.has(key) || reportedNames.has(key)) continue;
-      issues.push({
-        code: "stale-disabled",
-        severity: "warning",
-        message: `Disabled skill "${trimmed}" no longer exists in the ${scope} scope.`,
-        skillName: trimmed,
-      });
-    }
-  }
-  return issues;
-}
-
 export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIssueSummaryItem[] {
   const allIssues = dedupeIssues([
     ...inventory.diagnostics,
@@ -397,7 +373,6 @@ export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIs
       ...entry.issues,
       ...entry.copies.flatMap((c) => c.issues),
     ]),
-    ...staleDisabledIssues(inventory),
   ]);
 
   const groups = new Map<SkillIssueCode, SkillIssue[]>();
@@ -418,46 +393,6 @@ export function buildSkillIssueSummary(inventory: SkillInventoryResult): SkillIs
         (rightSeverity ? SKILL_ISSUE_SEVERITY_RANK[rightSeverity] : 9);
       return severityDelta || right.count - left.count || left.code.localeCompare(right.code);
     });
-}
-
-function dedupeCopies(copies: ReadonlyArray<SkillCopy>): SkillCopy[] {
-  const seen = new Set<string>();
-  const result: SkillCopy[] = [];
-  for (const copy of copies) {
-    const identity = `${copy.id}\u0000${copy.path}`;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
-    result.push(copy);
-  }
-  return result;
-}
-
-// The server already groups copies by name; merge only when a split row shows up
-// so the manager never renders the same skill twice.
-function mergeInventoryEntries(entries: ReadonlyArray<SkillEntry>): SkillEntry[] {
-  const byName = new Map<string, SkillEntry>();
-  for (const entry of entries) {
-    const key = settingsSkillNameKey(entry.name);
-    const existing = byName.get(key);
-    if (!existing) {
-      byName.set(key, entry);
-      continue;
-    }
-    const displayName = existing.displayName ?? entry.displayName;
-    const description = existing.description ?? entry.description;
-    const activeCopyId = existing.activeCopyId ?? entry.activeCopyId;
-    byName.set(key, {
-      key: existing.key,
-      name: existing.name,
-      disabled: existing.disabled && entry.disabled,
-      copies: dedupeCopies([...existing.copies, ...entry.copies]),
-      issues: dedupeIssues([...existing.issues, ...entry.issues]),
-      ...(displayName !== undefined ? { displayName } : {}),
-      ...(description !== undefined ? { description } : {}),
-      ...(activeCopyId !== undefined ? { activeCopyId } : {}),
-    });
-  }
-  return [...byName.values()];
 }
 
 function copySortKey(copy: SkillManagerCopy): string {
@@ -722,7 +657,8 @@ export function buildSkillManagerView(
   inventory: SkillInventoryResult,
   options: SkillManagerViewOptions,
 ): SkillManagerView {
-  const allEntries = mergeInventoryEntries(inventory.entries)
+  // The server groups one entry per skill name, so no merge is needed here.
+  const allEntries = inventory.entries
     .map((entry) => buildManagerEntry(entry, options.scope, options.selectedProvider))
     .filter((entry) => entry.copies.length > 0);
 
@@ -741,7 +677,6 @@ export function buildSkillManagerView(
 
   const diagnostics = dedupeIssues([
     ...inventory.diagnostics,
-    ...staleDisabledIssues(inventory),
     ...providerEntries.flatMap((entry) => entry.issues),
   ]);
   const uniqueIssueLocations = new Set(diagnostics.map(issueLocationKey));

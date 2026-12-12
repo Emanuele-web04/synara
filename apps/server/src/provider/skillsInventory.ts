@@ -580,21 +580,23 @@ export async function buildSkillsInventory(
   const entries = groupCopies(copies, disabled);
   const knownNames = new Set(entries.map((entry) => entry.key));
   const diagnostics = rootResults.flatMap((result) => result.diagnostics);
-  const staleNames = new Map<string, string>();
-  for (const name of [...configured.global, ...configured.project]) {
-    const key = skillNameKey(name);
-    if (knownNames.has(key)) continue;
-    staleNames.set(key, name);
-  }
-  for (const name of staleNames.values()) {
-    diagnostics.push(
-      issue({
-        code: "stale-disabled",
-        severity: "info",
-        message: "This skill is hidden but no longer exists on disk.",
-        skillName: name,
-      }),
-    );
+  // One issue per scope, because the two settings lists are cleared separately and
+  // the Settings list has to say which one holds the stale name.
+  for (const scope of ["global", "project"] as const) {
+    for (const name of new Set(configured[scope])) {
+      if (knownNames.has(skillNameKey(name))) continue;
+      diagnostics.push(
+        issue({
+          code: "stale-disabled",
+          severity: "info",
+          message:
+            scope === "global"
+              ? "This skill is disabled everywhere but no longer exists on disk."
+              : "This skill is disabled in this project but no longer exists on disk.",
+          skillName: name,
+        }),
+      );
+    }
   }
   return {
     entries,
