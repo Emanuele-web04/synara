@@ -3,20 +3,11 @@
 // Layer: Server orchestration persistence query optimization
 // Exports: tryDecodeProjectionThreadShellRowFast, tryDecodeProjectionThreadRowFast,
 //          tryDecodeThreadLatestReplyRowFast, decodeRowsWithSchemaFallback
-// Depends on: @synara/contracts, effect, pullRequestLinksColumn
+// Depends on: @synara/contracts, effect, projectionThreadRow
 
 import {
-  OrchestrationThreadPullRequest,
-  ParallelRunAttempt,
-  PendingClaudeCacheReview,
   THREAD_GOAL_MAX_CHARS,
   THREAD_NOTES_MAX_CHARS,
-  ThreadGoalAchievements,
-  ThreadHandoff,
-  ThreadPinnedMessages,
-  ThreadSidechatContext,
-  UsageLimitRecovery,
-  UsageLimitRecoverySource,
   type MessageId,
   type ProjectId,
   type ProviderInteractionMode,
@@ -26,8 +17,8 @@ import {
   type ThreadId,
   type TurnId,
 } from "@synara/contracts";
-import { Effect, Schema } from "effect";
-import { PullRequestLinksJsonColumn } from "../../persistence/pullRequestLinksColumn.ts";
+import { Effect, Option, Schema } from "effect";
+import { projectionThreadJsonFields } from "../../persistence/projectionThreadRow.ts";
 
 const RUNTIME_MODES = new Set<string>(["approval-required", "auto", "full-access"]);
 const INTERACTION_MODES = new Set<string>(["default", "plan", "debug"]);
@@ -39,29 +30,27 @@ const CREATION_SOURCES = new Set<string>([
   "automation_run",
 ]);
 
-const decodeUsageLimitRecoveryJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(UsageLimitRecovery),
+const decodeUsageLimitRecoveryJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.usageLimitRecovery,
 );
-const decodeUsageLimitRecoverySourceJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(UsageLimitRecoverySource),
+const decodeUsageLimitRecoverySourceJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.usageLimitRecoverySource,
 );
-const decodeThreadHandoffJson = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadHandoff));
-const decodePendingClaudeCacheReviewJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(PendingClaudeCacheReview),
+const decodeThreadHandoffJson = Schema.decodeUnknownOption(projectionThreadJsonFields.handoff);
+const decodePendingClaudeCacheReviewJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.claudeCacheReview,
 );
-const decodeLastKnownPrJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(OrchestrationThreadPullRequest),
+const decodeLastKnownPrJson = Schema.decodeUnknownOption(projectionThreadJsonFields.lastKnownPr);
+const decodeParallelRunJson = Schema.decodeUnknownOption(projectionThreadJsonFields.parallelRun);
+const decodePullRequestsJson = Schema.decodeUnknownOption(projectionThreadJsonFields.pullRequests);
+const decodeSidechatContextJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.sidechatContext,
 );
-const decodeParallelRunJson = Schema.decodeUnknownSync(Schema.fromJsonString(ParallelRunAttempt));
-const decodePullRequestsJson = Schema.decodeUnknownSync(PullRequestLinksJsonColumn);
-const decodeSidechatContextJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(ThreadSidechatContext),
+const decodePinnedMessagesJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.pinnedMessages,
 );
-const decodePinnedMessagesJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(ThreadPinnedMessages),
-);
-const decodeGoalAchievementsJson = Schema.decodeUnknownSync(
-  Schema.fromJsonString(ThreadGoalAchievements),
+const decodeGoalAchievementsJson = Schema.decodeUnknownOption(
+  projectionThreadJsonFields.goalAchievements,
 );
 
 // Sentinel distinct from `null` so nullable fields can return `null` without ambiguity.
@@ -99,26 +88,13 @@ function asFiniteNumber(value: unknown): FastResult<number> {
   return typeof value === "number" && !Number.isNaN(value) ? value : FAST_DECODE_FALLBACK;
 }
 
-function asNullableJson<T>(value: unknown, decode: (input: unknown) => T): FastResult<T | null> {
-  if (value === null || value === undefined) return null;
-  try {
-    return decode(value);
-  } catch {
-    return FAST_DECODE_FALLBACK;
-  }
-}
-
-function asPullRequestsJson(
+function asNullableJson<T>(
   value: unknown,
-): FastResult<typeof PullRequestLinksJsonColumn.Type | undefined> {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (value === "[]") return [];
-  try {
-    return decodePullRequestsJson(value);
-  } catch {
-    return FAST_DECODE_FALLBACK;
-  }
+  decode: (input: unknown) => Option.Option<T>,
+): FastResult<T | null> {
+  if (value === null || value === undefined) return null;
+  const decoded = decode(value);
+  return Option.isSome(decoded) ? decoded.value : FAST_DECODE_FALLBACK;
 }
 
 // ─── Thread row fast decoders ─────────────────────────────────
@@ -276,7 +252,12 @@ export function tryDecodeProjectionThreadShellRowFast(
   const sidechatContext = asNullableJson(row.sidechatContext, decodeSidechatContextJson);
   const lastKnownPr = asNullableJson(row.lastKnownPr, decodeLastKnownPrJson);
   const parallelRun = asNullableJson(row.parallelRun, decodeParallelRunJson);
-  const pullRequests = asPullRequestsJson(row.pullRequests);
+  const pullRequests =
+    row.pullRequests === undefined
+      ? undefined
+      : row.pullRequests === "[]"
+        ? []
+        : asNullableJson(row.pullRequests, decodePullRequestsJson);
   const handoff = asNullableJson(row.handoff, decodeThreadHandoffJson);
   const claudeCacheReview = asNullableJson(
     row.claudeCacheReview,

@@ -309,10 +309,17 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
   const publishSteps = jobs.release?.steps ?? [];
   const publishIndex = (name: string) => publishSteps.findIndex((step) => step.name === name);
   const desktopDownload = publishSteps[publishIndex("Download qualified desktop artifacts")];
+  const desktopJoin = publishSteps.findIndex((step) => step.wait === "desktop_assets");
   if (
     !desktopDownload?.uses?.startsWith("actions/download-artifact@") ||
-    publishIndex("Download qualified desktop artifacts") >=
-      publishIndex("Merge macOS updater manifests") ||
+    desktopDownload.id !== "desktop_assets" ||
+    desktopDownload.background !== true ||
+    desktopDownload.with?.path !== "release-assets" ||
+    !(
+      publishSteps.indexOf(desktopDownload) < publishIndex("Setup Node") &&
+      publishIndex("Verify SSH runtimes") < desktopJoin &&
+      desktopJoin < publishIndex("Merge macOS updater manifests")
+    ) ||
     desktopDownload.with?.pattern !== "desktop-*" ||
     desktopDownload.if !== undefined ||
     desktopDownload["continue-on-error"] !== undefined ||
@@ -663,12 +670,36 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     throw new Error(
       "Cua must provision beside the workspace install and join before the prepare phase.",
     );
+  const appsnap = stepById("appsnap");
+  const appsnapJoin = nativeSteps.indexOf(joinsOf("appsnap")[0]!);
+  if (
+    appsnap.uses !== "./.github/actions/appsnap-helper" ||
+    appsnap.with?.["save-cache"] !== undefined ||
+    appsnap.background !== true ||
+    joinsOf("appsnap").length !== 1 ||
+    !(nativeSteps.indexOf(lookup) < nativeSteps.indexOf(appsnap)) ||
+    !(nativeSteps.indexOf(appsnap) < nativeSteps.indexOf(install!)) ||
+    !(verifyIndex < appsnapJoin && appsnapJoin < prepareIndex)
+  )
+    throw new Error("The read-only Swift helper restore must finish before staging.");
+  for (const os of ["mac", "linux", "win"])
+    for (const artifact_id of ["", "42"])
+      if (
+        evaluate(appsnap.if, {
+          inputs: { platform: os },
+          steps: { checkpoint_lookup: { outputs: { artifact_id } } },
+        }) !== (os === "mac" && artifact_id === "")
+      )
+        throw new Error(`Incorrect Swift helper restore for ${os} / ${artifact_id}.`);
+
   // The prepare phase overlaps the input waits, so it reads no signing input,
-  // and packaging continues from it after both imports. Windows keeps one step.
+  // and packaging continues from it after both imports.
   const prepareJoinIndex = nativeSteps.indexOf(joinsOf("prepare_stage")[0]!);
   if (
     prepare.background !== true ||
     !prepare.run?.includes("--prepare-only") ||
+    !prepare.run.includes('--stage-dir "$RUNNER_TEMP/desktop-stage"') ||
+    !stepById("build_artifact").run?.includes('--stage-dir "$RUNNER_TEMP/desktop-stage"') ||
     /--signed|secrets\./.test(prepare.run) ||
     Object.entries(prepare.env ?? {}).some(
       ([key, value]) => /^(?:CSC_|APPLE_|AZURE_)/.test(key) || String(value).includes("secrets."),
@@ -687,7 +718,8 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
         evaluate(prepare.if, {
           inputs: { platform: os },
           steps: { restore_checkpoint: { outcome } },
-        }) !== (os !== "win" && outcome !== "success")
+        }) !==
+        (outcome !== "success")
       )
         throw new Error(`Incorrect prepare-phase admission for ${os} / ${outcome}.`);
 

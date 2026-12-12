@@ -169,6 +169,22 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
         options,
       )) as typeof layerIt.effect,
   };
+  it.effect("reports malformed model selections consistently on batch and single reads", () =>
+    Effect.gen(function* () {
+      const query = yield* ProjectionSnapshotQuery;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProjectThread(sql, "invalid");
+      for (const json of ["{", "null"]) {
+        yield* sql`UPDATE projection_threads SET model_selection_json = ${json}`;
+        const full = yield* Effect.flip(query.getSnapshot());
+        const shell = yield* Effect.flip(query.getShellSnapshot());
+        const detail = yield* Effect.flip(query.getThreadDetailById(asThreadId("thread-invalid")));
+        for (const error of [full, shell, detail])
+          assert.strictEqual(error._tag, "PersistenceDecodeError");
+      }
+    }),
+  );
+
   it.effect("only exports complete settled and portable text for another computer", () =>
     Effect.gen(function* () {
       const query = yield* ProjectionSnapshotQuery;

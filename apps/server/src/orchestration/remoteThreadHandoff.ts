@@ -54,6 +54,29 @@ const invalidDestination = (message: string) =>
 type ControllerScope = NonNullable<RemoteThreadHandoffInput["controllerScope"]>;
 type PeerCall = (tag: string, payload: unknown) => Effect.Effect<unknown, WsRpcError>;
 
+const SOURCE_SETTLE_POLL = "100 millis";
+/** Bounded window that covers a provider session restart between turns. */
+export const SOURCE_SETTLE_ATTEMPTS = 30;
+
+/**
+ * A provider session is restarted between turns, so a settled conversation
+ * briefly reports its session as "starting" with no active turn and reads as
+ * busy. A handoff started the moment a turn ends must wait that out instead of
+ * telling the owner a finished conversation is still working. A conversation
+ * with real work in flight stays busy past the window and is still refused.
+ */
+export const awaitSettledTranscript = <A extends { readonly status: string }, E, R>(
+  read: () => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    let result = yield* read();
+    for (let attempt = 1; attempt < SOURCE_SETTLE_ATTEMPTS && result.status === "busy"; attempt++) {
+      yield* Effect.sleep(SOURCE_SETTLE_POLL);
+      result = yield* read();
+    }
+    return result;
+  });
+
 const handoffCommandId = (handoff: RemoteThreadHandoffIntent, owner: string) =>
   CommandId.makeUnsafe(
     REMOTE_THREAD_HANDOFF_COMMAND_PREFIX +
@@ -150,7 +173,9 @@ export function makeRemoteThreadHandoffHandlers<E, ReadyE, R>(input: {
     Effect.gen(function* () {
       if (source.environmentId !== local)
         return yield* refused("The source computer does not match.");
-      const read = yield* input.projection.readThreadForRemoteHandoff(source.threadId);
+      const read = yield* awaitSettledTranscript(() =>
+        input.projection.readThreadForRemoteHandoff(source.threadId),
+      );
       if (read.status !== "ready") {
         return yield* refused(
           {

@@ -90,6 +90,11 @@ const CHROMIUM_CHILD_ARGS_PATTERN =
 // (GPU)") — matched by name so they're filtered even when the full arg list is unavailable.
 const APP_HELPER_COMMAND_PATTERN = /\bhelper\s*\((?:renderer|gpu|plugin|alerts)\)/i;
 
+// Turbo in the ancestry can make a Vitest fixture look like a dev server.
+// Match the listener itself so a real Vite child or a directory named vitest survives.
+const VITEST_LISTENER_PATTERN =
+  /(?:^vitest|\/vitest\/dist\/workers\/[^/\s]+\.js|\/\.bin\/vitest(?:\.cmd)?|\/vitest\/vitest\.mjs)(?=[\s"']|$)/i;
+
 const DEV_COMMAND_LABELS = new Map<string, string>([
   ["air", "Air"],
   ["artisan", "Laravel"],
@@ -808,6 +813,9 @@ function toServerProcess(
   const command = listeners[0]?.command ?? "unknown";
   const processInfo = processInfoByPid.get(pid);
   const args = processInfo?.commandLine ?? command;
+  if (VITEST_LISTENER_PATTERN.test((processInfo?.rawCommandLine ?? args).replaceAll("\\", "/"))) {
+    return null;
+  }
   const detectionArgs = processLineageCommandLines(pid, processInfoByPid) ?? args;
   const candidate = { command, args: detectionArgs, ports };
   if (isIgnoredLocalServerProcess(candidate)) {
@@ -961,18 +969,38 @@ export function buildLocalServerProcesses(
   );
 }
 
-export async function listLocalServers(): Promise<ServerListLocalServersResult> {
+async function scanLocalServers(): Promise<ServerLocalServerProcess[]> {
   const listeners = await readLsofListeners();
   const pids = [...new Set(listeners.map((listener) => listener.pid))];
   const processInfoByPid = await readProcessInfoWithAncestors(pids);
   // Resolve cwd across the full lineage so a generic port-holding child can fall
   // back to its dev-tool parent's directory (cwd is inherited across fork/exec).
   const cwdByPid = await readProcessCwdBatch([...new Set([...pids, ...processInfoByPid.keys()])]);
-  const servers = buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
-  return {
-    generatedAt: new Date().toISOString(),
-    servers: await enrichLocalServerProcessesWithPageTitles(servers),
-  };
+  return buildLocalServerProcesses(listeners, processInfoByPid, cwdByPid);
+}
+
+// Only share overlapping display requests. There is no timer or retained snapshot.
+let pendingList: Promise<ServerListLocalServersResult> | undefined;
+export function listLocalServers(): Promise<ServerListLocalServersResult> {
+  pendingList ??= scanLocalServers()
+    .then(async (servers) => ({
+      generatedAt: new Date().toISOString(),
+      servers: await enrichLocalServerProcessesWithPageTitles(servers),
+    }))
+    .finally(() => {
+      pendingList = undefined;
+    });
+  return pendingList;
+}
+
+// Stop needs a fresh identity check, never a pending display scan or an HTTP probe.
+export async function findLocalServerForStop(
+  input: ServerStopLocalServerInput,
+): Promise<ServerLocalServerProcess | null> {
+  const servers = await scanLocalServers();
+  return (
+    servers.find((server) => server.pid === input.pid && server.ports.includes(input.port)) ?? null
+  );
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -994,11 +1022,7 @@ export async function stopLocalServer(
   prevalidatedTarget?: ServerLocalServerProcess | null,
 ): Promise<ServerStopLocalServerResult> {
   const target =
-    prevalidatedTarget !== undefined
-      ? prevalidatedTarget
-      : (await listLocalServers()).servers.find(
-          (server) => server.pid === input.pid && server.ports.includes(input.port),
-        );
+    prevalidatedTarget !== undefined ? prevalidatedTarget : await findLocalServerForStop(input);
 
   if (!target) {
     return {

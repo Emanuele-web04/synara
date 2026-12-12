@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, Fiber, Queue, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Queue, Scope } from "effect";
 import { describe, expect, it, vi } from "vitest";
 
 import { makeBoundedCallbackIngress } from "./boundedCallbackIngress.ts";
@@ -346,6 +346,59 @@ describe("makeBoundedCallbackIngress", () => {
       ),
     );
   });
+
+  it.each([
+    { mode: "drain", callers: 1 },
+    { mode: "abort", callers: 1 },
+    { mode: "drain", callers: 2 },
+    { mode: "abort", callers: 2 },
+  ])(
+    "closes admission and settles $callers stop request(s) on $mode",
+    async ({ mode, callers }) => {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const processed: string[] = [];
+            const ingress = yield* makeBoundedCallbackIngress<TestItem, never, never>(
+              (item) =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(release);
+                  processed.push(item.id);
+                }),
+              {
+                capacity: 2,
+                maxBufferedBytes: 100,
+                terminalReserve: 1,
+                isTerminal: (item) => item.terminal === true,
+                sizeOf: () => 1,
+              },
+            );
+            ingress.offer({ id: "active" });
+            yield* Deferred.await(started);
+            ingress.offer({ id: "terminal", terminal: true });
+            const stops = [];
+            for (let i = 0; i < callers; i++) {
+              stops.push(yield* ingress.stop.pipe(Effect.forkChild({ startImmediately: true })));
+            }
+            expect(ingress.status()).toMatchObject({ accepting: false, queued: 1, queuedBytes: 1 });
+            expect(ingress.offer({ id: "late", terminal: true })).toBe("closed");
+            if (mode === "abort") yield* ingress.abort;
+            yield* Deferred.succeed(release, undefined);
+            for (const stop of stops) {
+              const exit = yield* Fiber.await(stop).pipe(Effect.timeout("1 second"));
+              if (mode === "drain") expect(Exit.isSuccess(exit)).toBe(true);
+              else expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+            }
+            expect(processed).toEqual(mode === "drain" ? ["active", "terminal"] : []);
+            expect(ingress.status()).toMatchObject({ accepting: false, queued: 0, queuedBytes: 0 });
+          }),
+        ),
+      );
+    },
+  );
 
   it("waits for accepted work during shutdown", async () => {
     await Effect.runPromise(

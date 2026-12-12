@@ -198,6 +198,31 @@ describe("AudioLevelMonitor", () => {
     monitor.dispose();
   });
 
+  it("follows the newest microphone choice when an older subscriber changes it", () => {
+    const { monitor, helpers, spawnArgs } = makeMonitor();
+    monitor.setSubscription(1, "microphone", "BuiltInMicrophoneDevice");
+    monitor.setSubscription(2, "microphone", "WH-1000XM5");
+    expect(spawnArgs[1]?.[1]).toEqual([
+      "--audio-level",
+      "--source",
+      "microphone",
+      "--input-device",
+      "WH-1000XM5",
+    ]);
+
+    // Subscriber 1 already held a slot: its new device is still the newest choice.
+    monitor.setSubscription(1, "microphone", "USB Microphone");
+    expect(helpers).toHaveLength(3);
+    expect(spawnArgs[2]?.[1]).toEqual([
+      "--audio-level",
+      "--source",
+      "microphone",
+      "--input-device",
+      "USB Microphone",
+    ]);
+    monitor.dispose();
+  });
+
   it("ignores output from a helper it already stopped", async () => {
     const { monitor, helpers, levels } = makeMonitor();
     monitor.setSubscription(1, "system");

@@ -4,19 +4,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  decodeAnonymousProductRecord,
-  isProductAnalyticsCommand,
+  AnonymousProductRecord,
+  decodeInstallationInput,
+  ProductAnalyticsPlatform,
   PRODUCT_COHORT_WINDOWS,
-  ANONYMOUS_PRODUCT_EVENTS,
+  PRODUCT_CONNECTION_EVENTS,
   ANONYMOUS_PRODUCT_RETRY_DAYS,
-  type AnonymousProductRecord,
   type ProductAnalyticsCohortStage,
   type ProductAnalyticsChannel,
   type ProductAnalyticsEnvelope,
-  type ProductAnalyticsInput,
-  PRODUCT_TURN_FAILURES,
 } from "@synara/contracts";
 
+import { Option, Schema } from "effect";
 import { HostUsageRelay } from "./hostUsageRelay";
 import { ReliabilityReporter } from "./reliabilityReporter";
 
@@ -49,63 +48,10 @@ const REQUEST_TIMEOUT_MS = 8_000;
 const FLUSH_INTERVAL_MS = 30_000;
 const IDLE_ACTIVE_DAY_CHECK_INTERVAL_MS = 15 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
-const MAX_COUNTER = 1_000_000_000_000;
-const MAX_DURATION_MS = 86_400_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-type ProductAnalyticsOptionalFields = {
-  -readonly [Key in keyof Omit<
-    ProductAnalyticsInput,
-    "event" | "outcome"
-  >]?: ProductAnalyticsInput[Key];
-};
-
-const EVENTS = [
-  "app.open",
-  "app.active",
-  "feature.used",
-  "command.used",
-  "connection.pair",
-  "connection.connect",
-  "connection.reconnect",
-  "chat.request",
-  "turn.completed",
-  "performance.startup",
-] as const;
-const OUTCOMES = ["started", "succeeded", "failed", "cancelled"] as const;
-const FEATURES = [
-  "chat",
-  "connections",
-  "inbox",
-  "tasks",
-  "hubs",
-  "browser",
-  "settings",
-  "search",
-  "project",
-] as const;
-const MODES = ["local", "remote"] as const;
-const PROVIDERS = ["codex", "claude", "other"] as const;
-const REASONS = [
-  "unreachable",
-  "not_accepting",
-  "account_unavailable",
-  "host_unlinked",
-  "pairing_required",
-  "incompatible",
-  "timeout",
-  "invalid_code",
-  "rejected",
-  "other",
-] as const;
-const PLATFORMS = ["darwin", "win32", "linux", "ios", "ipados", "other"] as const;
-
-function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
-  return typeof value === "string" && values.includes(value as T);
-}
-
-function validInteger(value: unknown, max: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
-}
+const isPlatform = Schema.is(ProductAnalyticsPlatform);
+const isAnonymousEvent = Schema.is(AnonymousProductRecord.fields.event);
+const decodeReceipt = Schema.decodeUnknownOption(AnonymousProductRecord);
 
 function semver(value: string): string {
   return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value) &&
@@ -115,7 +61,7 @@ function semver(value: string): string {
 }
 
 function platform(value: string): ProductAnalyticsEnvelope["platform"] {
-  return isOneOf(PLATFORMS, value) ? value : "other";
+  return isPlatform(value) ? value : "other";
 }
 
 /**
@@ -531,12 +477,7 @@ export class ProductAnalytics {
   }
 
   private buildQueuedEvent(value: unknown): QueuedEvent | null {
-    if (
-      value &&
-      typeof value === "object" &&
-      "event" in value &&
-      isOneOf(ANONYMOUS_PRODUCT_EVENTS, value.event)
-    ) {
+    if (value && typeof value === "object" && "event" in value && isAnonymousEvent(value.event)) {
       const outcome =
         value.event === "app.crash" || value.event === "remote.connection-timeout"
           ? "failed"
@@ -553,60 +494,15 @@ export class ProductAnalytics {
   }
 
   private buildEnvelope(value: unknown): ProductAnalyticsEnvelope | null {
-    if (value === null || typeof value !== "object") return null;
-    const input = value as Record<string, unknown>;
-    const event = input.event;
-    const outcome = input.outcome;
-    if (!isOneOf(EVENTS, event) || !isOneOf(OUTCOMES, outcome)) return null;
-    const fields: ProductAnalyticsOptionalFields = {};
-    if (input.feature !== undefined) {
-      if (!isOneOf(FEATURES, input.feature)) return null;
-      fields.feature = input.feature;
-    }
-    if (input.mode !== undefined) {
-      if (!isOneOf(MODES, input.mode)) return null;
-      fields.mode = input.mode;
-    }
-    if (input.provider !== undefined) {
-      if (!isOneOf(PROVIDERS, input.provider)) return null;
-      fields.provider = input.provider;
-    }
-    if (input.reason !== undefined) {
-      if (!isOneOf(REASONS, input.reason)) return null;
-      fields.reason = input.reason;
-    }
-    if (input.failure !== undefined) {
-      if (!isOneOf(PRODUCT_TURN_FAILURES, input.failure)) return null;
-      fields.failure = input.failure;
-    }
-    if (input.httpStatus !== undefined) {
-      if (!validInteger(input.httpStatus, 599) || input.httpStatus < 100) return null;
-      fields.httpStatus = input.httpStatus;
-    }
-    if (input.command !== undefined) {
-      if (!isProductAnalyticsCommand(input.command)) return null;
-      fields.command = input.command;
-    }
-    if (input.durationMs !== undefined) {
-      if (!validInteger(input.durationMs, MAX_DURATION_MS)) return null;
-      fields.durationMs = input.durationMs;
-    }
-    for (const key of ["inputTokens", "outputTokens", "cachedInputTokens"] as const) {
-      if (input[key] !== undefined) {
-        if (!validInteger(input[key], MAX_COUNTER)) return null;
-        fields[key] = input[key];
-      }
-    }
+    const decoded = decodeInstallationInput(value);
+    if (Option.isNone(decoded)) return null;
+    const { event, outcome, ...fields } = decoded.value;
     const allowed = new Set<string>(["event", "outcome"]);
     if (event === "feature.used") {
       allowed.add("feature");
       allowed.add("mode");
     }
-    if (
-      ["connection.pair", "connection.connect", "connection.reconnect", "chat.request"].includes(
-        event,
-      )
-    ) {
+    if ([...PRODUCT_CONNECTION_EVENTS, "chat.request"].includes(event)) {
       allowed.add("mode");
       allowed.add("provider");
       allowed.add("durationMs");
@@ -626,7 +522,8 @@ export class ProductAnalytics {
     }
     if (event === "performance.startup") allowed.add("durationMs");
     if (event === "command.used") allowed.add("command");
-    if (Object.keys(fields).some((key) => !allowed.has(key))) return null;
+    if (Object.entries(fields).some(([key, value]) => value !== undefined && !allowed.has(key)))
+      return null;
     if (event === "feature.used" && fields.feature === undefined) return null;
     if (event === "command.used" && fields.command === undefined) return null;
     const now = new Date();
@@ -785,13 +682,11 @@ export class ProductAnalytics {
       const values = JSON.parse(readFileSync(this.queuePath, "utf8")) as unknown;
       if (!Array.isArray(values)) return [];
       const valid = values.flatMap<QueuedEvent>((item) => {
-        if (item && typeof item === "object" && isOneOf(ANONYMOUS_PRODUCT_EVENTS, item.event)) {
-          try {
-            const record = decodeAnonymousProductRecord(item);
-            return record.channel === this.channel ? [record] : [];
-          } catch {
-            return [];
-          }
+        if (item && typeof item === "object" && isAnonymousEvent(item.event)) {
+          const record = decodeReceipt(item);
+          return Option.isSome(record) && record.value.channel === this.channel
+            ? [record.value]
+            : [];
         }
         const reconstructed = this.reconstructStoredEnvelope(item);
         return reconstructed ? [reconstructed] : [];
@@ -818,28 +713,12 @@ export class ProductAnalytics {
       row.installId !== this.installId ||
       row.channel !== this.channel ||
       row.surface !== "desktop" ||
-      typeof row.platform !== "string" ||
-      !isOneOf(PLATFORMS, row.platform) ||
+      !isPlatform(row.platform) ||
       typeof row.appVersion !== "string" ||
       semver(row.appVersion) !== row.appVersion
     )
       return null;
-    const input: Record<string, unknown> = { event: row.event, outcome: row.outcome };
-    for (const key of [
-      "feature",
-      "mode",
-      "provider",
-      "reason",
-      "failure",
-      "httpStatus",
-      "command",
-      "durationMs",
-      "inputTokens",
-      "outputTokens",
-      "cachedInputTokens",
-    ])
-      if (Object.hasOwn(row, key)) input[key] = row[key];
-    const built = this.buildEnvelope(input);
+    const built = this.buildEnvelope(row);
     if (!built) return null;
     let cohort: { cohortDay: string; cohortStage: ProductAnalyticsCohortStage } | undefined;
     if (row.cohortDay !== undefined || row.cohortStage !== undefined) {
@@ -871,7 +750,7 @@ export class ProductAnalytics {
       ...cohort,
       id: row.id,
       ts: new Date(row.ts).toISOString(),
-      channel: row.channel as ProductAnalyticsChannel,
+      channel: this.channel,
       platform: row.platform,
       appVersion: row.appVersion,
     };

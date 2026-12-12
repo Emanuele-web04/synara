@@ -215,7 +215,7 @@ import {
 } from "./gitHandoffOperations";
 import { DEFAULT_RESOLVED_KEYBINDINGS, Keybindings } from "./keybindings";
 import { createLocalPreviewGrant, LocalPreviewPathIsDirectoryError } from "./localImageFiles";
-import { listLocalServers, stopLocalServer } from "./localServerMonitor";
+import { findLocalServerForStop, listLocalServers, stopLocalServer } from "./localServerMonitor";
 import {
   archivedWorktreeHasNoOtherOwners,
   hasIgnoredWorktreeFiles,
@@ -1424,10 +1424,7 @@ const makeWsRpcHandlersLayer = () =>
         pid: number;
         port: number;
       }) {
-        const localServer =
-          (yield* Effect.promise(() => listLocalServers())).servers.find(
-            (server) => server.pid === input.pid && server.ports.includes(input.port),
-          ) ?? null;
+        const localServer = yield* Effect.promise(() => findLocalServerForStop(input));
         const result = yield* Effect.promise(() => stopLocalServer(input, localServer));
         if (localServer?.isStoppable) {
           const devServers = yield* devServerManager.list;
