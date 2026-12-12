@@ -14,6 +14,7 @@ export interface NativeImportSession {
   readonly updatedAt: string;
   readonly archived: boolean;
   readonly rolloutPath?: string;
+  readonly exportModel?: string;
 }
 
 export interface NativeProjectImportCatalog {

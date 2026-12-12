@@ -1,5 +1,5 @@
 // FILE: projectImportRoute.ts
-// Purpose: Discover and import Codex, Claude Code, and Devin conversations.
+// Purpose: Discover and import provider conversations and local transcript exports.
 // Layer: Server orchestration (project import)
 
 import { resolveCodexImportHome } from "../codexHomePaths";
@@ -25,7 +25,7 @@ import {
   type ModelSelection,
   type OrchestrationReadModel,
   type ProjectImportDestination,
-  type ProjectImportProvider,
+  ProjectImportProvider,
   type ProjectImportSessionHit,
   type ProjectImportSessionRef,
   type ProjectImportThread,
@@ -51,6 +51,7 @@ import {
   readClaudeSessionInfoInEnvironment,
 } from "../provider/claudeSessionStore";
 import { discoverCodexProjects } from "../provider/codexProjectImport";
+import { discoverExportProjects } from "../provider/exportProjectImport";
 import { discoverDevinProjects, lookupDevinSession } from "../provider/devinProjectImport";
 import { devinStorePathForEnvironment } from "../provider/devinSessionHistory";
 import { ensureProviderEnabled } from "../provider/enabledProviderAdapter";
@@ -119,7 +120,7 @@ interface ProjectImportRouteOptions {
 }
 
 const CATALOG_TTL_MS = 30 * 60 * 1000;
-const IMPORT_PROVIDERS: ReadonlyArray<ProjectImportProvider> = ["codex", "claudeAgent", "devin"];
+const IMPORT_PROVIDERS = ProjectImportProvider.literals;
 
 type ReadModelProject = OrchestrationReadModel["projects"][number];
 
@@ -229,6 +230,7 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           limit,
         });
       }
+      if (source.exportDir) return discoverExportProjects(source.exportDir, provider, { limit });
       const claudeEnvironment = source.claudeEnvironment;
       return discoverClaudeProjects({
         limit,
@@ -257,6 +259,8 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
           sessionId: externalId,
         });
       }
+      if (source.exportDir)
+        return discoverExportProjects(source.exportDir, provider, { externalId });
       return lookupClaudeSession({
         sessionId: externalId,
         ...(source.claudeConfigDir ? { configDir: source.claudeConfigDir } : {}),
@@ -1194,11 +1198,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             threadId: null,
             status: "project-linked",
           } satisfies ImportProjectResult;
-        // Devin's adapter cannot fork a native copy, so its import is
-        // history-only: messages come from the store and no provider process,
-        // session or turn is created.
+        // Transcript imports never start or resume the provider.
         const provider = source.provider;
-        const canCopyNative = provider !== "devin";
+        const canCopyNative = provider === "codex" || provider === "claudeAgent";
         if (
           canCopyNative &&
           (!options.providerService.importExternalThread ||
@@ -1237,6 +1239,9 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         const accountInstance = copyAccount.isDefault ? {} : { instanceId: copyAccount.instanceId };
         const projectDefault = project.defaultModelSelection;
         // The copy continues with one account, so only that account's default applies.
+        if ((provider === "pi" || provider === "omp") && !source.exportModel) {
+          return yield* new ProjectImportError({ message: "This export needs a model name." });
+        }
         const modelSelection: ModelSelection =
           projectDefault?.provider === source.provider &&
           (projectDefault.instanceId ?? projectDefault.provider) === copyAccount.instanceId
@@ -1244,7 +1249,10 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
             : ({
                 provider: source.provider,
                 ...accountInstance,
-                model: DEFAULT_MODEL_BY_PROVIDER[source.provider],
+                model:
+                  source.provider === "pi" || source.provider === "omp"
+                    ? source.exportModel
+                    : DEFAULT_MODEL_BY_PROVIDER[source.provider],
               } as ModelSelection);
         // A Claude copy made for another account is forked in the source store and
         // then moved, under the same project folder name, into that account's store.
@@ -1321,8 +1329,8 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         const providerOptions: ProviderStartOptions =
           source.provider === "codex"
             ? { codex: copyAccount.providerOptions?.codex ?? {} }
-            : source.provider === "devin"
-              ? { devin: copyAccount.providerOptions?.devin ?? {} }
+            : source.provider !== "claudeAgent"
+              ? (copyAccount.providerOptions ?? {})
               : {
                   claudeAgent:
                     mergeProviderStartOptions(
@@ -1514,7 +1522,87 @@ export function makeProjectImportHandlers(options: ProjectImportRouteOptions) {
         } satisfies ImportProjectResult;
       }),
     );
+  // Only follow exact, unmodified transcript prefixes. Never splice messages
+  // into a native fork or a chat with a local turn. Each pass is sequential.
+  const syncTranscripts = Effect.fn(function* () {
+    const settings = yield* options.serverSettings.getSettings;
+    if (!settings.syncImportedTranscripts) return;
+    const sources = resolveProjectImportSources(settings, IMPORT_PROVIDERS, sourcePaths);
+    const model = yield* options.orchestrationEngine.getReadModel();
+    const byId = new Map(model.threads.map((thread) => [thread.id, thread]));
+    for (const origin of yield* options.repository.list()) {
+      if (
+        origin.status !== "completed" ||
+        !settings.providers[origin.provider]?.enabled ||
+        origin.provider === "codex" ||
+        origin.provider === "claudeAgent"
+      )
+        continue;
+      const thread = byId.get(origin.threadId);
+      if (
+        !thread ||
+        thread.archivedAt ||
+        thread.deletedAt ||
+        thread.latestTurn ||
+        thread.session?.activeTurnId
+      )
+        continue;
+      yield* Effect.gen(function* () {
+        const state = yield* options.repository.getHistory(origin.threadId);
+        if (
+          !state ||
+          state.pending ||
+          state.provider !== origin.provider ||
+          state.nativeId !== origin.externalId
+        )
+          return;
+        const source = sources.find(
+          (s) =>
+            s.enabled && s.instanceId === state.providerInstanceId && s.provider === state.provider,
+        );
+        if (
+          !source ||
+          (yield* projectImportPromise(() => resolveProjectImportSourceHome(source))) !==
+            state.sourceHome
+        )
+          return;
+        const { messages } = yield* readHistory({
+          provider: state.provider,
+          threadId: thread.id,
+          nativeId: state.nativeId,
+          sourceHome: state.sourceHome,
+          sourceCwd: state.sourceCwd,
+          sourceCreatedAt: state.sourceCreatedAt,
+        });
+        const old = yield* options.repository.getTranscript(thread.id);
+        if (
+          !old.length ||
+          messages.length <= old.length ||
+          !old.every(
+            (row, i) =>
+              row.messageId === messages[i]?.messageId &&
+              row.role === messages[i]?.role &&
+              row.text === messages[i]?.text &&
+              row.createdAt === messages[i]?.createdAt,
+          )
+        )
+          return;
+        for (let offset = old.length; offset < messages.length; offset += 20) {
+          const batch = messages.slice(offset, offset + 20);
+          yield* options.orchestrationEngine.dispatch({
+            type: "thread.messages.import",
+            commandId: CommandId.makeUnsafe(`project-sync:${thread.id}:${offset}:${batch.length}`),
+            threadId: thread.id,
+            expectedLastMessageId: messages[offset - 1]!.messageId,
+            messages: batch,
+            createdAt: batch[0]!.createdAt,
+          });
+        }
+      }).pipe(Effect.catch(() => Effect.logWarning("Could not refresh an imported transcript.")));
+    }
+  });
   return {
+    syncTranscripts,
     listProjectImports,
     listProjectImportThreads,
     findProjectImportSessions,

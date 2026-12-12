@@ -883,6 +883,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           }),
         );
       }
+      case "thread.messages.import":
+        return command.expectedLastMessageId
+          ? loadThreadDetailForDecider(command, commandReadModel, command.threadId)
+          : Effect.succeed(commandReadModel);
       case "thread.conversation.rollback":
       case "thread.message.edit-and-resend":
       case "thread.approval.respond":

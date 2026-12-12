@@ -24,7 +24,7 @@ import {
   type FilesystemBrowseResult,
   ORCHESTRATION_SEARCH_THREADS_MAX_LIMIT,
   ORCHESTRATION_SEARCH_THREADS_MIN_QUERY_LENGTH,
-  type ProjectImportProvider,
+  ProjectImportProvider,
   PROVIDER_DISPLAY_NAMES,
   type ProviderInstanceId,
   type ThreadId,
@@ -146,7 +146,7 @@ const IMPORT_PROJECTS_SOURCES: readonly {
   {
     id: "all",
     labelKey: "workspace:fromAllTools",
-    providers: ["claudeAgent", "codex", "devin"],
+    providers: ProjectImportProvider.literals,
   },
 ];
 
@@ -774,7 +774,7 @@ export function SidebarSearchPalette(props: SidebarSearchPaletteProps) {
             onBack={() => props.onModeChange("search")}
             onClose={() => props.onOpenChange(false)}
             onOpenThread={props.onOpenImportedThread}
-            onImportProjects={() => props.onImportProjects(["claudeAgent", "codex"])}
+            onImportProjects={() => props.onImportProjects(ProjectImportProvider.literals)}
             otherAgents={
               legacyImportTargets.length > 0
                 ? {

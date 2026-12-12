@@ -492,6 +492,7 @@ export const AppSettingsSchema = Schema.Struct({
   // Server-backed: the inbox also reads each project's other GitHub remotes (fork upstreams).
   githubInboxIncludeUpstreams: Schema.Boolean.pipe(withDefaults(() => false)),
   // Inbox chat recaps (Beta): the server writes a short recap when a chat finishes.
+  syncImportedTranscripts: Schema.Boolean.pipe(withDefaults(() => false)),
   inboxChatRecapsEnabled: Schema.Boolean.pipe(withDefaults(() => true)),
   // Server-backed: how long an idle side chat stays usable before it expires.
   sidechatExpiry: SidechatExpiry.pipe(withDefaults(() => "1h" as const satisfies SidechatExpiry)),
@@ -1746,6 +1747,7 @@ export function serverSettingsToAppSettings(settings: ServerSettingsView): Parti
     devinBinaryPath: settings.providers.devin.binaryPath,
     defaultThreadEnvMode: settings.defaultThreadEnvMode,
     githubInboxIncludeUpstreams: settings.githubInboxIncludeUpstreams,
+    syncImportedTranscripts: settings.syncImportedTranscripts,
     inboxChatRecapsEnabled: settings.inboxChatRecapsEnabled,
     sidechatExpiry: settings.sidechatExpiry,
     threadTitleMaxWords: settings.threadTitleMaxWords,
@@ -1907,6 +1909,9 @@ export function appSettingsPatchToServerSettingsPatch(
   }
   if (hasOwn(patch, "githubInboxIncludeUpstreams")) {
     serverPatch.githubInboxIncludeUpstreams = Boolean(patch.githubInboxIncludeUpstreams);
+  }
+  if (hasOwn(patch, "syncImportedTranscripts")) {
+    serverPatch.syncImportedTranscripts = Boolean(patch.syncImportedTranscripts);
   }
   if (hasOwn(patch, "inboxChatRecapsEnabled")) {
     serverPatch.inboxChatRecapsEnabled = Boolean(patch.inboxChatRecapsEnabled);

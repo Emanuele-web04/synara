@@ -58,6 +58,7 @@ export interface ProjectImportSource {
    */
   readonly claudeEnvironment?: NodeJS.ProcessEnv;
   readonly claudeConfigDir?: string;
+  readonly exportDir?: string;
 }
 
 /**
@@ -148,6 +149,19 @@ function projectImportSourceFor(paths: {
         },
       };
     }
+    if (instance.driver !== "claudeAgent") {
+      return {
+        ...base,
+        provider: instance.driver,
+        environment: {},
+        exportDir: nodePath.join(
+          paths.stateDir ?? paths.homeDir ?? homedir(),
+          "project-import",
+          instance.driver,
+          instance.instanceId,
+        ),
+      };
+    }
     const claudeEnvironment = claudeHistoricalSessionEnvironment(providerOptions, {
       ...(paths.homeDir ? { homeDir: paths.homeDir } : {}),
       ...(paths.stateDir ? { isolationRootDir: paths.stateDir } : {}),
@@ -216,6 +230,7 @@ export function resolveProjectImportAccountStores(
 
 /** The storage identity a source was discovered from; import revalidates it. */
 export function resolveProjectImportSourceHome(source: ProjectImportSource): Promise<string> {
+  if (source.exportDir) return canonicalImportPath(source.exportDir);
   if (source.provider === "codex") {
     return resolveCodexProjectImportHome({
       env: source.environment,

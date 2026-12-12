@@ -3402,11 +3402,20 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
     }
 
     case "thread.messages.import": {
-      yield* requireThread({
-        readModel,
-        command,
-        threadId: command.threadId,
-      });
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      // A reply can arrive while the provider store is being read.
+      if (
+        command.expectedLastMessageId &&
+        (thread.latestTurn ||
+          thread.archivedAt ||
+          thread.session?.activeTurnId ||
+          thread.messages.at(-1)?.id !== command.expectedLastMessageId)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The imported chat changed during sync.",
+        });
+      }
       return command.messages.map((message) => ({
         ...withEventBase({
           aggregateKind: "thread",

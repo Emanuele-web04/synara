@@ -8,6 +8,7 @@ import type {
 import { Data, Effect } from "effect";
 import { parseDevinResume } from "../provider/acp/DevinAcpSupport";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
+import { readExportHistory } from "../provider/exportProjectImport";
 import { readDevinImportHistory } from "../provider/devinProjectImport";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
 import { readClaudeSessionMessagePageInEnvironment } from "../provider/claudeSessionStore";
@@ -91,6 +92,9 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
         }),
       );
       return { nextCursor: null, messages: orderOlderPage(page.messages, input.before) };
+    }
+    if (input.provider !== "codex" && input.provider !== "claudeAgent") {
+      return yield* projectImportPromise(() => readExportHistory(input));
     }
     if (input.provider === "claudeAgent") {
       const page = yield* projectImportPromise(async () => {

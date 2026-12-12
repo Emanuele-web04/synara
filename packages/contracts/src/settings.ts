@@ -192,6 +192,7 @@ export const ServerSettings = Schema.Struct({
   // Inbox chat recaps (Beta): a short AI recap of each chat when its turn ends, written with the
   // text-generation model above. Inert where the feature is off (Stable).
   inboxChatRecapsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(() => true)),
+  syncImportedTranscripts: Schema.Boolean.pipe(Schema.withDecodingDefault(() => false)),
   sidechatExpiry: SidechatExpiry.pipe(Schema.withDecodingDefault(() => "1h")),
   threadTitleMaxWords: ThreadTitleMaxWords.pipe(
     Schema.withDecodingDefault(() => DEFAULT_THREAD_TITLE_MAX_WORDS),
@@ -265,6 +266,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvironmentMode),
   addProjectBaseDirectory: Schema.optionalKey(StringSetting),
   githubInboxIncludeUpstreams: Schema.optionalKey(Schema.Boolean),
+  syncImportedTranscripts: Schema.optionalKey(Schema.Boolean),
   inboxChatRecapsEnabled: Schema.optionalKey(Schema.Boolean),
   sidechatExpiry: Schema.optionalKey(SidechatExpiry),
   threadTitleMaxWords: Schema.optionalKey(ThreadTitleMaxWords),

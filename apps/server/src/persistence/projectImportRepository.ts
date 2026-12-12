@@ -103,6 +103,12 @@ export const makeProjectImportRepository = Effect.gen(function* () {
       )
       ORDER BY created_at, message_id
     `;
+  const getTranscript = (threadId: ThreadId) =>
+    sql<{ messageId: string; role: string; text: string; createdAt: string }>`
+      SELECT message_id AS "messageId", role, text, created_at AS "createdAt"
+      FROM projection_thread_messages WHERE thread_id = ${threadId}
+      ORDER BY created_at, message_id
+    `;
   const saveHistory = (state: ProjectImportHistoryState) =>
     sql`
     INSERT INTO project_import_history (thread_id, revision, state_json)
@@ -158,6 +164,7 @@ export const makeProjectImportRepository = Effect.gen(function* () {
     listNativeBindings,
     findNativeBinding,
     getHistory,
+    getTranscript,
     getLegacyMessages,
     saveHistory,
     isCompleted,

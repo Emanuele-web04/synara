@@ -8,9 +8,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas";
-import { ProviderInstanceId } from "./providerInstance";
+import { ProviderInstanceId, ProviderKind } from "./providerInstance";
 
-export const ProjectImportProvider = Schema.Literals(["codex", "claudeAgent", "devin"]);
+export const ProjectImportProvider = ProviderKind;
 export type ProjectImportProvider = typeof ProjectImportProvider.Type;
 
 /** Conversations a project carries inline when the catalog is requested with this limit. */

@@ -208,6 +208,9 @@ export function useSettingsRestoreDefaults({
     ...(settings.githubInboxIncludeUpstreams !== defaults.githubInboxIncludeUpstreams
       ? ["settings:includeForkUpstreams"]
       : []),
+    ...(settings.syncImportedTranscripts !== defaults.syncImportedTranscripts
+      ? ["settings:syncImportedTranscripts"]
+      : []),
     ...(CHAT_RECAPS_ON && settings.inboxChatRecapsEnabled !== defaults.inboxChatRecapsEnabled
       ? ["settings:inboxChatRecaps"]
       : []),

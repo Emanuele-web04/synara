@@ -1,8 +1,8 @@
-# Import from Codex, Claude Code, and Devin
+# Import projects and conversations
 
-The project importer reads local Codex, Claude Code, and Devin conversations. There are three ways in:
+The importer reads local Codex, Claude Code and Devin history and can copy transcript files for seven more providers. There are three ways in:
 
-- **Import projects from…** in the command palette lets you choose Claude Code, Codex, Devin, or all
+- **Import projects from…** in the command palette lets you choose Claude Code, Codex, or all
   supported tools, then opens the Import projects dialog for many projects at once.
 - **Import thread** in the command palette (keybinding `sidebar.importThread`) imports one chat.
 - First-run onboarding offers an import step when Codex or Claude Code is connected.
@@ -28,6 +28,48 @@ Conversations from the same canonical folder are grouped into one Synara project
 Existing Synara projects keep their names, settings, and conversations. Equal names or Git remotes
 alone do not make two folders the same project. Existing Git worktrees keep their task working
 directories. Codex projects with multiple roots are listed as separate folders.
+
+## Import a local transcript file
+
+For OpenCode, Cursor, Antigravity, Grok Build, Pi, Oh My Pi and Factory Droid, prepare a
+Synara transcript file. These sources do not read a provider database or sign in to a cloud
+account. Convert provider-specific exports to this format first. For example, [OpenCode's
+session export](https://opencode.ai/docs/cli/commands/) uses a different JSON structure.
+
+1. Open **Import projects from… → From all supported tools**. Find the source account's
+   folder in the source list. It is under the running server's data directory at
+   `project-import/<provider>/<account>/` (for example, `project-import/opencode/opencode/`).
+2. Put one UTF-8 file per conversation there. Use a stable name like `example-42.json` with
+   1–128 letters, digits, underscores or hyphens before the extension. Keep it under 4 MiB.
+   Include only text you want copied. Remove secrets and tool output. For Pi and Oh My Pi,
+   include a `model` field with the configured model name alongside `title`.
+3. Refresh, review the folder and account, then select the chats to copy. The folder in
+   `cwd` must be an absolute path on the server. Timestamps are in UTC, oldest first.
+
+```json
+{
+  "title": "Plan the release",
+  "cwd": "/home/me/project",
+  "messages": [
+    { "role": "user", "text": "What changed?", "createdAt": "2026-09-16T12:00:00.000Z" },
+    { "role": "assistant", "text": "We added search.", "createdAt": "2026-09-16T12:00:01.000Z" }
+  ]
+}
+```
+
+## Follow new messages
+
+**Settings → Chats → Sync imported transcripts** starts off. When enabled, the server checks
+previously imported local Devin chats and transcript files at startup and every five minutes.
+For a file, append to the messages array and replace the same file atomically. Keep previous
+messages and timestamps intact. The server adds only new messages when the entire saved
+conversation matches. Replying in Synara, rewriting the original or archiving a chat stops
+updates to that chat. Turning the switch off keeps existing messages.
+
+This is one-way. New chats and projects still need selection. Codex and Claude Code copies
+keep their independent provider sessions. No provider is started by a sync pass. Devin
+documents [local session history](https://docs.devin.ai/cli/essential-commands), but the
+SQLite layout is a compatibility assumption. Cloud-only Devin chats are unavailable here.
 
 ## Continuing with another account
 
@@ -124,7 +166,7 @@ Open the command palette and choose **Import thread**. One field accepts:
 - an absolute transcript path
 - title text
 
-An empty field lists recent conversations from Codex, Claude Code, and Devin. One match shows a card:
+An empty field lists recent conversations from supported accounts. One match shows a card:
 
 - **Account**, with its store path, and **Continues with …** when another account can continue the
   copy.

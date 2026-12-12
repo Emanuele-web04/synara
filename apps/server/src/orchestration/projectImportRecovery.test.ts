@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, DEFAULT_SERVER_SETTINGS, MessageId } from "@synara/contracts";
 import { Effect, Layer, ManagedRuntime, Option } from "effect";
@@ -452,3 +454,59 @@ it.each([
     }
   },
 );
+
+it("follows a transcript after the command cache is refreshed and respects opt-out", async () => {
+  const runtime = makeRuntime();
+  try {
+    const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
+    const repository = await runtime.runPromise(makeProjectImportRepository);
+    const { stateDir } = await runtime.runPromise(Effect.service(ServerConfig));
+    const dir = path.join(stateDir, "project-import", "opencode", "opencode");
+    await mkdir(dir, { recursive: true });
+    const write = (...texts: string[]) =>
+      writeFile(
+        path.join(dir, "history.json"),
+        JSON.stringify({
+          cwd: process.cwd(),
+          title: "History",
+          messages: texts.map((text) => ({
+            text,
+            role: "user",
+            createdAt: "2026-09-16T00:00:00.000Z",
+          })),
+        }),
+      );
+    let enabled = false;
+    const imports = makeProjectImportHandlers({
+      repository,
+      orchestrationEngine: engine,
+      stateDir,
+      providerService: {} as ProviderServiceShape,
+      providerAdapterRegistry: {} as ProviderAdapterRegistryShape,
+      serverSettings: {
+        getSettings: Effect.sync(() => ({
+          ...DEFAULT_SERVER_SETTINGS,
+          syncImportedTranscripts: enabled,
+        })),
+      } as unknown as ServerSettingsShape,
+    });
+    await write("first");
+    const project = (
+      await runtime.runPromise(imports.listProjectImports({ providers: ["opencode"] }))
+    ).projects[0]!;
+    const { threadId } = await runtime.runPromise(
+      imports.importProject({ projectKey: project.key, threadKey: project.threads[0]!.key }),
+    );
+    const texts = async () =>
+      (await runtime.runPromise(repository.getTranscript(threadId!))).map((m) => m.text);
+    await runtime.runPromise(engine.refreshCommandReadModel());
+    await write("first", "second");
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first"]);
+    enabled = true;
+    await runtime.runPromise(imports.syncTranscripts());
+    expect(await texts()).toEqual(["first", "second"]);
+  } finally {
+    await runtime.dispose();
+  }
+});

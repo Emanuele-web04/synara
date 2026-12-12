@@ -1148,6 +1148,17 @@ const makeWsRpcHandlersLayer = () =>
         stateDir: config.stateDir,
       });
 
+      yield* runtimeStartup.awaitCommandReady.pipe(
+        Effect.andThen(
+          projectImports.syncTranscripts().pipe(
+            Effect.catch(() => Effect.logWarning("Could not check imported transcripts.")),
+            Effect.repeat(Schedule.spaced("5 minutes")),
+          ),
+        ),
+        Effect.ignore,
+        Effect.forkScoped,
+      );
+
       const dispatchOrchestrationCommand = (command: OrchestrationCommand) =>
         Effect.gen(function* () {
           const attachmentPrincipal = yield* CurrentManagedAttachmentPrincipal;

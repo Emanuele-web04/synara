@@ -24,7 +24,7 @@ import {
   PiModelOptions,
   DEFAULT_MODEL_BY_PROVIDER,
 } from "./model";
-import { ProviderInstanceId } from "./providerInstance";
+import { ProviderInstanceId, ProviderKind } from "./providerInstance";
 import {
   UsageLimitRecovery,
   UsageLimitRecoveryFields,
@@ -91,19 +91,7 @@ export const ORCHESTRATION_WS_CHANNELS = {
   threadEvent: "orchestration.threadEvent",
 } as const;
 
-export const ProviderKind = Schema.Literals([
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "antigravity",
-  "grok",
-  "droid",
-  "opencode",
-  "pi",
-  "devin",
-  "omp",
-]);
-export type ProviderKind = typeof ProviderKind.Type;
+export { ProviderKind } from "./providerInstance";
 
 /**
  * Providers that no longer exist as `ProviderKind` members but may survive in
@@ -2099,6 +2087,7 @@ const ThreadMessagesImportCommand = Schema.Struct({
   type: Schema.Literal("thread.messages.import"),
   commandId: CommandId,
   threadId: ThreadId,
+  expectedLastMessageId: Schema.optional(MessageId),
   messages: Schema.Array(ThreadHandoffImportedMessage),
   createdAt: IsoDateTime,
 });

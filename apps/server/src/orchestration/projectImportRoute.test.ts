@@ -11,7 +11,7 @@ import {
   type OrchestrationCommand,
   type OrchestrationProject,
   type OrchestrationReadModel,
-  type ProjectImportProvider,
+  ProjectImportProvider,
   type ProviderForkThreadResult,
   type ThreadHandoffImportedMessage,
 } from "@synara/contracts";
@@ -120,6 +120,7 @@ function harness(input: {
     enabled?: boolean;
     catalog: NativeProjectImportCatalog;
   }>;
+  sync?: boolean;
   now?: () => number;
 }) {
   const providers = input.providers ?? ["codex"];
@@ -155,6 +156,7 @@ function harness(input: {
   );
   const historyStates = new Map<string, ProjectImportHistoryState>();
   const repository = {
+    getTranscript: (id: ThreadId) => Effect.sync(() => importedMessages.get(id) ?? []),
     getLegacyMessages: () => Effect.succeed([]),
     getHistory: (id: ThreadId, revision = 0) =>
       Effect.sync(() => historyStates.get(`${id}:${revision}`)),
@@ -259,6 +261,7 @@ function harness(input: {
   );
   const settings = {
     ...DEFAULT_SERVER_SETTINGS,
+    syncImportedTranscripts: input.sync ?? false,
     providerInstances: Object.fromEntries(
       (input.accounts ?? []).map((account) => [
         account.instanceId,
@@ -451,6 +454,62 @@ describe("project import routes", () => {
       "codex_work",
     );
   });
+
+  it.each(["opencode", "cursor", "antigravity", "grok", "droid", "pi", "omp"] as const)(
+    "imports and follows %s transcript files without touching the runtime",
+    async (provider) => {
+      const { root } = await workspace();
+      const dir = path.join(
+        path.dirname(root),
+        "server-state",
+        "project-import",
+        provider,
+        provider,
+      );
+      await mkdir(dir, { recursive: true });
+      const write = (...texts: string[]) =>
+        writeFile(
+          path.join(dir, "sample.json"),
+          JSON.stringify({
+            title: "Imported conversation",
+            cwd: root,
+            model: "test-model",
+            messages: texts.map((text, index) => ({
+              role: index % 2 ? "assistant" : "user",
+              text,
+              createdAt: CREATED_AT,
+            })),
+          }),
+        );
+      await write("one");
+      const test = harness({
+        root,
+        providers: [provider],
+        useProviderStore: true,
+        sync: true,
+        accounts: [{ instanceId: provider, provider, catalog: nativeCatalog(root, provider) }],
+      });
+      const request = await test.request(provider);
+      const result = await Effect.runPromise(test.importProject(request));
+      expect(result.status).toBe("imported");
+      expect(test.importExternalThread).not.toHaveBeenCalled();
+      expect(test.threads[0]?.modelSelection?.provider).toBe(provider);
+      const contents = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
+      expect(contents()).toEqual(["one"]);
+      await write("one", "two");
+      await Effect.runPromise(test.restart().syncTranscripts());
+      await Effect.runPromise(test.syncTranscripts());
+      expect(contents()).toEqual(["one", "two"]);
+      await write("changed", "two", "three");
+      await Effect.runPromise(test.syncTranscripts());
+      expect(contents()).toEqual(["one", "two"]);
+      const [first, second] = test.importedMessages.get(result.threadId!)!;
+      test.importedMessages.set(result.threadId!, [first!, { ...second!, text: "edited locally" }]);
+      await write("one", "two", "three");
+      await Effect.runPromise(test.syncTranscripts());
+      expect(contents()).toEqual(["one", "edited locally"]);
+    },
+  );
 
   it("imports a history-only provider's conversation without starting a provider process", async () => {
     const { root } = await workspace();
@@ -1275,11 +1334,9 @@ describe("project import routes", () => {
       status: "imported",
     });
     // A cold server does not know the client's provider selection: one read per account.
-    expect(test.discover.mock.calls.map(([provider]) => provider)).toEqual([
-      "codex",
-      "claudeAgent",
-      "devin",
-    ]);
+    expect(test.discover.mock.calls.map(([provider]) => provider)).toEqual(
+      ProjectImportProvider.literals,
+    );
   });
 
   it("names a disabled account instead of asking for a refresh", async () => {
