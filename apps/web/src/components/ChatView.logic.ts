@@ -45,6 +45,8 @@ import {
   type QueuedComposerTurn,
 } from "../composerDraftStore";
 import { Schema } from "effect";
+import { isElectron } from "../env";
+import { isMacNavigatorPlatform } from "../lib/utils";
 import {
   filterTerminalContextsWithText,
   deriveDisplayedUserMessageState,
@@ -1261,7 +1263,12 @@ export function describeVoiceRecordingStartError(error: unknown): string {
   const errorName = typeof error.name === "string" ? error.name : "";
 
   if (errorName === "NotAllowedError" || errorName === "PermissionDeniedError") {
-    return "Microphone access was denied. Enable it in macOS Privacy & Security > Microphone for Synara, then try again.";
+    if (!isElectron) {
+      return "Allow the microphone in site settings and system settings. Then click the mic again.";
+    }
+    return isMacNavigatorPlatform()
+      ? "Allow Synara in System Settings › Privacy & Security › Microphone. Then click the mic again."
+      : "Allow Synara to use the microphone in system settings. Then click the mic again.";
   }
   if (errorName === "NotFoundError" || errorName === "DevicesNotFoundError") {
     return "No microphone was found. Connect one and try again.";

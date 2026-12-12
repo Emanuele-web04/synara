@@ -66,6 +66,7 @@ import {
 } from "../session-logic";
 import { GlobalAccountDialogs } from "../components/account/GlobalAccountDialogs";
 import { HostDiscoverabilityPrompt } from "../components/hosts/HostDiscoverabilityPrompt";
+const GlobalDictationBridge = lazy(() => import("../components/GlobalDictationBridge"));
 const FeedbackDialog = lazy(() =>
   import("../components/FeedbackDialog").then((module) => ({
     default: module.FeedbackDialog,
@@ -246,6 +247,7 @@ import {
   didProviderCommandDiscoverySettingsChange,
   didProviderEnablementChange,
   useAppSettings,
+  useGlobalDictationEnabled,
 } from "../appSettings";
 
 import { getNavigatorPlatform } from "../lib/utils";
@@ -361,6 +363,7 @@ function RootRouteView() {
   useAppDensity();
   useChatWidth();
   useDesktopAppIcon();
+  const [globalDictation, setGlobalDictation] = useGlobalDictationEnabled();
   usePreloadRouteChunks();
   useNativeFontSmoothing();
   useSyncDesktopTopBarTrafficLightGutterZoom();
@@ -471,6 +474,11 @@ function RootRouteView() {
             <>
               {/* Mirrors the accent-tinted agent cursor to the desktop host. */}
               <AgentCursorDesktopSync />
+              {globalDictation && window.desktopBridge?.onGlobalDictationCommand && (
+                <Suspense fallback={null}>
+                  <GlobalDictationBridge setEnabled={setGlobalDictation} />
+                </Suspense>
+              )}
               {/* First launch shows onboarding only. The tour and Safari setup open
                   on request from Settings; feature launches do not pop sheets.
                   Remote notices come only from the published announcement feed. */}

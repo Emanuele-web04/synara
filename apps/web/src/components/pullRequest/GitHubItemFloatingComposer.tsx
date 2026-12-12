@@ -18,6 +18,7 @@ import {
   COMPOSER_INPUT_SURFACE_CLASS_NAME,
   COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME,
 } from "~/components/chat/composerPickerStyles";
+import { ComposerVoiceSetupDialog } from "~/components/chat/ComposerVoiceSetupDialog";
 import { ComposerVoiceButton } from "~/components/chat/ComposerVoiceButton";
 import { useComposerVoiceController } from "~/components/chat/useComposerVoiceController";
 import { Button } from "~/components/ui/button";
@@ -203,6 +204,7 @@ export function GitHubItemFloatingComposer({
               }
             />
           ) : null}
+          {voice.voiceSetup ? <ComposerVoiceSetupDialog {...voice.voiceSetup} /> : null}
           {/* The send control every composer uses. */}
           <Button
             variant="prominent"

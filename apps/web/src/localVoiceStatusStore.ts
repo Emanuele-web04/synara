@@ -14,14 +14,21 @@ const FRESH_FOR_MS = 10_000;
 const IDLE_REFRESH_MS = 30_000;
 const DOWNLOAD_REFRESH_MS = 1_000;
 
+export const isLocalVoiceDownloadActive = (
+  status: ServerLocalVoiceStatus | null | undefined,
+): boolean =>
+  status?.download.state === "downloading" ||
+  status?.download.state === "verifying" ||
+  status?.download.state === "loading";
+
 interface LocalVoiceStatusState {
   status: ServerLocalVoiceStatus | null;
   fetchedAt: number;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<ServerLocalVoiceStatus | null>;
   clear: () => void;
 }
 
-let inFlight: Promise<void> | null = null;
+let inFlight: Promise<ServerLocalVoiceStatus | null> | null = null;
 
 export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set) => ({
   status: null,
@@ -33,15 +40,17 @@ export const useLocalVoiceStatusStore = create<LocalVoiceStatusState>()((set) =>
     const api = readNativeApi();
     const call = api?.server?.getLocalVoiceStatus;
     if (!call) {
-      return;
+      return null;
     }
     inFlight = call()
       .then((status) => {
         set({ status, fetchedAt: Date.now() });
+        return status;
       })
       .catch(() => {
-        // A host that cannot answer keeps the last status; the composer simply
-        // stays on the provider-authenticated path it already knew.
+        // Keep the last snapshot for the composer, but never authorize a
+        // download from stale metadata when the host cannot answer.
+        return null;
       })
       .finally(() => {
         inFlight = null;
@@ -60,23 +69,20 @@ export function useOnDeviceDictationReady(): boolean {
     ({ status }) =>
       status?.engine === "on-device" &&
       status.available &&
-      status.models.some((model) => model.id === status.selected.model && model.installed),
+      status.models.some(
+        (model) => model.id === status.selected.model && model.installed && model.verified,
+      ),
   );
 }
 
 /**
  * Mounted by the composer: refreshes a stale status on mount and polls faster
- * while a model download is reported. One fetch is in flight at a time.
+ * while a model is being prepared. Returns whether preparation is in progress.
  */
-export function useLocalVoiceStatusSync(): void {
+export function useLocalVoiceStatusSync(): boolean {
   const refresh = useLocalVoiceStatusStore((state) => state.refresh);
   const fetchedAt = useLocalVoiceStatusStore((state) => state.fetchedAt);
-  const downloading = useLocalVoiceStatusStore(
-    (state) =>
-      state.status?.download.state === "downloading" ||
-      state.status?.download.state === "verifying" ||
-      state.status?.download.state === "loading",
-  );
+  const downloading = useLocalVoiceStatusStore((state) => isLocalVoiceDownloadActive(state.status));
 
   useEffect(() => {
     let cancelled = false;
@@ -103,6 +109,7 @@ export function useLocalVoiceStatusSync(): void {
       }
     };
   }, [downloading, fetchedAt, refresh]);
+  return downloading;
 }
 
 export function resetLocalVoiceStatusForTest(): void {

@@ -13,10 +13,13 @@ import {
 import { formatVocabularyText, parseVocabularyText } from "@synara/hex-stt/vocabulary";
 import { useEffect, useState } from "react";
 
-import { type AppSettingsBinding } from "~/appSettings";
+import { type AppSettingsBinding, useGlobalDictationEnabled } from "~/appSettings";
 import { DebouncedSettingTextInput } from "~/components/settings/DebouncedSettingTextInput";
 import { SettingResetButton, SettingsSelectControl } from "~/components/settings/SettingControls";
 import { SettingsRow, SettingsSection } from "~/components/settings/SettingsPanelPrimitives";
+import { isMacNavigatorPlatform } from "~/lib/utils";
+import { readWorkspaceFrame } from "~/lib/hosts/workspaceFrame";
+import { Switch } from "~/components/ui/switch";
 import { SelectItem } from "~/components/ui/select";
 import { Button } from "~/components/ui/button";
 import { useLocalVoiceDictation, localVoiceDownloadPercent } from "~/hooks/useLocalVoiceDictation";
@@ -44,6 +47,7 @@ const LANGUAGE_CHOICES = [
   "tr",
   "zh",
   "yue",
+  "vi",
   "ja",
   "ko",
   "ar",
@@ -92,13 +96,26 @@ function VocabularyEditor({
 export function DictationSettingsSection({ settings, updateSettings }: AppSettingsBinding) {
   const { t } = useTranslation();
   const voice = { ...DEFAULT_VOICE, ...settings.voice };
-  const { status, startDownload, cancelDownload, isStartingDownload } =
-    useLocalVoiceDictation(true);
+  const [globalDictation, setGlobalDictation] = useGlobalDictationEnabled();
+  const {
+    status,
+    startDownload,
+    cancelDownload,
+    isStartingDownload,
+    isLoading,
+    isCancelling,
+    downloadRequestFailed,
+    refresh,
+  } = useLocalVoiceDictation(true);
   const percent = localVoiceDownloadPercent(status);
-  const selectedModelId = voice.model.trim() || recommendHexModel(voice.language).id;
+  const selectedModelId =
+    voice.model.trim() ||
+    status?.selected.model ||
+    recommendHexModel(voice.language, status?.models).id;
   const selected = findHexModel(selectedModelId);
+  const nanoSelected = selectedModelId === "cohere_transcribe_2_nano";
   const liveModel = status?.models.find((model) => model.id === selectedModelId);
-  const installed = liveModel?.installed ?? false;
+  const installed = liveModel?.installed && liveModel.verified;
   const downloading = status?.download.state === "downloading";
   const busy =
     downloading || status?.download.state === "verifying" || status?.download.state === "loading";
@@ -108,24 +125,26 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
 
   const statusText = (() => {
     if (!status) {
-      return t("settings:dictationChecking");
+      return t(isLoading ? "settings:dictationChecking" : "chat:dictationSetupUnavailable");
     }
     if (!status.available) {
       return status.unavailableReason ?? t("settings:dictationEngineUnavailable");
     }
+    if (downloadRequestFailed) return t("chat:dictationSetupError");
     if (status.download.state === "failed") {
       return t("settings:dictationDownloadFailed", { message: status.download.message });
     }
     if (status.download.state === "verifying") {
       return t("settings:dictationVerifying");
     }
+    if (status.download.state === "loading") return t("chat:dictationSetupLoading");
+    if (downloading && percent !== null) {
+      return t("settings:dictationDownloading", { percent });
+    }
     if (!status.verified) {
       // A helper from PATH or a custom build still works; say so rather than
       // implying the pinned, verified engine.
       return t("settings:dictationEngineUnverified", { version: status.version ?? "" });
-    }
-    if (downloading && percent !== null) {
-      return t("settings:dictationDownloading", { percent });
     }
     return status.version
       ? t("settings:dictationEngineReadyVersioned", { version: status.version })
@@ -152,6 +171,7 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
             onValueChange={(value) => {
               const next = VOICE_ENGINE_MODES.find((mode) => mode === value);
               if (next) {
+                if (next !== "on-device" && globalDictation) setGlobalDictation(false);
                 updateVoice({ engine: next });
               }
             }}
@@ -167,6 +187,26 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
         }
       />
 
+      {window.desktopBridge?.onGlobalDictationCommand &&
+        !readWorkspaceFrame() &&
+        isMacNavigatorPlatform() && (
+          <SettingsRow
+            id="setting-dictation-global"
+            title="settings:dictationShortcut"
+            description="settings:dictationShortcutDescription"
+            control={
+              <Switch
+                aria-label={t("settings:dictationShortcut")}
+                checked={globalDictation}
+                disabled={
+                  !globalDictation &&
+                  (voice.engine !== "on-device" || !status?.available || !installed || busy)
+                }
+                onCheckedChange={setGlobalDictation}
+              />
+            }
+          />
+        )}
       <SettingsRow
         id="setting-dictation-engine-path"
         title="settings:dictationEnginePath"
@@ -222,7 +262,10 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
               onValueChange={(value) => {
                 const next = HEX_MODEL_CATALOG.find((model) => model.id === value);
                 if (next) {
-                  updateVoice({ model: next.id });
+                  const resetLanguage =
+                    next.id === "cohere_transcribe_2_nano" &&
+                    !next.languages.includes(voice.language);
+                  updateVoice({ model: next.id, ...(resetLanguage ? { language: "" } : {}) });
                 }
               }}
               ariaLabel={t("settings:dictationModel")}
@@ -239,8 +282,12 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
                 </SelectItem>
               ))}
             </SettingsSelectControl>
-            {busy ? (
-              <Button size="sm" variant="ghost" onClick={() => cancelDownload()}>
+            {!status && !isLoading ? (
+              <Button size="sm" variant="ghost" onClick={refresh}>
+                {t("common:common_retry")}
+              </Button>
+            ) : busy ? (
+              <Button size="sm" variant="ghost" disabled={isCancelling} onClick={cancelDownload}>
                 {t("settings:dictationDownloadCancel")}
               </Button>
             ) : (
@@ -283,7 +330,14 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
             }
           >
             {LANGUAGE_CHOICES.map((code) => (
-              <SelectItem hideIndicator key={code || "auto"} value={code}>
+              <SelectItem
+                hideIndicator
+                key={code || "auto"}
+                value={code}
+                disabled={Boolean(
+                  voice.model && nanoSelected && code && !selected?.languages.includes(code),
+                )}
+              >
                 {code ? languageDisplayName(code) : t("settings:dictationLanguageAuto")}
               </SelectItem>
             ))}
@@ -291,16 +345,18 @@ export function DictationSettingsSection({ settings, updateSettings }: AppSettin
         }
       />
 
-      <SettingsRow
-        id="setting-dictation-vocabulary"
-        title="settings:dictationVocabulary"
-        description="settings:dictationVocabularyDescription"
-      >
-        <VocabularyEditor
-          voice={voice}
-          onSave={(entries) => updateVoice({ vocabulary: [...entries] })}
-        />
-      </SettingsRow>
+      {!nanoSelected && (
+        <SettingsRow
+          id="setting-dictation-vocabulary"
+          title="settings:dictationVocabulary"
+          description="settings:dictationVocabularyDescription"
+        >
+          <VocabularyEditor
+            voice={voice}
+            onSave={(entries) => updateVoice({ vocabulary: [...entries] })}
+          />
+        </SettingsRow>
+      )}
     </SettingsSection>
   );
 }

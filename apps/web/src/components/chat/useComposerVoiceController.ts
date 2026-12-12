@@ -70,6 +70,10 @@ export interface UseComposerVoiceControllerResult {
   voiceWaveformLevels: readonly number[];
   voiceRecordingDurationLabel: string;
   showVoiceNotesControl: boolean;
+  voiceSetup: {
+    onClose: () => void;
+    onStart: (() => void) | null;
+  } | null;
   startComposerVoiceRecording: () => Promise<void>;
   // Resolves true only when a current transcript reached onTranscriptReady.
   submitComposerVoiceRecording: () => Promise<boolean>;
@@ -108,7 +112,7 @@ export function useComposerVoiceController(
   const actionArmDelayMs = actionArmDelayMsProp ?? 0;
   // On-device dictation needs no provider session, so its readiness is what
   // gates the composer when the host has a model installed.
-  useLocalVoiceStatusSync();
+  const preparingModel = useLocalVoiceStatusSync();
   const onDeviceReady = useOnDeviceDictationReady();
   const localVoiceReady = voiceEngine !== "cloud" && onDeviceReady;
   const cloudVoiceAllowed = voiceEngine !== "on-device";
@@ -123,6 +127,7 @@ export function useComposerVoiceController(
     cancelRecording: cancelVoiceRecording,
   } = useVoiceRecorder();
   const [isVoiceTranscribing, setIsVoiceTranscribing] = useState(false);
+  const [setupThreadId, setSetupThreadId] = useState<ThreadId | null>(null);
   const voiceTranscriptionRequestIdRef = useRef(0);
   const voiceThreadIdRef = useRef(threadId);
   const voiceProviderRef = useRef<ProviderKind>(selectedProvider);
@@ -234,6 +239,11 @@ export function useComposerVoiceController(
         type: "error",
         title: "Sign in to ChatGPT in Codex before using voice notes.",
       });
+      return;
+    }
+    // Hex may report installed files before the model has finished loading.
+    if (!cloudVoiceAllowed && (!localVoiceReady || preparingModel) && pendingUserInputCount === 0) {
+      setSetupThreadId(threadId);
       return;
     }
     if (!canStartVoiceNotes) {
@@ -425,7 +435,20 @@ export function useComposerVoiceController(
     isVoiceTranscribing,
     voiceWaveformLevels,
     voiceRecordingDurationLabel,
-    showVoiceNotesControl,
+    // The mic also opens setup. Keep recording gated on actual readiness.
+    showVoiceNotesControl: showVoiceNotesControl || !cloudVoiceAllowed,
+    voiceSetup:
+      setupThreadId === threadId && !cloudVoiceAllowed
+        ? {
+            onClose: () => setSetupThreadId(null),
+            onStart: localVoiceReady
+              ? () => {
+                  setSetupThreadId(null);
+                  void startComposerVoiceRecording();
+                }
+              : null,
+          }
+        : null,
     startComposerVoiceRecording,
     submitComposerVoiceRecording,
     cancelComposerVoiceRecording,

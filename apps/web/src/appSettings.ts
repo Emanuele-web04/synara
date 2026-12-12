@@ -2928,6 +2928,11 @@ let lastNormalizedMigrationCompleted: boolean | null = null;
 // a throwaway promise on each render.
 const SETTLED_SERVER_SETTINGS_MUTATION: Promise<void> = Promise.resolve();
 
+// Desktop microphone consent belongs to this installation, never to a synced host.
+export function useGlobalDictationEnabled() {
+  return useLocalStorage<boolean, boolean>("synara:global-dictation:v1", false, Schema.Boolean);
+}
+
 export function useAppSettings() {
   const queryClient = useQueryClient();
   const serverSettingsQuery = useQuery(serverSettingsQueryOptions());

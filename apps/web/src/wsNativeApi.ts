@@ -281,8 +281,9 @@ async function requestAuthJson<T>(
   return payload as T;
 }
 
-async function requestVoiceTranscriptionUpload(
+export async function requestVoiceTranscriptionUpload(
   input: Parameters<NativeApi["server"]["transcribeVoice"]>[0],
+  signal?: AbortSignal,
 ) {
   const decoded = atob(input.audioBase64);
   const bytes = new Uint8Array(decoded.length);
@@ -302,6 +303,7 @@ async function requestVoiceTranscriptionUpload(
     },
     {
       body: bytes,
+      ...(signal ? { signal } : {}),
     },
   );
   if (response.status === 404 || response.status === 405) {
