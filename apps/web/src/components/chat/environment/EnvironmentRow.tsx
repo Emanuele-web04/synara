@@ -43,7 +43,11 @@ export function EnvironmentRowChevron({ className }: { className?: string }) {
   return <ChevronDownIcon aria-hidden className={cn("size-3 shrink-0 opacity-60", className)} />;
 }
 
-/** Shared title and trailing actions for the three chat side panels. */
+export function EnvironmentPanelTitle({ children }: { children: ReactNode }) {
+  return <p className={ENVIRONMENT_PANEL_TITLE_CLASS_NAME}>{children}</p>;
+}
+
+/** Shared title and trailing actions for chat side panels. */
 export function EnvironmentPanelHeader({
   title,
   children,

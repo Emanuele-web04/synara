@@ -232,7 +232,7 @@ export function GroupThreadRow({
   const meta = row.projectName ? `${row.projectName} · ${updatedLabel}` : updatedLabel;
   return (
     <div
-      className="group/grouprow flex min-h-8 items-center gap-2 rounded-lg px-2 transition-colors pointer-coarse:min-h-11 motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]"
+      className="group/grouprow flex h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
       onContextMenu={onContextMenu}
     >
       <button
