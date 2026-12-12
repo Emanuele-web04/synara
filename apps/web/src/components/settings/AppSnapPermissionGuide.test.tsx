@@ -41,6 +41,24 @@ describe("AppSnapPermissionGuide", () => {
     expect(guide).not.toContain("Open Accessibility settings");
   });
 
+  it("names no page when the macOS is unknown, only Privacy & Security", () => {
+    // A browser tab has no macOS version to trust. Naming one page is how this
+    // copy told macOS 15+ users to open "Screen Recording", a page it retired.
+    const guide = renderGuide("screen-recording", null);
+    expect(guide).toContain("Open Privacy &amp; Security settings");
+    expect(guide).not.toContain("Screen Recording settings");
+    expect(guide).not.toContain("Screen &amp; System Audio Recording");
+    expect(guide).not.toContain("In Privacy &amp; Security, open");
+    expect(guide).toContain("Turn Synara on in the list");
+  });
+
+  it("follows the screen recording page rename from macOS 15", () => {
+    expect(renderGuide("screen-recording", "15.0")).toContain(
+      "Open Screen &amp; System Audio Recording settings",
+    );
+    expect(renderGuide("screen-recording", "14.6")).toContain("Open Screen Recording settings");
+  });
+
   it("asks for the list's own add control, never a drag", () => {
     expect(renderGuide("accessibility", "27.0.1")).toContain(
       "press Add and choose it from Applications",

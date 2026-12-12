@@ -135,6 +135,30 @@ describe("computer panel state helpers", () => {
     ).toMatchObject({ kind: "checking", title: "Computer access has not been checked" });
   });
 
+  it("names the page the blocked headline points at, not a name that macOS retired", () => {
+    const blocked = (osVersion?: string) =>
+      resolveComputerAvailabilityView(
+        {
+          kind: "permission-required",
+          missing: ["accessibility"],
+          buildSignature: "unknown",
+          message: "Turn Synara on in System Settings.",
+        },
+        undefined,
+        false,
+        osVersion,
+      );
+    // The row beside this headline says "Device Control and Data Access" on
+    // macOS 27; a headline saying "Accessibility" is a second, stale answer.
+    expect(blocked("27.0.1")).toMatchObject({
+      title: "Computer control needs Device Control and Data Access",
+    });
+    expect(blocked("27.3")).toMatchObject({
+      title: "Computer control needs System & App Protection Override",
+    });
+    expect(blocked(undefined)).toMatchObject({ title: "Computer control needs Accessibility" });
+  });
+
   it("does not claim full desktop readiness when capture is denied", () => {
     expect(
       resolveComputerAvailabilityView(

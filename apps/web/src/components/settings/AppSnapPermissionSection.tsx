@@ -13,6 +13,7 @@ import {
 } from "@synara/contracts";
 import {
   computerPermissionForPane,
+  computerPermissionGrantMessageKey,
   computerPermissionPaneMessageKey,
 } from "@synara/shared/computerGrants";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -73,13 +74,20 @@ const PERMISSION_LABELS: Record<DesktopAppSnapPermission, string> = {
   unknown: "common:common_unknown",
 };
 
-/** The page holding a pane's grant, named for the macOS the app is running. */
+/**
+ * The page holding a pane's grant, named for the macOS the app is running; the
+ * grant's own name when the macOS is unknown, because no page name is true on
+ * every version.
+ */
 function paneName(
   translate: typeof t,
   pane: DesktopAppSnapSettingsPane,
   osVersion: string | undefined,
 ): string {
-  return translate(computerPermissionPaneMessageKey(computerPermissionForPane(pane), osVersion));
+  return translate(
+    computerPermissionPaneMessageKey(computerPermissionForPane(pane), osVersion) ??
+      computerPermissionGrantMessageKey(pane),
+  );
 }
 
 function AppSnapPermissionBadge({ permission }: { permission: DesktopAppSnapPermission }) {
@@ -264,7 +272,7 @@ export function AppSnapPermissionSection({
       type: "success",
       title: t("settings:permissionGranted"),
       description: t("settings:isReadyFor", {
-        value0: paneName(t, guidePane, osVersion),
+        value0: t(computerPermissionGrantMessageKey(guidePane)),
         value1: feature,
       }),
     });

@@ -9,6 +9,7 @@ import {
   type ComputerWindow,
   type ThreadComputerState,
 } from "@synara/contracts";
+import { listComputerPermissionPages } from "@synara/shared/computerGrants";
 import { t } from "~/i18n";
 import {
   COMPUTER_TOOL_TITLE_KEYS,
@@ -92,6 +93,7 @@ export function resolveComputerAvailabilityView(
   availability: ComputerAvailability | undefined,
   health?: ComputerHealth,
   grantsConfirmed = false,
+  osVersion?: string | null,
 ): ComputerAvailabilityView {
   // A pending retry is not a dead desktop, and the viewport must not say it is:
   // the frames stop either way, but one of the two states ends by itself.
@@ -146,12 +148,16 @@ export function resolveComputerAvailabilityView(
   }
   // A withheld grant is blocked like anything else, but it is the one blocked
   // state with a name and a fix, so the title says which permission rather than
-  // making the user read the paragraph to find out.
+  // making the user read the paragraph to find out. It names the page the OS
+  // shows when the macOS is known — the row below it names that page too — and
+  // the grant when it is not.
   if (availability.kind === "permission-required") {
     return {
       kind: "blocked",
       title: t("computer:availabilityNeedsPermissions", {
-        permissions: localizedComputerPermissions(availability.missing),
+        permissions:
+          listComputerPermissionPages(availability.missing, osVersion) ??
+          localizedComputerPermissions(availability.missing),
       }),
       description: availability.message,
     };

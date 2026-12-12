@@ -26,8 +26,10 @@ export function AppSnapPermissionGuide(props: {
 
   const app = props.appDisplayName;
   const permission = computerPermissionForPane(props.pane);
+  // Null when the macOS is unknown: the guide then names no page, because no
+  // page name is true on every supported version.
   const paneKey = computerPermissionPaneKey(permission, props.osVersion);
-  const paneLabel = t(`settings:${paneKey}`);
+  const paneLabel = paneKey ? t(`settings:${paneKey}`) : null;
   const opensPrivacySettings = paneKey === "systemAndAppProtectionOverride";
   const actionClassName = "h-auto min-h-7 max-w-full whitespace-normal py-1 sm:h-auto sm:min-h-6";
   const steps = [
@@ -39,11 +41,11 @@ export function AppSnapPermissionGuide(props: {
       className={actionClassName}
       onClick={props.onOpenSettings}
     >
-      {opensPrivacySettings
-        ? t("settings:permissionGuideOpenPrivacySettings")
-        : t("settings:openSettings", { value0: paneLabel })}
+      {paneLabel && !opensPrivacySettings
+        ? t("settings:openSettings", { value0: paneLabel })
+        : t("settings:permissionGuideOpenPrivacySettings")}
     </Button>,
-    ...(opensPrivacySettings
+    ...(opensPrivacySettings && paneLabel
       ? [t("settings:permissionGuideSelectPane", { value0: paneLabel })]
       : []),
     t("settings:permissionGuideEnableInstalledApp", { app }),
