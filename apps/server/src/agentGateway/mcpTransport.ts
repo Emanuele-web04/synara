@@ -342,6 +342,7 @@ export function makeAgentGatewayMcpTransport(input: {
                     },
                     {
                       ...context,
+                      codeModeKeyboard: { windowId: undefined },
                       onApprovalWait: (decision) => {
                         onApprovalWait(decision);
                         void decision.then(
