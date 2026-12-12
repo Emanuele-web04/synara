@@ -333,7 +333,11 @@ export function resolveProviderSendAvailability(input: {
   readonly instanceId?: ProviderInstanceId | null | undefined;
   readonly statuses: readonly ServerProviderStatus[];
 }): ProviderSendAvailability {
-  const status = findProviderStatus(input.statuses, input.provider, input.instanceId);
+  const status = findProviderStatus(
+    input.statuses,
+    input.provider,
+    input.instanceId ?? input.provider,
+  );
   return {
     provider: input.provider,
     status,
