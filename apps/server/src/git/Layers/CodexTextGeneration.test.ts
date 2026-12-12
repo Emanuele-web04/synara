@@ -493,348 +493,33 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
 }
 
 function withFakeCodexEnv<A, E, R>(input: FakeCodexOptions, effect: Effect.Effect<A, E, R>) {
-  return Effect.acquireUseRelease(
-    Effect.gen(function* () {
-      const releaseLock = yield* acquireCodexEnvLock();
-      const fs = yield* FileSystem.FileSystem;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "synara-codex-text-" });
-      const binDir = yield* makeFakeCodexBinary(tempDir, input);
-      const previousPath = process.env.PATH;
-      const previousSynaraHome = process.env.SYNARA_HOME;
-      const previousOutput = process.env.SYNARA_FAKE_CODEX_OUTPUT_B64;
-      const previousExitCode = process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-      const previousStderr = process.env.SYNARA_FAKE_CODEX_STDERR;
-      const previousRequireImage = process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-      const previousStdinMustContain = process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-      const previousStdinMustNotContain = process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-      const previousRequireCodexHome = process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-      const previousRequireAuthJson = process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-      const previousForbidAuthJson = process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-      const previousRequireSkipGitRepoCheck =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-      const previousRequireApprovalNever = process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-      const previousForbidIgnoreUserConfig =
-        process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-      const previousRequireAzureProviderRouting =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-      const previousRequireNoUserExtensions =
-        process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-      const previousRotatedAuth = process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-      const previousRequireSecureIsolation = process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION;
-      const previousForbiddenCwd = process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD;
-      const previousTrapTerm = process.env.SYNARA_FAKE_CODEX_TRAP_TERM;
-      const previousTermMarker = process.env.SYNARA_FAKE_CODEX_TERM_MARKER;
-      const previousPidMarker = process.env.SYNARA_FAKE_CODEX_PID_MARKER;
-      const previousReadyMarker = process.env.SYNARA_FAKE_CODEX_READY_MARKER;
-      const previousResourceManifest = process.env.SYNARA_FAKE_CODEX_RESOURCE_MANIFEST;
-      const previousUmask = process.umask();
-      const previousCodexHomeConfigMustContain =
-        process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-      const previousCodexHomeConfigMustNotContain =
-        process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "synara-codex-text-" });
+    const binDir = yield* makeFakeCodexBinary(tempDir, input);
 
-      yield* Effect.sync(() => {
-        process.env.PATH = `${binDir}:${previousPath ?? ""}`;
-        process.env.SYNARA_HOME = tempDir;
-        if (input.permissiveUmask) process.umask(0);
-        process.env.SYNARA_FAKE_CODEX_OUTPUT_B64 = Buffer.from(input.output, "utf8").toString(
-          "base64",
-        );
-
-        if (input.exitCode !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_EXIT_CODE = String(input.exitCode);
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-        }
-
-        if (input.stderr !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDERR = input.stderr;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDERR;
-        }
-
-        if (input.requireImage) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-        }
-
-        if (input.stdinMustContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN = input.stdinMustContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-        }
-
-        if (input.stdinMustNotContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN = input.stdinMustNotContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-        }
-
-        if (input.requireCodexHome) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-        }
-
-        if (input.requireAuthJson) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-        }
-
-        if (input.forbidAuthJson) {
-          process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-        }
-
-        if (input.requireSkipGitRepoCheck) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-        }
-
-        if (input.requireApprovalNever) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-        }
-
-        if (input.forbidIgnoreUserConfig) {
-          process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-        }
-
-        if (input.requireAzureProviderRouting) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-        }
-
-        if (input.requireNoUserExtensions) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-        }
-
-        if (input.requireSecureIsolation) {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION;
-        }
-
-        if (input.forbiddenCwd !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD = input.forbiddenCwd;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_FORBIDDEN_CWD;
-        }
-
-        if (input.trapTerm) {
-          process.env.SYNARA_FAKE_CODEX_TRAP_TERM = "1";
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_TRAP_TERM;
-        }
-        for (const [key, value] of [
-          ["SYNARA_FAKE_CODEX_TERM_MARKER", input.termMarkerPath],
-          ["SYNARA_FAKE_CODEX_PID_MARKER", input.pidMarkerPath],
-          ["SYNARA_FAKE_CODEX_READY_MARKER", input.readyMarkerPath],
-          ["SYNARA_FAKE_CODEX_RESOURCE_MANIFEST", input.resourceManifestPath],
-        ] as const) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-
-        if (input.rotatedAuth !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH = input.rotatedAuth;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-        }
-
-        if (input.codexHomeConfigMustContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN =
-            input.codexHomeConfigMustContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-        }
-
-        if (input.codexHomeConfigMustNotContain !== undefined) {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN =
-            input.codexHomeConfigMustNotContain;
-        } else {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
-        }
-      });
-
-      return {
-        previousPath,
-        previousSynaraHome,
-        previousOutput,
-        previousExitCode,
-        previousStderr,
-        previousRequireImage,
-        previousStdinMustContain,
-        previousStdinMustNotContain,
-        previousRequireCodexHome,
-        previousRequireAuthJson,
-        previousForbidAuthJson,
-        previousRequireSkipGitRepoCheck,
-        previousRequireApprovalNever,
-        previousForbidIgnoreUserConfig,
-        previousRequireAzureProviderRouting,
-        previousRequireNoUserExtensions,
-        previousRotatedAuth,
-        previousRequireSecureIsolation,
-        previousForbiddenCwd,
-        previousTrapTerm,
-        previousTermMarker,
-        previousPidMarker,
-        previousReadyMarker,
-        previousResourceManifest,
-        previousUmask,
-        previousCodexHomeConfigMustContain,
-        previousCodexHomeConfigMustNotContain,
-        releaseLock,
-      };
-    }),
-    () => effect,
-    (previous) =>
-      Effect.sync(() => {
-        process.env.PATH = previous.previousPath;
-        if (previous.previousSynaraHome === undefined) {
-          delete process.env.SYNARA_HOME;
-        } else {
-          process.env.SYNARA_HOME = previous.previousSynaraHome;
-        }
-
-        if (previous.previousOutput === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_OUTPUT_B64;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_OUTPUT_B64 = previous.previousOutput;
-        }
-
-        if (previous.previousExitCode === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_EXIT_CODE;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_EXIT_CODE = previous.previousExitCode;
-        }
-
-        if (previous.previousStderr === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDERR;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDERR = previous.previousStderr;
-        }
-
-        if (previous.previousRequireImage === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_IMAGE = previous.previousRequireImage;
-        }
-
-        if (previous.previousStdinMustContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_CONTAIN = previous.previousStdinMustContain;
-        }
-
-        if (previous.previousStdinMustNotContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_STDIN_MUST_NOT_CONTAIN =
-            previous.previousStdinMustNotContain;
-        }
-
-        if (previous.previousRequireCodexHome === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_CODEX_HOME = previous.previousRequireCodexHome;
-        }
-
-        if (previous.previousRequireAuthJson === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AUTH_JSON = previous.previousRequireAuthJson;
-        }
-
-        if (previous.previousForbidAuthJson === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_FORBID_AUTH_JSON = previous.previousForbidAuthJson;
-        }
-
-        if (previous.previousRequireSkipGitRepoCheck === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_SKIP_GIT_REPO_CHECK =
-            previous.previousRequireSkipGitRepoCheck;
-        }
-
-        if (previous.previousRequireApprovalNever === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_APPROVAL_NEVER =
-            previous.previousRequireApprovalNever;
-        }
-
-        if (previous.previousForbidIgnoreUserConfig === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_FORBID_IGNORE_USER_CONFIG =
-            previous.previousForbidIgnoreUserConfig;
-        }
-
-        if (previous.previousRequireAzureProviderRouting === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_AZURE_PROVIDER_ROUTING =
-            previous.previousRequireAzureProviderRouting;
-        }
-
-        if (previous.previousRequireNoUserExtensions === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_REQUIRE_NO_USER_EXTENSIONS =
-            previous.previousRequireNoUserExtensions;
-        }
-
-        if (previous.previousRotatedAuth === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_ROTATED_AUTH = previous.previousRotatedAuth;
-        }
-
-        if (previous.previousCodexHomeConfigMustContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_CONTAIN =
-            previous.previousCodexHomeConfigMustContain;
-        }
-
-        if (previous.previousCodexHomeConfigMustNotContain === undefined) {
-          delete process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN;
-        } else {
-          process.env.SYNARA_FAKE_CODEX_CODEX_HOME_CONFIG_MUST_NOT_CONTAIN =
-            previous.previousCodexHomeConfigMustNotContain;
-        }
-
-        for (const [key, value] of [
-          ["SYNARA_FAKE_CODEX_REQUIRE_SECURE_ISOLATION", previous.previousRequireSecureIsolation],
-          ["SYNARA_FAKE_CODEX_FORBIDDEN_CWD", previous.previousForbiddenCwd],
-          ["SYNARA_FAKE_CODEX_TRAP_TERM", previous.previousTrapTerm],
-          ["SYNARA_FAKE_CODEX_TERM_MARKER", previous.previousTermMarker],
-          ["SYNARA_FAKE_CODEX_PID_MARKER", previous.previousPidMarker],
-          ["SYNARA_FAKE_CODEX_READY_MARKER", previous.previousReadyMarker],
-          ["SYNARA_FAKE_CODEX_RESOURCE_MANIFEST", previous.previousResourceManifest],
-        ] as const) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-        process.umask(previous.previousUmask);
-
-        previous.releaseLock();
-      }),
-  );
+    // The executable embeds its fixture. Isolate both homes so real account
+    // state cannot affect the fake CLI or its version probe.
+    return yield* Effect.acquireUseRelease(
+      acquireCodexEnvLock(),
+      () =>
+        Effect.gen(function* () {
+          vi.stubEnv("PATH", `${binDir}:${process.env.PATH ?? ""}`);
+          vi.stubEnv("SYNARA_HOME", tempDir);
+          vi.stubEnv("CODEX_HOME", `${tempDir}/codex`);
+          if (!input.permissiveUmask) return yield* effect;
+          const previousUmask = process.umask(0);
+          return yield* effect.pipe(
+            Effect.ensuring(Effect.sync(() => process.umask(previousUmask))),
+          );
+        }),
+      (releaseLock) =>
+        Effect.sync(() => {
+          vi.unstubAllEnvs();
+          releaseLock();
+        }),
+    );
+  });
 }
 
 it.effect("fails closed with a typed fallback error before auxiliary Windows spawning", () =>
@@ -1270,6 +955,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           providerOptions: {
             codex: {
               binaryPath: missingBinary,
+              homePath: cwd,
             },
           },
         })
@@ -1318,7 +1004,6 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         const customCodexHome = yield* fs.makeTempDirectoryScoped({
           prefix: "synara-custom-codex-",
         });
-        const previousCodexHome = process.env.CODEX_HOME;
 
         yield* fs.writeFileString(
           path.join(customCodexHome, "config.toml"),
@@ -1370,44 +1055,30 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         });
         yield* fs.writeFileString(path.join(wrongCodexHome, "config.toml"), 'model = "gpt-5.4"');
 
-        yield* Effect.sync(() => {
-          process.env.CODEX_HOME = wrongCodexHome;
-        });
+        vi.stubEnv("CODEX_HOME", wrongCodexHome);
 
         const textGeneration = yield* TextGeneration;
 
-        const generated = yield* textGeneration
-          .generateCommitMessage({
-            cwd: process.cwd(),
-            branch: "feature/codex-effect",
-            stagedSummary: "M README.md",
-            stagedPatch: "diff --git a/README.md b/README.md",
-            codexHomePath: wrongCodexHome,
-            providerOptions: {
-              codex: {
-                homePath: customCodexHome,
-                environment: {
-                  PATH: "/provider-controlled/bin",
-                  AZURE_OPENAI_API_KEY: "test-key",
-                  SYNARA_SENTINEL_SECRET: "must-not-pass",
-                  SSH_AUTH_SOCK: "/outside/ssh.sock",
-                  BROWSER_WS_ENDPOINT: "ws://outside.test",
-                  NODE_OPTIONS: "--require=/outside/agent.js",
-                },
+        const generated = yield* textGeneration.generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "feature/codex-effect",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+          codexHomePath: wrongCodexHome,
+          providerOptions: {
+            codex: {
+              homePath: customCodexHome,
+              environment: {
+                PATH: "/provider-controlled/bin",
+                AZURE_OPENAI_API_KEY: "test-key",
+                SYNARA_SENTINEL_SECRET: "must-not-pass",
+                SSH_AUTH_SOCK: "/outside/ssh.sock",
+                BROWSER_WS_ENDPOINT: "ws://outside.test",
+                NODE_OPTIONS: "--require=/outside/agent.js",
               },
             },
-          })
-          .pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (previousCodexHome === undefined) {
-                  delete process.env.CODEX_HOME;
-                } else {
-                  process.env.CODEX_HOME = previousCodexHome;
-                }
-              }),
-            ),
-          );
+          },
+        });
 
         expect(generated.subject).toBe("Add important change");
         for (const entry of [
@@ -1694,17 +1365,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(sharedCodexHome, "auth.json"),
           '{"access_token":"default-account"}',
         );
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) {
-              delete process.env.CODEX_HOME;
-            } else {
-              process.env.CODEX_HOME = previousCodexHome;
-            }
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const generated = yield* textGeneration.generateCommitMessage({
@@ -1741,14 +1402,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(sharedCodexHome, "auth.json"),
           '{"access_token":"default-account"}',
         );
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
-            else process.env.CODEX_HOME = previousCodexHome;
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const generated = yield* textGeneration.generateCommitMessage({
@@ -1970,17 +1624,7 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
           path.join(accountOverlayHome, "auth.json"),
         );
 
-        const previousCodexHome = process.env.CODEX_HOME;
-        process.env.CODEX_HOME = sharedCodexHome;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (previousCodexHome === undefined) {
-              delete process.env.CODEX_HOME;
-            } else {
-              process.env.CODEX_HOME = previousCodexHome;
-            }
-          }),
-        );
+        vi.stubEnv("CODEX_HOME", sharedCodexHome);
 
         const textGeneration = yield* TextGeneration;
         const error = yield* textGeneration

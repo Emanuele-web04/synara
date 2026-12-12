@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 
 import type {
   OrchestrationEvent,
+  OrchestrationThread,
   ProviderKind,
   ProviderRuntimeEvent,
   ProviderSession,
@@ -363,19 +364,7 @@ function createRetainingPiProviderServiceLayer(options?: {
 
 async function waitForThread(
   engine: OrchestrationEngineShape,
-  predicate: (thread: {
-    id: string;
-    latestTurn: { turnId: string } | null;
-    checkpoints: ReadonlyArray<{
-      turnId: string;
-      checkpointTurnCount: number;
-      checkpointRef: string;
-      status: "ready" | "missing" | "error";
-      assistantMessageId?: MessageId | null;
-      files?: ReadonlyArray<{ path: string }>;
-    }>;
-    activities: ReadonlyArray<{ kind: string; payload?: unknown }>;
-  }) => boolean,
+  predicate: (thread: OrchestrationThread) => boolean,
   timeoutOrThread: number | ThreadId = 30_000,
   timeoutIfThread = 30_000,
 ) {
@@ -383,19 +372,7 @@ async function waitForThread(
   const threadId =
     typeof timeoutOrThread === "number" ? ThreadId.makeUnsafe("thread-1") : timeoutOrThread;
   const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<{
-    id: string;
-    latestTurn: { turnId: string } | null;
-    checkpoints: ReadonlyArray<{
-      turnId: string;
-      checkpointTurnCount: number;
-      checkpointRef: string;
-      status: "ready" | "missing" | "error";
-      assistantMessageId?: MessageId | null;
-      files?: ReadonlyArray<{ path: string }>;
-    }>;
-    activities: ReadonlyArray<{ kind: string; payload?: unknown }>;
-  }> => {
+  while (true) {
     const readModel = await Effect.runPromise(engine.getReadModel());
     const thread = readModel.threads.find((entry) => entry.id === threadId);
     if (thread && predicate(thread)) {
@@ -405,9 +382,7 @@ async function waitForThread(
       throw new Error("Timed out waiting for thread state.");
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 async function waitForEvent(
@@ -416,7 +391,7 @@ async function waitForEvent(
   timeoutMs = 30_000,
 ) {
   const deadline = Date.now() + timeoutMs;
-  const poll = async () => {
+  while (true) {
     const events = await Effect.runPromise(
       Stream.runCollect(engine.readEvents(0)).pipe(Effect.map((chunk) => Array.from(chunk))),
     );
@@ -427,9 +402,7 @@ async function waitForEvent(
       throw new Error("Timed out waiting for orchestration event.");
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 function runGit(cwd: string, args: ReadonlyArray<string>) {
@@ -497,32 +470,12 @@ function gitShowFileAtRef(cwd: string, ref: string, filePath: string): string {
 
 async function waitForGitRefExists(cwd: string, ref: string, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<void> => {
-    if (gitRefExists(cwd, ref)) {
-      return;
-    }
+  while (!gitRefExists(cwd, ref)) {
     if (Date.now() >= deadline) {
       throw new Error(`Timed out waiting for git ref '${ref}'.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
-}
-
-async function waitForGitRefMissing(cwd: string, ref: string, timeoutMs = 30_000) {
-  const deadline = Date.now() + timeoutMs;
-  const poll = async (): Promise<void> => {
-    if (!gitRefExists(cwd, ref)) {
-      return;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for git ref '${ref}' to be deleted.`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    return poll();
-  };
-  return poll();
+  }
 }
 
 describe("CheckpointReactor", () => {
@@ -5904,9 +5857,7 @@ describe("CheckpointReactor", () => {
         (checkpoint) => checkpoint.status === "missing",
       );
       expect(livePlaceholder?.checkpointTurnCount).toBe(1);
-      const liveFile = livePlaceholder?.files?.find((file) => file.path === "live.txt") as
-        | { readonly path: string; readonly additions?: number; readonly deletions?: number }
-        | undefined;
+      const liveFile = livePlaceholder?.files.find((file) => file.path === "live.txt");
       expect(liveFile?.additions).toBe(1);
       const diffQuery = await Effect.runPromise(
         Effect.service(CheckpointDiffQuery).pipe(
@@ -6018,6 +5969,8 @@ describe("CheckpointReactor", () => {
       );
       expect(nextDiff.diff).toContain("+next");
       expect(nextDiff.diff).not.toContain("+live");
+      // The new snapshot is published before the old Git ref is removed.
+      await harness.drain();
       expect(
         gitRefExists(
           harness.cwd,
@@ -6185,6 +6138,7 @@ describe("CheckpointReactor", () => {
           Effect.runPromise(diffQuery.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 1 })),
         ).rejects.toThrow("Checkpoint diff is not available yet");
       }
+      await harness.drain();
       expect(
         gitRefExists(
           harness.cwd,
@@ -7722,14 +7676,10 @@ describe("CheckpointReactor", () => {
     expect(fs.readFileSync(path.join(harness.cwd, "README.md"), "utf8")).toBe("v2\n");
     // Stale refs are dropped only after the completion commits, so `thread.reverted`
     // does not imply the cleanup already ran.
-    await waitForGitRefMissing(
-      harness.cwd,
-      checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 2),
-    );
+    await harness.drain();
     expect(
       gitRefExists(harness.cwd, checkpointRefForThreadTurn(ThreadId.makeUnsafe("thread-1"), 2)),
     ).toBe(false);
-    await harness.drain();
     // The rescue snapshot is throwaway: a successful revert must not leave one
     // behind, since nothing else ever sweeps them.
     expect(listRevertRescueRefs(harness.cwd)).toEqual([]);
