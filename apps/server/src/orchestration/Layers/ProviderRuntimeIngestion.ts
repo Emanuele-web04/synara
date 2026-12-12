@@ -314,6 +314,10 @@ type LiveAssistantBatch = {
   readonly turnId?: TurnId;
   /** First delta row of the batch: its command id makes the commit replay-safe. */
   readonly firstEvent: ProviderRuntimeEvent;
+  readonly firstSequence: number;
+  rejection?:
+    | OrchestrationCommandIdentityCollisionError
+    | OrchestrationCommandPreviouslyRejectedError;
   readonly openedAtMs: number;
   commitAttempted: boolean;
   lastSequence: number;
@@ -2567,7 +2571,7 @@ const make = Effect.gen(function* () {
   // so the flush decision must not walk the whole state map: the pending set is
   // empty then, and otherwise holds only the messages actually streaming.
   const pendingLiveAssistantBatchKeys = new Set<string>();
-  const liveTextFlushWakeups = yield* Queue.sliding<void>(1);
+  const liveTextFlushWakeups = yield* Queue.sliding<number>(1);
   let committedAssistantThroughSequence = 0;
   let processedThroughSequence: number | null = null;
   let readyToAcknowledgeThroughSequence: number | null = null;
@@ -2620,24 +2624,38 @@ const make = Effect.gen(function* () {
       const state = liveAssistantBatchStateByKey.get(key);
       const batch = state?.pending;
       if (!state || !batch) return false;
+      if (batch.rejection) return yield* Effect.fail(batch.rejection);
       // The batch stays pending until the dispatch succeeds: a failed attempt
       // is retried by the journal row or the flush ticker with the same
       // command id, so it can never commit the same text twice.
       batch.commitAttempted = true;
-      yield* orchestrationEngine.dispatch({
-        type: "thread.message.assistant.delta",
-        commandId: providerCommandId(batch.firstEvent, "assistant-delta", batch.messageId),
-        threadId: batch.threadId,
-        messageId: batch.messageId,
-        delta: batch.text,
-        ...(batch.turnId ? { turnId: batch.turnId } : {}),
-        ...(batch.segmentStartedAt ? { segmentStartedAt: batch.segmentStartedAt } : {}),
-        ...(batch.segmentStartedAt && batch.segmentSequence !== undefined
-          ? { segmentSequence: batch.segmentSequence }
-          : {}),
-        providerRuntimeThroughSequence: batch.lastSequence,
-        createdAt: batch.createdAt,
-      });
+      yield* orchestrationEngine
+        .dispatch({
+          type: "thread.message.assistant.delta",
+          commandId: providerCommandId(batch.firstEvent, "assistant-delta", batch.messageId),
+          threadId: batch.threadId,
+          messageId: batch.messageId,
+          delta: batch.text,
+          ...(batch.turnId ? { turnId: batch.turnId } : {}),
+          ...(batch.segmentStartedAt ? { segmentStartedAt: batch.segmentStartedAt } : {}),
+          ...(batch.segmentStartedAt && batch.segmentSequence !== undefined
+            ? { segmentSequence: batch.segmentSequence }
+            : {}),
+          providerRuntimeThroughSequence: batch.lastSequence,
+          createdAt: batch.createdAt,
+        })
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (
+                error instanceof OrchestrationCommandIdentityCollisionError ||
+                error instanceof OrchestrationCommandPreviouslyRejectedError
+              ) {
+                batch.rejection = error;
+              }
+            }),
+          ),
+        );
       state.deliveredThroughSequence = batch.lastSequence;
       committedAssistantThroughSequence = Math.max(
         committedAssistantThroughSequence,
@@ -2689,7 +2707,10 @@ const make = Effect.gen(function* () {
     flushPendingLiveAssistantBatches(input).pipe(
       Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.millis(50)) }),
       Effect.tapCause((cause) =>
-        Cause.hasInterruptsOnly(cause) ? Effect.void : Queue.offer(liveTextFlushWakeups, undefined),
+        // Start a fresh retry delay even when the failed batch is overdue.
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Queue.offer(liveTextFlushWakeups, performance.now()),
       ),
     );
 
@@ -2729,6 +2750,7 @@ const make = Effect.gen(function* () {
           messageId: input.messageId,
           ...(input.turnId ? { turnId: input.turnId } : {}),
           firstEvent: input.event,
+          firstSequence: input.sequence,
           openedAtMs: performance.now(),
           commitAttempted: false,
           lastSequence: input.sequence,
@@ -2742,8 +2764,8 @@ const make = Effect.gen(function* () {
         pendingLiveAssistantBatchKeys.add(
           assistantMessageSegmentKey(input.threadId, input.messageId),
         );
+        yield* Queue.offer(liveTextFlushWakeups, state.pending.openedAtMs);
       }
-      yield* Queue.offer(liveTextFlushWakeups, undefined);
       if ((state.pending?.text.length ?? 0) >= LIVE_ASSISTANT_BATCH_MAX_CHARS) {
         yield* flushLiveAssistantBatch(assistantMessageSegmentKey(input.threadId, input.messageId));
       }
@@ -4703,10 +4725,14 @@ const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker(processInputSafely, {
     capacity: PROVIDER_RUNTIME_INGESTION_CAPACITY,
   });
+  const runtimeJournalDrainLock = yield* Semaphore.make(1);
+  // A timer or explicit flush must not move the cursor between a scan's cursor
+  // read and its page read. The scan and its worker already own this permit.
+  const flushRuntimeCursorOutsideDrain = runtimeJournalDrainLock.withPermits(1)(flushRuntimeCursor);
   // Registered after the worker so it runs before the worker's own finalizer
   // (LIFO): rows the worker already completed are acknowledged on shutdown.
   yield* Effect.addFinalizer(() =>
-    flushRuntimeCursor.pipe(
+    flushRuntimeCursorOutsideDrain.pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("provider runtime cursor flush failed during shutdown", {
           cause: Cause.pretty(cause),
@@ -4714,7 +4740,6 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
-  const runtimeJournalDrainLock = yield* Semaphore.make(1);
 
   // A deterministically failing row would otherwise pin the single global
   // cursor forever: the drain never advances, the durable poller re-reads the
@@ -4760,6 +4785,22 @@ const make = Effect.gen(function* () {
         // An interrupted drain may have left accepted work in the worker.
         // Finish it before retrying its acknowledgement or reading the cursor.
         yield* worker.drain;
+        // A rejected batch id belongs to its first row, not the boundary
+        // that tried to flush it. Under the scan lock, rewind the volatile
+        // prefix and quarantine only that head. Replay all later deltas.
+        for (const key of pendingLiveAssistantBatchKeys) {
+          const state = liveAssistantBatchStateByKey.get(key);
+          const batch = state?.pending;
+          if (!state || !batch?.rejection) continue;
+          state.pending = null;
+          pendingLiveAssistantBatchKeys.delete(key);
+          processedThroughSequence = readyToAcknowledgeThroughSequence;
+          yield* quarantineUnreplayableCommand(
+            { source: "runtime", sequence: batch.firstSequence, event: batch.firstEvent },
+            batch.rejection,
+          );
+          if (runtimeJournalPageBlocked) return true;
+        }
         const replayFence = throughSequenceInclusive ?? (yield* runtimeEvents.getHighWaterSequence);
         let hadBacklog = false;
         while (true) {
@@ -4998,23 +5039,23 @@ const make = Effect.gen(function* () {
       const liveDrainWakeups = yield* Queue.sliding<void>(1);
       const progressWakeups = yield* Queue.sliding<void>(1);
       // Closes live-text batches that have waited the delivery window. Woken by
-      // every buffered delta and by nothing else, so an idle server runs no
+      // each new batch or a failed commit, so an idle server runs no
       // timer; the worker keeps the flush on the same serial lane as the rows
       // it commits, so text can never overtake an event that followed it.
       yield* Effect.forkScoped(
         Effect.forever(
           Effect.gen(function* () {
-            yield* Queue.take(liveTextFlushWakeups);
+            const openedThroughMs = yield* Queue.take(liveTextFlushWakeups);
             if (!hasPendingLiveAssistantBatch()) return;
-            // This wake owns the batches already open. A newer batch leaves
-            // its own wake, and timer rounding or wall time cannot lose this one.
-            const openedThroughMs = performance.now();
-            yield* Effect.sleep(Duration.millis(LIVE_ASSISTANT_BATCH_WINDOW_MS));
+            // A tool boundary can open the next batch while the old timer sleeps.
+            // Count that wait toward the new batch's own delivery window.
+            const delay = openedThroughMs + LIVE_ASSISTANT_BATCH_WINDOW_MS - performance.now();
+            if (delay > 0) yield* Effect.sleep(Duration.millis(Math.ceil(delay)));
             if (!hasPendingLiveAssistantBatch()) return;
             const admitted = yield* worker.enqueue({ source: "flush-live-text", openedThroughMs });
             if (admitted) {
               yield* worker.drain;
-              yield* flushRuntimeCursor.pipe(
+              yield* flushRuntimeCursorOutsideDrain.pipe(
                 Effect.catchCause((cause) =>
                   Cause.hasInterruptsOnly(cause)
                     ? Effect.interrupt
@@ -5033,7 +5074,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const admitted = yield* worker.enqueue({ source: "flush-live-text" });
           if (admitted) yield* worker.drain;
-          yield* flushRuntimeCursor;
+          yield* flushRuntimeCursorOutsideDrain;
           if (hasPendingLiveAssistantBatch()) {
             yield* Effect.logError(
               "provider runtime streamed text remained uncommitted at shutdown",
@@ -5154,12 +5195,9 @@ const make = Effect.gen(function* () {
     // window and close every batch that is still open.
     const flushed = yield* worker.enqueue({ source: "flush-live-text" });
     if (flushed) yield* worker.drain;
-    yield* flushRuntimeCursor;
-    if (hasPendingLiveAssistantBatch()) {
-      return yield* Effect.die(
-        new Error("provider runtime streamed text could not be committed before drain finished"),
-      );
-    }
+    // A later batch may already be open. Only work through the captured
+    // fence must be durable for this drain to succeed.
+    yield* flushRuntimeCursorOutsideDrain;
     const cursor = yield* runtimeEvents.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER);
     if (cursor < replayFence) {
       return yield* Effect.die(
