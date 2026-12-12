@@ -94,4 +94,13 @@ describe("createComputerFrameSource", () => {
     socket.emit("open", {});
     expect(send).toHaveBeenCalledWith(JSON.stringify({ type: "computer.frame.resync" }));
   });
+
+  it("drops the deferred request if the peer disconnects before open", () => {
+    const { socket, source, send, onReset } = subscribe();
+    source.requestResync();
+    socket.emit("close", {});
+    socket.emit("open", {});
+    expect(onReset.mock.calls).toEqual([["closed"]]);
+    expect(send).not.toHaveBeenCalled();
+  });
 });
