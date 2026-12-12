@@ -1345,7 +1345,11 @@ export class WsTransport {
   // held (latest snapshot plus the events after it) until the app's first matching subscribe
   // claims them; claimed items are delivered together in one task so the shell and the open
   // thread hydrate in a single render.
-  private shellPrefetch: { items: OrchestrationShellStreamItem[]; claimed: boolean } | null = null;
+  private shellPrefetch: {
+    items: OrchestrationShellStreamItem[];
+    claimed: boolean;
+    coalesceUntil?: number;
+  } | null = null;
   private threadPrefetch: {
     threadId: string;
     input: unknown;
@@ -3041,6 +3045,9 @@ export class WsTransport {
       (event: OrchestrationShellStreamItem) => {
         const prefetch = this.shellPrefetch;
         if (prefetch) {
+          // The shell can arrive while the app bundle is still evaluating. That
+          // time already counts toward the wait for a matching thread snapshot.
+          prefetch.coalesceUntil ??= performance.now() + STARTUP_PREFETCH_COALESCE_WAIT_MS;
           if (event.kind === "snapshot") {
             prefetch.items = [event];
           } else if (prefetch.items.length < STARTUP_PREFETCH_MAX_HELD_ITEMS) {
@@ -3207,10 +3214,12 @@ export class WsTransport {
       !force
     ) {
       if (this.prefetchCoalesceTimer == null) {
+        const remaining = (shell.coalesceUntil ?? 0) - performance.now();
+        if (remaining <= 0) return this.deliverClaimedPrefetches(true);
         this.prefetchCoalesceTimer = window.setTimeout(() => {
           this.prefetchCoalesceTimer = null;
           this.deliverClaimedPrefetches(true);
-        }, STARTUP_PREFETCH_COALESCE_WAIT_MS);
+        }, remaining);
       }
       return;
     }

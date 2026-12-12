@@ -67,10 +67,19 @@ export function resolveChatIndexRestoreRoute(input: {
 }): LastThreadRoute | null {
   const { draftProjectIdByThreadId, landingSpace, sidebarThreadSummaryById, groupProjectIds } =
     input;
+  if (!input.lastThreadRoute) return null;
   const summariesByProjectId = input.summariesByProjectId ?? new Map();
 
   const availableThreadIds = new Set<string>();
-  for (const threadId of [...input.threadIds, ...draftProjectIdByThreadId.keys()]) {
+  // Only the remembered route and, for a Space landing, its split panes can
+  // affect the result. Avoid classifying every chat against every hub on launch.
+  const candidates = new Set([input.lastThreadRoute.threadId]);
+  if (landingSpace && input.lastThreadRoute.splitViewId) {
+    for (const id of input.rememberedSplitViewThreadIds ?? []) candidates.add(id);
+  }
+  for (const threadId of candidates) {
+    if (!draftProjectIdByThreadId.has(threadId) && !input.threadIds.includes(threadId as ThreadId))
+      continue;
     // Fail closed: a thread we can't classify is not restorable from "/". Summaries are built
     // from the same snapshot as threadIds, so this only ever excludes a thread if that invariant
     // breaks — and then a fresh draft beats restoring into the wrong segment.

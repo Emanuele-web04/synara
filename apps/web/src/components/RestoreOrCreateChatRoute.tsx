@@ -100,11 +100,20 @@ export function RestoreOrCreateChatRoute({
       availableThreadCount: threadIds.length,
       recoveryState: emptyRestoreRecoveryState,
     });
-    if (!needsRecovery && !holdsFallback && errorMessage === null) {
+    if (errorMessage === null) {
       const restorableRoute = resolveRestoreRoute({
         availableSplitViewIds: new Set(splitViewIds),
       });
-      if (restorableRoute) {
+      // With no server threads the only matching route the resolver can
+      // return is a stored local draft. Do not block it on projection repair.
+      if (
+        restorableRoute &&
+        (!holdsFallback ||
+          (!restorableRoute.splitViewId && restorableRoute.threadId === lastThreadRoute?.threadId))
+      ) {
+        if (needsRecovery) {
+          void refreshEmptyRouteRestoreSnapshot(readNativeApi()).catch(() => "unknown" as const);
+        }
         void navigate({
           to: "/$threadId",
           params: { threadId: ThreadId.makeUnsafe(restorableRoute.threadId) },

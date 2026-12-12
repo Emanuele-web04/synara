@@ -5543,20 +5543,23 @@ async function disposeBrowserHostPipeServerForShutdown(reason: string): Promise<
   audioLevelSubscribers.clear();
   linuxEscapeKillSwitchMonitor?.dispose();
   linuxEscapeKillSwitchMonitor = undefined;
-  await cuaDriverHost?.dispose();
+  // After the backend shutdown stage, revoke browser
+  // clients immediately while the independent driver releases its helpers.
+  const driver = cuaDriverHost;
   cuaDriverHost = undefined;
   computerFrameTap = undefined;
   cuaHostEndpoint = undefined;
   const pipeServer = browserHostPipeServer;
   browserHostPipeServer = null;
-  if (!pipeServer) return;
-
-  try {
-    await pipeServer.dispose();
-  } catch (error: unknown) {
+  const pipeClosed = pipeServer?.dispose().catch((error: unknown) => {
     const message = formatErrorMessage(error);
     writeDesktopLogHeader(`${reason} browser host pipe dispose failed message=${message}`);
     console.warn(`[desktop] Failed to dispose browser host pipe during ${reason}: ${message}`);
+  });
+  try {
+    await driver?.dispose();
+  } finally {
+    await pipeClosed;
   }
 }
 
