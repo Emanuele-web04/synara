@@ -35,6 +35,11 @@ export class MindProjectCapReachedError extends Schema.TaggedErrorClass<MindProj
   },
 ) {}
 
+export class MindMemoryProtectedError extends Schema.TaggedErrorClass<MindMemoryProtectedError>()(
+  "MindMemoryProtectedError",
+  { message: Schema.String },
+) {}
+
 export class MindMemoryNotFoundError extends Schema.TaggedErrorClass<MindMemoryNotFoundError>()(
   "MindMemoryNotFoundError",
   {

@@ -129,11 +129,17 @@ const seedMemory = (overrides: Partial<InsertMindMemoryInput> = {}) =>
     });
   });
 
-// A seeded row that satisfies the 46-day-idle prune predicate.
+// An unreviewed agent memory old enough for the 46-day sweep fixture.
 const seedAged = (projectId: ProjectId, overrides: Partial<InsertMindMemoryInput> = {}) =>
   Effect.gen(function* () {
     const aged = new Date((yield* Clock.currentTimeMillis) - 46 * DAY_MS).toISOString();
-    return yield* seedMemory({ projectId, createdAt: aged, lastAccessedAt: aged, ...overrides });
+    return yield* seedMemory({
+      projectId,
+      provenance: { ...agentActor, threadId },
+      createdAt: aged,
+      lastAccessedAt: aged,
+      ...overrides,
+    });
   });
 
 const agentActor = { kind: "agent" as const, provider: "codex" as const };

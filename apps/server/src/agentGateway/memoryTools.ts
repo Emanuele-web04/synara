@@ -13,6 +13,7 @@ import type { MindServiceError, MindServiceShape } from "../mind/Services/MindSe
 import {
   MindInvalidTextError,
   MindMemoryNotFoundError,
+  MindMemoryProtectedError,
   MindProjectCapReachedError,
   MindProjectMemoryDisabledError,
   MindSecretRejectedError,
@@ -62,6 +63,9 @@ function memoryToolError(error: MindServiceError | GatewayToolError): GatewayToo
       count: error.count,
       cap: error.cap,
     });
+  }
+  if (error instanceof MindMemoryProtectedError) {
+    return new GatewayToolError("memory_protected", error.message);
   }
   if (error instanceof MindMemoryNotFoundError) {
     return new GatewayToolError("memory_not_found", error.message, { memoryId: error.memoryId });
@@ -172,6 +176,7 @@ export function makeAgentGatewayMemoryTools(
           memoryId: result.memoryId,
           created: result.created,
           reinforced: result.reinforced,
+          ...(result.replayed ? { replayed: true } : {}),
         });
       }).pipe(
         Effect.catch((error) =>
@@ -290,7 +295,7 @@ export function makeAgentGatewayMemoryTools(
     definition: {
       name: "synara_forget_memory",
       description:
-        "Delete one project memory by memoryId, for example when a saved fact has rotted or was wrong. Forgetting a memory that is already gone succeeds.",
+        "Delete an obsolete agent memory by memoryId. Only the owner can delete pinned or owner-reviewed memories. Forgetting a memory that is already gone succeeds.",
       inputSchema: {
         type: "object",
         properties: {

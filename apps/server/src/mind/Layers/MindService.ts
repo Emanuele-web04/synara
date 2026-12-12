@@ -40,6 +40,7 @@ import {
 import {
   MindInvalidTextError,
   MindMemoryNotFoundError,
+  MindMemoryProtectedError,
   MindProjectCapReachedError,
   MindProjectMemoryDisabledError,
   MindSecretRejectedError,
@@ -97,6 +98,7 @@ const roundTo = (value: number, decimals: number) => Number(value.toFixed(decima
 const normalizeMindText = (text: string): string => text.trim();
 const hashMindText = (normalized: string): string =>
   createHash("sha256").update(normalized).digest("hex");
+const retiredTextKey = (textHash: string) => `owner-removed:${textHash}`;
 
 /**
  * `<` never survives into rendered digest text (it becomes the literal six
@@ -175,6 +177,22 @@ const topDigestRows = (
     .map((row) => ({ row, weight: effectiveWeight(row, nowIso) }))
     .toSorted((a, b) => b.weight - a.weight || a.row.memoryId.localeCompare(b.row.memoryId))
     .slice(0, MIND_RECALL_MAX_ITEMS);
+
+// FTS joins prefixes with OR. In questions, "do we" can fill the
+// candidate page with matches for "docs" and "webhook" before ranking.
+const QUESTION_START =
+  /^(?:what|which|where|when|why|how|do|does|did|can|should|is|are|was|were)\s+/i;
+const QUESTION_FILLER =
+  /^(?:a|an|the|and|or|of|in|to|on|for|from|with|is|are|was|were|do|does|did|can|should|i|we|our|you|use|using)[?.,!]?$/i;
+
+const recallKeywords = (query: string): string => {
+  const rest = query.replace(QUESTION_START, "");
+  if (rest === query && !query.endsWith("?")) return query;
+  // Keep terse searches like "CAN bus" and "WHERE IN" intact.
+  if (!/\s/.test(rest)) return query;
+  const keywords = rest.split(/\s+/).filter((term) => !QUESTION_FILLER.test(term));
+  return keywords.join(" ") || query;
+};
 
 /**
  * SQLite reports FTS5 query-expression failures (bad syntax,
@@ -270,12 +288,69 @@ const makeMindService = Effect.gen(function* () {
             ),
           );
 
-  // A turnId-scoped receipt is the durable replay marker; no turnId means
-  // nothing was ever recorded, so nothing can replay.
   const findReceipt = (projectId: ProjectId, operationId: string | null) =>
     operationId === null
       ? Effect.succeed(Option.none<MindReceiptRow>())
       : repository.getReceipt({ projectId, operationId });
+
+  const journaledThisTurn = (
+    memoryId: MindMemoryId,
+    op: "remember" | "confirm",
+    { threadId, turnId }: MindRememberRequest | MindConfirmRequest,
+  ) =>
+    turnId === null
+      ? Effect.succeed(false)
+      : repository
+          .findJournalOp({ memoryId, op, threadId, turnId })
+          .pipe(Effect.map(Option.isSome));
+
+  // An owner edit or deletion supersedes this exact text across future turns.
+  // Keep only a project-scoped hash, in the same transaction as the change.
+  const retireText = (row: MindMemoryRow, op: "update" | "forget", createdAt: string) =>
+    repository.putReceipt({
+      projectId: row.projectId,
+      operationId: retiredTextKey(row.textHash),
+      op,
+      resultJson: "{}",
+      createdAt,
+    });
+
+  // Turn ids are unique within a thread. Keep recognizing pre-upgrade receipts,
+  // including remembers whose original memory has since been forgotten.
+  const findTurnReceipt = (
+    input: MindRememberRequest | MindConfirmRequest | MindForgetRequest,
+    op: "remember" | "confirm" | "forget",
+    target: string,
+  ) =>
+    Effect.gen(function* () {
+      const { projectId, threadId, turnId } = input;
+      if (turnId === null) return { operationId: null, receipt: Option.none<MindReceiptRow>() };
+      const prefix = `${op}:${turnId}:`;
+      const legacyId = prefix + target;
+      const operationId =
+        threadId === null ? legacyId : prefix + JSON.stringify([threadId, target]);
+      const receipt = yield* findReceipt(projectId, operationId);
+      if (Option.isSome(receipt) || threadId === null) return { operationId, receipt };
+      const legacy = yield* findReceipt(projectId, legacyId);
+      if (Option.isNone(legacy)) return { operationId, receipt };
+
+      // Only disregard an old receipt when the journal identifies a different thread.
+      const memoryId =
+        "memoryId" in input
+          ? input.memoryId
+          : decodeRememberReceipt(legacy.value.resultJson)?.memoryId;
+      if (memoryId !== undefined) {
+        const original = yield* repository.findJournalOp({ memoryId, op, turnId });
+        if (
+          Option.isSome(original) &&
+          original.value.threadId !== null &&
+          original.value.threadId !== threadId
+        ) {
+          return { operationId, receipt };
+        }
+      }
+      return { operationId, receipt: legacy };
+    });
 
   /**
    * Runs the prune sweep at most once per 24h per project, on the first memory
@@ -295,7 +370,11 @@ const makeMindService = Effect.gen(function* () {
         return;
       }
       const nowIso = new Date(nowMillis).toISOString();
-      const rows = yield* withMindAccess(projectId, access, repository.list({ projectId, nowIso }));
+      const rows = yield* withMindAccess(
+        projectId,
+        access,
+        repository.list({ projectId, nowIso, unreviewedOnly: true }),
+      );
       const pruneIds = rows
         .filter((row) => shouldPrune(row, nowIso))
         .map((row) => row.memoryId)
@@ -318,7 +397,7 @@ const makeMindService = Effect.gen(function* () {
                 !shouldPrune(current.value, nowIso)
               )
                 return false;
-              const wasDeleted = yield* repository.deleteById({ memoryId });
+              const wasDeleted = yield* repository.deleteById({ memoryId, unreviewedOnly: true });
               if (wasDeleted) {
                 yield* repository.appendJournal({
                   projectId,
@@ -423,9 +502,7 @@ const makeMindService = Effect.gen(function* () {
           const nowMillis = yield* Clock.currentTimeMillis;
           const nowIso = new Date(nowMillis).toISOString();
           const textHash = hashMindText(normalized);
-          const operationId = input.turnId === null ? null : `remember:${input.turnId}:${textHash}`;
-
-          const receipt = yield* findReceipt(input.projectId, operationId);
+          const { operationId, receipt } = yield* findTurnReceipt(input, "remember", textHash);
           if (Option.isSome(receipt)) {
             const replayed = decodeRememberReceipt(receipt.value.resultJson);
             if (replayed !== undefined) return replayed;
@@ -446,6 +523,7 @@ const makeMindService = Effect.gen(function* () {
               const journaled = yield* repository.findJournalOp({
                 memoryId: row.memoryId,
                 op: "remember",
+                threadId: input.threadId,
                 turnId: input.turnId,
               });
               if (Option.isSome(journaled)) {
@@ -461,12 +539,15 @@ const makeMindService = Effect.gen(function* () {
                 };
               }
             }
-            // Reinforce-as-confirm: same (project, text hash) never becomes a second row.
-            const updated = yield* repository.applyConfirm({
-              memoryId: row.memoryId,
-              peakWeight: confirmedWeight(row.peakWeight),
-              lastAccessedAt: nowIso,
-            });
+            // Remember and confirm in one turn are a single piece of evidence.
+            const alreadyConfirmed = yield* journaledThisTurn(row.memoryId, "confirm", input);
+            const updated = alreadyConfirmed
+              ? existing
+              : yield* repository.applyConfirm({
+                  memoryId: row.memoryId,
+                  peakWeight: confirmedWeight(row.peakWeight),
+                  lastAccessedAt: nowIso,
+                });
             if (Option.isNone(updated)) {
               return yield* Effect.fail(
                 new MindMemoryNotFoundError({
@@ -478,7 +559,7 @@ const makeMindService = Effect.gen(function* () {
             const result: MindRememberResult = {
               memoryId: row.memoryId,
               created: false,
-              reinforced: true,
+              reinforced: !alreadyConfirmed,
               replayed: false,
             };
             yield* repository.appendJournal({
@@ -498,7 +579,7 @@ const makeMindService = Effect.gen(function* () {
                 resultJson: JSON.stringify({
                   memoryId: result.memoryId,
                   created: false,
-                  reinforced: true,
+                  reinforced: result.reinforced,
                 }),
                 createdAt: nowIso,
               });
@@ -506,6 +587,15 @@ const makeMindService = Effect.gen(function* () {
             return result;
           }
 
+          // A restored live row above takes precedence over a past removal.
+          if (
+            (access.kind === "agent" || input.actor.kind === "agent") &&
+            Option.isSome(yield* findReceipt(input.projectId, retiredTextKey(textHash)))
+          ) {
+            return yield* new MindMemoryProtectedError({
+              message: "The owner edited or removed this text. Recall the current project facts.",
+            });
+          }
           const count = yield* repository.count({ projectId: input.projectId });
           if (count >= MIND_MEMORY_PROJECT_CAP) {
             return yield* Effect.fail(
@@ -588,12 +678,12 @@ const makeMindService = Effect.gen(function* () {
       const profileText = optedInProfileText(
         yield* repository.getProfile({ projectId: input.projectId }),
       );
-      const query = input.query ?? "";
+      const query = input.query?.trim() ?? "";
       const limit = Math.min(
         Math.max(1, input.limit ?? RECALL_DEFAULT_LIMIT),
         MIND_RECALL_MAX_ITEMS,
       );
-      if (query.trim().length === 0) {
+      if (query.length === 0) {
         const rows = yield* repository.list({ projectId: input.projectId, nowIso });
         const digestItems = topDigestRows(rows, nowIso).map(({ row, weight }) =>
           toRecallItem(row, weight, nowIso),
@@ -607,7 +697,9 @@ const makeMindService = Effect.gen(function* () {
       const candidates = yield* tolerateFtsQueryError(
         repository.searchCandidates({
           projectId: input.projectId,
-          matchExpr: buildMindFtsMatchExpr(query.slice(0, MIND_RECALL_QUERY_MAX_CHARS)),
+          matchExpr: buildMindFtsMatchExpr(
+            recallKeywords(query.slice(0, MIND_RECALL_QUERY_MAX_CHARS)),
+          ),
           limit: MIND_RECALL_CANDIDATE_MAX_ITEMS,
         }),
         [],
@@ -652,26 +744,14 @@ const makeMindService = Effect.gen(function* () {
               }),
             );
           }
-          const operationId =
-            input.turnId === null ? null : `confirm:${input.turnId}:${input.memoryId}`;
+          const { operationId, receipt } = yield* findTurnReceipt(input, "confirm", input.memoryId);
           if (operationId !== null) {
             const replayed =
-              Option.isSome(yield* findReceipt(row.projectId, operationId)) ||
-              Option.isSome(
-                yield* repository.findJournalOp({
-                  memoryId: input.memoryId,
-                  op: "confirm",
-                  turnId: input.turnId,
-                }),
-              );
-            if (replayed) {
-              // Durable no-op: re-read the row the first confirm updated.
-              const current = yield* repository.getById({ memoryId: input.memoryId });
-              if (Option.isSome(current)) {
-                const nowIso = yield* nowIsoNow;
-                return toMindMemory(current.value, nowIso);
-              }
-            }
+              Option.isSome(receipt) ||
+              (yield* journaledThisTurn(row.memoryId, "confirm", input)) ||
+              // A new row still has zero confirmations. Allow its first one.
+              (row.accessCount > 0 && (yield* journaledThisTurn(row.memoryId, "remember", input)));
+            if (replayed) return toMindMemory(row, yield* nowIsoNow);
           }
           const nowMillis = yield* Clock.currentTimeMillis;
           const nowIso = new Date(nowMillis).toISOString();
@@ -730,9 +810,7 @@ const makeMindService = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* requireMindAccess(input.projectId, access);
           const nowIso = yield* nowIsoNow;
-          const operationId =
-            input.turnId === null ? null : `forget:${input.turnId}:${input.memoryId}`;
-          const receipt = yield* findReceipt(input.projectId, operationId);
+          const { operationId, receipt } = yield* findTurnReceipt(input, "forget", input.memoryId);
           if (Option.isSome(receipt)) {
             return {
               memoryId: input.memoryId,
@@ -750,10 +828,20 @@ const makeMindService = Effect.gen(function* () {
             // From the caller's project the memory is already gone: idempotent success.
             return { memoryId: input.memoryId, deleted: false, alreadyGone: true };
           }
-          const deleted = yield* repository.deleteById({ memoryId: input.memoryId });
+          const agent = access.kind === "agent" || input.actor.kind === "agent";
+          const deleted = yield* repository.deleteById({
+            memoryId: input.memoryId,
+            unreviewedOnly: agent,
+          });
           if (!deleted) {
+            if (agent) {
+              return yield* new MindMemoryProtectedError({
+                message: "Only the owner can forget a pinned or owner-reviewed memory.",
+              });
+            }
             return { memoryId: input.memoryId, deleted: false, alreadyGone: true };
           }
+          if (!agent) yield* retireText(row, "forget", nowIso);
           // Journal rows carry the op and ids only — never memory text.
           yield* repository.appendJournal({
             projectId: row.projectId,
@@ -1079,6 +1167,9 @@ const makeMindService = Effect.gen(function* () {
                 message: "The memory was deleted while editing; recall to get a valid id.",
               }),
             );
+          }
+          if (input.actor.kind === "user" && textHash !== row.textHash) {
+            yield* retireText(row, "update", nowIso);
           }
           yield* repository.insertRevision({
             memoryId: input.memoryId,

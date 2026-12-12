@@ -19,6 +19,7 @@ import type { Effect } from "effect";
 import type {
   MindInvalidTextError,
   MindMemoryNotFoundError,
+  MindMemoryProtectedError,
   MindProjectCapReachedError,
   MindProjectMemoryDisabledError,
   MindSecretRejectedError,
@@ -34,6 +35,7 @@ export type MindServiceError =
   | MindProjectCapReachedError
   | MindProjectMemoryDisabledError
   | MindMemoryNotFoundError
+  | MindMemoryProtectedError
   | MindTextExistsError;
 
 /** Journal actor shared by every mutating request (`agent:<provider>` | user). */
@@ -46,7 +48,7 @@ export interface MindRememberRequest {
   readonly actor: MindActor;
   readonly threadId: ThreadId | null;
   /**
-   * Retry idempotency key. A retry with the same `(turnId, text)` replays the
+   * Retry idempotency key. A retry with the same `(threadId, turnId, text)` replays the
    * prior durable result instead of double-bumping; null turns are never deduped.
    */
   readonly turnId: string | null;
@@ -196,7 +198,8 @@ export interface MindServiceShape {
   /**
    * Validates (≤ 500 chars non-empty after trim), rejects secret-shaped text,
    * then upserts on `(projectId, textHash)`: a new row starts at INITIAL_WEIGHT,
-   * an existing hash reinforces as a confirm. Journals `remember` and records a
+   * an existing hash reinforces at most once per turn across remember and confirm.
+   * Agents cannot recreate exact text removed by the owner. Records a
    * durable receipt; retries with the same turn replay the prior result.
    */
   readonly remember: (
@@ -215,8 +218,8 @@ export interface MindServiceShape {
   readonly confirm: (input: MindConfirmRequest) => Effect.Effect<MindMemory, MindServiceError>;
   /**
    * Real row delete (the FTS sync trigger keeps the index in step). Journals
-   * `forget` (id only — journal rows never carry memory text). Deleting a
-   * missing id succeeds with `{alreadyGone: true}`.
+   * `forget` (id only — journal rows never carry memory text). Agents cannot
+   * delete pinned or owner-reviewed rows. A missing id returns `{alreadyGone: true}`.
    */
   readonly forget: (input: MindForgetRequest) => Effect.Effect<MindForgetResult, MindServiceError>;
   readonly status: (input: MindStatusRequest) => Effect.Effect<MindStatusResult, MindServiceError>;

@@ -399,10 +399,25 @@ const makeMindRepository = Effect.gen(function* () {
     END
   `;
 
+  // An edit or affirmation leaves the original agent provenance intact.
+  // Check the same evidence when selecting sweep candidates and when deleting.
+  const unreviewedMemory = sql`
+    m.pinned = 0 AND m.provenance_kind = 'agent'
+    AND m.source_thread_id IS NOT NULL AND m.source_provider IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM mind_text_revisions
+      WHERE memory_id = m.id AND actor = 'user:ui'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM mind_journal
+      WHERE memory_id = m.id AND op IN ('remember', 'confirm') AND actor = 'user:ui'
+    )
+  `;
+
   const listMemoryRows = SqlSchema.findAll({
     Request: ListMindMemoriesInput,
     Result: MindMemoryDbRow,
-    execute: ({ projectId, nowIso, limit }) =>
+    execute: ({ projectId, nowIso, limit, unreviewedOnly }) =>
       sql`
         SELECT
           m.id AS "memoryId",
@@ -419,7 +434,8 @@ const makeMindRepository = Effect.gen(function* () {
           m.source_thread_id AS "sourceThreadId",
           m.source_provider AS "sourceProvider"
         FROM mind_memories AS m
-        ${projectId === undefined ? sql`` : sql`WHERE m.project_id = ${projectId}`}
+        WHERE ${projectId === undefined ? sql`1` : sql`m.project_id = ${projectId}`}
+        ${unreviewedOnly ? sql`AND ${unreviewedMemory}` : sql``}
         ORDER BY ${effectiveWeightSql(nowIso)} DESC, m.id ASC
         LIMIT ${limit ?? MIND_MEMORY_PROJECT_CAP}
       `,
@@ -595,10 +611,11 @@ const makeMindRepository = Effect.gen(function* () {
   const deleteMemoryRow = SqlSchema.findAll({
     Request: DeleteMindMemoryInput,
     Result: Schema.Struct({ memoryId: MindMemoryId }),
-    execute: ({ memoryId }) =>
+    execute: ({ memoryId, unreviewedOnly }) =>
       sql`
-        DELETE FROM mind_memories
+        DELETE FROM mind_memories AS m
         WHERE id = ${memoryId}
+          ${unreviewedOnly ? sql`AND ${unreviewedMemory}` : sql``}
         RETURNING id AS "memoryId"
       `,
   });
@@ -631,7 +648,7 @@ const makeMindRepository = Effect.gen(function* () {
   const findJournalRow = SqlSchema.findOneOption({
     Request: FindMindJournalOpInput,
     Result: MindJournalDbRow,
-    execute: ({ memoryId, op, turnId }) =>
+    execute: ({ memoryId, op, threadId, turnId }) =>
       sql`
         SELECT
           project_id AS "projectId",
@@ -644,6 +661,7 @@ const makeMindRepository = Effect.gen(function* () {
         FROM mind_journal
         WHERE memory_id = ${memoryId}
           AND op = ${op}
+          ${threadId === undefined ? sql`` : sql`AND thread_id IS ${threadId}`}
           AND (
             (${turnId} IS NULL AND turn_id IS NULL)
             OR turn_id = ${turnId}
@@ -1023,7 +1041,10 @@ const makeMindRepository = Effect.gen(function* () {
                   CASE WHEN json_valid(r.result_json) THEN r.result_json END, '$.memoryId'
                 )
                 AND j.op = r.op
-                AND r.operation_id = 'confirm:' || j.turn_id || ':' || j.memory_id
+                AND r.operation_id IN (
+                  'confirm:' || j.turn_id || ':' || j.memory_id,
+                  'confirm:' || j.turn_id || ':' || json_array(j.thread_id, j.memory_id)
+                )
             )
           ORDER BY r.created_at ASC
           LIMIT ${limit}

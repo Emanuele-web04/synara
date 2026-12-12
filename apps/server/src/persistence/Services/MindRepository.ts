@@ -77,6 +77,8 @@ export type GetMindMemoryInput = typeof GetMindMemoryInput.Type;
 export const ListMindMemoriesInput = Schema.Struct({
   /** Omitted lists one global page across all projects. */
   projectId: Schema.optional(ProjectId),
+  /** Exclude pinned and owner-reviewed rows before limiting the sweep. */
+  unreviewedOnly: Schema.optional(Schema.Boolean),
   /** Scoring instant for the SQL effective-weight ranking (see `list`). */
   nowIso: IsoDateTime,
   // The list surface is bounded by the per-project cap: no unbounded reads.
@@ -220,6 +222,7 @@ export type ListMindRevisionsInput = typeof ListMindRevisionsInput.Type;
 
 export const DeleteMindMemoryInput = Schema.Struct({
   memoryId: MindMemoryId,
+  unreviewedOnly: Schema.optional(Schema.Boolean),
 });
 export type DeleteMindMemoryInput = typeof DeleteMindMemoryInput.Type;
 
@@ -237,6 +240,7 @@ export type AppendMindJournalInput = typeof AppendMindJournalInput.Type;
 export const FindMindJournalOpInput = Schema.Struct({
   memoryId: MindMemoryId,
   op: MindJournalOp,
+  threadId: Schema.optional(Schema.NullOr(ThreadId)),
   turnId: Schema.NullOr(TrimmedNonEmptyString),
 });
 export type FindMindJournalOpInput = typeof FindMindJournalOpInput.Type;
@@ -391,7 +395,7 @@ export interface MindRepositoryShape {
   readonly appendJournal: (
     input: AppendMindJournalInput,
   ) => Effect.Effect<void, MindRepositoryError>;
-  /** Idempotency lookup: the journal row for `(memoryId, op, turnId)`, if any. */
+  /** Find an operation, scoped to the caller thread for agent retries. */
   readonly findJournalOp: (
     input: FindMindJournalOpInput,
   ) => Effect.Effect<Option.Option<MindJournalEntry>, MindRepositoryError>;
