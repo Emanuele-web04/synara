@@ -236,6 +236,10 @@ import {
   makeDispatchCommandNormalizer,
   withoutRemoteResumeComputerGrant,
 } from "./orchestration/dispatchCommandNormalization";
+import {
+  isUnavailableParallelRunCommand,
+  PARALLEL_RUNS_UNAVAILABLE_MESSAGE,
+} from "./orchestration/parallelRunIdentity";
 import { makeRemoteThreadHandoffHandlers } from "./orchestration/remoteThreadHandoff";
 import { OrchestrationCommandReceiptRepository } from "./persistence/Services/OrchestrationCommandReceipts";
 import { sanitizeOrchestrationEventProviderOptions } from "./orchestration/providerOptionsSecurity";
@@ -1844,6 +1848,8 @@ const makeWsRpcHandlersLayer = () =>
                   message:
                     "Cross-computer handoff metadata and command IDs are reserved by the server.",
                 });
+              if (isUnavailableParallelRunCommand(command))
+                return yield* new WsRpcError({ message: PARALLEL_RUNS_UNAVAILABLE_MESSAGE });
               const principal = yield* CurrentManagedAttachmentPrincipal;
               if (
                 principal.ownerId.startsWith("remote-device:") &&
