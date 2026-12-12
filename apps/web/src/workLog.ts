@@ -2676,8 +2676,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   };
   const collabTitle = extractCollabActionTitle(payload);
   const nestedToolTitle =
-    nestedToolCalls.length > 0 &&
-    isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
+    nestedToolCalls.length > 0 && isCodeModeGenericTitle(commandActionDisplay?.title ?? title)
       ? describeNestedToolCalls(nestedToolCalls)
       : null;
   // Resolve from the original source context rather than treating an inferred
