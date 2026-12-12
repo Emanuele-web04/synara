@@ -1680,6 +1680,28 @@ describe("ProviderRuntimeIngestion", () => {
           (entry) => entry.id === `assistant:${itemId}`,
         )?.text,
       ).toBe("need approval. ");
+
+      // Membership alone survives a missing boundary flush: the text still
+      // lands, only after the approval. The journal order is the property, so
+      // compare the committed delta rows against the approval row itself.
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const journal = await Effect.runPromise(
+        sql<{ sequence: number; commandId: string | null }>`
+          SELECT sequence, command_id AS "commandId" FROM orchestration_events
+          WHERE command_id LIKE 'provider:%:assistant-delta:%'
+             OR command_id LIKE 'provider:evt-live-approval-request:thread-activity-append:%'
+          ORDER BY sequence
+        `,
+      );
+      const deltaSequences = journal
+        .filter((row) => row.commandId?.includes(":assistant-delta:"))
+        .map((row) => row.sequence);
+      const approvalSequence = journal.find((row) =>
+        row.commandId?.includes(":thread-activity-append:"),
+      )?.sequence;
+      expect(deltaSequences.length).toBeGreaterThan(0);
+      expect(approvalSequence).toBeDefined();
+      expect(Math.max(...deltaSequences)).toBeLessThan(approvalSequence!);
     }, 30_000);
   });
 
