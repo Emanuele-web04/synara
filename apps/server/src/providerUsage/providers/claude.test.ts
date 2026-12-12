@@ -3,7 +3,7 @@
 // a `claude auth status` nudge (never a direct OAuth token call, which would burn the CLI's
 // single-use rotating refresh token) — plus source fallthrough and rate-limit resilience.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import nodePath from "node:path";
 
@@ -848,6 +848,44 @@ describe("claudeUsageFetcher durable recovery identity", () => {
       rmSync(settings);
     }
     expect(readKeychainPasswordMock).not.toHaveBeenCalled();
+  });
+
+  it("matches a worktree to its checkout through a symlinked or nested project root", async () => {
+    const { context, profilePath } = fixture();
+    const email = "test@example.com";
+    writeFileSync(
+      profilePath,
+      JSON.stringify({ oauthAccount: { ...profile().oauthAccount, emailAddress: email } }),
+    );
+    const checkout = realpathSync(context.workingDirectory);
+    const workingDirectory = nodePath.join(context.homeDir, "linked");
+    mkdirSync(workingDirectory);
+    // Git records the resolved checkout, however the project folder was typed.
+    writeFileSync(
+      nodePath.join(workingDirectory, ".git"),
+      `gitdir: ${checkout}/.git/worktrees/example\n`,
+    );
+    const alias = nodePath.join(context.homeDir, "alias");
+    symlinkSync(checkout, alias);
+    const nested = nodePath.join(checkout, "packages", "app");
+    mkdirSync(nested, { recursive: true });
+    for (const projectRoot of [alias, nested]) {
+      expect(
+        await hasNativeClaudeChatProfile({ ...context, workingDirectory, projectRoot }, email),
+      ).toBe(true);
+    }
+    // A pointer into another repository still keeps the SDK defaults.
+    const other = nodePath.join(context.homeDir, "other");
+    mkdirSync(nodePath.join(other, ".git"), { recursive: true });
+    writeFileSync(
+      nodePath.join(workingDirectory, ".git"),
+      `gitdir: ${realpathSync(other)}/.git/worktrees/example\n`,
+    );
+    for (const projectRoot of [alias, nested]) {
+      expect(
+        await hasNativeClaudeChatProfile({ ...context, workingDirectory, projectRoot }, email),
+      ).toBe(false);
+    }
   });
 
   it.each([

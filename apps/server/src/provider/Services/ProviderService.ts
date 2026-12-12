@@ -373,6 +373,8 @@ export interface ProviderServiceShape {
    */
   readonly prewarmSession?: (input: {
     readonly threadId: ThreadId;
+    /** The project's main checkout when the thread runs in a linked worktree. */
+    readonly projectRoot?: string;
   }) => Effect.Effect<boolean, ProviderServiceError>;
 
   /**

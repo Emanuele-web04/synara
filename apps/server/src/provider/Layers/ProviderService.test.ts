@@ -2675,7 +2675,13 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
-  for (const action of ["prewarm", "sendTurn", "steerTurn", "automation"] as const) {
+  for (const action of [
+    "prewarm",
+    "prewarmWorktree",
+    "sendTurn",
+    "steerTurn",
+    "automation",
+  ] as const) {
     it.effect(`uses the current Claude dispatch origin on recovery for ${action}`, () =>
       Effect.gen(function* () {
         const provider = yield* ProviderService;
@@ -2690,6 +2696,9 @@ routing.layer("ProviderServiceLive routing", (it) => {
         const count = routing.claude.startSession.mock.calls.length;
         if (action === "prewarm") {
           assert.isTrue(yield* provider.prewarmSession!({ threadId }));
+        } else if (action === "prewarmWorktree") {
+          // The turn that adopts this process names the same main checkout.
+          assert.isTrue(yield* provider.prewarmSession!({ threadId, projectRoot: "/tmp/main" }));
         } else if (action === "automation") {
           const untrusted = { threadId, input: "background", interactiveChat: {} };
           yield* provider.sendTurn(untrusted);

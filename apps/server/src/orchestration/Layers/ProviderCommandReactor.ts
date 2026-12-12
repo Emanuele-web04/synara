@@ -1340,6 +1340,22 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // The origin of a launch the user asked for outside an ordinary send. A
+  // worktree thread also names its project's main checkout.
+  const interactiveChatForThread = Effect.fnUntraced(function* (
+    thread: Pick<OrchestrationThread, "projectId" | "envMode" | "worktreePath">,
+  ): Effect.fn.Return<ProviderInteractiveChat> {
+    if (
+      resolveThreadWorkspaceState({
+        envMode: thread.envMode,
+        worktreePath: thread.worktreePath,
+      }) !== "worktree-ready"
+    )
+      return {};
+    const projectRoot = (yield* resolveThreadWorkspaceProject(thread))?.workspaceRoot;
+    return projectRoot ? { projectRoot } : {};
+  });
+
   const resolveProjectedThreadWorkspaceCwd = Effect.fnUntraced(function* (
     thread: Pick<
       OrchestrationThread,
@@ -4054,13 +4070,13 @@ const make = Effect.gen(function* () {
       });
       return;
     }
-    // A user-originated command can also start a goal or compact a thread.
+    // A user-originated command can also start a goal or a review. A compaction
+    // the user asked for keeps the origin: later turns reuse the process it starts.
     const interactiveChat =
       input.dispatchOrigin === "user" &&
       input.turnKind !== "goal-continuation" &&
       input.usageLimitRecovery === undefined &&
-      input.reviewTarget === undefined &&
-      input.claudeCompactionCancellation === undefined
+      input.reviewTarget === undefined
         ? worktreeSource
           ? { projectRoot: worktreeSource }
           : {}
@@ -4632,10 +4648,14 @@ const make = Effect.gen(function* () {
         : effect;
     // The provider may have to recover an idle process between ensureSessionForThread
     // and delivery. Keep the dispatch origin server-side through that second launch.
-    const claudeDispatchOptions = input.claudeCompactionCancellation
-      ? { claudeCompactionCancellation: input.claudeCompactionCancellation }
-      : interactiveChat && selectedProvider === "claudeAgent"
-        ? { interactiveChat }
+    const claudeDispatchOptions =
+      input.claudeCompactionCancellation || (interactiveChat && selectedProvider === "claudeAgent")
+        ? {
+            ...(input.claudeCompactionCancellation
+              ? { claudeCompactionCancellation: input.claudeCompactionCancellation }
+              : {}),
+            ...(interactiveChat && selectedProvider === "claudeAgent" ? { interactiveChat } : {}),
+          }
         : undefined;
     const sendQueuedProviderTurn = (messageText: string | undefined) =>
       withProviderWorkspaceLease(
@@ -6546,6 +6566,10 @@ const make = Effect.gen(function* () {
             }
             yield* awaitClaudeCompactionPreparation(
               ensureSessionForThread(threadId, event.payload.createdAt, {
+                // The user chose to resume their own message from a summary.
+                ...((source.payload.dispatchOrigin ?? "user") === "user"
+                  ? { interactiveChat: yield* interactiveChatForThread(thread) }
+                  : {}),
                 ...(source.payload.modelSelection
                   ? { modelSelection: source.payload.modelSelection }
                   : {}),
@@ -9263,6 +9287,8 @@ const make = Effect.gen(function* () {
           sourceContinuationReset = true;
         }
         yield* ensureSessionForThread(input.threadId, input.occurredAt, {
+          // A handoff is the user's own request, and their next turns reuse this process.
+          interactiveChat: yield* interactiveChatForThread(thread),
           modelSelection: input.targetModelSelection,
           registerPriorTranscriptBootstrapOnFreshStart: true,
           providerHandoff: true,

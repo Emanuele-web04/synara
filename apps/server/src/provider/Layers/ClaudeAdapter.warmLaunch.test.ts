@@ -284,6 +284,33 @@ describe("Claude chat identity", () => {
     assert.isFalse(shouldCheckClaudeChatIdentity(chat()));
   });
 
+  it.effect("reads the plan however the CLI spells it", () =>
+    Effect.forEach(
+      [
+        ["max_5", true],
+        ["Max20", true],
+        ["max plan", true],
+        ["pro", true],
+        ["enterprise", false],
+        ["free", false],
+        ["apiKey", false],
+      ] as const,
+      ([authType, identified]) => {
+        const harness = makeHarness({ authType });
+        return Effect.gen(function* () {
+          const adapter = yield* ClaudeAdapter;
+          yield* adapter.startSession(chat());
+          assert.equal(
+            harness.launches[0]?.env?.CLAUDE_CODE_ENTRYPOINT,
+            identified ? "synara" : undefined,
+            authType,
+          );
+        }).pipe(Effect.provide(harness.layer));
+      },
+      { discard: true },
+    ),
+  );
+
   it.effect("keeps the normal query configuration and never exports the host flag", () => {
     const harness = makeHarness({ authType: "max" });
     return Effect.gen(function* () {
@@ -416,6 +443,34 @@ describe("Claude chat identity", () => {
       }).pipe(Effect.provide(harness.layer));
     });
   }
+});
+
+describe("Claude chat identity route failure", () => {
+  beforeEach(() => {
+    vi.stubEnv("SYNARA_CLAUDE_CHAT_IDENTITY", undefined);
+    vi.spyOn(claudeUsage, "hasNativeClaudeChatProfile").mockResolvedValue(true);
+  });
+
+  it.effect("closes the draft's warm process when the first start cannot resolve its route", () => {
+    let broken = false;
+    const harness = makeHarness({
+      fromDiskCache: () => {
+        if (broken) throw new Error("status read failed");
+        return false;
+      },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const input = startInput(DRAFT, { cwd: baseDir, interactiveChat: {} });
+      assert.isTrue(yield* prewarm(adapter, input));
+      broken = true;
+      const exit = yield* Effect.exit(adapter.startSession(input));
+      assert.isTrue(exit._tag === "Failure");
+      assert.equal(harness.queries[0]?.closeCalls, 1);
+      assert.lengthOf(harness.launches, 1);
+      assert.isFalse(yield* adapter.hasSession(DRAFT));
+    }).pipe(Effect.provide(harness.layer));
+  });
 });
 
 describe("ClaudeAdapterLive draft warm slot", () => {

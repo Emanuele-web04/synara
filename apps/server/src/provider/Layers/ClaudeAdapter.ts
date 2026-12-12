@@ -7695,7 +7695,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       preflight?: ClaudePreflight,
     ): ReturnType<ClaudeAdapterShape["startSession"]> =>
       Effect.gen(function* () {
-        const route = yield* resolveChatLaunch(input, preflight);
+        // The route is needed to claim the warm launch. If it cannot be resolved
+        // (a failure, a defect or an interrupt), this start ends here, so the launch
+        // it would have adopted is closed with it.
+        const route = yield* resolveChatLaunch(input, preflight).pipe(
+          Effect.onError(() => discardWarmLaunch(input.threadId)),
+        );
         let retiredAfterReconnectFailure = false;
         // Claim and register cleanup atomically, before reconnect can be interrupted.
         return yield* Effect.acquireUseRelease(

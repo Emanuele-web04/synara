@@ -11,7 +11,7 @@
 // invalidate the on-disk/keychain login and force the user to re-authenticate.
 
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import nodePath from "node:path";
 import { promisify } from "node:util";
 
@@ -297,6 +297,8 @@ async function claudeNativeIdentity(
   ]);
   let linkedCheckout = false;
   let knownMainCheckout = false;
+  const linkedRoots: string[] = [];
+  const mainCheckouts: string[] = [];
   for (const start of new Set([
     ctx.workingDirectory,
     ...(ctx.projectRoot ? [ctx.projectRoot] : []),
@@ -308,18 +310,21 @@ async function claudeNativeIdentity(
       const gitPath = nodePath.join(directory, ".git");
       if (await recoveryFileExists(gitPath)) {
         const git = chat ? await lstat(gitPath) : await stat(gitPath);
-        if (git.isDirectory()) knownMainCheckout = true;
-        else {
+        if (git.isDirectory()) {
+          knownMainCheckout = true;
+          mainCheckouts.push(directory);
+        } else {
           linkedCheckout = true;
           if (chat) {
-            // Compare the pointer to the server's project, never use it as a path to read.
+            // The pointer is only compared to the server's project below, never read from.
             if (!ctx.projectRoot || !git.isFile() || git.size > 4096) return null;
             const root = parseManagedWorktreeWorkspaceRoot({
               gitPointerFileContents: await readFile(gitPath, "utf8"),
               path: nodePath,
               worktreePath: directory,
             });
-            if (root !== nodePath.resolve(ctx.projectRoot)) return null;
+            if (root === null) return null;
+            linkedRoots.push(root);
           }
         }
         break;
@@ -331,6 +336,16 @@ async function claudeNativeIdentity(
   }
   // Gitdir file contents cannot grant reads outside authoritative task/project roots.
   if (linkedCheckout && !knownMainCheckout) return null;
+  if (linkedRoots.length > 0) {
+    // The pointer must name the checkout found from the server's project root.
+    // Git records a resolved path, and a project may sit in a repository subfolder.
+    const canonical = (path: string) => realpath(path).catch(() => null);
+    const known = new Set(await Promise.all(mainCheckouts.map(canonical)));
+    for (const root of linkedRoots) {
+      const resolved = await canonical(root);
+      if (resolved === null || !known.has(resolved)) return null;
+    }
+  }
   const managedSettings =
     ctx.platform === "darwin"
       ? "/Library/Application Support/ClaudeCode/managed-settings.json"

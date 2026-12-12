@@ -6124,7 +6124,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 threadId: input.threadId,
                 operation: "ProviderService.prewarmSession",
                 allowRecovery: true,
-                interactiveChat: {},
+                // The turn that adopts this process sends the same origin.
+                interactiveChat: input.projectRoot ? { projectRoot: input.projectRoot } : {},
               });
               return true;
             }),

@@ -167,6 +167,7 @@ import { ServerConfig, type ServerConfigShape } from "./config";
 import { realpathNearestExisting } from "./realpathNearestExisting";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { workspaceRootsEqual } from "@synara/shared/threadWorkspace";
+import { resolveThreadWorkspaceState } from "@synara/shared/threadEnvironment";
 import { WORKSPACE_FILE_WRITE_CONFLICT_CODE } from "@synara/shared/workspaceFileWrite";
 import {
   LOCAL_PREVIEW_PATH_IS_DIRECTORY_CODE,
@@ -753,6 +754,35 @@ const makeWsRpcHandlersLayer = () =>
             return false;
           }
           return yield* providerService.prewarmDraftSession(threadId, startInput);
+        });
+
+      // A stopped runtime restarts with the origin its next turn would send. Only
+      // the server's project record names a worktree thread's main checkout.
+      const prewarmExistingThread = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          if (!providerService.prewarmSession) return false;
+          const thread = Option.getOrUndefined(
+            yield* projectionReadModelQuery
+              .getThreadShellById(threadId)
+              .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+          );
+          const inWorktree =
+            thread !== undefined &&
+            resolveThreadWorkspaceState({
+              envMode: thread.envMode,
+              worktreePath: thread.worktreePath,
+            }) === "worktree-ready";
+          const project = inWorktree
+            ? Option.getOrUndefined(
+                yield* projectionReadModelQuery
+                  .getProjectShellById(thread.projectId)
+                  .pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+              )
+            : undefined;
+          return yield* providerService.prewarmSession({
+            threadId,
+            ...(project?.workspaceRoot ? { projectRoot: project.workspaceRoot } : {}),
+          });
         });
 
       const providerAdapterRegistry = yield* ProviderAdapterRegistry;
@@ -3358,8 +3388,7 @@ const makeWsRpcHandlersLayer = () =>
         [WS_METHODS.providerPrewarmThread]: (input) =>
           rpcEffect(
             (input.draft === undefined
-              ? (providerService.prewarmSession?.({ threadId: input.threadId }) ??
-                Effect.succeed(false))
+              ? prewarmExistingThread(input.threadId)
               : prewarmDraftThread(input.threadId, input.draft)
             ).pipe(Effect.map((started) => ({ started }))),
             "Failed to prewarm the thread's provider",

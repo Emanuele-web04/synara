@@ -816,10 +816,13 @@ pull request text, recaps and similar) in every Synara flavor when all of these 
   no API key or token in the environment, and no conflicting entry in Claude settings.
 
 Chat turns also keep the SDK defaults in Auto mode, in multi-folder projects and for launches the
-user did not send, such as goal continuations, reviews and usage-limit recovery. A running process
-keeps the identity it started with. For a linked worktree, the Git pointer must match the server's
-project root and both checkouts must pass the settings check. The main checkout is never added as
-a tool directory.
+user did not send, such as goal continuations, reviews and usage-limit recovery. A launch the user
+asked for outside an ordinary send (`/compact`, a handoff to the default Claude account, resuming
+their own message from a summary, opening an idle chat) counts as a chat launch, because later
+turns reuse that process. A running process keeps the identity it started with. For a linked
+worktree, the Git pointer must name the checkout that holds the server's project root, compared
+after resolving symlinks, and both checkouts must pass the settings check. The main checkout is
+never added as a tool directory.
 
 Outside the SDK entrypoints Claude Code changes some defaults. Synara pins them so the identity
 adds no requests: the Artifacts opt-in in Settings stays authoritative, background memory

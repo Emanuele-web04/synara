@@ -11,7 +11,10 @@ import type {
   ProviderInteractiveChat,
 } from "./Services/ProviderAdapter.ts";
 import type { ProviderHealthShape } from "./Services/ProviderHealth.ts";
+import { claudeSubscriptionPlan, type ClaudeSubscriptionPlan } from "./claudeAuthStatus.ts";
 import { CLAUDE_DIRECT_CREDENTIAL_ENV_KEYS } from "./claudeProcessEnv.ts";
+
+const IDENTITY_PLANS: ReadonlySet<ClaudeSubscriptionPlan> = new Set(["pro", "max", "team"]);
 
 type ClaudeAgentOptions = NonNullable<
   ProviderAdapterSessionStartInput["providerOptions"]
@@ -73,12 +76,14 @@ export function checkClaudeChatIdentity(
         entry.instanceId === defaultInstanceIdForDriver("claudeAgent"),
     );
     const email = status?.accountEmail;
+    const plan = claudeSubscriptionPlan(status?.authType);
     if (
       !email ||
       !status.available ||
       status.enabled === false ||
       status.authStatus !== "authenticated" ||
-      !["pro", "max", "team"].includes(status.authType?.toLowerCase() ?? "")
+      plan === undefined ||
+      !IDENTITY_PLANS.has(plan)
     )
       return false;
     return yield* Effect.tryPromise(() =>
