@@ -368,7 +368,7 @@ export function deriveAccountRateLimits(
 export function deriveVisibleRateLimitRows(
   rateLimits: ReadonlyArray<ProviderRateLimit>,
 ): VisibleRateLimitRow[] {
-  const rowsById = new Map<string, VisibleRateLimitRow & { usedPercent: number }>();
+  const rowsByKey = new Map<string, VisibleRateLimitRow & { usedPercent: number }>();
   const nowMs = Date.now();
 
   for (const rateLimit of rateLimits) {
@@ -405,14 +405,16 @@ export function deriveVisibleRateLimitRows(
         usedPercent,
       };
 
-      const existing = rowsById.get(row.id);
+      // Legacy summaries combine unscoped windows. Explicit accounts stay separate.
+      const key = rateLimit.instanceId ? row.id : label;
+      const existing = rowsByKey.get(key);
       if (!existing || usedPercent > existing.usedPercent) {
-        rowsById.set(row.id, row);
+        rowsByKey.set(key, row);
       }
     }
   }
 
-  return Array.from(rowsById.values())
+  return Array.from(rowsByKey.values())
     .toSorted((a, b) => compareWindowLabels(a.label, b.label))
     .map(({ usedPercent: _usedPercent, ...row }) => row);
 }
