@@ -86,18 +86,6 @@ export type ComputerPermissionPaneKey =
   | "screenAndSystemAudioRecording"
   | "inputMonitoring";
 
-/**
- * The grants' names before macOS 27. Accessibility is the one macOS renamed
- * along with its page — its English service table calls it "Device Control and
- * Data Access" and no longer contains "Accessibility" — while Screen Recording
- * kept its grant name under a page renamed from macOS 15.
- */
-const COMPUTER_PERMISSION_GRANT_LABELS: Readonly<Record<ComputerPermission, string>> = {
-  accessibility: "Accessibility",
-  screenRecording: "Screen Recording",
-  inputMonitoring: "Input Monitoring",
-};
-
 /** The page names System Settings shows in English; they mirror the `settings:` keys. */
 const COMPUTER_PERMISSION_PAGE_LABELS: Readonly<Record<ComputerPermissionPaneKey, string>> = {
   accessibility: "Accessibility",
@@ -188,23 +176,17 @@ export function computerPermissionGrantMessageKey(
   pane: DesktopAppSnapSettingsPane,
   osVersion?: string | null,
 ): string {
-  return computerPermissionGrantKey(computerPermissionForPane(pane), osVersion);
+  return `settings:${computerPermissionGrantKey(computerPermissionForPane(pane), osVersion)}`;
 }
 
-/**
- * The `settings:` message naming a grant on this macOS. macOS renamed the
- * accessibility grant with its page in 27, so the grant name follows the page
- * there; an unknown version keeps the name every macOS before 27 uses.
- */
+// Accessibility follows its renamed pane. The other grants keep their original names.
 function computerPermissionGrantKey(
   permission: ComputerPermission,
   osVersion?: string | null,
-): string {
-  const paneKey = computerPermissionPaneKey(permission, osVersion);
-  if (permission === "accessibility" && paneKey !== null && paneKey !== "accessibility") {
-    return `settings:${paneKey}`;
-  }
-  return `settings:${permission}`;
+): ComputerPermissionPaneKey {
+  return permission === "accessibility"
+    ? (computerPermissionPaneKey(permission, osVersion) ?? permission)
+    : permission;
 }
 
 /**
@@ -241,17 +223,11 @@ export function listComputerPermissions(
   osVersion?: string | null,
 ): string {
   return joinLabels(
-    sortComputerPermissions(permissions).map((permission) => grantLabel(permission, osVersion)),
+    sortComputerPermissions(permissions).map(
+      (permission) =>
+        COMPUTER_PERMISSION_PAGE_LABELS[computerPermissionGrantKey(permission, osVersion)],
+    ),
   );
-}
-
-/** The grant's name on this macOS; see `COMPUTER_PERMISSION_GRANT_LABELS`. */
-function grantLabel(permission: ComputerPermission, osVersion?: string | null): string {
-  const paneKey = computerPermissionPaneKey(permission, osVersion);
-  if (permission === "accessibility" && paneKey !== null && paneKey !== "accessibility") {
-    return COMPUTER_PERMISSION_PAGE_LABELS[paneKey];
-  }
-  return COMPUTER_PERMISSION_GRANT_LABELS[permission];
 }
 
 /**
@@ -267,7 +243,7 @@ export function listComputerPermissionPages(
   if (!macOsVersion(osVersion)) return null;
   const names = sortComputerPermissions(permissions).map((permission) => {
     const paneKey = computerPermissionPaneKey(permission, osVersion);
-    return paneKey ? COMPUTER_PERMISSION_PAGE_LABELS[paneKey] : grantLabel(permission, osVersion);
+    return COMPUTER_PERMISSION_PAGE_LABELS[paneKey ?? permission];
   });
   return joinLabels(names);
 }
