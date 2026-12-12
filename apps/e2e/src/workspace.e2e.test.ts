@@ -548,13 +548,11 @@ it
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
         });
       await page.getByRole("button", { name: "Source folder", exact: true }).click();
-      await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(addedRoot);
+      await page.getByTitle(host.baseDir, { exact: true }).waitFor();
+      const folderPath = page.getByLabel("Folder path", { exact: true });
+      await folderPath.fill(addedRoot);
       await page.getByRole("button", { name: "Go", exact: true }).click();
-      await expect
-        .poll(async () =>
-          page.getByRole("textbox", { name: "Folder path", exact: true }).inputValue(),
-        )
-        .toBe(addedRoot);
+      await expect.poll(() => folderPath.inputValue()).toBe(addedRoot);
       await page.getByRole("button", { name: "Use folder", exact: true }).click();
       await page.getByRole("button", { name: "Create project", exact: true }).click();
       await remotePage
