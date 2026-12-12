@@ -33,6 +33,16 @@ describe("normalizeVocabulary", () => {
     expect(entry?.soundsLike[0]).toHaveLength(64);
   });
 
+  it("keeps Unicode intact at the term limit and bounds duplicate pronunciations", () => {
+    const term = "x".repeat(63);
+    const entries = normalizeVocabulary([
+      { term: term + "🌐", soundsLike: Array.from({ length: 30 }, (_, i) => String(i)) },
+      term + " => extra",
+    ]);
+    expect(entries[0]?.term).toBe(term);
+    expect(entries[0]?.soundsLike).toHaveLength(16);
+  });
+
   it("caps the list at Hex's own entry limit", () => {
     const entries = Array.from(
       { length: MAX_VOCABULARY_ENTRIES + 25 },

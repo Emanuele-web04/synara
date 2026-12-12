@@ -47,6 +47,8 @@ describe("useVoiceRecorder", () => {
     await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
 
     await hook.result.current.cancelRecording();
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
     resolveResume();
 
     await expect(starting).rejects.toSatisfy(isVoiceRecordingCancelledError);

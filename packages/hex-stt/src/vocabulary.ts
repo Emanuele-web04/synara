@@ -5,6 +5,8 @@
 // Exports: normalizeVocabulary, parseVocabularyText, formatVocabularyText,
 //          hexVocabularyDocument
 
+import { unicodeSafeEndOffset } from "@synara/shared/text";
+
 /**
  * One entry as Hex stores it. A term without "sounds like" spellings is a
  * plain string in Hex's settings file; with them it is an object.
@@ -22,9 +24,9 @@ export const MAX_SOUNDS_LIKE_PER_ENTRY = 16;
 export type VocabularyBoost = "off" | "light" | "normal" | "strong";
 export const VOCABULARY_BOOSTS: readonly VocabularyBoost[] = ["off", "light", "normal", "strong"];
 
-/** Collapses whitespace and strips the pipe/arrow separators the editor uses. */
 function cleanValue(value: string): string {
-  return value.trim().replace(/\s+/gu, " ").slice(0, MAX_VOCABULARY_TERM_CHARS);
+  const text = value.trim().replace(/\s+/gu, " ");
+  return text.slice(0, unicodeSafeEndOffset(text, MAX_VOCABULARY_TERM_CHARS)).trimEnd();
 }
 
 /**
@@ -38,36 +40,29 @@ export function normalizeVocabulary(
 ): readonly VocabularyEntry[] {
   const byTerm = new Map<string, { term: string; soundsLike: string[] }>();
   for (const raw of entries) {
-    const term = cleanValue(typeof raw === "string" ? (raw.split(/\s*=>\s*/u)[0] ?? "") : raw.term);
-    if (!term) {
-      continue;
-    }
-    const inlineSoundsLike =
-      typeof raw === "string" && raw.includes("=>")
-        ? (raw.split(/\s*=>\s*/u)[1] ?? "").split(",")
-        : [];
-    const extras = typeof raw === "string" ? inlineSoundsLike : raw.soundsLike;
-    const existing = byTerm.get(term.toLowerCase()) ?? { term, soundsLike: [] };
+    const [name, hints] = typeof raw === "string" ? raw.split("=>", 2) : [raw.term];
+    const term = cleanValue(name ?? "");
+    if (!term) continue;
+    const key = term.toLowerCase();
+    const existing = byTerm.get(key) ?? { term, soundsLike: [] };
+    const extras = typeof raw === "string" ? (hints?.split(",") ?? []) : raw.soundsLike;
     for (const extra of extras) {
+      if (existing.soundsLike.length >= MAX_SOUNDS_LIKE_PER_ENTRY) break;
       const cleaned = cleanValue(extra);
       if (
         cleaned &&
-        cleaned.toLowerCase() !== term.toLowerCase() &&
+        cleaned.toLowerCase() !== key &&
         !existing.soundsLike.some((entry) => entry.toLowerCase() === cleaned.toLowerCase())
       ) {
         existing.soundsLike.push(cleaned);
       }
     }
-    existing.soundsLike = existing.soundsLike.slice(0, MAX_SOUNDS_LIKE_PER_ENTRY);
-    byTerm.set(term.toLowerCase(), existing);
+    byTerm.set(key, existing);
     if (byTerm.size >= MAX_VOCABULARY_ENTRIES) {
       break;
     }
   }
-  return [...byTerm.values()].map((entry) => ({
-    term: entry.term,
-    soundsLike: [...entry.soundsLike],
-  }));
+  return [...byTerm.values()];
 }
 
 /** One entry per line: `Term` or `Term => how it sounds, other spelling`. */

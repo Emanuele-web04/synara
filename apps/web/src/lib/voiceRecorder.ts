@@ -61,7 +61,7 @@ export function useVoiceRecorder() {
   const ownerRef = useRef<symbol | null>(null);
   const runtimeRef = useRef<RecorderRuntime | null>(null);
   const startGenerationRef = useRef(0);
-  const pendingStreamRef = useRef<MediaStream | null>(null);
+  const pendingRef = useRef<Pick<RecorderRuntime, "stream" | "audioContext"> | null>(null);
   const timerRef = useRef<number | null>(null);
   const waveformLevelsRef = useRef<number[]>([]);
   const waveformLastEmitAtRef = useRef(0);
@@ -83,8 +83,10 @@ export function useVoiceRecorder() {
     ownerRef.current = null;
     startGenerationRef.current += 1;
     // AudioContext.resume can stay pending while Electron is in the background.
-    pendingStreamRef.current?.getTracks().forEach((track) => track.stop());
-    pendingStreamRef.current = null;
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    pending?.stream.getTracks().forEach((track) => track.stop());
+    void pending?.audioContext.close().catch(() => undefined);
     const runtime = runtimeRef.current;
     runtimeRef.current = null;
     clearTimer();
@@ -150,7 +152,7 @@ export function useVoiceRecorder() {
       });
       assertStartIsCurrent();
       audioContext = createVoiceAudioContext();
-      pendingStreamRef.current = stream;
+      pendingRef.current = { stream, audioContext };
       await audioContext.resume();
       assertStartIsCurrent();
 
@@ -240,7 +242,7 @@ export function useVoiceRecorder() {
       // generation. This keeps future async setup additions cancellation-safe.
       assertStartIsCurrent();
       runtimeRef.current = runtime;
-      pendingStreamRef.current = null;
+      pendingRef.current = null;
       setIsStarting(false);
       waveformLevelsRef.current = [];
       waveformLastEmitAtRef.current = 0;
@@ -259,14 +261,15 @@ export function useVoiceRecorder() {
       processorNode?.disconnect();
       sourceNode?.disconnect();
       silentGainNode?.disconnect();
-      if (!audioContext || pendingStreamRef.current === stream) {
+      if (!audioContext || pendingRef.current?.audioContext === audioContext) {
         stream?.getTracks().forEach((track) => track.stop());
-        if (pendingStreamRef.current === stream) pendingStreamRef.current = null;
+        if (audioContext) {
+          pendingRef.current = null;
+          await audioContext.close().catch(() => undefined);
+        }
       }
-      await audioContext?.close().catch(() => undefined);
-      if (startGenerationRef.current === startGeneration) {
-        setIsStarting(false);
-      }
+      assertStartIsCurrent();
+      setIsStarting(false);
       throw error;
     }
   }, []);
