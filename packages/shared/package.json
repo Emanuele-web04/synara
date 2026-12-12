@@ -12,6 +12,10 @@
       "types": "./src/hostUsage.ts",
       "import": "./src/hostUsage.ts"
     },
+    "./releaseHistory": {
+      "types": "./src/releaseHistory.ts",
+      "import": "./src/releaseHistory.ts"
+    },
     "./projectImport": {
       "types": "./src/projectImport.ts",
       "import": "./src/projectImport.ts"
