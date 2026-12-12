@@ -113,7 +113,11 @@ const encodePersistableEvent = (event: ProviderRuntimeEvent) =>
     // A valid detail can end in whitespace when cut at the byte budget.
     const compactedEvent = normalizeOptionalRuntimeDetail({
       ...event,
-      payload: shrinkRuntimeEventStrings(event.payload),
+      // Never turn distinct approvals into the same command during replay.
+      payload:
+        event.type === "request.opened"
+          ? { ...event.payload, detail: shrinkRuntimeEventStrings(event.payload.detail) }
+          : shrinkRuntimeEventStrings(event.payload),
       ...(event.raw !== undefined
         ? {
             raw: {
