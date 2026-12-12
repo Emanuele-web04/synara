@@ -446,7 +446,9 @@ import {
   shouldShowCoordinatorSuggestions,
   visibleCoordinatorSuggestionChips,
 } from "./chat/project/coordinatorSuggestions.logic";
-import { ProjectPanel } from "./chat/project/ProjectPanel";
+const ProjectPanel = lazy(() =>
+  import("./chat/project/ProjectPanel").then((module) => ({ default: module.ProjectPanel })),
+);
 const LibraryPanel = lazy(() =>
   import("./chat/group/LibraryPanel").then((module) => ({
     default: module.LibraryPanel,
@@ -7831,28 +7833,30 @@ export default function ChatView({
             />
           ) : null}
           {projectPanelEnabled ? (
-            <ProjectPanel
-              open={projectPanelVisible}
-              variant={environmentOverlayVariant}
-              projectId={activeProjectId}
-              projectName={activeProjectDisplayName ?? activeProject?.name ?? "Project"}
-              workspacePath={activeProject?.cwd ?? ""}
-              // "Use default" must mean the app's default model, not whatever the
-              // active thread happens to run (W14).
-              defaultModelSelection={groupPanelDefaultModelSelection}
-              importedInstructions={projectInstructions}
-              onOpenCoordinator={(threadId) => onNavigateToThread(threadId)}
-              onOpenThread={(threadId) => onNavigateToThread(threadId)}
-              onOpenThreadSplit={onOpenThreadSplit}
-              onOpenAutomation={onOpenAutomation}
-              onClose={() => setProjectFromAuxiliary(false)}
-              settingsDialogOpen={coordinatorSettingsOpen}
-              settingsInitialSection={coordinatorSettingsSection}
-              onSettingsDialogOpenChange={(open) => {
-                setCoordinatorSettingsOpen(open);
-                if (!open) setCoordinatorSettingsSection(undefined);
-              }}
-            />
+            <Suspense fallback={null}>
+              <ProjectPanel
+                open={projectPanelVisible}
+                variant={environmentOverlayVariant}
+                projectId={activeProjectId}
+                projectName={activeProjectDisplayName ?? activeProject?.name ?? "Project"}
+                workspacePath={activeProject?.cwd ?? ""}
+                // "Use default" must mean the app's default model, not whatever the
+                // active thread happens to run (W14).
+                defaultModelSelection={groupPanelDefaultModelSelection}
+                importedInstructions={projectInstructions}
+                onOpenCoordinator={(threadId) => onNavigateToThread(threadId)}
+                onOpenThread={(threadId) => onNavigateToThread(threadId)}
+                onOpenThreadSplit={onOpenThreadSplit}
+                onOpenAutomation={onOpenAutomation}
+                onClose={() => setProjectFromAuxiliary(false)}
+                settingsDialogOpen={coordinatorSettingsOpen}
+                settingsInitialSection={coordinatorSettingsSection}
+                onSettingsDialogOpenChange={(open) => {
+                  setCoordinatorSettingsOpen(open);
+                  if (!open) setCoordinatorSettingsSection(undefined);
+                }}
+              />
+            </Suspense>
           ) : null}
           {/* Load on first open and retain the panel's state and close transition. */}
           {projectPanelEnabled && (libraryPanelVisible || hasOpenedLibrary) ? (
