@@ -187,7 +187,7 @@ export function useHorizontalWheelScroll(stripRef: RefObject<HTMLElement | null>
 /** Header diff toggle — shared chip skin + Toggle's pressed text treatment. */
 export const CHAT_HEADER_TOGGLE_CLASS_NAME = cn(
   CHAT_SURFACE_CHIP_CLASS_NAME,
-  "data-pressed:text-[var(--color-text-foreground)]",
+  "data-pressed:text-[var(--color-text-foreground)] data-pressed:[&_svg,&_[data-slot=central-icon]]:opacity-100",
 );
 
 /** Flat dock tab chip — shares the header diff toggle chrome, but adds one extra
@@ -602,17 +602,6 @@ export function ChatHeaderSplitGroup({
 /** Hairline separator between a split-button's leading and trailing controls. */
 export function ChatHeaderSplitDivider() {
   return <div aria-hidden="true" className="w-px self-stretch bg-border" />;
-}
-
-/** Short hairline between groups of header controls (actions | panel toggles): the same
- *  top-bar mark as the rail header divider and the divider between tabs. */
-export function ChatHeaderGroupDivider() {
-  return (
-    <div
-      aria-hidden="true"
-      className="h-(--app-chrome-divider-height) w-px shrink-0 bg-(--app-chrome-divider-color)"
-    />
-  );
 }
 
 export type { DiffRenderMode } from "../../diffRenderMode";

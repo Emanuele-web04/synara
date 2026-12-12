@@ -29,6 +29,15 @@ describe("rankSettingsSearchEntries", () => {
     expect(top?.id).toBe("appearance:theme");
   });
 
+  it("prefers the keyboard shortcut editor over the AppSnap shortcut row", () => {
+    for (const query of ["shortcut", "shortcuts", "keybindings", "hotkeys"]) {
+      expect(rankSettingsSearchEntries(query, 12)[0]?.id, query).toBe("shortcuts:shortcuts");
+    }
+    expect(
+      rankSettingsSearchEntries("appsnap shortcut", 12).map(settingsSearchEntryTarget),
+    ).toContain("setting-shortcut");
+  });
+
   it("matches on description keywords, not just titles", () => {
     const results = rankSettingsSearchEntries("wrap", 12);
     expect(results.some((entry) => entry.id === "behavior:diff-line-wrapping")).toBe(true);

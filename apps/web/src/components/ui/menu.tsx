@@ -123,7 +123,9 @@ function MenuPopupBase({
         <MenuPrimitive.Popup
           className={cn(
             "relative flex origin-(--transform-origin) text-[var(--color-text-foreground)] outline-none focus:outline-none",
-            isComposerSurface ? "min-w-0 max-w-[92vw]" : "w-full min-w-full",
+            isComposerSurface
+              ? "min-w-0 max-w-[92vw] [--menu-row-height:var(--picker-option-min-h)]"
+              : "w-full min-w-full",
             popupSurfaceClassName,
             // Last so a caller's className can override surface tokens (e.g. a rounder radius).
             popupOwnsClassName ? className : null,
@@ -135,7 +137,10 @@ function MenuPopupBase({
             <div
               className={cn(
                 COMPOSER_PICKER_MENU_POPUP_BODY_CLASS_NAME,
-                "relative z-1 max-h-(--available-height)",
+                "relative z-1 max-h-(--available-height) scroll-py-1 pointer-coarse:[--picker-option-min-h:--spacing(11)]",
+                // Keep taller menus (such as approval choices) and explicit compact pickers.
+                pickerSize === "normal" &&
+                  "pointer-fine:[--picker-option-min-h:max(var(--menu-row-height),--spacing(8))]",
               )}
               data-picker-size={pickerSize}
               data-slot="menu-popup-body"
@@ -145,7 +150,9 @@ function MenuPopupBase({
           ) : surface === "bare" ? (
             children
           ) : (
-            <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
+            <div className="max-h-(--available-height) w-full scroll-py-1 overflow-y-auto overscroll-contain p-1">
+              {children}
+            </div>
           )}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
@@ -156,6 +163,12 @@ function MenuPopupBase({
 function MenuGroup(props: MenuPrimitive.Group.Props) {
   return <MenuPrimitive.Group data-slot="menu-group" {...props} />;
 }
+
+// Picker shells provide their own density. Plain menus use the same row spacing as commands.
+const menuItemClassName = cn(
+  COMPOSER_PICKER_MENU_OPTION_CLASS_NAME,
+  "min-h-8 gap-2 px-2 py-1 pointer-coarse:min-h-11",
+);
 
 function MenuItem({
   className,
@@ -170,7 +183,7 @@ function MenuItem({
   return (
     <MenuPrimitive.Item
       className={cn(
-        COMPOSER_PICKER_MENU_OPTION_CLASS_NAME,
+        menuItemClassName,
         // text-destructive (not -foreground): these items sit on the popup surface, so they
         // need the red accent itself — the foreground token is for text on a destructive fill.
         "data-inset:ps-8 data-[variant=destructive]:text-destructive",
@@ -204,14 +217,14 @@ function MenuCheckboxItem({
       checked={checked}
       className={cn(
         cn(
-          COMPOSER_PICKER_MENU_OPTION_CLASS_NAME,
+          menuItemClassName,
           "grid in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] py-1 ps-2",
         ),
         variant === "switch"
           ? "grid-cols-[1fr_auto] gap-4 pe-1.5"
           : variant === "checkbox"
             ? "flex gap-2 pe-2"
-            : "grid-cols-[1fr_auto] gap-3 px-2.5",
+            : "grid-cols-[1fr_auto] gap-3 px-2",
         className,
       )}
       {...props}
@@ -289,10 +302,10 @@ function MenuRadioItem({
     <MenuPrimitive.RadioItem
       className={cn(
         cn(
-          COMPOSER_PICKER_MENU_OPTION_CLASS_NAME,
+          menuItemClassName,
           preserveChildLayout
             ? "grid in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] grid-cols-[minmax(0,1fr)_2.5rem] gap-x-1.5 gap-y-0 px-2"
-            : "w-full min-w-0 px-2.5",
+            : "w-full min-w-0 px-2",
         ),
         className,
       )}
@@ -360,7 +373,7 @@ function MenuGroupLabel({
       // headers (e.g. "Effort"). Picker menus may still override padding-block
       // via the `--picker-section-py` token on `[data-slot="menu-label"]`.
       className={cn(
-        "px-2 py-1.5 font-normal text-ui leading-snug text-muted-foreground data-inset:ps-9 sm:data-inset:ps-8",
+        "px-2 py-1 font-normal text-ui-sm leading-snug text-muted-foreground data-inset:ps-8",
         className,
       )}
       data-inset={inset}
@@ -373,7 +386,7 @@ function MenuGroupLabel({
 function MenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
   return (
     <MenuPrimitive.Separator
-      className={cn("mx-2 my-1 h-px bg-border", className)}
+      className={cn("mx-2 my-1 h-px bg-[var(--color-border-light)]", className)}
       data-slot="menu-separator"
       {...props}
     />
@@ -394,7 +407,7 @@ function MenuShortcut({ className, children, ...props }: React.ComponentProps<"k
   return (
     <kbd
       className={cn(
-        "ms-auto font-medium font-sans text-[var(--color-text-foreground-tertiary)] text-ui-xs tracking-widest",
+        "ms-auto font-medium font-sans text-[var(--color-text-foreground-tertiary)] text-ui-xs",
         className,
       )}
       data-slot="menu-shortcut"
@@ -466,7 +479,7 @@ function MenuSubTrigger({
     <MenuPrimitive.SubmenuTrigger
       className={cn(
         cn(
-          COMPOSER_PICKER_MENU_OPTION_CLASS_NAME,
+          menuItemClassName,
           "data-popup-open:bg-[var(--color-background-button-secondary-hover)] data-popup-open:text-[var(--color-text-foreground)] data-inset:ps-8",
         ),
         className,
@@ -476,7 +489,7 @@ function MenuSubTrigger({
       data-slot="menu-sub-trigger"
     >
       {children}
-      <ChevronRightIcon className="-me-0.5 shrink-0" />
+      <ChevronRightIcon className="ms-auto size-4 shrink-0 text-muted-foreground" />
     </MenuPrimitive.SubmenuTrigger>
   );
 }

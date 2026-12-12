@@ -280,7 +280,23 @@ it
           ["Tasks", "/tasks"],
         ] as const) {
           await page.getByRole("button", { name: label, exact: true }).click();
-          await page.getByRole("button", { name: "Computer: This computer", exact: true }).click();
+          // The shell re-creates the routed surface once while startup settles, which drops a
+          // menu opened in that same frame. Re-open the switcher until its menu survives.
+          await expect
+            .poll(
+              async () => {
+                const hostItem = page.getByRole("menuitem", { name: /E2E host/ });
+                if ((await hostItem.count()) === 0) {
+                  await page
+                    .getByRole("button", { name: "Computer: This computer", exact: true })
+                    .click()
+                    .catch(() => undefined);
+                }
+                return hostItem.count();
+              },
+              { timeout: 15_000 },
+            )
+            .toBeGreaterThan(0);
           await page.getByRole("menuitem", { name: /E2E host/ }).click();
           await remotePage.getByRole("button", { name: /^Computer: E2E host/ }).waitFor();
           await expect.poll(() => new URL(page.url()).searchParams.get("path")).toBe(route);
@@ -521,8 +537,12 @@ it
         icon: "bag",
         createdAt: new Date().toISOString(),
       });
-      const destination = page.getByRole("tab", { name: /^Remote destination/ });
-      await destination.click();
+      const spacesButton = page.getByRole("button", { name: /^Spaces, / });
+      const selectSpace = async (name: RegExp) => {
+        await spacesButton.click();
+        await page.getByRole("menuitemradio", { name }).click();
+      };
+      await selectSpace(/^Remote destination/);
       const addedRoot = path.join(host.baseDir, "added-from-picker");
       await fs.mkdir(addedRoot);
       await fs.writeFile(path.join(addedRoot, "README.md"), "PICKED ON REMOTE");
@@ -534,25 +554,21 @@ it
       await page.getByRole("button", { name: /^Project computer:/ }).click();
       await page.getByRole("menuitem", { name: /This computer/ }).click();
       await page
-        .getByRole("textbox", { name: "Project folder path" })
+        .getByLabel("Project folder path", { exact: true })
         .fill("/must-not-follow-the-computer");
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /E2E host/ }).click();
-      expect(await page.getByRole("textbox", { name: "Project folder path" }).inputValue()).toBe(
-        "",
-      );
+      expect(await page.getByLabel("Project folder path", { exact: true }).inputValue()).toBe("");
       if (process.env.SYNARA_E2E_EVIDENCE)
         await page.getByRole("dialog", { name: "Create project", exact: true }).screenshot({
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
         });
       await page.getByRole("button", { name: "Source folder", exact: true }).click();
-      await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(addedRoot);
+      await page.getByTitle(host.baseDir, { exact: true }).waitFor();
+      const folderPath = page.getByLabel("Folder path", { exact: true });
+      await folderPath.fill(addedRoot);
       await page.getByRole("button", { name: "Go", exact: true }).click();
-      await expect
-        .poll(async () =>
-          page.getByRole("textbox", { name: "Folder path", exact: true }).inputValue(),
-        )
-        .toBe(addedRoot);
+      await expect.poll(() => folderPath.inputValue()).toBe(addedRoot);
       await page.getByRole("button", { name: "Use folder", exact: true }).click();
       await page.getByRole("button", { name: "Create project", exact: true }).click();
       await remotePage
@@ -578,15 +594,15 @@ it
       const assignedProject = projectsList.getByText("Named remote project", { exact: true });
       await assignedProject.waitFor();
       await page.reload();
-      await destination.click();
+      await selectSpace(/^Remote destination/);
       await assignedProject.waitFor();
-      await page.getByRole("tab", { name: /^Void/ }).click();
+      await selectSpace(/^Unassigned/);
       await assignedProject.waitFor({ state: "hidden" });
       await page
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first()
         .waitFor();
-      // Move an already-linked Remote project out of Void through the same menu as local projects.
+      // Move an already-linked Remote project out of Unassigned through the same menu as local projects.
       const existingRemoteProject = page
         .getByRole("button", { name: /^REMOTE checkout, E2E host/ })
         .first();
@@ -598,7 +614,7 @@ it
       await page.getByRole("menuitem", { name: "Move to space", exact: true }).press("ArrowRight");
       await page.getByRole("menuitemradio", { name: "Remote destination", exact: true }).click();
       await existingRemoteProject.waitFor({ state: "hidden" });
-      await destination.click();
+      await selectSpace(/^Remote destination/);
       await existingRemoteProject.waitFor();
 
       const secondRemoteThreadId = randomUUID();
@@ -617,8 +633,7 @@ it
         createdAt: new Date().toISOString(),
       });
       const primary = page.getByRole("navigation", { name: "Primary" });
-      const spacesButton = primary.getByRole("button", { name: "Spaces", exact: true });
-      await spacesButton.click();
+      expect(await primary.getByRole("button", { name: "Spaces", exact: true }).count()).toBe(0);
       const remoteRailThread = page.getByRole("button", {
         name: /^Remote navigation fixture, E2E host/,
       });
@@ -668,9 +683,9 @@ it
         commandId: randomUUID(),
         spaceId: destinationSpaceId,
       });
-      const railVoid = page.getByText("Void", { exact: true }).locator("xpath=../../..");
-      await railVoid.getByText("Named remote project", { exact: true }).waitFor();
-      await railVoid.getByText("REMOTE checkout", { exact: true }).waitFor();
+      await spacesButton.waitFor({ state: "hidden" });
+      await assignedProject.waitFor();
+      await existingRemoteProject.waitFor();
       await remoteRpc.request("orchestration.dispatchCommand", {
         type: "thread.delete",
         commandId: randomUUID(),

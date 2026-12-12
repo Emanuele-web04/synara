@@ -232,12 +232,12 @@ export function GroupThreadRow({
   const meta = row.projectName ? `${row.projectName} · ${updatedLabel}` : updatedLabel;
   return (
     <div
-      className="group/grouprow flex h-7 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-[var(--color-background-elevated-secondary)]"
+      className="group/grouprow flex min-h-8 items-center gap-2 rounded-lg px-2 transition-colors pointer-coarse:min-h-11 motion-reduce:transition-none hover:bg-[var(--color-background-elevated-secondary)]"
       onContextMenu={onContextMenu}
     >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"
         title={
           row.taskLine
             ? t("workspace:symbol3", { value0: threadTitle, value1: row.taskLine })

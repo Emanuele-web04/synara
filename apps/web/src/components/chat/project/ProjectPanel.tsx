@@ -26,13 +26,12 @@ import { formatThreadModelSummaryLabel, resolveThreadModelSummary } from "~/lib/
 import { cn } from "~/lib/utils";
 import { useAutomations } from "~/routes/-automations.shared";
 import { useStore } from "~/store";
-import { SOFT_SURFACE_FILL_CLASS_NAME } from "~/surfaceStyles";
 import { createSidebarThreadSummariesSelector } from "~/storeSelectors";
 import type { SidebarThreadSummary } from "~/types";
 
 import {
   ENVIRONMENT_ROW_ICON_CLASS_NAME,
-  EnvironmentPanelTitle,
+  EnvironmentPanelHeader,
   EnvironmentRow,
 } from "../environment/EnvironmentRow";
 import { HubWorkItemCards } from "../group/HubWorkItemCard";
@@ -346,61 +345,56 @@ export function ProjectPanel({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-2 px-3 pb-0.5 pt-1">
-        <EnvironmentPanelTitle>{t("common:hubs")}</EnvironmentPanelTitle>
-        <div className="flex items-center gap-0.5">
-          {configured ? (
-            <>
-              {agent.overview?.goal?.status === "active" ? (
-                <IconButton
-                  type="button"
-                  label={t("chat:pauseGoal")}
-                  onClick={() => void agent.pauseGoal()}
-                >
-                  <PauseIcon className="size-3.5" />
-                </IconButton>
-              ) : null}
-              {agent.overview?.goal?.status === "paused" ? (
-                <IconButton
-                  type="button"
-                  label={t("chat:resumeGoal")}
-                  onClick={() => void agent.resumeGoal()}
-                >
-                  <PlayIcon className="size-3.5" />
-                </IconButton>
-              ) : null}
+      <EnvironmentPanelHeader title={t("common:hubs")} className="mx-2 mt-2">
+        {configured ? (
+          <>
+            {agent.overview?.goal?.status === "active" ? (
               <IconButton
                 type="button"
-                label={t("workspace:hubSettings")}
-                tooltip={t("workspace:hubSettings")}
-                onClick={() => setAgentDialogOpen(true)}
+                label={t("chat:pauseGoal")}
+                onClick={() => void agent.pauseGoal()}
               >
-                <SettingsIcon className="size-3.5" />
+                <PauseIcon className="size-3.5" />
               </IconButton>
-            </>
-          ) : null}
-          <IconButton
-            type="button"
-            label={t("workspace:closeHubPanel")}
-            tooltip={t("common:app_close")}
-            onClick={onClose}
-          >
-            <XIcon className="size-3.5" />
-          </IconButton>
-        </div>
-      </div>
+            ) : null}
+            {agent.overview?.goal?.status === "paused" ? (
+              <IconButton
+                type="button"
+                label={t("chat:resumeGoal")}
+                onClick={() => void agent.resumeGoal()}
+              >
+                <PlayIcon className="size-3.5" />
+              </IconButton>
+            ) : null}
+            <IconButton
+              type="button"
+              label={t("workspace:hubSettings")}
+              tooltip={t("workspace:hubSettings")}
+              onClick={() => setAgentDialogOpen(true)}
+            >
+              <SettingsIcon className="size-3.5" />
+            </IconButton>
+          </>
+        ) : null}
+        <IconButton
+          type="button"
+          label={t("workspace:closeHubPanel")}
+          tooltip={t("common:app_close")}
+          onClick={onClose}
+        >
+          <XIcon className="size-3.5" />
+        </IconButton>
+      </EnvironmentPanelHeader>
 
       {agent.error ? (
-        <p className="px-3 text-ui-sm text-destructive" role="alert">
+        <p className="px-4 text-ui-sm text-destructive" role="alert">
           {agent.error}
         </p>
       ) : null}
 
-      {/* Apple-style inset groups: soft tiles float on the panel and spacing, not
-          rules, separates them. The header stays pinned; everything else scrolls. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pb-2 pt-1">
         {configured ? (
-          <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+          <div className="flex flex-col">
             <EnvironmentRow
               icon={
                 coordinatorModelSummary ? (
@@ -469,7 +463,7 @@ export function ProjectPanel({
             ) : null}
           </div>
         ) : (
-          <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+          <div className="flex flex-col">
             <EnvironmentRow
               icon={<BotIcon className={ENVIRONMENT_ROW_ICON_CLASS_NAME} aria-hidden />}
               label={t("workspace:setUpCoordinator")}
@@ -503,7 +497,7 @@ export function ProjectPanel({
               onOpenThreadSplit={onOpenThreadSplit}
             />
 
-            <div className={GROUP_PANEL_TILE_CLASS_NAME}>
+            <div className="flex flex-col">
               {GROUP_PANEL_SECTIONS.map((section) => {
                 const isOpen = openSection === section.id;
                 const regionId = `${sectionsRegionId}-${section.id}`;
@@ -602,13 +596,6 @@ export function ProjectPanel({
     </>
   );
 }
-
-// A soft grouped tile (Apple inset-group style): rows sit on a faint fill with
-// no rules between them; hovering a row deepens the same fill.
-const GROUP_PANEL_TILE_CLASS_NAME = cn(
-  "flex flex-col rounded-xl p-1",
-  SOFT_SURFACE_FILL_CLASS_NAME,
-);
 
 const CONTEXT_TEXTAREA_CLASS_NAME =
   "relative inline-flex w-full rounded-lg border border-[color:var(--color-border-light)] bg-transparent text-ui text-foreground transition-colors has-focus-visible:border-[color:var(--color-border-heavy)] [&_[data-slot=textarea]]:px-3 [&_[data-slot=textarea]]:py-2";

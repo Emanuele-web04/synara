@@ -56,6 +56,7 @@ export function SpaceProjectPickerDialog(props: {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const activeSpaceId = useSpacesUiStore((state) => state.activeSpaceId);
+  const allProjects = useSpacesUiStore((state) => state.allProjects);
   const voidSpace = useVoidSpace();
   const homeDir = useWorkspacePathsStore((state) => state.homeDir);
   const chatWorkspaceRoot = useWorkspacePathsStore((state) => state.chatWorkspaceRoot);
@@ -117,12 +118,13 @@ export function SpaceProjectPickerDialog(props: {
           items: candidates,
           spaces: props.spaces,
           activeSpaceId,
+          allProjects,
           spaceIdOf: (project) => project.spaceId ?? null,
           voidSpace,
         },
         t,
       ),
-    [activeSpaceId, candidates, props.spaces, voidSpace, t],
+    [activeSpaceId, allProjects, candidates, props.spaces, voidSpace, t],
   );
 
   const submit = async () => {

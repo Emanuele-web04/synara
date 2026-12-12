@@ -22,11 +22,10 @@ export const COMPOSER_PICKER_TRIGGER_TEXT_CLASS_NAME =
  * Matches `PickerTriggerButton` sizing (ui-sm label) so the project / environment / branch
  * row in the empty-state footer reads as one set. Pair with a `size-3.5` leading icon and no
  * chevron so the triggers stay on identical icon sizes.
- * Capsule radius and one hover fill for every composer chip and the footer model trigger:
- * the resting fill of the + and mic circles (also overrides button variants' own hovers).
+ * Use one hover fill for the toolbar and model trigger.
  */
 export const COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME =
-  "rounded-full transition-colors hover:bg-[var(--color-background-button-secondary)] [:hover,[data-pressed]]:bg-[var(--color-background-button-secondary)] data-pressed:bg-[var(--color-background-button-secondary)]";
+  "rounded-lg transition-colors motion-reduce:transition-none hover:bg-[var(--color-background-button-secondary)] data-pressed:bg-[var(--color-background-button-secondary)]";
 
 export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} group-hover/project-picker-trigger:bg-[var(--color-background-button-secondary)]`;
 
@@ -36,11 +35,11 @@ export const COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME = `${COMPOSER_TOOLB
 export const COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME =
   "text-ui-sm text-[var(--color-text-foreground)] sm:text-ui-sm font-normal";
 
-export const COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME = `inline-flex cursor-pointer items-center gap-1.5 px-2 py-1 ${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
+export const COMPOSER_TOOLBAR_PICKER_TRIGGER_CLASS_NAME = `inline-flex min-h-8 cursor-pointer items-center gap-1.5 px-2 py-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${COMPOSER_TOOLBAR_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
 
 /** `PickerTriggerButton` override for the chips in the tray above an empty composer
  *  (computer, project / folder): primary text and the same capsule hover. */
-export const COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME = `h-8 px-2 py-1 sm:h-7 sm:px-2.5 ${COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
+export const COMPOSER_TOOLBAR_CHIP_TRIGGER_CLASS_NAME = `h-8 px-2 py-1 sm:h-8 sm:px-2 ${COMPOSER_FOLDER_PICKER_CAPSULE_HOVER_CLASS_NAME} ${COMPOSER_TOOLBAR_TRIGGER_TEXT_CLASS_NAME}`;
 
 /** Caps model-provider submenu height; pairs with the list scroll class below. */
 export const COMPOSER_PICKER_MODEL_SUBMENU_HEIGHT_CLASS_NAME =
@@ -147,14 +146,12 @@ export const COMPOSER_COLUMN_FRAME_CLASS_NAME = CHAT_COLUMN_FRAME_CLASS_NAME;
  */
 export const COMPOSER_STACKED_HEADER_FRAME_CLASS_NAME = "mx-auto -mb-px w-14/15 min-w-0";
 
-/** Shell around the composer surface. Deliberately has NO background: the composer
- *  floats over the scrolling transcript (see `composerOverlay.ts`) and its frosted
- *  material is meant to reveal and blur the content passing behind it — an opaque
- *  backing here would be the only thing its `backdrop-filter` ever sampled.
- *  `relative z-[1]` keeps the full input outline above the inset stacked rail
- *  (`-mb-px`), so the top border is never covered by the queued follow-up chrome. */
-export const COMPOSER_INPUT_SHELL_CLASS_NAME =
-  "group relative z-[1] chat-composer-shell squircle transition-colors duration-200";
+/** Keep the input above the inset queue rail. Only a shell with a toolbar draws
+ *  the shared outline and fill. Standalone inputs keep their own glass surface. */
+export const COMPOSER_INPUT_SHELL_CLASS_NAME = [
+  "group relative z-[1] chat-composer-shell squircle transition-colors duration-200 motion-reduce:transition-none",
+  "data-[composer-tray]:[--composer-tray-tone:var(--composer-glass-surface)] data-[composer-tray]:[--composer-tray-border:var(--surface-border)] data-[composer-tray]:shadow-sm",
+].join(" ");
 
 /** The one border for raised chrome floating over the transcript: composer shell and
  *  its attached banners, the Environment panel, kanban cards. Light and dark values
@@ -173,7 +170,11 @@ export const RAISED_SURFACE_CHROME_CLASS_NAME = `border ${RAISED_SURFACE_BORDER_
 
 /** Composer input shell. Like RAISED_SURFACE_CHROME but keeps a visible border in
  *  dark mode (via `--surface-border`) instead of dropping to shadow-only separation. */
-export const COMPOSER_INPUT_SURFACE_CLASS_NAME = `chat-composer-surface squircle border ${RAISED_SURFACE_BORDER_CLASS_NAME} ${COMPOSER_SURFACE_SHADOW_CLASS_NAME} transition-colors duration-200`;
+export const COMPOSER_INPUT_SURFACE_CLASS_NAME = [
+  `chat-composer-surface squircle border ${RAISED_SURFACE_BORDER_CLASS_NAME} ${COMPOSER_SURFACE_SHADOW_CLASS_NAME}`,
+  "[[data-composer-tray]>&]:border-transparent [[data-composer-tray]>&]:shadow-none",
+  "transition-colors duration-200 motion-reduce:transition-none",
+].join(" ");
 
 /** Shell for floating menus, pickers, and popovers: the shared overlay fill over a backdrop
  *  blur. FLOATING_OVERLAY_SURFACE_CLASS_NAME hands the fill to index.css and, on a translucent
@@ -314,15 +315,16 @@ export const COMPOSER_EDITOR_PADDING_CLASS_NAME = [
 ].join(" ");
 /** One diameter for every circle action in the composer (+, mic, send, stop), so the set
  *  can never drift apart in size. */
-export const COMPOSER_ACTION_CIRCLE_CLASS_NAME = "size-7 shrink-0 rounded-full sm:size-7";
+export const COMPOSER_ACTION_CIRCLE_CLASS_NAME =
+  "size-8 shrink-0 rounded-full p-0 sm:size-8 motion-reduce:transition-none";
 
 /** Single-row composer surface: + | editor | mic, send on one grid row (the footer's
  *  clusters join it through `display: contents`). */
 export const COMPOSER_SINGLE_ROW_SURFACE_CLASS_NAME =
-  "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 p-1.5";
+  "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 p-1";
 /** Editor cell of the single-row composer. Not `relative`, so the command menu anchors to
  *  the full-width surface instead of this cell. */
-export const COMPOSER_SINGLE_ROW_EDITOR_CLASS_NAME = "col-start-2 row-start-1 min-w-0 px-1.5 py-1";
+export const COMPOSER_SINGLE_ROW_EDITOR_CLASS_NAME = "col-start-2 row-start-1 min-w-0 px-1 py-1";
 /** Bottom bar row — flush to the composer shell edges. */
 export const COMPOSER_FOOTER_ROW_CLASS_NAME = [
   "flex items-center justify-between",

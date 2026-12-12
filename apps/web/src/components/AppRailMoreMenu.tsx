@@ -55,6 +55,7 @@ export function AppRailMoreMenu({
         label={t("common:more")}
         tooltip={t("common:more")}
         tooltipSide="right"
+        tooltipClassName="transition-none"
         aria-current={active ? "page" : undefined}
         className={appRailButtonClassName(active)}
       />
@@ -71,19 +72,23 @@ export function AppRailMoreMenu({
             <MenuSeparator />
           </>
         ) : null}
-        <MenuGroup>
-          <MenuGroupLabel>{t("common:spacesInTheRail")}</MenuGroupLabel>
-          {spaces.map((entry) => (
-            <MenuCheckboxItem
-              key={entry.key}
-              checked={pinnedKeys.has(entry.key)}
-              onCheckedChange={() => onToggleShortcut(entry.key)}
-            >
-              <span className="min-w-0 truncate">{entry.label}</span>
-            </MenuCheckboxItem>
-          ))}
-        </MenuGroup>
-        <MenuSeparator />
+        {spaces.length > 0 && (
+          <>
+            <MenuGroup>
+              <MenuGroupLabel>{t("common:spacesInTheRail")}</MenuGroupLabel>
+              {spaces.map((entry) => (
+                <MenuCheckboxItem
+                  key={entry.key}
+                  checked={pinnedKeys.has(entry.key)}
+                  onCheckedChange={() => onToggleShortcut(entry.key)}
+                >
+                  <span className="min-w-0 truncate">{entry.label}</span>
+                </MenuCheckboxItem>
+              ))}
+            </MenuGroup>
+            <MenuSeparator />
+          </>
+        )}
         <MenuGroup>
           <MenuGroupLabel>{t("common:projectsInTheRail")}</MenuGroupLabel>
           {projects.length === 0 ? (

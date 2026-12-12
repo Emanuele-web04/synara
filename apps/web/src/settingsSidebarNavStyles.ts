@@ -6,7 +6,6 @@
 import {
   SIDEBAR_HEADER_LABEL_CLASS_NAME,
   SIDEBAR_HEADER_ROW_CLASS_NAME,
-  SIDEBAR_NESTED_LIST_GAP_CLASS_NAME,
   SIDEBAR_ROW_ACTIVE_CLASS_NAME,
   SIDEBAR_ROW_HOVER_CLASS_NAME,
   SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME,
@@ -20,11 +19,11 @@ export const SETTINGS_SIDEBAR_SECTION_CLASS_NAME = "flex flex-col not-first:mt-3
 export const SETTINGS_SIDEBAR_SECTION_LABEL_CLASS_NAME = SETTINGS_SECTION_LABEL_CLASS_NAME;
 
 /** Nav row — same chrome as project/chat sidebar header rows. */
-export const SETTINGS_SIDEBAR_ITEM_CLASS_NAME = SIDEBAR_HEADER_ROW_CLASS_NAME;
+export const SETTINGS_SIDEBAR_ITEM_CLASS_NAME = `${SIDEBAR_HEADER_ROW_CLASS_NAME} pointer-coarse:min-h-11 motion-reduce:transition-none`;
 
 export const SETTINGS_SIDEBAR_ITEM_LABEL_CLASS_NAME = SIDEBAR_HEADER_LABEL_CLASS_NAME;
 
-/** Inner glyph size; tone is set at each call site to `text-inherit` so the glyph tracks the row text. */
+/** Shared glyph size for navigation and search results. */
 export const SETTINGS_SIDEBAR_ICON_CLASS_NAME = "size-4";
 
 /**
@@ -40,4 +39,4 @@ export const SETTINGS_SIDEBAR_ROW_FILL_HOVER_CLASS_NAME = [
 
 export const SETTINGS_SIDEBAR_ROW_FILL_ACTIVE_CLASS_NAME = SIDEBAR_ROW_ACTIVE_CLASS_NAME;
 
-export const SETTINGS_SIDEBAR_LIST_GAP_CLASS_NAME = SIDEBAR_NESTED_LIST_GAP_CLASS_NAME;
+export const SETTINGS_SIDEBAR_LIST_GAP_CLASS_NAME = "gap-0";

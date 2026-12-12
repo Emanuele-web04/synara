@@ -31,6 +31,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:replayTheFirstRunSetupFeatureTourProviderSelection",
   },
   {
+    target: "setting-enable-spaces",
+    section: "layout",
+    title: "settings:enableSpaces",
+    description: "settings:enableSpacesDescription",
+  },
+  {
     target: "setting-project-order",
     section: "layout",
     title: "settings:general_projectOrder",

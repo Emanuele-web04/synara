@@ -40,12 +40,15 @@ export type RestoreRouteResolver = (input: RestoreRouteResolverInput) => LastThr
 export function RestoreOrCreateChatRoute({
   resolveRestoreRoute,
   createFreshChat,
+  creationKey,
 }: {
   // Surface-specific policy for picking the thread route to restore (e.g. the last-visited route
   // for home chats, the latest group thread or draft for Groups). The remembered-route recovery
   // below still keys off the total thread count, which is shared across surfaces.
   readonly resolveRestoreRoute: RestoreRouteResolver;
   readonly createFreshChat: () => Promise<StartContainerChatResult>;
+  /** A new landing or newly available workspace can retry a failed creation. */
+  readonly creationKey?: string;
 }) {
   const navigate = useNavigate();
   const threadsHydrated = useStore((store) => store.threadsHydrated);
@@ -55,8 +58,8 @@ export function RestoreOrCreateChatRoute({
   const splitViewIds = Object.keys(splitViewsById).filter(
     (splitViewId) => splitViewsById[splitViewId],
   );
-  const [attempt, setAttempt] = useState(0);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string | undefined; message: string } | null>(null);
+  const errorMessage = failure && failure.key === creationKey ? failure.message : null;
   const [emptyRestoreRecoveryState, setEmptyRestoreRecoveryState] =
     useState<EmptyRouteRestoreRecoveryState>("idle");
   const mountedRef = useRef(true);
@@ -100,7 +103,7 @@ export function RestoreOrCreateChatRoute({
       availableThreadCount: threadIds.length,
       recoveryState: emptyRestoreRecoveryState,
     });
-    if (!needsRecovery && !holdsFallback && errorMessage === null) {
+    if (!needsRecovery && !holdsFallback) {
       const restorableRoute = resolveRestoreRoute({
         availableSplitViewIds: new Set(splitViewIds),
       });
@@ -117,6 +120,9 @@ export function RestoreOrCreateChatRoute({
       }
     }
 
+    // An immediate failure (for example, a missing home folder) must not trigger
+    // another creation on the render that displays its error.
+    if (errorMessage !== null) return;
     let cancelled = false;
 
     void (async () => {
@@ -126,7 +132,6 @@ export function RestoreOrCreateChatRoute({
       if (cancelled) {
         return;
       }
-      setErrorMessage(null);
       if (needsRecovery) {
         const recoveryRun = (emptyRestoreRecoveryRunRef.current += 1);
         setEmptyRestoreRecoveryState("pending");
@@ -175,14 +180,14 @@ export function RestoreOrCreateChatRoute({
       if (cancelled || result.ok) {
         return;
       }
-      setErrorMessage(result.error);
+      setFailure({ key: creationKey, message: result.error });
     })();
 
     return () => {
       cancelled = true;
     };
   }, [
-    attempt,
+    creationKey,
     createFreshChat,
     emptyRestoreRecoveryState,
     errorMessage,
@@ -197,7 +202,7 @@ export function RestoreOrCreateChatRoute({
   return (
     <SplashScreen
       errorMessage={errorMessage}
-      onRetry={errorMessage ? () => setAttempt((value) => value + 1) : null}
+      onRetry={errorMessage ? () => setFailure(null) : null}
     />
   );
 }

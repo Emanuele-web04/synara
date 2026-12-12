@@ -34,7 +34,6 @@ import {
 import { formatRelativeTime } from "~/lib/relativeTime";
 import {
   CHAT_HEADER_TOGGLE_CLASS_NAME,
-  ChatHeaderGroupDivider,
   ChatHeaderIconButton,
   SurfaceChipIcon,
   SurfaceTabChip,
@@ -545,8 +544,6 @@ export function ChatHeader({
   // without a multi-pane dock (split/editor surfaces) keep the legacy diff-only
   // behavior until they gain their own launcher surface.
   const togglesRightDock = onToggleRightDock !== undefined;
-  const hasActionControls =
-    !minimalChrome && (!hideHandoffControls || activeProjectScripts !== undefined);
   const rightPanelToggleControl = showDiffToggle ? (
     <Tooltip>
       <TooltipTrigger
@@ -696,7 +693,7 @@ export function ChatHeader({
                         appearance={projectCrumb.appearance}
                         glyphClassName="size-3.5 shrink-0"
                       />
-                      <span className="truncate font-system-ui text-ui">{projectCrumb.name}</span>
+                      <span className="truncate text-ui">{projectCrumb.name}</span>
                     </span>
                     <span
                       aria-hidden
@@ -730,7 +727,7 @@ export function ChatHeader({
                     </span>
                   )}
                   <h2
-                    className="max-w-[clamp(12rem,42vw,36rem)] truncate font-system-ui text-ui font-normal text-foreground [-webkit-app-region:no-drag]"
+                    className="max-w-[clamp(12rem,42vw,36rem)] truncate text-ui font-medium text-foreground [-webkit-app-region:no-drag]"
                     title={activeThreadTitle}
                     onDoubleClick={() => onRenameThread()}
                   >
@@ -860,9 +857,7 @@ export function ChatHeader({
             multi-pane dock toggle on single chats and the legacy diff toggle in split hosts.
             Falls back to the legacy controls when no environment is resolved. */}
         {environment ? (
-          <>
-            {/* Actions on the left, panel toggles on the right. */}
-            {hasActionControls ? <ChatHeaderGroupDivider /> : null}
+          <div className="flex items-center gap-1 pointer-coarse:gap-2">
             <EnvironmentToggle environment={environment} />
             {projectPanel ? (
               <SurfacePanelToggle
@@ -881,7 +876,7 @@ export function ChatHeader({
               />
             ) : null}
             {rightPanelToggleControl}
-          </>
+          </div>
         ) : (
           <>
             {/* Open in editor: dedicated split-button with an editor switcher; the project

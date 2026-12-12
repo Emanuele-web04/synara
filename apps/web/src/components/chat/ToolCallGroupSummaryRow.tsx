@@ -147,7 +147,7 @@ export function ToolCallGroupSummaryRow(props: {
         type="button"
         aria-expanded={open}
         className={cn(
-          "inline-flex max-w-full items-center gap-1.5 py-0.5 text-left leading-5 transition-colors duration-200 hover:text-foreground",
+          "flex w-fit max-w-full items-center gap-2 rounded-sm py-0.5 text-left leading-5 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 motion-reduce:transition-none pointer-coarse:min-h-10",
           MUTED_LABEL_TEXT_CLASS_NAME,
         )}
         style={{ fontSize: `${fontSizePx}px` }}
@@ -160,17 +160,17 @@ export function ToolCallGroupSummaryRow(props: {
           showFavicon={summary.iconCategory === "fetch"}
           category={summary.iconCategory}
         />
-        <span className="min-w-0 truncate">
-          {summary.label}
+        <span className="flex min-w-0 items-baseline">
+          <span className="min-w-0 truncate">{summary.label}</span>
           {summary.failedLabel ? (
-            <>
+            <span className="max-w-full shrink-0 truncate">
               , <span className="text-destructive">{summary.failedLabel}</span>
-            </>
+            </span>
           ) : null}
           {summary.runningLabel ? (
-            <>
+            <span className="truncate">
               , <span data-tool-group-running="true">{summary.runningLabel}</span>
-            </>
+            </span>
           ) : null}
         </span>
         {/* One step quieter than the label, matching the per-row disclosure chevron. */}

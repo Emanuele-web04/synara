@@ -8,6 +8,7 @@ import type { ProviderKind } from "@synara/contracts";
 import { basenameOfPath } from "../file-icons";
 import type { ProjectAppearance } from "../lib/projectAppearance";
 import type { WorkspaceSession } from "../lib/hosts/workspaceSessions";
+import type { CheckoutRef } from "../lib/projectCatalog/model";
 import { isSidebarThreadVisible } from "../storeSelectors";
 import type { ThemeMode, ThemeVariant } from "../theme/theme.logic";
 
@@ -132,7 +133,10 @@ export interface SidebarSearchThreadMatch {
 const EMPTY_REMOTE_MESSAGES: SidebarSearchThread["messages"] = [];
 
 /** Connected computers publish titles and project metadata, never remote transcripts. */
-export function workspaceSidebarSearch(sessions: readonly WorkspaceSession[]): {
+export function workspaceSidebarSearch(
+  sessions: readonly WorkspaceSession[],
+  spaceNameFor?: (ref: CheckoutRef) => string,
+): {
   projects: SidebarSearchProject[];
   threads: SidebarSearchThread[];
 } {
@@ -144,11 +148,9 @@ export function workspaceSidebarSearch(sessions: readonly WorkspaceSession[]): {
       name: session.host.hostName,
       unavailable: session.summary?.state !== "open" || !session.navigation || !!session.error,
     };
-    const projectById = new Map(
-      (session.summary?.projects ?? []).map((project) => [project.id, project]),
-    );
-    for (const project of projectById.values()) {
-      projects.push({
+    const projectById = new Map<string, SidebarSearchProject>();
+    for (const project of session.summary?.projects ?? []) {
+      const result: SidebarSearchProject = {
         id: project.id,
         name: project.name,
         remoteName: project.name,
@@ -156,11 +158,16 @@ export function workspaceSidebarSearch(sessions: readonly WorkspaceSession[]): {
         localName: null,
         appearance: project.appearance ?? null,
         cwd: project.cwd,
-        spaceName: project.section === "projects" ? "" : "Global",
+        spaceName:
+          project.section === "projects"
+            ? (spaceNameFor?.({ environmentId: host.environmentId, projectId: project.id }) ?? "")
+            : "Global",
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
         host,
-      });
+      };
+      projectById.set(project.id, result);
+      projects.push(result);
     }
     for (const thread of session.summary?.threads ?? []) {
       const project = projectById.get(thread.projectId);
@@ -177,7 +184,7 @@ export function workspaceSidebarSearch(sessions: readonly WorkspaceSession[]): {
         projectId: thread.projectId,
         projectName: project.name,
         projectRemoteName: project.name,
-        spaceName: project.section === "projects" ? "" : "Global",
+        spaceName: project.spaceName,
         provider: thread.modelSelection.provider,
         createdAt: thread.createdAt,
         updatedAt: thread.updatedAt,
