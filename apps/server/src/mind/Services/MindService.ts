@@ -71,6 +71,14 @@ export interface MindRecallRequest {
   readonly limit?: number | undefined;
 }
 
+/**
+ * Session-start context digest for one project: what an agent's provider
+ * session is told about this project's memory when the session initializes.
+ */
+export interface MindContextDigestRequest {
+  readonly projectId: ProjectId;
+}
+
 export interface MindConfirmRequest {
   readonly projectId: ProjectId;
   readonly memoryId: MindMemoryId;
@@ -217,6 +225,17 @@ export interface MindServiceShape {
    * by effective weight, ≤ 800 chars, `<`-escaped, framed by the hygiene note.
    */
   readonly recall: (input: MindRecallRequest) => Effect.Effect<MindRecallResult, MindServiceError>;
+  /**
+   * Session-start digest for agent context: a leading line marking the block
+   * as quoted data, up to 8 memories (pinned first, then effective weight),
+   * and the profile only when the owner opted in. At most 800 characters
+   * including the leading line, and "" when the project has nothing to say so
+   * the caller appends nothing at all. Computed per call — the caller runs it
+   * for each MCP initialize, never once per gateway.
+   */
+  readonly contextDigest: (
+    input: MindContextDigestRequest,
+  ) => Effect.Effect<string, MindServiceError>;
   /**
    * Applies confirmedWeight (≤ +0.15, capped at 1.0), resets the decay anchor,
    * bumps the access count. Journals `confirm`; idempotent per (memoryId, turnId).

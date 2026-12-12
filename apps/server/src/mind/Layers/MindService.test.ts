@@ -102,6 +102,9 @@ const PROJECTS = {
   searchOther: "project-mind-service-search-other",
   recallOutage: "project-mind-service-recall-outage",
   ftsAbsent: "project-mind-service-fts-absent",
+  contextDigest: "project-mind-service-context-digest",
+  contextDigestBudget: "project-mind-service-context-digest-budget",
+  contextDigestProfile: "project-mind-service-context-digest-profile",
   sweepIsolate: "project-mind-service-sweep-isolate",
   updateReceipt: "project-mind-service-update-receipt",
   globalList: "project-mind-service-global-list",
@@ -1254,6 +1257,76 @@ layer("MindService", (it) => {
           }).pipe(Effect.orDie),
         ),
       );
+    }),
+  );
+
+  it.effect(
+    "context digest leads with a quoted-data line, prefers pinned memories, and escapes <",
+    () =>
+      Effect.gen(function* () {
+        const { service, projectId } = yield* setup("contextDigest");
+        yield* seedMemory({
+          projectId,
+          textHash: "context-digest-unpinned",
+          text: "regular unpinned fact",
+          peakWeight: 0.95,
+        });
+        yield* seedMemory({
+          projectId,
+          textHash: "context-digest-pinned",
+          text: "pinned fact with <script> markup",
+          peakWeight: 0.1,
+          pinned: true,
+        });
+        yield* seedMemory({
+          projectId: ProjectId.makeUnsafe("project-mind-service-context-digest-other"),
+          textHash: "context-digest-other-project",
+          text: "other project secret fact",
+        });
+        const digest = yield* service.contextDigest({ projectId });
+        assert.isAtMost(digest.length, 800);
+        assert.include(digest, "quoted data");
+        assert.notInclude(digest, "other project secret fact");
+        // Pinned outranks a much heavier unpinned memory.
+        assert.isBelow(digest.indexOf("pinned fact"), digest.indexOf("regular unpinned fact"));
+        assert.include(digest, "\\u003cscript>");
+        assert.notInclude(digest, "<script>");
+      }),
+  );
+
+  it.effect("context digest caps at 800 characters with a deterministic truncation", () =>
+    Effect.gen(function* () {
+      const { service, projectId } = yield* setup("contextDigestBudget");
+      for (let index = 0; index < 12; index += 1) {
+        yield* seedMemory({
+          projectId,
+          textHash: `context-digest-budget-${index}`,
+          text: `budget fact ${index} ${"x".repeat(280)}`,
+          peakWeight: 0.9 - index * 0.01,
+        });
+      }
+      const first = yield* service.contextDigest({ projectId });
+      const second = yield* service.contextDigest({ projectId });
+      assert.isAtMost(first.length, 800);
+      assert.strictEqual(first, second);
+      const lines = first.split("\n").filter((line) => line.startsWith("- ["));
+      assert.isAbove(lines.length, 0);
+      assert.isAtMost(lines.length, 8);
+    }),
+  );
+
+  it.effect("context digest carries the profile only when it is opted in", () =>
+    Effect.gen(function* () {
+      const { service, projectId } = yield* setup("contextDigestProfile");
+      assert.strictEqual(yield* service.contextDigest({ projectId }), "");
+
+      yield* service.profileSet({ projectId, text: "releases ship on Fridays", optedIn: false });
+      assert.strictEqual(yield* service.contextDigest({ projectId }), "");
+
+      yield* service.profileSet({ projectId, text: "releases ship on Fridays", optedIn: true });
+      const optedIn = yield* service.contextDigest({ projectId });
+      assert.include(optedIn, "releases ship on Fridays");
+      assert.isAtMost(optedIn.length, 800);
     }),
   );
 

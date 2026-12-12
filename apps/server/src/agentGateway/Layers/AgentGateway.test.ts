@@ -77,6 +77,7 @@ import { TodoService } from "../../todo/Services/TodoService.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { GitManager } from "../../git/Services/GitManager.ts";
 import { MindServiceLive } from "../../mind/Layers/MindService.ts";
+import { buildMcpInitializeResult, jsonRpcResult } from "../protocol.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import {
@@ -138,6 +139,10 @@ import { makeAgentGatewayInFlightRequestRegistry } from "../inFlightRequestRegis
 
 const NOW = "2026-03-01T10:00:00.000Z";
 const PROJECT_ID = ProjectId.makeUnsafe("project-1");
+// The initialize instructions the parent commit shipped. The project-memory
+// digest must leave this string untouched whenever the setting is off.
+const PARENT_GATEWAY_INSTRUCTIONS =
+  "Synara tools are thread-scoped. Use browser_* only for Synara's shared in-app browser runtime; follow the provider-delivered <synara_host_context> for full policy.";
 
 function makeProjectShell(
   scripts: OrchestrationProjectShell["scripts"] = [],
@@ -7231,6 +7236,35 @@ describe("AgentGateway", () => {
       assert.isTrue(isToolError(setGoal.result));
       assert.include(toolErrorText(setGoal.result), "full-access");
       assert.equal(harness.dispatched.length, 0);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("keeps the initialize payload byte-identical while project memory is off", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const init = yield* harness.postRaw({
+        authorizationHeader: "Bearer token-parent",
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18" },
+        },
+      });
+      // Exactly what the parent commit answered: the digest must add nothing,
+      // not even a separator, while the project's memory setting is off.
+      assert.deepStrictEqual(
+        init.body,
+        jsonRpcResult(
+          1,
+          buildMcpInitializeResult({
+            requestedProtocolVersion: "2025-06-18",
+            serverVersion: "1.0.0",
+            instructions: PARENT_GATEWAY_INSTRUCTIONS,
+          }),
+        ),
+      );
     }).pipe(Effect.provide(gatewayLayer));
   });
 });

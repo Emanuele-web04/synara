@@ -148,6 +148,9 @@ function makeTransport(input: {
     Parameters<typeof makeAgentGatewayMcpTransport>[0]["resolveCatalogCapabilities"]
   >;
   readonly provider?: ProviderKind;
+  readonly initializeInstructions?: NonNullable<
+    Parameters<typeof makeAgentGatewayMcpTransport>[0]["initializeInstructions"]
+  >;
 }) {
   const threads = new Map(input.threads.map((thread) => [String(thread.id), thread]));
   let nextSession = 0;
@@ -246,6 +249,9 @@ function makeTransport(input: {
           isComputerToolName: (toolName: string) => input.computerToolNames!.includes(toolName),
           computerControlCapability: "computer:control" as const,
         }
+      : {}),
+    ...(input.initializeInstructions
+      ? { initializeInstructions: input.initializeInstructions }
       : {}),
   });
   return Object.assign(transport, {
@@ -1254,6 +1260,46 @@ describe("makeAgentGatewayMcpTransport find-and-call fallback", () => {
         (toolResultErrorOf(response).error as { code: string }).code,
         "caller_turn_inactive",
       );
+    }),
+  );
+});
+
+describe("makeAgentGatewayMcpTransport initialize instructions", () => {
+  const initializeBody = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18" },
+  };
+  const instructionsOf = (body: unknown) =>
+    String((body as { result: { instructions: string } }).result.instructions);
+
+  it.effect("appends the hook's text after its own instructions and recomputes per request", () =>
+    Effect.gen(function* () {
+      let extra = "FIRST DIGEST";
+      const transport = makeTransport({
+        tools: [],
+        threads: [makeThread("thread-initialize")],
+        initializeInstructions: () => Effect.succeed(extra),
+      });
+      const first = yield* post(transport, "token-1", initializeBody);
+      assert.strictEqual(instructionsOf(first.body), "test\n\nFIRST DIGEST");
+      extra = "SECOND DIGEST";
+      const second = yield* post(transport, "token-1", initializeBody);
+      // A digest captured at construction would still answer FIRST DIGEST.
+      assert.strictEqual(instructionsOf(second.body), "test\n\nSECOND DIGEST");
+    }),
+  );
+
+  it.effect("keeps the plain instructions when the hook yields nothing", () =>
+    Effect.gen(function* () {
+      const transport = makeTransport({
+        tools: [],
+        threads: [makeThread("thread-initialize-empty")],
+        initializeInstructions: () => Effect.succeed(""),
+      });
+      const response = yield* post(transport, "token-1", initializeBody);
+      assert.strictEqual(instructionsOf(response.body), "test");
     }),
   );
 });

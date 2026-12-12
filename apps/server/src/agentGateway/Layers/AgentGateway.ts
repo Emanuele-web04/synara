@@ -180,6 +180,8 @@ const providerInstanceAvailability = (
 // private prompt. MCP clients prepend initialize.instructions to every exposed
 // tool definition, so repeating the full policy here adds tens of thousands of
 // context characters per round without adding authority or safety.
+import { mindContextInstructions } from "../mindContextDigest.ts";
+
 const AGENT_GATEWAY_INSTRUCTIONS =
   "Synara tools are thread-scoped. Use browser_* only for Synara's shared in-app browser runtime; follow the provider-delivered <synara_host_context> for full policy.";
 
@@ -2065,6 +2067,12 @@ export const makeAgentGateway = Effect.gen(function* () {
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
       instructions: AGENT_GATEWAY_INSTRUCTIONS,
+      initializeInstructions: (context) =>
+        mindContextInstructions({
+          callerThreadId: context.callerThreadId,
+          requireThreadShell,
+          mindService,
+        }),
       requireThreadShell,
     });
 
