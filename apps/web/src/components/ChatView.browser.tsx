@@ -7166,6 +7166,65 @@ describe("ChatView transcript geometry (full app)", () => {
     }
   });
 
+  it("renders a late assistant segment without reopening the settled turn", async () => {
+    const turnId = TurnId.makeUnsafe("late-turn");
+    const messageId = MessageId.makeUnsafe("late-message");
+    const fixture = createSnapshotForTargetUser({
+      targetMessageId: MessageId.makeUnsafe("msg-late-user"),
+      targetText: "Late reply",
+    });
+    const snapshot: OrchestrationReadModel = {
+      ...fixture,
+      threads: fixture.threads.map((thread) =>
+        thread.id !== THREAD_ID
+          ? thread
+          : {
+              ...thread,
+              session: null,
+              latestTurn: {
+                turnId,
+                state: "completed",
+                requestedAt: isoAt(1500),
+                startedAt: isoAt(1501),
+                completedAt: isoAt(1502),
+                assistantMessageId: null,
+              },
+            },
+      ),
+    };
+    const mounted = await mountChatView({ viewport: DEFAULT_VIEWPORT, snapshot });
+    try {
+      useStore.getState().applyOrchestrationEventsHotPath([
+        makeDomainEvent(
+          "thread.message-sent",
+          {
+            threadId: THREAD_ID,
+            messageId,
+            turnId,
+            role: "assistant",
+            source: "native",
+            streaming: true,
+            text: "Late reply after settlement",
+            createdAt: isoAt(1501),
+            updatedAt: isoAt(1503),
+          },
+          { sequence: snapshot.snapshotSequence + 1 },
+        ),
+      ]);
+      await expect
+        .element(page.getByText("Late reply after settlement", { exact: true }))
+        .toBeVisible();
+      // Streaming deltas update the open thread immediately and defer the sidebar summary.
+      expect(useStore.getState().threadTurnStateById?.[THREAD_ID]?.latestTurn).toMatchObject({
+        state: "completed",
+        completedAt: isoAt(1502),
+        assistantMessageId: messageId,
+      });
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it.each(["Enter", "send button", "plan follow-up"])(
     "keeps sent messages at the bottom with anchoring disabled when using %s, and follows streaming text",
     async (sendMethod) => {
@@ -10053,7 +10112,11 @@ describe("ChatView transcript geometry (full app)", () => {
       const trigger = page.getByRole("button", { name: label, exact: true });
       await expect.element(trigger).toBeVisible();
       if (terminalDock) {
+        // Both the dock pane and its terminal drawer load lazily. The composer
+        // trigger can be ready before the restored terminal has even mounted.
+        await expect.element(page.getByRole("complementary", { name: "Terminal" })).toBeVisible();
         await vi.waitFor(() => expect(terminalOpenStarted).toBe(true));
+        expect(terminalOpenSettled).toBe(false);
       }
       await waitForLayout();
       expect(document.hasFocus()).toBe(false);

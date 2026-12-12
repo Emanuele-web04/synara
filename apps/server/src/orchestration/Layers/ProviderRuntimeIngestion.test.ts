@@ -353,6 +353,16 @@ function singleLineFileDiff(path: string): string {
   ].join("\n");
 }
 
+// Assistant deltas committed as streaming batches (the `assistant-delta` tag,
+// not the buffered `assistant-delta-finalize`/`-segment-*` flushes).
+const countDeltaCommands = (sql: SqlClient.SqlClient) =>
+  Effect.runPromise(
+    sql<{ count: number }>`
+      SELECT COUNT(*) AS "count" FROM orchestration_command_receipts
+      WHERE command_id LIKE 'provider:%:assistant-delta:%'
+    `,
+  ).then((rows) => rows[0]?.count ?? 0);
+
 describe("ProviderRuntimeIngestion", () => {
   it("backs off idle journal safety polls and returns to the fast recovery cadence", () => {
     let delayMs = 250;
@@ -906,6 +916,8 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("persists inline assistant image bytes without moving text, including old events and late deltas", async () => {
     const harness = await createHarness();
+    const append = (event: ProviderRuntimeEvent) =>
+      Effect.runPromise(harness.runtimeEventRepository.append(event));
     const source = path.join(harness.workspaceRoot, "inline image.png");
     const ignoredCodeImage = path.join(harness.workspaceRoot, "code-only.png");
     const outside = path.join(makeTempDir("inline-outside-"), "private.png");
@@ -928,25 +940,28 @@ describe("ProviderRuntimeIngestion", () => {
       itemId: asItemId("inline-image-answer"),
       createdAt,
     };
-    harness.emit({ ...base, type: "turn.started", eventId: asEventId("inline-image-start") });
-    harness.emit({
+    await append({
+      ...base,
+      type: "turn.started",
+      eventId: asEventId("inline-image-start"),
+      payload: {},
+    });
+    await append({
       ...base,
       type: "content.delta",
       eventId: asEventId("inline-image-text"),
       payload: { streamKind: "assistant_text", delta: text },
     });
-    harness.emit({
+    await append({
       ...base,
       type: "item.completed",
       eventId: asEventId("inline-image-final"),
       payload: { itemType: "assistant_message", status: "completed" },
     });
-    const first = await waitForProjectedThread(harness.readProjectedThread, (thread) =>
-      thread.messages.some(
-        (message) => message.id === "assistant:inline-image-answer" && !message.streaming,
-      ),
-    );
-    const message = first.messages.find((entry) => entry.id === "assistant:inline-image-answer")!;
+    await harness.drain();
+    const message = await projectedMessage(harness, "assistant:inline-image-answer");
+    expect(message?.streaming).toBe(false);
+    if (!message) throw new Error("Expected a settled assistant image message");
     expect(message.text).toBe(text);
     expect(message.attachments).toHaveLength(1);
     expect(message.attachments?.[0]).toMatchObject({
@@ -956,7 +971,7 @@ describe("ProviderRuntimeIngestion", () => {
     });
     const storedId = message.attachments![0]!.id;
     fs.unlinkSync(source);
-    harness.emit({
+    await append({
       ...base,
       type: "turn.completed",
       eventId: asEventId("inline-image-turn-final"),
@@ -967,19 +982,18 @@ describe("ProviderRuntimeIngestion", () => {
     const lateSource = path.join(harness.workspaceRoot, "late image.png");
     fs.writeFileSync(lateSource, bytes);
     const lateDelta = "\n\nLate tail\n\n![late](./late%20image.png)";
-    harness.emit({
+    await append({
       ...base,
       type: "content.delta",
       eventId: asEventId("inline-image-late-text"),
       payload: { streamKind: "assistant_text", delta: lateDelta },
     });
     // No item/turn terminal follows: the late delta itself must settle and claim.
-    const replayed = await waitForProjectedThread(harness.readProjectedThread, (thread) =>
-      thread.messages.some(
-        (entry) => entry.id === message.id && entry.text === text + lateDelta && !entry.streaming,
-      ),
-    );
-    const lateMessage = replayed.messages.find((entry) => entry.id === message.id)!;
+    await harness.drain();
+    const lateMessage = await projectedMessage(harness, message.id);
+    expect(lateMessage).toMatchObject({ text: text + lateDelta, streaming: false });
+    if (!lateMessage)
+      throw new Error("Expected the settled assistant message after its late delta");
     expect(lateMessage.attachments).toHaveLength(2);
     expect(lateMessage.attachments?.[0]).toEqual(message.attachments![0]);
     expect(lateMessage.attachments?.[1]).toMatchObject({ sourcePath: "./late image.png" });
@@ -1432,12 +1446,566 @@ describe("ProviderRuntimeIngestion", () => {
     expect(message?.text).toBe("abcdefghijkl".repeat(120));
     expect(message?.streaming).toBe(false);
     expect(counts.runtimeRows).toBeLessThan(65);
+    const committedDeltas = await Effect.runPromise(
+      sql<{ count: number }>`
+        SELECT COUNT(*) AS "count" FROM orchestration_command_receipts
+        WHERE command_id LIKE 'provider:%:assistant-delta:%'
+      `,
+    );
+    // One chunk write per committed delta command: coalescing moves the writes
+    // from one per journal row to one per batch, so the chunks now trail the
+    // runtime rows instead of tracking them one-for-one.
+    expect(committedDeltas[0]?.count ?? 0).toBeLessThan(counts.runtimeRows ?? 0);
     expect(
       writesByTable.find(
         (row) => row.tableName === "message_text_chunks" && row.action === "INSERT",
       )?.writes,
-    ).toBe(counts.runtimeRows);
+    ).toBe(committedDeltas[0]?.count);
   }, 30_000);
+
+  describe("live assistant text batching", () => {
+    const startStreamingTurn = async (
+      harness: Awaited<ReturnType<typeof createHarness>>,
+      suffix: string,
+    ) => {
+      const now = new Date().toISOString();
+      const turnId = asTurnId(`turn-live-${suffix}`);
+      const itemId = asItemId(`item-live-${suffix}`);
+      await requestTurn(
+        harness,
+        `cmd-turn-start-live-${suffix}`,
+        "thread-1",
+        `message-live-${suffix}`,
+        "stream a long answer",
+        "streaming",
+        now,
+      );
+      await harness.drain();
+      emitCodex(harness, now, {
+        type: "turn.started",
+        eventId: asEventId(`evt-turn-started-live-${suffix}`),
+        turnId,
+      });
+      await harness.drain();
+      return { now, turnId, itemId };
+    };
+
+    const emitDeltas = (
+      harness: Awaited<ReturnType<typeof createHarness>>,
+      input: {
+        readonly now: string;
+        readonly turnId: TurnId;
+        readonly itemId: string;
+        readonly suffix: string;
+        readonly deltas: readonly string[];
+      },
+    ) => {
+      for (const [index, delta] of input.deltas.entries()) {
+        emitCodex(harness, input.now, {
+          type: "content.delta",
+          eventId: asEventId(`evt-live-${input.suffix}-${index}`),
+          turnId: input.turnId,
+          itemId: input.itemId,
+          payload: { streamKind: "assistant_text", delta },
+        });
+      }
+    };
+
+    it("commits a burst of streamed deltas as a handful of commands, not one per delta", async () => {
+      const harness = await createHarness();
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "burst");
+      const deltas = Array.from({ length: 40 }, (_, index) => `chunk-${index} `);
+
+      emitDeltas(harness, { now, turnId, itemId, suffix: "burst", deltas });
+      emitCodex(harness, now, {
+        type: "turn.completed",
+        eventId: asEventId("evt-turn-completed-live-burst"),
+        turnId,
+        payload: { state: "completed" },
+      });
+      await harness.drain();
+
+      expect(await countDeltaCommands(sql)).toBeLessThan(5);
+      const message = await projectedMessage(harness, `assistant:${itemId}`);
+      expect(message?.text).toBe(deltas.join(""));
+      expect(message?.streaming).toBe(false);
+    }, 30_000);
+
+    it("batches each text block of an answer that interleaves tool rows", async () => {
+      const harness = await createHarness();
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "blocks");
+      const blocks = [0, 1, 2].map((block) =>
+        Array.from({ length: 30 }, (_, index) => `b${block}-${index} `),
+      );
+
+      for (const [block, deltas] of blocks.entries()) {
+        if (block > 0) {
+          emitCodex(harness, now, {
+            type: "item.started",
+            eventId: asEventId(`evt-live-blocks-tool-start-${block}`),
+            turnId,
+            itemId: asItemId(`tool-live-blocks-${block}`),
+            payload: { itemType: "command_execution", status: "inProgress", title: "Read file" },
+          });
+          emitCodex(harness, now, {
+            type: "item.completed",
+            eventId: asEventId(`evt-live-blocks-tool-done-${block}`),
+            turnId,
+            itemId: asItemId(`tool-live-blocks-${block}`),
+            payload: { itemType: "command_execution", status: "completed", title: "Read file" },
+          });
+        }
+        emitDeltas(harness, {
+          now,
+          turnId,
+          itemId,
+          suffix: `blocks-${block}`,
+          deltas,
+        });
+      }
+      emitCodex(harness, now, {
+        type: "turn.completed",
+        eventId: asEventId("evt-turn-completed-live-blocks"),
+        turnId,
+        payload: { state: "completed" },
+      });
+      await harness.drain();
+
+      // A tool row closes the block before it, so the commits follow the text
+      // blocks rather than the 90 deltas that produced them.
+      expect(await countDeltaCommands(sql)).toBeLessThan(8);
+      const message = await projectedMessage(harness, `assistant:${itemId}`);
+      expect(message?.text).toBe(blocks.flat().join(""));
+      expect(message?.streaming).toBe(false);
+    }, 30_000);
+
+    it("commits streamed text while the provider is silent and the turn is still open", async () => {
+      const harness = await createHarness();
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "silent");
+
+      emitDeltas(harness, {
+        now,
+        turnId,
+        itemId,
+        suffix: "silent",
+        deltas: ["silent ", "tail"],
+      });
+
+      // No further runtime event and no explicit drain: the delivery window
+      // alone must settle the text, otherwise a provider pausing mid-answer
+      // would freeze the row until its next event.
+      await waitForThread(
+        harness.engine,
+        (thread) =>
+          thread.messages.some(
+            (entry: ProviderRuntimeTestMessage) =>
+              entry.id === `assistant:${itemId}` && entry.text === "silent tail",
+          ),
+        3_000,
+      );
+      expect(
+        (await harness.readProjectedThread())?.messages.find(
+          (entry) => entry.id === `assistant:${itemId}`,
+        )?.streaming,
+      ).toBe(true);
+      await harness.drain();
+      expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe("silent tail");
+    }, 30_000);
+
+    it("commits the only pending text while wall time stands still", async () => {
+      const harness = await createHarness();
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "wall-clock-stall");
+      const wallTime = Date.now();
+      const wallClock = vi.spyOn(Date, "now").mockReturnValue(wallTime);
+      try {
+        emitDeltas(harness, {
+          now,
+          turnId,
+          itemId,
+          suffix: "wall-clock-stall",
+          deltas: ["still streaming"],
+        });
+
+        // Neither a follow-up event nor drain should be needed to publish this batch.
+        await vi.waitFor(
+          async () => {
+            expect(await projectedMessage(harness, `assistant:${itemId}`)).toMatchObject({
+              text: "still streaming",
+              streaming: true,
+            });
+          },
+          { timeout: 2_000 },
+        );
+      } finally {
+        wallClock.mockRestore();
+      }
+    });
+
+    it("commits streamed text before an approval row instead of after it", async () => {
+      const harness = await createHarness();
+      const { now, turnId, itemId } = await startStreamingTurn(harness, "approval");
+
+      emitDeltas(harness, {
+        now,
+        turnId,
+        itemId,
+        suffix: "approval",
+        deltas: ["need approval", ". "],
+      });
+      emitPendingUserInputRequest(harness, {
+        eventId: "evt-live-approval-request",
+        requestId: "req-live-approval",
+        turnId,
+        lifecycleGeneration: "gen-live-approval",
+      });
+      await drainWithRetry(harness);
+
+      // The approval the reader sees must not sit above text that was already
+      // generated: pending text is committed before the request row.
+      const thread = await waitForThread(harness.engine, (entry) =>
+        entry.messages.some(
+          (message: ProviderRuntimeTestMessage) =>
+            message.id === `assistant:${itemId}` && message.text === "need approval. ",
+        ),
+      );
+      const approval = thread.activities.find(
+        (activity: ProviderRuntimeTestActivity) =>
+          activity.kind.includes("input") || activity.kind.includes("approval"),
+      );
+      expect(approval).toBeDefined();
+      expect(
+        (await harness.readProjectedThread())?.messages.find(
+          (entry) => entry.id === `assistant:${itemId}`,
+        )?.text,
+      ).toBe("need approval. ");
+
+      // Membership alone survives a missing boundary flush: the text still
+      // lands, only after the approval. The journal order is the property, so
+      // compare the committed delta rows against the approval row itself.
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const journal = await Effect.runPromise(
+        sql<{ sequence: number; commandId: string | null }>`
+          SELECT sequence, command_id AS "commandId" FROM orchestration_events
+          WHERE command_id LIKE 'provider:%:assistant-delta:%'
+             OR command_id LIKE 'provider:evt-live-approval-request:thread-activity-append:%'
+          ORDER BY sequence
+        `,
+      );
+      const deltaSequences = journal
+        .filter((row) => row.commandId?.includes(":assistant-delta:"))
+        .map((row) => row.sequence);
+      const approvalSequence = journal.find((row) =>
+        row.commandId?.includes(":thread-activity-append:"),
+      )?.sequence;
+      expect(deltaSequences.length).toBeGreaterThan(0);
+      expect(approvalSequence).toBeDefined();
+      expect(Math.max(...deltaSequences)).toBeLessThan(approvalSequence!);
+    }, 30_000);
+  });
+
+  describe("streamed text durability across a restart", () => {
+    it("keeps committed streamed text and commits nothing twice when ingestion restarts mid-turn", async () => {
+      const harness = await createHarness();
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const now = new Date().toISOString();
+      const turnId = asTurnId("turn-restart-text");
+      const itemId = asItemId("item-restart-text");
+      await requestTurn(
+        harness,
+        "cmd-turn-start-restart-text",
+        "thread-1",
+        "message-restart-text",
+        "stream across a restart",
+        "streaming",
+        now,
+      );
+      await harness.drain();
+      emitCodex(harness, now, {
+        type: "turn.started",
+        eventId: asEventId("evt-turn-started-restart-text"),
+        turnId,
+      });
+      await harness.drain();
+      const deltas = Array.from({ length: 40 }, (_, index) => `restart-${index} `);
+      for (const [index, delta] of deltas.entries()) {
+        emitCodex(harness, now, {
+          type: "content.delta",
+          eventId: asEventId(`evt-restart-text-${index}`),
+          turnId,
+          itemId,
+          payload: { streamKind: "assistant_text", delta },
+        });
+      }
+      await harness.drain();
+      const commitsBeforeRestart = await countDeltaCommands(sql);
+      expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe(deltas.join(""));
+
+      // Graceful stop flushes the tail; the restart replays the accepted rows
+      // for the still-open turn and must neither lose nor repeat that text.
+      await Effect.runPromise(Scope.close(scope!, Exit.void));
+      const restartedDrain = await harness.restartIngestion();
+      await restartedDrain();
+
+      expect(await countDeltaCommands(sql)).toBe(commitsBeforeRestart);
+      const message = await projectedMessage(harness, `assistant:${itemId}`);
+      expect(message?.text).toBe(deltas.join(""));
+      expect(message?.streaming).toBe(true);
+
+      emitCodex(harness, now, {
+        type: "item.completed",
+        eventId: asEventId("evt-item-completed-restart-text"),
+        turnId,
+        itemId,
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+      await restartedDrain();
+      expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe(deltas.join(""));
+    }, 30_000);
+
+    it("commits the pending tail on a graceful stop instead of dropping it", async () => {
+      const harness = await createHarness();
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const now = new Date().toISOString();
+      const turnId = asTurnId("turn-graceful-stop");
+      const itemId = asItemId("item-graceful-stop");
+      await requestTurn(
+        harness,
+        "cmd-turn-start-graceful-stop",
+        "thread-1",
+        "message-graceful-stop",
+        "stop mid answer",
+        "streaming",
+        now,
+      );
+      await harness.drain();
+      emitCodex(harness, now, {
+        type: "turn.started",
+        eventId: asEventId("evt-turn-started-graceful-stop"),
+        turnId,
+      });
+      await harness.drain();
+      // Below the batch cap, so the text is still buffered when the scope
+      // closes: the shutdown flush is what has to commit it.
+      const deltas = ["tail ", "of ", "the ", "stream"];
+      for (const [index, delta] of deltas.entries()) {
+        emitCodex(harness, now, {
+          type: "content.delta",
+          eventId: asEventId(`evt-graceful-stop-${index}`),
+          turnId,
+          itemId,
+          payload: { streamKind: "assistant_text", delta },
+        });
+      }
+      await harness.drain();
+      const beforeStop = await countDeltaCommands(sql);
+      emitCodex(harness, now, {
+        type: "content.delta",
+        eventId: asEventId("evt-graceful-stop-tail"),
+        turnId,
+        itemId,
+        payload: { streamKind: "assistant_text", delta: " tail" },
+      });
+      // No drain: the pending delta is only in the process-local batch.
+
+      await Effect.runPromise(Scope.close(scope!, Exit.void));
+      const restartedDrain = await harness.restartIngestion();
+      await restartedDrain();
+
+      expect(await countDeltaCommands(sql)).toBe(beforeStop + 1);
+      expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe(
+        `${deltas.join("")} tail`,
+      );
+    }, 30_000);
+
+    it("keeps a buffered turn's text when ingestion restarts before its completion", async () => {
+      const harness = await createHarness();
+      const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+      const now = new Date().toISOString();
+      const turnId = asTurnId("turn-buffered-restart");
+      const itemId = asItemId("item-buffered-restart");
+      await requestTurn(
+        harness,
+        "cmd-turn-start-buffered-restart",
+        "thread-1",
+        "message-buffered-restart",
+        "buffer across a restart",
+        "buffered",
+        now,
+      );
+      await harness.drain();
+      emitCodex(harness, now, {
+        type: "turn.started",
+        eventId: asEventId("evt-turn-started-buffered-restart"),
+        turnId,
+      });
+      await harness.drain();
+      const deltas = ["buffered ", "text ", "survives"];
+      for (const [index, delta] of deltas.entries()) {
+        emitCodex(harness, now, {
+          type: "content.delta",
+          eventId: asEventId(`evt-buffered-restart-${index}`),
+          turnId,
+          itemId,
+          payload: { streamKind: "assistant_text", delta },
+        });
+      }
+      await harness.drain();
+      // Buffered delivery holds text in process-local caches only, so nothing
+      // is committed yet and the boot-time delivery-mode inference has to
+      // rebuild the buffer rather than assume the turn streamed.
+      expect(await countDeltaCommands(sql)).toBe(0);
+
+      await Effect.runPromise(Scope.close(scope!, Exit.void));
+      const restartedDrain = await harness.restartIngestion();
+      emitCodex(harness, now, {
+        type: "item.completed",
+        eventId: asEventId("evt-item-completed-buffered-restart"),
+        turnId,
+        itemId,
+        payload: { itemType: "assistant_message", status: "completed" },
+      });
+      await restartedDrain();
+
+      expect((await projectedMessage(harness, `assistant:${itemId}`))?.text).toBe(deltas.join(""));
+      // The buffered flush, once: rebuilt from the journal, committed at the
+      // completion the restart was waiting for.
+      const finalizeReceipts = await Effect.runPromise(
+        sql<{ commandId: string }>`
+          SELECT command_id AS "commandId" FROM orchestration_command_receipts
+          WHERE command_id LIKE 'provider:%:assistant-delta-finalize:%'
+        `,
+      );
+      expect(finalizeReceipts).toHaveLength(1);
+    }, 30_000);
+
+    it.each(["before-commit", "after-commit"] as const)(
+      "recovers text exactly once after a restart %s and before cursor acknowledgement",
+      async (failure) => {
+        const harness = await createHarness();
+        const sql = await runtime!.runPromise(Effect.service(SqlClient.SqlClient));
+        const createdAt = new Date().toISOString();
+        const threadId = asThreadId("thread-1");
+        const turnId = asTurnId("turn-crash-recovery");
+        const itemId = asItemId("item-crash-recovery");
+        const messageId = `assistant:${itemId}`;
+        const cursor = () =>
+          Effect.runPromise(
+            harness.runtimeEventRepository.getConsumerCursor(PROVIDER_RUNTIME_INGESTION_CONSUMER),
+          );
+        const append = (eventId: string, delta: string) =>
+          harness.runtimeEventRepository.append({
+            type: "content.delta",
+            eventId: asEventId(eventId),
+            provider: "codex",
+            threadId,
+            turnId,
+            itemId,
+            createdAt,
+            payload: { streamKind: "assistant_text", delta },
+          });
+        emitCodex(harness, createdAt, {
+          type: "turn.started",
+          eventId: asEventId("evt-turn-started-crash-recovery"),
+          turnId,
+        });
+        await harness.drain();
+        const before = await cursor();
+        const dispatch = harness.engine.dispatch;
+        const blockedDispatch =
+          failure === "before-commit"
+            ? vi
+                .spyOn(harness.engine, "dispatch")
+                .mockImplementation((command, context) =>
+                  command.type === "thread.message.assistant.delta"
+                    ? Effect.die(new Error("injected interrupted assistant commit"))
+                    : dispatch(command, context),
+                )
+            : undefined;
+        if (failure === "after-commit") {
+          await Effect.runPromise(Scope.close(scope!, Exit.void));
+          scope = null;
+        }
+        // The committed case spans two replay pages. A later start must not
+        // acknowledge the first page while the batch tail is still unread.
+        const deltas =
+          failure === "after-commit"
+            ? ["Keep ", ...Array<string>(128).fill("x"), "this"]
+            : ["Keep ", "this"];
+        const text = deltas.join("");
+        let batchTail = 0;
+        try {
+          const rows = await Effect.runPromise(
+            sql.withTransaction(
+              Effect.forEach(deltas, (delta, index) =>
+                append(`evt-crash-recovery-${index}`, delta),
+              ),
+            ),
+          );
+          batchTail = rows.at(-1)!.sequence;
+          if (failure === "after-commit") {
+            // Model the durable state exactly between the two transactions.
+            // Dispatch the same command the batch worker dispatches; choosing
+            // the boundaries explicitly keeps the timer out of this fixture.
+            await Effect.runPromise(
+              harness.engine.dispatch({
+                type: "thread.message.assistant.delta",
+                commandId: CommandId.makeUnsafe(
+                  `provider:${rows[0]!.event.eventId}:assistant-delta:${messageId}`,
+                ),
+                threadId,
+                turnId,
+                messageId: asMessageId(messageId),
+                delta: text,
+                segmentStartedAt: createdAt,
+                segmentSequence: rows[0]!.sequence,
+                providerRuntimeThroughSequence: batchTail,
+                createdAt,
+              }),
+            );
+          } else {
+            await expect(harness.drain()).rejects.toThrow();
+          }
+          expect(await cursor()).toBe(before);
+          expect((await projectedMessage(harness, messageId))?.text).toBe(
+            failure === "after-commit" ? text : undefined,
+          );
+          // Close with the same failure active to model a stopped process
+          // without letting the graceful flush change the crash snapshot.
+          if (scope !== null) {
+            await Effect.runPromise(Scope.close(scope, Exit.void));
+            scope = null;
+          }
+        } finally {
+          blockedDispatch?.mockRestore();
+        }
+        const suffix = await Effect.runPromise(append("evt-crash-recovery-suffix", " tail"));
+        if (failure === "after-commit") {
+          // The target is a checked integer above. SQLite DDL does not support
+          // statement placeholders in trigger conditions.
+          await Effect.runPromise(
+            sql.unsafe(`
+            CREATE TRIGGER fail_partial_batch_ack BEFORE UPDATE ON provider_runtime_event_consumers
+            WHEN NEW.last_acked_sequence < ${batchTail}
+            BEGIN SELECT RAISE(ABORT, 'attempted to acknowledge part of a batch'); END
+          `),
+          );
+        }
+        try {
+          const restartedDrain = await harness.restartIngestion();
+          await restartedDrain();
+        } finally {
+          if (failure === "after-commit")
+            await Effect.runPromise(sql`DROP TRIGGER fail_partial_batch_ack`);
+        }
+        expect(await cursor()).toBe(suffix.sequence);
+        expect((await projectedMessage(harness, messageId))?.text).toBe(`${text} tail`);
+        expect(await countDeltaCommands(sql)).toBe(failure === "after-commit" ? 2 : 1);
+      },
+      30_000,
+    );
+  });
 
   it.each(["replay", "live"] as const)(
     "preserves workflow phase agents and poll snapshots during %s ingestion",

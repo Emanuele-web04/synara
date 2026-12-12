@@ -877,24 +877,24 @@ function applyThreadMessageSentEvent(thread: Thread, event: ThreadMessageSentEve
     (thread.latestTurn === null || thread.latestTurn.turnId === payload.turnId)
   ) {
     const previousTurn = thread.latestTurn;
-    // A settled message is not the end of its turn while the session still runs
-    // it: more tools and messages can follow, and the session settles the turn.
+    // Buffered or late text can follow session settlement. Bind the reply
+    // without reopening the turn or moving its end time.
+    const sessionRunsTurn =
+      isSessionRunningTurn(thread.session) && thread.session.activeTurnId === payload.turnId;
+    const settledTurn = !sessionRunsTurn && previousTurn?.state !== "running" ? previousTurn : null;
+    // A child stop request retains the active id until the provider confirms it.
     const turnStillRunning =
       payload.streaming ||
-      (isSessionRunningTurn(thread.session) && thread.session.activeTurnId === payload.turnId);
+      sessionRunsTurn ||
+      (thread.session?.orchestrationStatus === "interrupted" &&
+        thread.session.activeTurnId === payload.turnId);
     latestTurn = buildLatestTurn({
       previous: previousTurn,
       turnId: payload.turnId,
-      state: turnStillRunning
-        ? "running"
-        : previousTurn?.state === "interrupted"
-          ? "interrupted"
-          : previousTurn?.state === "error"
-            ? "error"
-            : "completed",
+      state: settledTurn?.state ?? (turnStillRunning ? "running" : "completed"),
       requestedAt: previousTurn?.requestedAt ?? payload.createdAt,
       startedAt: previousTurn?.startedAt ?? payload.createdAt,
-      completedAt: turnStillRunning ? (previousTurn?.completedAt ?? null) : payload.updatedAt,
+      completedAt: settledTurn?.completedAt ?? (turnStillRunning ? null : payload.updatedAt),
       assistantMessageId: payload.messageId,
       sourceProposedPlan: thread.pendingSourceProposedPlan,
     });

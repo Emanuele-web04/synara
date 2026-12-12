@@ -2233,6 +2233,7 @@ const ThreadMessageAssistantDeltaCommand = Schema.Struct({
   // assistant delta. Positions the segment in the merged timeline.
   segmentStartedAt: Schema.optional(IsoDateTime),
   segmentSequence: Schema.optional(NonNegativeInt),
+  providerRuntimeThroughSequence: Schema.optional(NonNegativeInt),
   createdAt: IsoDateTime,
 });
 
@@ -2938,6 +2939,8 @@ export const ThreadActivityAppendedPayload = Schema.Struct({
 
 export const OrchestrationEventMetadata = Schema.Struct({
   checkpointRuntimeSequence: Schema.optional(NonNegativeInt),
+  // The last provider journal row whose assistant text this command committed.
+  providerRuntimeThroughSequence: Schema.optional(NonNegativeInt),
   providerTurnId: Schema.optional(TrimmedNonEmptyString),
   providerItemId: Schema.optional(ProviderItemId),
   adapterKey: Schema.optional(TrimmedNonEmptyString),
