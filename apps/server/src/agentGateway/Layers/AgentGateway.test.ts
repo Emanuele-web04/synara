@@ -128,6 +128,8 @@ import {
   type AgentGatewayOperationRecord,
 } from "../Services/AgentGatewayOperationRepository.ts";
 import { AgentGatewayLive } from "./AgentGateway.ts";
+import { CODE_MODE_DISABLED_ENV } from "../codeModeGate.ts";
+import { computerApprovalGate } from "../../computer/ComputerApprovalGate.ts";
 import { ComputerService } from "../../computer/Services/ComputerService.ts";
 import { makeComputerServiceLayer } from "../../computer/Layers/ComputerService.ts";
 import { FakeComputerBackend } from "../../computer/FakeComputerBackend.ts";
@@ -2622,6 +2624,333 @@ describe("AgentGateway", () => {
       assert.property(updateAutomationProperties, "target");
       assert.property(createAutomationProperties, "watchGate");
       assert.property(updateAutomationProperties, "watchGate");
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("serves its ordinary catalog and refuses run_code when the kill switch is on", () => {
+    // The switch is one env read at the transport's construction site. With it
+    // on, the gateway is indistinguishable from a build that never had Code
+    // Mode: the model sees the ordinary catalog and synara_run_code is not a
+    // callable name at all — no program runs, so nothing inside one changes.
+    vi.stubEnv(CODE_MODE_DISABLED_ENV, "1");
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const list = yield* harness.postRaw({
+        authorizationHeader: "Bearer token-parent",
+        body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      });
+      const listed = (
+        list.body as { result: { tools: ReadonlyArray<{ name: string }> } }
+      ).result.tools.map((tool) => tool.name);
+      assert.notInclude(listed, "synara_run_code");
+      assert.include(listed, "synara_read_thread");
+      assert.include(listed, "synara_list_projects");
+      assert.isAbove(listed.length, 20);
+
+      const refused = yield* harness.postRaw({
+        authorizationHeader: "Bearer token-parent",
+        body: {
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "synara_run_code", arguments: { code: "return 1;" } },
+        },
+      });
+      const error = (refused.body as { error?: { code: number; message: string } }).error;
+      assert.equal(error?.code, -32602);
+      assert.include(String(error?.message), 'Unknown tool "synara_run_code"');
+    }).pipe(Effect.provide(gatewayLayer), Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
+
+  /**
+   * The per-turn mode decides consent for a nested call because a nested call
+   * is the ordinary tool call: same catalog entry, same handler, same Synara
+   * approval path. These tests pin the two ends that are observable from the
+   * gateway: Full Access runs the action, and the asking modes do not run it
+   * without a decision the test never gives.
+   */
+  const modeThreads = (runtimeMode: OrchestrationThreadShell["runtimeMode"]) =>
+    baseThreads.map((thread) =>
+      String(thread.id) === "thread-parent"
+        ? makeThreadShell("thread-parent", { runtimeMode })
+        : thread,
+    );
+
+  // computer_click is the shape every mode can be measured with: it runs to
+  // completion in full access and parks on the approval gate in the asking
+  // modes. (computer_launch_app was not usable here: the fake backend never
+  // settles a launch even on a full-access thread.)
+  // Observe then act, the shape the guidance asks a program to use. The read
+  // also settles the fake backend's window state, without which a click has
+  // nothing to aim at and never returns.
+  const clickProgram = [
+    'const state = await tools.call("computer_get_state", {});',
+    'const result = await tools.call("computer_click", { x: 10, y: 10 });',
+    "return { read: state.ok, ok: result.ok };",
+  ].join("\n");
+
+  const runClickProgram = (harness: {
+    postRaw: (input: {
+      readonly authorizationHeader: string | undefined;
+      readonly body: unknown;
+    }) => Effect.Effect<{ status: number; body?: unknown }>;
+  }) =>
+    harness.postRaw({
+      authorizationHeader: "Bearer token-parent-computer",
+      body: {
+        jsonrpc: "2.0",
+        id: 21,
+        method: "tools/call",
+        params: { name: "synara_run_code", arguments: { code: clickProgram } },
+      },
+    });
+
+  /**
+   * A parked program cannot return on its own, so each case races the request
+   * against a real 3 s timer: "timeout" is the parked outcome, and the card it
+   * published is what proves the mode asked rather than granted.
+   */
+  const runBounded = async (effect: Effect.Effect<{ status: number; body?: unknown }>) => {
+    const outcome = await Promise.race([
+      Effect.runPromise(effect).then((response) => ({ kind: "settled" as const, response })),
+      new Promise<{ kind: "timeout" }>((resolve) =>
+        setTimeout(() => resolve({ kind: "timeout" as const }), 3_000),
+      ),
+    ]);
+    return outcome;
+  };
+
+  for (const runtimeMode of ["approval-required", "auto"] as const) {
+    it.effect(`asks for approval before a nested action runs in ${runtimeMode}`, () => {
+      const { gatewayLayer, makeHarness } = makeHarnessLayer(modeThreads(runtimeMode), [], {
+        computerService: makeComputerServiceLayer({
+          backend: new FakeComputerBackend(),
+          supported: true,
+        }),
+      });
+      return Effect.gen(function* () {
+        const harness = yield* makeHarness;
+        const outcome = yield* Effect.promise(() => runBounded(runClickProgram(harness)));
+        // Parked on a decision nobody gave: the action did not run and the
+        // program has no result, exactly as a direct call behaves.
+        assert.equal(outcome.kind, "timeout");
+        const cards = harness.dispatched.filter(
+          (command) =>
+            command.type === "thread.activity.append" &&
+            command.activity.kind === "approval.requested",
+        );
+        assert.equal(cards.length, 1);
+        const payload = cards[0]!.activity.payload as {
+          toolName: string;
+          requestKind: string;
+          requestId: string;
+        };
+        assert.equal(payload.toolName, "computer_click");
+        assert.equal(payload.requestKind, "tool");
+
+        // Decline so the parked request finishes and releases the desktop queue
+        // for the next test in this file.
+        assert.isTrue(computerApprovalGate.respond("thread-parent", payload.requestId, "decline"));
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+      }).pipe(
+        Effect.provide(gatewayLayer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            computerApprovalGate.cancelThread("thread-parent");
+          }),
+        ),
+      );
+    });
+  }
+
+  it.effect("never asks for approval on a full-access thread, direct or nested", () => {
+    // Full access is the broader consent, so neither shape may raise a card.
+    // The direct call also proves this harness can run a click at all; the
+    // nested one is asserted on the absence of any approval request.
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(modeThreads("full-access"), [], {
+      computerService: makeComputerServiceLayer({
+        backend: new FakeComputerBackend(),
+        supported: true,
+      }),
+    });
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const cards = () =>
+        harness.dispatched.filter(
+          (command) =>
+            command.type === "thread.activity.append" &&
+            command.activity.kind === "approval.requested",
+        ).length;
+      const direct = yield* Effect.promise(() =>
+        runBounded(
+          harness.callTool({
+            token: "token-parent-computer",
+            name: "computer_click",
+            args: { x: 10, y: 10 },
+          }) as unknown as Effect.Effect<{ status: number; body?: unknown }>,
+        ),
+      );
+      assert.equal(direct.kind, "settled");
+      yield* Effect.promise(() => runBounded(runClickProgram(harness)));
+      assert.equal(cards(), 0);
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  /**
+   * The browser-extension operations (#2589) are Synara tools in this same
+   * catalog, so a program reaches them the ordinary way. The list is data, and
+   * discovery must agree with invocation for every entry: a tool that can be
+   * found but not called (or a call that resolves a name discovery denies) is
+   * the failure this pins, and a future rename cannot slip through it.
+   */
+  const BROWSER_EXTENSION_OPERATIONS = [
+    "status",
+    "open",
+    "navigate",
+    "back",
+    "forward",
+    "reload",
+    "read",
+    "select",
+    "press",
+    "wait",
+    "drag",
+    "click",
+    "type",
+    "screenshot",
+    "handoff",
+    "close",
+  ] as const;
+  const BROWSER_EXTENSION_TOOL_NAMES = BROWSER_EXTENSION_OPERATIONS.map(
+    (operation) => `synara_browser_${operation}`,
+  );
+
+  it.effect("agrees on discovery and invocation for every browser-extension operation", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const response = yield* harness.postRaw({
+        authorizationHeader: "Bearer token-parent",
+        body: {
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: {
+            name: "synara_run_code",
+            arguments: {
+              code: [
+                `const names = ${JSON.stringify(BROWSER_EXTENSION_TOOL_NAMES)};`,
+                "const out = [];",
+                "for (const name of names) {",
+                "  const found = (await tools.find(name)).value;",
+                "  const called = await tools.call(name, {});",
+                "  out.push({ name, discovered: (found.tools ?? []).some((tool) => tool.name === name), ok: called.ok, value: called.value });",
+                "}",
+                "return out;",
+              ].join("\n"),
+            },
+          },
+        },
+      });
+      const results = (
+        JSON.parse(
+          (response.body as { result: { content: Array<{ text: string }> } }).result.content[0]!
+            .text,
+        ) as unknown as {
+          value: ReadonlyArray<{ name: string; discovered: boolean; ok: boolean; value: string }>;
+        }
+      ).value;
+      assert.equal(results.length, BROWSER_EXTENSION_TOOL_NAMES.length);
+      for (const result of results) {
+        // Synara-owned: every one of these is a synara_browser_ operation.
+        assert.match(result.name, /^synara_browser_[a-z_]+$/u);
+        if (result.discovered) {
+          // Wired: the call reaches policy, capability or entitlement — never
+          // the "no such tool" refusal a missing name would produce.
+          assert.notInclude(String(result.value), "Unknown tool", result.name);
+        } else {
+          // Absent on this branch: both sides agree it does not exist.
+          assert.isFalse(result.ok, result.name);
+          assert.include(String(result.value), "Unknown tool", result.name);
+        }
+      }
+    }).pipe(Effect.provide(gatewayLayer));
+  });
+
+  it.effect("lets a program reach only the Synara operations in the catalog", () => {
+    const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness;
+      const run = (code: string) =>
+        harness.postRaw({
+          authorizationHeader: "Bearer token-parent",
+          body: {
+            jsonrpc: "2.0",
+            id: 5,
+            method: "tools/call",
+            params: { name: "synara_run_code", arguments: { code } },
+          },
+        });
+      const replyOf = (body: unknown) =>
+        JSON.parse(
+          (body as { result: { content: Array<{ text: string }> } }).result.content[0]!.text,
+        ) as Record<string, never>;
+
+      // Discovery: no provider-native name is in the catalog to find.
+      const discovered = yield* run(
+        [
+          'const names = ["shell", "apply_patch", "Bash", "Read", "mcp__github__create_issue"];',
+          "const found = {};",
+          "for (const name of names) found[name] = (await tools.find(name)).value;",
+          'found.real = (await tools.find("synara_read_thread")).value;',
+          "return found;",
+        ].join("\n"),
+      );
+      const found = (
+        replyOf(discovered.body) as unknown as {
+          value: Record<string, { tools?: ReadonlyArray<{ name: string }> }>;
+        }
+      ).value;
+      // Discovery is a fuzzy search over Synara's own names and descriptions, so
+      // a shared word can return a Synara tool ("shell" reaches computer_run).
+      // What it never returns is a provider-native tool: every match is a
+      // Synara-family name, and naming the native tool to tools.call fails below.
+      for (const name of ["shell", "apply_patch", "Bash", "Read", "mcp__github__create_issue"]) {
+        const matches = found[name]?.tools ?? [];
+        assert.isAtMost(matches.length, 5, name);
+        for (const match of matches) {
+          assert.match(
+            match.name,
+            /^(synara|computer|browser|device)_/u,
+            `${name} -> ${match.name}`,
+          );
+          assert.notEqual(match.name.toLowerCase(), name.toLowerCase());
+        }
+      }
+      assert.equal(found.real?.tools?.[0]?.name, "synara_read_thread");
+
+      // Invocation: the same names are refused, and nothing dispatches.
+      const refused = yield* run(
+        [
+          'const attempts = ["shell", "apply_patch", "Bash", "mcp__github__create_issue"];',
+          "const out = [];",
+          "for (const name of attempts) {",
+          "  const result = await tools.call(name, {});",
+          "  out.push({ name, ok: result.ok, value: result.value });",
+          "}",
+          "return out;",
+        ].join("\n"),
+      );
+      const attempts = (
+        replyOf(refused.body) as unknown as {
+          value: ReadonlyArray<{ name: string; ok: boolean; value: string }>;
+        }
+      ).value;
+      for (const attempt of attempts) {
+        assert.isFalse(attempt.ok, attempt.name);
+        assert.include(attempt.value, "Unknown tool", attempt.name);
+      }
     }).pipe(Effect.provide(gatewayLayer));
   });
 

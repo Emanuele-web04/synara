@@ -154,6 +154,7 @@ import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { MateService } from "../../mates/Services/MateService.ts";
 import { isServerMatesEnabled } from "../../mates/matesGate.ts";
 import { makeMateTools } from "../mateTools.ts";
+import { isServerCodeModeEnabled } from "../codeModeGate.ts";
 
 const providerInstanceAvailability = (
   instance: ReturnType<typeof deriveProviderInstances>[number],
@@ -2040,7 +2041,7 @@ export const makeAgentGateway = Effect.gen(function* () {
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
       instructions: AGENT_GATEWAY_INSTRUCTIONS,
-      agentCodeMode: true,
+      agentCodeMode: isServerCodeModeEnabled(),
       requireThreadShell,
     });
 
