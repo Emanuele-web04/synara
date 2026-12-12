@@ -2836,6 +2836,37 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    // A Git that translates its messages unless it is run with the C locale.
+    const localizedNotARepository: GitCoreShape["execute"] = (input) =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr:
+          input.env?.LC_ALL === "C"
+            ? "fatal: not a git repository (or any of the parent directories): .git"
+            : "fatal: kein Git-Repository (oder irgendein Elternverzeichnis): .git",
+      });
+
+    it.effect("probes the status repository check with Git's messages in English", () =>
+      Effect.gen(function* () {
+        const core = yield* makeIsolatedGitCore(localizedNotARepository);
+
+        const details = yield* core.statusDetails("/plain");
+
+        expect(details.isRepo).toBe(false);
+      }),
+    );
+
+    it.effect("lists branches of a plain folder with Git's messages in English", () =>
+      Effect.gen(function* () {
+        const core = yield* makeIsolatedGitCore(localizedNotARepository);
+
+        const result = yield* core.listBranches({ cwd: "/plain" });
+
+        expect(result).toEqual({ branches: [], isRepo: false, hasOriginRemote: false });
+      }),
+    );
+
     it.effect("keeps missing repository directories on the non-repository fallback", () =>
       Effect.gen(function* () {
         const core = yield* makeIsolatedGitCore(() =>

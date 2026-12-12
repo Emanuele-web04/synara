@@ -25,7 +25,12 @@ import {
 } from "effect";
 
 import { CheckpointInvariantError, type CheckpointStoreError } from "../Errors.ts";
-import { GitCommandError, isMissingGitCwdError } from "../../git/Errors.ts";
+import {
+  GIT_ENGLISH_MESSAGES_ENV,
+  GitCommandError,
+  isMissingGitCwdError,
+  isNotAGitRepositoryResult,
+} from "../../git/Errors.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { CheckpointStore, type CheckpointStoreShape } from "../Services/CheckpointStore.ts";
 import { CheckpointRef } from "@synara/contracts";
@@ -177,7 +182,7 @@ const makeCheckpointStore = Effect.gen(function* () {
         args: ["rev-parse", "--is-inside-work-tree"],
         // Keep Git's messages in English so the "not a git repository" match
         // below holds under any user locale.
-        env: { LC_ALL: "C" },
+        env: GIT_ENGLISH_MESSAGES_ENV,
         allowNonZeroExit: true,
       })
       .pipe(
@@ -195,7 +200,7 @@ const makeCheckpointStore = Effect.gen(function* () {
           // Every other non-zero exit (a repository git refuses to open) is a
           // probe failure: reporting it as absence would silently downgrade the
           // turn's checkpoint baseline to not-applicable.
-          if (result.code === 128 && result.stderr.toLowerCase().includes("not a git repository")) {
+          if (isNotAGitRepositoryResult(result)) {
             return Effect.succeed(false);
           }
           return Effect.fail(
