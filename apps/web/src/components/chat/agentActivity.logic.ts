@@ -3,7 +3,6 @@
 // Layer: Chat presentation helpers
 // Exports: agent activity detection, formatting, and timeline compaction
 
-import type { ProviderKind } from "@synara/contracts";
 import { normalizeCompactToolLabel } from "../../lib/toolCallLabel";
 import type { WorkLogEntry } from "../../session-logic";
 
@@ -36,8 +35,13 @@ function subagentProgressTitle(entry: Pick<WorkLogEntry, "subagentProgress">): s
 }
 
 export function isReasoningUpdateWorkEntry(
-  entry: Pick<WorkLogEntry, "label" | "toolTitle">,
+  entry: Pick<WorkLogEntry, "label" | "toolTitle"> & Pick<Partial<WorkLogEntry>, "reasoningStatus">,
 ): boolean {
+  // Activities that carry their own reasoning item type are reasoning by
+  // construction; the heading match only rescues older stored rows.
+  if (entry.reasoningStatus !== undefined) {
+    return true;
+  }
   const heading = normalizeWorkText(entry.toolTitle ?? entry.label);
   return (
     heading === "reasoning" ||
@@ -149,18 +153,14 @@ export function formatAgentActivityEntrySummary(entry: WorkLogEntry): string | n
 // Follow the lifetime of the upstream work log, including a return to a cached thread.
 const activityTimelineByEntries = new WeakMap<
   ReadonlyArray<WorkLogEntry>,
-  {
-    provider: ProviderKind | undefined;
-    state: AgentActivityTimelineState;
-  }
+  AgentActivityTimelineState
 >();
 
 export function deriveAgentActivityTimelineState(
   entries: ReadonlyArray<WorkLogEntry>,
-  provider?: ProviderKind,
 ): AgentActivityTimelineState {
   const cached = activityTimelineByEntries.get(entries);
-  if (cached && cached.provider === provider) return cached.state;
+  if (cached) return cached;
   const timelineWorkEntries: WorkLogEntry[] = [];
   const detailById = new Map<string, AgentActivityDetail>();
   let pendingReasoningEntries: WorkLogEntry[] = [];
@@ -285,7 +285,6 @@ export function deriveAgentActivityTimelineState(
           toolTitle: "Reasoning trace",
           preview: reasoningPreview,
           tone: "tool" as const,
-          ...(provider === "codex" ? { codexReasoning: true as const } : {}),
         }
       : entry;
     timelineWorkEntries.push(displayEntry);
@@ -296,7 +295,7 @@ export function deriveAgentActivityTimelineState(
 
   flushReasoningEntries();
   const state = { timelineWorkEntries, detailById };
-  activityTimelineByEntries.set(entries, { provider, state });
+  activityTimelineByEntries.set(entries, state);
   return state;
 }
 
