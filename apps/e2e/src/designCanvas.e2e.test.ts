@@ -342,6 +342,8 @@ it.skipIf(!origin)(
       await page_.mouse.click(h1Box.x, h1Box.y);
       await page_.keyboard.up(mod);
       await page_.getByText("Made by an agent", { exact: false }).first().waitFor();
+      // Separate the selection click from the 500 ms double-click gesture.
+      await page_.waitForTimeout(600);
       await page_.mouse.dblclick(h1Box.x, h1Box.y);
       await expect
         .poll(() =>
@@ -490,7 +492,7 @@ it.skipIf(!origin)(
       await page_.mouse.click(h1Point.x, h1Point.y);
       await page_.keyboard.up(mod);
       await page_.mouse.click(h1Point.x, h1Point.y, { button: "right" });
-      await page_.getByRole("button", { name: "Duplicate", exact: true }).click();
+      await page_.getByText("Duplicate", { exact: true }).click();
       await expect.poll(headingCount).toBe(2);
       await viewport.focus();
       await page_.keyboard.press(process.platform === "darwin" ? "Meta+Z" : "Control+Z");
