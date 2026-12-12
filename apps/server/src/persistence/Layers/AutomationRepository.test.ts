@@ -905,6 +905,114 @@ layer("AutomationRepository", (it) => {
     }),
   );
 
+  it.effect("commits the failure result and automatic disable together", () =>
+    Effect.gen(function* () {
+      const repository = yield* AutomationRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const automationId = AutomationId.makeUnsafe("atomic-failure");
+      const projectId = ProjectId.makeUnsafe("atomic-failure-project");
+      const id = AutomationRunId.makeUnsafe("atomic-failure-run");
+      const threadId = ThreadId.makeUnsafe("atomic-failure-thread");
+      const now = "2026-06-16T10:00:00.000Z";
+      yield* repository.createDefinition({
+        id: automationId,
+        input: { ...createInput, projectId, stopAfterConsecutiveFailures: 1 },
+        now,
+      });
+      yield* repository.createRun({
+        id,
+        automationId,
+        projectId,
+        threadId,
+        trigger: { type: "manual" },
+        scheduledFor: now,
+        permissionSnapshot,
+        now,
+      });
+      yield* sql`
+        CREATE TEMP TRIGGER reject_failed_result
+        BEFORE UPDATE OF result_json ON automation_runs
+        WHEN NEW.status = 'failed'
+        BEGIN
+          SELECT RAISE(ABORT, 'could not persist failure result');
+        END
+      `;
+
+      const failure = { id, error: "Failed to start the provider.", finishedAt: now };
+      yield* repository.markRunFailed(failure).pipe(Effect.flip);
+      const beforeRetry = Option.getOrThrow(yield* repository.getRunById({ id }));
+      assert.strictEqual(beforeRetry.status, "pending");
+      assert.isNull(beforeRetry.result);
+      const enabled = Option.getOrThrow(yield* repository.getDefinitionById({ id: automationId }));
+      assert.isTrue(enabled.enabled);
+      assert.strictEqual(enabled.consecutiveFailureCount, 0);
+      const pending = () =>
+        repository.listPendingDisableActivities({ limit: 10, excludeProjectManaged: false });
+      assert.deepEqual(yield* pending(), []);
+
+      yield* sql`DROP TRIGGER reject_failed_result`;
+      const committed = yield* repository.markRunFailed(failure);
+      assert.isTrue(committed.transitioned);
+      assert.strictEqual(committed.run.status, "failed");
+      assert.deepEqual(committed.run.result, {
+        outcome: "needs-attention",
+        summary:
+          "Failed to start the provider.\n\nAutomation was stopped after 1 consecutive failed runs.",
+        severity: "error",
+        unread: true,
+        archivedAt: null,
+      });
+      const disabled = Option.getOrThrow(yield* repository.getDefinitionById({ id: automationId }));
+      assert.isFalse(disabled.enabled);
+      assert.strictEqual(disabled.consecutiveFailureCount, 1);
+      assert.strictEqual(disabled.disabledReason, "failures");
+
+      const notice = {
+        runId: id,
+        automationId,
+        automationName: createInput.name,
+        threadId,
+        consecutiveFailureCount: 1,
+        createdAt: now,
+      };
+      assert.deepEqual(yield* pending(), [notice]);
+
+      const replay = yield* repository.markRunFailed({ ...failure, error: "another error" });
+      assert.isFalse(replay.transitioned);
+      assert.deepEqual(replay.run, committed.run);
+
+      const stale = yield* repository.markRunResult({
+        id,
+        expectedStatus: "waiting-for-approval",
+        result: {
+          outcome: "needs-attention",
+          summary: "Old approval",
+          unread: true,
+          archivedAt: null,
+        },
+        updatedAt: now,
+      });
+      assert.deepEqual(stale.result, committed.run.result);
+
+      const archived = yield* repository.archiveRun({ runId: id, archived: true, now });
+      assert.strictEqual(archived.result?.archivedAt, now);
+      assert.strictEqual(archived.result?.summary, committed.run.result?.summary);
+      const result = Option.getOrThrow(Option.fromNullOr(archived.result));
+      const smuggled = {
+        ...result,
+        _pendingAutoDisableActivity: { ...notice, consecutiveFailureCount: 9 },
+      };
+      yield* repository.markRunResultPreservingTriage({ id, result: smuggled, updatedAt: now });
+      assert.deepEqual(yield* pending(), [notice]);
+
+      yield* repository.acknowledgeDisableActivity({ id });
+      const replacement = yield* repository.markRunResult({ id, result: smuggled, updatedAt: now });
+      assert.deepEqual(replacement.result, result);
+      assert.isFalse(replacement.result?.unread ?? true);
+      assert.deepEqual(yield* pending(), []);
+    }),
+  );
+
   it.effect("admits at most one active run for a thread", () =>
     Effect.gen(function* () {
       const repository = yield* AutomationRepository;

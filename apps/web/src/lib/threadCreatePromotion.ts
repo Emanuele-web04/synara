@@ -1,12 +1,16 @@
 // FILE: threadCreatePromotion.ts
 // Purpose: Makes draft-to-server thread promotion idempotent across racing UI callers.
 // Layer: Web orchestration helper
-// Exports: promoteThreadCreate, isDuplicateThreadCreateError
+// Exports: promoteThreadCreate, readPendingThreadCreate
 
 import type { ClientOrchestrationCommand, NativeApi, ThreadId } from "@synara/contracts";
-import { markPromotedDraftThreads } from "../composerDraftStore";
+import { markPromotedDraftThreads, useComposerDraftStore } from "../composerDraftStore";
 import { readNativeApi } from "../nativeApi";
 import { useStore } from "../store";
+import {
+  getThreadCreateReceiptGeneration,
+  recordThreadCreateReceipt,
+} from "../threadCreateReceipts";
 import { getThreadFromState } from "../threadDerivation";
 
 type ThreadCreateCommand = Extract<ClientOrchestrationCommand, { type: "thread.create" }>;
@@ -18,6 +22,12 @@ interface PromoteThreadCreateOptions {
 }
 
 const inFlightThreadCreateById = new Map<ThreadId, Promise<PromoteThreadCreateResult>>();
+
+export function readPendingThreadCreate(
+  threadId: ThreadId,
+): Promise<PromoteThreadCreateResult> | undefined {
+  return inFlightThreadCreateById.get(threadId);
+}
 
 function isDuplicateThreadCreateError(error: unknown, threadId: ThreadId): boolean {
   const message =
@@ -40,9 +50,10 @@ async function recoverPromotedThreadFromShellSnapshot(
 ): Promise<boolean> {
   const snapshot = await api.orchestration.getShellSnapshot();
   useStore.getState().syncServerShellSnapshot(snapshot);
-  markPromotedDraftThreads(new Set(snapshot.threads.map((thread) => thread.id)));
-  // getThreadFromState returns undefined for an unknown thread, never null.
-  return getThreadFromState(useStore.getState(), threadId) !== undefined;
+  // A stale shell cut or a deletion fence may have rejected this thread.
+  if (!getThreadFromState(useStore.getState(), threadId)) return false;
+  markPromotedDraftThreads(new Set([threadId]));
+  return true;
 }
 
 async function dispatchPromoteThreadCreate(
@@ -56,7 +67,18 @@ async function dispatchPromoteThreadCreate(
   }
 
   try {
-    await api.orchestration.dispatchCommand(command);
+    const generation = getThreadCreateReceiptGeneration();
+    const receipt = await api.orchestration.dispatchCommand(command);
+    const state = useStore.getState();
+    if (
+      receipt?.sequence !== undefined &&
+      receipt.sequence > (state.shellSnapshotSequence ?? 0) &&
+      useComposerDraftStore.getState().draftThreadsByThreadId[command.threadId] &&
+      !state.threadShellById?.[command.threadId] &&
+      state.deletedThreadIdsById?.[command.threadId] === undefined
+    ) {
+      recordThreadCreateReceipt(command.threadId, receipt.sequence, generation);
+    }
     markPromotedDraftThreads(new Set([command.threadId]));
     return "created";
   } catch (error) {

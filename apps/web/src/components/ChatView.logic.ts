@@ -1722,6 +1722,7 @@ export type WorkingLabel =
   | "Thinking"
   | "Checking message delivery…"
   | `Starting ${string}…`
+  | `Reconnecting to ${string}…`
   | WaitingOnUserWorkingLabel;
 
 /** Labels for a turn stopped until the user acts; they never shimmer. */
@@ -1733,6 +1734,17 @@ export function isWaitingOnUserWorkingLabel(
   return label === "Waiting for approval" || label === "Waiting for your answer";
 }
 
+export function hasPriorProviderConversation(input: {
+  messages: readonly Pick<ChatMessage, "role">[];
+  latestTurn: Thread["latestTurn"];
+}): boolean {
+  // The first send's own user echo can arrive before provider startup finishes.
+  return (
+    input.latestTurn?.completedAt != null ||
+    input.messages.some((message) => message.role === "assistant")
+  );
+}
+
 // Delivery checks, the local send and provider startup come first: the turn is
 // not running yet, so nothing can be waiting on the user. Once it runs, a
 // pending approval or question stops it, and the indicator says so instead of
@@ -1741,6 +1753,7 @@ export function resolveWorkingLabel(input: {
   isSendBusy: boolean;
   turnTakenOver: boolean;
   isConnecting?: boolean;
+  isProviderReconnect?: boolean;
   isSettlingTurnDispatch?: boolean;
   providerName?: string;
   awaitingApproval?: boolean;
@@ -1751,7 +1764,9 @@ export function resolveWorkingLabel(input: {
     return "Loading";
   }
   if (input.isConnecting && input.providerName) {
-    return `Starting ${input.providerName}…`;
+    return input.isProviderReconnect
+      ? `Reconnecting to ${input.providerName}…`
+      : `Starting ${input.providerName}…`;
   }
   if (input.awaitingApproval) return "Waiting for approval";
   if (input.awaitingUserInput) return "Waiting for your answer";

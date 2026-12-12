@@ -105,6 +105,153 @@ describe("SQLite persistence", () => {
     await runProcess("bun", ["--eval", source, dbPath], { timeoutMs: 10_000 });
   });
 
+  it.each([
+    { runtime: "Bun", executable: "bun", legacyNode: false },
+    { runtime: "Node", executable: "node", legacyNode: false },
+    { runtime: "Node without the transaction getter", executable: "node", legacyNode: true },
+  ])(
+    "fences writes after an automatic rollback on $runtime",
+    async ({ executable, legacyNode }) => {
+      const dbPath = await makeDbPath();
+      const source = `
+      import assert from "node:assert/strict";
+      import { Effect } from "effect";
+      import * as SqlClient from "effect/unstable/sql/SqlClient";
+      const { layer } = await import(process.versions.bun
+        ? "@effect/sql-sqlite-bun/SqliteClient"
+        : ${JSON.stringify(new URL("../NodeSqliteClient.ts", import.meta.url).href)});
+      if (${legacyNode}) {
+        const { DatabaseSync } = await import("node:sqlite");
+        Object.defineProperty(DatabaseSync.prototype, "isTransaction", {
+          configurable: true,
+          get: () => undefined,
+        });
+      }
+
+      await Effect.runPromise(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql\x60CREATE TABLE recovery_probe(id INTEGER PRIMARY KEY, payload BLOB)\x60;
+        const [{ page_count }] = yield* sql\x60PRAGMA page_count\x60;
+        yield* sql.unsafe("PRAGMA max_page_count = " + (page_count + 1));
+
+        const oversized = sql\x60INSERT INTO recovery_probe VALUES (2, zeroblob(1048576))\x60;
+        for (const failure of [
+          oversized,
+          oversized.raw,
+          oversized.values,
+          oversized.unprepared,
+          sql.withTransaction(oversized),
+        ]) {
+          let original;
+          const error = yield* sql.withTransaction(Effect.gen(function* () {
+            yield* sql\x60INSERT INTO recovery_probe VALUES (1, x'01')\x60;
+            original = yield* failure.pipe(Effect.flip);
+            assert.equal(original.cause.errcode ?? original.cause.errno, 13);
+
+            const later = sql\x60INSERT INTO recovery_probe VALUES (3, x'03') RETURNING id\x60;
+            for (const statement of [later, later.raw, later.values, later.unprepared]) {
+              assert.equal(yield* statement.pipe(Effect.flip), original);
+            }
+            assert.equal(yield* sql.withTransaction(Effect.void).pipe(Effect.flip), original);
+          })).pipe(Effect.flip);
+          assert.equal(error, original);
+          assert.deepEqual(yield* sql\x60SELECT id FROM recovery_probe\x60, []);
+        }
+
+        const explicitRollback = yield* sql\x60ROLLBACK\x60.unprepared.pipe(Effect.flip);
+        assert.match(explicitRollback.cause.message, /no transaction is active/);
+        const syntax = yield* sql\x60SELEC nonsense\x60.pipe(Effect.flip);
+        assert.match(syntax.message, /^Failed to (prepare|execute) statement$/);
+        yield* sql.withTransaction(Effect.gen(function* () {
+          yield* sql\x60INSERT INTO recovery_probe VALUES (4, x'04')\x60;
+          const missingSavepoint = yield* sql\x60ROLLBACK TO SAVEPOINT missing\x60.unprepared.pipe(Effect.flip);
+          assert.match(missingSavepoint.cause.message, /no such savepoint/);
+          const unique = yield* sql.withTransaction(Effect.gen(function* () {
+            yield* sql\x60INSERT INTO recovery_probe VALUES (5, x'05')\x60;
+            yield* sql\x60INSERT INTO recovery_probe VALUES (4, x'04')\x60;
+          })).pipe(Effect.flip);
+          assert.match(unique.cause.message, /UNIQUE constraint failed/);
+          yield* sql\x60INSERT INTO recovery_probe VALUES (6, x'06')\x60;
+        }));
+        const [{ integrity_check }] = yield* sql\x60PRAGMA integrity_check\x60;
+        assert.equal(integrity_check, "ok");
+      }).pipe(Effect.provide(layer({ filename: process.argv[1] }))));
+    `;
+      await runProcess(executable, ["--input-type=module", "--eval", source, dbPath], {
+        timeoutMs: 10_000,
+      });
+      const reopened = new DatabaseSync(dbPath);
+      try {
+        expect(reopened.prepare("SELECT id FROM recovery_probe ORDER BY id").all()).toEqual([
+          { id: 4 },
+          { id: 6 },
+        ]);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
+
+  it.each([
+    { runtime: "Bun", executable: "bun", legacyNode: false },
+    { runtime: "Node", executable: "node", legacyNode: false },
+    { runtime: "Node without the transaction getter", executable: "node", legacyNode: true },
+  ])(
+    "never reports an implicitly rolled back transaction as committed on $runtime",
+    async ({ executable, legacyNode }) => {
+      const dbPath = await makeDbPath();
+      const source = `
+      import assert from "node:assert/strict";
+      import { Effect } from "effect";
+      import * as SqlClient from "effect/unstable/sql/SqlClient";
+      const { layer } = await import(process.versions.bun
+        ? "@effect/sql-sqlite-bun/SqliteClient"
+        : ${JSON.stringify(new URL("../NodeSqliteClient.ts", import.meta.url).href)});
+      if (${legacyNode}) {
+        const { DatabaseSync } = await import("node:sqlite");
+        Object.defineProperty(DatabaseSync.prototype, "isTransaction", {
+          configurable: true,
+          get: () => undefined,
+        });
+      }
+
+      await Effect.runPromise(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql\x60CREATE TABLE commit_probe(id INTEGER PRIMARY KEY, payload BLOB)\x60;
+        const [{ page_count }] = yield* sql\x60PRAGMA page_count\x60;
+        yield* sql.unsafe("PRAGMA max_page_count = " + (page_count + 1));
+
+        // SQLite abandons the transaction on its own when the write cannot fit.
+        const failure = yield* sql.withTransaction(Effect.gen(function* () {
+          yield* sql\x60INSERT INTO commit_probe VALUES (1, x'01')\x60;
+          yield* sql\x60INSERT INTO commit_probe VALUES (2, zeroblob(1048576))\x60;
+        })).pipe(Effect.flip);
+        assert.equal(failure.cause.errcode ?? failure.cause.errno, 13);
+
+        // Rows come from different drivers, so compare ids rather than shapes.
+        const ids = (rows) => rows.map((row) => row.id);
+        // The abandoned transaction must not be reported as saved.
+        assert.deepEqual(ids(yield* sql\x60SELECT id FROM commit_probe\x60), []);
+
+        // Nor may its failure leak into the next transaction on this connection.
+        yield* sql.withTransaction(sql\x60INSERT INTO commit_probe VALUES (3, x'03')\x60);
+        assert.deepEqual(ids(yield* sql\x60SELECT id FROM commit_probe\x60), [3]);
+      }).pipe(Effect.provide(layer({ filename: process.argv[1] }))));
+    `;
+      await runProcess(executable, ["--input-type=module", "--eval", source, dbPath], {
+        timeoutMs: 10_000,
+      });
+      const reopened = new DatabaseSync(dbPath);
+      try {
+        expect(reopened.prepare("SELECT id FROM commit_probe ORDER BY id").all()).toEqual([
+          { id: 3 },
+        ]);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
+
   it.each([0, 1])(
     "reclaims legacy free space on close and preserves existing mode %s",
     async (mode) => {

@@ -2283,6 +2283,38 @@ describe("deriveWorkLogEntries", () => {
     });
   });
 
+  it("keeps automation auto-disable notices alongside turn-stamped work", () => {
+    const summary = "Automation stopped after 3 consecutive failed runs: Watch CI";
+    const turnId = TurnId.makeUnsafe("turn-1");
+    const activities = [
+      makeActivity({ id: "turn-work", turnId, kind: "tool.completed" }),
+      makeActivity({
+        id: "automation-disabled",
+        createdAt: "2026-02-23T00:00:05.000Z",
+        kind: "automation.disabled",
+        summary,
+        tone: "error",
+        payload: {
+          automationId: "automation-7",
+          automationName: "Watch CI",
+          runId: "run-3",
+          consecutiveFailureCount: 3,
+        },
+      }),
+    ];
+
+    expect(
+      deriveWorkLogEntries(activities, turnId, { visibleTurnIds: new Set([turnId]) }),
+    ).toContainEqual(
+      expect.objectContaining({
+        id: "automation-disabled",
+        activityKind: "automation.disabled",
+        label: summary,
+        tone: "error",
+      }),
+    );
+  });
+
   it("keeps a SynMate rule's approval line past its turn, with the command it allowed", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

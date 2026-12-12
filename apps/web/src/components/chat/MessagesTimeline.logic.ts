@@ -1419,6 +1419,7 @@ export function isStandaloneWorkEntry(
     entry.providerHandoff ||
     entry.turnFailure ||
     entry.subagentRun ||
+    entry.activityKind === "automation.disabled" ||
     (entry.activityKind === "runtime.warning" &&
       entry.turnId == null &&
       isCodexRuntimeWarningType(entry.nativeEventType)),

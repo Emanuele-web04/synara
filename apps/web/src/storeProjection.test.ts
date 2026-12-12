@@ -1705,6 +1705,209 @@ describe("store projection", () => {
     });
   });
 
+  describe("shell refresh during thread promotion", () => {
+    const promotedId = ThreadId.makeUnsafe("promoted-detail-first");
+
+    function promoteBeforeShellRefresh() {
+      const shell = makeShellSnapshot(makeReadModelThread({}));
+      const initial = syncServerShellSnapshot(makeState(makeThread()), shell);
+      const promoted = syncServerThreadDetailHotPath(
+        initial,
+        makeReadModelThread({ id: promotedId, title: "New draft promoted" }),
+        4,
+      );
+      // The subscription records the cursor only after applying coherent detail.
+      setThreadDetailResumeCursor(promotedId, 4);
+      return { promoted, shell };
+    }
+
+    it("retains newer detail when an older shell refresh omits its thread", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const existing = shell.threads[0]!;
+      const refreshed = syncServerShellSnapshot(promoted, {
+        ...shell,
+        snapshotSequence: 3,
+        threads: [{ ...existing, title: "Updated by shell" }],
+      });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBe(promoted.threadShellById?.[promotedId]);
+      expect(refreshed.threadDetailSyncById?.[promotedId]).toBe("synced");
+      expect(refreshed.sidebarThreadSummaryById[promotedId]?.title).toBe("New draft promoted");
+      expect(refreshed.threadShellById?.[existing.id]?.title).toBe("Updated by shell");
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(true);
+    });
+
+    it.each([4, 5])("prunes an absent thread at shell sequence %i", (snapshotSequence) => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(promoted, { ...shell, snapshotSequence });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(refreshed.threadDetailSyncById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+
+    it("does not retain a thread marked as deleted", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(
+        { ...promoted, deletedThreadIdsById: { [promotedId]: 5 } },
+        { ...shell, snapshotSequence: 3 },
+      );
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+
+    it("does not retain a thread when its project is missing", () => {
+      const { promoted, shell } = promoteBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(promoted, {
+        ...shell,
+        snapshotSequence: 3,
+        projects: [],
+        threads: [],
+      });
+
+      expect(refreshed.threadShellById?.[promotedId]).toBeUndefined();
+      expect(hasThreadDetailResumeCursor(promotedId)).toBe(false);
+    });
+  });
+
+  describe("shell snapshots that overlap cached thread detail", () => {
+    const threadId = ThreadId.makeUnsafe("thread-detail-ahead-of-shell");
+    const turnId = TurnId.makeUnsafe("turn-detail-ahead-of-shell");
+
+    beforeEach(() => {
+      resetThreadDetailResumeCursorsForTests();
+    });
+
+    function finishThreadBeforeShellRefresh() {
+      const session = makeReadModelSession(threadId, "running", "codex", at(2), {
+        activeTurnId: turnId,
+      });
+      const running = makeReadModelThread({
+        id: threadId,
+        title: "Earlier title",
+        updatedAt: at(2),
+        latestTurn: makeTurn(turnId),
+        session,
+      });
+      const shell = makeShellSnapshot({
+        ...running,
+        title: "Shell rename",
+        session: { ...session, lastError: "Earlier provider failure" },
+      });
+      const initial = syncServerShellSnapshot(makeState(makeThread()), {
+        ...shell,
+        snapshotSequence: 1,
+        threads: [running],
+      });
+      const finished = syncServerThreadDetailHotPath(
+        initial,
+        {
+          ...running,
+          updatedAt: at(3),
+          latestTurn: makeTurn(turnId, { state: "completed", completedAt: at(3) }),
+          session: makeReadModelSession(threadId, "ready", "codex", at(3)),
+        },
+        3,
+      );
+      expect(getThreadFromState(finished, threadId)).toMatchObject({
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      setThreadDetailResumeCursor(threadId, 3);
+      return { finished, shell };
+    }
+
+    it("keeps newer turn and session detail for an included thread with an independent cursor", () => {
+      const { finished, shell } = finishThreadBeforeShellRefresh();
+      const otherThreadId = ThreadId.makeUnsafe("other-thread-detail-cursor");
+      const otherTurnId = TurnId.makeUnsafe("other-turn-detail-cursor");
+      const otherThread = makeReadModelThread({ id: otherThreadId });
+      const withOtherDetail = syncServerThreadDetailHotPath(finished, otherThread, 1);
+      setThreadDetailResumeCursor(otherThreadId, 1);
+
+      const refreshed = syncServerShellSnapshot(withOtherDetail, {
+        ...shell,
+        threads: [
+          ...shell.threads,
+          {
+            ...otherThread,
+            latestTurn: makeTurn(otherTurnId),
+            session: makeReadModelSession(otherThreadId, "running", "codex", at(2), {
+              activeTurnId: otherTurnId,
+            }),
+          },
+        ],
+      });
+
+      expect(getThreadFromState(refreshed, threadId)).toMatchObject({
+        title: "Shell rename",
+        error: null,
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      expect(refreshed.sidebarThreadSummaryById[threadId]).toMatchObject({
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      expect(refreshed.threadTurnStateById?.[threadId]).toBe(
+        finished.threadTurnStateById?.[threadId],
+      );
+      expect(refreshed.threadSessionById?.[threadId]).toBe(finished.threadSessionById?.[threadId]);
+      expect(getThreadFromState(refreshed, otherThreadId)).toMatchObject({
+        latestTurn: { turnId: otherTurnId, state: "running" },
+        session: { orchestrationStatus: "running" },
+      });
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(true);
+    });
+
+    it("keeps newer session and turn detail across an older shell upsert", () => {
+      const { finished, shell } = finishThreadBeforeShellRefresh();
+      const refreshed = applyShellEvent(finished, {
+        kind: "thread-upserted",
+        sequence: shell.snapshotSequence,
+        thread: shell.threads[0]!,
+      });
+
+      expect(getThreadFromState(refreshed, threadId)).toMatchObject({
+        title: "Shell rename",
+        error: null,
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+      expect(refreshed.sidebarThreadSummaryById[threadId]).toMatchObject({
+        latestTurn: { state: "completed" },
+        session: { orchestrationStatus: "ready" },
+      });
+    });
+
+    it.each([3, 4])("applies included session and turn clears at shell sequence %i", (sequence) => {
+      const { finished, shell } = finishThreadBeforeShellRefresh();
+      const refreshed = syncServerShellSnapshot(finished, {
+        ...shell,
+        snapshotSequence: sequence,
+        threads: [{ ...shell.threads[0]!, session: null, latestTurn: null }],
+      });
+
+      expect(refreshed.threadSessionById?.[threadId]).toBeUndefined();
+      expect(getThreadFromState(refreshed, threadId)?.latestTurn).toBeNull();
+    });
+
+    it("accepts the shell when an execution generation reset invalidates the detail cursor", () => {
+      const { finished, shell } = finishThreadBeforeShellRefresh();
+      resetThreadDetailResumeCursorsForTests();
+
+      const refreshed = syncServerShellSnapshot(finished, shell);
+
+      expect(getThreadFromState(refreshed, threadId)).toMatchObject({
+        error: "Earlier provider failure",
+        latestTurn: { state: "running" },
+        session: { orchestrationStatus: "running" },
+      });
+      expect(hasThreadDetailResumeCursor(threadId)).toBe(false);
+    });
+  });
+
   it("keeps createBranchFlowCompleted sticky during stale hot-path detail syncs", () => {
     const threadId = ThreadId.makeUnsafe("thread-hot-path-branch-flow");
     const liveState = makeState(

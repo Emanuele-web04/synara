@@ -1,0 +1,133 @@
+diff --git a/dist/SqliteClient.js b/dist/SqliteClient.js
+index 7d1b6a69efd3f65861a4fa692021c1a84be3b735..e9e037bc1cad4ce5acd184d2db5c356556be47c7 100644
+--- a/dist/SqliteClient.js
++++ b/dist/SqliteClient.js
+@@ -16,6 +16,9 @@ import * as Client from "effect/unstable/sql/SqlClient";
+ import { SqlError } from "effect/unstable/sql/SqlError";
+ import * as Statement from "effect/unstable/sql/Statement";
+ const ATTR_DB_SYSTEM_NAME = "db.system.name";
++const TRANSACTION_ROLLBACK_SQL = "ROLLBACK /* Synara transaction cleanup */";
++const rollbackSavepointSql = name => `ROLLBACK TO SAVEPOINT ${name} /* Synara transaction cleanup */`;
++const TRANSACTION_SAVEPOINT_ROLLBACK = /^ROLLBACK TO SAVEPOINT effect_sql_\d+ \/\* Synara transaction cleanup \*\/$/;
+ /**
+  * @category type ids
+  * @since 1.0.0
+@@ -33,6 +36,9 @@ export const SqliteClient = /*#__PURE__*/ServiceMap.Service("@effect/sql-sqlite-
+ export const make = options => Effect.gen(function* () {
+   const compiler = Statement.makeCompilerSqlite(options.transformQueryNames);
+   const transformRows = options.transformResultNames ? Statement.defaultTransforms(options.transformResultNames).array : undefined;
++  // The semaphore keeps this state with one outer transaction lease.
++  let transactionError;
++  const requireActiveTransaction = Effect.suspend(() => transactionError === undefined ? Effect.void : Effect.fail(transactionError));
+   const makeConnection = Effect.gen(function* () {
+     const db = new Database(options.filename, {
+       readonly: options.readonly,
+@@ -43,32 +49,29 @@ export const make = options => Effect.gen(function* () {
+     if (options.disableWAL !== true) {
+       db.run("PRAGMA journal_mode = WAL;");
+     }
+-    const run = (sql, params = []) => Effect.withFiber(fiber => {
+-      const statement = db.query(sql);
+-      const useSafeIntegers = ServiceMap.get(fiber.services, Client.SafeIntegers);
+-      // @ts-ignore bun-types missing safeIntegers method, fixed in https://github.com/oven-sh/bun/pull/26627
+-      statement.safeIntegers(useSafeIntegers);
++    const run = (sql, params = [], readValues = false, driverRollback = false) => Effect.withFiber(fiber => {
++      if (transactionError && !driverRollback) return Effect.fail(transactionError);
++      let executing = false;
+       try {
+-        return Effect.succeed(statement.all(...params) ?? []);
++        const statement = db.query(sql);
++        const useSafeIntegers = ServiceMap.get(fiber.services, Client.SafeIntegers);
++        // @ts-ignore bun-types missing safeIntegers method, fixed in https://github.com/oven-sh/bun/pull/26627
++        statement.safeIntegers(useSafeIntegers);
++        executing = true;
++        const rows = readValues ? statement.values(...params) : statement.all(...params);
++        return Effect.succeed(rows ?? []);
+       } catch (cause) {
+-        return Effect.fail(new SqlError({
++        const error = new SqlError({
+           cause,
+           message: "Failed to execute statement"
+-        }));
+-      }
+-    });
+-    const runValues = (sql, params = []) => Effect.withFiber(fiber => {
+-      const statement = db.query(sql);
+-      const useSafeIntegers = ServiceMap.get(fiber.services, Client.SafeIntegers);
+-      // @ts-ignore bun-types missing safeIntegers method, fixed in https://github.com/oven-sh/bun/pull/26627
+-      statement.safeIntegers(useSafeIntegers);
+-      try {
+-        return Effect.succeed(statement.values(...params) ?? []);
+-      } catch (cause) {
+-        return Effect.fail(new SqlError({
+-          cause,
+-          message: "Failed to execute statement"
+-        }));
++        });
++        if (!driverRollback && transactionError === undefined && executing && !db.inTransaction &&
++          ServiceMap.getOption(fiber.services, Client.TransactionConnection)._tag === "Some") {
++          transactionError = error;
++        }
++        // Preparation failures are typed SQL errors too; they just are not
++        // evidence that SQLite rolled the transaction back.
++        return Effect.fail(error);
+       }
+     });
+     return identity({
+@@ -79,10 +82,21 @@ export const make = options => Effect.gen(function* () {
+         return run(sql, params);
+       },
+       executeValues(sql, params) {
+-        return runValues(sql, params);
++        return run(sql, params, true);
+       },
+       executeUnprepared(sql, params, transformRows) {
+-        return this.execute(sql, params, transformRows);
++        const driverRollback = sql === TRANSACTION_ROLLBACK_SQL || TRANSACTION_SAVEPOINT_ROLLBACK.test(sql);
++        const statement = Effect.suspend(() => driverRollback && transactionError
++          ? Effect.succeed([])
++          : run(sql, params, false, driverRollback));
++        const result = transformRows ? Effect.map(statement, transformRows) : statement;
++        // SQLite may already have rolled back after a statement error.
++        if (sql !== TRANSACTION_ROLLBACK_SQL) return result;
++        return result.pipe(Effect.catchTag("SqlError", error =>
++          error.cause instanceof Error &&
++          /^cannot rollback - no transaction is active$/i.test(error.cause.message)
++            ? Effect.succeed([])
++            : Effect.fail(error)));
+       },
+       executeStream(_sql, _params) {
+         return Stream.die("executeStream not implemented");
+@@ -109,15 +123,22 @@ export const make = options => Effect.gen(function* () {
+   const transactionAcquirer = Effect.uninterruptibleMask(restore => {
+     const fiber = Fiber.getCurrent();
+     const scope = ServiceMap.getUnsafe(fiber.services, Scope.Scope);
+-    return Effect.as(Effect.tap(restore(semaphore.take(1)), () => Scope.addFinalizer(scope, semaphore.release(1))), connection);
++    return Effect.as(Effect.tap(restore(semaphore.take(1)), () => Scope.addFinalizer(scope, Effect.sync(() => {
++      transactionError = undefined;
++    }).pipe(Effect.andThen(semaphore.release(1))))), connection);
+   });
+-  return Object.assign(yield* Client.make({
++  const client = yield* Client.make({
+     acquirer,
+     compiler,
+     transactionAcquirer,
++    rollback: TRANSACTION_ROLLBACK_SQL,
++    rollbackSavepoint: rollbackSavepointSql,
+     spanAttributes: [...(options.spanAttributes ? Object.entries(options.spanAttributes) : []), [ATTR_DB_SYSTEM_NAME, "sqlite"]],
+     transformRows
+-  }), {
++  });
++  const withTransaction = client.withTransaction;
++  return Object.assign(client, {
++    withTransaction: effect => withTransaction(effect.pipe(Effect.tap(() => requireActiveTransaction))),
+     [TypeId]: TypeId,
+     config: options,
+     export: Effect.flatMap(acquirer, _ => _.export),
+@@ -134,4 +155,4 @@ export const layerConfig = config => Layer.effectServices(Config.unwrap(config).
+  * @since 1.0.0
+  */
+ export const layer = config => Layer.effectServices(Effect.map(make(config), client => ServiceMap.make(SqliteClient, client).pipe(ServiceMap.add(Client.SqlClient, client)))).pipe(Layer.provide(Reactivity.layer));
+-//# sourceMappingURL=SqliteClient.js.map
+\ No newline at end of file
++//# sourceMappingURL=SqliteClient.js.map
