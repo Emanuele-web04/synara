@@ -46,6 +46,25 @@ describe("ComputerSetupRequiredCard", () => {
     expect(markup).toContain("Set up");
   });
 
+  it("names the grant macOS 27 renamed, not the name it retired", () => {
+    // The first screen a blocked user reads: on 27 the OS lists the grant as
+    // "Device Control and Data Access", and its English table no longer
+    // contains "Accessibility" at all.
+    const previous = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      desktopBridge: { systemVersion: "27.0.1" },
+    };
+    try {
+      const markup = renderToStaticMarkup(
+        <ComputerSetupRequiredCard missing={["accessibility"]} onSetUp={() => undefined} />,
+      );
+      expect(markup).toContain("Computer control needs Device Control and Data Access");
+      expect(markup).not.toContain("needs Accessibility");
+    } finally {
+      (globalThis as { window?: unknown }).window = previous;
+    }
+  });
+
   it("falls back to the unnamed grant when the backend refused without naming one", () => {
     const markup = renderToStaticMarkup(<ComputerSetupRequiredCard onSetUp={() => undefined} />);
 

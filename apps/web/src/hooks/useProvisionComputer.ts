@@ -53,6 +53,9 @@ export function useProvisionComputer(options?: {
   const notify = options?.notify ?? false;
   const missing = options?.missing;
   const onReady = options?.onReady;
+  // One reading of the running macOS for both surfaces, so the toast and the
+  // settings note name the same grant the setup card does.
+  const osVersion = globalThis.window?.desktopBridge?.systemVersion;
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
@@ -86,7 +89,7 @@ export function useProvisionComputer(options?: {
     // provision would re-enter the installer and re-arm the permission prompt
     // behind the dialog the user is already looking at.
     if (queryClient.isMutating({ mutationKey: COMPUTER_PROVISION_MUTATION_KEY }) > 0) return;
-    if (notify) toastManager.add(computerProvisionStartToast(missing));
+    if (notify) toastManager.add(computerProvisionStartToast(missing, osVersion));
     mutate();
   };
 
@@ -96,6 +99,7 @@ export function useProvisionComputer(options?: {
     note: computerProvisionNote({
       isPending,
       ...(missing ? { missing } : {}),
+      ...(osVersion === undefined ? {} : { osVersion }),
       error: mutation.error,
       result: globalThis.window?.desktopBridge?.appSnap ? undefined : mutation.data,
     }),

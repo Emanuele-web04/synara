@@ -48,6 +48,8 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import { useProvisionComputer } from "~/hooks/useProvisionComputer";
 import { useRefreshOnWindowReturn } from "~/hooks/useRefreshOnWindowReturn";
+import { computerPermissionPaneMessageKey } from "@synara/shared/computerGrants";
+
 import {
   AppSnapPermissionSection,
   COMPUTER_PERMISSION_PANES,
@@ -193,6 +195,9 @@ function LocalComputerSettingsPanel({
   active,
 }: AppSettingsBinding & { readonly active: boolean }) {
   const { t } = useTranslation();
+  // The macOS the copy must follow: pages are renamed by version, and a browser
+  // tab has no version to trust, so the copy names no page there.
+  const osVersion = typeof window === "undefined" ? undefined : window.desktopBridge?.systemVersion;
 
   const statusQuery = useQuery({
     ...computerStatusQueryOptions(),
@@ -289,7 +294,12 @@ function LocalComputerSettingsPanel({
           kind: "permission-required" as const,
           missing: nativeMissingPermissions,
           buildSignature: "unknown" as const,
-          message: computerPermissionSetupMessage(nativeMissingPermissions, "unknown"),
+          message: computerPermissionSetupMessage(
+            nativeMissingPermissions,
+            "unknown",
+            undefined,
+            osVersion,
+          ),
         }
       : status?.availability;
   // The same provision the chat's setup card runs, through the same hook: one
@@ -309,7 +319,7 @@ function LocalComputerSettingsPanel({
             ? statusQuery.error.message
             : t("settings:theServerCouldNotBeReached"),
       }
-    : resolveComputerAvailabilityView(availability, status?.health, grantsConfirmed);
+    : resolveComputerAvailabilityView(availability, status?.health, grantsConfirmed, osVersion);
   const backend =
     status?.availability.kind === "available" ? (status.availability.backend ?? null) : null;
   const health = status?.health;
@@ -375,11 +385,14 @@ function LocalComputerSettingsPanel({
     : captureBlocked
       ? t("settings:screenCaptureIsNotAllowedYet")
       : availabilityView.title;
+  const capturePageKey = computerPermissionPaneMessageKey("screenRecording", osVersion);
   const attentionDescription =
     nativePermissionSetupError ??
     (captureBlocked
       ? backend === COMPUTER_MAC_BACKEND
-        ? t("settings:theAgentCanActOnTheDesktopButCannot2")
+        ? capturePageKey
+          ? t("settings:theAgentCanActOnTheDesktopButCannot2", { value0: t(capturePageKey) })
+          : t("settings:theAgentCanActOnTheDesktopButCannot3")
         : t("settings:theAgentCanActOnTheDesktopButCannot")
       : availabilityView.description);
   const attentionTone = cn(

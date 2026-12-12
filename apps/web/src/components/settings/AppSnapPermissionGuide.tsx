@@ -1,23 +1,23 @@
 // FILE: AppSnapPermissionGuide.tsx
 // Purpose: Guided macOS permission setup shared by AppSnap and Computer control — deep-links
-//          the exact System Settings pane and explains granting access to this installed build.
+//          System Settings and explains granting access to this installed build.
 // Layer: Settings UI component
 
 import type { DesktopAppSnapSettingsPane } from "@synara/contracts";
+import {
+  computerPermissionForPane,
+  computerPermissionPaneKey,
+} from "@synara/shared/computerGrants";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { useTranslation } from "~/i18n";
 
-const GUIDE_PANE_LABELS: Record<DesktopAppSnapSettingsPane, string> = {
-  accessibility: "settings:accessibility",
-  "input-monitoring": "settings:inputMonitoring",
-  "screen-recording": "settings:screenRecording",
-};
-
 export function AppSnapPermissionGuide(props: {
   pane: DesktopAppSnapSettingsPane;
   appDisplayName: string;
+  /** macOS the app runs on; the pane was renamed twice and the copy follows it. */
+  osVersion?: string | null;
   waiting: boolean;
   onOpenSettings: () => void;
   onRestart: () => void;
@@ -25,17 +25,31 @@ export function AppSnapPermissionGuide(props: {
   const { t } = useTranslation();
 
   const app = props.appDisplayName;
+  const permission = computerPermissionForPane(props.pane);
+  // Null when the macOS is unknown: the guide then names no page, because no
+  // page name is true on every supported version.
+  const paneKey = computerPermissionPaneKey(permission, props.osVersion);
+  const paneLabel = paneKey ? t(`settings:${paneKey}`) : null;
+  const opensPrivacySettings = paneKey === "systemAndAppProtectionOverride";
+  const actionClassName = "h-auto min-h-7 max-w-full whitespace-normal py-1 sm:h-auto sm:min-h-6";
   const steps = [
     <Button
       key="open-settings"
       type="button"
       size="xs"
       variant="outline"
+      className={actionClassName}
       onClick={props.onOpenSettings}
     >
-      {t("settings:openSettings", { value0: t(GUIDE_PANE_LABELS[props.pane]) })}
+      {paneLabel && !opensPrivacySettings
+        ? t("settings:openSettings", { value0: paneLabel })
+        : t("settings:permissionGuideOpenPrivacySettings")}
     </Button>,
+    ...(opensPrivacySettings && paneLabel
+      ? [t("settings:permissionGuideSelectPane", { value0: paneLabel })]
+      : []),
     t("settings:permissionGuideEnableInstalledApp", { app }),
+    ...(opensPrivacySettings ? [t("settings:permissionGuideChooseApps", { app })] : []),
     t("settings:permissionGuideCompleteAuthentication"),
   ];
 
@@ -53,14 +67,17 @@ export function AppSnapPermissionGuide(props: {
             >
               {index + 1}
             </span>
-            <span className="min-h-6 text-ui leading-6 text-muted-foreground">{step}</span>
+            <span className="min-h-6 min-w-0 text-ui leading-6 text-muted-foreground">{step}</span>
           </li>
         ))}
       </ol>
-      <div className="flex items-center gap-2 border-t border-[color:var(--color-border)] pt-3">
+      <div
+        role="status"
+        className="flex items-center gap-2 border-t border-[color:var(--color-border)] pt-3"
+      >
         {props.waiting ? (
           <>
-            <Spinner className="size-3.5" />
+            <Spinner aria-hidden className="size-3.5" />
             <span className="text-ui-sm text-muted-foreground">
               {t("settings:watchingForTheChangeThisPageUpdatesAutomatically")}
             </span>
@@ -74,7 +91,13 @@ export function AppSnapPermissionGuide(props: {
       <p className="text-ui-sm text-muted-foreground">
         {t("settings:stillDeniedAfterAnUpdateOrRebuildRemoveThis")}
       </p>
-      <Button type="button" size="xs" variant="outline" onClick={props.onRestart}>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className={actionClassName}
+        onClick={props.onRestart}
+      >
         {t("settings:restart", { value0: app })}
       </Button>
     </div>

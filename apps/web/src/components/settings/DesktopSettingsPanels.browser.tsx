@@ -276,6 +276,7 @@ describe("AppSnapSettingsPanel", () => {
     const showPermissionGuide = vi.fn().mockResolvedValue(undefined);
     const hidePermissionGuide = vi.fn().mockResolvedValue(undefined);
     setDesktopBridge({
+      systemVersion: "27.0.1",
       appSnap: {
         getState: vi.fn().mockResolvedValue(DENIED_STATE),
         requestPermissions: vi.fn().mockResolvedValue(DENIED_STATE),
@@ -304,7 +305,11 @@ describe("AppSnapSettingsPanel", () => {
     await expect
       .element(mounted.getByRole("button", { name: "Open Input Monitoring settings" }))
       .toBeVisible();
-    expect(mounted.getByText("Find Synara (Dev) in the list and turn on its toggle.")).toBeTruthy();
+    expect(
+      mounted.getByText(
+        "Turn Synara (Dev) on in the list. If Synara (Dev) is not listed, press Add and choose it from Applications.",
+      ),
+    ).toBeTruthy();
 
     await vi.waitFor(() => {
       expect(openPermissionSettings).toHaveBeenCalledWith("input-monitoring");
@@ -319,12 +324,46 @@ describe("AppSnapSettingsPanel", () => {
     pushedStateRef.current?.({ ...DENIED_STATE, inputMonitoringPermission: "granted" });
     await vi.waitFor(() => {
       expect(harness.toastAdd).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "success", title: "Permission granted" }),
+        expect.objectContaining({
+          type: "success",
+          title: "Permission granted",
+          description: "Input Monitoring is ready for AppSnap.",
+        }),
       );
       expect(hidePermissionGuide).toHaveBeenCalled();
       expect(
         mounted.getByRole("button", { name: "Open Input Monitoring settings" }),
       ).not.toBeInTheDocument();
+    });
+
+    // The page macOS 15 renamed, granted through the guide: the row and the
+    // step name the page, while the toast that reports the grant names the
+    // grant — "Screen & System Audio Recording is ready" would be a page title
+    // in a sentence about a permission.
+    pushedStateRef.current?.({
+      ...DENIED_STATE,
+      inputMonitoringPermission: "granted",
+      screenRecordingPermission: "denied",
+    });
+    await mounted.getByRole("button", { name: "Grant" }).click();
+    await expect
+      .element(
+        mounted.getByRole("button", { name: "Open Screen & System Audio Recording settings" }),
+      )
+      .toBeVisible();
+    pushedStateRef.current?.({
+      ...DENIED_STATE,
+      inputMonitoringPermission: "granted",
+      screenRecordingPermission: "granted",
+    });
+    await vi.waitFor(() => {
+      expect(harness.toastAdd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "success",
+          title: "Permission granted",
+          description: "Screen Recording is ready for AppSnap.",
+        }),
+      );
     });
 
     await mounted.unmount();
@@ -338,6 +377,7 @@ describe("AppSnapSettingsPanel", () => {
     const showPermissionGuide = vi.fn().mockResolvedValue(undefined);
     const hidePermissionGuide = vi.fn().mockResolvedValue(undefined);
     setDesktopBridge({
+      systemVersion: "27.0.1",
       appSnap: {
         getState: vi.fn().mockResolvedValue(DENIED_STATE),
         requestPermissions: vi.fn().mockResolvedValue(DENIED_STATE),

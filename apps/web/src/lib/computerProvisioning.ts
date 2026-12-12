@@ -104,8 +104,9 @@ export interface ComputerProvisionToast {
  */
 export function computerProvisionStartToast(
   missing: readonly ComputerPermission[] = [],
+  osVersion?: string | null,
 ): ComputerProvisionToast {
-  const labels = localizedComputerPermissions(missing);
+  const labels = localizedComputerPermissions(missing, osVersion);
   return {
     type: "info",
     title: t("computer:provisionStarting"),
@@ -150,13 +151,15 @@ export function provisionErrorMessage(error: unknown): string {
 export function computerProvisionNote(state: {
   readonly isPending: boolean;
   readonly missing?: readonly ComputerPermission[];
+  /** The macOS to name grants for; unknown keeps the pre-27 names. */
+  readonly osVersion?: string | null;
   readonly error?: unknown;
   readonly result?: ComputerProvisionResult | undefined;
 }): string | undefined {
   if (state.isPending) {
     if (state.missing?.length) {
       return t("computer:provisionCheckingPermissions", {
-        permissions: localizedComputerPermissions(state.missing),
+        permissions: localizedComputerPermissions(state.missing, state.osVersion),
       });
     }
     return t("computer:provisionPending");
