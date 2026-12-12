@@ -4208,7 +4208,7 @@ function isCodeModeGenericTitle(title: string | null): boolean {
   return !title || isCodeModeToolName(title) || isGenericToolTitle(title);
 }
 
-function humanizeNestedToolName(value: string): string {
+export function humanizeNestedToolName(value: string): string {
   const pair = humanizeMcpToolPair(value);
   if (pair) {
     return pair;

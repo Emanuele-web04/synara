@@ -10,13 +10,17 @@
 
 import { pluralize } from "~/i18n/pluralize";
 import { t } from "~/i18n";
-import { isFailedToolStatus, isFileChangeWorkLogEntry, type WorkLogEntry } from "../../workLog";
+import {
+  humanizeNestedToolName,
+  isFailedToolStatus,
+  isFileChangeWorkLogEntry,
+  type WorkLogEntry,
+} from "../../workLog";
 import { extractToolArgumentField } from "../../lib/toolArgumentSummary";
 import {
   deriveCommandReadTargets,
   deriveReadableCommandDisplay,
   extractWebFetchUrl,
-  humanizeMcpToolPair,
   parseMcpToolPair,
   resolveCommandVisualKind,
   WEB_FETCH_TOOL_NAMES,
@@ -400,8 +404,7 @@ export function summarizeToolCallGroup(
       for (const call of entry.nestedToolCalls) {
         if (isFailedToolStatus(call.status)) nestedFailures += 1;
         const category = classifyNestedToolCall(call.tool);
-        const name =
-          category === "tool" ? (humanizeMcpToolPair(call.tool) ?? call.tool) : undefined;
+        const name = category === "tool" ? humanizeNestedToolName(call.tool) : undefined;
         addSummaryCall(category, name);
       }
       // A script can catch a tool failure or propagate it. Count the failure once.
