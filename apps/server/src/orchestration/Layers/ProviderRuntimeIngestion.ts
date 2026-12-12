@@ -2724,7 +2724,7 @@ const make = Effect.gen(function* () {
     createdAt: string;
     segmentStartedAt?: string;
     segmentSequence?: number;
-    /** Replaying accepted journal rows: their text is already committed. */
+    /** Rebuild state for rows already acknowledged by the journal. */
     rebuildAccepted: boolean;
   }) =>
     Effect.gen(function* () {
@@ -2735,7 +2735,7 @@ const make = Effect.gen(function* () {
       );
       if (input.sequence <= appliedThrough) return;
       if (input.rebuildAccepted) {
-        // Acknowledged streaming rows already carry durable text.
+        // The journal already committed or quarantined this row.
         state.deliveredThroughSequence = input.sequence;
         return;
       }
@@ -4893,19 +4893,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // Which delivery mode a turn used is bound by its `thread.turn.start` request,
-  // which is process-local and lost on restart. Streaming is inferred from the
-  // delta receipt: live delivery commits one batch per message segment, and a
-  // batch's command id is its first delta's id — the same id the per-delta path
-  // used before batching — so a message's first delta carries a receipt exactly
-  // when it streamed. Must-follow: probe the first row of every message (all the
-  // evidence available), never a mid-batch row, which has no receipt of its own;
-  // and never downgrade a turn that already proved streaming, because buffered
-  // and streaming rows are replayed in one pass. Buffered turns are exactly the
-  // turns where no message row carries a receipt. Residual corner: a turn whose
-  // every first-delta row was dead-lettered by the poison gate reads as
-  // buffered — the gate already drops those rows' text permanently, so no text
-  // is committed twice; only that turn's later live tail settles at completion.
+  // Only live delivery uses the "assistant-delta" tag. Even a rejected
+  // receipt identifies a streaming turn. The journal quarantines that head
+  // and retries the remaining rows, so buffering them again on restart would
+  // restore the rejected text and duplicate the committed tail. Probe only
+  // the first delta per message because a batch shares one receipt.
   const deliveryModeProbedMessageKeys = new Set<string>();
   const streamingProvenTurnKeys = new Set<string>();
   const prepareAcceptedRuntimeEventReplay = Effect.fnUntraced(function* (
@@ -4931,7 +4923,7 @@ const make = Effect.gen(function* () {
     const streamingReceipt = yield* commandReceipts.getByCommandId({
       commandId: providerCommandId(event, "assistant-delta", messageId),
     });
-    if (Option.isSome(streamingReceipt) && streamingReceipt.value.status === "accepted") {
+    if (Option.isSome(streamingReceipt)) {
       streamingProvenTurnKeys.add(turnKey);
       yield* bindAssistantDeliveryMode(turnKey, "streaming");
       return;
