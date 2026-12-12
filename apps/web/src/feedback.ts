@@ -61,6 +61,9 @@ export async function submitFeedback(
   const send = async (body: string) => {
     const response = await fetchImplementation(feedbackEndpoint(), {
       method: "POST",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
       headers: {
         "content-type": "application/json",
         "x-synara-feedback": "1",

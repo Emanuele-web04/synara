@@ -274,13 +274,20 @@ interface Replacement {
  * Ordered replacement rules. Order matters: PEM blocks and git remotes run
  * before the generic email/URL rules so their `@`s and blocks are not picked
  * apart first; the caller's home directory is collapsed before the generic
- * user-directory patterns; key/value rules run last-ish so query strings and
- * headers are already gone.
+ * user-directory patterns. Handle structured secrets before standalone token shapes.
  */
 // PEM blocks are replaced before input truncation so a key split across the
 // maxLength boundary never leaks material.
 const PEM_BLOCK =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
+
+// Match the key before consuming its value so "config: token=…" still masks the token.
+// Keep key scans bounded on long inputs. Authorization headers get their own rule.
+const SENSITIVE_ASSIGNMENT =
+  /\b(?!authorization[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))[\w-]{1,64}["']?[\t\p{Zs}]*[:=]\s*/u;
+const SENSITIVE_FLAG = /--(?:api[_-]?key|password|passphrase|(?:access-)?token|secret)[\t\p{Zs}]+/u;
+const SENSITIVE_VALUE =
+  /"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))|(?:(?:basic|bearer)[\t\p{Zs}]+)?[^\s,;&]+/u;
 
 const RULES: ReadonlyArray<Replacement> = [
   // Git remotes carry org/repo names: ssh://git@host/org/repo and the
@@ -331,22 +338,34 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*/giu,
     replace: "Authorization: [redacted]",
   },
-  // Bearer tokens and Authorization header values.
-  {
-    pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
-    replace: "Bearer [redacted]",
-  },
-  {
-    // A repeated pass must leave the report text after an already masked header intact.
-    pattern:
-      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:\[redacted\](?=$|[\s\p{P}])|\S+(?:[\t\p{Zs}]+\S+)?)/giu,
-    replace: `Authorization: ${REDACTED}`,
-  },
   // A Cookie/Set-Cookie header value is replaced whole — the individual
   // name=value pairs inside it are never kept.
   {
     pattern: /\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*/gi,
     replace: (_match, header) => `${header}: ${REDACTED}`,
+  },
+  // Match only sensitive assignments and flags, before replacing Bearer tokens.
+  // This keeps quotes and neighboring fields intact in pasted JSON.
+  {
+    pattern: new RegExp(
+      `(${SENSITIVE_FLAG.source}|${SENSITIVE_ASSIGNMENT.source})(${SENSITIVE_VALUE.source})`,
+      "giu",
+    ),
+    replace: (_match, prefix, value) => {
+      const quote = String(value)[0];
+      const redacted = quote === '"' || quote === "'" ? quote + REDACTED + quote : REDACTED;
+      return String(prefix) + redacted;
+    },
+  },
+  // A repeated pass must leave report text after an already masked header intact.
+  {
+    pattern:
+      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:\[redacted\](?=$|[\s\p{P}])|["'][^\r\n]*|\S+(?:[\t\p{Zs}]+\S+)?)/giu,
+    replace: "Authorization: [redacted]",
+  },
+  {
+    pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
+    replace: "Bearer [redacted]",
   },
   // Known token shapes.
   { pattern: /\bsk-ant-[A-Za-z0-9_-]+/g, replace: REDACTED },
@@ -360,17 +379,6 @@ const RULES: ReadonlyArray<Replacement> = [
   {
     pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: REDACTED,
-  },
-  // Match sensitive keys before consuming the value. Otherwise "config: token=..."
-  // is swallowed as one harmless config field. Bound key scans on long inputs.
-  {
-    pattern:
-      /\b(?!authorization[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))([\w-]{1,64})(["']?)([\t\p{Zs}]*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))|[^\s,;&]+)/giu,
-    replace: (_match, key, closeQ, separator, value) => {
-      const quote = String(value)[0];
-      const redacted = quote === '"' || quote === "'" ? quote + REDACTED + quote : REDACTED;
-      return [key, closeQ, separator, redacted].join("");
-    },
   },
   // IPv4 addresses.
   { pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replace: "<ip>" },

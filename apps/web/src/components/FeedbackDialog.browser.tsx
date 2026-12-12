@@ -65,17 +65,33 @@ it("submits the entered report and keeps it in the form after a failed delivery"
 
   const report = page.getByRole("textbox", { name: "Feedback details" });
   const submit = page.getByRole("button", { name: "Submit" });
-  await report.fill("Synthetic composer report.");
+  const details = [
+    "Synthetic composer report.",
+    'tool --password "example value"',
+    '{"Authorization":"Bearer example", "message":"retry failed"}',
+    "auth: Basic example",
+  ].join("\n");
+  await report.fill(details);
   await page.getByRole("button", { name: "Bug", exact: true }).click();
   await submit.click();
 
   await expect.element(submit).toBeEnabled();
   await expect.element(report).toHaveFocus();
-  await expect.element(report).toHaveValue("Synthetic composer report.");
+  await expect.element(report).toHaveValue(details);
   expect(onOpenChange).not.toHaveBeenCalled();
+  expect(fetchFeedback.mock.calls[0]?.[1]).toMatchObject({
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    redirect: "error",
+  });
   expect(JSON.parse(String(fetchFeedback.mock.calls[0]?.[1]?.body))).toEqual({
     category: "bug",
-    details: "Synthetic composer report.",
+    details: [
+      "Synthetic composer report.",
+      'tool --password "[redacted]"',
+      '{"Authorization":"[redacted]", "message":"retry failed"}',
+      "auth: [redacted]",
+    ].join("\n"),
   });
 
   await submit.click();
