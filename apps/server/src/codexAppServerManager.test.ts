@@ -5339,6 +5339,48 @@ describe("MCP tool call elicitation approvals", () => {
     expect(writeMessage).not.toHaveBeenCalled();
   });
 
+  it("names the Synara tool an MCP approval authorizes when Codex omits the field", async () => {
+    const { manager, context, emitEvent } = computerApprovalHarness();
+    const { tool_name: _toolName, ...meta } = approvalParams()._meta;
+    await handleServerRequestForTest(manager, context, {
+      id: 78,
+      method: "mcpServer/elicitation/request",
+      params: {
+        ...approvalParams(),
+        message: 'Allow the synara MCP server to run tool "synara_run_code"?',
+        _meta: meta,
+      },
+    });
+
+    // The approval card reads this field; without it the reader has only prose.
+    expect(emitEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "mcpServer/elicitation/request",
+        requestKind: "tool",
+        payload: expect.objectContaining({ toolName: "mcp__synara__synara_run_code" }),
+      }),
+    );
+  });
+
+  it("keeps another server's named tool from being presented as a Synara tool", async () => {
+    const { manager, context, emitEvent } = computerApprovalHarness();
+    await handleServerRequestForTest(manager, context, {
+      id: 79,
+      method: "mcpServer/elicitation/request",
+      params: {
+        ...approvalParams(),
+        serverName: "github",
+        message: 'Allow the github MCP server to run tool "create_issue"?',
+        _meta: { ...approvalParams()._meta, tool_name: "create_issue" },
+      },
+    });
+
+    const emitted = emitEvent.mock.calls[0]?.[0] as
+      | { payload?: Record<string, unknown> }
+      | undefined;
+    expect(emitted?.payload).not.toHaveProperty("toolName");
+  });
+
   it("delegates exact active Synara Computer calls to gateway consent without persistent permission", async () => {
     const { manager, context, emitEvent, writeMessage } = computerApprovalHarness();
     for (const toolName of ["computer_click", "computer_type_text", "computer_read_clipboard"]) {

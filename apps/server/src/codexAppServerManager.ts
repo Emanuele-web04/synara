@@ -147,6 +147,9 @@ const log = createLogger("codex");
 
 const MCP_SERVER_ELICITATION_REQUEST_METHOD = "mcpServer/elicitation/request";
 const MCP_TOOL_CALL_APPROVAL_KIND = "mcp_tool_call";
+// Codex names the tool inside this generated sentence only for the reserved
+// Synara server; the pattern is part of the wire contract, not a heuristic.
+const SYNARA_MCP_TOOL_APPROVAL_MESSAGE = /^Allow the synara MCP server to run tool "([a-z_]+)"\?$/;
 
 type PendingRequestKey = string;
 type PendingRequest = JsonRpcPendingRequest;
@@ -4917,6 +4920,11 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     const synaraToolName = isMcpToolCallApproval
       ? this.readSynaraMcpApprovalToolName(request.params)
       : undefined;
+    // Only an approval this manager can attribute to Synara's reserved server may
+    // carry a Synara tool name onto the card.
+    const synaraApprovalToolName = this.isSynaraMcpApprovalRequest(request.params)
+      ? synaraToolName
+      : undefined;
     if (
       isMcpToolCallApproval &&
       this.readString(request.params, "serverName") === SYNARA_MCP_SERVER_NAME &&
@@ -5043,10 +5051,17 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       requestKind,
       // The composer offers "Always allow this session" unless told otherwise;
       // an MCP approval that did not advertise session persistence cannot honor it.
-      payload:
-        isMcpToolCallApproval && mcpSessionPersistenceAdvertised !== true
-          ? { ...asObject(request.params), sessionApprovalAvailable: false }
-          : request.params,
+      // The card also names the Synara tool being authorized, which current Codex
+      // builds leave inside the message alone.
+      payload: isMcpToolCallApproval
+        ? {
+            ...asObject(request.params),
+            ...(synaraApprovalToolName !== undefined ? { toolName: synaraApprovalToolName } : {}),
+            ...(mcpSessionPersistenceAdvertised !== true
+              ? { sessionApprovalAvailable: false }
+              : {}),
+          }
+        : request.params,
     });
 
     if (requestKind) {
@@ -5398,6 +5413,18 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     );
   }
 
+  /**
+   * An MCP tool approval this manager can attribute to Synara's reserved server:
+   * either the approval names it, or it carries the generated sentence that does.
+   */
+  private isSynaraMcpApprovalRequest(params: unknown): boolean {
+    if (!this.isMcpToolCallApprovalRequest(params)) return false;
+    return (
+      this.readString(params, "serverName") === SYNARA_MCP_SERVER_NAME ||
+      SYNARA_MCP_TOOL_APPROVAL_MESSAGE.test(this.readString(params, "message") ?? "")
+    );
+  }
+
   private readSynaraMcpApprovalToolName(params: unknown): string | undefined {
     const meta = this.readObject(params, "_meta");
     const explicitName = this.readString(meta, "tool_name");
@@ -5405,7 +5432,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     // Current Codex builds omit tool_name from native MCP approvals. Accept
     // only their complete generated message, after checking the reserved
     // server and native approval kind above; never infer from descriptions.
-    const name = /^Allow the synara MCP server to run tool "([a-z_]+)"\?$/.exec(
+    const name = SYNARA_MCP_TOOL_APPROVAL_MESSAGE.exec(
       this.readString(params, "message") ?? "",
     )?.[1];
     return name === undefined ? undefined : `mcp__synara__${name}`;
