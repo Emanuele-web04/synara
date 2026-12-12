@@ -14,4 +14,4 @@ The scoring constants and some guidance are adapted from Da7-Tech/mind. ATTRIBUT
 
 Tests cover cross-project isolation, retries, atomic receipts, caps, digest boundaries, rejected secrets, projection rebuilds, concurrent pruning, FTS outages, owner admission, and navigation. Live provider behavior and signed macOS packaging require separate smoke testing; proactive recall is guidance, not a guarantee that every model will follow it.
 
-Remember replay receipts are retained even after a memory is forgotten or swept, so retrying an old turn cannot resurrect deleted text. Other old receipts may be collected when a journal row proves the operation.
+Remember replay receipts are retained even after a memory is forgotten or swept, so retrying an old turn cannot resurrect deleted text. A damaged remember receipt blocks the retry. Only confirmation receipts older than 30 days can be removed, and only when the journal records the same project, memory and turn.

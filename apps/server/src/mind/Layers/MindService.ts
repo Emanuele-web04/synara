@@ -21,7 +21,11 @@ import {
   type ProjectId,
 } from "@synara/contracts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
-import { type PersistenceSqlError, toPersistenceSqlError } from "../../persistence/Errors.ts";
+import {
+  PersistenceDecodeError,
+  type PersistenceSqlError,
+  toPersistenceSqlError,
+} from "../../persistence/Errors.ts";
 import { SqlError } from "effect/unstable/sql/SqlError";
 import { Clock, Effect, Layer, Option, Schema } from "effect";
 
@@ -83,7 +87,7 @@ const DAY_MS = 86_400_000;
 const PRUNE_SWEEP_INTERVAL_MS = DAY_MS;
 /** Per-run bound: one sweep deletes at most 100 memories; the rest resume next interval. */
 const SWEEP_MAX_DELETES = 100;
-/** Remember receipts are permanent replay markers; other old receipts need a proving journal row. */
+/** Only confirmations can replay from the journal after receipt cleanup. */
 const RECEIPT_RETENTION_MS = 30 * DAY_MS;
 /** Query-recall default matches the contracts' 8-item result cap. */
 const RECALL_DEFAULT_LIMIT = 8;
@@ -206,7 +210,7 @@ const tolerateFtsQueryError = <A, R>(
 
 /** Receipt payload written by `remember` (`replayed` is stamped on read-back). */
 const RememberReceiptPayload = Schema.Struct({
-  memoryId: Schema.String,
+  memoryId: MindMemoryId,
   created: Schema.Boolean,
   reinforced: Schema.Boolean,
 });
@@ -215,13 +219,12 @@ const decodeRememberReceipt = (resultJson: string): MindRememberResult | undefin
   try {
     const payload = Schema.decodeUnknownSync(RememberReceiptPayload)(JSON.parse(resultJson));
     return {
-      memoryId: MindMemoryId.makeUnsafe(payload.memoryId),
+      memoryId: payload.memoryId,
       created: payload.created,
       reinforced: payload.reinforced,
       replayed: true,
     };
   } catch {
-    // A malformed receipt falls through to the live path; the journal lookup still guards.
     return undefined;
   }
 };
@@ -280,8 +283,8 @@ const makeMindService = Effect.gen(function* () {
    * op:'prune' per id), capped at SWEEP_MAX_DELETES per run so one sweep never
    * holds the writer long — the remainder resumes on the next interval (and a
    * restart simply re-arms the in-memory clock and sweeps again sooner).
-   * Pinned rows are exempt via shouldPrune. Also GCs operation receipts older
-   * than 30d when a journal row proves the op, so retries still replay.
+   * Pinned rows are exempt via shouldPrune. Also removes confirm receipts older
+   * than 30d when the journal proves that same turn confirmed the memory.
    * Callers run this OUTSIDE any mutation transaction; it commits on its own.
    */
   const maybeSweep = <E extends Error>(projectId: ProjectId, access: MindAccess<E>) =>
@@ -426,6 +429,11 @@ const makeMindService = Effect.gen(function* () {
           if (Option.isSome(receipt)) {
             const replayed = decodeRememberReceipt(receipt.value.resultJson);
             if (replayed !== undefined) return replayed;
+            // Retrying a completed write could recreate a forgotten memory.
+            return yield* new PersistenceDecodeError({
+              operation: "MindService.remember",
+              issue: "Invalid remember receipt",
+            });
           }
 
           const existing = yield* repository.findByTextHash({

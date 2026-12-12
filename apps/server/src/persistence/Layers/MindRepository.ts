@@ -1014,13 +1014,16 @@ const makeMindRepository = Effect.gen(function* () {
           FROM mind_operation_receipts AS r
           WHERE r.project_id = ${projectId}
             AND r.created_at < ${olderThanIso}
-            AND r.op != 'remember'
+            AND r.op = 'confirm'
             AND EXISTS (
               SELECT 1
               FROM mind_journal AS j
               WHERE j.project_id = r.project_id
-                AND j.memory_id = json_extract(r.result_json, '$.memoryId')
+                AND j.memory_id = json_extract(
+                  CASE WHEN json_valid(r.result_json) THEN r.result_json END, '$.memoryId'
+                )
                 AND j.op = r.op
+                AND r.operation_id = 'confirm:' || j.turn_id || ':' || j.memory_id
             )
           ORDER BY r.created_at ASC
           LIMIT ${limit}

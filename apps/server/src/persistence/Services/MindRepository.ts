@@ -405,12 +405,8 @@ export interface MindRepositoryShape {
    */
   readonly putReceipt: (input: PutMindReceiptInput) => Effect.Effect<boolean, MindRepositoryError>;
   /**
-   * Retention sweep for operation receipts: deletes up to `limit` receipts
-   * older than `olderThanIso`, but only when a journal row for the same
-   * `(project, memory, op)` exists — the journal is the replay fallback, so a
-   * retry after GC still replays instead of re-applying. Returns the deleted
-   * count. Remember receipts always survive: deleted memories cannot be
-   * recovered from the live-row journal fallback. Other receipts without a proving journal row are kept.
+   * Returns the number of old confirmation receipts removed, up to `limit`.
+   * Only confirmations have a journal fallback for the exact memory and turn.
    */
   readonly pruneReceipts: (
     input: PruneMindReceiptsInput,
