@@ -182,6 +182,64 @@ for (const historicalId of [135, 148]) {
   );
 }
 
+const draftAttempts = [0, 1].map((index) => ({
+  thread_id: `draft-thread-${index}`,
+  parallel_run_json: JSON.stringify({
+    runId: "draft-run",
+    index,
+    count: 2,
+    baseCommit: "e".repeat(40),
+    requestHash: "f".repeat(64),
+  }),
+}));
+
+const insertDraftAttempts = (sql: SqlClient.SqlClient) =>
+  Effect.forEach(
+    draftAttempts,
+    ({ thread_id, parallel_run_json }) =>
+      sql`INSERT INTO projection_threads (thread_id, project_id, title, created_at, updated_at, parallel_run_json)
+        VALUES (${thread_id}, 'draft-project', 'Saved batch', '2026-10-10', '2026-10-10', ${parallel_run_json})`,
+    { discard: true },
+  );
+
+const draftSavedAttempts = (sql: SqlClient.SqlClient) =>
+  sql`SELECT thread_id, parallel_run_json FROM projection_threads
+    WHERE project_id = 'draft-project' ORDER BY thread_id`;
+
+for (const historicalId of [135, 148, 152, 153]) {
+  it.effect(
+    `upgrades Parallel Runs draft ${historicalId} that later releases were recorded above`,
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // The draft shipped Parallel Runs under this slot; the user then moved to
+        // released builds, which ran every later migration and recorded it above
+        // the slot without ever applying the canonical migration that owns it.
+        yield* runMigrations({ toMigrationInclusive: 156 });
+        yield* ParallelRunsMigration;
+        yield* sql`UPDATE effect_sql_migrations SET name = 'ParallelRuns'
+          WHERE migration_id = ${historicalId}`;
+        yield* insertDraftAttempts(sql);
+
+        assert.deepStrictEqual(yield* inspectMigrationBackupPlan, {
+          sourceVersion: "v156",
+          targetVersion: 157,
+        });
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationEntries.filter(([id]) => id >= historicalId).map(([id, name]) => [id, name]),
+        );
+        assert.deepStrictEqual(
+          (yield* trackerRows(sql)).map((row) => [row.migration_id, row.name]),
+          migrationEntries.map(([id, name]) => [id, name]),
+        );
+        assert.deepStrictEqual(yield* draftSavedAttempts(sql), draftAttempts);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* draftSavedAttempts(sql), draftAttempts);
+      }).pipe(Effect.provide(NodeSqliteClient.layerMemory())),
+  );
+}
+
 it.effect(
   "preserves existing provider sessions and negotiated values when the steering migration replays",
   () =>
@@ -1903,6 +1961,35 @@ releasedV055Layer("released v0.5.5 database", (it) => {
         FROM project_pull_request_pins
       `;
       assert.deepStrictEqual(pins, [{ projectId: "project-v055", number: 7 }]);
+    }),
+  );
+});
+
+const draftSlotDivergenceLayer = it.layer(Layer.mergeAll(NodeSqliteClient.layerMemory()));
+
+draftSlotDivergenceLayer("draft-slot tracker that diverges above its slot", (it) => {
+  it.effect("still requires consent instead of trusting the alias", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+
+      // A draft build recorded Parallel Runs at 135 and released builds recorded
+      // the canonical lineage above it, but a migration this build has never
+      // heard of sits above that too. Recognising the alias must not eat it.
+      yield* runMigrations({ toMigrationInclusive: 156 });
+      yield* ParallelRunsMigration;
+      yield* sql`UPDATE effect_sql_migrations SET name = 'ParallelRuns'
+        WHERE migration_id = 135`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (158, 'NewerBuildMigration')`;
+      yield* insertDraftAttempts(sql);
+
+      const plan = yield* inspectMigrationBackupPlan;
+      assert.isDefined(plan?.lineageDivergence);
+      assert.deepStrictEqual(yield* trackerRows(sql), [
+        ...migrationEntries
+          .filter(([id]) => id <= 156)
+          .map(([id, name]) => ({ migration_id: id, name: id === 135 ? "ParallelRuns" : name })),
+        { migration_id: 158, name: "NewerBuildMigration" },
+      ]);
     }),
   );
 });
