@@ -4368,10 +4368,13 @@ function asArgumentRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknown> | null {
+export function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknown> | null {
+  // Old device launch approvals could include the app environment.
   const record = asArgumentRecord(value);
   if (record) {
-    return record;
+    return Object.fromEntries(
+      Object.entries(record).filter(([key]) => key.toLowerCase() !== "environment"),
+    );
   }
   if (!Array.isArray(value)) {
     return null;
@@ -4380,7 +4383,7 @@ function parseHistoricalToolParamsDisplay(value: unknown): Record<string, unknow
   for (const entry of value) {
     const row = asRecord(entry);
     const name = asTrimmedString(row?.name ?? row?.display_name ?? row?.displayName);
-    if (name) {
+    if (name && name.toLowerCase() !== "environment") {
       result[name] = row?.value;
     }
   }
