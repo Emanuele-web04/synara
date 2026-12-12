@@ -491,6 +491,71 @@ describe("AppRailUsage", () => {
     }
   });
 
+  it("gives the low tier its own tone so a nearly spent quota is not read as healthy", async () => {
+    const clientFor = (remaining: number) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, enabled: false } },
+      });
+      setProviderUsageQueryData(client, [
+        {
+          provider: "codex",
+          updatedAt: new Date().toISOString(),
+          status: "ok",
+          source: "test",
+          limits: [{ window: "Weekly", usedPercent: 100 - remaining }],
+          usageLines: [],
+        } satisfies ServerProviderUsageSnapshot,
+      ]);
+      client.setQueryData(serverQueryKeys.settings(), DEFAULT_SERVER_SETTINGS_VIEW);
+      return client;
+    };
+    const cases = [
+      { remaining: 43, state: "normal" },
+      { remaining: 18, state: "low" },
+    ] as const;
+    await render(
+      <div data-sidebar-layout="rail" className="flex items-start gap-4">
+        {cases.map(({ remaining, state }) => (
+          <div
+            key={state}
+            data-state={state}
+            className="flex w-12 flex-col items-center gap-1 bg-sidebar py-2"
+          >
+            <QueryClientProvider client={clientFor(remaining)}>
+              <AppRailUsage onOpenUsageSettings={() => {}} />
+            </QueryClientProvider>
+          </div>
+        ))}
+      </div>,
+    );
+
+    const sidebarFor = (state: string) => document.querySelector(`[data-state="${state}"]`)!;
+    const buttonFor = (state: string) => {
+      const button = sidebarFor(state).querySelector("button")!;
+      expect(button).toHaveAttribute("data-usage-state", state);
+      return button;
+    };
+    const normalColor = getComputedStyle(buttonFor("normal")).color;
+    const lowColor = getComputedStyle(buttonFor("low")).color;
+    expect(lowColor).not.toBe(normalColor);
+    const lowFill = sidebarFor("low").querySelector("[data-usage-fill]")!;
+    expect(getComputedStyle(lowFill).backgroundColor).toBe(lowColor);
+    for (const theme of ["light", "dark"] as const) {
+      for (const { id } of getAvailableCodeThemes(theme)) {
+        applyTheme(theme, id);
+        for (const { state } of cases) {
+          const sidebar = sidebarFor(state);
+          const meter = sidebar.querySelector("[data-usage-meter]")!;
+          const fill = meter.querySelector("[data-usage-fill]")!;
+          expect(
+            meterContrast(meter, fill, sidebar),
+            `${id} ${theme} ${state}`,
+          ).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+  });
+
   it("lists every window, including an exhausted one, in the popover", async () => {
     await renderUsage([
       { window: "Weekly", usedPercent: 0 },

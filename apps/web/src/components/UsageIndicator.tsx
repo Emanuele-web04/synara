@@ -216,6 +216,7 @@ function UsageButton({
               ? ENVIRONMENT_ROW_CLASS_NAME
               : "min-h-8 min-w-8 px-1.5 pointer-coarse:min-h-11",
           state === "exhausted" && !stale && "font-semibold",
+          sidebar && state === "low" && !stale && "text-amber-700 dark:text-amber-300",
         )}
       >
         {showProvider && (
