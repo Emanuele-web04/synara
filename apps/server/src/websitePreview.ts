@@ -23,7 +23,7 @@ export async function previewWebsite(
 ): Promise<ServerPreviewWebsiteResult> {
   const root = await realpath(cwd);
   if (root === path.parse(root).root || root === homedir()) throw new Error("Missing project");
-  const servers = [];
+  const servers: Array<NonNullable<ServerPreviewWebsiteResult["servers"]>[number]> = [];
   for (const server of await listeners()) {
     if (!server.cwd || !server.isStoppable || (resource && server.pid !== resource.pid)) continue;
     const directory = await realpath(server.cwd).catch(() => undefined);
