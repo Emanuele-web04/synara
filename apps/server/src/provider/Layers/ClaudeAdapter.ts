@@ -8325,9 +8325,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             SessionStart: [{ hooks: [sessionStartHook] }],
             PreToolUse: [{ hooks: [subagentSteerHook] }],
           },
+          abortController: controller,
           canUseTool,
           env: withClaudeArtifactOptIn(claudeSdkEnv, providerOptions?.enableArtifacts),
-          abortController: controller,
           spawnClaudeCodeProcess: bindClaudeProcessOwner(
             processOwner,
             lowerPriority,

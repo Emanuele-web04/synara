@@ -7,6 +7,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
   WS_STREAM_LIMITS,
+  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -228,7 +229,7 @@ import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { collectGroupProjectIds } from "../lib/groupProjects";
-import { chatDraftProjects, resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
+import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -2810,10 +2811,22 @@ function EventRouter() {
           ) {
             const workspacePaths = useWorkspacePathsStore.getState();
             const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
-            const splitId = lastThreadRoute.splitViewId;
+            const draftProjectIdByThreadId = new Map<string, ProjectId>();
+            for (const [draftThreadId, draft] of Object.entries(
+              useComposerDraftStore.getState().draftThreadsByThreadId,
+            )) {
+              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
+                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
+              }
+            }
             const availableSplitViewIds = new Set(
-              splitId && splitViewState.splitViewsById[splitId] ? [splitId] : [],
+              Object.keys(splitViewState.splitViewsById).filter(
+                (splitViewId) => splitViewState.splitViewsById[splitViewId],
+              ),
             );
+            const rememberedSplitView = lastThreadRoute.splitViewId
+              ? splitViewState.splitViewsById[lastThreadRoute.splitViewId]
+              : undefined;
             const restorableRoute = resolveChatIndexRestoreRoute({
               lastThreadRoute,
               availableSplitViewIds,
@@ -2821,10 +2834,10 @@ function EventRouter() {
               sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
               groupProjectIds,
               summariesByProjectId: useProjectAgentSummariesStore.getState().summariesByProjectId,
-              draftProjectIdByThreadId: chatDraftProjects(
-                useComposerDraftStore.getState().draftThreadsByThreadId,
-              ),
-              rememberedSplitViewThreadIds: undefined,
+              draftProjectIdByThreadId,
+              rememberedSplitViewThreadIds: rememberedSplitView
+                ? resolveSplitViewThreadIds(rememberedSplitView)
+                : undefined,
               landingSpace: null,
             });
             if (restorableRoute) {

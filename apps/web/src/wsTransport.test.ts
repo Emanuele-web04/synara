@@ -3306,6 +3306,45 @@ describe("WsTransport", () => {
     }
   });
 
+  it.each(["shell", "thread", "local draft"] as const)(
+    "delivers a ready %s when its startup partner is no longer needed",
+    async (ready) => {
+      vi.useFakeTimers();
+      try {
+        const { transport, startStream, streamListeners, delivered } = makePrefetchTransport();
+        const threadId = "leave-during-prefetch";
+        transport.prefetchStartupStreams(threadId);
+        await vi.waitFor(() => expect(startStream).toHaveBeenCalledTimes(2));
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeShell, {});
+        await transport.request(ORCHESTRATION_WS_METHODS.subscribeThread, { threadId });
+        await vi.advanceTimersByTimeAsync(1);
+        if (ready === "thread") {
+          streamListeners.get(`orchestration.thread:${threadId}`)!({
+            kind: "snapshot",
+            snapshot: { snapshotSequence: 1 },
+          });
+          expect(delivered).toEqual([]);
+          await transport.request(ORCHESTRATION_WS_METHODS.unsubscribeShell, {});
+        } else {
+          streamListeners.get("orchestration.shell")!({
+            kind: "snapshot",
+            snapshot: { snapshotSequence: 1, threads: ready === "shell" ? [{ id: threadId }] : [] },
+          });
+          if (ready === "shell") {
+            expect(delivered).toEqual([]);
+            await transport.request(ORCHESTRATION_WS_METHODS.unsubscribeThread, { threadId });
+          }
+        }
+        await vi.advanceTimersByTimeAsync(1);
+        expect(delivered).toEqual([ready === "thread" ? "thread" : "shell"]);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(delivered).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("stops a prefetched thread stream that the app never subscribes to", async () => {
     const { transport, internals, startStream } = makePrefetchTransport();
     vi.useFakeTimers();

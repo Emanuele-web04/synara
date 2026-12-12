@@ -16,7 +16,6 @@ import { isGroupThreadRoute } from "../components/SidebarGroupsSurface.logic";
 import { resolveRestorableThreadRoute, type LastThreadRoute } from "../chatRouteRestore";
 import type { ServerWorkspacePaths } from "../lib/serverWorkspacePaths";
 import { isThreadReachableFromSpace } from "../lib/spaceNavigation";
-import type { DraftThreadState } from "../composerDraftStore";
 import type { Project } from "../types";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 
@@ -31,19 +30,6 @@ export interface ChatIndexLandingSpace {
   readonly spaceId: SpaceId | null;
   readonly projectById: ReadonlyMap<ProjectId, Project>;
   readonly workspacePaths: ServerWorkspacePaths;
-}
-
-// A restore checks only the remembered chat and, for a Space, its split panes.
-// Look those up directly instead of copying every local draft at each render.
-export function chatDraftProjects(drafts: Readonly<Record<ThreadId, DraftThreadState>>) {
-  return {
-    get(id: string) {
-      const draft = drafts[id as ThreadId];
-      return draft?.entryPoint === "chat" && draft.promotedTo === undefined
-        ? draft.projectId
-        : undefined;
-    },
-  };
 }
 
 export function resolveChatIndexRestoreRoute(input: {
@@ -71,7 +57,7 @@ export function resolveChatIndexRestoreRoute(input: {
    * lookup below never matches them — mirrors the /groups landing's draft handling so a cold
    * start on "/" can reopen an unsent draft instead of always minting a new one.
    */
-  readonly draftProjectIdByThreadId: Pick<ReadonlyMap<string, ProjectId>, "get">;
+  readonly draftProjectIdByThreadId: ReadonlyMap<string, ProjectId>;
   /**
    * Populated panes from the split named by `lastThreadRoute`. `undefined` means the current
    * client state could not resolve that split, so a Space-scoped restore must fail closed.

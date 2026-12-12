@@ -1527,11 +1527,7 @@ export class WsTransport {
     try {
       if (method === ORCHESTRATION_WS_METHODS.unsubscribeShell) {
         this.shellSubscribed = false;
-        this.shellPrefetch = null;
-        if (this.prefetchCoalesceTimer != null) {
-          window.clearTimeout(this.prefetchCoalesceTimer);
-          this.prefetchCoalesceTimer = null;
-        }
+        this.dropShellPrefetch();
         await awaitWithAbort(this.stopStream("orchestration.shell"), abortScope.signal);
         return undefined as T;
       }
@@ -3055,7 +3051,7 @@ export class WsTransport {
           } else {
             // Too much arrived before delivery: drop the held items and start over with a
             // fresh snapshot, as an explicit resubscribe would.
-            this.shellPrefetch = null;
+            this.dropShellPrefetch();
             this.shellSnapshotDelivered = true;
             restartAfterOverflow();
             return;
@@ -3124,7 +3120,7 @@ export class WsTransport {
     const prefetch = this.shellPrefetch;
     if (!prefetch || prefetch.claimed) return false;
     if (!this.shellSubscribed || !this.streamCleanups.has("orchestration.shell")) {
-      this.shellPrefetch = null;
+      this.dropShellPrefetch();
       return false;
     }
     prefetch.claimed = true;
@@ -3168,15 +3164,24 @@ export class WsTransport {
     this.dropThreadPrefetch();
   }
 
+  // The two startup snapshots wait for each other. Dropping either stream
+  // must release any buffered data for the surviving subscriber.
+  private dropShellPrefetch(): void {
+    this.shellPrefetch = null;
+    this.clearPrefetchTimers();
+    if (this.threadPrefetch?.claimed && this.threadPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
+  }
+
   private dropThreadPrefetch(): void {
     const prefetch = this.threadPrefetch;
     if (!prefetch) return;
     if (prefetch.expiryTimer != null) window.clearTimeout(prefetch.expiryTimer);
-    if (this.prefetchCoalesceTimer != null) {
-      window.clearTimeout(this.prefetchCoalesceTimer);
-      this.prefetchCoalesceTimer = null;
-    }
     this.threadPrefetch = null;
+    if (this.shellPrefetch?.claimed && this.shellPrefetch.items.length) {
+      this.schedulePrefetchDelivery();
+    }
   }
 
   // Claimed held items go out together on the next task: the app's shell and thread
