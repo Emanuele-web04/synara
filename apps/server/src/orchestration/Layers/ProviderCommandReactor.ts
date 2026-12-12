@@ -140,7 +140,7 @@ import {
 } from "../../provider/promptSkillReferences.ts";
 import {
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   skillNameKey,
 } from "../../provider/skillsCatalog.ts";
 import { canonicalSkillProjectCwd } from "../../provider/skillsProjectCwd.ts";
@@ -1407,9 +1407,11 @@ const make = Effect.gen(function* () {
     const projectCwd = yield* Effect.promise(() =>
       canonicalSkillProjectCwd(input.cwd, settings.skills.projectDisabled),
     );
-    const disabled = disabledSkillNamesForCwd(settings.skills, projectCwd);
+    // Attached references are explicit picks and carry no scope, so they are only
+    // re-checked against the union of both lists.
     const attached = input.attached?.filter(
-      (skill) => !disabled.includes(skillNameKey(skill.name)),
+      (skill) =>
+        !disabledSkillNamesForCwd(settings.skills, projectCwd).includes(skillNameKey(skill.name)),
     );
 
     // Automatic discovery needs the active profile's native catalog. Other
@@ -1459,7 +1461,7 @@ const make = Effect.gen(function* () {
     const resolved = resolvePromptSkillReferences({
       text: input.messageText,
       attached,
-      available: filterDisabledSkills(available, disabled),
+      available: filterHiddenSkills(available, { settings: settings.skills, cwd: projectCwd }),
     });
     return resolved.length > 0 ? resolved : undefined;
   });

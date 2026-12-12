@@ -553,12 +553,14 @@ export function filterSkillEntries(
 }
 
 /**
- * The toggle a row shows for the viewed scope. The server already decided what is
- * visible per scope, so this only maps that onto a checkbox: a visible applicable
- * copy is checked, and a project row cannot undo a global hide that still has a
- * global copy (its toggle is read-only with the reason shown).
+ * The toggle a row shows for the viewed scope. It reads the scope lists the server
+ * returned rather than re-deriving visibility from names: a name in the viewed
+ * scope's list is off, and a project row cannot undo a global hide that still has
+ * a global copy. A stale global name no longer reaches here — the server treats it
+ * as inert and reports the copy as visible.
  */
 export function skillVisibilityForScope(
+  inventory: SkillInventoryResult,
   entry: SkillManagerEntry,
   scope: SkillScope,
 ): SkillVisibility {
@@ -566,14 +568,18 @@ export function skillVisibilityForScope(
   if (applicable.length === 0) {
     return { checked: false, disabled: true, reason: scope === "global" ? "project" : "global" };
   }
-  if (applicable.some((copy) => copy.visible)) {
-    return { checked: true, disabled: false };
+  const key = settingsSkillNameKey(entry.name);
+  const namesInScope = scope === "global" ? inventory.disabled.global : inventory.disabled.project;
+  const disabledHere = namesInScope.some((name) => settingsSkillNameKey(name) === key);
+  if (scope === "global") return { checked: !disabledHere, disabled: false };
+  const globalDisabled = inventory.disabled.global.some(
+    (name) => settingsSkillNameKey(name) === key,
+  );
+  const hasGlobalCopy = entry.copies.some((copy) => copy.scope !== "project");
+  if (globalDisabled && hasGlobalCopy) {
+    return { checked: false, disabled: true, reason: "global" };
   }
-  const hiddenByGlobal =
-    scope === "project" && entry.copies.some((copy) => copy.scope !== "project");
-  return hiddenByGlobal
-    ? { checked: false, disabled: true, reason: "global" }
-    : { checked: false, disabled: false };
+  return { checked: !disabledHere, disabled: false };
 }
 
 export function canEditEntry(entry: SkillManagerEntry): boolean {

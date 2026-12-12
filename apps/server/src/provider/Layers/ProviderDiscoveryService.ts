@@ -19,7 +19,6 @@ import {
   providerStartOptionsFromInstance,
   resolveProviderInstance,
 } from "@synara/shared/providerInstances";
-import { disabledSkillNamesForCwd } from "@synara/shared/skills";
 import { expandHomePath } from "@synara/shared/synaraHome";
 import { canonicalSkillProjectCwd } from "../skillsProjectCwd.ts";
 import { Effect, Exit, Layer, Option, Queue, Schema, SchemaIssue } from "effect";
@@ -49,7 +48,7 @@ import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { OPENCODE_CLI_SPEC } from "../opencodeRuntime.ts";
 import {
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   mergeSkillsIntoCatalog,
 } from "../skillsCatalog.ts";
 
@@ -359,7 +358,7 @@ const make = Effect.gen(function* () {
         canonicalSkillProjectCwd(parsed.cwd, settings.skills.projectDisabled),
       );
       return {
-        skills: filterDisabledSkills(merged, disabledSkillNamesForCwd(settings.skills, projectCwd)),
+        skills: filterHiddenSkills(merged, { settings: settings.skills, cwd: projectCwd }),
         source: nativeResult?.source ? `${nativeResult.source}+synara.catalog` : "synara.catalog",
         cached: nativeResult?.cached ?? false,
       } satisfies ProviderListSkillsResult;

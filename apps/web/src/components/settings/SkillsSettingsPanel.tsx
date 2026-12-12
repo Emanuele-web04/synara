@@ -486,7 +486,7 @@ export function SkillsSettingsPanel() {
             <SettingsSection key={section.key} title={section.title} translateTitle={false}>
               {section.entries.map((entry) => {
                 const visibility = inventory
-                  ? skillVisibilityForScope(entry, scope)
+                  ? skillVisibilityForScope(inventory, entry, scope)
                   : { checked: false, disabled: true };
                 const resolvedVisibility = settings
                   ? visibility

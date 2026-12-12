@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   clearSkillsCatalogCacheForTests,
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   mergeSkillsIntoCatalog,
   parseSkillFrontmatter,
 } from "./skillsCatalog.ts";
@@ -648,15 +648,40 @@ describe("mergeSkillsIntoCatalog", () => {
   });
 });
 
-describe("filterDisabledSkills", () => {
+describe("filterHiddenSkills", () => {
+  const settings = (disabled: string[], projectDisabled: Record<string, string[]> = {}) =>
+    ({ disabled, projectDisabled }) as Parameters<typeof filterHiddenSkills>[1]["settings"];
+  const skills: ProviderSkillDescriptor[] = [
+    { name: "Reviewer", path: "/tmp/a/SKILL.md", enabled: true },
+    { name: "writer", path: "/tmp/b/SKILL.md", enabled: true },
+  ];
+
   it("filters disabled skills case-insensitively", () => {
-    const skills: ProviderSkillDescriptor[] = [
-      { name: "Reviewer", path: "/tmp/a/SKILL.md", enabled: true },
-      { name: "writer", path: "/tmp/b/SKILL.md", enabled: true },
+    expect(
+      filterHiddenSkills(skills, { settings: settings(["reviewer"]), cwd: null }).map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(["writer"]);
+    expect(filterHiddenSkills(skills, { settings: settings([]), cwd: null })).toHaveLength(2);
+  });
+
+  it("hides a skill for the project that disabled it, whichever copy it has", () => {
+    const copies: ProviderSkillDescriptor[] = [
+      { name: "scoped", path: "/tmp/g/scoped/SKILL.md", enabled: true, scope: "synara" },
+      { name: "scoped", path: "/tmp/p/scoped/SKILL.md", enabled: true, scope: "project" },
     ];
-    expect(filterDisabledSkills(skills, ["reviewer"]).map((skill) => skill.name)).toEqual([
-      "writer",
-    ]);
-    expect(filterDisabledSkills(skills, [])).toHaveLength(2);
+    expect(
+      filterHiddenSkills(copies, { settings: settings([], { "/repo": ["scoped"] }), cwd: "/repo" }),
+    ).toHaveLength(0);
+    expect(filterHiddenSkills(copies, { settings: settings([]), cwd: "/repo" })).toHaveLength(2);
+  });
+
+  it("ignores a stale global name that has no global copy", () => {
+    const projectOnly: ProviderSkillDescriptor[] = [
+      { name: "local-only", path: "/tmp/p/local-only/SKILL.md", enabled: true, scope: "project" },
+    ];
+    expect(
+      filterHiddenSkills(projectOnly, { settings: settings(["local-only"]), cwd: "/repo" }),
+    ).toHaveLength(1);
   });
 });

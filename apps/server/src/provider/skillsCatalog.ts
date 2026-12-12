@@ -6,13 +6,17 @@
 //          the active provider.
 // Layer: Server provider discovery helper
 // Exports: parseSkillFrontmatter, collectSkillsFromRoots, discoverSkillsCatalog,
-//          mergeSkillsIntoCatalog, filterDisabledSkills, ensureSynaraSkillsDir
+//          mergeSkillsIntoCatalog, filterHiddenSkills, ensureSynaraSkillsDir
 
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as nodePath from "node:path";
 
-import type { ProviderKind, ProviderSkillDescriptor } from "@synara/contracts";
+import type {
+  ProviderKind,
+  ProviderSkillDescriptor,
+  SkillsServerSettings,
+} from "@synara/contracts";
 import { resolveRealPathWithinRoot } from "../workspace/realPathContainment.ts";
 import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 
@@ -874,13 +878,29 @@ export function mergeSkillsIntoCatalog(input: {
   return [...byName.values()];
 }
 
-export function filterDisabledSkills(
+/**
+ * The one rule that decides whether a discovered skill is offered: a copy is hidden
+ * by its own scope's list, and a global name only reaches project copies while a
+ * global copy of that name still exists. `skillsInventory.groupCopies` applies the
+ * same rule to on-disk copies, so Settings and invocation cannot disagree.
+ */
+export function filterHiddenSkills(
   skills: ReadonlyArray<ProviderSkillDescriptor>,
-  disabledNames: ReadonlyArray<string>,
+  input: { settings: SkillsServerSettings; cwd: string | null | undefined },
 ): ProviderSkillDescriptor[] {
-  if (disabledNames.length === 0) {
-    return [...skills];
-  }
-  const disabled = new Set(disabledNames.map((name) => skillNameKey(name)));
-  return skills.filter((skill) => !disabled.has(skillNameKey(skill.name)));
+  const globalNames = new Set(input.settings.disabled.map((name) => skillNameKey(name)));
+  const projectNames = new Set(
+    (input.cwd ? (input.settings.projectDisabled[input.cwd] ?? []) : []).map((name) =>
+      skillNameKey(name),
+    ),
+  );
+  if (globalNames.size === 0 && projectNames.size === 0) return [...skills];
+  const namesWithGlobalCopy = new Set(
+    skills.filter((skill) => skill.scope !== "project").map((skill) => skillNameKey(skill.name)),
+  );
+  return skills.filter((skill) => {
+    const key = skillNameKey(skill.name);
+    if (projectNames.has(key)) return false;
+    return !(globalNames.has(key) && namesWithGlobalCopy.has(key));
+  });
 }

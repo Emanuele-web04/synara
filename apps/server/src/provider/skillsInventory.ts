@@ -286,12 +286,10 @@ async function readCopy(input: {
     enabled:
       frontmatter["disable-model-invocation"] !== true &&
       frontmatter["disableModelInvocation"] !== true,
-    // A copy is hidden by its own scope's toggle. A global hide also covers project
-    // copies, because a skill disabled everywhere must not reappear in a project;
-    // groupCopies relaxes that when the global name is stale (no global copy left).
-    visible:
-      !input.disabled.global.has(key) &&
-      !(input.root.scope === "project" && input.disabled.project.has(key)),
+    // The settings lists are unioned here and refined in groupCopies: a name hidden
+    // for this project is hidden in this project whichever copy is being read, and a
+    // global name only applies while a global copy of the skill still exists.
+    visible: !(input.disabled.global.has(key) || input.disabled.project.has(key)),
     writable: input.root.writable,
     active: false,
     version: await skillVersion(contents),

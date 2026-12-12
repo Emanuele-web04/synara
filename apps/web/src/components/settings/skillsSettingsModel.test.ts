@@ -303,11 +303,11 @@ describe("skillVisibilityForScope", () => {
     });
     const toggle = managerEntry(built, "toggle");
 
-    expect(skillVisibilityForScope(toggle, "global")).toEqual({
+    expect(skillVisibilityForScope(built, toggle, "global")).toEqual({
       checked: false,
       disabled: false,
     });
-    expect(skillVisibilityForScope(toggle, "project")).toEqual({
+    expect(skillVisibilityForScope(built, toggle, "project")).toEqual({
       checked: false,
       disabled: true,
       reason: "global",
@@ -325,12 +325,12 @@ describe("skillVisibilityForScope", () => {
     });
     const projectOnly = managerEntry(built, "project-only", "project");
 
-    expect(skillVisibilityForScope(projectOnly, "global")).toEqual({
+    expect(skillVisibilityForScope(built, projectOnly, "global")).toEqual({
       checked: false,
       disabled: true,
       reason: "project",
     });
-    expect(skillVisibilityForScope(projectOnly, "project")).toEqual({
+    expect(skillVisibilityForScope(built, projectOnly, "project")).toEqual({
       checked: true,
       disabled: false,
     });
@@ -344,7 +344,7 @@ describe("skillVisibilityForScope", () => {
       disabled: { global: ["invisible"], project: [] },
     });
 
-    expect(skillVisibilityForScope(managerEntry(built, "invisible"), "global")).toEqual({
+    expect(skillVisibilityForScope(built, managerEntry(built, "invisible"), "global")).toEqual({
       checked: false,
       disabled: false,
     });
@@ -364,11 +364,11 @@ describe("skillVisibilityForScope", () => {
     });
 
     expect(
-      skillVisibilityForScope(managerEntry(built, "project-only", "project"), "project"),
+      skillVisibilityForScope(built, managerEntry(built, "project-only", "project"), "project"),
     ).toEqual({ checked: true, disabled: false });
   });
 
-  it("shows a project-scoped hide as off while the global row stays on", () => {
+  it("shows a project-scoped hide as off, because the project list names it", () => {
     const built = inventory({
       entries: [
         entry({
@@ -383,8 +383,14 @@ describe("skillVisibilityForScope", () => {
     });
     const scoped = managerEntry(built, "scoped", "project");
 
-    expect(skillVisibilityForScope(scoped, "global")).toEqual({ checked: true, disabled: false });
-    expect(skillVisibilityForScope(scoped, "project")).toEqual({ checked: true, disabled: false });
+    expect(skillVisibilityForScope(built, scoped, "global")).toEqual({
+      checked: true,
+      disabled: false,
+    });
+    expect(skillVisibilityForScope(built, scoped, "project")).toEqual({
+      checked: false,
+      disabled: false,
+    });
   });
 });
 
