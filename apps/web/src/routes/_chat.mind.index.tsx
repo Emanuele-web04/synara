@@ -1,5 +1,6 @@
 import {
   MIND_MEMORY_TEXT_MAX_CHARS,
+  MIND_PROFILE_TEXT_MAX_CHARS,
   MIND_RECALL_QUERY_MAX_CHARS,
   PROVIDER_DISPLAY_NAMES,
   ProjectId,
@@ -324,6 +325,118 @@ function MindListRow({
   );
 }
 
+function ProfileEditor({
+  projectId,
+  projectName,
+}: {
+  projectId: ProjectId | null;
+  projectName?: string | undefined;
+}) {
+  const queryClient = useQueryClient();
+  const shared = projectId === null;
+  const profileQueryKey = ["mind", "profile", projectId] as const;
+  const profileQuery = useQuery({
+    queryKey: profileQueryKey,
+    queryFn: () => ensureNativeApi().mind.profileGet({ projectId }),
+    refetchOnWindowFocus: "always",
+  });
+  const saved: MindProfile | null = profileQuery.data ?? null;
+  // Follow saved changes from other windows until this field is edited locally.
+  const [pendingText, setDraftText] = useState<string>();
+  const [pendingOptIn, setOptedIn] = useState<boolean>();
+  const draftText = pendingText ?? saved?.text ?? "";
+  const optedIn = pendingOptIn ?? saved?.optedIn ?? false;
+
+  const saveMutation = useMutation({
+    mutationFn: (input: { readonly text: string; readonly optedIn: boolean }) =>
+      ensureNativeApi().mind.profileSet({
+        projectId,
+        text: input.text,
+        optedIn: input.optedIn,
+      }),
+    onMutate: () => queryClient.cancelQueries({ queryKey: profileQueryKey }),
+    onSuccess: (profile, input) => {
+      queryClient.setQueryData(profileQueryKey, profile);
+      // Preserve edits made while the request was in flight.
+      setDraftText((text) => (text === input.text ? undefined : text));
+      setOptedIn((value) => (value === input.optedIn ? undefined : value));
+      toastManager.add({ type: "success", title: "Profile saved" });
+    },
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: profileQueryKey });
+      toastManager.add({ type: "error", title: error.message });
+    },
+  });
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="truncate text-ui-sm font-medium text-foreground">
+          {shared ? "Shared profile" : `Project profile · ${projectName ?? "Unknown project"}`}
+        </h2>
+        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-ui-xs text-muted-foreground">
+          <Switch checked={optedIn} onCheckedChange={setOptedIn} />
+          {shared ? "Share across projects" : "Include in recalls"}
+        </label>
+      </div>
+      <p className="text-ui-xs text-muted-foreground">
+        {shared
+          ? "Only include preferences you want agents in every memory-enabled project on this server to see. Save to apply changes."
+          : "Only agents in this project can recall this profile."}
+      </p>
+      {profileQuery.isLoading ? (
+        <span className="text-ui-xs text-muted-foreground">Loading profile…</span>
+      ) : profileQuery.isError ? (
+        <span className="text-ui-xs text-muted-foreground">
+          {profileQuery.error instanceof Error
+            ? profileQuery.error.message
+            : "Failed to load profile."}{" "}
+          <button
+            type="button"
+            onClick={() => void profileQuery.refetch()}
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            Retry
+          </button>
+        </span>
+      ) : (
+        <>
+          <Textarea
+            aria-label={shared ? "Shared profile text" : "Project profile text"}
+            value={draftText}
+            onChange={(event) => setDraftText(event.target.value)}
+            rows={3}
+            maxLength={MIND_PROFILE_TEXT_MAX_CHARS}
+            placeholder={
+              shared
+                ? "E.g. Prefer concise answers and small diffs."
+                : "E.g. Uses bun, deploys on Fridays."
+            }
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveMutation.isPending || profileQuery.isFetching}
+              onClick={() => saveMutation.mutate({ text: draftText, optedIn })}
+            >
+              {shared ? "Save shared profile" : "Save profile"}
+            </Button>
+            {saved ? (
+              <span className="truncate text-ui-xs text-muted-foreground">
+                Updated {formatRelativeTime(saved.updatedAt)}
+                {saved.optedIn ? " · included in recalls" : " · not included"}
+              </span>
+            ) : (
+              <span className="text-ui-xs text-muted-foreground">No profile saved yet.</span>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
 /** A project change remounts both editors, so drafts cannot cross projects. */
 function MindProjectControls({
   projectId,
@@ -360,40 +473,6 @@ function MindProjectControls({
       toastManager.add({ type: "success", title: "Memory added" });
     },
   });
-  const profileQueryKey = ["mind", "profile", projectId] as const;
-  const profileQuery = useQuery({
-    queryKey: profileQueryKey,
-    queryFn: () => ensureNativeApi().mind.profileGet({ projectId }),
-    refetchOnWindowFocus: "always",
-  });
-  const saved: MindProfile | null = profileQuery.data ?? null;
-  // Follow saved changes from other windows until this field is edited locally.
-  const [pendingText, setDraftText] = useState<string>();
-  const [pendingOptIn, setOptedIn] = useState<boolean>();
-  const draftText = pendingText ?? saved?.text ?? "";
-  const optedIn = pendingOptIn ?? saved?.optedIn ?? false;
-
-  const saveMutation = useMutation({
-    mutationFn: (input: { readonly text: string; readonly optedIn: boolean }) =>
-      ensureNativeApi().mind.profileSet({
-        projectId,
-        text: input.text,
-        optedIn: input.optedIn,
-      }),
-    onMutate: () => queryClient.cancelQueries({ queryKey: profileQueryKey }),
-    onSuccess: (profile, input) => {
-      queryClient.setQueryData(profileQueryKey, profile);
-      // Preserve edits made while the request was in flight.
-      setDraftText((text) => (text === input.text ? undefined : text));
-      setOptedIn((value) => (value === input.optedIn ? undefined : value));
-      toastManager.add({ type: "success", title: "Profile saved" });
-    },
-    onError: (error) => {
-      void queryClient.invalidateQueries({ queryKey: profileQueryKey });
-      toastManager.add({ type: "error", title: error.message });
-    },
-  });
-
   const profileCard = (
     <section
       aria-label="Project profile"
@@ -419,64 +498,7 @@ function MindProjectControls({
           {t("common:mind_projectMemoryDescription")}
         </p>
       )}
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="truncate text-ui-sm font-medium text-foreground">
-          Project profile · {projectName ?? "Unknown project"}
-        </h2>
-        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-ui-xs text-muted-foreground">
-          <Switch checked={optedIn} onCheckedChange={setOptedIn} />
-          Include in recalls
-        </label>
-      </div>
-      <p className="text-ui-xs text-muted-foreground">
-        Opt-in context for this project only. Included in recall digests while opted in, never
-        shared across projects.
-      </p>
-      {profileQuery.isLoading ? (
-        <span className="text-ui-xs text-muted-foreground">Loading profile…</span>
-      ) : profileQuery.isError ? (
-        <span className="text-ui-xs text-muted-foreground">
-          {profileQuery.error instanceof Error
-            ? profileQuery.error.message
-            : "Failed to load profile."}{" "}
-          <button
-            type="button"
-            onClick={() => void profileQuery.refetch()}
-            className="underline underline-offset-2 hover:text-foreground"
-          >
-            Retry
-          </button>
-        </span>
-      ) : (
-        <>
-          <Textarea
-            aria-label="Project profile text"
-            value={draftText}
-            onChange={(event) => setDraftText(event.target.value)}
-            rows={3}
-            maxLength={500}
-            placeholder="E.g. Uses bun, prefers small diffs, deploys on Fridays."
-          />
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={saveMutation.isPending || profileQuery.isFetching}
-              onClick={() => saveMutation.mutate({ text: draftText, optedIn })}
-            >
-              Save profile
-            </Button>
-            {saved ? (
-              <span className="truncate text-ui-xs text-muted-foreground">
-                Updated {formatRelativeTime(saved.updatedAt)}
-                {saved.optedIn ? " · included in recalls" : " · not included"}
-              </span>
-            ) : (
-              <span className="text-ui-xs text-muted-foreground">No profile saved yet.</span>
-            )}
-          </div>
-        </>
-      )}
+      <ProfileEditor projectId={projectId} projectName={projectName} />
     </section>
   );
 
@@ -877,6 +899,14 @@ function MindRouteView() {
             <h1 className="px-2 font-heading text-2xl font-semibold tracking-tight text-foreground">
               Mind
             </h1>
+            <details className="rounded-lg border border-border bg-card px-3 py-3">
+              <summary className="cursor-pointer text-ui-sm font-medium">
+                Shared preferences across projects
+              </summary>
+              <div className="mt-3 flex flex-col gap-2">
+                <ProfileEditor projectId={null} />
+              </div>
+            </details>
             {profileProjectId !== null ? (
               <MindProjectControls
                 key={profileProjectId}

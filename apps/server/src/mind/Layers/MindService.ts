@@ -1,3 +1,4 @@
+import { unicodeSafeEndOffset } from "@synara/shared/text";
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -149,24 +150,20 @@ const renderDigestLine = (item: MindRecallItem): string =>
 const renderDigestWithProfile = (
   items: ReadonlyArray<MindRecallItem>,
   profileText: string | null,
+  head = "",
 ): string => {
-  const block = profileText === null ? "" : `\nProfile:\n- ${escapeDigestText(profileText)}`;
-  if (profileText !== null && block.length >= MIND_RECALL_MAX_DIGEST_CHARS) {
-    const head = "\nProfile:\n- ";
-    return `${head.slice(1)}${escapeDigestText(profileText).slice(
-      0,
-      Math.max(0, MIND_RECALL_MAX_DIGEST_CHARS - head.length + 1),
-    )}`;
-  }
+  const profile = profileText === null ? "" : `Profile:\n- ${escapeDigestText(profileText)}`;
+  const budget = MIND_RECALL_MAX_DIGEST_CHARS - head.length;
   const lines: string[] = [];
+  let remaining = budget - (profile ? profile.length + 1 : 0);
   for (const item of items) {
     const line = renderDigestLine(item);
-    const candidate = lines.length === 0 ? line : `${lines.join("\n")}\n${line}`;
-    if (candidate.length + block.length > MIND_RECALL_MAX_DIGEST_CHARS) break;
+    if (line.length > remaining) break;
     lines.push(line);
+    remaining -= line.length + 1;
   }
-  const base = lines.join("\n");
-  return base.length === 0 ? block.slice(1) : `${base}${block}`;
+  if (profile) lines.push(profile.slice(0, unicodeSafeEndOffset(profile, budget)));
+  return lines.length ? head + lines.join("\n") : "";
 };
 
 /** Opted-in profile text for the recall digest, or null when it stays out. */
@@ -196,35 +193,6 @@ const contextDigestItems = (
     )
     .slice(0, MIND_RECALL_MAX_ITEMS)
     .map(({ row, weight }) => toRecallItem(row, weight, nowIso));
-
-const renderContextDigest = (
-  items: ReadonlyArray<MindRecallItem>,
-  profileText: string | null,
-): string => {
-  const head = `${CONTEXT_DIGEST_LEADER}\n`;
-  const profileBlock = profileText === null ? "" : `\nProfile:\n- ${escapeDigestText(profileText)}`;
-  const budget = MIND_RECALL_MAX_DIGEST_CHARS - head.length - profileBlock.length;
-  const lines: string[] = [];
-  let used = 0;
-  for (const item of items) {
-    const line = renderDigestLine(item);
-    const cost = line.length + (lines.length === 0 ? 0 : 1);
-    if (used + cost > budget) break;
-    lines.push(line);
-    used += cost;
-  }
-  if (lines.length > 0) {
-    return `${head}${lines.join("\n")}${profileBlock}`;
-  }
-  if (profileText === null) {
-    return "";
-  }
-  // Degenerate: the profile alone overruns the cap, so it is the only line and
-  // is cut to a deterministic prefix.
-  const profileHead = `${CONTEXT_DIGEST_LEADER}\nProfile:\n- `;
-  const room = MIND_RECALL_MAX_DIGEST_CHARS - profileHead.length;
-  return room <= 0 ? "" : `${profileHead}${escapeDigestText(profileText).slice(0, room)}`;
-};
 
 const toRecallItem = (row: MindMemoryRow, weight: number, nowIso: string): MindRecallItem => ({
   memoryId: row.memoryId,
@@ -763,29 +731,41 @@ const makeMindService = Effect.gen(function* () {
   ): Effect.Effect<MindRememberResult, MindServiceError | E> =>
     Effect.andThen(maybeSweepSafely(input.projectId, access), rememberInTransaction(input, access));
 
-  /**
-   * Session-start context digest. Reads the same rows recall ranks, so the
-   * agent sees exactly what a queryless recall would return — plus the leader
-   * line that marks the block as data — and nothing when the project is empty.
-   */
+  const readProfiles = (projectId: ProjectId) =>
+    Effect.gen(function* () {
+      const profile = yield* repository.getProfile({ projectId });
+      const local = optedInProfileText(profile);
+      const { enabled } = yield* repository.getProjectSettings({ projectId });
+      const shared = enabled
+        ? optedInProfileText(yield* repository.getProfile({ projectId: null }))
+        : null;
+      return {
+        profile,
+        text:
+          shared === null
+            ? local
+            : [local, `Shared preferences: ${shared}`].filter(Boolean).join("\n- "),
+      };
+    });
+
   const contextDigest = (
     input: MindContextDigestRequest,
   ): Effect.Effect<string, MindServiceError> =>
     Effect.gen(function* () {
       const nowIso = yield* nowIsoNow;
-      const profileText = optedInProfileText(
-        yield* repository.getProfile({ projectId: input.projectId }),
-      );
+      const { text: profileText } = yield* readProfiles(input.projectId);
       const rows = yield* repository.list({ projectId: input.projectId, nowIso });
-      return renderContextDigest(contextDigestItems(rows, nowIso), profileText);
+      return renderDigestWithProfile(
+        contextDigestItems(rows, nowIso),
+        profileText,
+        CONTEXT_DIGEST_LEADER + "\n",
+      );
     });
 
   const recall = (input: MindRecallRequest): Effect.Effect<MindRecallResult, MindServiceError> =>
     Effect.gen(function* () {
       const nowIso = yield* nowIsoNow;
-      const profileText = optedInProfileText(
-        yield* repository.getProfile({ projectId: input.projectId }),
-      );
+      const { text: profileText } = yield* readProfiles(input.projectId);
       const query = input.query?.trim() ?? "";
       const limit = Math.min(
         Math.max(1, input.limit ?? RECALL_DEFAULT_LIMIT),
@@ -997,12 +977,12 @@ const makeMindService = Effect.gen(function* () {
         toRecallItem(row, weight, nowIso),
       );
       const oldestIdleDays = rows.reduce((max, row) => Math.max(max, idleDaysOf(row, nowIso)), 0);
-      const profile = yield* repository.getProfile({ projectId: input.projectId });
+      const { profile, text } = yield* readProfiles(input.projectId);
       return {
         count: yield* repository.count({ projectId: input.projectId }),
         cap: MIND_MEMORY_PROJECT_CAP,
         pinnedCount: rows.filter((row) => row.pinned).length,
-        digestChars: renderDigestWithProfile(digestItems, optedInProfileText(profile)).length,
+        digestChars: renderDigestWithProfile(digestItems, text).length,
         oldestIdleDays: roundTo(oldestIdleDays, 2),
         profileOptedIn: Option.isSome(profile) ? profile.value.optedIn : undefined,
       };

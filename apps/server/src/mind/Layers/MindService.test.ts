@@ -1327,6 +1327,30 @@ layer("MindService", (it) => {
       const optedIn = yield* service.contextDigest({ projectId });
       assert.include(optedIn, "releases ship on Fridays");
       assert.isAtMost(optedIn.length, 800);
+
+      const other = ProjectId.makeUnsafe("other-profile");
+      yield* service.profileSet({ projectId: null, text: "Use brief answers", optedIn: true });
+      assert.strictEqual(yield* service.contextDigest({ projectId: other }), "");
+      yield* service.projectSettingsSet({ projectId: other, enabled: true });
+      const shared = yield* service.contextDigest({ projectId: other });
+      assert.include(shared, "Use brief answers");
+      assert.notInclude(shared, "Fridays");
+      yield* service.projectSettingsSet({ projectId, enabled: true });
+      const both = yield* service.contextDigest({ projectId });
+      assert.include(both, "Fridays");
+      assert.include(both, "Use brief answers");
+      const pad = "a".repeat(799 - both.length - 300);
+      yield* service.profileSet({
+        projectId: null,
+        text: `Use brief answers${"<".repeat(50)}${pad}🌍`,
+        optedIn: true,
+      });
+      assert.strictEqual(
+        yield* service.contextDigest({ projectId }),
+        both + "\\u003c".repeat(50) + pad,
+      );
+      yield* service.profileSet({ projectId: null, text: "", optedIn: false });
+      assert.strictEqual(yield* service.contextDigest({ projectId: other }), "");
     }),
   );
 

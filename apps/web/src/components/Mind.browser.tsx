@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
     update: vi.fn(),
     add: vi.fn(),
     profileGet: vi.fn(),
+    profileSet: vi.fn(),
     projectSettingsGet: vi.fn(),
     projectSettingsSet: vi.fn(),
   },
@@ -111,6 +112,29 @@ async function mount() {
   );
   await expect.element(page.getByText("Project uses Bun", { exact: true })).toBeVisible();
 }
+
+it("saves shared preferences independently of the selected project", async () => {
+  state.projects = [{ id: memory.projectId, name: "Fixture project" }];
+  state.api.profileSet.mockImplementation(async (input) => ({
+    ...input,
+    updatedAt: new Date().toISOString(),
+  }));
+  await mount();
+  await page.getByText("Shared preferences across projects").click();
+  const toggle = page.getByRole("switch", { name: "Share across projects" });
+  await expect.element(toggle).not.toBeChecked();
+  await page.getByRole("textbox", { name: "Shared profile text" }).fill("Use short answers");
+  await toggle.click();
+  await page.getByRole("button", { name: "Save shared profile" }).click();
+  await vi.waitFor(() =>
+    expect(state.api.profileSet).toHaveBeenCalledWith({
+      projectId: null,
+      text: "Use short answers",
+      optedIn: true,
+    }),
+  );
+  expect(state.api.projectSettingsSet).not.toHaveBeenCalled();
+});
 
 it("toggles the selected project's memory without clearing its saved entries", async () => {
   state.projects = [{ id: memory.projectId, name: "Fixture project" }];

@@ -108,7 +108,7 @@ type MindRevisionDbRow = typeof MindRevisionDbRow.Type;
 
 // SQLite stores the opt-in flag as a 0/1 integer; converted in toProfile.
 const MindProfileDbRow = Schema.Struct({
-  projectId: ProjectId,
+  projectId: Schema.NullOr(ProjectId),
   text: Schema.String,
   optedIn: Schema.Number,
   updatedAt: IsoDateTime,
@@ -116,7 +116,7 @@ const MindProfileDbRow = Schema.Struct({
 type MindProfileDbRow = typeof MindProfileDbRow.Type;
 
 const MindProfileRevisionDbRow = Schema.Struct({
-  projectId: ProjectId,
+  projectId: Schema.NullOr(ProjectId),
   textHash: Schema.String,
   actor: Schema.String,
   createdAt: IsoDateTime,
@@ -922,18 +922,19 @@ const makeMindRepository = Effect.gen(function* () {
       Effect.mapError(toPersistenceSqlError("MindRepository.setProjectSettings:upsert")),
     );
 
+  // Empty strings cannot be ProjectIds. Only owner-written shared profiles use this key.
   const getProfileRow = SqlSchema.findOneOption({
     Request: GetMindProfileInput,
     Result: MindProfileDbRow,
     execute: ({ projectId }) =>
       sql`
         SELECT
-          project_id AS "projectId",
+          NULLIF(project_id, '') AS "projectId",
           text,
           opted_in AS "optedIn",
           updated_at AS "updatedAt"
         FROM mind_profiles
-        WHERE project_id = ${projectId}
+        WHERE project_id = ${projectId ?? ""}
       `,
   });
 
@@ -942,7 +943,7 @@ const makeMindRepository = Effect.gen(function* () {
     execute: ({ projectId, text, optedIn, updatedAt }) =>
       sql`
         INSERT INTO mind_profiles (project_id, text, opted_in, updated_at)
-        VALUES (${projectId}, ${text}, ${optedIn ? 1 : 0}, ${updatedAt})
+        VALUES (${projectId ?? ""}, ${text}, ${optedIn ? 1 : 0}, ${updatedAt})
         ON CONFLICT (project_id) DO UPDATE
         SET text = excluded.text,
             opted_in = excluded.opted_in,
@@ -955,7 +956,7 @@ const makeMindRepository = Effect.gen(function* () {
     execute: ({ projectId, textHash, actor, createdAt }) =>
       sql`
         INSERT INTO mind_profile_revisions (project_id, text_hash, actor, created_at)
-        VALUES (${projectId}, ${textHash}, ${encodeJournalActor(actor)}, ${createdAt})
+        VALUES (${projectId ?? ""}, ${textHash}, ${encodeJournalActor(actor)}, ${createdAt})
       `,
   });
 
@@ -965,12 +966,12 @@ const makeMindRepository = Effect.gen(function* () {
     execute: ({ projectId }) =>
       sql`
         SELECT
-          project_id AS "projectId",
+          NULLIF(project_id, '') AS "projectId",
           text_hash AS "textHash",
           actor,
           created_at AS "createdAt"
         FROM mind_profile_revisions
-        WHERE project_id = ${projectId}
+        WHERE project_id = ${projectId ?? ""}
         ORDER BY created_at ASC, id ASC
       `,
   });

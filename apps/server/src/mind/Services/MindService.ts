@@ -178,7 +178,7 @@ export interface MindHistoryRequest {
  * The recall digest consults this, never the memories table.
  */
 export interface MindProfileGetRequest {
-  readonly projectId: ProjectId;
+  readonly projectId: ProjectId | null;
 }
 
 /**
@@ -187,7 +187,7 @@ export interface MindProfileGetRequest {
  * requires trimmed 1–500 chars. Secret-shaped text is always rejected.
  */
 export interface MindProfileSetRequest {
-  readonly projectId: ProjectId;
+  readonly projectId: ProjectId | null;
   readonly text: string;
   readonly optedIn: boolean;
 }
