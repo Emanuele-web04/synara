@@ -7555,7 +7555,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         warmLaunch = undefined;
         return (slot.reaper ? Fiber.interrupt(slot.reaper) : Effect.void).pipe(Effect.as(slot));
       });
-    const discardWarmLaunch = (threadId?: ThreadId) =>
+    const drainWarmLaunch = (threadId?: ThreadId) =>
       takeWarmLaunch(threadId).pipe(
         Effect.flatMap((slot) => (slot ? discardLaunch(slot.threadId, slot.launch) : Effect.void)),
         Effect.uninterruptible,
@@ -7645,9 +7645,9 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         }),
       );
 
-    const releasePrewarmedSession: NonNullable<ClaudeAdapterShape["releasePrewarmedSession"]> = (
-      threadId,
-    ) => discardWarmLaunch(threadId).pipe(Effect.ignore);
+    // A draft release or failed start must preserve the caller's result. Failed
+    // teardown is logged and still owned for retry. Shutdown reports that failure.
+    const discardWarmLaunch = (threadId: ThreadId) => drainWarmLaunch(threadId).pipe(Effect.ignore);
 
     const startSessionUnlocked = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
@@ -10157,37 +10157,25 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         cached: false,
       } satisfies ProviderListSkillsResult);
 
-    const stopAll: ClaudeAdapterShape["stopAll"] = () =>
+    const drainSessions = (emitExitEvent: boolean) =>
       settleConcurrentTeardowns(
         [
           settleConcurrentTeardowns([...sessions.values()], (context) =>
-            stopSessionInternal(context, { emitExitEvent: true }),
+            stopSessionInternal(context, { emitExitEvent }),
           ),
           settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
             teardownFailedStartupProcess(threadId, owner),
           ),
           stopDiscoveries(),
-          discardWarmLaunch(),
+          drainWarmLaunch(),
           settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
         ],
         (teardown) => teardown,
       );
 
+    const stopAll: ClaudeAdapterShape["stopAll"] = () => drainSessions(true);
     yield* Effect.addFinalizer(() =>
-      settleConcurrentTeardowns(
-        [
-          settleConcurrentTeardowns([...sessions.values()], (context) =>
-            stopSessionInternal(context, { emitExitEvent: false }),
-          ),
-          settleConcurrentTeardowns([...failedStartupProcessOwners], ([threadId, owner]) =>
-            teardownFailedStartupProcess(threadId, owner),
-          ),
-          stopDiscoveries(),
-          discardWarmLaunch(),
-          settleConcurrentTeardowns([...retiringWarmProcesses], proveRetiringWarmProcess),
-        ],
-        (teardown) => teardown,
-      ).pipe(Effect.ignore, Effect.andThen(Queue.shutdown(runtimeEventQueue))),
+      drainSessions(false).pipe(Effect.ignore, Effect.andThen(Queue.shutdown(runtimeEventQueue))),
     );
 
     const composerCapabilities: ProviderComposerCapabilities = {
@@ -10292,7 +10280,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       },
       startSession,
       prewarmSession,
-      releasePrewarmedSession,
+      releasePrewarmedSession: discardWarmLaunch,
       didResumeSession,
       prepareSessionReplacement,
       getClaudeCacheObservation,
