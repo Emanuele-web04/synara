@@ -192,6 +192,66 @@ describe("SQLite persistence", () => {
     },
   );
 
+  it.each([
+    { runtime: "Bun", executable: "bun", legacyNode: false },
+    { runtime: "Node", executable: "node", legacyNode: false },
+    { runtime: "Node without the transaction getter", executable: "node", legacyNode: true },
+  ])(
+    "never reports an implicitly rolled back transaction as committed on $runtime",
+    async ({ executable, legacyNode }) => {
+      const dbPath = await makeDbPath();
+      const source = `
+      import assert from "node:assert/strict";
+      import { Effect } from "effect";
+      import * as SqlClient from "effect/unstable/sql/SqlClient";
+      const { layer } = await import(process.versions.bun
+        ? "@effect/sql-sqlite-bun/SqliteClient"
+        : ${JSON.stringify(new URL("../NodeSqliteClient.ts", import.meta.url).href)});
+      if (${legacyNode}) {
+        const { DatabaseSync } = await import("node:sqlite");
+        Object.defineProperty(DatabaseSync.prototype, "isTransaction", {
+          configurable: true,
+          get: () => undefined,
+        });
+      }
+
+      await Effect.runPromise(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql\x60CREATE TABLE commit_probe(id INTEGER PRIMARY KEY, payload BLOB)\x60;
+        const [{ page_count }] = yield* sql\x60PRAGMA page_count\x60;
+        yield* sql.unsafe("PRAGMA max_page_count = " + (page_count + 1));
+
+        // SQLite abandons the transaction on its own when the write cannot fit.
+        const failure = yield* sql.withTransaction(Effect.gen(function* () {
+          yield* sql\x60INSERT INTO commit_probe VALUES (1, x'01')\x60;
+          yield* sql\x60INSERT INTO commit_probe VALUES (2, zeroblob(1048576))\x60;
+        })).pipe(Effect.flip);
+        assert.equal(failure.cause.errcode ?? failure.cause.errno, 13);
+
+        // Rows come from different drivers, so compare ids rather than shapes.
+        const ids = (rows) => rows.map((row) => row.id);
+        // The abandoned transaction must not be reported as saved.
+        assert.deepEqual(ids(yield* sql\x60SELECT id FROM commit_probe\x60), []);
+
+        // Nor may its failure leak into the next transaction on this connection.
+        yield* sql.withTransaction(sql\x60INSERT INTO commit_probe VALUES (3, x'03')\x60);
+        assert.deepEqual(ids(yield* sql\x60SELECT id FROM commit_probe\x60), [3]);
+      }).pipe(Effect.provide(layer({ filename: process.argv[1] }))));
+    `;
+      await runProcess(executable, ["--input-type=module", "--eval", source, dbPath], {
+        timeoutMs: 10_000,
+      });
+      const reopened = new DatabaseSync(dbPath);
+      try {
+        expect(reopened.prepare("SELECT id FROM commit_probe ORDER BY id").all()).toEqual([
+          { id: 3 },
+        ]);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
+
   it.each([0, 1])(
     "reclaims legacy free space on close and preserves existing mode %s",
     async (mode) => {
