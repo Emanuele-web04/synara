@@ -2736,7 +2736,7 @@ describe("AgentGateway", () => {
         // program has no result, exactly as a direct call behaves.
         assert.equal(outcome.kind, "timeout");
         const cards = harness.dispatched.filter(
-          (command) =>
+          (command): command is Extract<OrchestrationCommand, { type: "thread.activity.append" }> =>
             command.type === "thread.activity.append" &&
             command.activity.kind === "approval.requested",
         );
