@@ -5,7 +5,18 @@ import { ProviderSessionRuntimeRepositoryLive } from "./persistence/Layers/Provi
 import http from "node:http";
 
 import type { ServerSettingsError } from "@synara/contracts";
-import { Effect, Exit, FileSystem, Layer, Path, Schema, Scope, ServiceMap } from "effect";
+import {
+  Cause,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Path,
+  Schema,
+  Scope,
+  ServiceMap,
+} from "effect";
 import { HttpRouter } from "effect/unstable/http";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -125,19 +136,62 @@ export class ServerLifecycleError extends Schema.TaggedErrorClass<ServerLifecycl
 export function closeServerRuntimePipeline(input: {
   readonly orchestrationEngine: Pick<OrchestrationEngineShape, "quiesce" | "drain" | "stop">;
   readonly providerService: Pick<ProviderServiceShape, "closeRuntimeEvents">;
+  readonly orchestrationReactor: Pick<OrchestrationReactorShape, "drainProviderCommands">;
   readonly managedAttachmentCleanup: Pick<ManagedAttachmentCleanupShape, "drain">;
   readonly subscriptionsScope: Scope.Closeable;
 }): Effect.Effect<void> {
-  return input.orchestrationEngine.quiesce.pipe(
-    // Drain already-admitted commands while every subscriber is live. Provider
-    // close then fences terminal runtime events into subscriber workers; scope
-    // close drains those workers before the engine accepts its final stop.
-    Effect.andThen(input.orchestrationEngine.drain),
-    Effect.andThen(input.providerService.closeRuntimeEvents),
-    Effect.andThen(Scope.close(input.subscriptionsScope, Exit.void)),
-    Effect.andThen(input.managedAttachmentCleanup.drain),
-    Effect.andThen(input.orchestrationEngine.stop),
-  );
+  return Effect.gen(function* () {
+    // Each owner still releases its resources if earlier teardown fails.
+    let failure: Cause.Cause<never> | undefined;
+    const settle = (operation: Effect.Effect<unknown>) =>
+      Effect.exit(operation).pipe(
+        Effect.map((exit) => {
+          if (Exit.isFailure(exit)) {
+            failure = failure ? Cause.combine(failure, exit.cause) : exit.cause;
+          }
+        }),
+      );
+    yield* settle(
+      input.orchestrationEngine.quiesce.pipe(Effect.andThen(input.orchestrationEngine.drain)),
+    );
+
+    // Bound the time spent draining provider commands across both passes. The
+    // provider can publish its last events during close, so reserve part of the
+    // drain budget for those events regardless of provider teardown time.
+    const drainBudgetMs = 2_000;
+    const beforeCloseLimitMs = 1_000;
+    const drainProviderCommands = (phase: "before-close" | "after-close", timeLimitMs: number) =>
+      input.orchestrationReactor.drainProviderCommands.pipe(
+        // Scope finalizers run uninterruptibly. The barrier is a cancellable
+        // wait on durable workers, which remain owned by subscriptionsScope.
+        Effect.interruptible,
+        Effect.timeoutOrElse({
+          duration: timeLimitMs,
+          onTimeout: () =>
+            Effect.logWarning("provider shutdown drain reached its deadline", { phase }),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("provider shutdown drain did not complete", { phase, cause }),
+        ),
+      );
+
+    const [beforeCloseElapsed] = yield* settle(
+      drainProviderCommands("before-close", beforeCloseLimitMs),
+    ).pipe(Effect.timed);
+    yield* settle(input.providerService.closeRuntimeEvents);
+    yield* settle(
+      drainProviderCommands(
+        "after-close",
+        drainBudgetMs - Math.min(Duration.toMillis(beforeCloseElapsed), beforeCloseLimitMs),
+      ),
+    );
+    yield* settle(
+      Scope.close(input.subscriptionsScope, failure ? Exit.failCause(failure) : Exit.void),
+    );
+    yield* settle(input.managedAttachmentCleanup.drain);
+    yield* settle(input.orchestrationEngine.stop);
+    if (failure) yield* Effect.failCause(failure);
+  }).pipe(Effect.uninterruptible);
 }
 
 /**
@@ -279,13 +333,21 @@ export const createEffectServer = Effect.fn(function* (
   yield* readiness.markHttpListening;
 
   const subscriptionsScope = yield* Scope.make("sequential");
+  let runtimePipelineStarted = false;
   yield* Effect.addFinalizer(() =>
-    closeServerRuntimePipeline({
-      orchestrationEngine,
-      providerService,
-      managedAttachmentCleanup,
-      subscriptionsScope,
-    }),
+    Effect.suspend(() =>
+      closeServerRuntimePipeline({
+        orchestrationEngine,
+        providerService,
+        orchestrationReactor: {
+          drainProviderCommands: runtimePipelineStarted
+            ? orchestrationReactor.drainProviderCommands
+            : Effect.void,
+        },
+        managedAttachmentCleanup,
+        subscriptionsScope,
+      }),
+    ),
   );
   const previousResumeRecord = yield* readPendingQuitResumeRecord(config.quitResumeStatePath);
   let inMemoryCrashResume: QuitResumeRecordRead = { kind: "absent" };
@@ -325,6 +387,7 @@ export const createEffectServer = Effect.fn(function* (
     ],
     subscriptionsScope,
   });
+  runtimePipelineStarted = true;
   yield* readiness.markOrchestrationSubscriptionsReady;
   yield* readiness.markTerminalSubscriptionsReady;
   yield* recoverGitHandoffOperations((command) => orchestrationEngine.dispatch(command)).pipe(

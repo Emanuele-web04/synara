@@ -11,6 +11,7 @@ import type { ServerProviderUsageLimit } from "@synara/contracts";
 
 import { runAntigravityHelperProcess } from "../../provider/antigravityCli";
 import { compareSemverVersions, parseGenericCliVersion } from "../../provider/providerMaintenance";
+import { providerUsageReadSignal } from "../http";
 import {
   asRecord,
   asString,
@@ -97,6 +98,7 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
         SOURCE,
         "Could not read limits from Antigravity. Check that the Antigravity CLI is installed and up to date.",
       );
+    const signal = providerUsageReadSignal();
     const binaryPath = ctx.antigravityBinaryPath?.trim() || "agy";
     const baseEnvironment = { HOME: ctx.homeDir, ...ctx.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
     let cwd: string | undefined;
@@ -106,6 +108,7 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
       const probe = await runAntigravityHelperProcess(binaryPath, ["--version"], {
         cwd,
         baseEnvironment,
+        signal,
         timeoutMs: VERSION_PROBE_TIMEOUT_MS,
       });
       const version = parseGenericCliVersion(probe.stdout + "\n" + probe.stderr);
@@ -138,6 +141,7 @@ export const antigravityUsageFetcher: ProviderUsageFetcher = {
         {
           cwd,
           baseEnvironment,
+          signal,
           timeoutMs: 12_000,
           stopOnStderr: SIGN_IN_PROMPT,
         },

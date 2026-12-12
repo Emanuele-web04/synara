@@ -62,6 +62,43 @@ export function matchesPersistedClaudeModel(
   return resolved === selectedModel;
 }
 
+// Each visible picker row resolves against the same immutable catalog. Index it
+// once, preserving the first matching row even when aliases and slugs overlap.
+const runtimeModelIndexes = new WeakMap<
+  ReadonlyArray<ProviderModelDescriptor>,
+  {
+    provider: ProviderKind;
+    exact: Map<string, number>;
+    cursorBase: Map<string, number>;
+  }
+>();
+
+function indexRuntimeModels(
+  provider: ProviderKind,
+  models: ReadonlyArray<ProviderModelDescriptor>,
+) {
+  const cached = runtimeModelIndexes.get(models);
+  if (cached?.provider === provider) return cached;
+  const exact = new Map<string, number>();
+  const cursorBase = new Map<string, number>();
+  for (let index = models.length - 1; index >= 0; index--) {
+    const candidate = models[index];
+    if (!candidate) continue;
+    const slug = normalizeModelSlug(candidate.slug, provider) ?? candidate.slug;
+    const resolved =
+      normalizeModelSlug(candidate.resolvedModel, provider) ?? candidate.resolvedModel;
+    exact.set(slug, index);
+    if (resolved) exact.set(resolved, index);
+    if (provider === "cursor") {
+      const base = normalizeCursorModelVariantBaseId(slug);
+      if (base) cursorBase.set(base, index);
+    }
+  }
+  const result = { provider, exact, cursorBase };
+  runtimeModelIndexes.set(models, result);
+  return result;
+}
+
 // Matches the selected model to its runtime descriptor after provider-specific normalization.
 export function resolveRuntimeModelDescriptor(input: {
   provider: ProviderKind;
@@ -78,19 +115,13 @@ export function resolveRuntimeModelDescriptor(input: {
     return undefined;
   }
 
-  const exactMatch = runtimeModels.find((candidate) => {
-    const normalizedCandidate = normalizeModelSlug(candidate.slug, provider) ?? candidate.slug;
-    const normalizedResolvedModel =
-      normalizeModelSlug(candidate.resolvedModel, provider) ?? candidate.resolvedModel;
-    if (normalizedCandidate === normalizedModel || normalizedResolvedModel === normalizedModel) {
-      return true;
-    }
-    return (
-      provider === "cursor" &&
-      normalizeCursorModelVariantBaseId(normalizedCandidate) ===
-        normalizeCursorModelVariantBaseId(normalizedModel)
-    );
-  });
+  const { exact, cursorBase } = indexRuntimeModels(provider, runtimeModels);
+  let index = exact.get(normalizedModel) ?? runtimeModels.length;
+  if (provider === "cursor") {
+    const base = normalizeCursorModelVariantBaseId(normalizedModel);
+    if (base) index = Math.min(index, cursorBase.get(base) ?? runtimeModels.length);
+  }
+  const exactMatch = runtimeModels[index];
   if (exactMatch || provider !== "claudeAgent" || getClaudeContextWindowSuffix(model)) {
     return exactMatch;
   }

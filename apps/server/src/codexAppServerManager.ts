@@ -1277,6 +1277,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   private readonly sessions = new Map<ThreadId, CodexSessionContext>();
   private readonly previouslyBoundThreadIds = new Set<ThreadId>();
   private readonly discoverySessions = new Map<string, CodexSessionContext>();
+  private discoveryShutdown = new AbortController();
   private readonly discoverySessionStartups = new Map<string, Promise<CodexSessionContext>>();
   private readonly discoverySessionIdleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private voiceAuthCache:
@@ -3560,6 +3561,8 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   }
 
   async stopAll(): Promise<void> {
+    this.discoveryShutdown.abort();
+    this.discoveryShutdown = new AbortController();
     const discoveryKeys = new Set([
       ...this.discoverySessions.keys(),
       ...this.discoverySessionStartups.keys(),
@@ -4073,6 +4076,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     codexOptions?: CodexDiscoveryOptions,
     expectedAuthFingerprint?: string,
   ): Promise<CodexSessionContext> {
+    const { signal } = this.discoveryShutdown;
     const normalizedCwd = cwd.trim() || process.cwd();
     const normalizedCodexOptions = normalizeCodexDiscoveryOptions(codexOptions);
     const authFingerprint =
@@ -4087,6 +4091,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         await this.stopDiscoverySession(existingKey);
       }
     }
+    signal.throwIfAborted();
     const startup = this.discoverySessionStartups.get(discoveryKey);
     if (startup) {
       return startup;
@@ -4125,6 +4130,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     normalizedCodexOptions: CodexDiscoveryOptions | undefined,
     expectedAuthFingerprint: string,
   ): Promise<CodexSessionContext> {
+    const { signal } = this.discoveryShutdown;
     const existing = this.discoverySessions.get(discoveryKey);
     if (existing) {
       await this.stopDiscoverySession(discoveryKey);
@@ -4153,7 +4159,9 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
         ? { environment: normalizedCodexOptions.environment }
         : {}),
     });
+    signal.throwIfAborted();
     const processLaunch = await this.buildSessionProcessEnv(normalizedCodexOptions, undefined);
+    signal.throwIfAborted();
     const launchAuthFingerprint = processLaunch.authFingerprint;
     if (launchAuthFingerprint !== expectedAuthFingerprint) {
       throw new Error("Codex authentication changed before discovery launch; retry the request.");

@@ -7,7 +7,6 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ThreadId,
   WS_STREAM_LIMITS,
-  type ProjectId,
   type OrchestrationEvent,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamEvent,
@@ -54,7 +53,7 @@ import { useOnboarding } from "../onboarding/useOnboarding";
 import { RemoteAnnouncementDialog } from "../remoteAnnouncements/RemoteAnnouncementDialog";
 import { ProductAnalyticsAnnouncement } from "../components/ProductAnalyticsAnnouncement";
 import { useProjectImportDialogStore } from "../projectImport/projectImportDialogStore";
-import { FeatureTourDialog } from "../components/FeatureTourDialog";
+import { useFeatureTourStore } from "../featureTour/store";
 import { SafariAccessOnboarding } from "../components/SafariAccessOnboarding";
 import { NewThreadDefaultsSyncCoordinator } from "../components/NewThreadDefaultsSyncCoordinator";
 import { AgentCursorDesktopSync } from "../components/settings/agentCursorDesktopSync";
@@ -229,7 +228,7 @@ import { useProviderStatusRefresh } from "../hooks/useProviderStatusRefresh";
 import { resolveSplitViewThreadIds, selectSplitView, useSplitViewStore } from "../splitViewStore";
 import { useProjectAgentSummariesStore } from "../components/chat/project/useProjectAgentSummaries";
 import { collectGroupProjectIds } from "../lib/groupProjects";
-import { resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
+import { chatDraftProjects, resolveChatIndexRestoreRoute } from "./-chatIndexRoute.logic";
 import { useRightDockStore } from "../rightDockStore";
 import {
   canvasDockHostId,
@@ -475,7 +474,7 @@ function RootRouteView() {
                   on request from Settings; feature launches do not pop sheets.
                   Remote notices come only from the published announcement feed. */}
               <SafariAccessOnboarding />
-              <FeatureTourDialog />
+              <GlobalFeatureTourDialog />
               <GlobalOnboardingDialog />
               <ProductAnalyticsAnnouncement />
               <RemoteAnnouncementDialog />
@@ -1064,6 +1063,24 @@ function GlobalOnboardingDialog() {
   );
 }
 
+const FeatureTourDialog = lazy(() =>
+  import("../components/FeatureTourDialog").then((module) => ({
+    default: module.FeatureTourDialog,
+  })),
+);
+
+function GlobalFeatureTourDialog() {
+  const replay = useFeatureTourStore((state) => state.replay);
+  const [hasOpened, setHasOpened] = useState(false);
+  if (replay && !hasOpened) setHasOpened(true);
+  if (!hasOpened) return null;
+  return (
+    <Suspense fallback={null}>
+      <FeatureTourDialog />
+    </Suspense>
+  );
+}
+
 const ProjectImportDialog = lazy(() =>
   import("../projectImport/ProjectImportDialog").then((module) => ({
     default: module.ProjectImportDialog,
@@ -1470,8 +1487,12 @@ function EventRouter() {
   // alive once hydrated (if the thread exists in the shell snapshot) avoids a
   // drop/resubscribe flicker in the single tick before `RestoreOrCreateChatRoute`
   // navigates to `/$threadId`.
+  const isSpaceLanding = useSearch({
+    strict: false,
+    select: (search) => typeof search.space === "string" && search.space.length > 0,
+  });
   const speculativeRestoredThreadId = useMemo(() => {
-    if (pathname !== "/" || hostThreadIds.length > 0) {
+    if (pathname !== "/" || isSpaceLanding || hostThreadIds.length > 0) {
       return null;
     }
     const rememberedThreadId = readSidebarUiState().lastThreadRoute?.threadId?.trim();
@@ -1483,7 +1504,7 @@ function EventRouter() {
       return null;
     }
     return threadId;
-  }, [hostThreadIds.length, pathname, serverThreadIdSet, threadsHydrated]);
+  }, [hostThreadIds.length, isSpaceLanding, pathname, serverThreadIdSet, threadsHydrated]);
   const effectiveVisibleThreadIds = useMemo(
     () =>
       speculativeRestoredThreadId
@@ -1492,16 +1513,17 @@ function EventRouter() {
     [speculativeRestoredThreadId, visibleThreadIds],
   );
   const sidebarThreadSummaryById = useStore((store) => store.sidebarThreadSummaryById);
+  // Only visible and retained threads participate in the lease decision.
+  // Streaming updates replace the summary index even for a single row.
   const sidechatThreadIdSet = useMemo(
     () =>
       new Set(
-        serverThreadIds.filter((threadId) =>
+        [...visibleThreadIds, ...retainedThreadIds].filter((threadId) =>
           isSidechatThread(sidebarThreadSummaryById[threadId] ?? {}),
         ),
       ),
-    [serverThreadIds, sidebarThreadSummaryById],
+    [visibleThreadIds, retainedThreadIds, sidebarThreadSummaryById],
   );
-  const sidechatThreadIdSetRef = useRef(sidechatThreadIdSet);
   const currentVisibleThreadIdsRef = useRef(visibleThreadIds);
   const nextRetainableVisibleThreadIds = useMemo(
     () =>
@@ -1559,11 +1581,10 @@ function EventRouter() {
     pathnameRef.current = pathname;
     visibleThreadIdsRef.current = subscribedThreadIds;
     currentVisibleThreadIdsRef.current = visibleThreadIds;
-    sidechatThreadIdSetRef.current = sidechatThreadIdSet;
     // Retention must know what is on screen: an evicted visible thread keeps its
     // shell row and renders as an empty conversation until a snapshot lands.
     setVisibleThreadDetailIds(visibleThreadIds);
-  }, [pathname, sidechatThreadIdSet, subscribedThreadIds, visibleThreadIds]);
+  }, [pathname, subscribedThreadIds, visibleThreadIds]);
 
   // Every viewed saved thread enters the bounded 15-minute LRU cache while
   // visible so switching away releases its refCount to 0 without immediately
@@ -2750,9 +2771,10 @@ function EventRouter() {
         }
         const nextIds = resolveThreadDetailSubscriptionLeaseIds({
           visibleThreadIds: [candidateId, ...currentVisibleThreadIdsRef.current],
-          retainedThreadIds: getRetainedThreadDetailIdsSnapshot(),
+          retainedThreadIds: getRetainedThreadDetailIdsSnapshot().filter(
+            (id) => !isSidechatThread(state.sidebarThreadSummaryById[id] ?? {}),
+          ),
           serverThreadIds: new Set(state.threadIds ?? EMPTY_THREAD_IDS),
-          retentionExcludedThreadIds: sidechatThreadIdSetRef.current,
         });
         void enqueueThreadSubscriptionReconcile(nextIds);
       },
@@ -2788,22 +2810,10 @@ function EventRouter() {
           ) {
             const workspacePaths = useWorkspacePathsStore.getState();
             const groupProjectIds = collectGroupProjectIds(storeState.projects, workspacePaths);
-            const draftProjectIdByThreadId = new Map<string, ProjectId>();
-            for (const [draftThreadId, draft] of Object.entries(
-              useComposerDraftStore.getState().draftThreadsByThreadId,
-            )) {
-              if (draft.entryPoint === "chat" && draft.promotedTo === undefined) {
-                draftProjectIdByThreadId.set(draftThreadId, draft.projectId);
-              }
-            }
+            const splitId = lastThreadRoute.splitViewId;
             const availableSplitViewIds = new Set(
-              Object.keys(splitViewState.splitViewsById).filter(
-                (splitViewId) => splitViewState.splitViewsById[splitViewId],
-              ),
+              splitId && splitViewState.splitViewsById[splitId] ? [splitId] : [],
             );
-            const rememberedSplitView = lastThreadRoute.splitViewId
-              ? splitViewState.splitViewsById[lastThreadRoute.splitViewId]
-              : undefined;
             const restorableRoute = resolveChatIndexRestoreRoute({
               lastThreadRoute,
               availableSplitViewIds,
@@ -2811,10 +2821,10 @@ function EventRouter() {
               sidebarThreadSummaryById: storeState.sidebarThreadSummaryById,
               groupProjectIds,
               summariesByProjectId: useProjectAgentSummariesStore.getState().summariesByProjectId,
-              draftProjectIdByThreadId,
-              rememberedSplitViewThreadIds: rememberedSplitView
-                ? resolveSplitViewThreadIds(rememberedSplitView)
-                : undefined,
+              draftProjectIdByThreadId: chatDraftProjects(
+                useComposerDraftStore.getState().draftThreadsByThreadId,
+              ),
+              rememberedSplitViewThreadIds: undefined,
               landingSpace: null,
             });
             if (restorableRoute) {

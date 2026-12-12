@@ -525,16 +525,16 @@ const makeServerProgram = (input: CliInput) =>
     // Usage snapshots read local archives, and live usage reads call the provider, in
     // promises that no request owns. Stop them on shutdown, and refuse new ones from then
     // on, so they do not hold the process open after the server has closed.
+    const stopUsage = Effect.sync(() => {
+      stopProviderUsageScans();
+      stopProviderUsageReads();
+    });
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         resumeProviderUsageScans();
         resumeProviderUsageReads();
       }),
-      () =>
-        Effect.sync(() => {
-          stopProviderUsageScans();
-          stopProviderUsageReads();
-        }),
+      () => stopUsage,
     );
 
     if (!config.devUrl && !config.staticDir) {
@@ -782,7 +782,9 @@ const makeServerProgram = (input: CliInput) =>
       );
     }
 
-    return yield* stopSignal;
+    // Cancel read-only work alongside the provider drain. The scope finalizer
+    // also covers a startup failure before we reach the stop signal.
+    return yield* stopSignal.pipe(Effect.ensuring(stopUsage));
   }).pipe(Effect.scoped, Effect.provide(LayerLive(input)));
 
 /**

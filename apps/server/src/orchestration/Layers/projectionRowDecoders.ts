@@ -2,10 +2,11 @@
 // Purpose: Zero-allocation fast-path SQLite row decoders for hot projection snapshot queries.
 // Layer: Server orchestration persistence query optimization
 // Exports: tryDecodeProjectionThreadShellRowFast, tryDecodeProjectionThreadRowFast,
-//          tryDecodeThreadLatestReplyRowFast, decodeRowsWithSchemaFallback
+//          tryDecodeThreadActivityRowFast, tryDecodeThreadLatestReplyRowFast, decodeRowsWithSchemaFallback
 // Depends on: @synara/contracts, effect, pullRequestLinksColumn
 
 import {
+  OrchestrationThreadActivity,
   OrchestrationThreadPullRequest,
   PendingClaudeCacheReview,
   THREAD_GOAL_MAX_CHARS,
@@ -385,6 +386,58 @@ export function tryDecodeProjectionThreadRowFast(
   base.pinnedMessages = pinnedMessages;
   base.goalAchievements = goalAchievements;
   return base;
+}
+
+const isActivityTone = Schema.is(OrchestrationThreadActivity.fields.tone);
+const isActivityPayload = Schema.is(OrchestrationThreadActivity.fields.payload);
+
+// The thread-detail query returns up to thousands of these rows per open.
+// Use the same contract checks for tone and JSON as the activity schema.
+export function tryDecodeThreadActivityRowFast(raw: unknown) {
+  if (raw === null || typeof raw !== "object") return FAST_DECODE_FALLBACK;
+  const row = raw as Record<string, unknown>;
+  const activityId = asTrimmedNonEmpty(row.activityId);
+  const threadId = asTrimmedNonEmpty(row.threadId);
+  const turnId = asNullableTrimmedNonEmpty(row.turnId);
+  const kind = asTrimmedNonEmpty(row.kind);
+  const summary = asTrimmedNonEmpty(row.summary);
+  const sequence = asNullableNonNegativeInt(row.sequence);
+  if (
+    activityId === FAST_DECODE_FALLBACK ||
+    threadId === FAST_DECODE_FALLBACK ||
+    turnId === FAST_DECODE_FALLBACK ||
+    row.turnId === undefined ||
+    kind === FAST_DECODE_FALLBACK ||
+    summary === FAST_DECODE_FALLBACK ||
+    sequence === FAST_DECODE_FALLBACK ||
+    row.sequence === undefined ||
+    !Number.isSafeInteger(sequence ?? 0) ||
+    typeof row.createdAt !== "string" ||
+    (row.sequenceSource !== null && row.sequenceSource !== "orchestration") ||
+    typeof row.payload !== "string" ||
+    !isActivityTone(row.tone)
+  ) {
+    return FAST_DECODE_FALLBACK;
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload);
+  } catch {
+    return FAST_DECODE_FALLBACK;
+  }
+  if (!isActivityPayload(payload)) return FAST_DECODE_FALLBACK;
+  return {
+    activityId,
+    threadId,
+    turnId,
+    tone: row.tone,
+    kind,
+    summary,
+    payload,
+    sequence,
+    sequenceSource: row.sequenceSource,
+    createdAt: row.createdAt,
+  };
 }
 
 export function tryDecodeThreadLatestReplyRowFast(raw: unknown): FastResult<{

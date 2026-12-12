@@ -35,6 +35,9 @@ export const makeOrchestrationReactor = Effect.gen(function* () {
   return {
     start,
     reconcileSettledOpenTurns: providerRuntimeIngestion.reconcileSettledOpenTurns,
+    drainProviderCommands: providerRuntimeIngestion.drain.pipe(
+      Effect.andThen(providerCommandReactor.drain),
+    ),
   } satisfies OrchestrationReactorShape;
 });
 

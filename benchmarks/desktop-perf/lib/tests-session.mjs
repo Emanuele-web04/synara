@@ -150,6 +150,7 @@ export async function measureIdle({ build, home, settleSeconds = 45, windowSecon
   }
   session.close();
   record.quit = await quitDesktop(app);
+  record.failed ??= record.quit.failed;
   return record;
 }
 
@@ -368,6 +369,7 @@ export async function measureSwitching({ build, home }) {
   }
   session.close();
   record.quit = await quitDesktop(app);
+  record.failed ??= record.quit.failed;
   return record;
 }
 
@@ -417,6 +419,7 @@ export async function measureLongChat({ build, home }) {
   }
   session.close();
   record.quit = await quitDesktop(app);
+  record.failed ??= record.quit.failed;
   return record;
 }
 
@@ -597,5 +600,6 @@ export async function measureLoad({ build, home, threads = 3, timeoutSeconds = 2
   };
   session.close();
   record.quit = await quitDesktop(app);
+  record.failed ??= record.quit.failed;
   return record;
 }
