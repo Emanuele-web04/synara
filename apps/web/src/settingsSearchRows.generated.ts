@@ -307,6 +307,12 @@ export const GENERATED_SETTINGS_SEARCH_ROWS: readonly GeneratedSettingsSearchRow
     description: "settings:afterAReplyFinishesShowAPredictedNextMessage",
   },
   {
+    target: "setting-sync-imported-transcripts",
+    section: "behavior",
+    title: "settings:syncImportedTranscripts",
+    description: "settings:syncImportedTranscriptsDescription",
+  },
+  {
     target: "setting-inbox-chat-recaps",
     section: "behavior",
     title: "settings:inboxChatRecaps",
