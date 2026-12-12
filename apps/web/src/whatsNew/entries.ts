@@ -22,6 +22,50 @@ import type { WhatsNewEntry } from "./logic";
 
 export const WHATS_NEW_ENTRIES: readonly WhatsNewEntry[] = [
   {
+    version: "2.1.0",
+    date: "Dec 12",
+    features: [
+      {
+        id: "mates-keep-you-posted",
+        title: "Mates keep you posted",
+        description:
+          "Mates send a short line before each step, recap their own finished tasks, and hand work to each other as messages. Notifications show the mate's name and mascot.",
+        details:
+          "Pick a mate's model in its chat. When a task ends with a pull request, the mate asks before merging. Stopped work stays quiet. Mates are in Beta and require Synara Alto on Stable.",
+      },
+      {
+        id: "quit",
+        title: "Quit without the extra question",
+        description:
+          "Synara quits right away when nothing is running and asks only while chats run, offering to resume them on the next launch.",
+        details:
+          "Check Quit without asking to stop the question, and turn it back on with Ask before quitting in Settings → Advanced.",
+      },
+      {
+        id: "shortcuts",
+        title: "Faster layout shortcuts",
+        description:
+          "⌘S toggles the sidebar, and ⌘⌥J opens a terminal beside the chat. On Windows and Linux, use Ctrl+S and Ctrl+Alt+J.",
+        details:
+          "The code editor still saves with ⌘S while it has focus. Bind Toggle right dock in Settings → Keyboard shortcuts.",
+      },
+      {
+        id: "antigravity",
+        title: "Easier Antigravity sign-in and real usage",
+        description:
+          "Adding an Antigravity account no longer ends on Google's Error 404 page, and Analytics counts Antigravity tokens from its own records.",
+      },
+      {
+        id: "lighter",
+        title: "Lighter when idle",
+        description:
+          "Synara returns unused memory once it is idle, wakes the backend less often, and starts faster before a database upgrade on macOS.",
+        details:
+          "Idle provider processes now stop after 90 seconds, so the next message in an idle chat may start one again.",
+      },
+    ],
+  },
+  {
     version: "2.0.0",
     date: "Dec 10",
     features: [
