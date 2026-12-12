@@ -15,6 +15,192 @@ export type { ChangelogEntry, ChangelogFeature } from "@synara/shared/releaseHis
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
   {
+    version: "2.1.0",
+    date: "Dec 12",
+    features: [
+      {
+        id: "stay-in-the-conversation-while",
+        title: "Stay in the conversation while Mates work",
+        description:
+          "A Mate can send short updates before starting a task, asking a teammate or setting a watch. When its task ends, look in the same chat for the branch, pull request and checks it ran.",
+      },
+      {
+        id: "pick-an-engine-once",
+        title: "Pick an engine once",
+        description:
+          "Choose a provider and model from an idle Mate chat. The choice carries over to future sessions and scheduled check-ins. If saving fails, the chat tells you.",
+      },
+      {
+        id: "follow-a-handoff-in-either",
+        title: "Follow a handoff in either chat",
+        description:
+          "The receiving Mate gets a message with the brief and runs its own tasks. The sender shows who took the work and summarizes the outcome without repeating the other conversation.",
+      },
+      {
+        id: "review-a-pull-request-in",
+        title: "Review a pull request in chat",
+        description:
+          "A finished task can ask whether to merge its PR. Choose Yes, merge to approve that exact revision or Not now to dismiss the request. GitHub restrictions and any enabled merge proof still apply.",
+      },
+      {
+        id: "watch-for-changes-and-share",
+        title: "Watch for changes and share project notes",
+        description:
+          "Mates can watch PR checks, a branch tip or a URL and wake when the result changes. They can capture project facts from new messages and share notes across the team.",
+      },
+      {
+        id: "know-which-mate-needs-you",
+        title: "Know which Mate needs you",
+        description:
+          "Notifications identify the sender. A late result from a superseded turn stays quiet, and stopping work no longer produces a success recap. Working mascots glance around while keeping their heads still.",
+      },
+      {
+        id: "start-a-hub-in-one",
+        title: "Start a Hub in one step",
+        description:
+          "Retry an interrupted setup and open the coordinator chat directly. Activity brings decisions, workers and tasks together. Context keeps the Library, memory and linked repositories in one place.",
+      },
+      {
+        id: "switch-hubs-without-losing-your",
+        title: "Switch Hubs without losing your place",
+        description:
+          "Late responses no longer replace the current Hub or a newer document revision. Search the Library one page at a time. Restoring a Hub leaves chats you had already archived alone.",
+      },
+      {
+        id: "pair-a-phone-with-a",
+        title: "Pair a phone with a headless host",
+        description:
+          "Run synara remote code on a linked server to get a single-use code and a terminal QR code. The CLI waits for the device and prints approval instructions when needed. Headless Linux is in early access.",
+      },
+      {
+        id: "manage-connectors-from-a-paired",
+        title: "Manage connectors from a paired device",
+        description:
+          "On a compatible iPhone or iPad, add a remote connector by URL or from the catalog, reconnect it or remove it. This requires a loopback sign-in redirect. Servers without sign-in connect immediately without desktop confirmation. Stdio and proposals stay on the computer.",
+      },
+      {
+        id: "reconnect-after-a-network-interruption",
+        title: "Reconnect after a network interruption",
+        description:
+          "The host frees connection slots held by phones that stopped responding. Stream renewal keeps the old stream until a replacement is ready, and an abnormal disconnect can trigger a fresh connection.",
+      },
+      {
+        id: "type-an-ssh-destination-directly",
+        title: "Type an SSH destination directly",
+        description:
+          "Add Host accepts user@host and user@IPv4 alongside existing OpenSSH aliases. You can connect without creating an alias first.",
+      },
+      {
+        id: "steer-without-splitting-the-conversation",
+        title: "Steer without splitting the conversation",
+        description:
+          "Messages sent during a response stay with the live turn. Queued and steering messages appear once, including when a split pane changes width. Older saved conversations keep their original grouping.",
+      },
+      {
+        id: "fix-a-failed-prompt-in",
+        title: "Fix a failed prompt in place",
+        description:
+          "If a turn fails before producing output, edit and resend its original request. A completed conversation can also move to another provider while its old session restarts.",
+      },
+      {
+        id: "see-what-a-script-actually",
+        title: "See what a script actually called",
+        description:
+          "Code Mode shows the MCP tools invoked inside an execute step and updates them as work progresses. File chips ignore multiline tool output, and links containing several file URLs open the first target.",
+      },
+      {
+        id: "bring-a-terminal-beside-the",
+        title: "Bring a terminal beside the chat",
+        description:
+          "Press ⌘⌥J on macOS or Ctrl+Alt+J on Windows and Linux to open the right terminal or hide it again. Bind rightDock.toggle to reopen the last pane. Closing the final tab collapses the dock.",
+      },
+      {
+        id: "toggle-the-sidebar-with-s",
+        title: "Toggle the sidebar with ⌘S or Ctrl+S",
+        description:
+          "The editor still saves while its controls have focus. Windows and Linux terminals keep Ctrl+S for the shell. The model picker also closes reliably on Escape, navigation and outside clicks.",
+      },
+      {
+        id: "more-room-around-the-conversation",
+        title: "More room around the conversation",
+        description:
+          "Move the floating browser into the bottom corner beside the composer when space allows. The scrollbar appears on hover or scroll. Updated sidebar contrast and spacing separate work summaries from answers, and chat stays mounted as split view loads.",
+      },
+      {
+        id: "copy-designs-and-refresh-browser",
+        title: "Copy designs and refresh browser permissions",
+        description:
+          "Copy as PNG keeps the clipboard action tied to your click or shortcut. Refreshing browser sources clears stale consent so an earlier choice cannot carry into a different session.",
+      },
+      {
+        id: "sign-in-to-antigravity-and",
+        title: "Sign in to Antigravity and track usage",
+        description:
+          "Start Google sign-in from Synara. Account checks and agent launches use the same home. Analytics reads per-request token and model data from local conversations, including outside sessions in This Mac.",
+      },
+      {
+        id: "restore-codex-writing-tools",
+        title: "Restore Codex writing tools",
+        description:
+          "Titles, commit messages and other generated text work with the stricter configuration checks in Codex CLI 0.177.1. Agents can also rename their own chat.",
+      },
+      {
+        id: "recover-a-missing-claude-transcript",
+        title: "Recover a missing Claude transcript",
+        description:
+          "Synara checks for a missing local conversation before sending the next turn. Eligible Claude chats and writing helpers now identify Synara as their client while keeping the selected model, effort and approvals.",
+      },
+      {
+        id: "retry-a-failed-start-and",
+        title: "Retry a failed start and stop busy agents",
+        description:
+          "A failed provider start no longer permanently blocks the thread. OpenCode sends the main stop request alongside subagent requests on shared servers. Pi waits for its model list before deciding a model is unavailable.",
+      },
+      {
+        id: "more-predictable-git-operations",
+        title: "More predictable Git operations",
+        description:
+          "Pull avoids racing a separate upstream fetch. A failed Git check reports the error, and Synara recognizes a plain folder even when Git prints messages in another language.",
+      },
+      {
+        id: "less-repeated-work-in-long",
+        title: "Less repeated work in long chats",
+        description:
+          "Synara reuses completed transcript rows while the live response grows, limits retained detail and reuses unchanged workspace snapshots. Repairs and relevant session changes invalidate cached data.",
+      },
+      {
+        id: "release-memory-between-bursts-of",
+        title: "Release memory between bursts of work",
+        description:
+          "The desktop backend can return unused heap memory after activity settles. Smaller caches and less frequent idle polling reduce background work while keeping stall detection active.",
+      },
+      {
+        id: "start-safely-after-an-update",
+        title: "Start safely after an update",
+        description:
+          "On supported Macs, Synara can clone the database before migration and compress the backup later. If cloning is unsafe it uses the usual snapshot. Low disk space gets a clear explanation, and interrupted replay resumes where it stopped.",
+      },
+      {
+        id: "quit-with-a-clear-picture",
+        title: "Quit with a clear picture of active work",
+        description:
+          "Quit immediately when the local backend reports no active work. If new work starts before you confirm, the list refreshes. Background tasks are listed separately. Closing a Mac window keeps work running.",
+      },
+      {
+        id: "desktop-details-across-platforms",
+        title: "Desktop details across platforms",
+        description:
+          "macOS fullscreen gives the sidebar controls their space back. Voice recording follows the latest microphone choice. Hyprland window controls work through the compositor, and Linux terminals do less work during launch and resize.",
+      },
+      {
+        id: "more-reliable-tool-and-session",
+        title: "More reliable tool and session setup",
+        description:
+          "Computer Paste uses a schema compatible with stricter tool validators. Provider launches filter environment keys consistently across letter cases, and ACP session replay uses one clock to decide when loading has settled.",
+      },
+    ],
+  },
+  {
     version: "1.1.1-beta.1",
     date: "Nov 2",
     features: [
