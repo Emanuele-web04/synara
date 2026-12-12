@@ -479,3 +479,64 @@ describe("site guard", () => {
     TEST_TIMEOUT_MS,
   );
 });
+
+describe("file input and downloads", () => {
+  function temporary(prefix: string): string {
+    const directory = FS.mkdtempSync(Path.join(OS.tmpdir(), prefix));
+    runtime.directories.push(directory);
+    return directory;
+  }
+
+  it(
+    "refuses to attach a file from outside the thread's workspace",
+    async () => {
+      const { controller, browser } = await start();
+      const workspace = temporary("synara-workspace-");
+      const elsewhere = temporary("synara-elsewhere-");
+      FS.writeFileSync(Path.join(elsewhere, "secret.txt"), "secret");
+      const opened = await controller.open(
+        { url: "https://example.test/" },
+        { threadId: "thread-1" },
+      );
+      const before = browser.commands.length;
+      await expect(
+        controller.upload(
+          { tabId: opened.tabId, selector: "#attach", paths: [Path.join(elsewhere, "secret.txt")] },
+          { threadId: "thread-1", workspaceRoot: workspace },
+        ),
+      ).rejects.toMatchObject({ code: "BrowserActionFailed" });
+      const cdp = browser.commands
+        .slice(before)
+        .filter((command) => command.method === "debugger.sendCommand");
+      expect(cdp).toEqual([]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "reports a download into the thread's workspace without the page's URL",
+    async () => {
+      const { controller, browser } = await start();
+      const workspace = temporary("synara-workspace-");
+      const opened = await controller.open(
+        { url: "https://example.test/" },
+        { threadId: "thread-1" },
+      );
+      const file = Path.join(workspace, "downloads", "report.csv");
+      FS.mkdirSync(Path.dirname(file), { recursive: true });
+      FS.writeFileSync(file, "a,b");
+      browser.autoDownload = { name: "report.csv", path: file };
+      const clicked = await controller.click(
+        { tabId: opened.tabId, selector: "#next" },
+        { threadId: "thread-1", workspaceRoot: workspace },
+      );
+      expect(clicked.downloads).toEqual([
+        { name: "report.csv", state: "completed", bytes: 3, path: file },
+      ]);
+      // The download URL is never part of what the agent may see.
+      expect(JSON.stringify(clicked)).not.toContain("private-token");
+      expect(browser.downloadsArmed.size).toBe(0);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});

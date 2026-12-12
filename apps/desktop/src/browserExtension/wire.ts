@@ -119,6 +119,8 @@ export const EXTENSION_COMMANDS = [
   "tabs.list",
   "tabs.inspect",
   "tabs.keepOpen",
+  "downloads.arm",
+  "downloads.disarm",
   "pageStatus.set",
   "pageStatus.clear",
   "action.setBadge",

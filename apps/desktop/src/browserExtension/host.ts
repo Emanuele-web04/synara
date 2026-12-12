@@ -30,6 +30,8 @@ export interface BrowserExtensionExecuteInput {
   readonly name: string;
   readonly arguments: Record<string, unknown>;
   readonly threadId?: string;
+  /** Server-resolved workspace of the caller's thread: the only file attach root. */
+  readonly workspaceRoot?: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
 }
@@ -188,7 +190,10 @@ export class BrowserExtensionHost {
     if (!controller)
       throw new BrowserExtensionError("ExtensionNotConnected", "The relay did not start.");
     const args = input.arguments;
-    const context: BrowserExtensionContext = input.threadId ? { threadId: input.threadId } : {};
+    const context: BrowserExtensionContext = {
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+    };
     const work = (async (): Promise<unknown> => {
       switch (input.name) {
         case "synara_browser_status":
@@ -295,6 +300,20 @@ export class BrowserExtensionHost {
             "BrowserActionFailed",
             `Invalid arguments for ${input.name}.`,
             tabId,
+          );
+        }
+        case "synara_browser_upload_file": {
+          const paths = Array.isArray(args.paths)
+            ? args.paths.filter((path): path is string => typeof path === "string")
+            : [];
+          return await controller.upload(
+            {
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
+              paths,
+            },
+            context,
           );
         }
         case "synara_browser_click":

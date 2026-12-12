@@ -216,6 +216,35 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     openWorldHint: true,
     defaultTimeoutMs: 45_000,
   },
+  synara_browser_upload_file: {
+    title: "Attach a file to a form",
+    description: `Attach files this thread's workspace already holds to the page's file input. Paths must stay inside the workspace; anything else is refused. Never attach secrets without the person's explicit intent. ${SHARED_GUIDANCE}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: ACTION_TAB,
+        ref: {
+          type: "string",
+          description: "An element ref for the file input, from synara_browser_read.",
+        },
+        selector: {
+          type: "string",
+          description: "A CSS selector for the file input, when no ref fits.",
+        },
+        paths: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: 10,
+          description: "Workspace paths of the files to attach.",
+        },
+      },
+      required: ["tabId", "paths"],
+      additionalProperties: false,
+    },
+    openWorldHint: true,
+    defaultTimeoutMs: 45_000,
+  },
   synara_browser_screenshot: {
     title: "Screenshot the person's browser",
     description: `Capture an agent tab as a PNG. Defaults to the viewport. Choose only one of fullPage, ref, selector or clip. Use synara_browser_read for text. ${SHARED_GUIDANCE}`,
@@ -321,7 +350,11 @@ function failureReason(error: unknown): string {
 
 export function makeBrowserExtensionTools(
   host: BrowserAutomationHostShape,
-  options: { readonly refusal?: () => GatewayToolError | null } = {},
+  options: {
+    readonly refusal?: () => GatewayToolError | null;
+    /** The caller thread's workspace: where attachments come from and downloads land. */
+    readonly resolveWorkspaceRoot?: (context: ToolContext) => Effect.Effect<string | null>;
+  } = {},
 ): ReadonlyArray<ToolEntry> {
   const refusal = options.refusal ?? browserExtensionRefusal;
   return BROWSER_EXTENSION_TOOL_NAMES.map((name) => {
@@ -361,11 +394,15 @@ export function makeBrowserExtensionTools(
           if (Object.hasOwn(rawArguments, "tabId") && !Number.isSafeInteger(rawArguments.tabId)) {
             return mcpToolResultError("Use the integer tabId from synara_browser_status.");
           }
+          const workspaceRoot = options.resolveWorkspaceRoot
+            ? yield* options.resolveWorkspaceRoot(context)
+            : null;
           const call: BrowserExtensionHostCall = {
             sessionKey: context.callerSessionKey,
             threadId: ThreadId.makeUnsafe(context.callerThreadId),
             name,
             arguments: rawArguments,
+            ...(workspaceRoot === null ? {} : { workspaceRoot }),
             timeoutMs: doc.defaultTimeoutMs,
           };
           const result = yield* execute(call).pipe(

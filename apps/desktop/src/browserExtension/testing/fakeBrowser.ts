@@ -86,6 +86,9 @@ export class FakeBrowser {
   readonly attached = new Set<number>();
   /** Tabs a handoff released: the worker still refuses CDP on them. */
   readonly handedOff = new Set<number>();
+  readonly downloadsArmed = new Set<number>();
+  /** When set, the next trusted click produces this download, as a real page would. */
+  autoDownload: { name: string; path: string } | undefined;
   readonly overlayShown = new Set<number>();
   token: string | undefined;
   authenticated = false;
@@ -299,6 +302,7 @@ export class FakeBrowser {
           return { __error: "Debugger is not attached to the tab." };
         }
         const cdp = String(params.method ?? "");
+        const cdpParams = (params.params ?? {}) as Record<string, unknown>;
         await this.beforeCdp?.(cdp);
         // Mirrors the worker: a handed-off tab answers no CDP at all, including a
         // command the relay issued before the handoff began.
@@ -314,6 +318,15 @@ export class FakeBrowser {
           // The controller polls `document.readyState` while waiting for a load.
           if (expression.trim() === "document.readyState") return { result: { value: "complete" } };
           return { result: { value: PAGE } };
+        }
+        if (
+          cdp === "Input.dispatchMouseEvent" &&
+          cdpParams.type === "mouseReleased" &&
+          this.autoDownload
+        ) {
+          const file = this.autoDownload;
+          this.autoDownload = undefined;
+          this.startDownload(tabId, file);
         }
         if (cdp === "Page.captureScreenshot") {
           return { data: Buffer.from("fake-png", "utf8").toString("base64") };
@@ -343,6 +356,12 @@ export class FakeBrowser {
           this.emit("tabs.removed", { tabId });
         }
         return {};
+      case "downloads.arm":
+        if (tabId !== undefined) this.downloadsArmed.add(tabId);
+        return {};
+      case "downloads.disarm":
+        if (tabId !== undefined) this.downloadsArmed.delete(tabId);
+        return {};
       case "pageStatus.set":
         // A terminal card is a notice, not a live request: only `waiting` holds an overlay.
         if (tabId !== undefined) {
@@ -357,6 +376,28 @@ export class FakeBrowser {
       default:
         return {};
     }
+  }
+
+  /** Emits the two download events Chrome sends for one finished file. */
+  startDownload(tabId: number, file: { name: string; path: string; bytes?: number }): void {
+    if (!this.downloadsArmed.has(tabId)) return;
+    const guid = `guid-${this.nextTabId}-${file.name}`;
+    this.emit("debugger.event", {
+      tabId,
+      method: "Browser.downloadWillBegin",
+      params: { guid, url: "https://example.test/private-token", suggestedFilename: file.name },
+    });
+    this.emit("debugger.event", {
+      tabId,
+      method: "Browser.downloadProgress",
+      params: {
+        guid,
+        state: "completed",
+        receivedBytes: file.bytes ?? 12,
+        totalBytes: file.bytes ?? 12,
+        filePath: file.path,
+      },
+    });
   }
 
   call(method: string, params?: Record<string, unknown>): Promise<unknown> {

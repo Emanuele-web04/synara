@@ -431,6 +431,26 @@ async function run(
       saveTabs();
       return { keepOpen: keepOpenTabs.has(tabId) };
     }
+    case "downloads.arm": {
+      const tabId = numberParam(params, "tabId");
+      const directory = stringParam(params, "directory");
+      if (handedOffTabs.has(tabId)) throw new Error("The tab is with the person.");
+      // Downloads this tab starts land in the thread's workspace, not the person's
+      // own Downloads folder, and Chrome reports their progress back over the relay.
+      await chrome.debugger.sendCommand({ tabId }, "Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: directory,
+        eventsEnabled: true,
+      });
+      return {};
+    }
+    case "downloads.disarm": {
+      const tabId = numberParam(params, "tabId");
+      await chrome.debugger
+        .sendCommand({ tabId }, "Browser.setDownloadBehavior", { behavior: "default" })
+        .catch(() => undefined);
+      return {};
+    }
     case "tabs.inspect": {
       const tabId = numberParam(params, "tabId");
       const tab = await chrome.tabs.get(tabId);

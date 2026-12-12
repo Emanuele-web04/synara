@@ -544,6 +544,89 @@ export async function typeInto(
   return { ...page, value: result.value ?? "" };
 }
 
+/**
+ * Attaches already-granted files to one `input[type=file]`. The field is resolved
+ * in the isolated world, handed to Chrome by object id, and read back: the call
+ * reports what the page actually holds, never what was merely requested.
+ */
+export async function uploadFiles(
+  link: CdpLink,
+  tabId: number,
+  target: ElementTarget,
+  files: readonly string[],
+): Promise<{ names: readonly string[] }> {
+  if (files.length === 0) throw new Error("Cannot attach: no files were given.");
+  const contextId = await elementContext(link, tabId);
+  const check = await evaluate<{ error?: string; file?: boolean }>(
+    link,
+    tabId,
+    `(() => {
+      ${TARGET_SCRIPT(target)}
+      if (element.localName !== "input" || element.type !== "file")
+        return { error: "that is not a file input. Read the page and use the field the form attaches files to." };
+      if (!element.multiple && ${files.length} > 1)
+        return { error: "this file input accepts a single file." };
+      return { file: true };
+    })()`,
+    { contextId },
+  );
+  if (check.error) throw new Error(`Cannot attach: ${check.error}`);
+  const handle = await link
+    .sendCdp<{
+      result?: { objectId?: string };
+      exceptionDetails?: { text?: string; exception?: { description?: string } };
+    }>(tabId, "Runtime.evaluate", {
+      expression: `(() => {
+        ${TARGET_SCRIPT(target)}
+        return element;
+      })()`,
+      contextId,
+      returnByValue: false,
+      awaitPromise: true,
+      userGesture: true,
+    })
+    .catch((error: unknown) => {
+      throw cdpError("Runtime.evaluate", error);
+    });
+  if (handle.exceptionDetails) {
+    throw new Error(
+      `Cannot attach: ${
+        handle.exceptionDetails.exception?.description ??
+        handle.exceptionDetails.text ??
+        "the field could not be resolved"
+      }`.slice(0, 500),
+    );
+  }
+  const objectId = handle.result?.objectId;
+  if (objectId === undefined) throw new Error("Cannot attach: the field could not be resolved.");
+  try {
+    await link
+      .sendCdp(tabId, "Page.setFileInputFiles", { files: [...files], objectId })
+      .catch((error: unknown) => {
+        throw cdpError("Page.setFileInputFiles", error);
+      });
+  } finally {
+    await link.sendCdp(tabId, "Runtime.releaseObject", { objectId }).catch(() => undefined);
+  }
+  // A page that re-rendered between the two reads cannot report what it holds;
+  // say so instead of claiming the attachment succeeded.
+  const applied = await evaluate<{ error?: string; names?: string[] }>(
+    link,
+    tabId,
+    `(() => {
+      ${TARGET_SCRIPT(target)}
+      return { names: Array.from(element.files ?? []).map((file) => file.name) };
+    })()`,
+    { contextId },
+  );
+  if (applied.error) {
+    throw new Error(
+      `Attached, but the page changed before it could be read back: ${applied.error}`,
+    );
+  }
+  return { names: applied.names ?? [] };
+}
+
 export interface ScreenshotOptions {
   readonly fullPage?: boolean | undefined;
   readonly ref?: string | undefined;

@@ -583,6 +583,7 @@ export class BrowserHostPipeServer {
       throw new Error(`Unknown Synara Browser tool: ${name}`);
     }
     if (!this.extensionHost) throw new Error("Synara Browser is not available in this build.");
+    const workspaceRoot = asWorkspaceRoot(request?.workspace_root);
     if (client.threadId && client.threadId !== threadId) {
       throw new BrowserAutomationHostError({
         code: "BrowserTabScopeViolation",
@@ -602,6 +603,7 @@ export class BrowserHostPipeServer {
         arguments: requested ?? {},
         signal,
         threadId,
+        ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
         timeoutMs,
       });
     } catch (error) {

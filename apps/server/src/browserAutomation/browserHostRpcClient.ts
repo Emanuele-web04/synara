@@ -333,6 +333,7 @@ export interface BrowserHostExtensionCall {
   readonly threadId: ThreadId;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  readonly workspaceRoot?: string;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
 }
@@ -368,6 +369,7 @@ export async function callBrowserHostExtension(input: BrowserHostExtensionCall):
         thread_id: input.threadId,
         name: input.name,
         arguments: input.arguments,
+        ...(input.workspaceRoot === undefined ? {} : { workspace_root: input.workspaceRoot }),
         timeout_ms: budget,
       },
       budget,

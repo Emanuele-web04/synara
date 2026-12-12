@@ -20,6 +20,8 @@ export interface BrowserExtensionHostCall {
   readonly threadId: ThreadId;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  /** Server-resolved authenticated thread workspace. Never accepted from MCP arguments. */
+  readonly workspaceRoot?: string;
   readonly timeoutMs: number;
 }
 

@@ -17,6 +17,7 @@ export const BROWSER_EXTENSION_TOOL_NAMES = [
   "synara_browser_drag",
   "synara_browser_click",
   "synara_browser_type",
+  "synara_browser_upload_file",
   "synara_browser_screenshot",
   "synara_browser_handoff",
   "synara_browser_close",
