@@ -6,7 +6,9 @@ import type {
   ThreadId,
 } from "@synara/contracts";
 import { Data, Effect } from "effect";
+import { parseDevinResume } from "../provider/acp/DevinAcpSupport";
 import { readClaudeImportMessageDates } from "../provider/claudeProjectImport";
+import { readDevinImportHistory } from "../provider/devinProjectImport";
 import type { ProviderAdapterRegistryShape } from "../provider/Services/ProviderAdapterRegistry";
 import { readClaudeSessionMessagePageInEnvironment } from "../provider/claudeSessionStore";
 import { mapClaudeSessionMessages, mapCodexSnapshotMessages } from "./importedThreadMessages";
@@ -23,6 +25,7 @@ export const projectImportPromise = <A>(run: () => Promise<A>) =>
   });
 
 export function nativeImportId(provider: ProjectImportProvider, cursor: unknown): string | null {
+  if (provider === "devin") return parseDevinResume(cursor)?.sessionId ?? null;
   if (!cursor || typeof cursor !== "object") return null;
   const value =
     provider === "codex"
@@ -78,6 +81,17 @@ export function makeProjectImportHistoryReader(registry: ProviderAdapterRegistry
   return Effect.fn(function* (
     input: ReadProjectImportHistoryInput,
   ): Effect.fn.Return<ProjectImportHistoryPage, unknown> {
+    if (input.provider === "devin") {
+      // The store holds the whole conversation, so one page is complete.
+      const page = yield* projectImportPromise(() =>
+        readDevinImportHistory({
+          dbPath: input.sourceHome,
+          sessionId: input.nativeId,
+          importedAt: input.sourceCreatedAt,
+        }),
+      );
+      return { nextCursor: null, messages: orderOlderPage(page.messages, input.before) };
+    }
     if (input.provider === "claudeAgent") {
       const page = yield* projectImportPromise(async () => {
         // Read the independent fork, never the original conversation.

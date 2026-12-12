@@ -260,7 +260,7 @@ function sanitizedSelectedEnvironment(
 }
 
 function providerInstanceHomeScope(
-  driver: ProviderProcessEnvDriver,
+  driver: ProviderProcessEnvDriver | "devin",
   instanceId: string | undefined,
 ): string {
   const resolvedInstanceId = instanceId?.trim() || defaultInstanceIdForDriver(driver);
@@ -268,7 +268,7 @@ function providerInstanceHomeScope(
 }
 
 export function providerIsolatedHomePath(input: {
-  readonly driver: ProviderProcessEnvDriver;
+  readonly driver: ProviderProcessEnvDriver | "devin";
   readonly instanceId?: ProviderInstanceId | string | undefined;
   readonly homeDir?: string | undefined;
   readonly isolationRootDir?: string | undefined;

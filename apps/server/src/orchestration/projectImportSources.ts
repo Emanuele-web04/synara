@@ -1,5 +1,5 @@
 // FILE: projectImportSources.ts
-// Purpose: Resolve every Codex/Claude account (provider instance) into the local
+// Purpose: Resolve every supported account (provider instance) into the local
 //          storage project import scans, using the same account environment the
 //          runtime launches that account with.
 // Layer: Server orchestration (project import)
@@ -21,6 +21,7 @@ import {
 import { isWorkspaceRootWithin } from "@synara/shared/threadWorkspace";
 
 import { withoutInheritedCodexImportHome } from "../codexHomePaths";
+import { expandProviderAccountHomePath } from "../providerAccountHomePath";
 import {
   ambientClaudeConfigDir,
   claudeConfigDirForEnvironment,
@@ -28,6 +29,12 @@ import {
 } from "../provider/claudeSessionStore";
 import { canonicalImportPath, importPathIdentity } from "./projectImportPaths";
 import { resolveCodexProjectImportHome } from "../provider/codexProjectImport";
+import { devinStorePathForEnvironment } from "../provider/devinSessionHistory";
+import {
+  normalizeProviderProcessEnvironment,
+  providerHomeEnvironment,
+  providerIsolatedHomePath,
+} from "../provider/providerProcessEnv";
 
 export interface ProjectImportSource {
   readonly provider: ProjectImportProvider;
@@ -43,7 +50,7 @@ export interface ProjectImportSource {
   readonly providerOptions: ProviderStartOptions | undefined;
   /** Codex account home override; history lives in this (base) home. */
   readonly codexHomePath?: string;
-  /** Environment the account's Codex/Claude runtime is launched with. */
+  /** Account environment used to resolve the history store. */
   readonly environment: NodeJS.ProcessEnv;
   /**
    * Claude accounts whose config dir differs from the server process's own must
@@ -106,6 +113,40 @@ function projectImportSourceFor(paths: {
         environment: { ...withoutInheritedCodexImportHome(process.env), ...codex?.environment },
       };
       return codex?.homePath ? { ...source, codexHomePath: codex.homePath } : source;
+    }
+    if (instance.driver === "devin") {
+      const platform = process.platform;
+      const selected = normalizeProviderProcessEnvironment(
+        providerOptions?.devin?.environment ?? {},
+        platform,
+      );
+      const selectedHome = selected.HOME?.trim() || selected.USERPROFILE?.trim();
+      const home = selectedHome
+        ? expandProviderAccountHomePath(selectedHome, paths.homeDir)
+        : instance.isDefault
+          ? undefined
+          : providerIsolatedHomePath({
+              driver: "devin",
+              instanceId: instance.instanceId,
+              homeDir: paths.homeDir,
+              isolationRootDir: paths.stateDir,
+              platform,
+            });
+      // A private account's data root must not fall back to an ambient XDG
+      // or AppData directory, even before sign-in has saved that account's paths.
+      const locations = home
+        ? providerHomeEnvironment(home, platform)
+        : normalizeProviderProcessEnvironment(process.env, platform);
+      return {
+        ...base,
+        provider: "devin",
+        environment: {
+          HOME: home ?? locations.HOME,
+          USERPROFILE: locations.USERPROFILE,
+          XDG_DATA_HOME: selected.XDG_DATA_HOME?.trim() || locations.XDG_DATA_HOME,
+          LOCALAPPDATA: selected.LOCALAPPDATA?.trim() || locations.LOCALAPPDATA,
+        },
+      };
     }
     const claudeEnvironment = claudeHistoricalSessionEnvironment(providerOptions, {
       ...(paths.homeDir ? { homeDir: paths.homeDir } : {}),
@@ -175,12 +216,16 @@ export function resolveProjectImportAccountStores(
 
 /** The storage identity a source was discovered from; import revalidates it. */
 export function resolveProjectImportSourceHome(source: ProjectImportSource): Promise<string> {
-  return source.provider === "codex"
-    ? resolveCodexProjectImportHome({
-        env: source.environment,
-        ...(source.codexHomePath ? { homePath: source.codexHomePath } : {}),
-      })
-    : canonicalImportPath(source.claudeConfigDir ?? ambientClaudeConfigDir());
+  if (source.provider === "codex") {
+    return resolveCodexProjectImportHome({
+      env: source.environment,
+      ...(source.codexHomePath ? { homePath: source.codexHomePath } : {}),
+    });
+  }
+  if (source.provider === "devin") {
+    return canonicalImportPath(devinStorePathForEnvironment(source.environment));
+  }
+  return canonicalImportPath(source.claudeConfigDir ?? ambientClaudeConfigDir());
 }
 
 /** A store path in display form, with the user's home directory shown as `~`. */

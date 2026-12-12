@@ -179,7 +179,7 @@ describe("project import panel", () => {
     await render(<ProjectImportPanel onBusyChange={vi.fn()} onResult={onResult} />);
     await expect.element(page.getByRole("checkbox", { name: "Select synara" })).toBeChecked();
     expect(api.listProjectImports).toHaveBeenCalledWith({
-      providers: ["codex", "claudeAgent"],
+      providers: ["codex", "claudeAgent", "devin"],
       threadLimit: 20,
     });
     await expect.element(page.getByRole("checkbox", { name: "Select old-tool" })).not.toBeChecked();
