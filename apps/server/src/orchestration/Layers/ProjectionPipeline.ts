@@ -2320,6 +2320,13 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     const oldestCursor = sourceRows.reduce((oldest, row) =>
       row.lastAppliedSequence < oldest.lastAppliedSequence ? row : oldest,
     );
+    const hot = stateRows.find((row) => row.projector === ORCHESTRATION_PROJECTOR_NAMES.hot);
+    if (
+      hot?.lastAppliedSequence === oldestCursor.lastAppliedSequence &&
+      hot.updatedAt === oldestCursor.updatedAt
+    ) {
+      return;
+    }
     yield* projectionStateRepository.upsert({
       projector: ORCHESTRATION_PROJECTOR_NAMES.hot,
       lastAppliedSequence: oldestCursor.lastAppliedSequence,
@@ -2575,28 +2582,30 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
     Effect.gen(function* () {
       const stateRows = yield* projectionStateRepository.listAll();
       if (stateRows.length === 0) {
-        // Fresh database: no cursors exist yet and nothing can lag.
-        return;
+        // An empty cursor table may still need a full replay of an existing journal.
+        return highWaterSequence > 0 ? projectors : [];
       }
       const sequenceByProjector = new Map(
         stateRows.map((row) => [row.projector, row.lastAppliedSequence] as const),
       );
+      const toReplay: ProjectorDefinition[] = [];
       const lagByProjector: Record<string, number> = {};
       const missingProjectors: string[] = [];
       for (const projector of projectors) {
         const sequence = sequenceByProjector.get(projector.name);
         if (sequence === undefined) {
+          toReplay.push(projector);
           missingProjectors.push(projector.name);
           continue;
         }
         const lag = highWaterSequence - sequence;
         if (lag > 0) {
+          toReplay.push(projector);
           lagByProjector[projector.name] = lag;
         }
       }
-      const laggingCount = Object.keys(lagByProjector).length;
-      if (laggingCount === 0 && missingProjectors.length === 0) {
-        return;
+      if (toReplay.length === 0) {
+        return toReplay;
       }
       const annotations = {
         phase,
@@ -2611,18 +2620,19 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
         yield* Effect.logError("orchestration projectors lag the journal after bootstrap").pipe(
           Effect.annotateLogs(annotations),
         );
-        return;
+        return toReplay;
       }
       yield* Effect.logWarning("orchestration projectors lag the journal at bootstrap").pipe(
         Effect.annotateLogs(annotations),
       );
+      return toReplay;
     });
 
   const bootstrap: OrchestrationProjectionPipelineShape["bootstrap"] = Effect.gen(function* () {
     yield* fastForwardHotProjectorCursors;
     const highWaterSequence = yield* eventStore.getHighWaterSequence();
-    yield* reportProjectorLag("before-replay", highWaterSequence);
-    yield* Effect.forEach(projectors, (projector) =>
+    const toReplay = yield* reportProjectorLag("before-replay", highWaterSequence);
+    yield* Effect.forEach(toReplay, (projector) =>
       bootstrapProjector(projector, highWaterSequence),
     );
     yield* initializeHotProjectionCursor;

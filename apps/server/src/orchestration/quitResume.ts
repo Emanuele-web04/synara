@@ -232,19 +232,22 @@ export const captureCrashResumeRecord = Effect.gen(function* () {
   const snapshots = yield* ProjectionSnapshotQuery;
   const projectionTurns = yield* ProjectionTurnRepository;
   const providerCommands = yield* ProviderCommandReactor;
+  const readModel = yield* engine.getReadModel();
+  const candidates = readModel.threads.filter(
+    (thread) =>
+      thread.parentThreadId == null &&
+      thread.latestTurn?.state === "running" &&
+      thread.session?.status === "running",
+  );
+  if (candidates.length === 0) return { kind: "absent" } as const;
+
   const now = new Date().toISOString();
   const pending = yield* interactions.listUnsettled({});
   const blocked = new Set(pending.map((entry) => entry.threadId));
-  const readModel = yield* engine.getReadModel();
   // The engine's command model intentionally omits messages. Read the active
   // candidates' durable details before deciding whether an automation owns them.
   const details = yield* Effect.forEach(
-    readModel.threads.filter(
-      (thread) =>
-        thread.parentThreadId == null &&
-        thread.latestTurn?.state === "running" &&
-        thread.session?.status === "running",
-    ),
+    candidates,
     (candidate) =>
       providerCommands.withRestartOrphanedThread(
         candidate.id,
