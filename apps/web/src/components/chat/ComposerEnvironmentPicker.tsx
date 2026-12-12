@@ -61,7 +61,6 @@ interface ComposerEnvironmentPickerProps {
   isPanel?: boolean;
   disabled?: boolean;
   onOpenChange?: ((open: boolean) => void) | undefined;
-  children?: ReactNode;
 }
 
 export function ComposerEnvironmentPicker({
@@ -76,7 +75,6 @@ export function ComposerEnvironmentPicker({
   isPanel = false,
   disabled = false,
   onOpenChange,
-  children,
 }: ComposerEnvironmentPickerProps) {
   const { t } = useTranslation();
 
@@ -168,8 +166,6 @@ export function ComposerEnvironmentPicker({
             />
           ) : null}
         </MenuGroup>
-
-        {children}
       </ComposerPickerMenuPopup>
     </Menu>
   );

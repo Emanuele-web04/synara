@@ -61,6 +61,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { UsageIndicator } from "~/components/UsageIndicator";
+import { usePublishUsageSelection } from "~/hooks/useActiveUsageSelection";
 import { useCopyThreadIdToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   useDesktopTopBarTrafficLightGutterClassName,
@@ -3159,6 +3161,15 @@ export default function ChatView({
   const shouldRenderChatPaneContent = !(
     terminalWorkspaceTerminalTabActive && terminalState.workspaceLayout === "terminal-only"
   );
+  const usageSelection = {
+    provider: selectedProvider,
+    instanceId: selectedProviderInstanceId,
+    model: selectedModelSelection.model,
+  };
+  usePublishUsageSelection(
+    isFocusedPane && shouldRenderChatPaneContent && !!activeThread,
+    usageSelection,
+  );
   const setThreadError = useCallback(
     (targetThreadId: ThreadId | null, error: string | null) => {
       if (!targetThreadId) return;
@@ -5419,6 +5430,7 @@ export default function ChatView({
       shortcutLabel={modelPickerShortcutLabel}
     />
   );
+  const composerUsage = <UsageIndicator location="composer" {...usageSelection} />;
   const composerPickerControls = (
     <>
       {showProviderInstancePicker ? (
@@ -5439,6 +5451,7 @@ export default function ChatView({
         )
       ) : null}
       {composerModelAndTraitsControls}
+      {composerStatusInBar ? null : composerUsage}
     </>
   );
   const toggleFastMode = useCallback(() => {
@@ -6462,6 +6475,12 @@ export default function ChatView({
       }));
   // Shared inputs for both Environment panel surfaces (the header Popover when the dock is
   // open, and the docked right column when it is closed) so the two never drift.
+  const warningInEnvironment =
+    environmentEnabled &&
+    settings.usageLocation === "environment" &&
+    settings.usageScope === "active" &&
+    threadProvider === selectedProvider &&
+    quotaInstanceId === selectedProviderInstanceId;
   const environmentPanelProps: Omit<EnvironmentPanelProps, "open" | "variant"> = {
     gitCwd: threadWorkspaceCwd,
     openInTarget: threadWorkspaceCwd,
@@ -6471,9 +6490,10 @@ export default function ChatView({
     keybindings,
     availableEditors,
     activeThreadId: activeThread.id,
-    activeProvider: activeThread.session?.provider ?? activeThread.modelSelection.provider,
-    activeProviderInstanceId: quotaInstanceId,
-    rateLimitStatus: enabledRateLimitStatus,
+    activeProvider: selectedProvider,
+    activeProviderInstanceId: selectedProviderInstanceId,
+    activeModel: selectedModelSelection.model,
+    rateLimitStatus: warningInEnvironment ? enabledRateLimitStatus : null,
     checkpointBaselineUnavailable:
       Boolean(activeLatestTurnId) &&
       (activeThread.turnDiffSummaries.some(
@@ -6557,7 +6577,7 @@ export default function ChatView({
   const environmentHeaderState = environmentEnabled
     ? {
         open: environmentPanelVisibleEffective,
-        attention: enabledRateLimitStatus !== null,
+        attention: warningInEnvironment && enabledRateLimitStatus !== null,
         onOpenChange: setEnvironmentFromAuxiliary,
       }
     : null;
@@ -6641,7 +6661,6 @@ export default function ChatView({
         )}
         <div className="ml-auto flex min-w-0 shrink items-center gap-2 pr-0.5">
           {composerPickerControls}
-          {/* Same 22px from the effort bars as the mic gets in the landing footer. */}
           {composerContextMeter ? <span className="ms-1 flex">{composerContextMeter}</span> : null}
         </div>
       </div>
@@ -6676,7 +6695,7 @@ export default function ChatView({
               <ComposerUsageLimitCapsules
                 {...usageLimitInputs}
                 // Environment → Usage carries the approaching-limit warning when it is shown.
-                showWarning={!environmentEnabled && visibleActiveRateLimitStatus !== null}
+                showWarning={!warningInEnvironment && visibleActiveRateLimitStatus !== null}
                 cardOpen={usageLimitCardOpen}
                 onOpenCard={() => setCollapsedUsageLimitCardKey(null)}
                 onDismissWarning={dismissActiveRateLimitBanner}
@@ -7159,7 +7178,13 @@ export default function ChatView({
                         ? null
                         : renderComposerLeadingControls({ iconOnly: false })
                   }
-                  composerPickerControls={composerStatusBelow ? null : composerPickerControls}
+                  composerPickerControls={
+                    composerStatusInBar
+                      ? composerUsage
+                      : composerStatusBelow
+                        ? null
+                        : composerPickerControls
+                  }
                   contextMeter={composerStatusBelow ? null : composerContextMeter}
                   interactionMode={interactionMode}
                   resetInteractionMode={handleResetInteractionMode}

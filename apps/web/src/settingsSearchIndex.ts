@@ -379,10 +379,10 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
     target: null,
   },
   {
-    id: "usage:sidebar-rings",
+    id: "usage:indicator",
     section: "usage",
-    title: "settings:sidebarUsageRings",
-    keywords: ["settings:chooseUpToFourProviderAccountsForUsageRings"],
+    title: "settings:usageIndicator",
+    keywords: ["settings:usageIndicatorKeywords"],
     target: null,
   },
   {

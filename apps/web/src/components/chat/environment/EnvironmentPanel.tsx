@@ -96,6 +96,7 @@ export const ENVIRONMENT_DOCKED_CONTENT_INSET_PX = 312;
 
 export interface EnvironmentPanelProps {
   activeProviderInstanceId?: string | undefined;
+  activeModel?: string | undefined;
   rateLimitStatus?: RateLimitStatus | null;
   checkpointBaselineUnavailable?: boolean;
   /** Drives the slide-in/out transition; the panel stays mounted so CSS can interpolate. */
@@ -260,6 +261,7 @@ export function EnvironmentPanel({
   activeThreadId,
   activeProvider,
   activeProviderInstanceId,
+  activeModel,
   rateLimitStatus,
   checkpointBaselineUnavailable,
   isGroupChat,
@@ -537,10 +539,11 @@ export function EnvironmentPanel({
         actually shows, so toggling any section via the header gear menu never leaves a doubled or
         dangling rule. Visibility is gated on the per-section AppSettings flags.
       */}
-      {settings.showEnvironmentUsage || rateLimitStatus ? (
+      {settings.usageLocation === "environment" ? (
         <EnvironmentUsageSection
           provider={activeProvider}
           activeInstanceId={activeProviderInstanceId}
+          model={activeModel}
           rateLimitStatus={rateLimitStatus}
         />
       ) : null}

@@ -190,15 +190,6 @@ export function LayoutSettingsView(binding: AppSettingsBinding) {
 
             <BooleanSettingToggle
               {...binding}
-              id="setting-usage"
-              settingKey="showEnvironmentUsage"
-              title="chat:general_usage"
-              description="settings:showTheProviderUsageRowInTheChatEnvironment"
-              ariaLabel="settings:showTheUsageSectionInTheEnvironmentPanel"
-            />
-
-            <BooleanSettingToggle
-              {...binding}
               id="setting-repository"
               settingKey="showEnvironmentRepository"
               title="git:general_repository"

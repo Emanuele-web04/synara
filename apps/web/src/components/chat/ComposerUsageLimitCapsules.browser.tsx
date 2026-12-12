@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import type { RateLimitStatus } from "~/lib/rateLimitStatus";
-import { serverQueryKeys } from "~/lib/serverReactQuery";
+import { serverQueryKeys, setProviderUsageQueryData } from "~/lib/serverReactQuery";
 import { makeUsageLimitRecovery } from "../../storeTestFixtures";
 import { makeQueuedTurn } from "../../composerDraftStoreTestFixtures";
 
@@ -88,7 +88,7 @@ function mount(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(client);
   client.setQueryData(serverQueryKeys.settings(), settings);
-  client.setQueryData(serverQueryKeys.allProviderUsage(), usage);
+  setProviderUsageQueryData(client, usage);
   return render(
     <QueryClientProvider client={client}>
       <Scene {...props} />

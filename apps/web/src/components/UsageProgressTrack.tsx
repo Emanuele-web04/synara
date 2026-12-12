@@ -11,6 +11,7 @@ function clampPercent(value: number): number {
 export function UsageProgressTrack({
   label,
   remainingPercent,
+  valueText,
   markerPercent,
   className,
   fillClassName,
@@ -19,10 +20,11 @@ export function UsageProgressTrack({
 }: {
   label: string;
   remainingPercent: number;
+  valueText?: string | undefined;
   markerPercent?: number | null | undefined;
   className?: string | undefined;
   fillClassName: string;
-  markerClassName: string;
+  markerClassName?: string | undefined;
   markerGapClassName?: string | undefined;
 }) {
   const markerGapClassName = markerGapClassNameProp ?? "bg-background";
@@ -35,13 +37,17 @@ export function UsageProgressTrack({
     <div
       className={cn("relative h-2 w-full overflow-hidden rounded-full bg-muted", className)}
       role="progressbar"
-      aria-valuenow={Math.round(clamped)}
+      aria-valuenow={valueText === undefined ? Math.round(clamped) : clamped}
+      aria-valuetext={valueText}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-label={label}
     >
       <div
-        className={cn("h-full rounded-full transition-[width] duration-500", fillClassName)}
+        className={cn(
+          "h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none",
+          fillClassName,
+        )}
         style={{ width: `${clamped}%` }}
       />
       {showMarker ? (
@@ -53,7 +59,12 @@ export function UsageProgressTrack({
           style={{ left: `${marker}%` }}
           aria-hidden
         >
-          <span className={cn("h-full w-0.5 rounded-full shadow-sm", markerClassName)} />
+          <span
+            className={cn(
+              "h-full w-0.5 rounded-full shadow-sm",
+              markerClassName ?? "bg-foreground",
+            )}
+          />
         </div>
       ) : null}
     </div>

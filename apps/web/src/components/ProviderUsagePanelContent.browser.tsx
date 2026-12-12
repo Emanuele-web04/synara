@@ -1,7 +1,7 @@
 import "../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { page } from "vitest/browser";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 import type { ServerCodexResetCredits } from "@synara/contracts";
 
@@ -50,9 +50,40 @@ beforeEach(() => {
   localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
 });
 
+afterEach(() => {
+  localStorage.removeItem(APP_SETTINGS_STORAGE_KEY);
+});
+
 const tokenTotalElement = () => page.getByText("942M tokens").element();
 
 describe("ProviderUsagePanelContent details", () => {
+  it("shows the reset time and remaining quota before expanding details", async () => {
+    await mount();
+    const track = page.getByRole("progressbar", { name: "Weekly remaining" });
+    await expect.element(track).toHaveAttribute("aria-valuenow", "14");
+    await expect.element(track).toHaveAttribute("aria-valuetext", "14% left");
+    const reset = page.getByText(/^Resets in /);
+    await expect.element(reset).toHaveAttribute("datetime", rateLimits[0]!.resetsAt!);
+    await expect.element(reset).toBeVisible();
+    expect(reset.element().scrollWidth).toBeLessThanOrEqual(reset.element().clientWidth);
+  });
+
+  it("keeps the amount and track in sync in used mode", async () => {
+    localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify({ usageDisplay: "used" }));
+    await mount();
+    const track = page.getByRole("progressbar", { name: "Weekly used" });
+    await expect.element(track).toHaveAttribute("aria-valuenow", "86");
+    await expect.element(track).toHaveAttribute("aria-valuetext", "86% used");
+    await expect.element(page.getByText("86% used")).toBeVisible();
+    expect(page.getByText("Limit reached").elements()).toHaveLength(0);
+  });
+
+  it("labels a spent limit without relying on color", async () => {
+    await mount({ rateLimits: [{ ...rateLimits[0]!, usedPercent: 100 }] });
+    await expect.element(page.getByText("Limit reached")).toBeVisible();
+    await expect.element(page.getByText("0% left")).toBeVisible();
+  });
+
   it("keeps details collapsed behind the toggle and remembers the choice", async () => {
     await mount();
     const toggle = page.getByRole("button", { name: "Details" });
