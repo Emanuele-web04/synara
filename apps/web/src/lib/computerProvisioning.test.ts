@@ -229,6 +229,29 @@ describe("computer provision toasts", () => {
     expect(toast.type).toBe("info");
   });
 
+  it("names the grant the running macOS shows, and the pre-27 name when it cannot tell", () => {
+    // macOS 27 renamed the accessibility grant with its page; the toast is the
+    // first copy a blocked user reads, so it cannot name a grant they cannot
+    // find. Screen recording kept its grant name throughout.
+    expect(computerProvisionStartToast(["accessibility"], "27.0.1").description).toContain(
+      "Device Control and Data Access",
+    );
+    expect(computerProvisionStartToast(["accessibility"], "27.3").description).toContain(
+      "System & App Protection Override",
+    );
+    expect(
+      computerProvisionStartToast(["accessibility", "screenRecording"], "27.0.1").description,
+    ).toContain("Device Control and Data Access and Screen Recording");
+    // The documented fallback: no page and no renamed grant, because neither is
+    // true on every macOS this app runs on.
+    expect(computerProvisionStartToast(["accessibility"], null).description).toContain(
+      "Accessibility",
+    );
+    expect(computerProvisionStartToast(["accessibility"]).description).not.toContain(
+      "Device Control and Data Access",
+    );
+  });
+
   it("distinguishes a finished setup from one still missing a grant", () => {
     expect(computerProvisionResultToast(result({}, "All set.")).type).toBe("success");
     const incomplete = computerProvisionResultToast(
@@ -271,5 +294,14 @@ describe("computerProvisionNote", () => {
     expect(computerProvisionNote({ isPending: true, error: new Error("nope") })).toContain(
       "Setting up the agent's desktop",
     );
+  });
+
+  it("names the same grant in the pending note as the toast does", () => {
+    expect(
+      computerProvisionNote({ isPending: true, missing: ["accessibility"], osVersion: "27.0.1" }),
+    ).toContain("Device Control and Data Access");
+    expect(
+      computerProvisionNote({ isPending: true, missing: ["accessibility"], osVersion: null }),
+    ).toContain("Accessibility");
   });
 });
