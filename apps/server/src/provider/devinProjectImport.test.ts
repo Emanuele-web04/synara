@@ -11,7 +11,7 @@ import {
   lookupDevinSession,
   readDevinImportHistory,
 } from "./devinProjectImport.ts";
-import { devinStorePathForEnvironment } from "./devinSessionHistory.ts";
+import { devinStorePathForEnvironment, findDevinSession } from "./devinSessionHistory.ts";
 
 const temporaryDirectories: Array<string> = [];
 
@@ -252,6 +252,26 @@ describe("discoverDevinProjects", () => {
     expect((await lookupDevinSession({ dbPath, sessionId: "fixture-1" })).sessions).toMatchObject([
       { id: "fixture-1" },
     ]);
+  });
+});
+
+describe("findDevinSession", () => {
+  it("finds nothing, without an error, on a machine that has never run Devin", async () => {
+    const dbPath = path.join(os.tmpdir(), "devin-missing-store-lookup", "sessions.db");
+
+    expect(await findDevinSession({ dbPath, sessionId: "unknown" })).toBeNull();
+    expect((await lookupDevinSession({ dbPath, sessionId: "unknown" })).sessions).toEqual([]);
+  });
+
+  it("still reports a store that exists but cannot be read", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "devin-import-"));
+    temporaryDirectories.push(directory);
+    const dbPath = path.join(directory, "sessions.db");
+    fs.writeFileSync(dbPath, "not a sqlite store");
+
+    await expect(findDevinSession({ dbPath, sessionId: "unknown" })).rejects.toThrow(
+      `The Devin session store could not be read: ${dbPath}`,
+    );
   });
 });
 

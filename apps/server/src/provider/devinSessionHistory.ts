@@ -322,11 +322,16 @@ function findVisibleSession(database: ReadonlyDatabase, sessionId: string): Devi
   );
 }
 
-/** Read only the requested session's metadata through its primary key. */
+/**
+ * Read only the requested session's metadata through its primary key. Like
+ * listing, a lookup on a machine without a Devin store finds no session; a
+ * store that exists but cannot be read still reports its own failure.
+ */
 export async function findDevinSession(input: {
   dbPath: string;
   sessionId: string;
 }): Promise<DevinSessionRow | null> {
+  if (!(await devinStoreExists(input.dbPath))) return null;
   return withStore(input.dbPath, (database) => findVisibleSession(database, input.sessionId));
 }
 
