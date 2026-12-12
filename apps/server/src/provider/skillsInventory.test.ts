@@ -146,6 +146,56 @@ describe("buildSkillsInventory", () => {
     expect(inventory.diagnostics.map((issue) => issue.code)).toContain("stale-disabled");
   });
 
+  it("keeps the global copy visible when only this project hides the skill", async () => {
+    await writeSkill(path.join(synaraBaseDir, "skills", "scoped"), "scoped", "Global");
+    await writeSkill(path.join(cwd, ".synara", "skills", "scoped"), "scoped", "Local");
+
+    const inventory = await buildSkillsInventory({
+      cwd,
+      homeDir,
+      synaraBaseDir,
+      disabled: { global: [], project: ["scoped"] },
+    });
+
+    const entry = inventory.entries.find((item) => item.key === "scoped");
+    const globalCopy = entry?.copies.find((copy) => copy.scope !== "project");
+    const projectCopy = entry?.copies.find((copy) => copy.scope === "project");
+    expect(globalCopy?.visible).toBe(true);
+    expect(projectCopy?.visible).toBe(false);
+    expect(entry?.disabled).toBe(false);
+  });
+
+  it("does not let a stale global name hide a project-only skill", async () => {
+    await writeSkill(path.join(cwd, ".synara", "skills", "local-only"), "local-only", "Local");
+
+    const inventory = await buildSkillsInventory({
+      cwd,
+      homeDir,
+      synaraBaseDir,
+      disabled: { global: ["local-only"], project: [] },
+    });
+
+    const entry = inventory.entries.find((item) => item.key === "local-only");
+    expect(entry?.copies[0]?.visible).toBe(true);
+    expect(entry?.disabled).toBe(false);
+  });
+
+  it("hides a project copy when the global scope hides a skill that still has a global copy", async () => {
+    await writeSkill(path.join(synaraBaseDir, "skills", "everywhere"), "everywhere", "Global");
+    await writeSkill(path.join(cwd, ".synara", "skills", "everywhere"), "everywhere", "Local");
+
+    const inventory = await buildSkillsInventory({
+      cwd,
+      homeDir,
+      synaraBaseDir,
+      disabled: { global: ["everywhere"], project: [] },
+    });
+
+    const entry = inventory.entries.find((item) => item.key === "everywhere");
+    expect(entry?.copies.every((copy) => !copy.visible)).toBe(true);
+    expect(entry?.disabled).toBe(true);
+  });
+
   it("marks a symlinked provider skill without following it into the inventory path", async () => {
     const realDirectory = path.join(root, "linked", "linked-skill");
     await writeSkill(realDirectory, "linked-skill", "Linked");

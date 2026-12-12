@@ -147,17 +147,9 @@ export function SkillsSettingsPanel() {
         });
       } else {
         if (!projectKey) throw new Error(t("settings:skillsManager_scopeProjectHint"));
-        const hasGlobalCopy = entry.copies.some((copy) => copy.scope !== "project");
-        const nextGlobal =
-          checked && !hasGlobalCopy
-            ? latest.skills.disabled.filter(
-                (name) => name.trim().toLowerCase() !== entry.name.trim().toLowerCase(),
-              )
-            : latest.skills.disabled;
         await updateSettings({
           skills: {
             ...latest.skills,
-            disabled: nextGlobal,
             projectDisabled: {
               ...latest.skills.projectDisabled,
               [projectKey]: setSkillNameDisabled(
@@ -494,7 +486,7 @@ export function SkillsSettingsPanel() {
             <SettingsSection key={section.key} title={section.title} translateTitle={false}>
               {section.entries.map((entry) => {
                 const visibility = inventory
-                  ? skillVisibilityForScope(inventory, entry, scope)
+                  ? skillVisibilityForScope(entry, scope)
                   : { checked: false, disabled: true };
                 const resolvedVisibility = settings
                   ? visibility

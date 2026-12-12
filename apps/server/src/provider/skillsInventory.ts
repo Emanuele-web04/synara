@@ -214,7 +214,7 @@ function frontmatterString(
 async function readCopy(input: {
   root: InventoryRoot;
   skillPath: string;
-  disabledNames: ReadonlySet<string>;
+  disabled: DisabledNameSets;
   providerInstanceId?: string | undefined;
 }): Promise<{ copy: SkillCopy; issues: SkillIssue[] } | null> {
   const stat = await fs.stat(input.skillPath).catch(() => null);
@@ -325,7 +325,12 @@ async function readCopy(input: {
     enabled:
       frontmatter["disable-model-invocation"] !== true &&
       frontmatter["disableModelInvocation"] !== true,
-    visible: !input.disabledNames.has(key),
+    // A copy is hidden by its own scope's toggle. A global hide also covers project
+    // copies, because a skill disabled everywhere must not reappear in a project;
+    // groupCopies relaxes that when the global name is stale (no global copy left).
+    visible:
+      !input.disabled.global.has(key) &&
+      !(input.root.scope === "project" && input.disabled.project.has(key)),
     writable: input.root.writable,
     active: false,
     version: await skillVersion(contents),
@@ -338,7 +343,7 @@ async function readCopy(input: {
 
 async function scanRoot(input: {
   root: InventoryRoot;
-  disabledNames: ReadonlySet<string>;
+  disabled: DisabledNameSets;
   providerInstanceId?: string | undefined;
 }): Promise<{
   status: SkillRootStatus;
@@ -464,7 +469,7 @@ async function scanRoot(input: {
     const result = await readCopy({
       root: input.root,
       skillPath,
-      disabledNames: input.disabledNames,
+      disabled: input.disabled,
       ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
     });
     if (!result) continue;
@@ -542,7 +547,15 @@ async function scanRoot(input: {
   };
 }
 
-function groupCopies(allCopies: ReadonlyArray<SkillCopy>): SkillEntry[] {
+interface DisabledNameSets {
+  readonly global: ReadonlySet<string>;
+  readonly project: ReadonlySet<string>;
+}
+
+function groupCopies(
+  allCopies: ReadonlyArray<SkillCopy>,
+  disabled: DisabledNameSets,
+): SkillEntry[] {
   const byName = new Map<string, SkillCopy[]>();
   for (const copy of allCopies) {
     const key = skillNameKey(copy.name);
@@ -550,10 +563,20 @@ function groupCopies(allCopies: ReadonlyArray<SkillCopy>): SkillEntry[] {
   }
   const entries: SkillEntry[] = [];
   for (const [key, copies] of byName.entries()) {
+    // A global name with no global copy left is stale: it must not keep hiding the
+    // project copies the settings list is about.
+    const hasGlobalCopy = copies.some((copy) => copy.scope !== "project");
+    const hiddenByStaleGlobal = !hasGlobalCopy && disabled.global.has(key);
+    const scopedCopies = hiddenByStaleGlobal
+      ? copies.map((copy) => ({
+          ...copy,
+          visible: !disabled.project.has(key),
+        }))
+      : copies;
     // Promise.all preserves the catalog's root order and the scanner's path order.
-    const active = copies.find((copy) => copy.visible) ?? copies[0];
+    const active = scopedCopies.find((copy) => copy.visible) ?? scopedCopies[0];
     if (!active) continue;
-    const withActive = copies.map((copy) => ({
+    const withActive = scopedCopies.map((copy) => ({
       ...copy,
       active: copy.id === active.id,
       ...(copy.id !== active.id ? { shadowedBy: active.path } : {}),
@@ -577,26 +600,27 @@ function groupCopies(allCopies: ReadonlyArray<SkillCopy>): SkillEntry[] {
 export async function buildSkillsInventory(
   input: SkillsInventoryInput,
 ): Promise<SkillInventoryResult> {
-  const disabled = input.disabled ?? { global: [], project: [] };
-  const disabledNames = new Set(
-    [...disabled.global, ...disabled.project].map((name) => skillNameKey(name)),
-  );
+  const configured = input.disabled ?? { global: [], project: [] };
+  const disabled: DisabledNameSets = {
+    global: new Set(configured.global.map((name) => skillNameKey(name))),
+    project: new Set(configured.project.map((name) => skillNameKey(name))),
+  };
   const roots = await buildRoots(input);
   const rootResults = await Promise.all(
     roots.map((root) =>
       scanRoot({
         root,
-        disabledNames,
+        disabled,
         ...(input.providerInstanceId ? { providerInstanceId: input.providerInstanceId } : {}),
       }),
     ),
   );
   const copies = rootResults.flatMap((result) => result.copies);
-  const entries = groupCopies(copies);
+  const entries = groupCopies(copies, disabled);
   const knownNames = new Set(entries.map((entry) => entry.key));
   const diagnostics = rootResults.flatMap((result) => result.diagnostics);
   const staleNames = new Map<string, string>();
-  for (const name of [...disabled.global, ...disabled.project]) {
+  for (const name of [...configured.global, ...configured.project]) {
     const key = skillNameKey(name);
     if (knownNames.has(key)) continue;
     staleNames.set(key, name);
@@ -615,7 +639,7 @@ export async function buildSkillsInventory(
     entries,
     roots: rootResults.map((result) => result.status),
     diagnostics,
-    disabled,
+    disabled: configured,
     synaraSkillsDir: nodePath.join(input.synaraBaseDir, "skills"),
     ...(input.cwd ? { projectCwd: input.cwd } : {}),
     generatedAt: new Date().toISOString(),

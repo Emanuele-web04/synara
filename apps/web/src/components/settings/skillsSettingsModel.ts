@@ -617,38 +617,28 @@ export function filterSkillEntries(
   return rankProviderDiscoveryItems(entries, query, buildEntrySearchFields);
 }
 
+/**
+ * The toggle a row shows for the viewed scope. The server already decided what is
+ * visible per scope, so this only maps that onto a checkbox: a visible applicable
+ * copy is checked, and a project row cannot undo a global hide that still has a
+ * global copy (its toggle is read-only with the reason shown).
+ */
 export function skillVisibilityForScope(
-  inventory: SkillInventoryResult,
   entry: SkillManagerEntry,
   scope: SkillScope,
 ): SkillVisibility {
-  const key = settingsSkillNameKey(entry.name);
-  const globalDisabled = inventory.disabled.global.some(
-    (name) => settingsSkillNameKey(name) === key,
-  );
-  const projectDisabled = inventory.disabled.project.some(
-    (name) => settingsSkillNameKey(name) === key,
-  );
-  const scopeCopies = entry.copies.filter((copy) => copyAppliesToScope(copy, scope));
-  if (scopeCopies.length === 0) {
+  const applicable = entry.copies.filter((copy) => copyAppliesToScope(copy, scope));
+  if (applicable.length === 0) {
     return { checked: false, disabled: true, reason: scope === "global" ? "project" : "global" };
   }
-  if (scope === "global") {
-    return { checked: !globalDisabled, disabled: false };
+  if (applicable.some((copy) => copy.visible)) {
+    return { checked: true, disabled: false };
   }
-  // A global hide cannot be undone by a project-only override when the skill
-  // really has a global copy. A stale global name must not trap a project-only
-  // skill; the project toggle clears that stale entry instead.
-  const hasGlobalCopy = entry.copies.some((copy) => copy.scope !== "project");
-  if (globalDisabled) {
-    if (hasGlobalCopy) {
-      return { checked: false, disabled: true, reason: "global" };
-    }
-    // The skill has no global copy. Its stale global name still hides the
-    // project copy, so show it off and let the project toggle clear the name.
-    return { checked: false, disabled: false };
-  }
-  return { checked: !projectDisabled, disabled: false };
+  const hiddenByGlobal =
+    scope === "project" && entry.copies.some((copy) => copy.scope !== "project");
+  return hiddenByGlobal
+    ? { checked: false, disabled: true, reason: "global" }
+    : { checked: false, disabled: false };
 }
 
 export function canEditEntry(entry: SkillManagerEntry): boolean {

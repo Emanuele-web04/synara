@@ -297,46 +297,74 @@ describe("buildSkillManagerView", () => {
 });
 
 describe("skillVisibilityForScope", () => {
-  const built = inventory({
-    entries: [
-      entry({ name: "toggle", copies: [copy({ name: "toggle" })] }),
-      entry({
-        name: "project-only",
-        copies: [copy({ name: "project-only", origin: "project", scope: "project" })],
-      }),
-      entry({ name: "invisible", copies: [copy({ name: "invisible", visible: false })] }),
-    ],
-    disabled: { global: ["toggle", "invisible"], project: [] },
-  });
-
-  it("reads the disabled list for the requested scope", () => {
+  // The server decides visibility per scope; these entries carry what it would
+  // return, so the UI only maps a visible copy onto a checkbox.
+  it("shows a global hide as off, and makes the project row read-only", () => {
+    const built = inventory({
+      entries: [
+        entry({
+          name: "toggle",
+          copies: [
+            copy({ name: "toggle", visible: false }),
+            copy({ name: "toggle", origin: "project", scope: "project", visible: false }),
+          ],
+        }),
+      ],
+      disabled: { global: ["toggle"], project: [] },
+    });
     const toggle = managerEntry(built, "toggle");
-    expect(skillVisibilityForScope(built, toggle, "global")).toEqual({
+
+    expect(skillVisibilityForScope(toggle, "global")).toEqual({
       checked: false,
       disabled: false,
     });
-    expect(skillVisibilityForScope(built, toggle, "project")).toEqual({
+    expect(skillVisibilityForScope(toggle, "project")).toEqual({
       checked: false,
       disabled: true,
       reason: "global",
     });
   });
 
-  it("disables a toggle when the skill is not available in that scope", () => {
+  it("disables the toggle when the skill is not available in that scope", () => {
+    const built = inventory({
+      entries: [
+        entry({
+          name: "project-only",
+          copies: [copy({ name: "project-only", origin: "project", scope: "project" })],
+        }),
+      ],
+    });
     const projectOnly = managerEntry(built, "project-only", "project");
-    expect(skillVisibilityForScope(built, projectOnly, "global")).toEqual({
+
+    expect(skillVisibilityForScope(projectOnly, "global")).toEqual({
       checked: false,
       disabled: true,
       reason: "project",
     });
-    expect(skillVisibilityForScope(built, projectOnly, "project")).toEqual({
+    expect(skillVisibilityForScope(projectOnly, "project")).toEqual({
       checked: true,
       disabled: false,
     });
   });
 
-  it("does not let a stale global name trap a project-only skill", () => {
-    const stale = inventory({
+  it("keeps a hidden global skill switchable so it can be re-enabled", () => {
+    const built = inventory({
+      entries: [
+        entry({ name: "invisible", copies: [copy({ name: "invisible", visible: false })] }),
+      ],
+      disabled: { global: ["invisible"], project: [] },
+    });
+
+    expect(skillVisibilityForScope(managerEntry(built, "invisible"), "global")).toEqual({
+      checked: false,
+      disabled: false,
+    });
+  });
+
+  it("shows a project-only skill as on once the server ignores a stale global name", () => {
+    // The stale name is inert server-side (no global copy left), so the row is
+    // genuinely enabled and the toggle says so instead of needing a clearing write.
+    const built = inventory({
       entries: [
         entry({
           name: "project-only",
@@ -345,19 +373,29 @@ describe("skillVisibilityForScope", () => {
       ],
       disabled: { global: ["project-only"], project: [] },
     });
-    const projectOnly = managerEntry(stale, "project-only", "project");
-    expect(skillVisibilityForScope(stale, projectOnly, "project")).toEqual({
-      checked: false,
-      disabled: false,
-    });
+
+    expect(
+      skillVisibilityForScope(managerEntry(built, "project-only", "project"), "project"),
+    ).toEqual({ checked: true, disabled: false });
   });
 
-  it("keeps a hidden global skill switchable so it can be re-enabled", () => {
-    const invisible = managerEntry(built, "invisible");
-    expect(skillVisibilityForScope(built, invisible, "global")).toEqual({
-      checked: false,
-      disabled: false,
+  it("shows a project-scoped hide as off while the global row stays on", () => {
+    const built = inventory({
+      entries: [
+        entry({
+          name: "scoped",
+          copies: [
+            copy({ name: "scoped" }),
+            copy({ name: "scoped", origin: "project", scope: "project", visible: false }),
+          ],
+        }),
+      ],
+      disabled: { global: [], project: ["scoped"] },
     });
+    const scoped = managerEntry(built, "scoped", "project");
+
+    expect(skillVisibilityForScope(scoped, "global")).toEqual({ checked: true, disabled: false });
+    expect(skillVisibilityForScope(scoped, "project")).toEqual({ checked: true, disabled: false });
   });
 });
 
