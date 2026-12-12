@@ -97,6 +97,7 @@ import {
 } from "@synara/shared/providerDeliveryBlock";
 import { buildStalePendingRequestFailureDetail } from "@synara/shared/threadSummary";
 import {
+  isRetryableTurnRejection,
   QUIT_RESUME_INTERRUPT_COMMAND_PREFIX,
   resolveTurnResumeTarget,
   TURN_RESUME_MESSAGE_ID_PREFIX,
@@ -5918,6 +5919,11 @@ const make = Effect.gen(function* () {
                   yield* appendProviderFailureActivity({
                     threadId: event.payload.threadId,
                     kind: "provider.turn.start.failed",
+                    ...(cause.reasons.length === 1 &&
+                    failure instanceof ProviderAdapterProcessError &&
+                    failure.reason === "startup-failed"
+                      ? { messageId: message.id, settlementStatus: "retryable" as const }
+                      : {}),
                     summary: failedAntigravitySteer
                       ? "Antigravity could not deliver the steering message."
                       : "Provider turn start failed",
@@ -7269,43 +7275,63 @@ const make = Effect.gen(function* () {
       return;
     }
     const target = resolveTurnResumeTarget(detail.value.thread);
-    if (target === null) {
+    // A confirmed resend cannot become a continuation or select a newer draft.
+    const resend = target?.kind === "resend" ? target : undefined;
+    if (
+      target === null ||
+      event.payload.expectedMessageId !== resend?.messageId ||
+      event.payload.expectedRejectionSequence !== resend?.rejectionSequence
+    ) {
       return;
     }
     if (target.kind === "resend") {
-      // Re-request the turn for the stored message: the normal send path
-      // delivers it and links it to the turn it starts, so it is never resent
-      // twice and the chat gains no new message.
-      const message = detail.value.thread.messages.find(
-        (candidate) => candidate.id === target.messageId,
-      );
-      // The newest request for the message carries what the stored row does not:
-      // the plan it implements, a native review target, and its computer access.
-      const original = yield* orchestrationEngine
-        .readThreadEventsThrough(threadId, 0, event.sequence, [
+      // Another client can change the account after the confirmation dialog.
+      // Carry the reviewed route into the new request so a later switch cannot redirect it.
+      const expected = event.payload.expectedModelSelection;
+      const selected = thread.modelSelection;
+      if (
+        expected === undefined ||
+        expected.provider !== selected.provider ||
+        (expected.instanceId ?? expected.provider) !== (selected.instanceId ?? selected.provider) ||
+        expected.model !== selected.model
+      )
+        return;
+      // Quit and crash records identify a turn, never a message to resend.
+      if (event.payload.resumePrompt !== undefined || target.rejectionSequence >= event.sequence)
+        return;
+      const rejection = yield* readOrchestrationEventAtSequence(target.rejectionSequence);
+      if (
+        rejection?.type !== "thread.activity-appended" ||
+        rejection.payload.threadId !== threadId ||
+        !rejection.commandId?.startsWith("server:provider-failure-activity:") ||
+        !isRetryableTurnRejection(rejection.payload.activity, target.messageId)
+      )
+        return;
+      // A retry reuses the original message. Its previous rejection cannot
+      // authorize another send once a newer request has entered the journal.
+      const through = yield* orchestrationEngine.getEventHighWaterSequence;
+      const latest = yield* orchestrationEngine
+        .readThreadEventsThrough(threadId, 0, through, [
           "thread.turn-start-requested",
           "thread.turn-queued",
+          "thread.message-edit-resend-requested",
         ])
-        .pipe(
-          Stream.filter(
-            (candidate) =>
-              (candidate.type === "thread.turn-start-requested" ||
-                candidate.type === "thread.turn-queued") &&
-              candidate.payload.messageId === target.messageId,
-          ),
-          Stream.runLast,
-          Effect.map((last) =>
-            Option.isSome(last) &&
-            (last.value.type === "thread.turn-start-requested" ||
-              last.value.type === "thread.turn-queued")
-              ? last.value.payload
-              : undefined,
-          ),
-        );
+        .pipe(Stream.runLast, Effect.map(Option.getOrUndefined));
+      if (
+        latest?.type !== "thread.turn-start-requested" ||
+        latest.payload.messageId !== target.messageId ||
+        latest.sequence >= target.rejectionSequence ||
+        latest.payload.dispatchMode === "steer" ||
+        latest.payload.initialGoalStartedAt !== undefined ||
+        latest.payload.usageLimitRecovery !== undefined ||
+        (latest.payload.dispatchOrigin ?? "user") !== "user"
+      )
+        return;
+      const original = latest.payload;
       // Computer access needs the resuming person's current generation, the
       // same consent a fresh send gives (Stop bumps it, so a stale grant from
       // the original request cannot revive control). No consent: off.
-      const originalComputerMode = original?.computerControlMode ?? "off";
+      const originalComputerMode = original.computerControlMode ?? "off";
       const consentGeneration = event.payload.resumeComputerControlGeneration;
       const computerFields =
         originalComputerMode !== "off" && consentGeneration !== undefined
@@ -7318,25 +7344,23 @@ const make = Effect.gen(function* () {
       yield* orchestrationEngine
         .dispatch({
           type: "thread.turn.dispatch-queued",
-          // Keyed by the session state it saw: a doubled Resume that reaches this
-          // point before the first request is projected hits the same command id
-          // and is dropped instead of sending the message twice. A later retry
-          // sees a newer session, so it gets a new id.
+          // Only a new rejected attempt can authorize a new resend.
           commandId: CommandId.makeUnsafe(
-            `server:turn-resume-resend:${threadId}:${target.messageId}:${thread.session?.updatedAt ?? "none"}`,
+            `server:turn-resume-resend:${threadId}:${target.messageId}:${latest.sequence}`,
           ),
           threadId,
           messageId: target.messageId,
+          modelSelection: selected,
           ...computerFields,
-          ...(original?.sourceProposedPlan !== undefined
+          ...(original.sourceProposedPlan !== undefined
             ? { sourceProposedPlan: original.sourceProposedPlan }
             : {}),
-          ...(original?.reviewTarget !== undefined ? { reviewTarget: original.reviewTarget } : {}),
-          ...(original?.assistantDeliveryMode !== undefined
+          ...(original.reviewTarget !== undefined ? { reviewTarget: original.reviewTarget } : {}),
+          ...(original.assistantDeliveryMode !== undefined
             ? { assistantDeliveryMode: original.assistantDeliveryMode }
             : {}),
           dispatchMode: "queue",
-          dispatchOrigin: original?.dispatchOrigin ?? message?.dispatchOrigin ?? "user",
+          dispatchOrigin: "user",
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           createdAt: event.payload.createdAt,

@@ -1891,13 +1891,16 @@ export const ThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
-/**
- * Continues the thread's interrupted work without adding a chat message: the
- * newest request is delivered again when it never reached the provider,
- * otherwise an interrupted or failed latest turn continues from the
- * conversation.
- */
+// Older records and continuations omit these fields. A resend requires both
+// the confirmed message and the exact rejection the user reviewed.
+const TurnResumeConfirmationFields = {
+  expectedMessageId: Schema.optional(MessageId),
+  expectedRejectionSequence: Schema.optional(NonNegativeInt),
+  expectedModelSelection: Schema.optional(ModelSelection),
+};
+
 const ThreadTurnResumeCommand = Schema.Struct({
+  ...TurnResumeConfirmationFields,
   type: Schema.Literal("thread.turn.resume"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1910,6 +1913,7 @@ const ThreadTurnResumeCommand = Schema.Struct({
 });
 
 const ClientThreadTurnResumeCommand = Schema.Struct({
+  ...TurnResumeConfirmationFields,
   type: Schema.Literal("thread.turn.resume"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -2801,6 +2805,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
 export const ThreadTurnQueuedPayload = ThreadTurnStartRequestedPayload;
 
 export const ThreadGoalContinuationRequestedPayload = Schema.Struct({
+  ...TurnResumeConfirmationFields,
   usageLimitRecovery: Schema.optional(UsageLimitRecovery),
   threadId: ThreadId,
   goalStartedAt: Schema.NullOr(IsoDateTime),

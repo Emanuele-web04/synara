@@ -279,6 +279,7 @@ export async function persistModelSelectionBeforeRuntimeMode(input: {
 export function shouldOfferComposerResume(input: {
   isServerThread: boolean;
   messages: ReadonlyArray<TurnResumeMessage>;
+  activities?: ReadonlyArray<OrchestrationThreadActivity> | undefined;
   latestTurn: Pick<OrchestrationLatestTurn, "turnId" | "state"> | null;
   hasLiveWork: boolean;
   hasPendingRequests: boolean;

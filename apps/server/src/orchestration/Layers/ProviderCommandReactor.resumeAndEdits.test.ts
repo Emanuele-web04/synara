@@ -28,6 +28,7 @@ import {
   TurnId,
 } from "@synara/contracts";
 import { SIDECHAT_INACTIVITY_EXPIRY_MS } from "@synara/shared/sidechatExpiry";
+import { resolveTurnResumeTarget } from "@synara/shared/turnResume";
 import { Effect, Exit, Layer, ManagedRuntime, Option, Scope, ServiceMap, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ComputerManager } from "../../computer/ComputerManager.ts";
@@ -35,6 +36,7 @@ import { FakeComputerBackend } from "../../computer/FakeComputerBackend.ts";
 import { ServerConfig } from "../../config.ts";
 import { GitCommandError } from "../../git/Errors.ts";
 import {
+  ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterValidationError,
 } from "../../provider/Errors.ts";
@@ -225,11 +227,16 @@ describe("ProviderCommandReactor", () => {
   const resumeThread = (
     harness: Awaited<ReturnType<typeof createHarness>>,
     id: string,
-    options?: { readonly continuationPrompt?: string; readonly computerControlGeneration?: number },
+    options?: {
+      readonly continuationPrompt?: string;
+      readonly computerControlGeneration?: number;
+      readonly confirmation?: Awaited<ReturnType<typeof rejectStartup>>;
+    },
   ) =>
     Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.turn.resume",
+        ...options?.confirmation,
         commandId: CommandId.makeUnsafe(id),
         threadId: ThreadId.makeUnsafe("thread-1"),
         ...(options?.continuationPrompt ? { continuationPrompt: options.continuationPrompt } : {}),
@@ -239,44 +246,39 @@ describe("ProviderCommandReactor", () => {
         createdAt: new Date().toISOString(),
       }),
     );
-  // A refused send quarantines the thread; Unblock abandons that delivery and
-  // never retries it, which leaves exactly the message Resume should resend.
-  const failThenUnblockSend = async (
+  // A cleaned-up startup failure proves the provider never received a prompt.
+  // An ambiguous turn/start cannot authorize this retry, even after set-aside.
+  const rejectStartup = async (
     harness: Awaited<ReturnType<typeof createHarness>>,
     send: () => Promise<unknown>,
   ) => {
-    harness.sendTurn.mockImplementationOnce(() =>
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    harness.startSession.mockImplementationOnce(() =>
       Effect.fail(
-        new ProviderAdapterRequestError({
+        new ProviderAdapterProcessError({
           provider: "codex",
-          method: "turn/start",
-          detail: "Provider refused the turn.",
+          threadId,
+          reason: "startup-failed",
+          detail: "Provider failed before prompt dispatch.",
         }),
       ),
     );
     await send();
     await waitFor(async () => (await readHarnessThread(harness))?.session?.status === "error");
     await harness.drain();
-    const threadId = ThreadId.makeUnsafe("thread-1");
-    const blocker = (
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    const { thread } = Option.getOrThrow(
       await Effect.runPromise(
-        harness.deliveryRepository.firstBlockingDeliveryForThread({
-          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
-          threadId,
-        }),
-      )
-    ).pipe(Option.getOrThrow);
-    await Effect.runPromise(
-      harness.reactor.reconcileDelivery({
-        eventSequence: blocker.eventSequence,
-        threadId,
-        expectedState: blocker.state === "dead" ? "dead" : "uncertain",
-        outcome: "abandon",
-        reconciledBy: "local-loopback:local-loopback",
-        note: "Unblocked from the thread error banner.",
-      }),
+        harness.projectionSnapshotQuery.getThreadDetailSnapshotById(threadId),
+      ),
     );
-    await harness.drain();
+    const target = resolveTurnResumeTarget(thread);
+    if (target?.kind !== "resend") throw new Error("Expected a confirmed rejection");
+    return {
+      expectedMessageId: target.messageId,
+      expectedRejectionSequence: target.rejectionSequence,
+      expectedModelSelection: thread.modelSelection,
+    };
   };
   // The turn requests the stored message has had, oldest first.
   const turnRequestsFor = async (
@@ -340,23 +342,20 @@ describe("ProviderCommandReactor", () => {
 
   it("resends a request that never reached the provider without adding a chat message", async () => {
     const harness = await createHarness();
-    await failThenUnblockSend(harness, () =>
+    const confirmation = await rejectStartup(harness, () =>
       sendUserTurn(harness, "resume-unsent", "Refactor the settings page"),
     );
-    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
-    // Unblocked and idle: the composer offers Resume for the unsent message.
-    expect((await readHarnessThread(harness))?.session).toMatchObject({
-      status: "stopped",
-      lastError: null,
-    });
-
-    await resumeThread(harness, "cmd-turn-resume-unsent");
+    await resumeThread(harness, "cmd-turn-resume-without-review");
     await harness.drain();
-    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect(harness.startSession).toHaveBeenCalledTimes(1);
+    await resumeThread(harness, "cmd-turn-resume-unsent", { confirmation });
+    await harness.drain();
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     await harness.drain();
 
-    expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("Refactor the settings page");
-    expect(harness.sendTurn.mock.calls[1]?.[0].input).not.toContain(
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("Refactor the settings page");
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).not.toContain(
       "Continue the interrupted task",
     );
     expect((await userMessages(harness)).map((message) => message.id)).toEqual(["resume-unsent"]);
@@ -384,12 +383,12 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     const sourceProposedPlan = { threadId, planId: "plan-resume" };
-    await failThenUnblockSend(harness, () =>
+    const confirmation = await rejectStartup(harness, () =>
       sendUserTurn(harness, "resume-plan-message", "Implement the plan", { sourceProposedPlan }),
     );
 
-    await resumeThread(harness, "cmd-turn-resume-plan");
-    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    await resumeThread(harness, "cmd-turn-resume-plan", { confirmation });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     await harness.drain();
 
     const requests = await turnRequestsFor(harness, "resume-plan-message");
@@ -410,20 +409,21 @@ describe("ProviderCommandReactor", () => {
       },
     });
     try {
-      await failThenUnblockSend(harness, () =>
+      const confirmation = await rejectStartup(harness, () =>
         sendUserTurn(harness, "resume-computer-message", "/computer-use open Calculator"),
       );
       expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(true);
 
-      await resumeThread(
-        harness,
-        "cmd-turn-resume-computer",
-        consentGeneration !== undefined ? { computerControlGeneration: consentGeneration } : {},
-      );
-      await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+      await resumeThread(harness, "cmd-turn-resume-computer", {
+        confirmation,
+        ...(consentGeneration !== undefined
+          ? { computerControlGeneration: consentGeneration }
+          : {}),
+      });
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
       await harness.drain();
 
-      expect(harness.sendTurn.mock.calls[1]?.[0].input).toContain("open Calculator");
+      expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("open Calculator");
       expect(harness.startSession.mock.calls.at(-1)?.[1].enableComputerControl).toBe(
         computerAccess,
       );

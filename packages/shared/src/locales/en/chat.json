@@ -349,6 +349,7 @@
   "temporaryChat_ariaLabel": "Temporary chat",
   "threadCreated": "Thread created",
   "unblockThread": "Unblock thread",
+  "confirmMessageResend": "Send the last request again using {{account}} and {{model}}? Check what already ran to avoid repeating an action.",
   "ran2": "ran {{value0}}",
   "searchedTwice": "searched twice",
   "to2": "{{value0}} to ",

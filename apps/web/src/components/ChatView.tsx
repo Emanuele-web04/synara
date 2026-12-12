@@ -103,7 +103,10 @@ import {
 } from "~/lib/icons";
 import { getLocalFolderBrowseRootPath } from "~/lib/localFolderMentions";
 import { findProviderStatus, resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
-import { resolveProviderInstanceLabel } from "~/lib/providerInstancePresentation";
+import {
+  providerAccountQualifiedLabel,
+  resolveProviderInstanceLabel,
+} from "~/lib/providerInstancePresentation";
 import { holdQueuedComposerTurnsForStop } from "~/lib/queuedComposerDrain";
 import { resolveAuxiliaryTextGenerationSelection } from "~/lib/textGenerationCapabilities";
 import { cn, isMacNavigatorPlatform, newCommandId, newThreadId, randomUUID } from "~/lib/utils";
@@ -5105,6 +5108,13 @@ export default function ChatView({
     onImplementPlanInNewThread,
   } = useChatTurnFollowUps({
     threadId,
+    resendConfirmation: t("chat:confirmMessageResend", {
+      account: providerAccountQualifiedLabel(
+        PROVIDER_DISPLAY_NAMES[selectedProvider] ?? selectedProvider,
+        selectedProviderInstanceLabel,
+      ),
+      model: resolveApiModelId(selectedModelSelection),
+    }),
     activeThread,
     isServerThread,
     isConnecting,
@@ -5210,6 +5220,7 @@ export default function ChatView({
     shouldOfferComposerResume({
       isServerThread,
       messages: activeThread?.messages ?? EMPTY_MESSAGES,
+      activities: activeThread?.activities,
       latestTurn: activeLatestTurn,
       hasLiveWork: isWorking,
       hasPendingRequests: pendingApprovals.length > 0 || pendingUserInputs.length > 0,

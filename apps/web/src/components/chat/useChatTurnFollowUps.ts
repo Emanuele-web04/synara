@@ -3,8 +3,10 @@ import {
   failedTailTurnHintFor,
   resolveTailUserMessageEditTarget,
 } from "@synara/shared/conversationEdit";
+import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { deriveAssociatedWorktreeMetadata } from "@synara/shared/threadWorkspace";
+import { resolveTurnResumeTarget } from "@synara/shared/turnResume";
 import { useNavigate } from "@tanstack/react-router";
 import {
   COMPOSER_TURN_UNCERTAIN,
@@ -17,6 +19,7 @@ import {
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useCallback } from "react";
 import { newCommandId, newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { readNativeApi } from "~/nativeApi";
 import { ProviderHandoffBackgroundTasksError } from "~/lib/threadHandoff";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -42,6 +45,7 @@ import { type Thread } from "../../types";
 import {
   createdAtAfterProviderHandoff,
   editAndResendDispatchFields,
+  modelSelectionsEqual,
   queuedChatTurnDispatchFields,
   planImplementationDispatchSettings,
   resolveQueuedTurnDispatchSettings,
@@ -66,6 +70,7 @@ import { toastManager } from "../ui/toast";
 import type { LateComposerSendHandlers, PlanFollowUpSubmission } from "./chatSendTypes";
 interface ChatTurnFollowUpsInput {
   threadId: ThreadId;
+  resendConfirmation: string;
   activeThread: Thread | undefined;
   isServerThread: boolean;
   isConnecting: boolean;
@@ -124,6 +129,7 @@ interface ChatTurnFollowUpsInput {
 
 export function useChatTurnFollowUps({
   threadId,
+  resendConfirmation,
   activeThread,
   isServerThread,
   isConnecting,
@@ -177,6 +183,7 @@ export function useChatTurnFollowUps({
       !api ||
       !activeThread ||
       !isServerThread ||
+      isProviderDeliveryBlockDetail(activeThread.error) ||
       isSendBusy ||
       isConnecting ||
       sendInFlightRef.current
@@ -393,6 +400,10 @@ export function useChatTurnFollowUps({
       if (!api || !activeThread || !isServerThread || isRevertingCheckpoint) {
         return false;
       }
+      const latest = getThreadFromState(useStore.getState(), activeThread.id);
+      if (!latest || isProviderDeliveryBlockDetail(latest.error)) {
+        return false;
+      }
       const editTarget = resolveTailUserMessageEditTarget({
         messages: activeThread.messages,
         messageId,
@@ -485,10 +496,12 @@ export function useChatTurnFollowUps({
   // calls replay from cache, so a paused run picks up where it stopped. Sent as
   // a pre-built chat turn so it takes the exact send path a queued turn does.
 
-  // Resume (composer) and Continue task (failed-turn banner): the server resends
-  // a request that never reached the provider, or continues the interrupted or
-  // failed latest turn. Neither adds a chat message. A model picked meanwhile
-  // is saved first, through the provider handoff when it changes provider.
+  // Read the live picker after the dialog and any asynchronous handoff.
+  const currentResendSelection = useStableCallback((id: ThreadId) =>
+    id === threadId ? turnDispatchSettings.modelSelection : null,
+  );
+
+  // Resume can send an unstarted message through the currently selected account.
   const onResumeTurn = useCallback(async (): Promise<boolean> => {
     const api = readNativeApi();
     const current = getThreadFromState(useStore.getState(), threadId);
@@ -496,6 +509,7 @@ export function useChatTurnFollowUps({
       !api ||
       !isServerThread ||
       !current ||
+      isProviderDeliveryBlockDetail(current.error) ||
       sendInFlightRef.current ||
       current.session?.status === "running" ||
       current.hasPendingApprovals ||
@@ -508,8 +522,35 @@ export function useChatTurnFollowUps({
       return false;
     }
     sendInFlightRef.current = true;
-    setThreadError(current.id, null);
     const resumeTurn = async () => {
+      const target = resolveTurnResumeTarget(current);
+      if (!target) return false;
+      const stillReviewed = () => {
+        if (target.kind !== "resend") return true;
+        const selected = currentResendSelection(threadId);
+        const latest = getThreadFromState(useStore.getState(), threadId);
+        const next = latest && resolveTurnResumeTarget(latest);
+        return (
+          selected !== null &&
+          selected.instanceId === modelSelection.instanceId &&
+          modelSelectionsEqual(selected, modelSelection) &&
+          latest !== undefined &&
+          (!latest.error || latest.error === current.error) &&
+          latest.session?.status !== "running" &&
+          !latest.hasPendingApprovals &&
+          !latest.hasPendingUserInput &&
+          next?.kind === "resend" &&
+          next.messageId === target.messageId &&
+          next.rejectionSequence === target.rejectionSequence
+        );
+      };
+      if (target.kind === "resend") {
+        if (target.rejectionSequence == null || !(await api.dialogs.confirm(resendConfirmation))) {
+          return false;
+        }
+        if (!stillReviewed()) return false;
+      }
+      setThreadError(current.id, null);
       if (needsProviderHandoff && prepareProviderHandoffForSend) {
         await prepareProviderHandoffForSend(current, modelSelection);
       }
@@ -524,8 +565,16 @@ export function useChatTurnFollowUps({
         threadId: current.id,
         createdAt: new Date().toISOString(),
       });
+      if (!stillReviewed()) return false;
       await api.orchestration.dispatchCommand({
         type: "thread.turn.resume",
+        ...(target.kind === "resend"
+          ? {
+              expectedMessageId: target.messageId,
+              expectedRejectionSequence: target.rejectionSequence,
+              expectedModelSelection: modelSelection,
+            }
+          : {}),
         commandId: newCommandId(),
         threadId: current.id,
         // This click is the consent a resent message needs to keep the computer
@@ -533,12 +582,13 @@ export function useChatTurnFollowUps({
         computerControlGeneration: turnDispatchSettings.computerControlGeneration ?? 0,
         createdAt: new Date().toISOString(),
       });
+      return true;
     };
     // No `finally`: React Compiler cannot lower it (chatHotPath.compiler.test.ts).
     try {
-      await resumeTurn();
+      const resumed = await resumeTurn();
       sendInFlightRef.current = false;
-      return true;
+      return resumed;
     } catch (err) {
       sendInFlightRef.current = false;
       if (!(err instanceof ProviderHandoffBackgroundTasksError)) {
@@ -550,6 +600,8 @@ export function useChatTurnFollowUps({
     threadId,
     isServerThread,
     sendInFlightRef,
+    resendConfirmation,
+    currentResendSelection,
     turnDispatchSettings,
     canSendWithProviderHandoff,
     prepareProviderHandoffForSend,

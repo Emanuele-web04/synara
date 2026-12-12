@@ -1400,6 +1400,19 @@ describe("shouldOfferComposerResume", () => {
       shouldOfferComposerResume({
         ...offer,
         messages: [{ ...deliveredRequest, turnId: null }],
+        activities: [
+          {
+            id: EventId.makeUnsafe("rejection"),
+            tone: "error",
+            kind: "provider.turn.start.failed",
+            summary: "Startup failed",
+            turnId: null,
+            sequence: 12,
+            sequenceSource: "orchestration",
+            createdAt: "2026-05-01T00:00:00Z",
+            payload: { messageId: "request", settlementStatus: "retryable" },
+          },
+        ],
         latestTurn: { turnId, state: "completed" },
       }),
     ).toBe(true);

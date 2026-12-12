@@ -1,4 +1,4 @@
-import { MessageId, TurnId } from "@synara/contracts";
+import { EventId, MessageId, TurnId } from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import { resolveTurnResumeTarget, type TurnResumeMessage } from "./turnResume";
@@ -21,9 +21,22 @@ describe("resolveTurnResumeTarget", () => {
     expect(
       resolveTurnResumeTarget({
         messages: [user("first", { turnId }), assistant("reply"), user("unsent")],
+        activities: [
+          {
+            id: EventId.makeUnsafe("rejection"),
+            tone: "error",
+            kind: "provider.turn.start.failed",
+            summary: "Startup failed",
+            turnId: null,
+            sequence: 12,
+            sequenceSource: "orchestration",
+            createdAt: "2026-05-01T00:00:00Z",
+            payload: { messageId: "unsent", settlementStatus: "retryable" },
+          },
+        ],
         latestTurn: { turnId, state: "completed" },
       }),
-    ).toEqual({ kind: "resend", messageId: MessageId.makeUnsafe("unsent") });
+    ).toEqual({ kind: "resend", messageId: MessageId.makeUnsafe("unsent"), rejectionSequence: 12 });
   });
 
   it.each(["interrupted", "error"] as const)(
