@@ -16,9 +16,15 @@ import type { ComputerPermission, ComputerWindow } from "@synara/contracts";
 import { t } from "~/i18n";
 import { listComputerPermissions } from "@synara/shared/computerGrants";
 
-/** OS permission names in the canonical order, with duplicate grants removed. */
-export function localizedComputerPermissions(permissions: readonly ComputerPermission[]): string {
-  return listComputerPermissions(permissions);
+/**
+ * OS permission names in the canonical order, with duplicate grants removed,
+ * as the running macOS names them — macOS 27 renamed the accessibility grant.
+ */
+export function localizedComputerPermissions(
+  permissions: readonly ComputerPermission[],
+  osVersion?: string | null,
+): string {
+  return listComputerPermissions(permissions, osVersion);
 }
 
 /** The gateway's Computer tools, and the verb each one performs. */

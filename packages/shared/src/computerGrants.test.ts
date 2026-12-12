@@ -183,5 +183,24 @@ describe("naming the System Settings pane a grant lives in", () => {
     expect(computerPermissionGrantMessageKey("accessibility")).toBe("settings:accessibility");
     expect(computerPermissionGrantMessageKey("screen-recording")).toBe("settings:screenRecording");
     expect(computerPermissionGrantMessageKey("input-monitoring")).toBe("settings:inputMonitoring");
+    // macOS 27 renamed the accessibility grant along with its page, while screen
+    // recording kept its grant name under a page renamed back in macOS 15.
+    expect(listComputerPermissions(["accessibility", "screenRecording"], "27.0.1")).toBe(
+      "Device Control and Data Access and Screen Recording",
+    );
+    expect(listComputerPermissions(["accessibility"], "27.3")).toBe(
+      "System & App Protection Override",
+    );
+    expect(listComputerPermissions(["accessibility"], "26.5.1")).toBe("Accessibility");
+    expect(listComputerPermissions(["accessibility"], null)).toBe("Accessibility");
+    expect(computerPermissionGrantMessageKey("accessibility", "27.0.1")).toBe(
+      "settings:deviceControlAndDataAccess",
+    );
+    expect(computerPermissionGrantMessageKey("accessibility", "27.3")).toBe(
+      "settings:systemAndAppProtectionOverride",
+    );
+    expect(computerPermissionGrantMessageKey("screen-recording", "27.0.1")).toBe(
+      "settings:screenRecording",
+    );
   });
 });

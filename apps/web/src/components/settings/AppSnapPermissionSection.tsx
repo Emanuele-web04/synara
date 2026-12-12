@@ -86,7 +86,7 @@ function paneName(
 ): string {
   return translate(
     computerPermissionPaneMessageKey(computerPermissionForPane(pane), osVersion) ??
-      computerPermissionGrantMessageKey(pane),
+      computerPermissionGrantMessageKey(pane, osVersion),
   );
 }
 
@@ -272,7 +272,7 @@ export function AppSnapPermissionSection({
       type: "success",
       title: t("settings:permissionGranted"),
       description: t("settings:isReadyFor", {
-        value0: t(computerPermissionGrantMessageKey(guidePane)),
+        value0: t(computerPermissionGrantMessageKey(guidePane, osVersion)),
         value1: feature,
       }),
     });

@@ -86,7 +86,12 @@ export type ComputerPermissionPaneKey =
   | "screenAndSystemAudioRecording"
   | "inputMonitoring";
 
-/** The grant's own name, which macOS has not renamed even where it renamed the page. */
+/**
+ * The grants' names before macOS 27. Accessibility is the one macOS renamed
+ * along with its page — its English service table calls it "Device Control and
+ * Data Access" and no longer contains "Accessibility" — while Screen Recording
+ * kept its grant name under a page renamed from macOS 15.
+ */
 const COMPUTER_PERMISSION_GRANT_LABELS: Readonly<Record<ComputerPermission, string>> = {
   accessibility: "Accessibility",
   screenRecording: "Screen Recording",
@@ -179,8 +184,27 @@ export function computerPermissionForPane(pane: DesktopAppSnapSettingsPane): Com
  * grant itself — a toast that reports a grant is ready, not the page it is
  * listed on.
  */
-export function computerPermissionGrantMessageKey(pane: DesktopAppSnapSettingsPane): string {
-  return `settings:${computerPermissionForPane(pane)}`;
+export function computerPermissionGrantMessageKey(
+  pane: DesktopAppSnapSettingsPane,
+  osVersion?: string | null,
+): string {
+  return computerPermissionGrantKey(computerPermissionForPane(pane), osVersion);
+}
+
+/**
+ * The `settings:` message naming a grant on this macOS. macOS renamed the
+ * accessibility grant with its page in 27, so the grant name follows the page
+ * there; an unknown version keeps the name every macOS before 27 uses.
+ */
+function computerPermissionGrantKey(
+  permission: ComputerPermission,
+  osVersion?: string | null,
+): string {
+  const paneKey = computerPermissionPaneKey(permission, osVersion);
+  if (permission === "accessibility" && paneKey !== null && paneKey !== "accessibility") {
+    return `settings:${paneKey}`;
+  }
+  return `settings:${permission}`;
 }
 
 /**
@@ -207,17 +231,27 @@ export function sortComputerPermissions(
 }
 
 /**
- * "Accessibility", or "Accessibility and Screen Recording" — the grant as macOS
- * files it, for prose about the grant itself. Copy that names a page asks
- * `computerPermissionPaneMessageKey`, because pages get renamed and grants
- * do not.
+ * "Accessibility", or "Accessibility and Screen Recording" — the grants as this
+ * macOS names them, for prose about the grant itself. Copy that names a page
+ * asks `computerPermissionPaneMessageKey`. With no version it keeps the names
+ * every macOS before 27 uses, which is the only thing true on all of them.
  */
-export function listComputerPermissions(permissions: readonly ComputerPermission[]): string {
+export function listComputerPermissions(
+  permissions: readonly ComputerPermission[],
+  osVersion?: string | null,
+): string {
   return joinLabels(
-    sortComputerPermissions(permissions).map(
-      (permission) => COMPUTER_PERMISSION_GRANT_LABELS[permission],
-    ),
+    sortComputerPermissions(permissions).map((permission) => grantLabel(permission, osVersion)),
   );
+}
+
+/** The grant's name on this macOS; see `COMPUTER_PERMISSION_GRANT_LABELS`. */
+function grantLabel(permission: ComputerPermission, osVersion?: string | null): string {
+  const paneKey = computerPermissionPaneKey(permission, osVersion);
+  if (permission === "accessibility" && paneKey !== null && paneKey !== "accessibility") {
+    return COMPUTER_PERMISSION_PAGE_LABELS[paneKey];
+  }
+  return COMPUTER_PERMISSION_GRANT_LABELS[permission];
 }
 
 /**
@@ -233,9 +267,7 @@ export function listComputerPermissionPages(
   if (!macOsVersion(osVersion)) return null;
   const names = sortComputerPermissions(permissions).map((permission) => {
     const paneKey = computerPermissionPaneKey(permission, osVersion);
-    return paneKey
-      ? COMPUTER_PERMISSION_PAGE_LABELS[paneKey]
-      : COMPUTER_PERMISSION_GRANT_LABELS[permission];
+    return paneKey ? COMPUTER_PERMISSION_PAGE_LABELS[paneKey] : grantLabel(permission, osVersion);
   });
   return joinLabels(names);
 }

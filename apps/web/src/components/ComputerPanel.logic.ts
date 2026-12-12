@@ -157,7 +157,7 @@ export function resolveComputerAvailabilityView(
       title: t("computer:availabilityNeedsPermissions", {
         permissions:
           listComputerPermissionPages(availability.missing, osVersion) ??
-          localizedComputerPermissions(availability.missing),
+          localizedComputerPermissions(availability.missing, osVersion),
       }),
       description: availability.message,
     };

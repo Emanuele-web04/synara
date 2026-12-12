@@ -69,6 +69,9 @@ export function ComputerSetupRequiredCard({
   readonly onRecheck?: () => void;
 }) {
   const { t } = useTranslation();
+  // macOS renames these pages and grants by version, and this card is the first
+  // screen a blocked user reads, so it names what their System Settings shows.
+  const osVersion = typeof window === "undefined" ? undefined : window.desktopBridge?.systemVersion;
 
   const ready =
     !statusError &&
@@ -84,11 +87,11 @@ export function ComputerSetupRequiredCard({
     : status
       ? (livePermission?.missing ?? [])
       : (missing ?? []);
-  const missingLabels = listComputerPermissions(currentMissing);
+  const missingLabels = listComputerPermissions(currentMissing, osVersion);
   const currentSignature = status ? livePermission?.buildSignature : buildSignature;
   const currentBundleId = status ? livePermission?.bundleId : bundleId;
   const availabilityView = status
-    ? resolveComputerAvailabilityView(status.availability, status.health)
+    ? resolveComputerAvailabilityView(status.availability, status.health, false, osVersion)
     : undefined;
   const title = statusError
     ? t("computer:computerStatusIsUnavailable")
