@@ -99,11 +99,17 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   },
   browser_ext_open: {
     title: "Open a tab in the person's browser",
-    description: `Open an agent-owned tab in the person's Chrome and return its tabId, url and title. The tab joins the agents' tab group and is returned to the person when they click into it. ${SHARED_GUIDANCE}`,
+    description: `Open a tab or reuse this thread's named tab without navigating it (existed: true). Use the returned numeric tabId for actions. The person takes the tab back by clicking it. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
-        url: { type: "string", description: "The address to open. Defaults to about:blank." },
+        id: {
+          type: "string",
+          pattern: "^[a-z][a-z0-9-]{0,63}$",
+          description:
+            "Optional name such as work-mail. Reuse it in this thread while the tab is open.",
+        },
+        url: { type: "string", description: "The address for a new tab. Defaults to about:blank." },
         group: { type: "string", description: "The tab-group label to open it in." },
         keepOpen: {
           type: "boolean",

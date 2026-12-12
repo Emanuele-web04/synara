@@ -19,6 +19,7 @@ declare interface ChromeStorageArea {
 
 declare interface ChromeTab {
   id?: number;
+  openerTabId?: number;
   url?: string;
   pendingUrl?: string;
   title?: string;
@@ -84,6 +85,7 @@ declare interface ChromeApi {
       createProperties?: { windowId?: number };
       groupId?: number;
     }): Promise<number>;
+    readonly onCreated: ChromeEvent<(tab: ChromeTab) => void>;
     readonly onRemoved: ChromeEvent<
       (tabId: number, info: { windowId: number; isWindowClosing: boolean }) => void
     >;

@@ -707,13 +707,16 @@ export async function waitForLoad(
   link: CdpLink,
   tabId: number,
   timeoutMs = NAVIGATION_TIMEOUT_MS,
+  skipInitialBlank = false,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const state = await evaluate<string>(link, tabId, "document.readyState").catch(
-      (error: unknown) => recoverCommandFailure(error, "loading"),
+    // A freshly created tab can report a complete about:blank document before navigation.
+    const page = await currentPage(link, tabId).catch((error: unknown) =>
+      recoverCommandFailure(error, undefined),
     );
-    if (state === "complete") return;
+    if (page?.readyState === "complete" && (!skipInitialBlank || page.url !== "about:blank"))
+      return;
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
 }

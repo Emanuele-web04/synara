@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { isBrowserExtensionToolName } from "@synara/shared/browserExtensionTools";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { expect, it } from "vitest";
 
@@ -28,6 +29,7 @@ const FIXTURE = `<!doctype html>
   <main>
     <h1>Synara fixture home</h1>
     <a id="next" href="/account">Open account</a>
+    <button id="popup" onclick="window.open('/popup', 'fixture-popup')">Open popup</button>
     <p id="home-note">Nothing else here.</p>
   </main>
 </body></html>`;
@@ -153,10 +155,12 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       },
     });
     let restarted: BrowserExtensionHost | undefined;
-    const call = (input: ToolCall): Promise<Record<string, unknown>> =>
-      host.execute({ ...input, threadId: THREAD, timeoutMs: 60_000 }) as Promise<
+    const call = (input: ToolCall): Promise<Record<string, unknown>> => {
+      expect(isBrowserExtensionToolName(input.name), input.name).toBe(true);
+      return host.execute({ ...input, threadId: THREAD, timeoutMs: 60_000 }) as Promise<
         Record<string, unknown>
       >;
+    };
     const context: BrowserContext = await chromium.launchPersistentContext(profileDir, {
       // The headless shell cannot load extensions; `chromium` runs the full
       // browser in new headless mode, which can.
@@ -203,10 +207,11 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       // 1. Open and read a real tab.
       const opened = await call({
         name: "browser_ext_open",
-        arguments: { url: `${site.origin}/` },
+        arguments: { id: "work-mail", url: `${site.origin}/` },
       });
       const tabId = opened.tabId as number;
       expect(tabId).toBeGreaterThan(0);
+      expect(opened).toMatchObject({ id: "work-mail", existed: false });
       const home = await call({ name: "browser_ext_read", arguments: { tabId } });
       expect(home.title).toBe("Synara fixture");
       expect(String(home.text)).toContain("Synara fixture home");
@@ -417,76 +422,19 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         /No page to go forward/,
       );
       await expect(call({ name: "browser_ext_status", arguments: {} })).resolves.toMatchObject({
-        agentTabs: [{ tabId, url: local.href, title: "Synara fixture" }],
+        agentTabs: [{ tabId, id: "work-mail", url: local.href, title: "Synara fixture" }],
       });
 
-      // 5. A login wall is handed to the person, who signs in and presses Continue.
-      const loginOpened = await call({
-        name: "browser_ext_open",
-        arguments: { url: `${site.origin}/login` },
-      });
-      const loginTabId = loginOpened.tabId as number;
-      const loginPage = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
-      expect(String(loginPage.text)).toContain("Sign in to continue");
-      const page = context
-        .pages()
-        .find((candidate: Page) => candidate.url().startsWith(`${site.origin}/login`));
-      expect(page).toBeDefined();
-      await expect(capture({ tabId: loginTabId, selector: "#person-password" })).rejects.toThrow(
-        /protected field/,
-      );
-      const passwordBox = await page!.locator("#person-password").boundingBox();
-      expect(passwordBox).not.toBeNull();
-      await expect(capture({ tabId: loginTabId, clip: passwordBox })).rejects.toThrow(
-        /protected field/,
-      );
-      const pendingHandoff = call({
-        name: "browser_ext_handoff",
-        arguments: { tabId: loginTabId, message: "Sign in here, then press Continue." },
-      });
-      const continueButton = page!.getByRole("button", { name: "Continue" });
-      await continueButton.waitFor({ timeout: 15_000 });
-      await expect(capture({ tabId: loginTabId, clip })).rejects.toMatchObject({
-        code: "HandoffRequired",
-      });
-      // A person must click into the page to sign in. During a handoff that click
-      // must not return the tab before Continue.
-      await page!.bringToFront();
-      await page!.fill("#person-email", "person@example.com");
-      await page!.fill("#person-password", "not-a-real-password");
-      await page!.click("#person-go");
-      await continueButton.click();
-      const handoff = await pendingHandoff;
-      expect(handoff.resumed).toBe(true);
-      expect(String(handoff.note)).toContain("browser_ext_read");
-
-      // 6. The next action alone picks the tab back up: no resume verb, no controller.
-      const after = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
-      expect(String(after.text)).toContain("Welcome, person@example.com");
-      expect(JSON.stringify(after.elements)).not.toContain("not-a-real-password");
-      await expect(
-        call({
-          name: "browser_ext_type",
-          arguments: { tabId: loginTabId, selector: "#person-password", text: "blocked" },
-        }),
-      ).rejects.toThrow(/browser_ext_handoff/);
-      const clicked = await call({
-        name: "browser_ext_click",
-        arguments: { tabId: loginTabId, selector: "#person-go" },
-      });
-      expect(clicked.tabId).toBe(loginTabId);
-
-      // 7. A handoff nobody answers expires: the card stops offering Continue, and the
-      //    next action is refused rather than silently driving a page nobody lent.
-      const expired = await call({
-        name: "browser_ext_handoff",
-        arguments: { tabId: loginTabId, timeoutMs: 1_500, message: "Confirm the payment." },
-      });
-      expect(expired).toMatchObject({ resumed: false, timedOut: true, stopped: "timeout" });
-      await expect(page!.getByRole("button", { name: "Continue" }).count()).resolves.toBe(0);
-      await expect(
-        call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
-      ).rejects.toThrow(/browser_ext_handoff/);
+      const named = { name: "browser_ext_open", arguments: { id: "work-mail", url: site.origin } };
+      await expect(call(named)).resolves.toMatchObject({ tabId, url: local.href, existed: true });
+      // Two calls racing to create the same name cannot create two tabs.
+      const [separate] = await Promise.all([
+        otherThread(named) as Promise<{ tabId: number }>,
+        expect(otherThread(named)).rejects.toThrow(/already being opened/),
+      ]);
+      expect(separate.tabId).not.toBe(tabId);
+      expect(host.list("thread-2")).toHaveLength(1);
+      await otherThread({ name: "browser_ext_close", arguments: { tabId: separate.tabId } });
 
       // The page records actual events, including any unintended repeats or blocked actions.
       const controlTab = await call({
@@ -558,6 +506,82 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       }
       await act("browser_ext_close");
 
+      const [popup, click] = await Promise.all([
+        context.waitForEvent("page", { timeout: 10_000 }),
+        call({ name: "browser_ext_click", arguments: { tabId, selector: "#popup" } }),
+      ]);
+      await popup.waitForURL(`${local.origin}/popup`);
+      expect(click.popup).toEqual({ owned: false, note: expect.stringContaining("toolbar") });
+      expect(host.list(THREAD).map((tab) => tab.tabId)).toEqual([tabId]);
+
+      // 5. A login wall is handed to the person, who signs in and presses Continue.
+      const loginOpened = await call({
+        name: "browser_ext_open",
+        arguments: { url: `${site.origin}/login` },
+      });
+      const loginTabId = loginOpened.tabId as number;
+      const loginPage = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      expect(String(loginPage.text)).toContain("Sign in to continue");
+      const page = context
+        .pages()
+        .find((candidate: Page) => candidate.url().startsWith(`${site.origin}/login`));
+      expect(page).toBeDefined();
+      await expect(capture({ tabId: loginTabId, selector: "#person-password" })).rejects.toThrow(
+        /protected field/,
+      );
+      const passwordBox = await page!.locator("#person-password").boundingBox();
+      expect(passwordBox).not.toBeNull();
+      await expect(capture({ tabId: loginTabId, clip: passwordBox })).rejects.toThrow(
+        /protected field/,
+      );
+      const pendingHandoff = call({
+        name: "browser_ext_handoff",
+        arguments: { tabId: loginTabId, message: "Sign in here, then press Continue." },
+      });
+      const continueButton = page!.getByRole("button", { name: "Continue" });
+      await continueButton.waitFor({ timeout: 15_000 });
+      await expect(capture({ tabId: loginTabId, clip })).rejects.toMatchObject({
+        code: "HandoffRequired",
+      });
+      // A person must click into the page to sign in. During a handoff that click
+      // must not return the tab before Continue.
+      await page!.bringToFront();
+      await page!.fill("#person-email", "person@example.com");
+      await page!.fill("#person-password", "not-a-real-password");
+      await page!.click("#person-go");
+      await continueButton.click();
+      const handoff = await pendingHandoff;
+      expect(handoff.resumed).toBe(true);
+      expect(String(handoff.note)).toContain("browser_ext_read");
+
+      // 6. The next action alone picks the tab back up: no resume verb, no controller.
+      const after = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
+      expect(String(after.text)).toContain("Welcome, person@example.com");
+      expect(JSON.stringify(after.elements)).not.toContain("not-a-real-password");
+      await expect(
+        call({
+          name: "browser_ext_type",
+          arguments: { tabId: loginTabId, selector: "#person-password", text: "blocked" },
+        }),
+      ).rejects.toThrow(/browser_ext_handoff/);
+      const clicked = await call({
+        name: "browser_ext_click",
+        arguments: { tabId: loginTabId, selector: "#person-go" },
+      });
+      expect(clicked.tabId).toBe(loginTabId);
+
+      // 7. A handoff nobody answers expires: the card stops offering Continue, and the
+      //    next action is refused rather than silently driving a page nobody lent.
+      const expired = await call({
+        name: "browser_ext_handoff",
+        arguments: { tabId: loginTabId, timeoutMs: 1_500, message: "Confirm the payment." },
+      });
+      expect(expired).toMatchObject({ resumed: false, timedOut: true, stopped: "timeout" });
+      await expect(page!.getByRole("button", { name: "Continue" }).count()).resolves.toBe(0);
+      await expect(
+        call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
+      ).rejects.toThrow(/browser_ext_handoff/);
+
       // 8. Outside a handoff, clicking into an agent-opened tab returns it to the person.
       const clickedOpen = await call({
         name: "browser_ext_open",
@@ -620,7 +644,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         tabId,
       });
 
+      await expect(call(named)).resolves.toMatchObject({ tabId, url: local.href, existed: true });
       host.updateSettings({ blockedHosts: [local.hostname] });
+      await expect(call(named)).rejects.toMatchObject({ code: "SiteBlocked" });
       await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(
         /blocked in Synara Browser settings/,
       );

@@ -69,6 +69,8 @@ function transition(task: () => Promise<void>): void {
   });
 }
 const agentTabs = new Set<number>();
+// Only track the relationship locally. No popup content or tab ID crosses the relay.
+const popupOpeners = new Map<number, number>();
 /** Agent-controlled tabs the person lent from the toolbar rather than an agent opening. */
 const lentTabs = new Set<number>();
 const keepOpenTabs = new Set<number>();
@@ -287,6 +289,9 @@ function saveTabs(): void {
 }
 
 function forgetTab(tabId: number): void {
+  for (const [popup, opener] of popupOpeners) {
+    if (opener === tabId) popupOpeners.delete(popup);
+  }
   agentTabs.delete(tabId);
   lentTabs.delete(tabId);
   keepOpenTabs.delete(tabId);
@@ -423,7 +428,11 @@ async function run(
     case "tabs.inspect": {
       const tabId = numberParam(params, "tabId");
       const tab = await chrome.tabs.get(tabId);
-      return { url: tab.url, pendingUrl: tab.pendingUrl };
+      return {
+        url: tab.url,
+        pendingUrl: tab.pendingUrl,
+        hasUnownedPopup: [...popupOpeners.values()].includes(tabId),
+      };
     }
     case "tabs.list": {
       const tabs = await chrome.tabs.query({});
@@ -734,6 +743,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
     return;
   }
+  popupOpeners.delete(tabId);
   agentTabs.add(tabId);
   lentTabs.add(tabId);
   saveTabs();
@@ -744,6 +754,13 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined || !agentTabs.has(source.tabId)) return;
+  // Page events can contain URLs and dialog text. Only report that a popup was requested.
+  if (method.startsWith("Page.")) {
+    if (method === "Page.windowOpen") {
+      send({ method: "debugger.event", params: { tabId: source.tabId, method, params: {} } });
+    }
+    return;
+  }
   send({
     method: "debugger.event",
     params: {
@@ -766,7 +783,15 @@ chrome.debugger.onDetach.addListener(async (source, reason) => {
   send({ method: "debugger.detached", params: { tabId, reason, ...(keep ? { keep: true } : {}) } });
 });
 
+chrome.tabs.onCreated.addListener(({ id, openerTabId }) => {
+  if (!trusted || id === undefined || openerTabId === undefined) return;
+  if (agentTabs.has(openerTabId) && !handedOffTabs.has(openerTabId)) {
+    popupOpeners.set(id, openerTabId);
+  }
+});
+
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  popupOpeners.delete(tabId);
   await restored;
   if (!agentTabs.has(tabId)) return;
   forgetTab(tabId);

@@ -194,6 +194,7 @@ export class BrowserExtensionHost {
         case "browser_ext_open":
           return await controller.open(
             {
+              id: args.id === undefined ? undefined : (stringArgument(args, "id")?.trim() ?? ""),
               url: stringArgument(args, "url"),
               group: stringArgument(args, "group"),
               keepOpen: booleanArgument(args, "keepOpen"),
