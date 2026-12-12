@@ -841,7 +841,7 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 <>
                   <ThreadToastVisibleAutoDismiss
                     dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
-                    paused={toast.data?.showCountdown && hideCollapsedContent}
+                    paused={toast.data?.showCountdown === true && hideCollapsedContent}
                     toast={toast}
                   />
                   <ToastSurface
