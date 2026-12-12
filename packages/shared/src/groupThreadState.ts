@@ -247,8 +247,16 @@ export function resolveGroupThreadState(input: {
 }): GroupThreadSectionId {
   const { thread, task } = input;
   if (thread.archivedAt != null || input.indexArchived) return "resolved";
-  if (groupThreadNeedsAttention(thread)) return "waiting";
   const session = thread.session ?? null;
+  const taskFinished =
+    task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled";
+  // Once the task is finished, only a request the session can still answer keeps the
+  // thread waiting: an old error or a leftover needs-you flag is part of the outcome.
+  const needsAttention = taskFinished
+    ? canSessionAnswerPendingRequests(session) === true &&
+      (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true)
+    : groupThreadNeedsAttention(thread);
+  if (needsAttention) return "waiting";
   if (
     isThreadActivelyWorking(thread) ||
     (session != null &&
@@ -257,8 +265,7 @@ export function resolveGroupThreadState(input: {
   ) {
     return "working";
   }
-  if (task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled")
-    return "resolved";
+  if (taskFinished) return "resolved";
   const pullRequest = input.pullRequest;
   if (pullRequest?.state === "open" && pullRequest.isDraft !== true) {
     return "review";
