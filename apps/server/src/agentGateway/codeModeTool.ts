@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@synara/contracts";
 import { Effect } from "effect";
 import { Host, Runtime } from "psychoscript";
 
 import { type McpToolCallResult, type McpToolDefinition, mcpToolResultError } from "./protocol.ts";
 import { errorText } from "./toolInput.ts";
-import { FIND_TOOLS_TOOL_NAME, TOOL_FALLBACK_DEFINITIONS } from "./toolFallback.ts";
 
 export const RUN_CODE_TOOL_NAME = "synara_run_code";
 const MAX_PROGRAM_BYTES = 16 * 1024;
@@ -14,7 +18,8 @@ const MAX_TOOL_CALLS = 24;
 export const RUN_CODE_TOOL_DEFINITION: McpToolDefinition = {
   name: RUN_CODE_TOOL_NAME,
   description:
-    "Run a JavaScript program using await tools.call(name, args). Each call uses your Synara permissions. Return a compact JSON result; console output is omitted. Use synara_find_tools for names and input schemas, and synara_call_tool for image results or a direct call.",
+    "Run JavaScript with Synara permissions. await tools.find(query, field?) searches by purpose, exact name for schema, or field for one argument. await tools.call(name, args) runs a tool. Inspect {ok, value, error?, images?}. Return compact JSON. To share screenshots, return the call result or its images metadata. Max 24 searches and calls combined, 8 KiB text output. Console output is omitted.",
+  _meta: { "anthropic/alwaysLoad": true },
   inputSchema: {
     type: "object",
     properties: { code: { type: "string" } },
@@ -25,35 +30,38 @@ export const RUN_CODE_TOOL_DEFINITION: McpToolDefinition = {
 
 export const CODE_MODE_TOOL_DEFINITIONS: ReadonlyArray<McpToolDefinition> = [
   RUN_CODE_TOOL_DEFINITION,
-  ...TOOL_FALLBACK_DEFINITIONS.map((definition) =>
-    definition.name === FIND_TOOLS_TOOL_NAME
-      ? {
-          ...definition,
-          description:
-            "Search Synara tools by task or request an exact tool name for its input schema. Specify field to inspect one argument of a large schema.",
-          inputSchema: {
-            type: "object",
-            properties: { query: { type: "string" }, field: { type: "string" } },
-            required: ["query"],
-            additionalProperties: false,
-          },
-        }
-      : {
-          ...definition,
-          description: "Call one Synara tool directly, including image or long-running results.",
-        },
-  ),
-].map((definition) => ({
-  ...definition,
-  _meta: { "anthropic/alwaysLoad": true },
-}));
+];
 
-export function compactCodeModeReply(value: Record<string, unknown>): McpToolCallResult {
-  const text = JSON.stringify(value);
+type ToolImage = Extract<McpToolCallResult["content"][number], { type: "image" }>;
+interface ProgramImages {
+  readonly byId: Map<string, ToolImage>;
+  bytes: number;
+}
+
+export function compactCodeModeReply(
+  value: Record<string, unknown>,
+  images?: ReadonlyMap<string, ToolImage>,
+): McpToolCallResult {
+  // Attach only images the program explicitly returns, in result order and once each.
+  // The VM holds opaque per-run references, never the image bytes.
+  const selected = new Set<ToolImage>();
+  const text = JSON.stringify(value, (_key, item: unknown) => {
+    if (
+      images &&
+      typeof item === "object" &&
+      item !== null &&
+      "imageId" in item &&
+      typeof item.imageId === "string"
+    ) {
+      const image = images.get(item.imageId);
+      if (image) selected.add(image);
+    }
+    return item;
+  });
   if (Buffer.byteLength(text, "utf8") > MAX_REPLY_BYTES) {
     return mcpToolResultError("Result exceeded 8 KiB. Return only the fields needed.");
   }
-  return { content: [{ type: "text", text }] };
+  return { content: [{ type: "text", text }, ...selected] };
 }
 
 function decodeToolText(text: string): unknown {
@@ -64,16 +72,39 @@ function decodeToolText(text: string): unknown {
   }
 }
 
-function prepareToolValue(result: McpToolCallResult): unknown {
+function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unknown {
   const content = result.content.flatMap((entry) =>
     entry.type === "text" ? [decodeToolText(entry.text)] : [],
   );
+  const references = [];
+  let bytes = images.bytes;
+  for (const entry of result.content) {
+    if (entry.type !== "image" || result.isError) continue;
+    const byteLength = Buffer.byteLength(entry.data, "base64");
+    bytes += byteLength;
+    if (
+      bytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
+      images.byId.size + references.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ) {
+      return { ok: false, error: "Program image budget exceeded. The call already ran." };
+    }
+    if (
+      !/^image\/(png|jpeg|webp|gif)$/u.test(entry.mimeType) ||
+      !byteLength ||
+      entry.data.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/u.test(entry.data)
+    ) {
+      return { ok: false, error: "Invalid image result. The call already ran." };
+    }
+    references.push({
+      entry,
+      metadata: { imageId: randomUUID(), mimeType: entry.mimeType, byteLength },
+    });
+  }
   const value = {
     ok: result.isError !== true,
     value: result.structuredContent ?? (content.length === 1 ? content[0] : content),
-    ...(result.content.some((entry) => entry.type === "image")
-      ? { imageAvailableViaDirectCall: true }
-      : {}),
+    ...(references.length ? { images: references.map(({ metadata }) => metadata) } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_TOOL_RESULT_BYTES) {
     return {
@@ -81,11 +112,20 @@ function prepareToolValue(result: McpToolCallResult): unknown {
       error: "Tool returned more than 128 KiB. Request a smaller page. The call already ran.",
     };
   }
+  for (const { entry, metadata } of references) {
+    images.byId.set(metadata.imageId, {
+      type: "image",
+      mimeType: entry.mimeType,
+      data: entry.data,
+    });
+  }
+  images.bytes = bytes;
   return value;
 }
 
 export function executeGatewayCode(input: {
   readonly code: unknown;
+  readonly find: (query: string, field?: string) => Effect.Effect<McpToolCallResult, unknown>;
   readonly invoke: (
     name: string,
     args: Record<string, unknown>,
@@ -104,6 +144,28 @@ export function executeGatewayCode(input: {
     Effect.tryPromise({
       try: async (signal) => {
         let calls = 0;
+        const images: ProgramImages = { byId: new Map(), bytes: 0 };
+        const dispatch = async (
+          hostSignal: AbortSignal,
+          request: (sequence: number) => Effect.Effect<McpToolCallResult, unknown>,
+        ) => {
+          if (calls >= MAX_TOOL_CALLS) {
+            throw Host.fail(
+              "ToolCallLimit",
+              "A program can make at most 24 searches and calls.",
+              [],
+            );
+          }
+          const callSignal = AbortSignal.any([signal, hostSignal, cleanupSignal]);
+          callSignal.throwIfAborted();
+          const pending = Effect.runPromise(request(++calls), { signal: callSignal });
+          pendingCalls.add(pending);
+          try {
+            return prepareToolValue(await pending, images);
+          } finally {
+            pendingCalls.delete(pending);
+          }
+        };
         const ignoreConsole = Host.fn(() => null);
         const runtime = Runtime.make({
           limits: { timeoutMs: 60_000, maxOutputBytes: MAX_REPLY_BYTES },
@@ -117,6 +179,18 @@ export function executeGatewayCode(input: {
               debug: ignoreConsole,
             },
             tools: {
+              find: Host.fn(
+                async ([query, field], call) => {
+                  if (
+                    typeof query !== "string" ||
+                    (field !== undefined && typeof field !== "string")
+                  ) {
+                    throw Host.fail("BadArguments", "Use tools.find(query, field?).", []);
+                  }
+                  return dispatch(call.signal, () => input.find(query, field));
+                },
+                { type: "async", idempotent: false },
+              ),
               call: Host.fn(
                 async ([name, args], call) => {
                   if (
@@ -128,21 +202,9 @@ export function executeGatewayCode(input: {
                   ) {
                     throw Host.fail("BadArguments", "Use tools.call(name, { ...arguments }).", []);
                   }
-                  if (calls >= MAX_TOOL_CALLS) {
-                    throw Host.fail("ToolCallLimit", "A program can call at most 24 tools.", []);
-                  }
-                  const callSignal = AbortSignal.any([signal, call.signal, cleanupSignal]);
-                  callSignal.throwIfAborted();
-                  const pending = Effect.runPromise(
-                    input.invoke(name, args as Record<string, unknown>, ++calls),
-                    { signal: callSignal },
+                  return dispatch(call.signal, (sequence) =>
+                    input.invoke(name, args as Record<string, unknown>, sequence),
                   );
-                  pendingCalls.add(pending);
-                  try {
-                    return prepareToolValue(await pending);
-                  } finally {
-                    pendingCalls.delete(pending);
-                  }
                 },
                 { type: "async", idempotent: false },
               ),
@@ -154,7 +216,7 @@ export function executeGatewayCode(input: {
 
         const outcome = await runtime.program(program.value).run({ signal });
         if (outcome.ok === true) {
-          return compactCodeModeReply({ value: outcome.value ?? null });
+          return compactCodeModeReply({ value: outcome.value ?? null }, images.byId);
         }
         const error = outcome.ok === "suspended" ? "Program interrupted." : outcome.error.message;
         return mcpToolResultError(

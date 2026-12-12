@@ -157,8 +157,7 @@ export function makeAgentGatewayMcpTransport(input: {
       inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
     };
   // Both discovery methods honor caller visibility and current host entitlements.
-  // Code mode additionally sees discovery-only tools so the REPL can search and
-  // call the full catalog.
+  // Agent programs can also discover tools omitted from older catalogs.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
     Effect.filter(
       filterToolsByCapability(input.tools, context.callerCapabilities).filter(
@@ -305,10 +304,20 @@ export function makeAgentGatewayMcpTransport(input: {
             }
             const result = yield* executeGatewayCode({
               code: asRecord(request.params.arguments)?.code,
+              find: (query, field) =>
+                Effect.gen(function* () {
+                  const stillActive = yield* readCallerAuthorityError();
+                  if (stillActive !== null) return gatewayToolErrorResult(stillActive);
+                  return yield* findTools({ query, field }, context);
+                }),
               invoke: (name, args, sequence) =>
                 Effect.gen(function* () {
-                  if (!toolsByName.has(name)) {
-                    return mcpToolResultError("Unknown Synara tool. Search for its exact name.");
+                  // Nested calls must reach the same capability denial and audit hooks as
+                  // direct requests. Transport entry points cannot call themselves.
+                  if (name === RUN_CODE_TOOL_NAME || isToolFallbackName(name)) {
+                    return mcpToolResultError(
+                      "Use tools.find or call a catalog operation directly.",
+                    );
                   }
                   const stillActive = yield* readCallerAuthorityError();
                   if (stillActive !== null) return gatewayToolErrorResult(stillActive);
@@ -430,6 +439,23 @@ export function makeAgentGatewayMcpTransport(input: {
               });
             }
             return capabilityDeniedResult(requiredCapability);
+          }
+          if (input.agentCodeMode && tool.advertisedTo) {
+            const visible = yield* tool
+              .advertisedTo(context)
+              .pipe(Effect.orElseSucceed(() => false));
+            if (tool.requiresActiveTurn) {
+              const authorityError = yield* readCallerAuthorityError();
+              if (authorityError !== null) {
+                return jsonRpcResult(request.id, gatewayToolErrorResult(authorityError));
+              }
+            }
+            if (!visible) {
+              return jsonRpcResult(
+                request.id,
+                mcpToolResultError("Tool unavailable for this session."),
+              );
+            }
           }
           const invocationContext: ToolContext = {
             ...context,

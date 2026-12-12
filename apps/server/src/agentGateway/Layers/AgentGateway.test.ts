@@ -2469,7 +2469,7 @@ describe("AgentGateway", () => {
         }
       ).result.tools;
       const names = tools.map((tool) => tool.name);
-      assert.deepEqual(names, ["synara_run_code", "synara_find_tools", "synara_call_tool"]);
+      assert.deepEqual(names, ["synara_run_code"]);
       const expectedNames = [
         "synara_context",
         "synara_capabilities",

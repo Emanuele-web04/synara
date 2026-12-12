@@ -676,7 +676,7 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
         const definitions = listedTools(response.body);
         assert.deepEqual(
           definitions.map((tool) => tool.name),
-          [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME],
+          [RUN_CODE_TOOL_NAME],
         );
         assert.isBelow(Buffer.byteLength(JSON.stringify(definitions)), 2_048);
       }
@@ -684,7 +684,7 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
   );
 
   it.effect(
-    "starts Pi Computer sessions with the compact catalog and preserves direct image results",
+    "starts Pi Computer sessions with the compact catalog and preserves selected image results",
     () =>
       Effect.gen(function* () {
         const computerNames = [
@@ -739,21 +739,25 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
           const tools = yield* Effect.tryPromise(build);
           assert.deepEqual(
             tools.map((tool) => tool.name),
-            [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME],
+            [RUN_CODE_TOOL_NAME],
           );
-          const directTool = tools.find((tool) => tool.name === CALL_TOOL_TOOL_NAME)!;
+          const codeTool = tools.find((tool) => tool.name === RUN_CODE_TOOL_NAME)!;
           const result = yield* Effect.tryPromise(() =>
-            directTool.execute(
+            codeTool.execute(
               "call-image",
-              { name: "computer_get_state" },
+              { code: 'return (await tools.call("computer_get_state", {})).images;' },
               undefined,
               undefined,
               {} as never,
             ),
           );
-          assert.deepEqual(result.content, [
-            { type: "image", data: "c3ludGhldGlj", mimeType: "image/png" },
-          ]);
+          assert.equal(result.content.length, 2);
+          assert.equal(result.content[0]?.type, "text");
+          assert.deepEqual(result.content[1], {
+            type: "image",
+            data: "c3ludGhldGlj",
+            mimeType: "image/png",
+          });
         }
         assert.deepEqual(toolCalls, ["computer_get_state"]);
       }),
@@ -962,7 +966,10 @@ describe("makeAgentGatewayMcpTransport tools/list", () => {
           code: 'for (let i = 0; i < 25; i++) await tools.call("synara_read_thread", {});',
         }),
       );
-      assert.include(JSON.stringify(limited.body), "A program can call at most 24 tools.");
+      assert.include(
+        JSON.stringify(limited.body),
+        "A program can make at most 24 searches and calls.",
+      );
       assert.equal(calls, 25);
     }),
   );

@@ -61,7 +61,7 @@ import {
   type AgentGatewayMcpConnection,
 } from "../../agentGateway/Services/AgentGatewayCredentials.ts";
 import { SYNARA_COMPUTER_TOOL_NAMES } from "../../agentGateway/computerToolPermission.ts";
-import { CALL_TOOL_TOOL_NAME, FIND_TOOLS_TOOL_NAME } from "../../agentGateway/toolFallback.ts";
+import { FIND_TOOLS_TOOL_NAME } from "../../agentGateway/toolFallback.ts";
 import {
   acquireAgentGatewaySessionLease,
   cancelAgentGatewayTurn,
@@ -640,19 +640,19 @@ function piGatewayToolResult(result: unknown): AgentToolResult<unknown> {
   };
 }
 
-/**
- * Enabled Pi sessions retain direct routes to the hidden Computer specialists.
- * Use this same projection when comparing a rotated catalog with installed
- * tools; sessions without an advertised Computer tool get no family stubs.
- */
+/** Keep the same provider surface on first install and credential rotation. */
 export function piInstalledGatewayToolNames(freshNames: Iterable<string>): Set<string> {
   const installed = new Set(freshNames);
+  if (installed.has(RUN_CODE_TOOL_NAME)) return new Set([RUN_CODE_TOOL_NAME]);
+  // Older gateways expose individual tools, including hidden Computer specialists.
   if (SYNARA_COMPUTER_TOOL_NAMES.some((name) => installed.has(name))) {
     for (const name of SYNARA_COMPUTER_TOOL_NAMES) installed.add(name);
   }
   return installed;
 }
 
+// Startup precedes the first active turn. Only use authenticated, read-only
+// discovery here. This compatibility endpoint is never installed as a Pi tool.
 async function canFindPiGatewayTool(input: {
   readonly connection: AgentGatewayMcpConnection;
   readonly name: string;
@@ -704,26 +704,11 @@ export async function buildPiAgentGatewayCustomTools(input: {
   }
   const catalog = new Map(tools.map((tool) => [tool.name, tool]));
   if (input.enableComputerControl === true) {
-    // Verify observation and action support before compatibility forwarders
-    // fill hidden names. Code Mode makes the same operations discoverable
-    // under the current credential while keeping the native Pi catalog small.
-    let missing = [
-      "computer_get_state",
-      "computer_click",
-      "computer_press_key",
-      "computer_run",
-    ].filter((name) => !catalog.has(name));
-    if (
-      missing.length > 0 &&
-      [RUN_CODE_TOOL_NAME, FIND_TOOLS_TOOL_NAME, CALL_TOOL_TOOL_NAME].every((name) =>
-        catalog.has(name),
-      )
-    ) {
-      const discovered = await Promise.all(
-        missing.map((name) => canFindPiGatewayTool({ ...gateway, name })),
-      );
-      missing = missing.filter((_, index) => !discovered[index]);
-    }
+    const required = ["computer_get_state", "computer_click", "computer_press_key", "computer_run"];
+    const available = catalog.has(RUN_CODE_TOOL_NAME)
+      ? await Promise.all(required.map((name) => canFindPiGatewayTool({ ...gateway, name })))
+      : required.map((name) => catalog.has(name));
+    const missing = required.filter((_, index) => !available[index]);
     if (missing.length > 0) {
       throw new Error(
         `Synara MCP catalog is missing required Computer tools: ${missing.join(", ")}.`,

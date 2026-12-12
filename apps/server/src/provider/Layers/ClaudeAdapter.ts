@@ -145,7 +145,11 @@ import {
 } from "effect";
 
 import { buildClaudeMcpServers, SYNARA_MCP_SERVER_NAME } from "../../agentGateway/mcpInjection.ts";
-import { SYNARA_UPDATE_PLAN_TOOL_NAME } from "../../agentGateway/turnPlanTools.ts";
+import {
+  observeTurnPlans,
+  SYNARA_UPDATE_PLAN_TOOL_NAME,
+  TURN_PLAN_CAPABILITY,
+} from "../../agentGateway/turnPlanTools.ts";
 import { renderSynaraHarnessPolicy } from "../../agentGateway/harnessPolicy.ts";
 import {
   isSynaraGatewayToolName,
@@ -462,6 +466,7 @@ interface ClaudeSessionContext {
   // result of a new process. Until a baseline exists, a result is not one turn.
   resultUsageMayIncludeResumedTotals?: boolean;
   readonly gatewaySessionLease?: AgentGatewaySessionLease;
+  stopObservingTurnPlans?: () => void;
   session: ProviderSession;
   readonly lifecycleGeneration?: string;
   readonly cacheProcessId: string;
@@ -1773,6 +1778,11 @@ export const buildEmbeddedClaudeSystemPromptAppend = (
     "Running inside Synara (embeds Claude Agent SDK); do not present the host app as Claude Code unless explicitly asked.",
     "Treat cwd as the active workspace and inspect local files before asking where to look.",
     "Do the work yourself by default; spawn subagents only when asked or when independent tasks clearly benefit from parallelism (they share usage limits). Set the Agent `model` parameter and pick worker-low, worker-medium, worker-high, or worker-xhigh per task complexity (honor explicit user model/effort verbatim).",
+    ...(gatewayControlAvailable
+      ? [
+          'For edits or multi-command work, use synara_run_code alongside your first action with code `return await tools.call("synara_update_plan", {items:[{content:"Inspect files",status:"in_progress"},{content:"Verify changes",status:"pending"}]})`. Adapt the steps to the task. Resend the whole list as steps change, marking finished steps completed and keeping one in_progress. Synara completes the last step on success.',
+        ]
+      : []),
     renderSynaraHarnessPolicy({
       gatewayControlAvailable,
       enableComputerControl,
@@ -4908,7 +4918,11 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
           // Shown only once the gateway accepted it, so a refused plan never
           // reaches the user while the model is told to resend it.
-          if (tool.toolName === CLAUDE_SYNARA_UPDATE_PLAN_TOOL_NAME && !toolResult.isError) {
+          if (
+            !context.stopObservingTurnPlans &&
+            tool.toolName === CLAUDE_SYNARA_UPDATE_PLAN_TOOL_NAME &&
+            !toolResult.isError
+          ) {
             const tasksPayload = normalizeSynaraPlanTasks(tool.input);
             if (tasksPayload && context.turnState) {
               context.turnState.synaraPlanTasks = tasksPayload.tasks;
@@ -7133,6 +7147,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     ): Effect.Effect<void, ProviderAdapterProcessError> =>
       Effect.gen(function* () {
         context.stopped = true;
+        context.stopObservingTurnPlans?.();
         yield* Deferred.succeed(context.stoppedSignal, undefined);
         yield* cancelPendingTurnRetry(context);
         yield* cancelAgentGatewayTurn(context.gatewaySessionLease, context.turnState?.turnId);
@@ -8591,6 +8606,36 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* Effect.gen(function* () {
             yield* Ref.set(contextRef, context);
             sessions.set(threadId, context);
+            const identity =
+              gatewaySessionLease &&
+              agentGatewayCredentials?.verifySession(gatewaySessionLease.connection.bearerToken);
+            if (
+              identity?.threadId === threadId &&
+              identity.provider === PROVIDER &&
+              identity.capabilities.has(TURN_PLAN_CAPABILITY)
+            ) {
+              context.stopObservingTurnPlans = observeTurnPlans(
+                identity.sessionKey,
+                (callerThreadId, callerTurnId, steps) => {
+                  if (
+                    context.stopped ||
+                    sessions.get(threadId) !== context ||
+                    callerThreadId !== threadId ||
+                    context.turnState?.turnId !== callerTurnId ||
+                    hasPendingUserInterrupt(context)
+                  )
+                    return Effect.void;
+                  const input = { items: steps };
+                  const tasksPayload = normalizeSynaraPlanTasks(input);
+                  if (tasksPayload) context.turnState.synaraPlanTasks = tasksPayload.tasks;
+                  return emitTodoTasksUpdated(context, {
+                    tasksPayload,
+                    rawMethod: "claude/user/synara-plan-result",
+                    rawPayload: input,
+                  });
+                },
+              );
+            }
 
             const sessionStartedStamp = yield* makeEventStamp();
             yield* offerRuntimeEvent(context, {

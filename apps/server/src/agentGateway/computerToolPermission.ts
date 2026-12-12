@@ -175,8 +175,6 @@ export function computerToolNameFromProviderPermission(input: {
  */
 const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_run_code",
-  "synara_find_tools",
-  "synara_call_tool",
   // Thread read tools (threadReadTools.ts)
   "synara_context",
   "synara_capabilities",

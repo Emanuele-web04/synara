@@ -68,12 +68,16 @@ export class ComputerApprovalExpiredError extends Error {
 export class ComputerApprovalGate {
   private readonly pending = new Map<string, PendingApproval>();
   private readonly tasks = new Map<string, TaskApproval>();
+  // Device and desktop prompts grant different capabilities, even within one turn.
+  private readonly deviceTasks = new Map<string, TaskApproval>();
   /** Visible-use consent is separate from routine Computer consent: allowing
    * background input never lets a task take the user's screen. */
   private readonly foregroundTasks = new Map<string, TaskApproval>();
 
+  private readonly taskGroups = [this.tasks, this.deviceTasks, this.foregroundTasks];
+
   cancelThread(threadId: string, turnId?: string): void {
-    for (const tasks of [this.tasks, this.foregroundTasks]) {
+    for (const tasks of this.taskGroups) {
       const task = tasks.get(threadId);
       if (turnId === undefined || task?.turnId === turnId) tasks.delete(threadId);
     }
@@ -100,14 +104,20 @@ export class ComputerApprovalGate {
    * the re-auth, and cancelling it would just ask the same question twice.
    */
   revokeTaskGrants(): void {
-    for (const task of [...this.tasks.values(), ...this.foregroundTasks.values()]) {
-      if (task.granted === true) delete task.granted;
+    for (const tasks of this.taskGroups) {
+      for (const task of tasks.values()) {
+        if (task.granted === true) delete task.granted;
+      }
     }
   }
 
   /** One consent for routine actions in the exact active turn, never a provider-wide grant. */
-  async requestTask(input: TaskApprovalInput): Promise<boolean> {
-    return (await this.requestTaskIn(this.tasks, input)) === "accept";
+  async requestTask(
+    input: TaskApprovalInput,
+    scope: "computer-task" | "device-task" = "computer-task",
+  ): Promise<boolean> {
+    const tasks = scope === "device-task" ? this.deviceTasks : this.tasks;
+    return (await this.requestTaskIn(tasks, input)) === "accept";
   }
 
   /**
@@ -133,8 +143,8 @@ export class ComputerApprovalGate {
     input.signal.throwIfAborted();
     let task = tasks.get(input.threadId);
     if (task?.turnId !== input.turnId) {
-      // A new turn ends every earlier turn's consent and prompts. The other
-      // consent kind may already belong to this turn, so it is kept.
+      // A new turn ends every earlier turn's consent and prompts. Other
+      // consent kinds may already belong to this turn, so they are kept.
       this.cancelStaleTurns(input.threadId, input.turnId);
       task = { turnId: input.turnId };
       tasks.set(input.threadId, task);
@@ -169,7 +179,7 @@ export class ComputerApprovalGate {
   }
 
   private cancelStaleTurns(threadId: string, turnId: string): void {
-    for (const tasks of [this.tasks, this.foregroundTasks]) {
+    for (const tasks of this.taskGroups) {
       if (tasks.get(threadId)?.turnId !== turnId) tasks.delete(threadId);
     }
     for (const [id, pending] of this.pending) {

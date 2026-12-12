@@ -206,6 +206,7 @@ interface PendingUserInput {
 interface OmpSessionContext {
   harnessPolicyDelivered?: boolean;
   readonly gatewaySessionLease?: AgentGatewaySessionLease;
+  readonly enableComputerControl: boolean;
   readonly threadId: ThreadId;
   readonly lifecycleGeneration?: string;
   session: ProviderSession;
@@ -912,11 +913,11 @@ export function makeOmpAdapter(
             ...(resumeSessionId ? { resumeSessionId } : {}),
             clientCapabilities: { elicitation: { form: {} } },
             clientInfo: { name: "Synara", version: "0.0.0" },
-            ...(agentGatewayCredentials
+            ...(gatewaySessionLease && agentGatewayCredentials
               ? {
                   buildMcpServers: (initializeResult: Acp.InitializeResponse) =>
                     buildAcpSynaraMcpServers({
-                      connection: gatewaySessionLease!.connection,
+                      connection: gatewaySessionLease.connection,
                       initializeResult,
                       stdioProxy: agentGatewayCredentials.stdioProxy,
                     }),
@@ -1111,6 +1112,7 @@ export function makeOmpAdapter(
           ctx = {
             threadId: input.threadId,
             ...(gatewaySessionLease ? { gatewaySessionLease } : {}),
+            enableComputerControl: input.enableComputerControl === true,
             ...(input.lifecycleGeneration !== undefined
               ? { lifecycleGeneration: input.lifecycleGeneration }
               : {}),
@@ -1665,7 +1667,7 @@ export function makeOmpAdapter(
         }
         const harnessPolicy = takeOmpSynaraHarnessPolicyTextPart(
           ctx,
-          agentGatewayCredentials !== undefined,
+          ctx.gatewaySessionLease !== undefined,
         );
         if (harnessPolicy) {
           promptParts.unshift(harnessPolicy);
