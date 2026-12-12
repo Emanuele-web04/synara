@@ -1207,19 +1207,32 @@ export function normalizeAntigravityModelOptions(
 
 export function normalizePiModelOptions(
   modelOptions: PiModelOptions | null | undefined,
+  caps?: ModelCapabilities,
 ): PiModelOptions | undefined {
   const thinkingLevel = trimOrNull(modelOptions?.thinkingLevel);
-  return thinkingLevel && PI_THINKING_LEVEL_SET.has(thinkingLevel as PiThinkingLevel)
-    ? { thinkingLevel: thinkingLevel as PiThinkingLevel }
-    : undefined;
+  // A model's discovered ladder can be narrower than the provider-wide level set.
+  if (
+    !thinkingLevel ||
+    !PI_THINKING_LEVEL_SET.has(thinkingLevel as PiThinkingLevel) ||
+    (caps !== undefined && !hasEffortLevel(caps, thinkingLevel))
+  ) {
+    return undefined;
+  }
+  return { thinkingLevel: thinkingLevel as PiThinkingLevel };
 }
 export function normalizeOmpModelOptions(
   modelOptions: OmpModelOptions | null | undefined,
+  caps?: ModelCapabilities,
 ): OmpModelOptions | undefined {
   const thinkingLevel = trimOrNull(modelOptions?.thinkingLevel);
-  return thinkingLevel && OMP_THINKING_LEVEL_SET.has(thinkingLevel as OmpThinkingLevel)
-    ? { thinkingLevel: thinkingLevel as OmpThinkingLevel }
-    : undefined;
+  if (
+    !thinkingLevel ||
+    !OMP_THINKING_LEVEL_SET.has(thinkingLevel as OmpThinkingLevel) ||
+    (caps !== undefined && !hasEffortLevel(caps, thinkingLevel))
+  ) {
+    return undefined;
+  }
+  return { thinkingLevel: thinkingLevel as OmpThinkingLevel };
 }
 
 export function normalizeOpenCodeModelOptions(

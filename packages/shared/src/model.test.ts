@@ -7,6 +7,7 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_OPTIONS_BY_PROVIDER,
+  type ModelCapabilities,
   type ProviderOptionDescriptor,
 } from "@synara/contracts";
 
@@ -1045,6 +1046,18 @@ describe("normalizePiModelOptions", () => {
     expect(normalizePiModelOptions(undefined)).toBeUndefined();
     expect(normalizePiModelOptions({})).toBeUndefined();
   });
+
+  it("drops a level the model's own ladder does not offer", () => {
+    const narrowCaps: ModelCapabilities = {
+      ...EMPTY_MODEL_CAPABILITIES,
+      reasoningEffortLevels: [{ value: "low", label: "Low" }],
+    };
+    expect(normalizePiModelOptions({ thinkingLevel: "max" }, narrowCaps)).toBeUndefined();
+    expect(normalizePiModelOptions({ thinkingLevel: "low" }, narrowCaps)).toEqual({
+      thinkingLevel: "low",
+    });
+    expect(normalizePiModelOptions({ thinkingLevel: "max" })).toEqual({ thinkingLevel: "max" });
+  });
 });
 
 describe("normalizeOmpModelOptions", () => {
@@ -1062,6 +1075,17 @@ describe("normalizeOmpModelOptions", () => {
     expect(normalizeOmpModelOptions(null)).toBeUndefined();
     expect(normalizeOmpModelOptions(undefined)).toBeUndefined();
     expect(normalizeOmpModelOptions({})).toBeUndefined();
+  });
+
+  it("drops a level the model's own ladder does not offer", () => {
+    const narrowCaps: ModelCapabilities = {
+      ...EMPTY_MODEL_CAPABILITIES,
+      reasoningEffortLevels: [{ value: "medium", label: "Medium" }],
+    };
+    expect(normalizeOmpModelOptions({ thinkingLevel: "max" }, narrowCaps)).toBeUndefined();
+    expect(normalizeOmpModelOptions({ thinkingLevel: "medium" }, narrowCaps)).toEqual({
+      thinkingLevel: "medium",
+    });
   });
 });
 

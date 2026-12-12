@@ -161,7 +161,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     case "pi": {
       const providerOptions = modelOptions?.pi;
       rawEffort = trimOrNull(providerOptions?.thinkingLevel);
-      normalizedOptions = normalizePiModelOptions(providerOptions);
+      normalizedOptions = normalizePiModelOptions(providerOptions, caps);
       break;
     }
     case "devin": {
@@ -217,7 +217,7 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     case "omp": {
       const providerOptions = modelOptions?.omp;
       rawEffort = trimOrNull(providerOptions?.thinkingLevel);
-      normalizedOptions = normalizeOmpModelOptions(providerOptions);
+      normalizedOptions = normalizeOmpModelOptions(providerOptions, caps);
       break;
     }
   }

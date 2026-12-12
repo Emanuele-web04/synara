@@ -72,6 +72,30 @@ const OMP_RUNTIME_MODEL_WITH_REASONING: ProviderModelDescriptor = {
   defaultReasoningEffort: "medium",
 };
 
+const OMP_RUNTIME_MODEL_WITHOUT_MAX: ProviderModelDescriptor = {
+  slug: "deepseek/deepseek-v4-mini",
+  name: "DeepSeek V4 Mini",
+  upstreamProviderId: "deepseek",
+  upstreamProviderName: "DeepSeek",
+  supportedReasoningEfforts: [
+    { value: "off", label: "Off" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" },
+  ],
+  defaultReasoningEffort: "medium",
+};
+
+const PI_RUNTIME_MODEL_WITHOUT_XHIGH: ProviderModelDescriptor = {
+  slug: "pi/glm-5",
+  name: "GLM 5",
+  supportedReasoningEfforts: [
+    { value: "off", label: "Off" },
+    { value: "low", label: "Low" },
+    { value: "high", label: "High" },
+  ],
+  defaultReasoningEffort: "low",
+};
+
 const DROID_RUNTIME_GPT_5_6_WITH_REASONING: ProviderModelDescriptor = {
   slug: "gpt-5.6-sol",
   name: "GPT-5.6 Sol",
@@ -908,6 +932,73 @@ describe("getComposerProviderState", () => {
         thinkingLevel: "max",
       },
     });
+  });
+
+  it("dispatches only a thinking level the model's ladder offers", () => {
+    const omp = getComposerProviderState({
+      provider: "omp",
+      model: "deepseek/deepseek-v4-mini",
+      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
+      prompt: "",
+      modelOptions: { omp: { thinkingLevel: "max" } },
+    });
+    const pi = getComposerProviderState({
+      provider: "pi",
+      model: "pi/glm-5",
+      runtimeModel: PI_RUNTIME_MODEL_WITHOUT_XHIGH,
+      prompt: "",
+      modelOptions: { pi: { thinkingLevel: "xhigh" } },
+    });
+
+    expect(omp).toEqual({
+      provider: "omp",
+      promptEffort: "medium",
+      modelOptionsForDispatch: undefined,
+    });
+    expect(pi).toEqual({
+      provider: "pi",
+      promptEffort: "low",
+      modelOptionsForDispatch: undefined,
+    });
+  });
+
+  it("still dispatches the saved thinking level the model does offer", () => {
+    const state = getComposerProviderState({
+      provider: "omp",
+      model: "deepseek/deepseek-v4-mini",
+      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
+      prompt: "",
+      modelOptions: { omp: { thinkingLevel: "high" } },
+    });
+
+    expect(state.promptEffort).toBe("high");
+    expect(state.modelOptionsForDispatch).toEqual({ thinkingLevel: "high" });
+  });
+
+  it("keeps the saved thinking level when the user switches back to a model that offers it", () => {
+    const saved = { omp: { thinkingLevel: "max" as const } };
+    const narrow = getComposerProviderState({
+      provider: "omp",
+      model: "deepseek/deepseek-v4-mini",
+      runtimeModel: OMP_RUNTIME_MODEL_WITHOUT_MAX,
+      prompt: "",
+      modelOptions: saved,
+    });
+    const wide = getComposerProviderState({
+      provider: "omp",
+      model: "deepseek/deepseek-v4-flash",
+      runtimeModel: OMP_RUNTIME_MODEL_WITH_REASONING,
+      prompt: "",
+      modelOptions: saved,
+    });
+
+    expect(narrow.modelOptionsForDispatch).toBeUndefined();
+    expect(wide).toEqual({
+      provider: "omp",
+      promptEffort: "max",
+      modelOptionsForDispatch: { thinkingLevel: "max" },
+    });
+    expect(saved.omp.thinkingLevel).toBe("max");
   });
 
   it("does not render a traits picker for OpenCode models without exposed controls", () => {
