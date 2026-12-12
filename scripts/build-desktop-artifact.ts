@@ -28,12 +28,14 @@ import { desktopIconAssetPaths } from "./lib/brand-assets.ts";
 import {
   createDesktopPlatformBuildConfig,
   MAC_APPSNAP_HELPER_STAGE_PATH,
+  MAC_SIGN_IGNORE_PATTERNS,
   MAC_DEVICE_HELPER_RESOURCE_PATH,
   MAC_ICON_ASSET_NAME,
   MAC_ICON_COMPOSER_DEPLOYMENT_TARGET,
   MAC_WINDOW_MATERIAL_ADDON_STAGE_PATH,
   validateDesktopNativeBuildHost,
 } from "./lib/desktop-platform-build-config.ts";
+import { MAC_HEX_SIGNED_PATHS, verifyMacHexBundle } from "./lib/mac-hex-signature.ts";
 import { stageCloudflared } from "./lib/cloudflared.ts";
 import { preserveDependencyDiagnostics } from "./lib/desktop-bundle-files.ts";
 import { stageDesktopRuntimeResources } from "./lib/desktop-runtime-resources.ts";
@@ -904,6 +906,10 @@ function assertStagedHexEngine(
       `No pinned Hex helper for ${targetPlatform}-${build.arch}; unset SYNARA_HEX_ENGINE_DIR or add the artifact to packages/hex-stt/src/engineManifest.ts.`,
     );
   }
+  if (build.platform === "mac") {
+    verifyMacHexBundle(directory);
+    return;
+  }
   const executable = join(
     directory,
     artifact.fileName.endsWith(".zip") ? "hex" : artifact.fileName,
@@ -991,6 +997,10 @@ const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   }
   if (hexEngineDir) {
     assertStagedHexEngine(hexEngineDir, { platform, arch });
+    if (platform === "mac") {
+      const mac = buildConfig.mac as Record<string, unknown>;
+      mac.signIgnore = [...MAC_SIGN_IGNORE_PATTERNS, MAC_HEX_SIGNED_PATHS];
+    }
     buildConfig.extraResources = [
       ...((buildConfig.extraResources as unknown[]) ?? []),
       { from: hexEngineDir, to: "hex" },
