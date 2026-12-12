@@ -329,6 +329,9 @@ export function makeAgentGatewayMcpTransport(input: {
               toolsByName.get(name)?.definition.annotations?.readOnlyHint !== true;
             const result = yield* executeGatewayCode({
               ordered,
+              onResultLost: (name) => {
+                if (controlsInput(name)) stopped = true;
+              },
               code: asRecord(request.params.arguments)?.code,
               find: (query, field) =>
                 Effect.gen(function* () {

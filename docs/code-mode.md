@@ -42,9 +42,8 @@ tools. Check each result before starting a dependent action. For computer action
 that support it, set `include_screenshot: false` between checks. Refresh state
 after a window or layout change and verify the final result.
 
-A call that fails returns `{ok: false}` and the program keeps running, so read
-`ok` before acting on its result — a failed lookup is not a reason to stop, and
-not a result to build on. Two failures are stricter: once a computer, browser or
-device input fails, or a user declines or denies an approval, later mutations are
-refused with a message naming the earlier failure, while reads still work. Check
-what already ran before retrying.
+Check `ok` before using a result. An ordinary failed lookup returns `{ok: false}`
+and the program can continue. If computer, browser or device input fails, the
+program can still read state but cannot make further changes. This also applies
+when the input ran but its result exceeded the text or image limits, or when
+someone declined an approval. Check what already ran before retrying.

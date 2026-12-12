@@ -1753,46 +1753,55 @@ describe("makeAgentGatewayMcpTransport code mode failures", () => {
     }),
   );
 
-  it.effect("stops later mutations after a failed input but still allows reads", () =>
-    Effect.gen(function* () {
-      let writes = 0;
-      let reads = 0;
-      const transport = makeTransport({
-        threads: [makeThread("thread-code")],
-        tools: [
-          readTool({ onCall: () => (reads += 1) }),
-          writeTool({ onCall: () => (writes += 1) }),
-          failingInputTool(),
-        ],
-        leaseCapabilities: { enableComputerControl: true },
-        computerToolNames: ["computer_click"],
-        agentCodeMode: true,
-      });
-      const response = yield* post(
-        transport,
-        "token-1",
-        toolCallBody(RUN_CODE_TOOL_NAME, {
-          code: [
-            'const click = await tools.call("computer_click", {});',
-            'const read = await tools.call("synara_read_thread", {});',
-            'const write = await tools.call("synara_set_thread_title", {});',
-            "return { click: click.ok, read: read.value, write: write.value };",
-          ].join("\n"),
-        }),
-      );
-      assert.equal(reads, 1);
-      // The mutation never reaches its handler: the failure invalidated the
-      // state the click depended on, whether or not the program noticed.
-      assert.equal(writes, 0);
-      const value = JSON.parse(replyText(response.body)!) as {
-        value: { click: boolean; read: string; write: string };
-      };
-      assert.isFalse(value.value.click);
-      assert.equal(value.value.read, "ok");
-      assert.include(value.value.write, "An earlier operation failed or consent was denied.");
-    }),
-  );
-
+  for (const failure of ["failed", "oversized"]) {
+    it.effect(`stops later mutations after a ${failure} input result but still allows reads`, () =>
+      Effect.gen(function* () {
+        let writes = 0;
+        let reads = 0;
+        const transport = makeTransport({
+          threads: [makeThread("thread-code")],
+          tools: [
+            readTool({ onCall: () => (reads += 1) }),
+            writeTool({ onCall: () => (writes += 1) }),
+            failure === "failed"
+              ? failingInputTool()
+              : {
+                  ...failingInputTool(),
+                  handler: () =>
+                    Effect.succeed({
+                      content: [{ type: "text" as const, text: "x".repeat(131072) }],
+                    }),
+                },
+          ],
+          leaseCapabilities: { enableComputerControl: true },
+          computerToolNames: ["computer_click"],
+          agentCodeMode: true,
+        });
+        const response = yield* post(
+          transport,
+          "token-1",
+          toolCallBody(RUN_CODE_TOOL_NAME, {
+            code: [
+              'const click = await tools.call("computer_click", {});',
+              'const read = await tools.call("synara_read_thread", {});',
+              'const write = await tools.call("synara_set_thread_title", {});',
+              "return { click: click.ok, read: read.value, write: write.value };",
+            ].join("\n"),
+          }),
+        );
+        assert.equal(reads, 1);
+        // The mutation never reaches its handler: the failure invalidated the
+        // state the click depended on, whether or not the program noticed.
+        assert.equal(writes, 0);
+        const value = JSON.parse(replyText(response.body)!) as {
+          value: { click: boolean; read: string; write: string };
+        };
+        assert.isFalse(value.value.click);
+        assert.equal(value.value.read, "ok");
+        assert.include(value.value.write, "An earlier operation failed or consent was denied.");
+      }),
+    );
+  }
   it.effect("stops later mutations after a denial the program ignores", () =>
     Effect.gen(function* () {
       const decision = Promise.withResolvers<unknown>();

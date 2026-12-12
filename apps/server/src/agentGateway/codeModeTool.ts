@@ -80,7 +80,7 @@ export function toolResultValue(result: McpToolCallResult): unknown {
   return content.length === 1 ? content[0] : content;
 }
 
-function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unknown {
+function prepareToolValue(result: McpToolCallResult, images: ProgramImages) {
   const references = [];
   let bytes = images.bytes;
   for (const entry of result.content) {
@@ -131,6 +131,7 @@ function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unk
 export function executeGatewayCode(input: {
   readonly code: unknown;
   readonly find: (query: string, field?: string) => Effect.Effect<McpToolCallResult, unknown>;
+  readonly onResultLost?: (name: string) => void;
   readonly ordered?: (name: string) => boolean;
   readonly invoke: (
     name: string,
@@ -191,7 +192,7 @@ export function executeGatewayCode(input: {
         const dispatch = (
           hostSignal: AbortSignal | undefined,
           request: (sequence: number) => Effect.Effect<McpToolCallResult, unknown>,
-          ordered = false,
+          name?: string,
         ) => {
           if (calls >= MAX_TOOL_CALLS) {
             throw Host.fail(
@@ -210,13 +211,17 @@ export function executeGatewayCode(input: {
             const pending = Effect.runPromise(request(sequence), { signal: callSignal });
             pendingCalls.add(pending);
             try {
-              return prepareToolValue(await pending, images);
+              const result = await pending;
+              const value = prepareToolValue(result, images);
+              // The action ran, but the program could not observe its outcome.
+              if (name && !result.isError && !value.ok) input.onResultLost?.(name);
+              return value;
             } finally {
               pendingCalls.delete(pending);
               parkIfWaiting();
             }
           };
-          if (!ordered) return invoke();
+          if (!name || !input.ordered?.(name)) return invoke();
           const result = previousCall.then(invoke);
           previousCall = result.then(
             () => undefined,
@@ -264,7 +269,7 @@ export function executeGatewayCode(input: {
                     undefined,
                     (sequence) =>
                       input.invoke(name, args as Record<string, unknown>, sequence, onApprovalWait),
-                    input.ordered?.(name),
+                    name,
                   );
                   results.set(call.key, result);
                   return call.key;
