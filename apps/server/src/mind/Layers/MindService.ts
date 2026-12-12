@@ -97,7 +97,35 @@ const RECALL_DEFAULT_LIMIT = 8;
 /** Digest line format mirrors mind's ACTIVE.md hot-memories list. */
 const roundTo = (value: number, decimals: number) => Number(value.toFixed(decimals));
 
-const normalizeMindText = (text: string): string => text.trim();
+const validateMemoryText = (text: string) =>
+  Effect.gen(function* () {
+    const normalized = text.trim();
+    if (normalized.length === 0) {
+      return yield* Effect.fail(
+        new MindInvalidTextError({
+          reason: "empty",
+          message: "Memory text is empty after trimming; save a non-empty declarative fact.",
+        }),
+      );
+    }
+    if (normalized.length > MIND_MEMORY_TEXT_MAX_CHARS) {
+      return yield* Effect.fail(
+        new MindInvalidTextError({
+          reason: "tooLong",
+          message: `Memory text is ${normalized.length} characters after trimming; keep it at ${MIND_MEMORY_TEXT_MAX_CHARS} or fewer.`,
+        }),
+      );
+    }
+    if (isMindSecret(normalized)) {
+      return yield* Effect.fail(
+        new MindSecretRejectedError({
+          message:
+            "Memory text matches a credential or secret pattern and was rejected; keep secrets in a secret store, never in project memory.",
+        }),
+      );
+    }
+    return normalized;
+  });
 const hashMindText = (normalized: string): string =>
   createHash("sha256").update(normalized).digest("hex");
 const retiredTextKey = (textHash: string) => `owner-removed:${textHash}`;
@@ -552,31 +580,7 @@ const makeMindService = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           yield* requireMindAccess(input.projectId, access);
-          const normalized = normalizeMindText(input.text);
-          if (normalized.length === 0) {
-            return yield* Effect.fail(
-              new MindInvalidTextError({
-                reason: "empty",
-                message: "Memory text is empty after trimming; save a non-empty declarative fact.",
-              }),
-            );
-          }
-          if (normalized.length > MIND_MEMORY_TEXT_MAX_CHARS) {
-            return yield* Effect.fail(
-              new MindInvalidTextError({
-                reason: "tooLong",
-                message: `Memory text is ${normalized.length} characters after trimming; keep it at ${MIND_MEMORY_TEXT_MAX_CHARS} or fewer.`,
-              }),
-            );
-          }
-          if (isMindSecret(normalized)) {
-            return yield* Effect.fail(
-              new MindSecretRejectedError({
-                message:
-                  "Memory text matches a credential or secret pattern and was rejected; keep secrets in a secret store, never in project memory.",
-              }),
-            );
-          }
+          const normalized = yield* validateMemoryText(input.text);
 
           // The sweep already ran outside this transaction (see above), so the
           // cap count below sees the freed slots without holding them in-transaction.
@@ -1163,31 +1167,7 @@ const makeMindService = Effect.gen(function* () {
     sqlClient
       .withTransaction(
         Effect.gen(function* () {
-          const normalized = normalizeMindText(input.text);
-          if (normalized.length === 0) {
-            return yield* Effect.fail(
-              new MindInvalidTextError({
-                reason: "empty",
-                message: "Memory text is empty after trimming; save a non-empty declarative fact.",
-              }),
-            );
-          }
-          if (normalized.length > MIND_MEMORY_TEXT_MAX_CHARS) {
-            return yield* Effect.fail(
-              new MindInvalidTextError({
-                reason: "tooLong",
-                message: `Memory text is ${normalized.length} characters after trimming; keep it at ${MIND_MEMORY_TEXT_MAX_CHARS} or fewer.`,
-              }),
-            );
-          }
-          if (isMindSecret(normalized)) {
-            return yield* Effect.fail(
-              new MindSecretRejectedError({
-                message:
-                  "Memory text matches a credential or secret pattern and was rejected; keep secrets in a secret store, never in project memory.",
-              }),
-            );
-          }
+          const normalized = yield* validateMemoryText(input.text);
           const existing = yield* repository.getById({ memoryId: input.memoryId });
           if (Option.isNone(existing) || existing.value.projectId !== input.projectId) {
             return yield* Effect.fail(
@@ -1331,7 +1311,7 @@ const makeMindService = Effect.gen(function* () {
         Effect.gen(function* () {
           const nowIso = yield* nowIsoNow;
           const existing = yield* repository.getProfile({ projectId: input.projectId });
-          const normalized = normalizeMindText(input.text);
+          const normalized = input.text.trim();
           const nextText =
             normalized.length > 0
               ? normalized
