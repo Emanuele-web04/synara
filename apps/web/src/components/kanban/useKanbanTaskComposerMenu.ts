@@ -5,14 +5,11 @@
 
 import type {
   ModelSlug,
-  ProviderAgentDescriptor,
   ProviderInteractionMode,
   ProviderInstanceId,
   ProviderKind,
   ProviderMentionReference,
   ProviderSkillReference,
-  ProviderStartOptions,
-  ThreadId,
 } from "@synara/contracts";
 import {
   useEffect,
@@ -32,15 +29,16 @@ import {
   type ComposerTrigger,
 } from "~/composer-logic";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
-import type { ProviderModelOption } from "../../providerModelOptions";
-import type {
-  ProviderModelOptionsByProviderInstance,
-  ProviderModelPickerInstance,
-} from "../chat/ProviderModelPicker";
-import { useKanbanTaskComposerDiscovery } from "./useKanbanTaskComposerDiscovery";
+import {
+  useKanbanTaskComposerDiscovery,
+  type UseKanbanTaskComposerDiscoveryInput,
+} from "./useKanbanTaskComposerDiscovery";
 import { useKanbanTaskComposerEditor } from "./useKanbanTaskComposerEditor";
 
-interface UseKanbanTaskComposerMenuInput {
+interface UseKanbanTaskComposerMenuInput extends Omit<
+  UseKanbanTaskComposerDiscoveryInput,
+  "composerTrigger"
+> {
   readonly prompt: string;
   readonly promptRef: MutableRefObject<string>;
   readonly setPrompt: (nextPrompt: string) => void;
@@ -49,24 +47,6 @@ interface UseKanbanTaskComposerMenuInput {
   readonly composerTerminalContexts: readonly TerminalContextDraft[];
   readonly composerSkills: readonly ProviderSkillReference[];
   readonly composerMentions: readonly ProviderMentionReference[];
-  readonly scratchThreadId: ThreadId;
-  readonly selectedProvider: ProviderKind;
-  readonly selectedProviderInstanceId: ProviderInstanceId;
-  readonly modelOptionsByProvider: Record<
-    ProviderKind,
-    ReadonlyArray<ProviderModelOption & { isCustom?: boolean }>
-  >;
-  readonly modelOptionsByProviderInstance: ProviderModelOptionsByProviderInstance;
-  readonly providerInstances: ReadonlyArray<ProviderModelPickerInstance>;
-  readonly selectedRuntimeAgents: readonly ProviderAgentDescriptor[];
-  readonly selectedProjectCwd: string | null;
-  readonly serverCwd: string | null;
-  readonly serverHomeDir: string | null;
-  readonly providerOptionsForDispatch: ProviderStartOptions | undefined;
-  readonly hiddenProviders: readonly ProviderKind[];
-  readonly providerOrder: readonly ProviderKind[];
-  readonly piAgentDir: string | null;
-  readonly ompAgentDir: string | null;
   readonly handleProviderModelChange: (
     provider: ProviderKind,
     model: ModelSlug,
@@ -88,19 +68,6 @@ export function useKanbanTaskComposerMenu(input: UseKanbanTaskComposerMenuInput)
     composerMentions,
     scratchThreadId,
     selectedProvider,
-    selectedProviderInstanceId,
-    modelOptionsByProvider,
-    modelOptionsByProviderInstance,
-    providerInstances,
-    selectedRuntimeAgents,
-    selectedProjectCwd,
-    serverCwd,
-    serverHomeDir,
-    providerOptionsForDispatch,
-    hiddenProviders,
-    providerOrder,
-    piAgentDir,
-    ompAgentDir,
     handleProviderModelChange,
     setInteractionMode,
     onCreate,
@@ -125,24 +92,7 @@ export function useKanbanTaskComposerMenu(input: UseKanbanTaskComposerMenuInput)
     localFolderBrowseRootPath,
     composerMenuItems,
     isComposerMenuLoading,
-  } = useKanbanTaskComposerDiscovery({
-    composerTrigger,
-    selectedProvider,
-    selectedProviderInstanceId,
-    modelOptionsByProvider,
-    modelOptionsByProviderInstance,
-    providerInstances,
-    selectedRuntimeAgents,
-    selectedProjectCwd,
-    serverCwd,
-    serverHomeDir,
-    scratchThreadId,
-    providerOptionsForDispatch,
-    hiddenProviders,
-    providerOrder,
-    piAgentDir,
-    ompAgentDir,
-  });
+  } = useKanbanTaskComposerDiscovery({ ...input, composerTrigger });
   const activeComposerMenuItem =
     composerMenuItems.find((item) => item.id === composerHighlightedItemId) ??
     composerMenuItems[0] ??
