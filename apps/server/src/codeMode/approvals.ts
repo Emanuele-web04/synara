@@ -70,7 +70,9 @@ export class CodeModeApprovals {
     readonly signal: AbortSignal;
     readonly publish: (request: CodeModeApprovalRequest) => Promise<void>;
   }): Promise<CodeModeApprovalRequest> {
-    const requestId = `codemode:${input.runId}:${input.key}`;
+    if (input.signal.aborted) throw new CodeModeApprovalCancelledError();
+    // The call key survives a restart. A card authorizes only this live prompt.
+    const requestId = `codemode:${newApprovalRequestId()}`;
     const request: CodeModeApprovalRequest = {
       requestId,
       runId: input.runId,
@@ -89,7 +91,8 @@ export class CodeModeApprovals {
     try {
       await input.publish(request);
       const decision = await outcome;
-      if (decision === "cancelled") throw new CodeModeApprovalCancelledError();
+      if (decision === "cancelled" || input.signal.aborted)
+        throw new CodeModeApprovalCancelledError();
       return {
         ...request,
         status: decision === "accept" ? "accepted" : "declined",
@@ -99,6 +102,10 @@ export class CodeModeApprovals {
       input.signal.removeEventListener("abort", onAbort);
       this.pending.delete(requestId);
     }
+  }
+
+  pendingRunId(requestId: string): string | undefined {
+    return this.pending.get(requestId)?.runId;
   }
 
   /** Applies a user decision. False when the prompt is no longer waiting. */

@@ -1486,8 +1486,7 @@ const makeWsRpcHandlersLayer = () =>
 
       /**
        * Code mode: one service per server process, owning the confined
-       * interpreters and their durable run records. It is constructed eagerly so
-       * `initialize` can reconcile runs the previous process left interrupted.
+       * interpreters and their durable run records. Reads reconcile interrupted runs.
        */
       const codeModeService = new CodeModeService({
         stateDir: config.stateDir,
@@ -1527,33 +1526,36 @@ const makeWsRpcHandlersLayer = () =>
         /**
          * A program's paths are relative to one workspace this host actually
          * knows: a project root, a thread's own worktree, or the server's
-         * checkout. A request naming anything else silently gets the checkout,
-         * so a client cannot point file and terminal host functions at an
-         * arbitrary directory on the machine.
+         * checkout. Only an omitted directory selects the default checkout.
          */
         resolveWorkspaceRoot: async (workingDirectory) => {
-          if (!workingDirectory) return config.cwd;
+          if (workingDirectory === null || workingDirectory === config.cwd) return config.cwd;
           const model = await Effect.runPromise(orchestrationEngine.getReadModel());
-          const known = new Set<string>([config.cwd]);
-          for (const project of model.projects) known.add(project.workspaceRoot);
-          for (const thread of model.threads) {
-            if (thread.workingDirectory) known.add(thread.workingDirectory);
-            if (thread.worktreePath) known.add(thread.worktreePath);
-            if (thread.associatedWorktreePath) known.add(thread.associatedWorktreePath);
+          if (
+            model.projects.some(
+              (project) => project.deletedAt === null && project.workspaceRoot === workingDirectory,
+            ) ||
+            model.threads.some(
+              (thread) =>
+                thread.deletedAt === null &&
+                (thread.workingDirectory === workingDirectory ||
+                  thread.worktreePath === workingDirectory ||
+                  thread.associatedWorktreePath === workingDirectory),
+            )
+          ) {
+            return workingDirectory;
           }
-          return known.has(workingDirectory) ? workingDirectory : config.cwd;
+          throw new Error("The selected code-mode workspace is unavailable.");
         },
       });
-      yield* Effect.promise(() =>
-        codeModeService.initialize().catch((cause: unknown) => {
-          console.error("[code-mode] failed to reconcile saved runs", cause);
-        }),
+      const clearApprovalResolver = setCodeModeApprovalResolver((requestId, decision, threadId) =>
+        codeModeService.decideByRequestId(requestId, decision, threadId).catch(() => false),
       );
       yield* Effect.addFinalizer(() =>
-        Effect.promise(() => codeModeService.shutdown().catch(() => undefined)),
-      );
-      setCodeModeApprovalResolver((requestId, decision, threadId) =>
-        codeModeService.decideByRequestId(requestId, decision, threadId).catch(() => false),
+        Effect.promise(async () => {
+          clearApprovalResolver();
+          await codeModeService.shutdown();
+        }),
       );
       const codeModeRpcHandlers = makeCodeModeRpcHandlers({
         service: codeModeService,

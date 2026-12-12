@@ -200,7 +200,6 @@ const projectDevServerEventListeners = createListenerRegistry<ProjectDevServerEv
 const automationEventListeners = createListenerRegistry<AutomationStreamEvent>();
 const todoEventListeners = createListenerRegistry<TodoStreamEvent>();
 const codeModeEventListeners = createListenerRegistry<CodeModeStreamEvent>();
-let codeModeWatchCount = 0;
 const deviceEventListeners = createListenerRegistry<DeviceEvent>();
 const projectAgentEventListeners = createListenerRegistry<ProjectAgentStreamEvent>();
 const computerEventListeners = createListenerRegistry<ComputerEvent>();
@@ -540,6 +539,8 @@ export function createWsNativeApi(): NativeApi {
     return transport.request(...args);
   };
   let unsubscribeDomainEventTransport: (() => void) | null = null;
+  let codeModeWatchCount = 0;
+  let codeModeSubscription: Promise<void> | null = null;
   const projectAgentSubscribeCounts = new Map<string, number>();
   transport.onStateChange((state) => emitWsTransportState(state), { replayCurrent: true });
   transport.onCompatibilityIssue((issue) => emitWsCompatibilityIssue(issue), {
@@ -1249,18 +1250,26 @@ export function createWsNativeApi(): NativeApi {
        */
       watch: async () => {
         codeModeWatchCount += 1;
-        if (codeModeWatchCount > 1) return;
+        if (codeModeSubscription) return codeModeSubscription;
+        const subscription = executionRequest<void>(WS_METHODS.subscribeCodeModeEvents, {});
+        codeModeSubscription = subscription;
         try {
-          await executionRequest(WS_METHODS.subscribeCodeModeEvents, {});
+          await subscription;
         } catch (error) {
-          codeModeWatchCount -= 1;
+          // Only unwatch releases a mounted REPL's reference. Its cleanup
+          // may already have run and another REPL opened a different stream.
+          if (codeModeSubscription === subscription) {
+            codeModeSubscription = null;
+            await transport.unsubscribeCodeModeEvents().catch(() => undefined);
+          }
           throw error;
         }
       },
       unwatch: async () => {
         if (codeModeWatchCount === 0) return;
         codeModeWatchCount -= 1;
-        if (codeModeWatchCount > 0) return;
+        if (codeModeWatchCount > 0 || !codeModeSubscription) return;
+        codeModeSubscription = null;
         await transport.unsubscribeCodeModeEvents().catch(() => undefined);
       },
       catalog: () =>

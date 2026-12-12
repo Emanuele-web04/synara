@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { Host } from "psychoscript";
 
 import { type CodeModeHostFunctionInfo, type CodeModeHostFunctionName } from "@synara/contracts";
@@ -67,6 +69,7 @@ export interface CodeModeHostDeps {
       readonly messageCount: number;
     } | null>;
     create(input: {
+      readonly threadId: string;
       readonly title: string;
     }): Promise<{ readonly id: string; readonly title: string }>;
   };
@@ -86,6 +89,10 @@ export interface CodeModeHostRuntime {
   readonly runId: string;
   readonly workspaceRoot: string;
   readonly deps: CodeModeHostDeps;
+  readonly writeFileOnce: (
+    key: string,
+    input: Parameters<CodeModeHostDeps["files"]["write"]>[0],
+  ) => ReturnType<CodeModeHostDeps["files"]["write"]>;
   readonly approvals: CodeModeApprovals;
   readonly signal: AbortSignal;
   readonly log: (level: "debug" | "log" | "info" | "warn" | "error", text: string) => void;
@@ -244,12 +251,13 @@ async function requireApproval(
   signal: AbortSignal,
 ): Promise<void> {
   if (codeModeHostFunctionInfo(name).policy === "read-only") return;
+  signal.throwIfAborted();
+  runtime.signal.throwIfAborted();
   const prior = runtime.decisionFor(key);
   if (prior === "accept") return;
   if (prior === "decline") {
     throw new CodeModeHostCallError("Declined", DECLINED_MESSAGE);
   }
-  const signal2 = combineSignals(signal, runtime.signal);
   try {
     const resolved = await runtime.approvals.request({
       runId: runtime.runId,
@@ -257,10 +265,9 @@ async function requireApproval(
       name,
       summary,
       args,
-      signal: signal2,
+      signal: AbortSignal.any([signal, runtime.signal]),
       publish: (request) => runtime.recordApproval(request),
     });
-    await runtime.recordApproval(resolved);
     if (resolved.status === "declined") {
       throw new CodeModeHostCallError("Declined", DECLINED_MESSAGE);
     }
@@ -272,24 +279,10 @@ async function requireApproval(
   }
 }
 
-function combineSignals(a: AbortSignal, b: AbortSignal): AbortSignal {
-  if (a === b) return a;
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  if (a.aborted || b.aborted) controller.abort();
-  a.addEventListener("abort", abort, { once: true });
-  b.addEventListener("abort", abort, { once: true });
-  return controller.signal;
-}
-
-function relativePathBadge(relativePath: string): string {
-  return relativePath.length > 160 ? `${relativePath.slice(0, 157)}…` : relativePath;
-}
-
 /**
  * Builds the program's globals for one run. Every function is a `Host.fn` with
- * `idempotent: true` (a suspend re-enters it; reads and same-content writes are
- * safe to repeat) except `terminal.run`, which is a durable job.
+ * `idempotent: true` (reads may repeat, writes reuse a receipt, and thread
+ * creation uses a stable id) except `terminal.run`, which is a durable job.
  */
 export function buildCodeModeGlobals(runtime: CodeModeHostRuntime): Record<string, unknown> {
   const { deps, workspaceRoot } = runtime;
@@ -340,7 +333,7 @@ export function buildCodeModeGlobals(runtime: CodeModeHostRuntime): Record<strin
       runtime,
       "files.read",
       call.key,
-      `Read ${relativePathBadge(relativePath)}`,
+      `Read ${relativePath}`,
       { path: relativePath },
       call.signal,
     );
@@ -370,12 +363,14 @@ export function buildCodeModeGlobals(runtime: CodeModeHostRuntime): Record<strin
       runtime,
       "files.write",
       call.key,
-      `Write ${relativePathBadge(relativePath)} (${bytes} bytes)` +
+      `Write ${relativePath} (${bytes} bytes)` +
         (expectedVersion ? " if unchanged since the last read" : ""),
       { path: relativePath, bytes },
       call.signal,
     );
-    const result = await deps.files.write({
+    call.signal.throwIfAborted();
+    runtime.signal.throwIfAborted();
+    const result = await runtime.writeFileOnce(call.key, {
       cwd: workspaceRoot,
       relativePath,
       contents,
@@ -443,7 +438,10 @@ export function buildCodeModeGlobals(runtime: CodeModeHostRuntime): Record<strin
       { title },
       call.signal,
     );
-    return deps.threads.create({ title });
+    const digest = createHash("sha256")
+      .update(JSON.stringify([runtime.runId, call.key]))
+      .digest("hex");
+    return deps.threads.create({ threadId: `thread_${digest}`, title });
   });
 
   /**

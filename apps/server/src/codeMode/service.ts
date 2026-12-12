@@ -19,6 +19,7 @@ import type { Diagnostic, Json } from "psychoscript";
 
 import { CodeModeApprovals } from "./approvals.ts";
 import {
+  CodeModeHostCallError,
   CodeModeRunCancelledError,
   CodeModeRunNotFoundError,
   CodeModeRunStateError,
@@ -61,6 +62,10 @@ interface RunState {
   logs: Array<CodeModeLogEntry>;
   approvals: Array<CodeModeApprovalRequest>;
   nextLogSeq: number;
+  readonly fileWrites: Map<
+    string,
+    Promise<NonNullable<PersistedCodeModeRun["fileWrites"]>[number]>
+  >;
 }
 
 type CodeModeSubscriptionThread = CodeModeRun["threadId"];
@@ -160,38 +165,21 @@ export class CodeModeService {
     this.hostDeps = { ...(options.hostDeps ?? missingHostDeps()), terminal: this.terminal };
   }
 
-  /**
-   * Reconciles runs left behind by the last process. A run that was live when
-   * the server stopped is `interrupted`; it is `resumable` when its snapshot
-   * survived (the normal case for a graceful stop) and plainly interrupted when
-   * it did not (a crash mid-write, or a call that could not be suspended).
-   */
-  async initialize(): Promise<void> {
-    const runs = await this.store.listRuns(200);
-    for (const run of runs) {
-      if (run.status === "running" || run.status === "waiting") {
-        const next: PersistedCodeModeRun = {
-          ...run,
-          status: "interrupted",
-        };
-        await this.store.writeRun(next);
-        this.states.set(run.id, {
-          view: next,
-          logs: [...run.logs],
-          approvals: [...run.approvals],
-          nextLogSeq: (run.logs.at(-1)?.seq ?? -1) + 1,
-        });
-        this.emit({ type: "run-changed", run: this.toView(next) });
-      } else {
-        this.states.set(run.id, {
-          view: run,
-          logs: [...run.logs],
-          approvals: [...run.approvals],
-          nextLogSeq: (run.logs.at(-1)?.seq ?? -1) + 1,
-        });
-      }
-      void this.store.hasSnapshot(run.id);
-    }
+  // Records without a local owner survived a restart. Reconcile on access,
+  // including older records outside the first page of history.
+  private recovered(run: PersistedCodeModeRun): PersistedCodeModeRun {
+    const local = this.states.get(run.id);
+    if (local) return local.view;
+    if (run.status !== "running" && run.status !== "waiting") return run;
+    return { ...run, status: "interrupted", approvals: this.expirePending(run) };
+  }
+
+  private expirePending(run: PersistedCodeModeRun): CodeModeApprovalRequest[] {
+    return run.approvals.map((request) =>
+      request.status === "pending"
+        ? { ...request, status: "expired", resolvedAt: this.timestamp() }
+        : request,
+    );
   }
 
   catalog() {
@@ -252,11 +240,12 @@ export class CodeModeService {
     if (code.length === 0) throw new CodeModeRunStateError("The program is empty.");
     const id = input.clientRunId ?? `run_${randomUUID()}`;
     return this.mutateRun(id, async () => {
+      const workspaceRoot = await this.options.resolveWorkspaceRoot(input.workingDirectory ?? null);
       const sameStart = (existing: PersistedCodeModeRun) => {
         if (
           existing.code !== code ||
           existing.title !== (input.title ?? null) ||
-          existing.workingDirectory !== (input.workingDirectory ?? null) ||
+          existing.workingDirectory !== workspaceRoot ||
           existing.threadId !== (input.threadId ?? null)
         ) {
           throw new CodeModeRunStateError("This run id belongs to a different request.");
@@ -268,7 +257,6 @@ export class CodeModeService {
       if (Buffer.byteLength(input.code, "utf8") > CODEMODE_PROGRAM_MAX_BYTES) {
         throw new CodeModeRunStateError(`The program exceeds ${CODEMODE_PROGRAM_MAX_BYTES} bytes.`);
       }
-      const workspaceRoot = await this.options.resolveWorkspaceRoot(input.workingDirectory ?? null);
       const createdAt = this.timestamp();
       const record: PersistedCodeModeRun = {
         id,
@@ -279,7 +267,7 @@ export class CodeModeService {
         createdAt,
         updatedAt: createdAt,
         finishedAt: null,
-        workingDirectory: input.workingDirectory ?? null,
+        workingDirectory: workspaceRoot,
         value: null,
         error: null,
         logs: [],
@@ -292,10 +280,11 @@ export class CodeModeService {
         if (winner) return sameStart(winner);
         throw new CodeModeRunStateError("The run could not be created.");
       }
-      this.states.set(id, { view: record, logs: [], approvals: [], nextLogSeq: 0 });
+      this.stateFor(record);
       this.emit({ type: "run-changed", run: this.toView(record) });
 
-      const runtime = this.makeRuntime(id, workspaceRoot);
+      const controller = new AbortController();
+      const runtime = this.makeRuntime(id, workspaceRoot, controller.signal);
       const compiled = runtime.compile(code);
       if (!compiled.ok) {
         const failed: PersistedCodeModeRun = {
@@ -305,10 +294,10 @@ export class CodeModeService {
           error: runError(compiled.error),
         };
         await this.finish(id, failed);
-        return this.toView(failed);
+        return this.viewOf(failed);
       }
       const program = runtime.program(compiled.value, { runId: id });
-      this.launch(id, program, workspaceRoot);
+      this.launch(id, program, controller);
       return this.toView(this.states.get(id)!.view);
     });
   }
@@ -320,8 +309,9 @@ export class CodeModeService {
       if (this.active.has(runId)) {
         throw new CodeModeRunStateError(`Run ${runId} is already running.`);
       }
-      const record = await this.store.readRun(runId);
-      if (!record) throw new CodeModeRunNotFoundError(runId);
+      const saved = await this.store.readRun(runId);
+      if (!saved) throw new CodeModeRunNotFoundError(runId);
+      const record = this.recovered(saved);
       if (record.status !== "interrupted" && record.status !== "waiting") {
         throw new CodeModeRunStateError("This run is not resumable.");
       }
@@ -331,19 +321,19 @@ export class CodeModeService {
           "This run has no saved state, so it cannot be resumed. Start it again.",
         );
       }
+      if (!record.workingDirectory)
+        throw new CodeModeRunStateError("The saved workspace is unknown. Start a new run.");
       const workspaceRoot = await this.options.resolveWorkspaceRoot(record.workingDirectory);
+      if (workspaceRoot !== record.workingDirectory)
+        throw new CodeModeRunStateError("The saved workspace changed. Start a new run.");
       const resumed: PersistedCodeModeRun = {
         ...record,
         status: "running",
         updatedAt: this.timestamp(),
         interruptedHostCall: null,
       };
-      const state = this.stateFor(resumed);
-      state.view = resumed;
-      await this.store.writeRun(resumed);
-      this.emit({ type: "run-changed", run: this.toView(resumed) });
-
-      const runtime = this.makeRuntime(runId, workspaceRoot);
+      const controller = new AbortController();
+      const runtime = this.makeRuntime(runId, workspaceRoot, controller.signal);
       let program: Program;
       try {
         program = runtime.resume(fromBytes(bytes) as SuspendedState);
@@ -358,12 +348,22 @@ export class CodeModeService {
           },
         };
         await this.finish(runId, failed);
-        return this.toView(failed);
+        return this.viewOf(failed);
       }
       // A saved continuation can be consumed once. A crash after the program
       // re-enters the host must not replay an earlier approval or file write.
-      await this.store.deleteSnapshot(runId);
-      this.launch(runId, program, workspaceRoot);
+      if (!(await this.store.consumeSnapshot(runId))) {
+        throw new CodeModeRunStateError("This continuation was already consumed.");
+      }
+      try {
+        await this.store.writeRun(resumed);
+      } catch (cause) {
+        await this.store.writeSnapshot(runId, bytes);
+        throw cause;
+      }
+      this.stateFor(resumed).view = resumed;
+      this.emit({ type: "run-changed", run: this.toView(resumed) });
+      this.launch(runId, program, controller);
       return this.toView(resumed);
     });
   }
@@ -375,7 +375,10 @@ export class CodeModeService {
       const state = active ? this.states.get(runId) : undefined;
       const record = state?.view ?? (await this.store.readRun(runId));
       if (!record) throw new CodeModeRunNotFoundError(runId);
-      if (record.status === "cancelled" || (!active && record.status === "completed")) {
+      if (
+        record.status === "cancelled" ||
+        (!active && (record.status === "completed" || record.status === "failed"))
+      ) {
         // finish keeps the active entry until the cancelled record is durable.
         if (active) await this.finish(runId, record);
         return this.viewOf(record);
@@ -398,7 +401,7 @@ export class CodeModeService {
       };
       await this.store.deleteSnapshot(runId);
       await this.finish(runId, cancelled);
-      return this.toView(cancelled);
+      return this.viewOf(cancelled);
     });
   }
 
@@ -455,14 +458,11 @@ export class CodeModeService {
   ): Promise<CodeModeRun> {
     if (this.shutdownTask) throw new CodeModeRunStateError("Code mode is stopping.");
     return this.mutateRun(runId, async () => {
-      const state = this.states.get(runId) ?? (await this.loadState(runId));
+      const state = this.states.get(runId);
+      if (!state) throw new CodeModeRunStateError("That approval is no longer waiting.");
       const existing = state.approvals.find((entry) => entry.requestId === requestId);
       if (!existing) throw new CodeModeRunStateError("That approval is no longer waiting.");
-      if (
-        state.view.threadId !== null &&
-        caller?.threadId !== undefined &&
-        caller.threadId !== state.view.threadId
-      ) {
+      if ((caller?.threadId ?? null) !== state.view.threadId) {
         throw new CodeModeRunStateError(
           "That run was started in another conversation; only that conversation can answer it.",
         );
@@ -480,15 +480,28 @@ export class CodeModeService {
         status: decision === "accept" ? "accepted" : "declined",
         resolvedAt: this.timestamp(),
       };
-      if (existing.status === resolved.status) return this.viewOf(state.view);
-      if (existing.status !== "pending") {
+      const active = this.active.get(runId);
+      if (
+        !active ||
+        active.parked ||
+        active.cancelRequested ||
+        existing.status !== "pending" ||
+        this.approvals.pendingRunId(requestId) !== runId
+      ) {
         throw new CodeModeRunStateError("That approval is no longer waiting.");
       }
       state.approvals = state.approvals.map((entry) =>
         entry.requestId === requestId ? resolved : entry,
       );
       state.view = { ...state.view, approvals: state.approvals, updatedAt: this.timestamp() };
-      await this.store.writeRun(state.view);
+      try {
+        await this.store.writeRun(state.view);
+      } catch (cause) {
+        // A failed durable write must leave the unanswered card retryable.
+        state.approvals = state.approvals.map((entry) => (entry === resolved ? existing : entry));
+        state.view = { ...state.view, approvals: state.approvals };
+        throw cause;
+      }
       this.emit({ type: "approval", runId, request: resolved });
       this.emit({ type: "run-changed", run: this.toView(state.view) });
       this.approvals.decide(requestId, decision);
@@ -506,21 +519,10 @@ export class CodeModeService {
     decision: CodeModeApprovalDecision,
     threadId: string | null = null,
   ): Promise<boolean> {
-    for (const state of this.states.values()) {
-      const request = state.approvals.find((entry) => entry.requestId === requestId);
-      if (request) {
-        await this.approve(request.runId, requestId, decision, { threadId });
-        return true;
-      }
-    }
-    const runs = await this.store.listRuns(200);
-    for (const run of runs) {
-      if (run.approvals.some((entry) => entry.requestId === requestId)) {
-        await this.approve(run.id, requestId, decision, { threadId });
-        return true;
-      }
-    }
-    return false;
+    const runId = this.approvals.pendingRunId(requestId);
+    if (!runId) return false;
+    await this.approve(runId, requestId, decision, { threadId });
+    return true;
   }
 
   /**
@@ -558,6 +560,7 @@ export class CodeModeService {
               ...state.view,
               logs: [...state.logs],
               status: "interrupted",
+              approvals: this.expirePending(state.view),
               updatedAt: this.timestamp(),
               // A detached job can outlive an interpreter with no saved
               // snapshot. Its call key is needed to cancel it after restart.
@@ -570,6 +573,8 @@ export class CodeModeService {
             await this.store.writeRun(interrupted);
             this.emit({ type: "run-changed", run: this.toView(interrupted) });
           }
+        } finally {
+          this.approvals.cancelRun(entry.id);
         }
       }),
     );
@@ -581,31 +586,53 @@ export class CodeModeService {
     return this.options.suspendMaxBytes ?? CODEMODE_RESUME_MAX_BYTES;
   }
 
-  private makeRuntime(runId: string, workspaceRoot: string): Runtime {
+  private makeRuntime(runId: string, workspaceRoot: string, signal: AbortSignal): Runtime {
     return Runtime.make({
       limits: { timeoutMs: 60_000, maxOutputBytes: 256 * 1024 },
       translate: { functions: "drop", promises: "await" },
       globals: () => {
-        const state = this.states.get(runId);
         const runtime: CodeModeHostRuntime = {
           runId,
           workspaceRoot,
           deps: this.hostDeps,
+          writeFileOnce: async (key, input) => {
+            const state = this.states.get(runId);
+            if (!state || this.active.get(runId)?.parked !== false)
+              throw new CodeModeRunCancelledError();
+            const existing = state.fileWrites.get(key);
+            if (existing) {
+              const receipt = await existing;
+              if (!receipt.result) {
+                throw new CodeModeHostCallError(
+                  "InterruptedWrite",
+                  "A previous file write could not be confirmed. Check the file before retrying.",
+                );
+              }
+              return receipt.result;
+            }
+            const write = this.hostDeps.files.write(input);
+            state.fileWrites.set(
+              key,
+              write.then(
+                (result) => ({ key, result }),
+                () => ({ key, result: null }),
+              ),
+            );
+            return write;
+          },
           approvals: this.approvals,
-          signal: this.active.get(runId)?.controller.signal ?? new AbortController().signal,
+          signal,
           log: (level, text) => this.appendLog(runId, levelForConsole(level), text),
           emit: (event: CodeModeHostCallEvent) => this.noteHostCall(runId, event),
           recordApproval: (request) => this.recordApproval(runId, request),
           decisionFor: (key) => this.decisionFor(runId, key),
         };
-        void state;
         return buildCodeModeGlobals(runtime);
       },
     });
   }
 
-  private launch(runId: string, program: Program, workspaceRoot: string): void {
-    const controller = new AbortController();
+  private launch(runId: string, program: Program, controller: AbortController): void {
     const entry: ActiveRun = {
       id: runId,
       program,
@@ -614,7 +641,6 @@ export class CodeModeService {
       cancelRequested: false,
     };
     this.active.set(runId, entry);
-    void workspaceRoot;
     queueMicrotask(() => {
       void this.runToOutcome(entry);
     });
@@ -692,22 +718,29 @@ export class CodeModeService {
     const state = this.states.get(runId);
     if (!state) return;
     const bytes = toBytes(snapshot);
-    await this.store.writeSnapshot(runId, bytes);
+    // Suspension detaches an in-flight host call. Its write may already be
+    // visible, so commit the outcome before making the snapshot resumable.
+    const fileWrites = await Promise.all(state.fileWrites.values());
     const waiting: PersistedCodeModeRun = {
       ...state.view,
+      fileWrites,
       logs: [...state.logs],
       status,
+      approvals: this.expirePending(state.view),
       updatedAt: this.timestamp(),
       pendingHostCall: state.view.pendingHostCall ?? this.pendingFromState(state.approvals),
     };
     state.view = waiting;
+    state.approvals = [...waiting.approvals];
+    this.approvals.cancelRun(runId);
     await this.store.writeRun(waiting);
-    this.emit({ type: "run-changed", run: this.toView(waiting) });
+    await this.store.writeSnapshot(runId, bytes);
     const active = this.active.get(runId);
     if (active) {
       active.parked = true;
       this.active.delete(runId);
     }
+    this.emit({ type: "run-changed", run: this.toView(waiting, true) });
   }
 
   private pendingFromState(approvals: ReadonlyArray<CodeModeApprovalRequest>) {
@@ -723,7 +756,13 @@ export class CodeModeService {
 
   private async finish(runId: string, next: PersistedCodeModeRun): Promise<void> {
     const state = this.stateFor(next);
-    const withLogs: PersistedCodeModeRun = { ...next, logs: [...state.logs] };
+    this.approvals.cancelRun(runId);
+    const withLogs: PersistedCodeModeRun = {
+      ...next,
+      updatedAt: next.finishedAt ?? next.updatedAt,
+      logs: [...state.logs],
+      approvals: this.expirePending(next),
+    };
     state.view = withLogs;
     state.approvals = [...withLogs.approvals];
     await this.store.writeRun(withLogs);
@@ -739,15 +778,12 @@ export class CodeModeService {
       logs: [...view.logs],
       approvals: [...view.approvals],
       nextLogSeq: (view.logs.at(-1)?.seq ?? -1) + 1,
+      fileWrites: new Map(
+        view.fileWrites?.map((receipt) => [receipt.key, Promise.resolve(receipt)] as const),
+      ),
     };
     this.states.set(view.id, created);
     return created;
-  }
-
-  private async loadState(runId: string): Promise<RunState> {
-    const record = await this.store.readRun(runId);
-    if (!record) throw new CodeModeRunNotFoundError(runId);
-    return this.stateFor(record);
   }
 
   private appendLog(runId: string, level: CodeModeLogLevel, text: string): void {
@@ -774,7 +810,7 @@ export class CodeModeService {
     // A call that settles after its run was parked, cancelled or finished must
     // not resurrect it: the run's status is decided by the suspension, and the
     // event is only history by then.
-    const live = this.active.get(runId)?.parked !== true;
+    const live = this.active.get(runId)?.parked === false;
     if (!live || (state.view.status !== "running" && state.view.status !== "waiting")) return;
     this.emit({
       type: "host-call",
@@ -802,14 +838,15 @@ export class CodeModeService {
 
   private async recordApproval(runId: string, request: CodeModeApprovalRequest): Promise<void> {
     const state = this.states.get(runId);
-    if (!state) return;
-    const index = state.approvals.findIndex((entry) => entry.requestId === request.requestId);
+    if (!state || this.active.get(runId)?.parked !== false) throw new CodeModeRunCancelledError();
+    const index = state.approvals.findIndex((entry) => entry.key === request.key);
     state.approvals =
       index === -1
         ? [...state.approvals, request]
         : state.approvals.map((entry, i) => (i === index ? request : entry));
     state.view = { ...state.view, approvals: state.approvals, updatedAt: this.timestamp() };
     await this.store.writeRun(state.view);
+    if (this.approvals.pendingRunId(request.requestId) !== runId) return;
     this.emit({ type: "approval", runId, request });
     this.emit({ type: "run-changed", run: this.toView(state.view) });
   }
@@ -820,7 +857,7 @@ export class CodeModeService {
     return CodeModeApprovals.decisionFor(state.approvals, key);
   }
 
-  private toView(run: PersistedCodeModeRun): CodeModeRun {
+  private toView(run: PersistedCodeModeRun, resumable = false): CodeModeRun {
     return {
       id: run.id,
       threadId: run.threadId as CodeModeRun["threadId"],
@@ -835,17 +872,18 @@ export class CodeModeService {
       logs: [...(this.states.get(run.id)?.logs ?? run.logs)],
       pendingHostCall: run.pendingHostCall,
       approvals: [...run.approvals],
-      resumable: run.status === "interrupted" || run.status === "waiting",
+      resumable: resumable && !this.active.has(run.id),
       interruptedHostCall: run.interruptedHostCall,
     };
   }
 
-  private async viewOf(run: PersistedCodeModeRun): Promise<CodeModeRun> {
-    const view = this.toView(run);
-    if (run.status === "interrupted" || run.status === "waiting") {
-      return { ...view, resumable: await this.store.hasSnapshot(run.id) };
-    }
-    return view;
+  private async viewOf(saved: PersistedCodeModeRun): Promise<CodeModeRun> {
+    const run = this.recovered(saved);
+    const resumable =
+      !this.active.has(run.id) &&
+      (run.status === "interrupted" || run.status === "waiting") &&
+      (await this.store.hasSnapshot(run.id));
+    return this.toView(run, resumable);
   }
 
   private eventThreadId(event: CodeModeStreamEvent): CodeModeSubscriptionThread | undefined {

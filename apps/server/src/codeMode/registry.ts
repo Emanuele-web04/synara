@@ -14,8 +14,11 @@ export type CodeModeApprovalResolver = (
 
 let resolver: CodeModeApprovalResolver | null = null;
 
-export function setCodeModeApprovalResolver(next: CodeModeApprovalResolver | null): void {
+export function setCodeModeApprovalResolver(next: CodeModeApprovalResolver | null): () => void {
   resolver = next;
+  return () => {
+    if (resolver === next) resolver = null;
+  };
 }
 
 export function resolveCodeModeApproval(

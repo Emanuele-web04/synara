@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -157,8 +156,10 @@ export function makeCodeModeHostDeps(
     };
   };
 
-  const threadsCreate: CodeModeHostDeps["threads"]["create"] = async ({ title }) => {
+  const threadsCreate: CodeModeHostDeps["threads"]["create"] = async ({ threadId, title }) => {
     const model = await options.readModel();
+    // Suspension can replay a call after its create command was dispatched.
+    if (model.threads.some((thread) => thread.id === threadId)) return { id: threadId, title };
     const template = model.threads
       .filter((thread) => thread.archivedAt === null)
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
@@ -168,7 +169,6 @@ export function makeCodeModeHostDeps(
         "Create a thread in the app first: a new thread takes its project and model from the newest one.",
       );
     }
-    const threadId = `thread_${randomUUID()}`;
     await options.dispatchThreadCreate({ threadId, title, template });
     return { id: threadId, title };
   };

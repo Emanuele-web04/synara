@@ -5,7 +5,7 @@
 // Layer: Route-level screen (mounted at /code).
 // Exports: CodeModeRepl
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CODEMODE_LOG_MAX_ENTRIES } from "@synara/contracts";
 import type {
@@ -18,7 +18,7 @@ import type {
 
 import { readNativeApi } from "~/nativeApi";
 import { Button } from "~/components/ui/button";
-import { cn, randomUUID } from "~/lib/utils";
+import { cn, isMacNavigatorPlatform, randomUUID } from "~/lib/utils";
 import { CodeModeValueView } from "~/components/codeMode/CodeModeValue";
 import {
   applyIndent,
@@ -82,6 +82,12 @@ export function CodeModeRepl() {
     readHistory(storageOrNull()),
   );
   const [historyCursor, setHistoryCursor] = useState<number | null>(null);
+  const [watchFailed, setWatchFailed] = useState(false);
+  const [watchAttempt, setWatchAttempt] = useState(0);
+  const draft = useRef("");
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [acting, setActing] = useState(false);
+  const activeId = run && canCancel(run) ? run.id : null;
   const selectedRun = useRef<{ id: string; announced: boolean } | null>(null);
   const startInFlight = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -111,8 +117,7 @@ export function CodeModeRepl() {
         if (cancelled) return;
         const parked = runs.find(
           (candidate) =>
-            candidate.threadId === null &&
-            (candidate.status === "waiting" || candidate.status === "interrupted"),
+            candidate.threadId === null && (canCancel(candidate) || canResume(candidate)),
         );
         if (parked && selectedRun.current === null && !editorRef.current?.value) {
           selectedRun.current = { id: parked.id, announced: true };
@@ -130,11 +135,16 @@ export function CodeModeRepl() {
   // admits a bounded number of streams per client.
   useEffect(() => {
     if (!codeMode?.watch) return;
-    void codeMode.watch().catch(() => undefined);
+    let disposed = false;
+    setWatchFailed(false);
+    void codeMode.watch().catch(() => {
+      if (!disposed) setWatchFailed(true);
+    });
     return () => {
+      disposed = true;
       void codeMode.unwatch?.().catch(() => undefined);
     };
-  }, [codeMode]);
+  }, [codeMode, watchAttempt]);
 
   useEffect(() => {
     if (!codeMode) return;
@@ -165,7 +175,10 @@ export function CodeModeRepl() {
       }
       if (event.type === "approval") {
         setRun((current) =>
-          current && current.id === event.runId && current.id === selectedRun.current?.id
+          current &&
+          canCancel(current) &&
+          current.id === event.runId &&
+          current.id === selectedRun.current?.id
             ? {
                 ...current,
                 approvals: [
@@ -181,9 +194,13 @@ export function CodeModeRepl() {
       }
       if (event.type === "host-call") {
         setRun((current) =>
-          current && current.id === event.runId && current.id === selectedRun.current?.id
+          current &&
+          canCancel(current) &&
+          current.id === event.runId &&
+          current.id === selectedRun.current?.id
             ? {
                 ...current,
+                status: event.call.status === "running" ? "waiting" : "running",
                 pendingHostCall:
                   event.call.status === "running"
                     ? {
@@ -200,10 +217,45 @@ export function CodeModeRepl() {
     });
   }, [codeMode]);
 
+  // Reconnecting the stream does not replay missed events. Reconcile only
+  // the selected, active run, with at most one outstanding request.
+  useEffect(() => {
+    setRefreshFailed(false);
+    if (!codeMode || !activeId) return;
+    let disposed = false;
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.hidden || selectedRun.current?.id !== activeId) return;
+      loading = true;
+      try {
+        const latest = await codeMode.get({ runId: activeId });
+        if (disposed || selectedRun.current?.id !== activeId) return;
+        setRefreshFailed(false);
+        setRun((current) => {
+          if (!current || current.id !== activeId || !canCancel(current)) return current;
+          if ((current.logs.at(-1)?.seq ?? -1) > (latest.logs.at(-1)?.seq ?? -1)) return current;
+          return applyRunProjection(current, latest);
+        });
+      } catch {
+        if (!disposed) setRefreshFailed(true);
+      } finally {
+        loading = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 3000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [activeId, codeMode]);
+
+  const lastLogSeq = run?.logs.at(-1)?.seq;
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [run?.logs.length]);
+  }, [run?.id, lastLogSeq]);
 
   const rememberHistory = useCallback((entry: ReplHistoryEntry) => {
     setHistory((current) => {
@@ -214,7 +266,8 @@ export function CodeModeRepl() {
   }, []);
 
   const start = useCallback(async () => {
-    if (!codeMode || startInFlight.current || code.trim().length === 0) return;
+    if (!codeMode || activeId || acting || startInFlight.current || code.trim().length === 0)
+      return;
     startInFlight.current = true;
     const clientRunId = randomUUID() as CodeModeRunId;
     const previousSelection = selectedRun.current;
@@ -235,55 +288,33 @@ export function CodeModeRepl() {
       startInFlight.current = false;
       setBusy(false);
     }
-  }, [code, codeMode, rememberHistory]);
+  }, [activeId, acting, code, codeMode, rememberHistory]);
 
-  const cancel = useCallback(async () => {
-    if (!codeMode || !run) return;
+  const updateRun = async (request: () => Promise<CodeModeRun>) => {
+    if (!run || acting || selectedRun.current?.id !== run.id) return;
+    setActing(true);
+    setError(null);
     try {
-      const cancelled = await codeMode.cancel({ runId: run.id as CodeModeRunId });
+      const next = await request();
       if (selectedRun.current?.id === run.id) {
-        setRun((current) => applyRunProjection(current, cancelled));
+        setRun((current) => applyRunProjection(current, next));
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [codeMode, run]);
-
-  const resume = useCallback(async () => {
-    if (!codeMode || !run) return;
-    try {
-      const resumed = await codeMode.resume({ runId: run.id as CodeModeRunId });
       if (selectedRun.current?.id === run.id) {
-        setRun((current) => applyRunProjection(current, resumed));
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
-  }, [codeMode, run]);
-
-  const decide = useCallback(
-    async (requestId: string, decision: "accept" | "decline") => {
-      if (!codeMode || !run) return;
-      try {
-        const approved = await codeMode.approve({
-          runId: run.id as CodeModeRunId,
-          requestId,
-          decision,
-          threadId: run.threadId,
-        });
-        if (selectedRun.current?.id === run.id) {
-          setRun((current) => applyRunProjection(current, approved));
-        }
-      } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
-    },
-    [codeMode, run],
-  );
+    } finally {
+      setActing(false);
+    }
+  };
 
   const recallHistory = useCallback(
     (direction: "previous" | "next") => {
       if (history.length === 0) return;
+      if (historyCursor === null) {
+        if (direction === "next") return;
+        draft.current = code;
+      }
       const nextCursor =
         historyCursor === null
           ? direction === "previous"
@@ -294,24 +325,26 @@ export function CodeModeRepl() {
             : historyCursor - 1;
       if (nextCursor === null || nextCursor < 0) {
         setHistoryCursor(null);
-        setCode("");
+        setCode(draft.current);
         return;
       }
       setHistoryCursor(nextCursor);
       setCode(history[nextCursor]?.code ?? "");
     },
-    [history, historyCursor],
+    [code, history, historyCursor],
   );
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing) return;
       const target = event.currentTarget;
       if (isRunShortcut(event)) {
         event.preventDefault();
         void start();
         return;
       }
-      if (event.key === "Tab") {
+      // A plain caret leaves Tab and Shift-Tab available for keyboard navigation.
+      if (event.key === "Tab" && target.selectionStart !== target.selectionEnd) {
         event.preventDefault();
         const next = applyIndent(
           target.value,
@@ -325,6 +358,7 @@ export function CodeModeRepl() {
         });
         return;
       }
+      if (event.shiftKey || target.selectionStart !== target.selectionEnd) return;
       const recall = isHistoryShortcut(event, {
         atStart: target.selectionStart === 0 && target.selectionEnd === 0,
         atEnd: target.selectionStart === target.value.length,
@@ -337,8 +371,8 @@ export function CodeModeRepl() {
     [recallHistory, start],
   );
 
-  const approval = useMemo(() => (run ? pendingApproval(run) : null), [run]);
-  const statusLabel = run ? describeRunStatus(run) : "Ready";
+  const approval = run && canCancel(run) ? pendingApproval(run) : null;
+  const statusLabel = busy && !activeId ? "Starting…" : run ? describeRunStatus(run) : "Ready";
 
   if (!codeMode) {
     return (
@@ -348,77 +382,117 @@ export function CodeModeRepl() {
     );
   }
 
+  const decide = (decision: "accept" | "decline") => {
+    if (!run || !approval) return;
+    void updateRun(() =>
+      codeMode.approve({
+        runId: run.id,
+        requestId: approval.requestId,
+        decision,
+        threadId: run.threadId,
+      }),
+    );
+  };
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-4">
       <header className="flex flex-wrap items-center gap-3">
         <div className="min-w-0">
           <h1 className="text-ui-lg font-medium">Code mode</h1>
           <p className="text-ui-xs text-muted-foreground">
-            Programs run on this machine in a confined interpreter. Files, git, terminal and threads
-            arrive only as host functions, and anything that mutates asks for approval first.
+            Programs run on the connected server. Review each request before allowing changes.
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <span
+            role="status"
             className={cn(
-              "rounded-full border border-border/60 px-2 py-0.5 text-ui-xs",
-              run?.status === "failed" && "border-red-500/40 text-red-600 dark:text-red-400",
-              run?.status === "waiting" && "border-amber-500/40 text-amber-600 dark:text-amber-400",
+              "text-ui-xs text-muted-foreground",
+              run?.status === "failed" && "text-destructive",
+              run?.status === "waiting" && "text-amber-700 dark:text-amber-400",
             )}
           >
-            {statusLabel}
+            {refreshFailed ? "Reconnecting…" : statusLabel}
           </span>
           {run && canCancel(run) ? (
-            <Button variant="outline" size="sm" onClick={() => void cancel()}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={acting}
+              onClick={() => void updateRun(() => codeMode.cancel({ runId: run.id }))}
+            >
               Cancel
             </Button>
           ) : null}
-          {run && canResume(run) ? (
-            <Button variant="outline" size="sm" onClick={() => void resume()}>
+          {run && !approval && canResume(run) ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={acting || busy}
+              onClick={() => void updateRun(() => codeMode.resume({ runId: run.id }))}
+            >
               Resume
             </Button>
           ) : null}
           <Button
             size="sm"
             onClick={() => void start()}
-            disabled={busy || code.trim().length === 0}
+            disabled={busy || acting || activeId !== null || code.trim().length === 0}
+            aria-keyshortcuts="Meta+Enter Control+Enter"
           >
-            Run ⌘↵
+            Run {isMacNavigatorPlatform() ? "⌘↵" : "Ctrl+Enter"}
           </Button>
         </div>
       </header>
 
+      {watchFailed ? (
+        <div role="alert" className="flex items-center gap-2 text-ui-sm text-destructive">
+          Live updates are unavailable.
+          <Button variant="outline" size="sm" onClick={() => setWatchAttempt((n) => n + 1)}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
       {error ? (
-        <div className="rounded-md border border-red-500/40 bg-red-500/5 px-3 py-2 text-ui-xs text-red-700 dark:text-red-300">
+        <div role="alert" className="break-words text-ui-sm text-destructive">
           {error}
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="flex min-h-0 flex-col gap-3">
+      <div className="grid flex-1 grid-cols-[minmax(0,1fr)] gap-3 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="flex min-h-0 flex-col gap-3 lg:overflow-auto">
           <textarea
             ref={editorRef}
             value={code}
             spellCheck={false}
             placeholder={EXAMPLE_PROGRAM}
-            onChange={(event) => setCode(event.target.value)}
+            onChange={(event) => {
+              setCode(event.target.value);
+              setHistoryCursor(null);
+            }}
             onKeyDown={onKeyDown}
             className="min-h-40 flex-1 resize-none rounded-md border border-border/60 bg-background p-3 font-mono text-ui-xs leading-5 outline-none focus-visible:border-ring"
             aria-label="Program"
           />
 
           {approval ? (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-ui-xs">
-              <div className="font-medium">Approval needed</div>
-              <p className="mt-1 text-muted-foreground">{approval.summary}</p>
+            <div className="shrink-0 rounded-md border border-border p-3 text-ui-xs">
+              <div role="status" className="font-medium">
+                Approval needed · {approval.name}
+              </div>
+              <pre className="mt-1 max-h-48 overflow-auto font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {approval.summary}
+              </pre>
               <div className="mt-2 flex gap-2">
-                <Button size="sm" onClick={() => void decide(approval.requestId, "accept")}>
+                <Button size="sm" disabled={acting || watchFailed} onClick={() => decide("accept")}>
                   Allow once
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => void decide(approval.requestId, "decline")}
+                  disabled={acting || watchFailed}
+                  onClick={() => decide("decline")}
                 >
                   Decline
                 </Button>
@@ -451,7 +525,7 @@ export function CodeModeRepl() {
           </div>
 
           {run?.error ? (
-            <div className="rounded-md border border-red-500/40 bg-red-500/5 p-2 font-mono text-ui-xs text-red-700 dark:text-red-300">
+            <div role="alert" className="break-words font-mono text-ui-xs text-destructive">
               <div className="font-semibold">
                 {run.error.kind}
                 {run.error.line ? ` · line ${run.error.line}:${run.error.column ?? 0}` : ""}
@@ -480,6 +554,7 @@ export function CodeModeRepl() {
                       title={entry.code}
                       onClick={() => {
                         setCode(entry.code);
+                        editorRef.current?.focus();
                         setHistoryCursor(null);
                       }}
                     >

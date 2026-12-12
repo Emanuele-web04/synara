@@ -132,11 +132,10 @@ describe("code mode service", () => {
     const service = new CodeModeService({
       stateDir,
       hostDeps: deps.deps,
-      resolveWorkspaceRoot: async () => workspace,
+      resolveWorkspaceRoot: async (selected) => selected ?? workspace,
       ...(reuse?.suspendMaxBytes !== undefined ? { suspendMaxBytes: reuse.suspendMaxBytes } : {}),
     });
     services.push(service);
-    await service.initialize();
     return { service, stateDir, workspace };
   };
 

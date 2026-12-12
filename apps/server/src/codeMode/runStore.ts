@@ -39,6 +39,11 @@ export interface PersistedCodeModeRun {
   readonly approvals: ReadonlyArray<CodeModeApprovalRequest>;
   readonly pendingHostCall: CodeModePendingHostCall | null;
   readonly interruptedHostCall: string | null;
+  /** Recorded before publishing a continuation. Never repeat a write after resume. */
+  readonly fileWrites?: ReadonlyArray<{
+    readonly key: string;
+    readonly result: { readonly relativePath: string; readonly bytes: number } | null;
+  }>;
 }
 
 const RUN_FILE = "run.json";
@@ -181,6 +186,21 @@ export class CodeModeRunStore {
       if (isMissing(cause)) return false;
       throw cause;
     }
+  }
+
+  async consumeSnapshot(runId: string): Promise<boolean> {
+    const file = path.join(await this.dir(runId), SNAPSHOT_FILE);
+    // On macOS concurrent unlink calls can both succeed. Only one rename can
+    // move this continuation away from its published path.
+    const claimed = file + ".claimed";
+    try {
+      await fs.rename(file, claimed);
+    } catch (cause) {
+      if (isMissing(cause)) return false;
+      throw cause;
+    }
+    await fs.unlink(claimed);
+    return true;
   }
 
   async deleteSnapshot(runId: string): Promise<void> {
