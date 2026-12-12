@@ -121,6 +121,54 @@ describe("planProviderRuntimeReconciliation", () => {
     ).toEqual([]);
   });
 
+  it("checks for a recoverable row only for an exact missing root provider route", () => {
+    const plan = (thread: OrchestrationThreadShell, session: ProviderSession) =>
+      planProviderRuntimeReconciliation({
+        threads: [thread],
+        bindings: [],
+        liveSessions: [session],
+        pumpHealth: [],
+        nowMs: NOW,
+      });
+    const thread = threadShell();
+    const live = liveSession({ status: "running", activeTurnId: OLD_TURN_ID });
+    expect(plan(thread, live)).toEqual([
+      expect.objectContaining({
+        action: "restore-missing-running-binding",
+        providerInstanceId: "codex",
+        runtimeTurnId: OLD_TURN_ID,
+      }),
+    ]);
+    expect(plan(thread, { ...live, activeTurnId: LIVE_TURN_ID })).toEqual([]);
+    expect(plan(thread, { ...live, providerInstanceId: "previous-instance" })).toEqual([]);
+    expect(plan({ ...thread, creationSource: "provider_native" }, live)).toEqual([]);
+  });
+
+  it("repairs an empty active-turn binding only when the live and projected turns agree", () => {
+    const live = liveSession({ status: "running", activeTurnId: OLD_TURN_ID });
+    const currentBinding = { ...binding(), lifecycleGeneration: "local-generation" };
+    const missingTurn = { ...currentBinding, runtimePayload: { activeTurnId: null } };
+    const plan = (runtimeBinding: ProviderRuntimeBinding) =>
+      planProviderRuntimeReconciliation({
+        threads: [threadShell()],
+        bindings: [runtimeBinding],
+        liveSessions: [live],
+        pumpHealth: [],
+        nowMs: NOW,
+      });
+
+    expect(plan(missingTurn)).toEqual([
+      expect.objectContaining({
+        action: "restore-running-binding",
+        runtimeTurnId: OLD_TURN_ID,
+        lifecycleGeneration: "local-generation",
+      }),
+    ]);
+    expect(plan({ ...missingTurn, status: "stopped" })).toEqual([]);
+    expect(plan({ ...missingTurn, providerInstanceId: "other-instance" })).toEqual([]);
+    expect(plan({ ...currentBinding, runtimePayload: { activeTurnId: LIVE_TURN_ID } })).toEqual([]);
+  });
+
   it("realigns an aged automation startup with the still-live manual turn", () => {
     const thread = threadShell({
       latestTurn: {

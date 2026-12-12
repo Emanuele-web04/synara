@@ -89,6 +89,7 @@ import { PiAdapter } from "../Services/PiAdapter.ts";
 import { ProviderAdapterRegistryLive } from "./ProviderAdapterRegistry.ts";
 import { ProviderService } from "../Services/ProviderService.ts";
 import {
+  PROVIDER_BINDING_RESTORED_WHILE_ACTIVE,
   ProviderSessionDirectory,
   type ProviderSessionDirectoryShape,
 } from "../Services/ProviderSessionDirectory.ts";
@@ -2643,6 +2644,237 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect.each(["removed route", "changed profile"] as const)(
+    "restores a vanished row only from the exact committed active runtime before %s",
+    (invalidation) =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const repository = yield* ProviderSessionRuntimeRepository;
+        const threadId = asThreadId(
+          `thread-vanished-runtime-row-${invalidation.replace(" ", "-")}`,
+        );
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "approval-required",
+          autoApproveSynaraTools: false,
+          additionalDirectories: ["/synthetic-only"],
+        });
+        yield* Effect.addFinalizer(() => provider.stopSession({ threadId }).pipe(Effect.ignore));
+        const { turnId } = yield* provider.sendTurn({ threadId, input: "hello", attachments: [] });
+        routing.codex.updateSession(threadId, (session) => ({
+          ...session,
+          status: "running",
+          activeTurnId: turnId,
+        }));
+        const read = repository.getByThreadId({ threadId });
+        const stored = Option.getOrThrow(yield* read);
+        assert.equal(stored.runtimeMode, "approval-required");
+        assert.deepEqual(asRuntimePayloadRecord(stored.runtimePayload).additionalDirectories, [
+          "/synthetic-only",
+        ]);
+        const target = {
+          threadId,
+          provider: "codex",
+          providerInstanceId: "codex",
+          expectedTurnId: turnId,
+        } as const;
+        const restore = provider.restoreMissingRunningBinding!;
+        yield* repository.deleteByThreadId({ threadId });
+        yield* restore({ ...target, expectedTurnId: asTurnId("previous-native-turn") });
+        assert.isTrue(Option.isNone(yield* read));
+        yield* restore(target);
+        const restored = {
+          ...stored,
+          runtimePayload: {
+            ...asRuntimePayloadRecord(stored.runtimePayload),
+            [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: true,
+          },
+        };
+        assert.deepEqual(Option.getOrThrow(yield* read), restored);
+        assert.isFalse(
+          yield* repository.restoreIfAbsent!({ ...stored, runtimeMode: "full-access" }),
+        );
+        yield* restore(target);
+        assert.deepEqual(Option.getOrThrow(yield* read), restored);
+
+        if (invalidation === "changed profile") {
+          const settings = yield* ServerSettingsService;
+          const previous = yield* settings.getSettings;
+          yield* Effect.addFinalizer(() =>
+            settings
+              .updateSettings({
+                providerInstances: previous.providerInstances,
+              })
+              .pipe(Effect.ignore),
+          );
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+          const listSessions = routing.codex.listSessions.getMockImplementation();
+          assert.ok(listSessions);
+          yield* repository.deleteByThreadId({ threadId });
+          routing.codex.listSessions.mockImplementationOnce(() =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(listSessions()),
+            ),
+          );
+          const repair = yield* restore(target).pipe(Effect.forkChild);
+          yield* Deferred.await(entered);
+          yield* settings.updateSettings({
+            providerInstances: {
+              ...previous.providerInstances,
+              codex: {
+                driver: "codex",
+                enabled: true,
+                config: { binaryPath: "/synthetic-new-profile" },
+              },
+            },
+          });
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(repair);
+          assert.isTrue(Option.isNone(yield* read));
+
+          const steer = provider.steerTurn(
+            { threadId, input: "retry" },
+            { expectedTurnId: turnId },
+          );
+          const steers = routing.codex.steerTurn.mock.calls.length;
+          assert.equal((yield* steer.pipe(Effect.result))._tag, "Failure");
+          assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
+          assert.isTrue(Option.isNone(yield* read));
+
+          // A profile can change after the final settings read. Turn routing
+          // must revalidate any restored binding before it can use it.
+          yield* repository.upsert(restored);
+          assert.equal((yield* steer.pipe(Effect.result))._tag, "Failure");
+          assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
+          const sends = routing.codex.sendTurn.mock.calls.length;
+          const result = yield* provider.sendTurn({ threadId, input: "retry" }).pipe(Effect.result);
+          assert.equal(result._tag, "Failure");
+          assert.equal(routing.codex.sendTurn.mock.calls.length, sends);
+          yield* directory.remove(threadId);
+        } else {
+          yield* directory.remove(threadId);
+          yield* restore(target);
+        }
+        assert.isTrue(Option.isNone(yield* read));
+      }),
+  );
+
+  it.effect.each(["antigravity", "claudeAgent"] as const)(
+    "restores the exact committed %s route before steering a live turn",
+    (kind) =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const repository = yield* ProviderSessionRuntimeRepository;
+        const adapter = kind === "antigravity" ? routing.antigravity : routing.claude;
+        const threadId = asThreadId(`thread-${kind}-steer-with-missing-committed-route`);
+        yield* provider.startSession(threadId, {
+          provider: kind,
+          threadId,
+          runtimeMode: "approval-required",
+          autoApproveSynaraTools: false,
+          additionalDirectories: ["/synthetic-only"],
+        });
+        yield* Effect.addFinalizer(() => provider.stopSession({ threadId }).pipe(Effect.ignore));
+        const { turnId } = yield* provider.sendTurn({ threadId, input: "hello" });
+        adapter.updateSession(threadId, (session) => ({
+          ...session,
+          status: "running",
+          activeTurnId: turnId,
+        }));
+        const read = repository.getByThreadId({ threadId });
+        const stored = Option.getOrThrow(yield* read);
+        yield* repository.deleteByThreadId({ threadId });
+
+        const input = { threadId, input: "keep going" };
+        const priorSteers = adapter.steerTurn.mock.calls.length;
+        const stale = yield* provider
+          .steerTurn(input, { expectedTurnId: asTurnId("prior-turn") })
+          .pipe(Effect.result);
+        assert.equal(stale._tag, "Failure");
+        assert.equal(adapter.steerTurn.mock.calls.length, priorSteers);
+        assert.isTrue(Option.isNone(yield* read));
+
+        adapter.steerTurn.mockImplementationOnce(() =>
+          Effect.gen(function* () {
+            assert.deepEqual(Option.getOrThrow(yield* read.pipe(Effect.orDie)), {
+              ...stored,
+              runtimePayload: {
+                ...asRuntimePayloadRecord(stored.runtimePayload),
+                [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: true,
+              },
+            });
+            return { threadId, turnId };
+          }),
+        );
+        const started = yield* provider.steerTurn(
+          input,
+          kind === "antigravity" ? { expectedTurnId: turnId } : undefined,
+        );
+        assert.equal(started.turnId, turnId);
+        assert.equal(adapter.steerTurn.mock.calls.length, priorSteers + 1);
+      }),
+  );
+
+  it.effect("repairs Stop routing for the exact active turn without replacing launch state", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("thread-missing-bound-turn");
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "approval-required",
+        autoApproveSynaraTools: false,
+      });
+      const original = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const generation = original.lifecycleGeneration!;
+      const turnId = asTurnId("adapter-running-turn");
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "running",
+        activeTurnId: turnId,
+      }));
+      const readBinding = directory.getBinding(threadId).pipe(Effect.map(Option.getOrThrow));
+      const repair = provider.restoreRunningBinding!;
+      const target = { threadId, expectedLifecycleGeneration: generation, expectedTurnId: turnId };
+
+      yield* repair({ ...target, expectedLifecycleGeneration: "previous-generation" });
+      yield* repair({ ...target, expectedTurnId: asTurnId("previous-turn") });
+      assert.deepEqual(yield* readBinding, original);
+      yield* repair(target);
+
+      const restored = yield* readBinding;
+      assert.ok(restored.lastSeenAt);
+      assert.deepEqual(restored, {
+        ...original,
+        lastSeenAt: restored.lastSeenAt,
+        runtimePayload: {
+          ...asRuntimePayloadRecord(original.runtimePayload),
+          activeTurnId: turnId,
+        },
+      });
+      yield* repair(target);
+      assert.deepEqual(yield* readBinding, restored);
+
+      yield* provider.interruptTurn({ threadId, turnId, expectedLifecycleGeneration: generation });
+      assert.deepEqual(routing.codex.interruptTurn.mock.calls.at(-1), [
+        threadId,
+        turnId,
+        undefined,
+      ]);
+
+      yield* directory.remove(threadId);
+      yield* repair(target);
+      assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
+      yield* provider.stopSession({ threadId });
+    }),
+  );
+
   it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
@@ -4340,6 +4572,167 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  const taskOwnershipPersistedEvents = new Map<string, ProviderRuntimeEvent>();
+  const beforeTaskOwnershipPersist = new Map<string, Effect.Effect<void>>();
+  const taskOwnershipRouting = makeProviderServiceLayer({
+    persistRuntimeEvent: (event) =>
+      Effect.suspend(() =>
+        (beforeTaskOwnershipPersist.get(event.eventId) ?? Effect.void).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              taskOwnershipPersistedEvents.set(event.eventId, event);
+              return { sequence: taskOwnershipPersistedEvents.size, event };
+            }),
+          ),
+        ),
+      ),
+    runtimeIdleStopMs: 300,
+  });
+
+  taskOwnershipRouting.layer("ProviderServiceLive task ownership", (it) => {
+    it.effect("keeps replacement work live when a retired completion reuses its task ID", () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const threadId = asThreadId("thread-stale-completion-reused-task");
+        const taskId = RuntimeTaskId.makeUnsafe("reused-task");
+        const launch = provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        const live = () => provider.hasLiveRuntimeTasks!({ threadId });
+        const generation = directory
+          .getBinding(threadId)
+          .pipe(Effect.map((binding) => Option.getOrThrow(binding).lifecycleGeneration!));
+        const eventContext = {
+          provider: "codex",
+          threadId,
+          createdAt: "2026-07-14T14:00:00.000Z",
+        } as const;
+        yield* taskOwnershipRouting.codex.waitForRuntimeSubscribers();
+        yield* launch;
+        const retiredGeneration = yield* generation;
+        yield* provider.stopRuntimeSession!({ threadId });
+        yield* launch;
+        const currentGeneration = yield* generation;
+        assert.notEqual(retiredGeneration, currentGeneration);
+        const stopsBeforeSettlement = taskOwnershipRouting.codex.stopSession.mock.calls.length;
+
+        taskOwnershipRouting.codex.emit({
+          ...eventContext,
+          type: "task.started",
+          eventId: asEventId("replacement-task-start"),
+          lifecycleGeneration: currentGeneration,
+          payload: { taskId },
+        });
+        yield* waitUntilEffect(live);
+        taskOwnershipRouting.codex.emit({
+          ...eventContext,
+          type: "task.completed",
+          eventId: asEventId("retired-task-completion-reused-id"),
+          lifecycleGeneration: retiredGeneration,
+          payload: { taskId, status: "stopped" },
+        });
+        taskOwnershipRouting.codex.emit({
+          ...eventContext,
+          type: "content.delta",
+          eventId: asEventId("replacement-task-liveness-marker"),
+          lifecycleGeneration: currentGeneration,
+          payload: { streamKind: "reasoning_text", delta: "marker" },
+        });
+        yield* waitUntil(() =>
+          taskOwnershipPersistedEvents.has("replacement-task-liveness-marker"),
+        );
+        assert.isTrue(taskOwnershipPersistedEvents.has("retired-task-completion-reused-id"));
+        assert.isTrue(yield* live());
+
+        taskOwnershipRouting.codex.emit({
+          ...eventContext,
+          type: "task.completed",
+          eventId: asEventId("replacement-task-completion"),
+          lifecycleGeneration: currentGeneration,
+          payload: { taskId, status: "completed" },
+        });
+        yield* waitUntilEffect(() => live().pipe(Effect.map((hasWork) => !hasWork)));
+        yield* waitUntil(
+          () => taskOwnershipRouting.codex.stopSession.mock.calls.length > stopsBeforeSettlement,
+          1_000,
+          10,
+          "the replacement runtime to stop after its own task settles",
+        );
+        assert.equal(taskOwnershipRouting.codex.stopSession.mock.calls.at(-1)?.[0], threadId);
+      }),
+    );
+
+    for (const wire of ["tagged", "legacy"] as const) {
+      it.effect(
+        `does not register retired work after its blocked ${wire} journal write returns`,
+        () =>
+          Effect.gen(function* () {
+            const provider = yield* ProviderService;
+            const directory = yield* ProviderSessionDirectory;
+            const threadId = asThreadId(`thread-task-start-crosses-rotation-${wire}`);
+            const blockedEventId = asEventId(`task-start-delayed-by-journal-${wire}`);
+            const entered = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            beforeTaskOwnershipPersist.set(
+              blockedEventId,
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            );
+            yield* Effect.addFinalizer(() =>
+              Deferred.succeed(release, undefined).pipe(
+                Effect.andThen(
+                  Effect.sync(() => beforeTaskOwnershipPersist.delete(blockedEventId)),
+                ),
+              ),
+            );
+            const launch = provider.startSession(threadId, {
+              provider: "codex",
+              threadId,
+              runtimeMode: "full-access",
+            });
+            const generation = directory
+              .getBinding(threadId)
+              .pipe(Effect.map((binding) => Option.getOrThrow(binding).lifecycleGeneration!));
+            const eventContext = {
+              provider: "codex",
+              threadId,
+              createdAt: "2026-07-14T14:00:00.000Z",
+            } as const;
+            yield* taskOwnershipRouting.codex.waitForRuntimeSubscribers();
+            yield* launch;
+            const retiredGeneration = yield* generation;
+            taskOwnershipRouting.codex.emit({
+              ...eventContext,
+              type: "task.started",
+              eventId: blockedEventId,
+              ...(wire === "tagged" ? { lifecycleGeneration: retiredGeneration } : {}),
+              payload: { taskId: RuntimeTaskId.makeUnsafe("delayed-old-task") },
+            });
+            yield* Deferred.await(entered);
+            yield* provider.stopRuntimeSession!({ threadId });
+            yield* launch;
+            const currentGeneration = yield* generation;
+            assert.notEqual(retiredGeneration, currentGeneration);
+            taskOwnershipRouting.codex.emit({
+              ...eventContext,
+              type: "content.delta",
+              eventId: asEventId(`marker-after-rotation-and-task-write-${wire}`),
+              lifecycleGeneration: currentGeneration,
+              payload: { streamKind: "reasoning_text", delta: "marker" },
+            });
+            yield* Deferred.succeed(release, undefined);
+            yield* waitUntil(() =>
+              taskOwnershipPersistedEvents.has(`marker-after-rotation-and-task-write-${wire}`),
+            );
+            assert.isTrue(taskOwnershipPersistedEvents.has(blockedEventId));
+            assert.isFalse(yield* provider.hasLiveRuntimeTasks!({ threadId }));
+          }),
+      );
+    }
+  });
+
   const staleSettlementPersistedEvents = new Map<string, ProviderRuntimeEvent>();
   const staleSettlementRouting = makeProviderServiceLayer({
     persistRuntimeEvent: (event) =>
@@ -4709,6 +5102,156 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.equal(asRuntimePayloadRecord(settledBinding?.runtimePayload).activeTurnId, null);
         assert.equal(settledBinding?.status, "stopped");
         assert.equal(staleSettlementPersistedEvents.has("stale-abort-other-turn"), false);
+      }),
+    );
+
+    it.effect(
+      "retains stale task-list updates only for the active turn and provider instance",
+      () =>
+        Effect.gen(function* () {
+          const provider = yield* ProviderService;
+          const directory = yield* ProviderSessionDirectory;
+          const threadId = asThreadId("thread-stale-task-list-owner");
+          yield* staleSettlementRouting.codex.waitForRuntimeSubscribers();
+          yield* provider.startSession(threadId, {
+            provider: "codex",
+            threadId,
+            runtimeMode: "full-access",
+          });
+          const turn = yield* provider.sendTurn({ threadId, input: "hello", attachments: [] });
+          const binding = Option.getOrThrow(yield* directory.getBinding(threadId));
+          assert.isDefined(binding.lifecycleGeneration);
+
+          const resumeCursor = { opaque: "task-list-state" };
+          staleSettlementRouting.codex.updateSession(threadId, (session) => ({
+            ...session,
+            resumeCursor,
+          }));
+          const update = {
+            type: "turn.tasks.updated",
+            eventId: asEventId("stale-task-list-owned"),
+            provider: "codex",
+            threadId,
+            turnId: turn.turnId,
+            lifecycleGeneration: "retired-task-list-generation",
+            createdAt: "2026-07-14T14:00:00.000Z",
+            payload: { tasks: [{ task: "Patch the app", status: "inProgress" }] },
+          } satisfies ProviderRuntimeEvent;
+          staleSettlementRouting.codex.emit(update);
+          staleSettlementRouting.codex.emit({
+            ...update,
+            eventId: asEventId("stale-task-list-other-turn"),
+            turnId: TurnId.makeUnsafe("other-task-list-turn"),
+          });
+          staleSettlementRouting.codex.emit({
+            ...update,
+            eventId: asEventId("stale-task-list-other-instance"),
+            providerInstanceId: "codex-other-instance",
+          });
+          staleSettlementRouting.codex.emit({
+            ...update,
+            eventId: asEventId("stale-task-list-child"),
+            providerRefs: {
+              providerThreadId: "native-child-thread",
+              providerParentThreadId: "native-root-thread",
+            },
+          });
+          staleSettlementRouting.codex.emit({
+            type: "content.delta",
+            eventId: asEventId("stale-task-list-marker"),
+            provider: "codex",
+            threadId,
+            turnId: turn.turnId,
+            lifecycleGeneration: binding.lifecycleGeneration,
+            createdAt: "2026-07-14T14:00:01.000Z",
+            payload: { streamKind: "reasoning_text", delta: "current" },
+          });
+
+          yield* waitUntil(
+            () => staleSettlementPersistedEvents.has("stale-task-list-marker"),
+            1_000,
+            10,
+            "current-generation marker after stale task lists",
+          );
+          assert.isTrue(staleSettlementPersistedEvents.has("stale-task-list-owned"));
+          assert.isFalse(staleSettlementPersistedEvents.has("stale-task-list-other-turn"));
+          assert.isFalse(staleSettlementPersistedEvents.has("stale-task-list-other-instance"));
+          assert.isFalse(staleSettlementPersistedEvents.has("stale-task-list-child"));
+          const current = Option.getOrThrow(yield* directory.getBinding(threadId));
+          assert.deepEqual(current.resumeCursor, resumeCursor);
+          assert.equal(current.lifecycleGeneration, binding.lifecycleGeneration);
+          assert.equal(current.status, "running");
+          assert.equal(asRuntimePayloadRecord(current.runtimePayload).activeTurnId, turn.turnId);
+        }),
+    );
+
+    it.effect("preserves late progress only until its original turn binding is replaced", () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService;
+        const directory = yield* ProviderSessionDirectory;
+        const threadId = asThreadId("thread-late-progress-durable-owner");
+        yield* staleSettlementRouting.codex.waitForRuntimeSubscribers();
+        yield* provider.startSession(threadId, {
+          provider: "codex",
+          threadId,
+          runtimeMode: "full-access",
+        });
+        const { turnId } = yield* provider.sendTurn({ threadId, input: "hello", attachments: [] });
+        const current = Option.getOrThrow(yield* directory.getBinding(threadId));
+        assert.ok(current.lifecycleGeneration);
+        // The new lifecycle is reserved in memory before the old binding is replaced.
+        const retiringGeneration = "retiring-exact-progress";
+        yield* directory.upsert({ ...current, lifecycleGeneration: retiringGeneration });
+        const progress = {
+          type: "content.delta",
+          provider: "codex",
+          threadId,
+          turnId,
+          eventId: asEventId("late-progress-still-owned"),
+          lifecycleGeneration: retiringGeneration,
+          createdAt: "2026-07-14T14:00:00.000Z",
+          payload: { streamKind: "reasoning_text", delta: "retained" },
+        } satisfies ProviderRuntimeEvent;
+        staleSettlementRouting.codex.emit(progress);
+        staleSettlementRouting.codex.emit({
+          ...progress,
+          eventId: asEventId("late-progress-other-turn"),
+          turnId: asTurnId("previous-unowned-turn"),
+        });
+        staleSettlementRouting.codex.emit({
+          ...progress,
+          eventId: asEventId("late-progress-other-instance"),
+          providerInstanceId: "codex-other-instance",
+        });
+        staleSettlementRouting.codex.emit({
+          ...progress,
+          eventId: asEventId("late-progress-current-marker"),
+          lifecycleGeneration: current.lifecycleGeneration,
+        });
+        yield* waitUntil(() => staleSettlementPersistedEvents.has("late-progress-current-marker"));
+        assert.isTrue(staleSettlementPersistedEvents.has(progress.eventId));
+        assert.isFalse(staleSettlementPersistedEvents.has("late-progress-other-turn"));
+        assert.isFalse(staleSettlementPersistedEvents.has("late-progress-other-instance"));
+        assert.equal(
+          Option.getOrThrow(yield* directory.getBinding(threadId)).lifecycleGeneration,
+          retiringGeneration,
+        );
+
+        // Native identifiers may be reused across generations.
+        yield* directory.upsert(current);
+        staleSettlementRouting.codex.emit({
+          ...progress,
+          eventId: asEventId("late-progress-reused-id"),
+        });
+        staleSettlementRouting.codex.emit({
+          ...progress,
+          eventId: asEventId("late-progress-replacement-marker"),
+          lifecycleGeneration: current.lifecycleGeneration,
+        });
+        yield* waitUntil(() =>
+          staleSettlementPersistedEvents.has("late-progress-replacement-marker"),
+        );
+        assert.isFalse(staleSettlementPersistedEvents.has("late-progress-reused-id"));
       }),
     );
 
@@ -6852,6 +7395,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
   it.effect("fails closed when the interrupted runtime cannot be retired", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
+      const repository = yield* ProviderSessionRuntimeRepository;
       const threadId = asThreadId("thread-interrupt-retirement-failure");
       routing.codex.stopSession.mockImplementationOnce(() =>
         Effect.fail(
@@ -6868,7 +7412,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
         cwd: "/tmp/project",
         runtimeMode: "full-access",
       });
-      yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
+      const { turnId } = yield* provider.sendTurn({ threadId, input: "turn A", attachments: [] });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "running",
+        activeTurnId: turnId,
+      }));
       assert.equal(Exit.isFailure(yield* Effect.exit(provider.interruptTurn({ threadId }))), true);
 
       const staleSecondInterrupt = yield* Effect.exit(
@@ -6891,6 +7440,22 @@ routing.layer("ProviderServiceLive routing", (it) => {
         assert.equal(failure.operation, "ProviderService.turnDispatch");
         assert.match(failure.issue, /could not be retired safely/);
       }
+
+      yield* repository.deleteByThreadId({ threadId });
+      const steers = routing.codex.steerTurn.mock.calls.length;
+      const blockedSteer = yield* provider
+        .steerTurn({ threadId, input: "keep going" }, { expectedTurnId: turnId })
+        .pipe(Effect.result);
+      assert.equal(blockedSteer._tag, "Failure");
+      assert.equal(routing.codex.steerTurn.mock.calls.length, steers);
+      assert.isTrue(Option.isNone(yield* repository.getByThreadId({ threadId })));
+      yield* provider.restoreMissingRunningBinding!({
+        threadId,
+        provider: "codex",
+        providerInstanceId: "codex",
+        expectedTurnId: turnId,
+      });
+      assert.isTrue(Option.isNone(yield* repository.getByThreadId({ threadId })));
 
       // An explicit session replacement is the recovery authority after a
       // failed teardown and clears the fail-closed fence.
@@ -7057,7 +7622,7 @@ routing.layer("ProviderServiceLive routing", (it) => {
       }),
   );
 
-  it.effect("preserves provider instance id when adopting binding-less live sessions", () =>
+  it.effect("keeps unbound named sessions eligible for startup controls only", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
       const serverSettings = yield* ServerSettingsService;
@@ -7079,22 +7644,27 @@ routing.layer("ProviderServiceLive routing", (it) => {
         threadId,
         runtimeMode: "approval-required",
       });
+      yield* Effect.addFinalizer(() => provider.stopSession({ threadId }).pipe(Effect.ignore));
 
-      const bindingBeforeTurn = yield* directory.getBinding(threadId);
-      assert.equal(Option.isNone(bindingBeforeTurn), true);
-
-      yield* provider.sendTurn({
+      yield* provider.respondToRequest({
         threadId,
-        input: "hello from work account",
-        attachments: [],
+        requestId: asRequestId("named-startup-approval"),
+        decision: "accept",
       });
-
-      const bindingAfterTurn = yield* directory.getBinding(threadId);
-      assert.equal(Option.isSome(bindingAfterTurn), true);
-      if (Option.isSome(bindingAfterTurn)) {
-        assert.equal(bindingAfterTurn.value.provider, "codex");
-        assert.equal(bindingAfterTurn.value.providerInstanceId, "codex_work");
-      }
+      assert.deepEqual(routing.codex.respondToRequest.mock.calls.at(-1), [
+        threadId,
+        asRequestId("named-startup-approval"),
+        "accept",
+      ]);
+      const dispatched = yield* provider
+        .sendTurn({
+          threadId,
+          input: "hello from work account",
+          attachments: [],
+        })
+        .pipe(Effect.result);
+      assert.equal(dispatched._tag, "Failure");
+      assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
     }),
   );
 
@@ -11767,45 +12337,30 @@ it.effect("ProviderServiceLive backpressures slow subscribers and completes fano
 );
 
 const liveFallback = makeProviderServiceLayer();
-liveFallback.layer("ProviderServiceLive live-fallback settled turns", (it) => {
-  it.effect("persists the first binding row as stopped when the turn settles pre-write", () =>
+liveFallback.layer("ProviderServiceLive missing-binding dispatch", (it) => {
+  it.effect("does not dispatch into an unbound runtime or infer missing permissions", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
       const directory = yield* ProviderSessionDirectory;
-      const threadId = asThreadId("thread-live-fallback-settled");
-      const turnId = asTurnId("turn-live-fallback-settled");
-
-      // The adapter owns a live session but startSession has not persisted a
-      // binding row yet (the startup window resolveRoutableSession allows).
+      const threadId = asThreadId("thread-unbound-without-launch-proof");
       yield* liveFallback.codex.startSession({
         provider: "codex",
         providerInstanceId: "codex",
         threadId,
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
       });
-      liveFallback.codex.sendTurn.mockImplementationOnce((input: ProviderSendTurnInput) =>
-        Effect.gen(function* () {
-          // The terminal runtime event is fully processed before sendTurn
-          // returns, so the post-dispatch write takes the settled-turn branch.
-          liveFallback.codex.emit({
-            type: "turn.completed",
-            eventId: asEventId("evt-live-fallback-settled"),
-            provider: "codex",
-            createdAt: new Date().toISOString(),
-            threadId: input.threadId,
-            turnId,
-            payload: { state: "cancelled" },
-          });
-          yield* sleep(100);
-          return { threadId: input.threadId, turnId };
-        }),
-      );
-      yield* liveFallback.codex.waitForRuntimeSubscribers();
+      const sends = liveFallback.codex.sendTurn.mock.calls.length;
 
-      yield* provider.sendTurn({ threadId, input: "hello" });
-
-      const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
-      assert.equal(binding?.status, "stopped");
+      const result = yield* provider.sendTurn({ threadId, input: "hello" }).pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.equal(result.failure._tag, "ProviderValidationError");
+      }
+      assert.equal(liveFallback.codex.sendTurn.mock.calls.length, sends);
+      assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
+      // An explicit cleanup can still stop the unbound adapter.
+      yield* provider.stopSession({ threadId });
+      assert.isFalse(yield* liveFallback.codex.hasSession(threadId));
     }),
   );
 
@@ -11816,12 +12371,18 @@ liveFallback.layer("ProviderServiceLive live-fallback settled turns", (it) => {
       const threadId = asThreadId("thread-live-fallback-many-settled");
       let sequence = 0;
 
-      yield* liveFallback.codex.startSession({
+      yield* provider.startSession(threadId, {
         provider: "codex",
-        providerInstanceId: "codex",
         threadId,
         runtimeMode: "full-access",
       });
+      const sendTurn = liveFallback.codex.sendTurn.getMockImplementation();
+      assert.ok(sendTurn);
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          liveFallback.codex.sendTurn.mockImplementation(sendTurn);
+        }),
+      );
       liveFallback.codex.sendTurn.mockImplementation((input: ProviderSendTurnInput) =>
         Effect.gen(function* () {
           sequence += 1;

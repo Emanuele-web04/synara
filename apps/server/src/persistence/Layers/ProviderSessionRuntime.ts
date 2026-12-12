@@ -32,10 +32,8 @@ const DeleteRuntimeRequestSchema = GetRuntimeRequestSchema;
 const makeProviderSessionRuntimeRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const upsertRuntimeRow = SqlSchema.void({
-    Request: ProviderSessionRuntimeDbRowSchema,
-    execute: (runtime) =>
-      sql`
+  const insertRuntime = (runtime: typeof ProviderSessionRuntimeDbRowSchema.Encoded) =>
+    sql`
         INSERT INTO provider_session_runtime (
           thread_id,
           provider_name,
@@ -60,6 +58,12 @@ const makeProviderSessionRuntimeRepository = Effect.gen(function* () {
           ${runtime.resumeCursor},
           ${runtime.runtimePayload}
         )
+      `;
+
+  const upsertRuntimeRow = SqlSchema.void({
+    Request: ProviderSessionRuntimeDbRowSchema,
+    execute: (runtime) =>
+      sql`${insertRuntime(runtime)}
         ON CONFLICT (thread_id)
         DO UPDATE SET
           provider_name = excluded.provider_name,
@@ -72,6 +76,16 @@ const makeProviderSessionRuntimeRepository = Effect.gen(function* () {
           resume_cursor_json = excluded.resume_cursor_json,
           runtime_payload_json = excluded.runtime_payload_json
       `,
+  });
+
+  const restoreRuntimeIfAbsent = SqlSchema.findOneOption({
+    Request: ProviderSessionRuntimeDbRowSchema,
+    Result: GetRuntimeRequestSchema,
+    execute: (runtime) => sql`
+      ${insertRuntime(runtime)}
+      ON CONFLICT (thread_id) DO NOTHING
+      RETURNING thread_id AS "threadId"
+    `,
   });
 
   const getRuntimeRowByThreadId = SqlSchema.findOneOption({
@@ -135,6 +149,19 @@ const makeProviderSessionRuntimeRepository = Effect.gen(function* () {
       ),
     );
 
+  const restoreIfAbsent: NonNullable<ProviderSessionRuntimeRepositoryShape["restoreIfAbsent"]> = (
+    runtime,
+  ) =>
+    restoreRuntimeIfAbsent(runtime).pipe(
+      Effect.map(Option.isSome),
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProviderSessionRuntimeRepository.restoreIfAbsent:query",
+          "ProviderSessionRuntimeRepository.restoreIfAbsent:encodeRequest",
+        ),
+      ),
+    );
+
   const getByThreadId: ProviderSessionRuntimeRepositoryShape["getByThreadId"] = (input) =>
     getRuntimeRowByThreadId(input).pipe(
       Effect.mapError(
@@ -190,6 +217,7 @@ const makeProviderSessionRuntimeRepository = Effect.gen(function* () {
 
   return {
     upsert,
+    restoreIfAbsent,
     getByThreadId,
     list,
     deleteByThreadId,

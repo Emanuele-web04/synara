@@ -4,6 +4,7 @@ import type {
   ProviderSessionRuntimeStatus,
   RuntimeMode,
   ThreadId,
+  TurnId,
 } from "@synara/contracts";
 import { Option, ServiceMap } from "effect";
 import type { Effect } from "effect";
@@ -36,6 +37,9 @@ export type ProviderSessionDirectoryWriteError =
   | ProviderValidationError
   | ProviderSessionDirectoryPersistenceError;
 
+export const PROVIDER_RESTORE_PROFILE_FINGERPRINT = "providerRestoreProfileFingerprint";
+export const PROVIDER_BINDING_RESTORED_WHILE_ACTIVE = "providerBindingRestoredWhileActive";
+
 export interface ProviderSessionDirectoryShape {
   readonly upsert: (
     binding: ProviderRuntimeBindingUpsert,
@@ -48,6 +52,17 @@ export interface ProviderSessionDirectoryShape {
   readonly getBinding: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<ProviderRuntimeBinding>, ProviderSessionDirectoryReadError>;
+
+  /** Reinsert a previously committed binding for this verified live owner. */
+  readonly restoreMissingActiveBinding?: (owner: {
+    readonly threadId: ThreadId;
+    readonly provider: ProviderDriverKind;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly runtimeMode: RuntimeMode;
+    readonly lifecycleGeneration: string;
+    readonly profileFingerprint: string;
+    readonly turnId: TurnId;
+  }) => Effect.Effect<boolean, ProviderSessionDirectoryWriteError>;
 
   readonly remove: (
     threadId: ThreadId,

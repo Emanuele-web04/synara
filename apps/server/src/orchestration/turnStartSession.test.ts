@@ -25,7 +25,7 @@ function derive(currentSession: OrchestrationSession | null) {
     currentSession,
     providerName: "pi",
     requestedRuntimeMode: "full-access",
-    requestedAt: REQUESTED_AT,
+    observedAt: REQUESTED_AT,
   });
 }
 
@@ -77,4 +77,17 @@ describe("deriveTurnStartSession", () => {
       lastError: null,
     });
   });
+
+  it.each(["stopped", "interrupted", "error"] as const)(
+    "starts from a %s session after the server clock moves backwards",
+    (status) => {
+      expect(
+        derive({ ...makeSession(status), updatedAt: "2026-07-22T00:00:00.000Z" }),
+      ).toMatchObject({
+        status: "starting",
+        lastError: null,
+        updatedAt: REQUESTED_AT,
+      });
+    },
+  );
 });

@@ -55,7 +55,12 @@ export interface ProviderRuntimeReconcilerLiveOptions {
   readonly candidateLimit?: number;
 }
 
-function reconciliationKey(plan: ProviderRuntimeReconciliationPlan): string {
+function reconciliationKey(
+  plan: Exclude<
+    ProviderRuntimeReconciliationPlan,
+    { action: "restore-running-binding" | "restore-missing-running-binding" }
+  >,
+): string {
   // A stale turn can move through multiple settlement plans while the session
   // and turn projections converge. Those are retries/refinements of one
   // recovery, not separate user-visible recoveries. Runtime realignment stays
@@ -118,6 +123,27 @@ const make = (options?: ProviderRuntimeReconcilerLiveOptions) =>
       readonly now: string;
     }) {
       const { plan, thread, now } = input;
+      if (plan.action === "restore-missing-running-binding") {
+        yield* (
+          providerService.restoreMissingRunningBinding?.({
+            threadId: plan.threadId,
+            provider: plan.provider,
+            providerInstanceId: plan.providerInstanceId,
+            expectedTurnId: plan.runtimeTurnId,
+          }) ?? Effect.void
+        );
+        return;
+      }
+      if (plan.action === "restore-running-binding") {
+        yield* (
+          providerService.restoreRunningBinding?.({
+            threadId: plan.threadId,
+            expectedTurnId: plan.runtimeTurnId,
+            expectedLifecycleGeneration: plan.lifecycleGeneration,
+          }) ?? Effect.void
+        );
+        return;
+      }
       const runtimeMode = thread.session?.runtimeMode ?? thread.runtimeMode;
       const session: OrchestrationSession = {
         threadId: plan.threadId,

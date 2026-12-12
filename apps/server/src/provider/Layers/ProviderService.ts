@@ -91,6 +91,8 @@ import {
 } from "../Services/ProviderService.ts";
 import {
   ProviderSessionDirectory,
+  PROVIDER_RESTORE_PROFILE_FINGERPRINT,
+  PROVIDER_BINDING_RESTORED_WHILE_ACTIVE,
   type ProviderRuntimeBinding,
   type ProviderSessionDirectoryWriteError,
 } from "../Services/ProviderSessionDirectory.ts";
@@ -887,15 +889,22 @@ function runtimeActiveTurnId(value: unknown): string | undefined {
   return typeof activeTurnId === "string" ? activeTurnId : undefined;
 }
 
+type RuntimeTaskEvent = Extract<
+  ProviderRuntimeEvent,
+  { type: "task.started" | "task.progress" | "task.updated" | "task.completed" }
+>;
+
+function runtimeTaskOwner(event: RuntimeTaskEvent, generation: string | undefined): string {
+  return JSON.stringify([event.provider, event.providerInstanceId ?? event.provider, generation]);
+}
+
 function hasResumeCursor(value: unknown): boolean {
   return value !== null && value !== undefined;
 }
 
 /**
- * True for events that settle a turn/session lifecycle (as opposed to stream
- * or item-level events). Terminal events are the only stale-generation events
- * that may still be processed: they are the sole signal that can settle a
- * thread whose runtime died after its lifecycle generation was rotated away.
+ * True for events that settle a turn or session lifecycle. A stale terminal
+ * event can be the sole signal that settles a thread after its runtime died.
  *
  * Keep this predicate strictly about lifecycle: it also drives
  * `runtimeStatusForEvent` and resume-cursor decisions, so interaction
@@ -938,6 +947,62 @@ function isSubagentChildRuntimeEvent(event: ProviderRuntimeEvent): boolean {
     providerThreadId !== undefined &&
     providerParentThreadId !== undefined &&
     providerThreadId !== providerParentThreadId
+  );
+}
+
+function isTaskListUpdateForOwnedTurn(
+  event: ProviderRuntimeEvent,
+  binding: ProviderRuntimeBinding,
+  currentGeneration: string | undefined,
+): boolean {
+  return (
+    event.type === "turn.tasks.updated" &&
+    event.providerRefs?.providerParentThreadId === undefined &&
+    currentGeneration !== undefined &&
+    binding.lifecycleGeneration === currentGeneration &&
+    binding.status === "running" &&
+    binding.provider === event.provider &&
+    providerInstanceIdFromBinding(binding) === (event.providerInstanceId ?? event.provider) &&
+    event.turnId !== undefined &&
+    runtimeActiveTurnId(binding.runtimePayload) === event.turnId
+  );
+}
+
+function isTurnProgressRuntimeEvent(event: ProviderRuntimeEvent): boolean {
+  switch (event.type) {
+    case "content.delta":
+    case "item.started":
+    case "item.updated":
+    case "turn.proposed.delta":
+    case "turn.proposed.completed":
+    case "turn.diff.updated":
+    case "turn.steered":
+    case "tool.progress":
+    case "tool.summary":
+    case "hook.started":
+    case "hook.progress":
+    case "hook.completed":
+    case "task.started":
+    case "task.progress":
+    case "task.updated":
+    case "files.persisted":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function ownsLateTurnProgress(
+  binding: ProviderRuntimeBinding,
+  event: ProviderRuntimeEvent,
+): boolean {
+  return (
+    binding.status === "running" &&
+    binding.lifecycleGeneration === event.lifecycleGeneration &&
+    binding.provider === event.provider &&
+    providerInstanceIdFromBinding(binding) === (event.providerInstanceId ?? event.provider) &&
+    event.turnId !== undefined &&
+    runtimeActiveTurnId(binding.runtimePayload) === event.turnId
   );
 }
 
@@ -1021,6 +1086,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       PROVIDER_OPTIONS_FINGERPRINT_HMAC_SECRET,
       32,
     );
+    const restoreProfileFingerprint = (instance: ResolvedProviderInstance): string =>
+      createHmac("sha256", credentialsFingerprintKey)
+        .update("provider-binding-restore\0")
+        .update(JSON.stringify(instance))
+        .digest("hex");
     const getAdapterForInstance = (
       instance: ResolvedProviderInstance,
       options?: { readonly allowDisabled?: boolean },
@@ -1168,7 +1238,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     );
     const runtimeEventProducerScope = yield* Scope.make("sequential");
     const runtimeIdleTimers = new Map<ThreadId, ReturnType<typeof setTimeout>>();
-    const liveRuntimeTaskIds = new Map<ThreadId, Set<string>>();
+    const liveRuntimeTasks = new Map<ThreadId, Map<string, string>>();
     const runtimeTaskSettlementWaiters = new Map<ThreadId, Set<() => void>>();
     // Fired idle callbacks outlive their timer map entry, so use generations to
     // invalidate async stop work when new user work starts in that gap.
@@ -1290,7 +1360,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       // A parent turn can finish while provider-native tasks keep running in
       // the same subprocess. Those tasks own the runtime until the last one
       // settles, even though the adapter session otherwise looks idle-ready.
-      if ((liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0) {
+      if ((liveRuntimeTasks.get(threadId)?.size ?? 0) > 0) {
         return;
       }
       if (runtimeIdleStopMs <= 0) {
@@ -1315,11 +1385,14 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       evictExcessIdleRuntimes(maxIdleProviderRuntimes > 0 ? threadId : undefined);
     };
 
-    const markRuntimeTaskLive = (threadId: ThreadId, taskId: string): void => {
-      const taskIds = liveRuntimeTaskIds.get(threadId) ?? new Set<string>();
-      taskIds.add(taskId);
-      liveRuntimeTaskIds.set(threadId, taskIds);
-      clearRuntimeIdleTimer(threadId);
+    const markRuntimeTaskLive = (event: RuntimeTaskEvent, generation: string | undefined): void => {
+      // An accepted event can still be waiting on the journal when its
+      // runtime retires. It cannot give the replacement a live task.
+      if (lifecycle.currentGeneration(event.threadId) !== generation) return;
+      const owners = liveRuntimeTasks.get(event.threadId) ?? new Map<string, string>();
+      owners.set(event.payload.taskId, runtimeTaskOwner(event, generation));
+      liveRuntimeTasks.set(event.threadId, owners);
+      clearRuntimeIdleTimer(event.threadId);
     };
 
     const resolveRuntimeTaskSettlementWaiters = (threadId: ThreadId): void => {
@@ -1329,13 +1402,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     };
 
     const clearLiveRuntimeTasks = (threadId: ThreadId): void => {
-      liveRuntimeTaskIds.delete(threadId);
+      liveRuntimeTasks.delete(threadId);
       resolveRuntimeTaskSettlementWaiters(threadId);
     };
 
     const waitForLiveRuntimeTasksToSettle = (threadId: ThreadId): Effect.Effect<void> =>
       Effect.suspend(() => {
-        if ((liveRuntimeTaskIds.get(threadId)?.size ?? 0) === 0) return Effect.void;
+        if ((liveRuntimeTasks.get(threadId)?.size ?? 0) === 0) return Effect.void;
         let resolveWaiter!: () => void;
         const settled = new Promise<void>((resolve) => {
           resolveWaiter = resolve;
@@ -1357,14 +1430,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         );
       });
 
-    const markRuntimeTaskSettled = (threadId: ThreadId, taskId: string): void => {
-      const taskIds = liveRuntimeTaskIds.get(threadId);
-      taskIds?.delete(taskId);
-      if (taskIds && taskIds.size > 0) {
-        return;
-      }
-      clearLiveRuntimeTasks(threadId);
-      scheduleRuntimeIdleStop(threadId);
+    const markRuntimeTaskSettled = (
+      event: RuntimeTaskEvent,
+      generation: string | undefined,
+    ): void => {
+      const owners = liveRuntimeTasks.get(event.threadId);
+      const taskId = event.payload.taskId;
+      // Retired completions still close their historical records. They can
+      // release only the live task owned by the originating runtime.
+      if (!owners || owners.get(taskId) !== runtimeTaskOwner(event, generation)) return;
+      owners.delete(taskId);
+      if (owners.size > 0) return;
+      clearLiveRuntimeTasks(event.threadId);
+      scheduleRuntimeIdleStop(event.threadId);
     };
 
     const waitForRuntimeIdleStop = (threadId: ThreadId): Effect.Effect<void> =>
@@ -1576,14 +1654,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         );
       });
 
-    const reconcileRuntimeIdleTimer = (event: ProviderRuntimeEvent) => {
+    const reconcileRuntimeIdleTimer = (
+      event: ProviderRuntimeEvent,
+      observedGeneration?: string,
+    ) => {
+      const taskGeneration = event.lifecycleGeneration ?? observedGeneration;
       switch (event.type) {
         case "turn.started":
           clearRuntimeIdleTimer(event.threadId);
           return;
         case "task.started":
         case "task.progress":
-          markRuntimeTaskLive(event.threadId, event.payload.taskId);
+          markRuntimeTaskLive(event, taskGeneration);
           return;
         case "task.updated":
           if (
@@ -1592,13 +1674,13 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             event.payload.status === "killed" ||
             event.payload.status === "paused"
           ) {
-            markRuntimeTaskSettled(event.threadId, event.payload.taskId);
+            markRuntimeTaskSettled(event, taskGeneration);
           } else {
-            markRuntimeTaskLive(event.threadId, event.payload.taskId);
+            markRuntimeTaskLive(event, taskGeneration);
           }
           return;
         case "task.completed":
-          markRuntimeTaskSettled(event.threadId, event.payload.taskId);
+          markRuntimeTaskSettled(event, taskGeneration);
           return;
         case "session.started":
         case "thread.started":
@@ -2023,10 +2105,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           if (getDispatchState(input.threadId).latestGeneration !== input.generation) {
             return;
           }
-          const existingBinding = yield* directory.getBinding(input.threadId);
-          const enableComputerControl =
-            Option.isSome(existingBinding) &&
-            readPersistedComputerControl(existingBinding.value.runtimePayload);
+          const existingBinding = Option.getOrUndefined(
+            yield* directory.getBinding(input.threadId),
+          );
           // The row must keep the generation that owned this dispatch alongside
           // the computer-control flag, atomically with the turn intent write.
           // A retained older dispatch settling after a lifecycle rotation must
@@ -2044,41 +2125,24 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           if (completedBeforePersistence) {
             getDispatchState(input.threadId).outstandingTurnIds.delete(input.turnId);
           }
-          persistenceAttempted = true;
-          if (completedBeforePersistence) {
-            // An existing row may already belong to a newer overlapping turn;
-            // the delayed result must not overwrite any of its metadata. With
-            // no row, preserve the live-fallback behavior by creating an
-            // explicitly stopped binding from the settled dispatch result.
-            if (Option.isSome(existingBinding)) {
-              markPersistenceSucceeded(false);
-              return;
-            }
-            yield* directory.upsert({
-              threadId: input.threadId,
-              provider: input.provider,
-              ...(input.providerInstanceId !== undefined
-                ? { providerInstanceId: input.providerInstanceId }
-                : {}),
-              status: "stopped",
-              ...(dispatchLifecycleGeneration !== undefined
-                ? { lifecycleGeneration: dispatchLifecycleGeneration }
-                : {}),
-              ...(input.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-              ...(input.modelSelection !== undefined || enableComputerControl
-                ? {
-                    runtimePayload: {
-                      ...(input.modelSelection !== undefined
-                        ? { modelSelection: input.modelSelection }
-                        : {}),
-                      ...(enableComputerControl ? { enableComputerControl: true } : {}),
-                    },
-                  }
-                : {}),
-            });
+          // A provider result reports a turn, not the authority to create a
+          // launch profile. Never synthesize or replace its binding here.
+          if (
+            completedBeforePersistence ||
+            existingBinding === undefined ||
+            existingBinding.provider !== input.provider ||
+            (input.providerInstanceId !== undefined &&
+              existingBinding.providerInstanceId !== input.providerInstanceId) ||
+            (input.lifecycleGeneration !== undefined &&
+              existingBinding.lifecycleGeneration !== input.lifecycleGeneration)
+          ) {
             markPersistenceSucceeded(false);
             return;
           }
+          persistenceAttempted = true;
+          const enableComputerControl = readPersistedComputerControl(
+            existingBinding.runtimePayload,
+          );
 
           // Clear again under the binding lock. This orders active-turn writes
           // against terminal-event scheduling even if dispatch took long
@@ -2145,19 +2209,25 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const runTurnDispatch = <A, E, R>(
       threadId: ThreadId,
       dispatch: (generation: number) => Effect.Effect<A, E, R>,
+      prepare: Effect.Effect<void, E, R> = Effect.void,
     ) =>
       runIdleSensitiveProviderWork(
         threadId,
-        Effect.suspend(() => {
-          const generation = beginTurnDispatch(threadId);
-          return dispatch(generation).pipe(
-            Effect.ensuring(finishTurnDispatch(threadId, generation).pipe(Effect.ignore)),
-          );
-        }),
+        prepare.pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const generation = beginTurnDispatch(threadId);
+              return dispatch(generation).pipe(
+                Effect.ensuring(finishTurnDispatch(threadId, generation).pipe(Effect.ignore)),
+              );
+            }),
+          ),
+        ),
       );
 
     const updateSessionBindingFromRuntimeEvent = (
       event: ProviderRuntimeEvent,
+      observedGeneration: string | undefined,
     ): Effect.Effect<void> => {
       // Runtime liveness is keyed by thread, and a subagent event is stamped
       // with the launching thread as its threadId. A background task started
@@ -2172,7 +2242,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           event.type === "task.updated" ||
           event.type === "task.completed"
         ) {
-          reconcileRuntimeIdleTimer(event);
+          reconcileRuntimeIdleTimer(event, observedGeneration);
         }
         return Effect.void;
       }
@@ -2190,7 +2260,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         case "runtime.error":
           break;
         default:
-          return Effect.sync(() => reconcileRuntimeIdleTimer(event));
+          return Effect.sync(() => reconcileRuntimeIdleTimer(event, observedGeneration));
       }
 
       return Effect.gen(function* () {
@@ -2224,16 +2294,19 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               // can safely settle the thread: no current generation exists, the
               // binding still belongs to the event generation, or the event
               // names the binding's active turn.
-              // Mirror that acceptance here, otherwise the accepted event is
-              // journaled and published but the durable binding keeps the dead
-              // lifecycle state forever.
+              // Mirror the pump's ownership checks while holding the binding
+              // write lock, for terminal transitions and task-list cursors.
+              const currentGeneration = lifecycle.currentGeneration(event.threadId);
               const boundActiveTurnId = runtimeActiveTurnId(binding.runtimePayload);
               const staleTerminalSettlesThread =
                 isTerminalRuntimeEvent(event) &&
-                (lifecycle.currentGeneration(event.threadId) === undefined ||
+                (currentGeneration === undefined ||
                   binding.lifecycleGeneration === event.lifecycleGeneration ||
                   (event.turnId !== undefined && boundActiveTurnId === String(event.turnId)));
-              if (!staleTerminalSettlesThread) {
+              if (
+                !staleTerminalSettlesThread &&
+                !isTaskListUpdateForOwnedTurn(event, binding, currentGeneration)
+              ) {
                 return;
               }
             }
@@ -2374,28 +2447,67 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const processRuntimeEvent = (event: ProviderRuntimeEvent): Effect.Effect<void, unknown> =>
       Effect.uninterruptible(
         Effect.suspend(() => {
-          const journalAndPublish = (acceptedEvent: ProviderRuntimeEvent) =>
-            correlateRuntimeEvent(acceptedEvent).pipe(
+          const journalAndPublish = (
+            acceptedEvent: ProviderRuntimeEvent,
+            verifyLateProgressOwner = false,
+          ) => {
+            // Legacy untagged events inherit the generation we observed when
+            // accepting them, before correlation or journaling can suspend.
+            const observedGeneration =
+              acceptedEvent.lifecycleGeneration ??
+              lifecycle.currentGeneration(acceptedEvent.threadId);
+            return correlateRuntimeEvent(acceptedEvent).pipe(
               Effect.flatMap((canonicalEvent) => {
                 if (canonicalEvent === null) {
                   return Effect.void;
                 }
-                return persistCanonicalRuntimeEvent(canonicalEvent).pipe(
-                  Effect.flatMap((persisted) =>
-                    Effect.sync(() => {
-                      if (canonicalEvent.type === "turn.started") {
-                        reconcileRuntimeIdleTimer(canonicalEvent);
-                      }
-                    }).pipe(
-                      Effect.andThen(updateSessionBindingFromRuntimeEvent(canonicalEvent)),
-                      Effect.andThen(publishRuntimeEvent(canonicalEvent, persisted)),
-                      Effect.andThen(recordShutdownSessionExit(canonicalEvent)),
-                      Effect.andThen(scheduleRetiredGatewaySessionRecovery(canonicalEvent)),
+                const afterAppend = (persisted: PersistedProviderRuntimeEvent | undefined) =>
+                  Effect.sync(() => {
+                    if (canonicalEvent.type === "turn.started") {
+                      reconcileRuntimeIdleTimer(canonicalEvent);
+                    }
+                  }).pipe(
+                    Effect.andThen(
+                      updateSessionBindingFromRuntimeEvent(canonicalEvent, observedGeneration),
                     ),
+                    Effect.andThen(publishRuntimeEvent(canonicalEvent, persisted)),
+                    Effect.andThen(recordShutdownSessionExit(canonicalEvent)),
+                    Effect.andThen(scheduleRetiredGatewaySessionRecovery(canonicalEvent)),
+                  );
+                const persist = persistCanonicalRuntimeEvent(canonicalEvent);
+                if (!verifyLateProgressOwner) return persist.pipe(Effect.flatMap(afterAppend));
+
+                // Keep the last ownership check and append ordered with binding
+                // writes. Fanout must not hold the binding lock.
+                return withBindingWriteLock(
+                  acceptedEvent.threadId,
+                  directory
+                    .getBinding(acceptedEvent.threadId)
+                    .pipe(
+                      Effect.flatMap((binding) =>
+                        Option.exists(binding, (value) =>
+                          ownsLateTurnProgress(value, acceptedEvent),
+                        )
+                          ? persist.pipe(Effect.map(Option.some))
+                          : Effect.succeed(Option.none()),
+                      ),
+                    ),
+                ).pipe(
+                  Effect.flatMap(
+                    Option.match({
+                      onNone: () =>
+                        Effect.logDebug("provider.session.late_turn_progress_owner_changed", {
+                          threadId: event.threadId,
+                          provider: event.provider,
+                          eventType: event.type,
+                        }),
+                      onSome: afterAppend,
+                    }),
                   ),
                 );
               }),
             );
+          };
           const canonicalEvent = event;
           if (
             event.lifecycleGeneration !== undefined &&
@@ -2442,6 +2554,15 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               (currentGeneration === undefined ||
                 event.turnId !== undefined ||
                 (isTerminalRuntimeEvent(event) && !isSubagentChildRuntimeEvent(event)));
+            const staleTaskListUpdate =
+              currentGeneration !== undefined && event.type === "turn.tasks.updated";
+            if (
+              event.turnId !== undefined &&
+              event.providerRefs?.providerParentThreadId === undefined &&
+              isTurnProgressRuntimeEvent(event)
+            ) {
+              return journalAndPublish(canonicalEvent, true);
+            }
             if (event.type === "task.completed") {
               // Background/foreground tasks retired when a session stops or rotates
               // cannot outlive their process. Dropping task.completed after the
@@ -2476,7 +2597,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 currentLifecycleGeneration: currentGeneration,
               }).pipe(Effect.andThen(() => journalAndPublish(canonicalEvent)));
             }
-            if (!staleEventIsSettling) {
+            if (!staleEventIsSettling && !staleTaskListUpdate) {
               // Warn, not debug: a persistent mismatch silently discards every
               // runtime event for the thread — the provider runs, the UI shows
               // nothing, and the runtime reconciler later settles the turn as
@@ -2500,12 +2621,18 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   const boundActiveTurnId = binding
                     ? runtimeActiveTurnId(binding.runtimePayload)
                     : undefined;
-                  const canSettleBinding =
+                  const bindingOwnsEvent =
                     binding !== undefined &&
-                    ((isTerminalRuntimeEvent(event) &&
-                      binding.lifecycleGeneration === event.lifecycleGeneration) ||
-                      (event.turnId !== undefined && boundActiveTurnId === String(event.turnId)));
-                  if (!canSettleBinding) {
+                    (staleTaskListUpdate
+                      ? isTaskListUpdateForOwnedTurn(
+                          event,
+                          binding,
+                          lifecycle.currentGeneration(event.threadId),
+                        )
+                      : (isTerminalRuntimeEvent(event) &&
+                          binding.lifecycleGeneration === event.lifecycleGeneration) ||
+                        (event.turnId !== undefined && boundActiveTurnId === String(event.turnId)));
+                  if (!bindingOwnsEvent) {
                     return Effect.logWarning("provider.session.stale_generation_event_ignored", {
                       threadId: event.threadId,
                       provider: event.provider,
@@ -2515,7 +2642,9 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     });
                   }
                   return Effect.logInfo(
-                    "provider.session.stale_generation_terminal_event_accepted",
+                    staleTaskListUpdate
+                      ? "provider.session.stale_generation_task_list_accepted"
+                      : "provider.session.stale_generation_terminal_event_accepted",
                     {
                       threadId: event.threadId,
                       provider: event.provider,
@@ -2836,6 +2965,12 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 ...(persistedAutoApproveSynaraTools ? { autoApproveSynaraTools: true } : {}),
                 additionalDirectories: persistedAdditionalDirectories,
                 launchOptionsAuthoritative: true,
+                runtimePayload: {
+                  [PROVIDER_RESTORE_PROFILE_FINGERPRINT]: restoreProfileFingerprint(
+                    resolved.instance,
+                  ),
+                  [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: null,
+                },
                 ...(codexImportHome ? { codexImportHome } : {}),
               }).pipe(
                 Effect.andThen(
@@ -2967,6 +3102,124 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         return matches.find((match) => match !== null) ?? null;
       });
 
+    const canRestoreRunningBinding = (threadId: ThreadId) =>
+      shutdownStartedAt === undefined &&
+      !providerInterruptionFences.has(threadId) &&
+      (dispatchStateByThread.get(threadId)?.inFlightGenerations.size ?? 0) === 0;
+
+    const restoreRunningBinding: NonNullable<ProviderServiceShape["restoreRunningBinding"]> = (
+      input,
+    ) => {
+      return lifecycle.runCurrent(input.threadId, (generation) =>
+        withBindingWriteLock(
+          input.threadId,
+          Effect.gen(function* () {
+            if (
+              generation !== input.expectedLifecycleGeneration ||
+              inheritedRuntimeGenerations.get(input.threadId) === generation ||
+              !canRestoreRunningBinding(input.threadId)
+            ) {
+              return;
+            }
+            const binding = Option.getOrUndefined(yield* directory.getBinding(input.threadId));
+            if (
+              binding?.status !== "running" ||
+              binding.lifecycleGeneration !== generation ||
+              nonEmptyTrimmed(runtimeActiveTurnId(binding.runtimePayload)) !== undefined
+            ) {
+              return;
+            }
+            const adapter = yield* getAdapterForBinding(binding);
+            if (!(yield* adapter.hasSession(input.threadId))) return;
+
+            const session = (yield* adapter.listSessions()).find(
+              (candidate) => candidate.threadId === input.threadId,
+            );
+            if (
+              session?.status !== "running" ||
+              session.provider !== binding.provider ||
+              !sessionMatchesProviderInstance(session, binding.providerInstanceId) ||
+              session.activeTurnId !== input.expectedTurnId ||
+              !canRestoreRunningBinding(input.threadId)
+            ) {
+              return;
+            }
+            // A live session proves the turn's routing identity. Keep the
+            // persisted launch options, permissions, and continuation cursor.
+            yield* directory.upsert({
+              threadId: binding.threadId,
+              provider: binding.provider,
+              providerInstanceId: binding.providerInstanceId,
+              runtimePayload: { activeTurnId: session.activeTurnId },
+            });
+          }),
+        ),
+      );
+    };
+
+    const restoreMissingRunningBinding: NonNullable<
+      ProviderServiceShape["restoreMissingRunningBinding"]
+    > = (input) =>
+      lifecycle.runCurrent(input.threadId, (generation) =>
+        withBindingWriteLock(
+          input.threadId,
+          Effect.gen(function* () {
+            if (
+              generation === undefined ||
+              inheritedRuntimeGenerations.get(input.threadId) === generation ||
+              !canRestoreRunningBinding(input.threadId) ||
+              !directory.restoreMissingActiveBinding ||
+              !Schema.is(ProviderKind)(input.provider)
+            ) {
+              return;
+            }
+            if (Option.isSome(yield* directory.getBinding(input.threadId))) return;
+            const resolveProfile = resolveLaunchProviderInstance({
+              operation: "ProviderService.restoreMissingRunningBinding",
+              provider: input.provider,
+              providerInstanceId: input.providerInstanceId,
+            });
+            const resolved = yield* resolveProfile;
+            const adapter = yield* getAdapterForInstance(resolved.instance);
+            if (!(yield* adapter.hasSession(input.threadId))) return;
+            if (
+              adapter.agentGatewayCredentialRetired &&
+              (yield* adapter.agentGatewayCredentialRetired(input.threadId))
+            )
+              return;
+
+            const session = (yield* adapter.listSessions()).find(
+              (candidate) => candidate.threadId === input.threadId,
+            );
+            if (
+              session?.status !== "running" ||
+              session.provider !== input.provider ||
+              !sessionMatchesProviderInstance(session, input.providerInstanceId) ||
+              session.activeTurnId !== input.expectedTurnId ||
+              !canRestoreRunningBinding(input.threadId)
+            ) {
+              return;
+            }
+            const profileFingerprint = restoreProfileFingerprint(resolved.instance);
+            const latest = yield* resolveProfile;
+            if (
+              restoreProfileFingerprint(latest.instance) !== profileFingerprint ||
+              !canRestoreRunningBinding(input.threadId)
+            )
+              return;
+            yield* directory.restoreMissingActiveBinding({
+              threadId: input.threadId,
+              provider: input.provider,
+              providerInstanceId: input.providerInstanceId,
+              runtimeMode: session.runtimeMode,
+              lifecycleGeneration: generation,
+              profileFingerprint,
+              turnId: input.expectedTurnId,
+            });
+          }),
+        ),
+      );
+
     // Only adapters with a separate retained probe keep a context that
     // hasSession reports inactive; the others are found by findLiveSession.
     const findRetainedAdapter = (threadId: ThreadId) =>
@@ -3057,6 +3310,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       readonly threadId: ThreadId;
       readonly operation: string;
       readonly allowRecovery: boolean;
+      readonly requiresPersistedBinding?: true;
       /** Stop/cleanup paths must still route sessions of disabled instances. */
       readonly allowDisabled?: boolean;
       /**
@@ -3071,7 +3325,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         if (!binding) {
           // Startup extension prompts can fire before startSession has persisted
           // the provider binding, but the adapter already owns a live session.
-          const live = yield* findLiveSession(input.threadId);
+          const live =
+            input.allowRecovery || input.requiresPersistedBinding
+              ? null
+              : yield* findLiveSession(input.threadId);
           if (live) {
             const liveProviderInstanceId = live.session.providerInstanceId ?? live.session.provider;
             if (input.allowDeleted === true) {
@@ -3138,14 +3395,34 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             } as const;
           }
         }
-        const resolved = input.allowRecovery
-          ? yield* resolveLaunchProviderInstance({
-              operation: input.operation,
-              ...providerKindConstraint(binding.provider),
-              providerInstanceId: persistedProviderInstanceId,
-              ...(input.allowDisabled !== undefined ? { allowDisabled: input.allowDisabled } : {}),
-            })
-          : undefined;
+        const persistedProfile = runtimePayloadRecord(binding.runtimePayload);
+        const requiresRestoredProfile =
+          (input.allowRecovery || input.requiresPersistedBinding === true) &&
+          persistedProfile[PROVIDER_BINDING_RESTORED_WHILE_ACTIVE] === true;
+        const resolved =
+          input.allowRecovery || requiresRestoredProfile
+            ? yield* resolveLaunchProviderInstance({
+                operation: input.operation,
+                ...providerKindConstraint(binding.provider),
+                providerInstanceId: persistedProviderInstanceId,
+                ...(input.allowDisabled !== undefined
+                  ? { allowDisabled: input.allowDisabled }
+                  : {}),
+              })
+            : undefined;
+        if (
+          requiresRestoredProfile &&
+          (resolved === undefined ||
+            restoreProfileFingerprint(resolved.instance) !==
+              persistedProfile[PROVIDER_RESTORE_PROFILE_FINGERPRINT])
+        ) {
+          return yield* new ProviderValidationError({
+            operation: input.operation,
+            issue:
+              "The restored provider binding no longer matches the configured provider instance.",
+            reason: "runtime-unavailable",
+          });
+        }
         const adapter = resolved
           ? yield* getAdapterForInstance(
               resolved.instance,
@@ -3607,6 +3884,10 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                     ...(codexImportHome ? { codexImportHome } : {}),
                     runtimePayload: {
                       [AGENT_GATEWAY_CREDENTIAL_ROTATION_REQUIRED]: false,
+                      [PROVIDER_RESTORE_PROFILE_FINGERPRINT]: restoreProfileFingerprint(
+                        resolved.instance,
+                      ),
+                      [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: null,
                       ...(effectiveComputerControl ? { enableComputerControl: true } : {}),
                       [PRIOR_TRANSCRIPT_BOOTSTRAP_PENDING]: priorTranscriptBootstrapPending,
                     },
@@ -4557,7 +4838,28 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             "Either input text or at least one attachment is required",
           );
         }
-        return yield* runTurnDispatch(input.threadId, (generation) =>
+        // An actively streaming turn may never enter the stale-thread scan.
+        // Check inheritance before dispatch claims local ownership of the thread.
+        const prepare = inheritedRuntimeGenerations.has(input.threadId)
+          ? Effect.void
+          : Effect.gen(function* () {
+              if (Option.isSome(yield* directory.getBinding(input.threadId))) return;
+              const live = yield* findLiveSession(input.threadId);
+              const expectedTurnId = options?.expectedTurnId ?? live?.session.activeTurnId;
+              if (
+                live?.session.status === "running" &&
+                expectedTurnId !== undefined &&
+                live.session.activeTurnId === expectedTurnId
+              ) {
+                yield* restoreMissingRunningBinding({
+                  threadId: input.threadId,
+                  provider: live.session.provider,
+                  providerInstanceId: live.session.providerInstanceId ?? live.session.provider,
+                  expectedTurnId,
+                });
+              }
+            });
+        const dispatch = (generation: number) =>
           Effect.gen(function* () {
             yield* requireClaudeCompactionPreparationActive(
               input.input,
@@ -4568,6 +4870,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
               threadId: input.threadId,
               operation: "ProviderService.steerTurn",
               allowRecovery: options?.expectedTurnId === undefined,
+              requiresPersistedBinding: true,
             });
             if (
               !routed.adapter.steerTurn ||
@@ -4620,8 +4923,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             rememberSuccessfulTurnDispatch(persistenceInput);
             yield* persistStartedTurn(persistenceInput);
             return turn;
-          }),
-        );
+          });
+        return yield* runTurnDispatch(input.threadId, dispatch, prepare);
       });
 
     const startReview: ProviderServiceShape["startReview"] = (rawInput) =>
@@ -5534,7 +5837,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                   lastSeen > cutoff ||
                   runtimeActiveTurnId(current.runtimePayload) !== undefined ||
                   (dispatchStateByThread.get(input.threadId)?.inFlightGenerations.size ?? 0) > 0 ||
-                  (liveRuntimeTaskIds.get(input.threadId)?.size ?? 0) > 0
+                  (liveRuntimeTasks.get(input.threadId)?.size ?? 0) > 0
                 )
                   return;
               }
@@ -5595,7 +5898,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           });
 
     const hasLiveRuntimeTasks: NonNullable<ProviderServiceShape["hasLiveRuntimeTasks"]> = (input) =>
-      Effect.sync(() => (liveRuntimeTaskIds.get(input.threadId)?.size ?? 0) > 0);
+      Effect.sync(() => (liveRuntimeTasks.get(input.threadId)?.size ?? 0) > 0);
 
     const getSessionAdditionalDirectories: NonNullable<
       ProviderServiceShape["getSessionAdditionalDirectories"]
@@ -5622,7 +5925,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
         if (
           (bindingRuntimePayload.activeTurnId !== null &&
             bindingRuntimePayload.activeTurnId !== undefined) ||
-          (liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0
+          (liveRuntimeTasks.get(threadId)?.size ?? 0) > 0
         ) {
           retireRuntimeIdleGeneration(threadId, generation);
           return;
@@ -5647,7 +5950,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           !session ||
           !isIdleReadySession ||
           session.activeTurnId !== undefined ||
-          (liveRuntimeTaskIds.get(threadId)?.size ?? 0) > 0
+          (liveRuntimeTasks.get(threadId)?.size ?? 0) > 0
         ) {
           retireRuntimeIdleGeneration(threadId, generation);
           return;
@@ -5878,6 +6181,21 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             (adapter) => adapter.cancelClaudeCompactionDiscovery?.(threadId) ?? Effect.void,
           ),
         );
+
+    const requiresModelSelectionRestart: NonNullable<
+      ProviderServiceShape["requiresModelSelectionRestart"]
+    > = (threadId, selection) =>
+      lifecycle.runCurrent(threadId, () =>
+        Effect.gen(function* () {
+          const routed = yield* resolveRoutableSession({
+            threadId,
+            operation: "ProviderService.requiresModelSelectionRestart",
+            allowRecovery: false,
+          });
+          if (!routed.isActive || !routed.adapter.requiresModelSelectionRestart) return undefined;
+          return yield* routed.adapter.requiresModelSelectionRestart(threadId, selection);
+        }),
+      );
 
     const getClaudeCacheObservation: NonNullable<
       ProviderServiceShape["getClaudeCacheObservation"]
@@ -6255,7 +6573,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
           idleEvictionRecheckTimer = undefined;
           idleEvictionRecheckAt = undefined;
           for (const threadId of new Set([
-            ...liveRuntimeTaskIds.keys(),
+            ...liveRuntimeTasks.keys(),
             ...runtimeTaskSettlementWaiters.keys(),
           ])) {
             clearLiveRuntimeTasks(threadId);
@@ -6306,6 +6624,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       respondToRequest,
       respondToUserInput,
       stopSession,
+      restoreRunningBinding,
+      restoreMissingRunningBinding,
       stopRuntimeSession,
       getRuntimeSessionStopTarget,
       withRuntimeSessionStopTarget,
@@ -6316,6 +6636,7 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
       listRetainedSessions,
       getCapabilities,
       getClaudeCacheObservation,
+      requiresModelSelectionRestart,
       startClaudeCompaction,
       cancelClaudeCompactionDiscovery,
       rollbackConversation,

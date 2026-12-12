@@ -931,7 +931,7 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             ...(isSidechatThread(existingRow.value)
               ? { sidechatLastActivityAt: event.payload.createdAt }
               : {}),
-            updatedAt: event.payload.createdAt,
+            updatedAt: event.payload.observedAt ?? event.payload.createdAt,
           });
           return;
         }
@@ -1415,6 +1415,7 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
             }),
             projectionThreadRepository.getById({ threadId: event.payload.threadId }),
           ]);
+          const observedAt = event.payload.observedAt ?? event.payload.createdAt;
           const providerInstanceId =
             Option.getOrNull(thread)?.modelSelection.instanceId ??
             Option.getOrNull(currentSession)?.providerInstanceId ??
@@ -1431,13 +1432,13 @@ const makeOrchestrationProjectionPipeline = Effect.gen(function* () {
               null,
             ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
             requestedRuntimeMode: event.payload.runtimeMode,
-            requestedAt: event.payload.createdAt,
+            observedAt,
           });
           if (turnStartSession !== null) {
             yield* projectionThreadSessionRepository.upsert({
               ...turnStartSession,
-              lastActivityAt: event.payload.createdAt,
-              lastProgressAt: event.payload.createdAt,
+              lastActivityAt: observedAt,
+              lastProgressAt: observedAt,
               providerInstanceId: turnStartSession.providerInstanceId ?? null,
             });
           }

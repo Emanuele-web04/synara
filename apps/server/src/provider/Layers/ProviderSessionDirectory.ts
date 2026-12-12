@@ -6,9 +6,14 @@ import {
 } from "@synara/contracts";
 import { Effect, Layer, Option, Schema } from "effect";
 
-import { ProviderSessionRuntimeRepository } from "../../persistence/Services/ProviderSessionRuntime.ts";
+import {
+  ProviderSessionRuntimeRepository,
+  type ProviderSessionRuntime,
+} from "../../persistence/Services/ProviderSessionRuntime.ts";
 import { ProviderSessionDirectoryPersistenceError, ProviderValidationError } from "../Errors.ts";
 import {
+  PROVIDER_RESTORE_PROFILE_FINGERPRINT,
+  PROVIDER_BINDING_RESTORED_WHILE_ACTIVE,
   ProviderSessionDirectory,
   type ProviderRuntimeBinding,
   type ProviderSessionDirectoryShape,
@@ -92,6 +97,7 @@ function readProviderInstanceId(
 
 const makeProviderSessionDirectory = Effect.gen(function* () {
   const repository = yield* ProviderSessionRuntimeRepository;
+  const committedActiveBindings = new Map<ThreadId, ProviderSessionRuntime>();
 
   const getBinding = (threadId: ThreadId) =>
     repository.getByThreadId({ threadId }).pipe(
@@ -136,6 +142,7 @@ const makeProviderSessionDirectory = Effect.gen(function* () {
     );
 
   const upsert: ProviderSessionDirectoryShape["upsert"] = Effect.fn(function* (binding) {
+    committedActiveBindings.delete(binding.threadId);
     const existing = yield* repository
       .getByThreadId({ threadId: binding.threadId })
       .pipe(Effect.mapError(toPersistenceError("ProviderSessionDirectory.upsert:getByThreadId")));
@@ -159,39 +166,86 @@ const makeProviderSessionDirectory = Effect.gen(function* () {
     const providerInstanceId = binding.providerInstanceId ?? previousProviderInstanceId;
     const providerInstanceChanged =
       compatibleRuntime !== undefined && previousProviderInstanceId !== providerInstanceId;
+    const runtime: ProviderSessionRuntime = {
+      threadId: resolvedThreadId,
+      providerName: binding.provider,
+      providerInstanceId,
+      adapterKey:
+        binding.adapterKey ??
+        (providerChanged ? binding.provider : (existingRuntime?.adapterKey ?? binding.provider)),
+      runtimeMode: binding.runtimeMode ?? existingRuntime?.runtimeMode ?? "full-access",
+      status: binding.status ?? compatibleRuntime?.status ?? "running",
+      lifecycleGeneration:
+        binding.lifecycleGeneration ?? compatibleRuntime?.lifecycleGeneration ?? "legacy",
+      lastSeenAt: now,
+      resumeCursor:
+        binding.resumeCursor !== undefined
+          ? binding.resumeCursor
+          : providerInstanceChanged
+            ? null
+            : (compatibleRuntime?.resumeCursor ?? null),
+      runtimePayload: mergeRuntimePayload(
+        compatibleRuntime?.runtimePayload ??
+          (isRecord(existingRuntime?.runtimePayload) &&
+          existingRuntime.runtimePayload.providerStopControlReceipt !== undefined
+            ? {
+                providerStopControlReceipt:
+                  existingRuntime.runtimePayload.providerStopControlReceipt,
+              }
+            : null),
+        mergeRuntimePayload(binding.runtimePayload ?? null, { providerInstanceId }),
+      ),
+    };
     yield* repository
-      .upsert({
-        threadId: resolvedThreadId,
-        providerName: binding.provider,
-        providerInstanceId,
-        adapterKey:
-          binding.adapterKey ??
-          (providerChanged ? binding.provider : (existingRuntime?.adapterKey ?? binding.provider)),
-        runtimeMode: binding.runtimeMode ?? existingRuntime?.runtimeMode ?? "full-access",
-        status: binding.status ?? compatibleRuntime?.status ?? "running",
-        lifecycleGeneration:
-          binding.lifecycleGeneration ?? compatibleRuntime?.lifecycleGeneration ?? "legacy",
-        lastSeenAt: now,
-        resumeCursor:
-          binding.resumeCursor !== undefined
-            ? binding.resumeCursor
-            : providerInstanceChanged
-              ? null
-              : (compatibleRuntime?.resumeCursor ?? null),
-        runtimePayload: mergeRuntimePayload(
-          compatibleRuntime?.runtimePayload ??
-            (isRecord(existingRuntime?.runtimePayload) &&
-            existingRuntime.runtimePayload.providerStopControlReceipt !== undefined
-              ? {
-                  providerStopControlReceipt:
-                    existingRuntime.runtimePayload.providerStopControlReceipt,
-                }
-              : null),
-          mergeRuntimePayload(binding.runtimePayload ?? null, { providerInstanceId }),
-        ),
-      })
+      .upsert(runtime)
       .pipe(Effect.mapError(toPersistenceError("ProviderSessionDirectory.upsert:upsert")));
+    if (
+      runtime.status === "running" &&
+      runtime.lifecycleGeneration !== "legacy" &&
+      isRecord(runtime.runtimePayload) &&
+      typeof runtime.runtimePayload[PROVIDER_RESTORE_PROFILE_FINGERPRINT] === "string" &&
+      typeof runtime.runtimePayload.activeTurnId === "string" &&
+      runtime.runtimePayload.activeTurnId.trim() !== ""
+    ) {
+      // Retain the committed durable form, independently of mutable adapter objects.
+      const committed = JSON.parse(JSON.stringify(runtime)) as ProviderSessionRuntime;
+      committedActiveBindings.set(runtime.threadId, committed);
+    }
   });
+
+  const restoreMissingActiveBinding: NonNullable<
+    ProviderSessionDirectoryShape["restoreMissingActiveBinding"]
+  > = (owner) =>
+    Effect.suspend(() => {
+      const runtime = committedActiveBindings.get(owner.threadId);
+      if (
+        !runtime ||
+        runtime.providerName !== owner.provider ||
+        runtime.providerInstanceId !== owner.providerInstanceId ||
+        runtime.runtimeMode !== owner.runtimeMode ||
+        runtime.lifecycleGeneration !== owner.lifecycleGeneration ||
+        !isRecord(runtime.runtimePayload) ||
+        runtime.runtimePayload[PROVIDER_RESTORE_PROFILE_FINGERPRINT] !== owner.profileFingerprint ||
+        runtime.runtimePayload.activeTurnId !== owner.turnId
+      ) {
+        return Effect.succeed(false);
+      }
+      return (
+        repository
+          .restoreIfAbsent?.({
+            ...runtime,
+            runtimePayload: {
+              ...runtime.runtimePayload,
+              [PROVIDER_BINDING_RESTORED_WHILE_ACTIVE]: true,
+            },
+          })
+          .pipe(
+            Effect.mapError(
+              toPersistenceError("ProviderSessionDirectory.restoreMissingActiveBinding"),
+            ),
+          ) ?? Effect.succeed(false)
+      );
+    });
 
   const getProvider: ProviderSessionDirectoryShape["getProvider"] = (threadId) =>
     getBinding(threadId).pipe(
@@ -210,11 +264,10 @@ const makeProviderSessionDirectory = Effect.gen(function* () {
     );
 
   const remove: ProviderSessionDirectoryShape["remove"] = (threadId) =>
-    repository
-      .deleteByThreadId({ threadId })
-      .pipe(
-        Effect.mapError(toPersistenceError("ProviderSessionDirectory.remove:deleteByThreadId")),
-      );
+    Effect.sync(() => committedActiveBindings.delete(threadId)).pipe(
+      Effect.andThen(repository.deleteByThreadId({ threadId })),
+      Effect.mapError(toPersistenceError("ProviderSessionDirectory.remove:deleteByThreadId")),
+    );
 
   const listThreadIds: ProviderSessionDirectoryShape["listThreadIds"] = () =>
     repository.list().pipe(
@@ -263,6 +316,7 @@ const makeProviderSessionDirectory = Effect.gen(function* () {
     upsert,
     getProvider,
     getBinding,
+    restoreMissingActiveBinding,
     remove,
     listThreadIds,
     listBindings,

@@ -2407,7 +2407,9 @@ describe("ProviderCommandReactor", () => {
           const readThread = harness.engine.readThreadEventsThrough;
           vi.spyOn(harness.engine, "readThreadEventsThrough").mockImplementation(
             (id, from, through, types, limit) =>
-              id === threadId && from >= skippedTurn.sequence - 1
+              id === threadId &&
+              from >= skippedTurn.sequence - 1 &&
+              types?.includes("thread.turn-start-requested")
                 ? Stream.fromEffect(Deferred.await(releaseThreadReplay)).pipe(
                     Stream.flatMap(() => readThread(id, from, through, types, limit)),
                   )

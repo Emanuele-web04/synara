@@ -65,6 +65,7 @@ import {
   type CanonicalItemType,
   type ClaudeApiEffort,
   type ModelCapabilities,
+  type ModelSelection,
   type EffortOption,
   ClaudeCacheObservation,
   type CanonicalRequestType,
@@ -99,6 +100,7 @@ import {
 } from "@synara/contracts";
 import {
   applyClaudePromptEffortPrefix,
+  EMPTY_MODEL_CAPABILITIES,
   getClaudeContextWindowSuffix,
   getDefaultEffort,
   getDefaultModel,
@@ -473,6 +475,8 @@ interface ClaudeSessionContext {
   initToolNames?: ReadonlySet<string>;
   readonly commandDiscoveryKey: string;
   readonly accountDiscoveryKey: string;
+  modelCatalog: ReadonlyArray<ModelInfo> | undefined;
+  currentModelCapabilities: ModelCapabilities | undefined;
   readonly messageStream?: AsyncIterable<SDKMessage>;
   readonly processOwner: ClaudeProcessOwner;
   readonly stoppedSignal: Deferred.Deferred<void>;
@@ -707,7 +711,7 @@ function cancellableClaudeMessageStream(
   // generator: its `return()` queues behind the pending `next()`, which never settles
   // while Claude sits idle. Cancellation must win that race, or stopping an idle session
   // hangs before the process tree is torn down, and quit leaves Claude running.
-  // SDK discovery (Auto mode) waits for a handshake that only starts on the first
+  // SDK capability discovery waits for a handshake that only starts on the first
   // iterator read, so `prestart` issues that read now and keeps it for the consumer.
   const iterator = queryRuntime[Symbol.asyncIterator]();
   let firstResult = options.prestart ? iterator.next() : undefined;
@@ -1025,30 +1029,31 @@ function claudeModelIdentifiers(model: ModelInfo): ReadonlyArray<string> {
 
 function resolveClaudeAutoModeModel(
   discoveredModels: ReadonlyArray<ModelInfo>,
-  requestedModelIds: ReadonlySet<string>,
+  requestedModelId: string,
 ): ClaudeAutoModeModelResolution {
-  const exactMatch = discoveredModels.find((model) =>
-    claudeModelIdentifiers(model).some((identifier) => requestedModelIds.has(identifier)),
-  );
+  // An alias such as "default" may resolve to a separately listed model.
+  // Its capabilities must not override the row selected by the caller.
+  const exactMatch = discoveredModels.find((model) => model.value === requestedModelId);
   if (exactMatch) {
     return { status: "matched", model: exactMatch };
   }
 
-  const unqualifiedRequestedModelIds = new Set(
-    [...requestedModelIds].filter(
-      (modelId) => stripSupportedClaudeContextWindowQualifier(modelId) === modelId,
-    ),
-  );
-  const normalizedMatches = discoveredModels.filter((model) =>
-    claudeModelIdentifiers(model).some((identifier) =>
-      unqualifiedRequestedModelIds.has(stripSupportedClaudeContextWindowQualifier(identifier)),
-    ),
-  );
-  const firstMatch = normalizedMatches[0];
+  let matches = discoveredModels.filter((model) => model.resolvedModel === requestedModelId);
+  if (
+    matches.length === 0 &&
+    stripSupportedClaudeContextWindowQualifier(requestedModelId) === requestedModelId
+  ) {
+    matches = discoveredModels.filter((model) =>
+      claudeModelIdentifiers(model).some(
+        (identifier) => stripSupportedClaudeContextWindowQualifier(identifier) === requestedModelId,
+      ),
+    );
+  }
+  const firstMatch = matches[0];
   if (!firstMatch) {
     return { status: "absent" };
   }
-  if (normalizedMatches.some((model) => model.supportsAutoMode !== firstMatch.supportsAutoMode)) {
+  if (matches.some((model) => model.supportsAutoMode !== firstMatch.supportsAutoMode)) {
     return { status: "conflicting" };
   }
   return { status: "matched", model: firstMatch };
@@ -1372,13 +1377,85 @@ function claudeModelCapabilities(model: ModelInfo): ModelCapabilities {
   };
 }
 
-function discoveredClaudeModelCapabilities(
-  model: string,
+type ClaudeSelection = Extract<ModelSelection, { provider: "claudeAgent" }>;
+
+function claudeCatalogSelection(
   models: ReadonlyArray<ModelInfo> | undefined,
-): ModelCapabilities | undefined {
-  if (!models) return undefined;
-  const resolved = resolveClaudeAutoModeModel(models, new Set([model]));
-  return resolved.status === "matched" ? claudeModelCapabilities(resolved.model) : undefined;
+  model: string,
+  apiModelId?: string,
+): ClaudeAutoModeModelResolution {
+  if (!models) return { status: "absent" };
+  if (apiModelId !== undefined && apiModelId !== model) {
+    const dispatched = resolveClaudeAutoModeModel(models, apiModelId);
+    if (dispatched.status !== "absent") return dispatched;
+  }
+  return resolveClaudeAutoModeModel(models, model);
+}
+
+function claudeDispatchSelection(selection: ClaudeSelection, nativeModel: ModelInfo | undefined) {
+  const resolvedModel = nativeModel?.resolvedModel ?? nativeModel?.value ?? selection.model;
+  const capabilities = nativeModel
+    ? claudeModelCapabilities(nativeModel)
+    : getModelCapabilities(PROVIDER, selection.model);
+  const requestedWindow = normalizeClaudeModelOptions(
+    resolvedModel,
+    selection.options,
+    capabilities,
+  )?.autoCompactWindow;
+  const useResolvedExtendedModel =
+    nativeModel !== undefined &&
+    getClaudeContextWindowSuffix(selection.model) === null &&
+    (requestedWindow === "400k" || requestedWindow === "1m");
+  return {
+    capabilities,
+    apiModelId: resolveApiModelId(
+      useResolvedExtendedModel ? { ...selection, model: resolvedModel } : selection,
+    ),
+    autoCompactWindow: resolveSelectedClaudeAutoCompactWindow(resolvedModel, requestedWindow),
+  };
+}
+
+function validateClaudeLiveAutoCompactWindow(
+  requested: number | undefined,
+  current: number | undefined,
+): Effect.Effect<void, ProviderAdapterValidationError> {
+  if (requested === current) return Effect.void;
+  return Effect.fail(
+    new ProviderAdapterValidationError({
+      provider: PROVIDER,
+      operation: "session/reconfigure",
+      issue:
+        "Claude's auto-compact setting requires an idle session restart with resume before sending.",
+    }),
+  );
+}
+
+function permitsClaudeMaxFallback(nativeModel: ModelInfo | undefined): boolean {
+  return nativeModel?.supportsEffort !== false && nativeModel?.supportedEffortLevels === undefined;
+}
+
+function validateClaudeEffort(
+  nativeModel: ModelInfo | undefined,
+  model: string,
+  requestedEffort: string | null,
+  capabilities: ModelCapabilities,
+  operation: "startSession" | "sendTurn",
+): Effect.Effect<void, ProviderAdapterValidationError> {
+  if (
+    requestedEffort &&
+    nativeModel &&
+    !hasEffortLevel(capabilities, requestedEffort) &&
+    (nativeModel.supportsEffort === false || nativeModel.supportedEffortLevels !== undefined)
+  ) {
+    return Effect.fail(
+      new ProviderAdapterValidationError({
+        provider: PROVIDER,
+        operation,
+        issue: `The Claude CLI does not support effort "${requestedEffort}" for model "${model}". Refresh the model list and select a supported level.`,
+      }),
+    );
+  }
+  return Effect.void;
 }
 
 function mapClaudeModelInfo(model: ModelInfo): ProviderListModelsResult["models"][number] {
@@ -1850,6 +1927,7 @@ function isClaudeNativeSlashCommand(
 function buildPromptText(
   input: ProviderSendTurnInput,
   nativeCommandNames?: ReadonlySet<string>,
+  modelCapabilities?: ModelCapabilities,
 ): string {
   // Native slash commands (`/compact`, `/design`, plugin commands) must start
   // the payload, including in Plan mode or with a prompt-based effort option.
@@ -1861,7 +1939,7 @@ function buildPromptText(
   const requestedEffort = trimOrNull(rawEffort);
   const claudeModel =
     input.modelSelection?.provider === "claudeAgent" ? input.modelSelection.model : undefined;
-  const caps = getModelCapabilities("claudeAgent", claudeModel);
+  const caps = modelCapabilities ?? getModelCapabilities("claudeAgent", claudeModel);
   const promptEffort =
     requestedEffort === "ultrathink" && caps.promptInjectedEffortLevels.includes("ultrathink")
       ? "ultrathink"
@@ -1908,10 +1986,15 @@ function buildUserMessageEffect(
     readonly fileSystem: FileSystem.FileSystem;
     readonly attachmentsDir: string;
     readonly nativeCommandNames?: ReadonlySet<string> | undefined;
+    readonly modelCapabilities?: ModelCapabilities | undefined;
   },
 ): Effect.Effect<SDKUserMessage, ProviderAdapterRequestError> {
   return Effect.gen(function* () {
-    const text = buildPromptText(input, dependencies.nativeCommandNames);
+    const text = buildPromptText(
+      input,
+      dependencies.nativeCommandNames,
+      dependencies.modelCapabilities,
+    );
     const sdkContent: Array<Record<string, unknown>> = [];
 
     if (text.length > 0) {
@@ -2699,67 +2782,67 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
     const cachedAgentsByKey = new Map<string, ProviderListAgentsResult>();
     // Latest native catalog observed by discovery, isolated by CLI/account identity.
     const discoveredModelsByKey = new Map<string, ReadonlyArray<ModelInfo>>();
-    const verifyClaudeAutoModelSupport = (input: {
-      readonly queryRuntime: ClaudeQueryRuntime;
-      readonly discoveryKey: string;
-      readonly selectedModel: string | undefined;
-      readonly apiModelId: string | undefined;
-      readonly operation: "startSession" | "sendTurn";
-    }) =>
+    const readClaudeAutoModelCatalog = (queryRuntime: ClaudeQueryRuntime, requestedModel: string) =>
+      Effect.tryPromise({
+        try: () => queryRuntime.supportedModels(),
+        catch: (cause) =>
+          new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "startSession",
+            issue:
+              `Claude model capability discovery failed while verifying Auto mode support for "${requestedModel}": ` +
+              toMessage(cause, "unknown discovery error"),
+          }),
+      }).pipe(
+        // ProviderService bounds startup to 60 seconds. Retain cleanup headroom.
+        Effect.timeout(Duration.seconds(55)),
+        Effect.mapError((cause) =>
+          cause instanceof ProviderAdapterValidationError
+            ? cause
+            : new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "startSession",
+                issue: `Could not verify that Claude model "${requestedModel}" supports Auto mode before the model discovery timeout.`,
+              }),
+        ),
+      );
+    const verifyClaudeAutoModelSupport = (
+      resolution: ClaudeAutoModeModelResolution,
+      requestedModel: string,
+      operation: "startSession" | "sendTurn",
+    ) => {
+      const issue =
+        resolution.status === "absent"
+          ? `Claude model "${requestedModel}" was not returned by Claude model discovery, so Auto mode support cannot be verified.`
+          : resolution.status === "conflicting"
+            ? `Claude model "${requestedModel}" has conflicting Auto mode capability metadata across context-window variants.`
+            : resolution.model.supportsAutoMode !== true
+              ? `Claude model "${resolution.model.displayName}" does not support Auto mode.`
+              : undefined;
+      return issue === undefined
+        ? Effect.void
+        : Effect.fail(new ProviderAdapterValidationError({ provider: PROVIDER, operation, issue }));
+    };
+    const tryReadClaudeModelCatalog = (query: ClaudeQueryRuntime) =>
+      Effect.tryPromise(() => query.supportedModels()).pipe(
+        Effect.timeoutOption(Duration.seconds(5)),
+        Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<ModelInfo>>())),
+        Effect.map(Option.getOrUndefined),
+      );
+    const readClaudeTurnCatalog = (context: ClaudeSessionContext, shouldDiscover: boolean) =>
       Effect.gen(function* () {
-        const requestedModel = input.selectedModel ?? input.apiModelId ?? "selected model";
-        const discoveredModels = yield* Effect.tryPromise({
-          try: () => input.queryRuntime.supportedModels(),
-          catch: (cause) =>
-            new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: input.operation,
-              issue:
-                `Claude model capability discovery failed while verifying Auto mode support for "${requestedModel}": ` +
-                toMessage(cause, "unknown discovery error"),
-            }),
-        }).pipe(
-          // ProviderService gives session startup 60 seconds. Let cold startup
-          // discovery use nearly that budget while retaining cleanup headroom;
-          // live model switches keep their short bound.
-          Effect.timeout(Duration.seconds(input.operation === "startSession" ? 55 : 5)),
-          Effect.mapError((cause) =>
-            cause instanceof ProviderAdapterValidationError
-              ? cause
-              : new ProviderAdapterValidationError({
-                  provider: PROVIDER,
-                  operation: input.operation,
-                  issue: `Could not verify that Claude model "${requestedModel}" supports Auto mode before the model discovery timeout.`,
-                }),
-          ),
-        );
-        const requestedModels = new Set(
-          [input.selectedModel, input.apiModelId].filter(
-            (model): model is string => model !== undefined,
-          ),
-        );
-        const resolution = resolveClaudeAutoModeModel(discoveredModels, requestedModels);
-        if (resolution.status === "absent") {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: input.operation,
-            issue: `Claude model "${requestedModel}" was not returned by Claude model discovery, so Auto mode support cannot be verified.`,
-          });
+        if (context.modelCatalog !== undefined) return context.modelCatalog;
+        if (shouldDiscover) {
+          // supportedModels describes this query's SDK initialization. Never use a
+          // different process's catalog as permission evidence for an Auto switch.
+          const models = yield* tryReadClaudeModelCatalog(context.query);
+          if (models !== undefined) {
+            context.modelCatalog = models;
+            return models;
+          }
+          if (context.session.runtimeMode === "auto") return undefined;
         }
-        if (resolution.status === "conflicting") {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: input.operation,
-            issue: `Claude model "${requestedModel}" has conflicting Auto mode capability metadata across context-window variants.`,
-          });
-        }
-        if (resolution.model.supportsAutoMode !== true) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: input.operation,
-            issue: `Claude model "${resolution.model.displayName}" does not support Auto mode.`,
-          });
-        }
+        return discoveredModelsByKey.get(context.accountDiscoveryKey);
       });
     const runtimeEventQueue = yield* Queue.bounded<ProviderRuntimeEvent>(
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
@@ -4284,6 +4367,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           session: context.session,
           commandDiscoveryKey: context.commandDiscoveryKey,
           accountDiscoveryKey: context.accountDiscoveryKey,
+          modelCatalog: context.modelCatalog,
+          currentModelCapabilities: context.currentModelCapabilities,
           ...(context.lifecycleGeneration === undefined
             ? {}
             : { lifecycleGeneration: context.lifecycleGeneration }),
@@ -7387,6 +7472,59 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           )
         : Effect.succeed(undefined);
 
+    const resolveClaudeLaunchCatalog = (
+      input: Parameters<ClaudeAdapterShape["startSession"]>[0],
+      claudeSdkEnv: NodeJS.ProcessEnv,
+    ) =>
+      Effect.gen(function* () {
+        const providerOptions = input.providerOptions?.claudeAgent;
+        const modelSelection =
+          input.modelSelection?.provider === PROVIDER ? input.modelSelection : undefined;
+        const accountDiscoveryKey = claudeDiscoveryKey({
+          instanceId: input.providerInstanceId ?? modelSelection?.instanceId,
+          binaryPath: providerOptions?.binaryPath,
+          homePath: providerOptions?.homePath,
+          environment: providerOptions?.environment,
+          includeCwd: false,
+        });
+        const cachedModels = discoveredModelsByKey.get(accountDiscoveryKey);
+        if (!modelSelection) return cachedModels;
+        const model = modelSelection.model;
+        const explicitWindow =
+          trimOrNull(modelSelection.options?.autoCompactWindow) ??
+          trimOrNull(modelSelection.options?.contextWindow);
+        if (
+          claudeCatalogSelection(cachedModels, model).status === "matched" ||
+          getModelCapabilities(PROVIDER, model) !== EMPTY_MODEL_CAPABILITIES ||
+          (explicitWindow !== "200k" && explicitWindow !== "400k" && explicitWindow !== "1m")
+        ) {
+          return cachedModels;
+        }
+        const failedModelDiscovery = () =>
+          new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "startSession",
+            issue: "Failed to discover Claude models.",
+          });
+        // The explicit window is spawn-fixed. Reject an unverified catalog
+        // before retiring the existing runtime, and keep the probe's own cleanup.
+        const models = yield* Effect.tryPromise({
+          try: () =>
+            discoverViaTemporaryProcess(
+              input.cwd ?? serverConfig.cwd,
+              claudeSdkEnv,
+              claudeExecutable(providerOptions?.binaryPath),
+              (query) => Effect.runPromise(tryReadClaudeModelCatalog(query)),
+            ),
+          catch: failedModelDiscovery,
+        });
+        if (models === undefined || claudeCatalogSelection(models, model).status !== "matched") {
+          return yield* failedModelDiscovery();
+        }
+        discoveredModelsByKey.set(accountDiscoveryKey, models);
+        return models;
+      });
+
     // Keep version/binary validation ahead of retirement for permission Auto.
     const resolveClaudeStartPreflight = (
       input: Parameters<ClaudeAdapterShape["startSession"]>[0],
@@ -7397,7 +7535,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           input.providerOptions?.claudeAgent?.environment,
           input.providerInstanceId,
         );
-        if (input.runtimeMode !== "auto") return { claudeSdkEnv, snapshotSupported: false };
+        if (input.runtimeMode !== "auto") {
+          const cachedModels = yield* resolveClaudeLaunchCatalog(input, claudeSdkEnv);
+          return { claudeSdkEnv, snapshotSupported: false, cachedModels };
+        }
         const binaryPath = input.providerOptions?.claudeAgent?.binaryPath ?? "claude";
         const installedVersion = yield* Effect.tryPromise({
           try: () =>
@@ -7423,8 +7564,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
                 : `Claude CLI ${installedVersion} at "${binaryPath}" does not support Auto mode; upgrade to ${MINIMUM_CLAUDE_AUTO_MODE_CLI_VERSION} or newer.`,
           });
         }
+        const cachedModels = yield* resolveClaudeLaunchCatalog(input, claudeSdkEnv);
         return {
           claudeSdkEnv,
+          cachedModels,
           snapshotSupported:
             installedVersion !== null && compareSemverVersions(installedVersion, "2.1.267") >= 0,
         };
@@ -7718,7 +7861,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // Ownership generations and native session IDs may be reused. This ID
         // belongs only to this query and never comes from persisted resume state.
         const cacheProcessId = crypto.randomUUID();
-        const { claudeSdkEnv, snapshotSupported } =
+        const { claudeSdkEnv, snapshotSupported, cachedModels } =
           preflight ?? (yield* resolveClaudeStartPreflight(input));
         let resumeState = readClaudeResumeState(input.resumeCursor);
         if (resumeState?.resume) {
@@ -8198,35 +8341,34 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           includeCwd: false,
         });
         const requestedEffort = trimOrNull(modelSelection?.options?.effort ?? null);
-        const requestedAutoCompactWindow = normalizeClaudeModelOptions(
-          modelSelection?.model,
-          modelSelection?.options,
-        )?.autoCompactWindow;
-        const effectiveClaudeModel = modelSelection?.model ?? getDefaultModel("claudeAgent");
-        const runtimeCaps = discoveredClaudeModelCapabilities(
-          effectiveClaudeModel,
-          discoveredModelsByKey.get(accountDiscoveryKey),
-        );
-        const caps = runtimeCaps ?? getModelCapabilities("claudeAgent", effectiveClaudeModel);
-        const requestedAutoCompactWindowTokens = resolveSelectedClaudeAutoCompactWindow(
-          effectiveClaudeModel,
-          requestedAutoCompactWindow,
-        );
-        const apiModelId = modelSelection ? resolveApiModelId(modelSelection) : undefined;
+        const effectiveClaudeModel = modelSelection?.model ?? getDefaultModel(PROVIDER);
+        const cachedModel = claudeCatalogSelection(cachedModels, effectiveClaudeModel);
+        const cachedNativeModel = cachedModel.status === "matched" ? cachedModel.model : undefined;
+        const initialDispatch = modelSelection
+          ? claudeDispatchSelection(modelSelection, cachedNativeModel)
+          : undefined;
+        let caps =
+          initialDispatch?.capabilities ?? getModelCapabilities(PROVIDER, effectiveClaudeModel);
+        const needsModelDiscovery =
+          input.runtimeMode === "auto" ||
+          getEffectiveClaudeCodeEffort(requestedEffort) !== null ||
+          (requestedEffort !== "ultrathink" && caps === EMPTY_MODEL_CAPABILITIES);
+        const requestedAutoCompactWindowTokens = initialDispatch?.autoCompactWindow;
+        let apiModelId = initialDispatch?.apiModelId;
         const effort =
           requestedEffort &&
           (hasEffortLevel(caps, requestedEffort) ||
-            (requestedEffort === "max" && runtimeCaps === undefined))
+            (requestedEffort === "max" && permitsClaudeMaxFallback(cachedNativeModel)))
             ? requestedEffort
             : null;
-        const fastMode = modelSelection?.options?.fastMode === true && caps.supportsFastMode;
-        const thinking = resolveSelectedClaudeThinkingToggle(
+        let fastMode = modelSelection?.options?.fastMode === true && caps.supportsFastMode;
+        let thinking = resolveSelectedClaudeThinkingToggle(
           effectiveClaudeModel,
           modelSelection?.options?.thinking,
           caps,
         );
-        const effectiveEffort = getEffectiveClaudeCodeEffort(effort);
-        const ultracode = effort === "ultracode" && hasEffortLevel(caps, "xhigh");
+        let effectiveEffort = getEffectiveClaudeCodeEffort(effort);
+        let ultracode = effort === "ultracode" && hasEffortLevel(caps, "xhigh");
         // "Ask for approval" pins `default`: with the option omitted, Claude Code starts in
         // the settings' `permissions.defaultMode` (or `auto` where that is the default), so
         // a user/project setting could silently stop the prompts this mode promises.
@@ -8382,7 +8524,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           ),
         );
         const messageStream = cancellableClaudeMessageStream(queryRuntime, {
-          prestart: input.runtimeMode === "auto",
+          prestart: needsModelDiscovery,
         });
 
         let installationContext: ClaudeSessionContext | undefined;
@@ -8420,14 +8562,78 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
 
         const installSession = Effect.gen(function* () {
           const startedAt = yield* nowIso;
+          const modelCatalog =
+            input.runtimeMode === "auto"
+              ? yield* readClaudeAutoModelCatalog(queryRuntime, effectiveClaudeModel)
+              : needsModelDiscovery
+                ? yield* tryReadClaudeModelCatalog(queryRuntime)
+                : undefined;
+          const resolution = claudeCatalogSelection(
+            modelCatalog ?? cachedModels,
+            effectiveClaudeModel,
+            apiModelId,
+          );
           if (input.runtimeMode === "auto") {
-            yield* verifyClaudeAutoModelSupport({
-              queryRuntime,
-              discoveryKey: accountDiscoveryKey,
-              selectedModel: effectiveClaudeModel,
-              apiModelId,
-              operation: "startSession",
-            });
+            yield* verifyClaudeAutoModelSupport(resolution, effectiveClaudeModel, "startSession");
+          }
+          const nativeModel = resolution.status === "matched" ? resolution.model : undefined;
+          if (modelSelection && nativeModel) {
+            const dispatch = claudeDispatchSelection(modelSelection, nativeModel);
+            caps = dispatch.capabilities;
+            yield* validateClaudeEffort(
+              nativeModel,
+              effectiveClaudeModel,
+              requestedEffort,
+              caps,
+              "startSession",
+            );
+            if (dispatch.autoCompactWindow !== requestedAutoCompactWindowTokens) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "startSession",
+                issue: `Claude's auto-compact setting changed while starting "${effectiveClaudeModel}". Refresh the model list and retry.`,
+              });
+            }
+            const nextEffort = getEffectiveClaudeCodeEffort(requestedEffort);
+            if ((nextEffort === "max") !== (effectiveEffort === "max")) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "startSession",
+                issue: `Claude could not start the selected model with effort "${requestedEffort}". Refresh the model list and retry.`,
+              });
+            }
+            if (dispatch.apiModelId !== apiModelId) {
+              yield* Effect.tryPromise({
+                try: () => queryRuntime.setModel(dispatch.apiModelId),
+                catch: (cause) => toRequestError(threadId, "session/reconfigure", cause),
+              });
+              apiModelId = dispatch.apiModelId;
+            }
+            const nextFastMode = modelSelection.options?.fastMode === true && caps.supportsFastMode;
+            const nextThinking = resolveSelectedClaudeThinkingToggle(
+              effectiveClaudeModel,
+              modelSelection.options?.thinking,
+              caps,
+            );
+            const nextUltracode = requestedEffort === "ultracode" && hasEffortLevel(caps, "xhigh");
+            const flagSettings: Parameters<ClaudeQueryRuntime["applyFlagSettings"]>[0] = {
+              ...(nextEffort !== effectiveEffort && nextEffort !== "max"
+                ? { effortLevel: nextEffort }
+                : {}),
+              ...(nextFastMode !== fastMode ? { fastMode: nextFastMode ? true : null } : {}),
+              ...(nextThinking !== thinking ? { alwaysThinkingEnabled: nextThinking ?? null } : {}),
+              ...(nextUltracode !== ultracode ? { ultracode: nextUltracode ? true : null } : {}),
+            };
+            if (Object.keys(flagSettings).length > 0) {
+              yield* Effect.tryPromise({
+                try: () => queryRuntime.applyFlagSettings(flagSettings),
+                catch: (cause) => toRequestError(threadId, "session/reconfigure", cause),
+              });
+            }
+            effectiveEffort = nextEffort;
+            fastMode = nextFastMode;
+            thinking = nextThinking;
+            ultracode = nextUltracode;
           }
 
           // Populate agent cache in background from first session
@@ -8504,6 +8710,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             query: queryRuntime,
             commandDiscoveryKey,
             accountDiscoveryKey,
+            modelCatalog,
+            currentModelCapabilities: caps,
             messageStream,
             processOwner,
             cacheProcessId,
@@ -8776,6 +8984,58 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         return effectiveInteractionMode;
       });
 
+    const inspectClaudeTurnSelection = (
+      context: ClaudeSessionContext,
+      selection: ClaudeSelection,
+    ) =>
+      Effect.gen(function* () {
+        const requestedEffort = trimOrNull(selection.options?.effort ?? null);
+        const cachedModels = discoveredModelsByKey.get(context.accountDiscoveryKey);
+        const cachedSelection = claudeCatalogSelection(
+          context.modelCatalog ?? cachedModels,
+          selection.model,
+        );
+        const initialDispatch = claudeDispatchSelection(
+          selection,
+          cachedSelection.status === "matched" ? cachedSelection.model : undefined,
+        );
+        const switchingModels = initialDispatch.apiModelId !== context.currentApiModelId;
+        const shouldDiscover =
+          getEffectiveClaudeCodeEffort(requestedEffort) !== null ||
+          selection.options?.thinking !== undefined ||
+          selection.options?.fastMode !== undefined ||
+          (switchingModels &&
+            (requestedEffort !== "ultrathink" || context.session.runtimeMode === "auto"));
+        const catalog = yield* readClaudeTurnCatalog(context, shouldDiscover);
+        const resolution = claudeCatalogSelection(
+          catalog,
+          selection.model,
+          initialDispatch.apiModelId,
+        );
+        const nativeModel = resolution.status === "matched" ? resolution.model : undefined;
+        const dispatch = claudeDispatchSelection(selection, nativeModel);
+        yield* validateClaudeEffort(
+          nativeModel,
+          selection.model,
+          requestedEffort,
+          dispatch.capabilities,
+          "sendTurn",
+        );
+        if (
+          context.session.runtimeMode === "auto" &&
+          dispatch.apiModelId !== context.currentApiModelId
+        ) {
+          yield* verifyClaudeAutoModelSupport(resolution, selection.model, "sendTurn");
+        }
+        const acceptsLegacyMax = requestedEffort === "max" && permitsClaudeMaxFallback(nativeModel);
+        const validEffort =
+          requestedEffort &&
+          (hasEffortLevel(dispatch.capabilities, requestedEffort) || acceptsLegacyMax)
+            ? requestedEffort
+            : null;
+        return { ...dispatch, validEffort };
+      });
+
     const sendTurnCore = (
       input: ProviderSendTurnInput,
       compactionTurnId?: TurnId,
@@ -8883,11 +9143,27 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           !isCompaction && input.modelSelection?.provider === "claudeAgent"
             ? input.modelSelection
             : undefined;
-        const requestedAutoCompactWindow = resolveSelectedClaudeAutoCompactWindow(
-          modelSelection?.model,
-          normalizeClaudeModelOptions(modelSelection?.model, modelSelection?.options)
-            ?.autoCompactWindow,
-        );
+        const dispatch = modelSelection
+          ? yield* inspectClaudeTurnSelection(context, modelSelection)
+          : undefined;
+        const selectedCaps = dispatch?.capabilities;
+        const apiModelId = dispatch?.apiModelId;
+        const requestedAutoCompactWindow = dispatch?.autoCompactWindow;
+        const validEffort = dispatch?.validEffort ?? null;
+        if (dispatch) {
+          yield* validateClaudeLiveAutoCompactWindow(
+            dispatch.autoCompactWindow,
+            context.currentAutoCompactWindow,
+          );
+        }
+        if (dispatch && (validEffort === "max") !== (context.currentEffort === "max")) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "session/reconfigure",
+            issue:
+              "Claude's max effort requires an idle session restart with resume before sending.",
+          });
+        }
 
         if (context.turnState) {
           // Auto-close a stale synthetic turn (from background agent responses
@@ -8900,20 +9176,10 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* updateResumeCursor(context);
         }
 
-        let apiModelChanged = false;
-        if (modelSelection?.model) {
-          const apiModelId = resolveApiModelId(modelSelection);
-          if (apiModelId !== context.currentApiModelId) {
-            apiModelChanged = true;
-            if (context.session.runtimeMode === "auto") {
-              yield* verifyClaudeAutoModelSupport({
-                queryRuntime: context.query,
-                discoveryKey: context.accountDiscoveryKey,
-                selectedModel: modelSelection.model,
-                apiModelId,
-                operation: "sendTurn",
-              });
-            }
+        const apiModelChanged =
+          apiModelId !== undefined && apiModelId !== context.currentApiModelId;
+        if (modelSelection && apiModelId !== undefined) {
+          if (apiModelChanged) {
             yield* Effect.tryPromise({
               try: () => context.query.setModel(apiModelId),
               catch: (cause) => toRequestError(input.threadId, "turn/setModel", cause),
@@ -8953,51 +9219,12 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           });
         }
 
-        const cachedAccountModels = modelSelection
-          ? discoveredModelsByKey.get(context.accountDiscoveryKey)
-          : undefined;
-        // A fresh session with unchanged defaults can use its spawn settings.
-        // Explicit options must be checked against this CLI before dispatch.
-        const useSpawnDefaults =
-          modelSelection !== undefined &&
-          !apiModelChanged &&
-          context.turns.length === 0 &&
-          context.firstTurnSpawnModeAuthoritative &&
-          modelSelection.options?.effort === undefined &&
-          modelSelection.options?.thinking === undefined &&
-          modelSelection.options?.fastMode === undefined &&
-          context.currentEffort === getEffectiveClaudeCodeEffort(null) &&
-          !context.currentFastMode &&
-          !context.currentUltracode &&
-          context.currentAlwaysThinkingEnabled ===
-            resolveSelectedClaudeThinkingToggle(modelSelection.model, undefined);
-        const turnModels = useSpawnDefaults
-          ? cachedAccountModels
-          : modelSelection
-            ? yield* Effect.tryPromise(() => context.query.supportedModels()).pipe(
-                Effect.timeoutOption(Duration.seconds(5)),
-                Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<ModelInfo>>())),
-                Effect.map((models) =>
-                  Option.isSome(models)
-                    ? models.value
-                    : discoveredModelsByKey.get(context.accountDiscoveryKey),
-                ),
-              )
-            : undefined;
-        const turnModelResolution =
-          modelSelection && turnModels
-            ? resolveClaudeAutoModeModel(turnModels, new Set([modelSelection.model]))
-            : undefined;
-        const nativeTurnModel =
-          turnModelResolution?.status === "matched" ? turnModelResolution.model : undefined;
-        const turnCaps = nativeTurnModel ? claudeModelCapabilities(nativeTurnModel) : undefined;
-
         // The thinking toggle mirrors the spawn-time `alwaysThinkingEnabled`
         // setting; flipping it live avoids a restart-and-resume replay.
         const requestedThinking = resolveSelectedClaudeThinkingToggle(
           modelSelection?.model,
           modelSelection?.options?.thinking,
-          turnCaps,
+          selectedCaps,
         );
         if (modelSelection && requestedThinking !== context.currentAlwaysThinkingEnabled) {
           yield* Effect.tryPromise({
@@ -9014,27 +9241,8 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         // changes apply live instead of forcing a restart-and-resume replay.
         // `max` effort has no Settings equivalent; transitions involving it
         // restart upstream (claudeSelectionRequiresRestart) before this runs.
-        if (modelSelection) {
-          const selectedCaps =
-            turnCaps ?? getModelCapabilities("claudeAgent", modelSelection.model);
-          const requestedEffortOption = trimOrNull(modelSelection.options?.effort ?? null);
-          const validEffort =
-            requestedEffortOption && hasEffortLevel(selectedCaps, requestedEffortOption)
-              ? requestedEffortOption
-              : null;
-          if (
-            requestedEffortOption &&
-            validEffort === null &&
-            nativeTurnModel &&
-            (nativeTurnModel.supportsEffort === false ||
-              nativeTurnModel.supportedEffortLevels !== undefined)
-          ) {
-            return yield* new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "sendTurn",
-              issue: `The Claude CLI does not support effort "${requestedEffortOption}" for model "${modelSelection.model}". Refresh the model list and select a supported level.`,
-            });
-          }
+        if (modelSelection && selectedCaps) {
+          context.currentModelCapabilities = selectedCaps;
           const requestedEffort = getEffectiveClaudeCodeEffort(validEffort);
           const requestedUltracode =
             validEffort === "ultracode" && hasEffortLevel(selectedCaps, "xhigh");
@@ -9179,6 +9387,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         const message = yield* buildUserMessageEffect(input, {
           fileSystem,
           attachmentsDir: serverConfig.attachmentsDir,
+          modelCapabilities: context.currentModelCapabilities,
           // Compaction already validated these commands before turn admission.
           nativeCommandNames:
             nativeCommandNames ?? (yield* resolveNativeCommandNames(context, input.input)),
@@ -9239,21 +9448,6 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           yield* awaitCancelledCompactionPublication(context);
           context = yield* requireSession(input.threadId);
         }
-        const selection = isClaudeCompactionCommand(input.input) ? undefined : input.modelSelection;
-        if (
-          selection?.provider === "claudeAgent" &&
-          resolveSelectedClaudeAutoCompactWindow(
-            selection.model,
-            normalizeClaudeModelOptions(selection.model, selection.options)?.autoCompactWindow,
-          ) !== context.currentAutoCompactWindow
-        ) {
-          return yield* new ProviderAdapterValidationError({
-            provider: PROVIDER,
-            operation: "session/reconfigure",
-            issue:
-              "Claude's auto-compact setting requires an idle session restart with resume before sending.",
-          });
-        }
         const cancelled = isClaudeCompactionCommand(input.input)
           ? (cancellation ?? (yield* Deferred.make<void>()))
           : undefined;
@@ -9282,6 +9476,19 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
         (cancelled) => sendTurnCore(input, undefined, cancelled),
         options?.claudeCompactionCancellation,
       );
+
+    const requiresModelSelectionRestart: NonNullable<
+      ClaudeAdapterShape["requiresModelSelectionRestart"]
+    > = (threadId, selection) =>
+      Effect.gen(function* () {
+        if (selection.provider !== PROVIDER) return false;
+        const context = yield* requireSession(threadId);
+        const dispatch = yield* inspectClaudeTurnSelection(context, selection);
+        return (
+          dispatch.autoCompactWindow !== context.currentAutoCompactWindow ||
+          (dispatch.validEffort === "max") !== (context.currentEffort === "max")
+        );
+      });
 
     const startClaudeCompaction: NonNullable<ClaudeAdapterShape["startClaudeCompaction"]> = (
       input,
@@ -9324,6 +9531,23 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
           const liveTurnState = context.turnState;
           if (liveTurnState === undefined || liveTurnState.synthetic === true) {
             return yield* sendTurn(input);
+          }
+          const selection = input.modelSelection;
+          if (selection?.provider === PROVIDER) {
+            // Steering uses the established runtime. Check the spawn-fixed option
+            // without reading a new capability catalog while the turn is active.
+            const resolution = claudeCatalogSelection(
+              context.modelCatalog ?? discoveredModelsByKey.get(context.accountDiscoveryKey),
+              selection.model,
+            );
+            const dispatch = claudeDispatchSelection(
+              selection,
+              resolution.status === "matched" ? resolution.model : undefined,
+            );
+            yield* validateClaudeLiveAutoCompactWindow(
+              dispatch.autoCompactWindow,
+              context.currentAutoCompactWindow,
+            );
           }
 
           // Controls and attachment preparation can outlive this turn. A late
@@ -9371,6 +9595,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
             return yield* buildUserMessageEffect(input, {
               fileSystem,
               attachmentsDir: serverConfig.attachmentsDir,
+              modelCapabilities: context.currentModelCapabilities,
               nativeCommandNames: yield* resolveNativeCommandNames(context, input.input),
             });
           }).pipe(
@@ -10267,6 +10492,7 @@ function makeClaudeAdapter(options?: ClaudeAdapterLiveOptions) {
       didResumeSession,
       prepareSessionReplacement,
       getClaudeCacheObservation,
+      requiresModelSelectionRestart,
       startClaudeCompaction,
       cancelClaudeCompactionDiscovery,
       sendTurn,

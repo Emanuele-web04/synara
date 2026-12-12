@@ -7221,7 +7221,252 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
     },
   );
 
-  it.effect("rejects an effort the session CLI explicitly excludes before dispatch", () => {
+  it.effect("reuses startup Claude capabilities for a runtime model's extended context", () => {
+    const options: ClaudeQueryOptions[] = [];
+    const queries: FakeClaudeQuery[] = [];
+    let discoveryCalls = 0;
+    const layer = makeClaudeAdapterLive({
+      createQuery: (input) => {
+        const query = new FakeClaudeQuery();
+        options.push(input.options);
+        queries.push(query);
+        Object.assign(query, {
+          supportedModels: async (): Promise<ModelInfo[]> => {
+            discoveryCalls++;
+            assert.isAbove(query.iteratorNextCalls, 0, "SDK handshake was not started");
+            return [
+              {
+                value: "runtime-opus",
+                resolvedModel: "claude-opus-4-6",
+                displayName: "Runtime Opus",
+                description: "Provider capability fixture",
+                supportedEffortLevels: ["low"],
+              },
+            ];
+          },
+        });
+        return query;
+      },
+    }).pipe(
+      Layer.provideMerge(ServerConfig.layerTest("/tmp/claude-adapter-test", "/tmp")),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const selection = {
+        provider: "claudeAgent" as const,
+        model: "runtime-opus",
+        options: { effort: "low" as const, autoCompactWindow: "400k" as const },
+      };
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        runtimeMode: "approval-required",
+        modelSelection: selection,
+      });
+      assert.equal(discoveryCalls, 2);
+      assert.lengthOf(options, 2);
+      assert.isFalse(options[0]?.persistSession);
+      assert.equal(queries[0]?.closeCalls, 1);
+      assert.equal(options[1]?.model, "claude-opus-4-6[1m]");
+      assert.equal(autoCompactWindowFromOptions(options[1]), 400_000);
+      assert.equal(effortLevelFromOptions(options[1]), "low");
+      assert.isFalse(yield* adapter.requiresModelSelectionRestart!(THREAD_ID, selection));
+      assert.isTrue(
+        yield* adapter.requiresModelSelectionRestart!(THREAD_ID, {
+          ...selection,
+          options: { ...selection.options, autoCompactWindow: "1m" },
+        }),
+      );
+      yield* adapter.sendTurn({
+        threadId: THREAD_ID,
+        input: "Fixture request",
+        modelSelection: selection,
+      });
+      assert.equal(discoveryCalls, 2);
+      assert.deepEqual(queries[1]?.setModelCalls, []);
+      assert.deepEqual(queries[1]?.applyFlagSettingsCalls, []);
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(layer),
+    );
+  });
+
+  it.effect("retains the launched max effort when live metadata is unavailable", () => {
+    const harness = makeHarness();
+    Object.assign(harness.query, {
+      supportedModels: async (): Promise<ModelInfo[]> => {
+        throw new Error("SDK catalog unavailable");
+      },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const selection = {
+        provider: "claudeAgent" as const,
+        model: "fixture-runtime-model",
+        options: { effort: "max" as const },
+      };
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        runtimeMode: "approval-required",
+        modelSelection: selection,
+      });
+      assert.equal(harness.getLastCreateQueryInput()?.options.effort, "max");
+      assert.isFalse(yield* adapter.requiresModelSelectionRestart!(THREAD_ID, selection));
+      yield* adapter.sendTurn({ threadId: THREAD_ID, input: "go", modelSelection: selection });
+      assert.deepEqual(harness.query.applyFlagSettingsCalls, []);
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("verifies Auto against the dispatched extended variant before marking ready", () => {
+    const { query, layer } = makeClaudeModelCatalogHarness([
+      {
+        value: "claude-opus-4-6",
+        displayName: "Base fixture",
+        description: "Unqualified model",
+        supportsAutoMode: true,
+      },
+      {
+        value: "claude-opus-4-6[1m]",
+        displayName: "Extended fixture",
+        description: "Qualified model",
+        supportsAutoMode: false,
+      },
+    ]);
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const result = yield* adapter
+        .startSession({
+          threadId: THREAD_ID,
+          provider: "claudeAgent",
+          runtimeMode: "auto",
+          modelSelection: {
+            provider: "claudeAgent",
+            model: "claude-opus-4-6",
+            options: { autoCompactWindow: "400k" },
+          },
+        })
+        .pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.include(
+          providerValidationIssue(result.failure),
+          '"Extended fixture" does not support Auto mode',
+        );
+      }
+      assert.equal(query.closeCalls, 1);
+      assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(layer),
+    );
+  });
+
+  it.effect("keeps an idle predecessor when replacement window discovery fails", () => {
+    const harness = makeMultiQueryHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        runtimeMode: "approval-required",
+        modelSelection: { provider: "claudeAgent", model: "claude-sonnet-5" },
+      });
+      const result = yield* adapter.prepareSessionReplacement!({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        runtimeMode: "approval-required",
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "unadvertised-fixture-model",
+          options: { autoCompactWindow: "400k" },
+        },
+      }).pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
+      assert.lengthOf(harness.queries, 2);
+      assert.equal(harness.queries[0]?.closeCalls, 0);
+      assert.equal(harness.queries[1]?.closeCalls, 1);
+      assert.isTrue(yield* adapter.hasSession(THREAD_ID));
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect("keeps known Claude models usable when effort metadata cannot be read", () => {
+    const harness = makeHarness();
+    let discoveryCalls = 0;
+    Object.assign(harness.query, {
+      supportedModels: async (): Promise<ModelInfo[]> => {
+        discoveryCalls++;
+        throw new Error("SDK catalog unavailable");
+      },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: "claudeAgent",
+        runtimeMode: "approval-required",
+        modelSelection: {
+          provider: "claudeAgent",
+          model: "claude-sonnet-5",
+          options: { effort: "high" },
+        },
+      });
+      assert.equal(discoveryCalls, 1);
+      assert.equal(effortLevelFromOptions(harness.getLastCreateQueryInput()?.options), "high");
+      assert.isTrue(yield* adapter.hasSession(THREAD_ID));
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
+  it.effect(
+    "rejects an advertised incompatible Claude startup effort before publishing ready",
+    () => {
+      const harness = makeHarness();
+      setSupportedModels(harness.query, [
+        {
+          value: "claude-sonnet-5",
+          displayName: "Runtime Sonnet",
+          description: "Provider capability fixture",
+          supportedEffortLevels: [],
+        },
+      ]);
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const result = yield* adapter
+          .startSession({
+            threadId: THREAD_ID,
+            provider: "claudeAgent",
+            runtimeMode: "approval-required",
+            modelSelection: {
+              provider: "claudeAgent",
+              model: "claude-sonnet-5",
+              options: { effort: "high" },
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.include(providerValidationIssue(result.failure), 'does not support effort "high"');
+        }
+        assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+        assert.equal(harness.query.closeCalls, 1);
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
+  it.effect("rejects unsupported Claude effort before changing the live model or flags", () => {
     const harness = makeHarness();
     setSupportedModels(harness.query, [
       {
@@ -7241,10 +7486,11 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
         runtimeMode: "approval-required",
         modelSelection: {
           provider: "claudeAgent",
-          model: "claude-opus-4-6",
-          options: { effort: "high" },
+          model: "claude-sonnet-4-6",
         },
       });
+      const initialModelCalls = harness.query.setModelCalls.length;
+      const initialFlagCalls = harness.query.applyFlagSettingsCalls.length;
       const result = yield* adapter
         .sendTurn({
           threadId: THREAD_ID,
@@ -7260,7 +7506,8 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure")
         assert.include(providerValidationIssue(result.failure), 'does not support effort "high"');
-      assert.notDeepInclude(harness.query.applyFlagSettingsCalls, { effortLevel: "high" });
+      assert.lengthOf(harness.query.setModelCalls, initialModelCalls);
+      assert.lengthOf(harness.query.applyFlagSettingsCalls, initialFlagCalls);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
       Effect.provide(harness.layer),

@@ -487,13 +487,13 @@ const make = Effect.gen(function* () {
             ? withoutDiscoveryCwd(resolved)
             : resolved;
       const cacheKey = providerModelDiscoveryCacheKey(discoveryInput);
+      // The cached health version can change while the executable path stays
+      // the same. Keep unversioned persisted keys when the runtime is unknown.
       const runtimeVersion =
-        resolved.provider === "claudeAgent"
-          ? ((yield* providerHealth.getStatuses).find(
-              (status) =>
-                status.provider === "claudeAgent" && status.instanceId === resolved.instanceId,
-            )?.version ?? null)
-          : undefined;
+        (yield* providerHealth.getStatuses).find(
+          (status) =>
+            status.provider === resolved.provider && status.instanceId === resolved.instanceId,
+        )?.version ?? (resolved.provider === "claudeAgent" ? null : undefined);
       // OpenCode-family discovery shells out to the CLI, which reads its own
       // config file. Editing that file (for example renaming a model) changes
       // nothing else in the key, so fold in a fingerprint of the file the CLI

@@ -84,6 +84,47 @@ describe("ProviderCommandReactor", () => {
     },
   });
 
+  it("does not overwrite a later terminal projection when replaying turn start", async () => {
+    const harness = await createHarness({ startReactor: false });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    harness.setRuntimeSessionTurnState({
+      threadId,
+      status: "ready",
+      runtimeMode: "approval-required",
+    });
+    const now = Date.now();
+    const request = await dispatchHarnessUserTurn(harness, {
+      threadId,
+      commandId: "turn-start-delayed-worker",
+      messageId: "turn-start-delayed-message",
+      text: "hello",
+      createdAt: new Date(now).toISOString(),
+    });
+    const stop = await setHarnessSession(harness, {
+      threadId,
+      commandId: "turn-start-superseding-terminal",
+      status: "stopped",
+      at: new Date(now - 60_000).toISOString(),
+    });
+    expect(stop.sequence).toBeGreaterThan(request.sequence);
+
+    await harness.startReactor();
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+
+    const sessionEvents = await Effect.runPromise(
+      harness.engine
+        .readThreadEvents(threadId, stop.sequence, ["thread.session-set"])
+        .pipe(Stream.runCollect),
+    );
+    expect(
+      sessionEvents.some(
+        (event) =>
+          event.type === "thread.session-set" && event.payload.session.status === "starting",
+      ),
+    ).toBe(false);
+  });
+
   it("a fork mints fresh control state from the parent's live chat intent", async () => {
     const manager = new ComputerManager({ backend: new FakeComputerBackend() });
     const parentId = ThreadId.makeUnsafe("thread-1");

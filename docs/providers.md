@@ -701,7 +701,10 @@ Restart/resume preserves the conversation and Synara's cache observations and co
 cannot guarantee a cache hit. The existing large cold-context preflight still applies after
 resume. This behavior does not change SDK `snapshot` configuration: enabling prompt recording
 with appended system instructions can change instruction freshness on resume and needs separate
-validation. See the [implementation plan and evidence](claude-context-switch-plan.md).
+validation. For models discovered by the SDK, Synara resolves the runtime model ID before
+applying an explicit auto-compact window. The live session reuses its SDK capability catalog
+when deciding whether a selection requires a restart. See the
+[implementation plan and evidence](claude-context-switch-plan.md).
 
 ### Claude prompt caching and resumed sessions
 

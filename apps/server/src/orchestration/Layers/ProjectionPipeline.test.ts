@@ -4365,24 +4365,151 @@ it.effect("restores pending turn-start metadata across projection pipeline resta
   ),
 );
 
-const engineLayer = it.layer(
-  OrchestrationEngineLive.pipe(
-    Layer.provide(OrchestrationProjectionPipelineLive),
-    Layer.provide(OrchestrationProjectionSnapshotQueryLive),
-    Layer.provide(OrchestrationEventStoreLive),
-    Layer.provide(OrchestrationCommandReceiptRepositoryLive),
-    Layer.provideMerge(SqlitePersistenceMemory),
-    Layer.provideMerge(
-      ServerConfig.layerTest(process.cwd(), {
-        prefix: "synara-projection-pipeline-engine-dispatch-",
-      }),
-    ),
-    Layer.provideMerge(ServerSettingsService.layerTest()),
-    Layer.provideMerge(NodeServices.layer),
+const engineTestLayer = OrchestrationEngineLive.pipe(
+  Layer.provide(OrchestrationProjectionPipelineLive),
+  Layer.provide(OrchestrationProjectionSnapshotQueryLive),
+  Layer.provide(OrchestrationEventStoreLive),
+  Layer.provide(OrchestrationCommandReceiptRepositoryLive),
+  Layer.provideMerge(SqlitePersistenceMemory),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "synara-projection-pipeline-engine-dispatch-",
+    }),
+  ),
+  Layer.provideMerge(ServerSettingsService.layerTest()),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+it.effect("reconciles direct and queued starts after client skew or server clock rollback", () =>
+  Effect.gen(function* () {
+    const engine = yield* OrchestrationEngineService;
+    const snapshotQuery = yield* ProjectionSnapshotQuery;
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    const futureClientTime = new Date(now + 24 * 60 * 60_000).toISOString();
+    const projectId = ProjectId.makeUnsafe("project-skewed-start-clock");
+    const modelSelection = { provider: "codex", model: "gpt-5-codex" } as const;
+
+    yield* engine.dispatch({
+      type: "project.create",
+      commandId: CommandId.makeUnsafe("cmd-skewed-start-project"),
+      projectId,
+      title: "Start clock fixture",
+      workspaceRoot: "/tmp/project-skewed-start-clock",
+      defaultModelSelection: modelSelection,
+      createdAt,
+    });
+
+    for (const [path, priorStatus] of [
+      ["direct", null],
+      ["queued", null],
+      ["direct", "stopped"],
+      ["queued", "interrupted"],
+      ["direct", "error"],
+    ] as const) {
+      const fixture = `${path}-${priorStatus ?? "new"}`;
+      const threadId = ThreadId.makeUnsafe(`thread-skewed-start-${fixture}`);
+      const commandId = CommandId.makeUnsafe(`cmd-skewed-start-${fixture}`);
+      const messageId = MessageId.makeUnsafe(`message-skewed-start-${fixture}`);
+      const options = {
+        threadId,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      yield* engine.dispatch({
+        ...options,
+        type: "thread.create",
+        commandId: CommandId.makeUnsafe(`cmd-skewed-start-thread-${fixture}`),
+        projectId,
+        title: "Pending start",
+        modelSelection,
+        branch: null,
+        worktreePath: null,
+        createdAt,
+      });
+      if (priorStatus !== null) {
+        // The clock used for this terminal event was corrected backwards before the next dispatch.
+        const terminalAt = new Date(now + 60 * 60_000).toISOString();
+        yield* engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.makeUnsafe(`cmd-skewed-start-terminal-${fixture}`),
+          threadId,
+          session: {
+            threadId,
+            status: priorStatus,
+            providerName: "codex",
+            providerInstanceId: "codex",
+            runtimeMode: options.runtimeMode,
+            activeTurnId: null,
+            lastError: priorStatus === "error" ? "Previous turn failed" : null,
+            updatedAt: terminalAt,
+          },
+          createdAt: terminalAt,
+        });
+      }
+      const beforeStart = yield* engine.getReadModel();
+      const command =
+        path === "direct"
+          ? {
+              ...options,
+              type: "thread.turn.start" as const,
+              commandId,
+              message: { messageId, role: "user" as const, text: "hello", attachments: [] },
+              createdAt: futureClientTime,
+            }
+          : {
+              ...options,
+              type: "thread.turn.dispatch-queued" as const,
+              commandId,
+              messageId,
+              createdAt: futureClientTime,
+            };
+      const first = yield* engine.dispatch(command);
+      assert.deepEqual(yield* engine.dispatch(command), first);
+
+      const journal = yield* Stream.runCollect(
+        engine.readThreadEvents(threadId, 0, ["thread.turn-start-requested"]),
+      );
+      const event = Array.from(journal)[0];
+      assert.strictEqual(event?.type, "thread.turn-start-requested");
+      if (event?.type !== "thread.turn-start-requested") continue;
+      assert.strictEqual(event.occurredAt, futureClientTime);
+      assert.strictEqual(event.payload.createdAt, futureClientTime);
+
+      const stored = Option.getOrThrow(yield* snapshotQuery.getThreadShellById(threadId));
+      const { observedAt, ...legacyPayload } = event.payload;
+      const replayed = (yield* projectEvent(beforeStart, event)).threads.find(
+        (thread) => thread.id === threadId,
+      );
+      assert.strictEqual(stored.session?.status, "starting");
+      assert.strictEqual(stored.session?.updatedAt, stored.updatedAt);
+      assert.strictEqual(stored.updatedAt, observedAt);
+      assert.strictEqual(replayed?.session?.status, "starting");
+      assert.strictEqual(replayed?.session?.updatedAt, stored.updatedAt);
+      assert.strictEqual(replayed?.updatedAt, stored.updatedAt);
+      const legacy = (yield* projectEvent(beforeStart, {
+        ...event,
+        occurredAt: createdAt,
+        payload: { ...legacyPayload, createdAt },
+      })).threads.find((thread) => thread.id === threadId);
+      assert.strictEqual(legacy?.session?.status, "starting");
+      assert.strictEqual(legacy?.session?.updatedAt, createdAt);
+      assert.isBelow(Date.parse(stored.updatedAt), Date.parse(futureClientTime));
+      assert.include(
+        yield* snapshotQuery.listStaleInFlightThreadIds({
+          updatedBefore: new Date(now + 11 * 60_000).toISOString(),
+          limit: 10,
+        }),
+        threadId,
+      );
+    }
+  }).pipe(
+    Effect.provide(OrchestrationProjectionSnapshotQueryLive),
+    Effect.provide(engineTestLayer),
   ),
 );
 
-engineLayer("OrchestrationProjectionPipeline via engine dispatch", (it) => {
+it.layer(engineTestLayer)("OrchestrationProjectionPipeline via engine dispatch", (it) => {
   it.effect("projects dispatched engine events immediately", () =>
     Effect.gen(function* () {
       const engine = yield* OrchestrationEngineService;

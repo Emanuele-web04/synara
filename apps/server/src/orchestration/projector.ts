@@ -1017,6 +1017,7 @@ export function projectEvent(
             projectedModelSelection !== thread.modelSelection
               ? { modelSelection: projectedModelSelection }
               : {};
+          const observedAt = payload.observedAt ?? payload.createdAt;
           const turnStartSession = deriveTurnStartSession({
             threadId: thread.id,
             currentSession: thread.session,
@@ -1026,7 +1027,7 @@ export function projectEvent(
               thread.session?.providerInstanceId ??
               projectedModelSelection.provider,
             requestedRuntimeMode: payload.runtimeMode,
-            requestedAt: payload.createdAt,
+            observedAt,
           });
           return {
             ...nextBase,
@@ -1036,7 +1037,7 @@ export function projectEvent(
               runtimeMode: payload.runtimeMode,
               interactionMode: payload.interactionMode,
               ...(isSidechatThread(thread) ? { sidechatLastActivityAt: payload.createdAt } : {}),
-              updatedAt: payload.createdAt,
+              updatedAt: observedAt,
             }),
           };
         }),
