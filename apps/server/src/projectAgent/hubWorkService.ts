@@ -81,6 +81,11 @@ export interface HubWorkService {
     projectId: ProjectId,
   ) => Effect.Effect<HubWorkRecord | null, ProjectAgentServiceError>;
   readonly reconcile: (projectId: ProjectId) => Effect.Effect<void, ProjectAgentServiceError>;
+  /**
+   * Reserves the worker's slot for a follow-up turn. `null` means no reservation is needed:
+   * the thread is not a Hub worker, or a live worker's slot is still held by a follow-up
+   * admitted just before.
+   */
   readonly admitFollowup: (input: {
     readonly threadId: ThreadId;
     readonly commandId: string;
@@ -457,6 +462,19 @@ export function makeHubWorkService(dependencies: HubWorkDependencies): HubWorkSe
         if (!admitted) {
           const current = yield* repository.get(record.id).pipe(Effect.mapError(serviceError));
           if (current?.admissionCommandId === input.commandId) return current;
+          // A follow-up admitted moments ago is still pending on a worker that was already live
+          // and holding its slot. More context for that running task rides the same slot (it
+          // steers or queues behind it) instead of failing as if every slot were busy. Only a
+          // slot held before that admission qualifies: restoring a failed admission then keeps
+          // the slot, so this turn is never left running unaccounted.
+          if (
+            current?.state === "starting" &&
+            current.slotHeld &&
+            current.admissionPreviousSlotHeld &&
+            current.admissionCommandId !== null &&
+            current.workerThreadId === input.threadId
+          )
+            return null;
           return yield* Effect.fail(
             fail("All hub worker slots are busy. Try again when a worker finishes.", "limit"),
           );

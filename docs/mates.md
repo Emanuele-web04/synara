@@ -104,6 +104,13 @@ A window closed on the Mates page reopens there, on the same mate.
    task in another mate's project it is reminded to hand that work over unless you asked it to
    do it itself.
 4. Mate chats are read-only: edits happen in tasks, which run in their own worktree.
+   Writing to a mate while it works steers its running turn (where the provider cannot steer
+   natively, that turn stops and continues with your message). When you add
+   details for a task that is still running, the mate sends them to that task: they join the
+   task's running turn where its provider steers natively (Codex, Claude) and otherwise arrive
+   right after that turn. Either way the task keeps its slot, with no new task, even when every
+   slot is busy. For work handed to another mate, the addition goes to that mate, which passes
+   it on to its task the same way.
 5. When the work settles, the mate that asked gets a report and gives you one recap. Work a mate
    handed on is part of its own: it reports back to that mate first, so the asker hears the end
    of the chain. Settings → Mates → Recap chooses one recap per request (default) or one line

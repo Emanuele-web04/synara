@@ -469,12 +469,11 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
         const replay = yield* h.service.admitFollowup(command);
         assert.equal(replay?.revision, admission?.revision);
         assert.equal(replay?.admittedAt, admission?.admittedAt);
-        assert.equal(
-          Exit.isFailure(
-            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "another" })),
-          ),
-          true,
-        );
+        // More context for the live task rides the slot the pending admission holds.
+        assert.equal(yield* h.service.admitFollowup({ ...command, commandId: "another" }), null);
+        const pending = yield* h.repository.get(claimed!.id);
+        assert.equal(pending?.admissionCommandId, "followup-command");
+        assert.equal(pending?.revision, admission?.revision);
         yield* h.service.recoverFollowupAdmissions(h.projectId);
         const restored = yield* h.repository.get(claimed!.id);
         assert.equal(restored?.state, "working");
@@ -484,6 +483,13 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
           ...command,
           commandId: "idle-command",
         });
+        // An idle task's admission reserved a fresh slot: a second start must not share it.
+        assert.equal(
+          Exit.isFailure(
+            yield* Effect.exit(h.service.admitFollowup({ ...command, commandId: "idle-another" })),
+          ),
+          true,
+        );
         yield* h.service.updateProgress({
           callerThreadId: h.workerId,
           workItemId: claimed!.id,
@@ -626,6 +632,46 @@ tests("Hub work provenance, ownership and lifecycle", (it) => {
       assert.equal(settled?.state, "idle");
       assert.isNotNull(yield* h.service.claimNext(h.projectId));
     }),
+  );
+
+  it.effect(
+    "steers more context into a live task at full capacity without taking another slot",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness("live-steer-saturated");
+        yield* h.service.submit(h.input);
+        // The Hub's only slot runs the first task; the second waits for it.
+        const claimed = yield* h.service.claimNext(h.projectId);
+        yield* h.service.attachWorker({ workItemId: claimed!.id, workerThreadId: h.workerId });
+        const first = yield* h.service.admitFollowup({
+          threadId: h.workerId,
+          commandId: "steer:first",
+          messageId: "steer:first:message",
+        });
+        assert.equal(first?.state, "starting");
+        // A second addition before the scan settles the first rides the same slot.
+        const second = yield* h.service.admitFollowup({
+          threadId: h.workerId,
+          commandId: "steer:second",
+          messageId: "steer:second:message",
+        });
+        assert.isNull(second);
+        const items = yield* h.repository.list(h.projectId);
+        assert.equal(items.filter((item) => item.slotHeld).length, 1);
+        assert.equal(items.find((item) => item.id !== claimed!.id)?.state, "queued");
+        assert.isNull(yield* h.service.claimNext(h.projectId));
+        // The first send never committed: restoring it keeps the live task's slot.
+        yield* h.service.releaseFailedFollowup({
+          workItemId: claimed!.id,
+          commandId: "steer:first",
+          admittedAt: first!.admittedAt,
+          expectedRevision: first!.revision,
+        });
+        const restored = yield* h.repository.get(claimed!.id);
+        assert.equal(restored?.state, "working");
+        assert.equal(restored?.slotHeld, true);
+        assert.isNull(yield* h.service.claimNext(h.projectId));
+      }),
   );
 
   it.effect("does not roll back another admission when the command identity differs", () =>

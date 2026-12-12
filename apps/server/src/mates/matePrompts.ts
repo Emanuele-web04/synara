@@ -440,6 +440,9 @@ export function renderMateContextSection(input: {
   lines.push(
     "- A step that builds on an earlier task starts from that task's branch: pass it as baseRef to synara_create_threads, and name the branch in any brief you delegate.",
   );
+  lines.push(
+    '- When the user adds details, a correction or context for a task of yours that is still running (Workers lists it with its thread), send it to that task with synara_send_message, mode left out: Synara adds it to the running turn where the provider allows it, otherwise right after that turn, with no new task or slot. Do not start a second task or stop the running one for it; pass mode "steer" only when the user wants that task stopped and redirected now. For work you handed to another mate that is still running, hand the addition to the same mate and say it adds to its running work.',
+  );
   if (mate.kind === "main") {
     lines.push(
       "- You route: when the user names a mate, or a mate's role or scope fits the work, hand it to that mate with synara_mate_delegate — do not start that work as your own task. Start tasks yourself (synara_create_threads) only when no mate fits. For work in steps across mates, delegate the first step now and the next one when its report arrives.",
