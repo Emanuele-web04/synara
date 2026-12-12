@@ -103,10 +103,12 @@ export class FakeBrowser {
   /** Tabs a handoff released: the worker still refuses CDP on them. */
   readonly handedOff = new Set<number>();
   readonly downloadsArmed = new Set<number>();
+  /** What the page's file input holds after an attach. */
+  attachedFiles: string[] = [];
   /** Requests the tab made, as the worker would summarise them. */
   readonly requests: Array<Record<string, unknown>> = [];
   /** When set, the next trusted click produces this download, as a real page would. */
-  autoDownload: { name: string; path: string } | undefined;
+  autoDownload: { name: string; path: string; bytes?: number } | undefined;
   readonly overlayShown = new Set<number>();
   token: string | undefined;
   authenticated = false;
@@ -335,8 +337,20 @@ export class FakeBrowser {
           );
           // The controller polls `document.readyState` while waiting for a load.
           if (expression.trim() === "document.readyState") return { result: { value: "complete" } };
+          // A file input is resolved to an object id, then read back.
+          if (expression.includes("return element;")) return { result: { objectId: "element-1" } };
+          if (expression.includes("Array.from(element.files"))
+            return { result: { value: { names: this.attachedFiles } } };
           return { result: { value: PAGE } };
         }
+        if (cdp === "Page.setFileInputFiles") {
+          const files = (params.params as { files?: unknown } | undefined)?.files;
+          this.attachedFiles = Array.isArray(files)
+            ? files.map((file) => String(file).split("/").pop() ?? "")
+            : [];
+          return {};
+        }
+        if (cdp === "Runtime.releaseObject") return {};
         if (
           cdp === "Input.dispatchMouseEvent" &&
           cdpParams.type === "mouseReleased" &&

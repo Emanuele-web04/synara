@@ -525,7 +525,7 @@ describe("file input and downloads", () => {
       const file = Path.join(workspace, "downloads", "report.csv");
       FS.mkdirSync(Path.dirname(file), { recursive: true });
       FS.writeFileSync(file, "a,b");
-      browser.autoDownload = { name: "report.csv", path: file };
+      browser.autoDownload = { name: "report.csv", path: file, bytes: 3 };
       const clicked = await controller.click(
         { tabId: opened.tabId, selector: "#next" },
         { threadId: "thread-1", workspaceRoot: workspace },

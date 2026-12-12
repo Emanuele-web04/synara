@@ -59,9 +59,10 @@ export const PARITY_FLOWS: readonly ParityFlow[] = [
       { op: "open", intent: "open a browser-owned tab", inApp: "browser_open" },
       { op: "read", intent: "read the page it landed on", inApp: "browser_run" },
     ],
-    cdp: ["Page.navigate", "Runtime.evaluate"],
+    cdp: ["Runtime.evaluate"],
     differences: [
       "The extension pairs a person's Chrome over a loopback socket; the in-app browser needs no pairing because the app owns the window.",
+      "A fresh extension tab is created at its URL (`tabs.create` then attach), so it issues no `Page.navigate`; the in-app adapter navigates a window it already has.",
     ],
   },
   {

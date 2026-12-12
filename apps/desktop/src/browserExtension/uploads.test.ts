@@ -49,7 +49,7 @@ describe("resolveGrantedUploads", () => {
       /outside this thread's workspace/,
     );
     await expect(resolveGrantedUploads(root, ["../elsewhere/secret.txt"])).rejects.toThrow(
-      /not in this thread's workspace/,
+      /outside this thread's workspace/,
     );
   });
 
