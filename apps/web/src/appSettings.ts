@@ -1254,9 +1254,12 @@ export function resolveNewChatDefault(settings: NewChatDefaultSettings): NewChat
   return resolved;
 }
 
-/** A new-chat default pinned to `provider` on its default account, for explicit provider picks. */
-export function newChatDefaultForProvider(provider: ProviderKind): NewChatDefault {
-  return internNewChatDefault(provider, null);
+/** Keep explicit choices even while the account is absent from the settings list. */
+export function newChatDefaultForProvider(
+  provider: ProviderKind,
+  instanceId?: ProviderInstanceId,
+): NewChatDefault {
+  return internNewChatDefault(provider, isProviderInstanceId(instanceId) ? instanceId : null);
 }
 
 /**

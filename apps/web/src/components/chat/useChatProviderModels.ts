@@ -84,6 +84,12 @@ export function useChatProviderModels({
     : null;
   const threadProvider =
     activeThread?.modelSelection.provider ?? activeProject?.defaultModelSelection?.provider ?? null;
+  const threadInstanceId =
+    activeThread?.modelSelection.instanceId ??
+    (activeProject?.defaultModelSelection?.provider === threadProvider
+      ? activeProject.defaultModelSelection.instanceId
+      : undefined);
+  const explicitProvider = selectedProviderByThreadId ?? (threadInstanceId ? threadProvider : null);
   const hasThreadStarted = Boolean(
     activeThread &&
     (activeThread.latestTurn !== null ||
@@ -134,7 +140,7 @@ export function useChatProviderModels({
       handoffProvider ??
       boundProvider ??
       resolveUnsentComposerProvider({
-        explicitProvider: selectedProviderByThreadId,
+        explicitProvider,
         threadProvider,
         defaultProvider: newChatDefault.defaultProvider,
         statuses: providerStatusesReconciled ? localProviderStatuses : EMPTY_PROVIDER_STATUSES,
@@ -146,7 +152,7 @@ export function useChatProviderModels({
       handoffProvider,
       localProviderStatuses,
       providerStatusesReconciled,
-      selectedProviderByThreadId,
+      explicitProvider,
       newChatDefault.defaultProvider,
       settings.hiddenProviders,
       settings.providerOrder,
@@ -157,39 +163,21 @@ export function useChatProviderModels({
     !handoffAccountPending && activeThread?.session?.provider === selectedProvider
       ? activeThread.session.providerInstanceId
       : undefined;
-  let candidateInstanceId: ProviderInstanceId | undefined =
-    selectedProviderByThreadId === selectedProvider
-      ? (selectedProviderInstanceIdByThreadId ?? undefined)
-      : undefined;
-  const draftSelection = candidateInstanceId
-    ? composerDraft.modelSelectionByProvider[candidateInstanceId]
+  const draftInstanceId =
+    selectedProviderByThreadId === selectedProvider ? selectedProviderInstanceIdByThreadId : null;
+  const draftSelection = draftInstanceId
+    ? composerDraft.modelSelectionByProvider[draftInstanceId]
     : undefined;
-  if (draftSelection?.provider === selectedProvider && draftSelection.instanceId) {
-    candidateInstanceId = draftSelection.instanceId;
-  }
-  if (
-    !candidateInstanceId &&
-    activeThread?.modelSelection.provider === selectedProvider &&
-    activeThread.modelSelection.instanceId
-  ) {
-    candidateInstanceId = activeThread.modelSelection.instanceId;
-  }
-  if (
-    !candidateInstanceId &&
-    activeProject?.defaultModelSelection?.provider === selectedProvider &&
-    activeProject.defaultModelSelection.instanceId
-  ) {
-    candidateInstanceId = activeProject.defaultModelSelection.instanceId;
-  }
-  const configuredInstanceId = resolveSelectableProviderInstanceId(
-    settings,
-    selectedProvider,
-    candidateInstanceId,
-  );
-  // An explicit enabled choice can report its own setup error; only implicit
-  // selection may switch to a healthy sibling.
+  // Legacy drafts can have only a provider key. An account pick, including the
+  // default account, must reach the send check even when it is no longer listed.
+  const pinnedInstanceId = draftSelection
+    ? draftSelection.instanceId
+    : (draftInstanceId ?? (threadProvider === selectedProvider ? threadInstanceId : undefined));
+  const configuredInstanceId =
+    pinnedInstanceId ??
+    resolveSelectableProviderInstanceId(settings, selectedProvider, draftInstanceId);
   const usableFallback =
-    providerStatusesReconciled && candidateInstanceId !== configuredInstanceId
+    providerStatusesReconciled && !pinnedInstanceId
       ? findUsableProviderStatus(
           localProviderStatuses,
           selectedProvider,
