@@ -63,6 +63,19 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * Whether a browser call has to wait for the previous one inside a program. The
+ * in-app browser is reached through a script, so every one of its calls stays in
+ * the input queue: a read can refresh refs or capture the result of a preceding
+ * click. The Synara Browser family names one operation per call, so its read-only
+ * operations are independent reads.
+ */
+export function browserCallControlsInput(name: string, tool: ToolEntry | undefined): boolean {
+  if (tool === undefined || tool.requiredCapability !== "browser:control") return false;
+  if (name.startsWith("browser_")) return true;
+  return tool.definition.annotations?.readOnlyHint !== true;
+}
+
 function invalidRequestResponse(
   status: number,
   message: string,
@@ -304,13 +317,11 @@ export function makeAgentGatewayMcpTransport(input: {
             const toolCalls: Array<{ tool: string; status: "failed" | "completed" }> = [];
             let stopped = false;
             const controlsInput = (name: string) => {
-              const capability = toolsByName.get(name)?.requiredCapability;
-              // Browser reads can refresh refs or capture the result of a preceding click.
-              // Leave independent reads, including the E2E guide, outside the input queue.
+              const tool = toolsByName.get(name);
               return (
                 input.isComputerToolName?.(name) === true ||
-                capability === "device:control" ||
-                (capability === "browser:control" && name.startsWith("browser_"))
+                tool?.requiredCapability === "device:control" ||
+                browserCallControlsInput(name, tool)
               );
             };
             const ordered = (name: string) =>
