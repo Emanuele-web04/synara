@@ -385,6 +385,19 @@
   }
 }
 
+/* The toast countdown ring drains over the toast's visible lifetime. The toast's
+   timer pauses and resumes it through `animation-play-state`, so the ring and the
+   dismissal can never disagree. */
+@keyframes toast-countdown {
+  from {
+    stroke-dashoffset: 0;
+  }
+
+  to {
+    stroke-dashoffset: 100;
+  }
+}
+
 /* Fast opacity-only entry for chat pane swaps. Avoid vertical motion because the
    empty landing can re-render in place when switching Home -> project. */
 @keyframes chat-pane-enter {
