@@ -14,8 +14,7 @@ import { IconButton } from "../ui/icon-button";
 import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactShare } from "./ArtifactShare";
-import { latestArtifact } from "./artifactPane";
-import { MakeArtifactButton } from "./MakeArtifactButton";
+import { artifactPageKey, latestArtifact } from "./artifactPane";
 import { useArtifactPage } from "./useArtifactPage";
 
 export default function ArtifactDockPane({
@@ -41,7 +40,7 @@ export default function ArtifactDockPane({
     );
   return (
     <ArtifactDocument
-      key={`${config.artifacts?.scope}:${site.visualId}:${config.artifacts?.access}`}
+      key={`${config.artifacts?.scope}:${artifactPageKey(site)}:${config.artifacts?.access}`}
       {...{ site, threadId, artifactId, onClose }}
     />
   );
@@ -63,7 +62,7 @@ function ArtifactDocument({
   const [commenting, setCommenting] = useState(false);
   const [generation, setGeneration] = useState(0);
   const page = useArtifactPage(threadId, artifactId, site);
-  const { target, preview, local, granted, scope, signedIn } = page;
+  const { target, preview, local, granted, signedIn } = page;
   const html = preview.data;
   const editable = granted && !local;
   const locked = !local && !signedIn;
@@ -114,18 +113,7 @@ function ArtifactDocument({
                 )}
               </>
             )}
-            {local ? (
-              <MakeArtifactButton page={page} />
-            ) : (
-              signedIn && (
-                <ArtifactShare
-                  granted={granted}
-                  scope={scope}
-                  target={target}
-                  canPublish={editable && !!html}
-                />
-              )
-            )}
+            <ArtifactShare page={page} />
           </>
         }
       />

@@ -10,6 +10,7 @@ export function TurnPreviewCard({
   canvasId,
   note,
   className,
+  footerClassName,
 }: {
   preview: ReactNode;
   title: string;
@@ -19,6 +20,7 @@ export function TurnPreviewCard({
   canvasId?: string;
   note?: ReactNode;
   className?: string;
+  footerClassName?: string;
 }) {
   return (
     <div
@@ -29,7 +31,12 @@ export function TurnPreviewCard({
       data-canvas-turn-card={canvasId}
     >
       {preview}
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-t border-border ps-3 pe-1.5 transition-colors group-hover/turn-card:bg-[var(--color-background-button-secondary-hover)]">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-1.5 border-t border-border ps-3 pe-1.5 transition-colors group-hover/turn-card:bg-[var(--color-background-button-secondary-hover)]",
+          footerClassName,
+        )}
+      >
         <div className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-ui-sm leading-tight font-medium text-foreground">

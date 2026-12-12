@@ -42,6 +42,12 @@ export function latestArtifact(state: AppState, threadId: ThreadId, artifactId: 
   return index.sites.get(artifactId) ?? null;
 }
 
+// A conversion copies the same local page. Keep its confirmation open across
+// that one transition, but dismiss it on edits or an account change.
+export function artifactPageKey(site: InlineVisualActivityPayload) {
+  return site.format === "website" || site.converted ? site.artifactId : site.visualId;
+}
+
 export function openArtifactPane(threadId: ThreadId, artifactId: string) {
   useRightDockStore.getState().openPane(threadId, { kind: "artifact", artifactId });
 }

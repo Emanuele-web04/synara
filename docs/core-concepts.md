@@ -310,11 +310,14 @@ agent can show a self-contained HTML page with `synara_show_visual` and
 `website=local`, then retrieve that copy with `synara_read_website`. Ordinary
 inline charts and workspace files keep their normal behavior.
 
-**Make artifact** copies the selected local page into a private Synara Artifact
-with Alto. You can also ask “Turn this website into an artifact so I can publish
-it.” A provider can pass the local page’s ID to `synara_write_artifact` as
+**Make public** opens a sharing confirmation for Alto subscribers. Synara
+creates a private Artifact from the selected local page. Only **Publish page**
+uploads it. Closing the confirmation leaves the draft private. You can also
+ask “Turn this website into an artifact so I can publish it.” A provider can
+pass the local page’s ID to `synara_write_artifact` as
 `localVisualId`. Conversion preserves the original and never publishes. Without
-Alto, the card offers **Keep local** and **Upgrade to Alto**. An explicit
+Alto, **Make public** opens a dialog with **Keep local** and **Upgrade to Alto**.
+Neither action converts the page or uploads its contents. An explicit
 request to share without Alto can show the same local-only explanation with
 `website=share`.
 

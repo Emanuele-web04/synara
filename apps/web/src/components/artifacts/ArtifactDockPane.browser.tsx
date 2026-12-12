@@ -10,7 +10,7 @@ import {
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { useStore } from "~/store";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -27,7 +27,8 @@ vi.mock("~/lib/hosts/workspacePresentation", async (original) => ({
   ...(await original<typeof import("~/lib/hosts/workspacePresentation")>()),
   isDesktopPresentation: true,
 }));
-vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => () => {} }));
+const openPlan = vi.hoisted(() => vi.fn());
+vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => openPlan }));
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("~/nativeApi", async (original) => ({
   ...(await original<typeof import("~/nativeApi")>()),
@@ -60,6 +61,7 @@ const activity: OrchestrationThreadActivity = {
   },
 };
 beforeEach(() => {
+  openPlan.mockReset();
   rpc.mockReset().mockImplementation(async (request: ArtifactRequest) => {
     if (request.action === "preview" || request.action === "export")
       return {
@@ -67,7 +69,9 @@ beforeEach(() => {
       };
     return {
       publication:
-        request.action === "publish" ? { url: "https://site.example/report", revision } : null,
+        request.action === "publish"
+          ? { url: "https://site.example/report", revision: request.revision }
+          : null,
     };
   });
   useStore.setState({
@@ -176,14 +180,51 @@ async function mountCard(granted: boolean, shareRequested = false) {
   await expect.element(page.getByText("HTML · Local")).toBeVisible();
   await expect.poll(() => document.querySelector("iframe")?.srcdoc).toContain("My local page");
 }
-it("keeps Open free and explains Alto only when asked to convert a local website", async () => {
+it("keeps Open free and dismisses the publishing dialog without sharing the website", async () => {
   await mountCard(false);
   expect(document.body.textContent).not.toContain("Upgrade to Alto");
   await page.getByRole("button", { name: "Open", exact: true }).click();
   expect(selectRightDockState(threadId)(useRightDockStore.getState()).open).toBe(true);
-  await page.getByRole("button", { name: "Make artifact" }).click();
-  await expect.element(page.getByText("Publish with Synara Alto")).toBeVisible();
-  await page.getByRole("button", { name: "Keep local" }).click();
+  await page.getByRole("button", { name: "Make public" }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish with Synara Alto" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByTestId("artifact-website-hero")).toBeVisible();
+  await expect.element(dialog).toHaveTextContent("Your website is saved locally.");
+  expect(dialog.element().querySelector("iframe")).toBeNull();
+  await dialog.getByRole("button", { name: "Keep local" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(page.getByText("HTML · Local")).toBeVisible();
+  expect(openPlan).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalled();
+});
+it("only opens the plan screen after an explicit upgrade click", async () => {
+  await mountCard(false);
+  const trigger = page.getByRole("button", { name: "Make public" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Publish with Synara Alto" });
+  await expect.element(dialog).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(openPlan).not.toHaveBeenCalled();
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Upgrade to Alto" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(openPlan).toHaveBeenCalledTimes(1);
+  expect(rpc).not.toHaveBeenCalled();
+});
+it("shows the same dismissible publishing dialog in a signed-out local dock", async () => {
+  const local = {
+    ...activity,
+    payload: { ...(activity.payload as Record<string, string>), format: "website" },
+  };
+  useStore.setState({ activityByThreadId: { [threadId]: { art: local } } });
+  await mount(false);
+  await page.getByRole("button", { name: "Make public" }).click();
+  const dialog = page.getByRole("dialog", { name: "Publish with Synara Alto" });
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(openPlan).not.toHaveBeenCalled();
   expect(rpc).not.toHaveBeenCalled();
 });
 it("shows a local-only message after an explicit sharing request without Alto", async () => {
@@ -193,19 +234,34 @@ it("shows a local-only message after an explicit sharing request without Alto", 
 });
 it("converts in place and shows published status only after Publish page", async () => {
   await mountCard(true);
-  await page.getByRole("button", { name: "Make artifact" }).click();
+  await page.getByRole("button", { name: "Make public" }).click();
   expect(rpc).toHaveBeenCalledExactlyOnceWith({
     threadId,
     artifactId,
     revision,
     action: "convert",
   });
-  useStore.setState({ activityByThreadId: { [threadId]: { art: activity } } });
+  const convertedRevision = "vis_" + "2".repeat(32);
+  const converted = {
+    ...activity,
+    payload: {
+      ...(activity.payload as Record<string, string>),
+      converted: true,
+      visualId: convertedRevision,
+    },
+  };
+  useStore.setState({ activityByThreadId: { [threadId]: { art: converted } } });
   await expect.element(page.getByText("Artifact · Private")).toBeVisible();
-  await page.getByRole("button", { name: "Share" }).click();
+  await expect.element(page.getByRole("button", { name: "Publish page" })).toBeVisible();
   expect(rpc.mock.calls.some(([r]) => r.action === "publish")).toBe(false);
   await page.getByRole("button", { name: "Publish page" }).click();
   await expect.element(page.getByText("Artifact · Published")).toBeVisible();
+  expect(rpc).toHaveBeenCalledWith({
+    threadId,
+    artifactId,
+    revision: convertedRevision,
+    action: "publish",
+  });
   await page.getByRole("button", { name: "Revoke link" }).click();
   await expect.element(page.getByText("Artifact · Private")).toBeVisible();
 });

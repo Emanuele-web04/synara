@@ -8,8 +8,7 @@ import { HtmlFilePreview } from "../HtmlFilePreview";
 import { TurnPreviewCard } from "../chat/TurnPreviewCard";
 import { Button } from "../ui/button";
 import { ArtifactShare, useArtifactPublication } from "./ArtifactShare";
-import { latestArtifact, openArtifactPane } from "./artifactPane";
-import { MakeArtifactButton } from "./MakeArtifactButton";
+import { artifactPageKey, latestArtifact, openArtifactPane } from "./artifactPane";
 import { useArtifactPage } from "./useArtifactPage";
 
 export function ArtifactTurnCard({
@@ -55,7 +54,8 @@ export function ArtifactTurnCard({
     <TurnPreviewCard
       title={site.title}
       summary={summary}
-      className="max-w-[360px]"
+      className="max-w-[360px] rounded-[13px] shadow-xs"
+      footerClassName="h-auto min-h-14 py-2.5 pe-2.5 ps-3.5"
       note={
         local &&
         site.shareRequested &&
@@ -67,7 +67,7 @@ export function ArtifactTurnCard({
         )
       }
       preview={
-        <div ref={host} className="relative aspect-[2/1] overflow-hidden bg-muted/40">
+        <div ref={host} className="relative aspect-[358/173] overflow-hidden bg-muted/40">
           {visible && preview.data && isDesktopPresentation ? (
             <div
               inert
@@ -98,19 +98,7 @@ export function ArtifactTurnCard({
       <Button size="xs" variant="ghost" onClick={open}>
         {t("workspace:artifactOpen")}
       </Button>
-      {local ? (
-        <MakeArtifactButton page={page} />
-      ) : (
-        signedIn && (
-          <ArtifactShare
-            key={scope + target.revision}
-            granted={granted}
-            scope={scope}
-            target={target}
-            canPublish={granted && !!preview.data}
-          />
-        )
-      )}
+      <ArtifactShare key={`${scope}:${artifactPageKey(site)}`} page={page} />
     </TurnPreviewCard>
   );
 }

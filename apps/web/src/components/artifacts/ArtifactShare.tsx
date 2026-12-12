@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "~/i18n";
 import { ensureNativeApi } from "~/nativeApi";
-import { LinkIcon } from "~/lib/icons";
+import { GlobeIcon, LinkIcon } from "~/lib/icons";
 import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
 import {
@@ -13,6 +13,8 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../ui/popover";
+import type { ArtifactPage } from "./useArtifactPage";
+import { ArtifactUpgradeDialog } from "./ArtifactUpgradeDialog";
 
 export function useArtifactPublication(
   scope: string,
@@ -36,21 +38,25 @@ export function useArtifactPublication(
   return { queryKey, request, status };
 }
 
-export function ArtifactShare({
-  granted,
-  scope,
-  target,
-  canPublish,
-}: {
-  scope: string;
-  target: Omit<ArtifactRequest, "action">;
-  canPublish: boolean;
-  granted: boolean;
-}) {
+export function ArtifactShare({ page }: { page: ArtifactPage }) {
+  if (page.local && !page.granted) return <ArtifactUpgradeDialog disabled={!page.ready} />;
+  if (!page.signedIn) return null;
+  return <PublishPopover page={page} />;
+}
+
+function PublishPopover({ page }: { page: ArtifactPage }) {
+  const { scope, target, local, granted, preview } = page;
+  const canPublish = granted && !local && !!preview.data;
   const { t } = useTranslation();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
-  const { queryKey, request, status } = useArtifactPublication(scope, target, open);
+  const { queryKey, request, status } = useArtifactPublication(scope, target, open && !local);
+  // This only creates a private copy. Wait for the converted revision to
+  // arrive in the thread and render before enabling the separate upload.
+  const convert = useMutation({
+    mutationFn: () => ensureNativeApi().orchestration.artifact({ ...target, action: "convert" }),
+    retry: false,
+  });
   const update = useMutation({
     mutationFn: (action: "publish" | "revoke") => request(action),
     onMutate: () => client.cancelQueries({ queryKey }),
@@ -60,10 +66,19 @@ export function ArtifactShare({
   const published = status.data?.publication;
   const busy = update.isPending || status.isFetching;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="xs" variant="outline" />}>
-        <LinkIcon className="size-3.5" />
-        {t("workspace:artifactShare")}
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && local && !convert.isPending) convert.mutate();
+      }}
+    >
+      <PopoverTrigger
+        disabled={local && !preview.data}
+        render={<Button size="xs" variant="outline" />}
+      >
+        {local ? <GlobeIcon className="size-3.5" /> : <LinkIcon className="size-3.5" />}
+        {t(local ? "workspace:artifactMakePublic" : "workspace:artifactShare")}
       </PopoverTrigger>
       <PopoverPopup align="end" className="w-80 max-w-[90vw]">
         <div className="flex flex-col gap-3">
@@ -71,16 +86,20 @@ export function ArtifactShare({
           <PopoverDescription className="text-ui-sm">
             {granted ? t("workspace:artifactShareHint") : t("workspace:artifactHostingHint")}
           </PopoverDescription>
-          {status.isError || update.isError ? (
+          {!local && (status.isError || update.isError) ? (
             <p role="alert" className="text-ui-sm text-destructive">
               {t("workspace:artifactShareFailed")}
             </p>
           ) : null}
-          {status.isError ? (
+          {local && convert.isError ? (
+            <p role="alert" className="text-ui-sm text-destructive">
+              {t("workspace:artifactConvertFailed")}
+            </p>
+          ) : !local && status.isError ? (
             <Button size="xs" variant="outline" onClick={() => void status.refetch()}>
               {t("common:common_retry")}
             </Button>
-          ) : !status.data ? (
+          ) : local || !status.data ? (
             <span role="status" className="text-ui-sm">
               {t("workspace:artifactLoading")}
             </span>

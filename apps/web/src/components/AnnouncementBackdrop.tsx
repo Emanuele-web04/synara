@@ -1,6 +1,6 @@
 // FILE: AnnouncementBackdrop.tsx
-// Purpose: Warm orange hero backdrop for announcement sheets (the product analytics
-//          notice), drawn in code: blurred SVG waves with a light grain.
+// Purpose: Warm orange hero backdrop for announcement sheets (product analytics
+//          and publishing websites), drawn in code: blurred SVG waves with a light grain.
 // Layer: Web UI
 // Exports: AnnouncementBackdrop, DEVICE_SHADOW_CLASS_NAME
 
