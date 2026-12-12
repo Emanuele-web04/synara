@@ -2836,7 +2836,8 @@ function hideNonActionableWorkRows(rows: MessagesTimelineRow[], start: number): 
   let kept = start;
   for (let index = start; index < rows.length; index++) {
     const row = rows[index]!;
-    if (row.kind === "work") {
+    // Wake rows split resumed responses. Tail chrome removes them after timing and grouping.
+    if (row.kind === "work" && !isBackgroundTaskCompletionRow(row)) {
       row.groupedEntries = row.groupedEntries.filter(isActionableWorkEntry);
       if (row.groupedEntries.length === 0) continue;
     } else if (row.kind === "message") {

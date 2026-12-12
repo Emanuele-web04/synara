@@ -9,7 +9,7 @@ import {
   TurnId,
 } from "@synara/contracts";
 import { CODEX_STDERR_NATIVE_EVENT_TYPE } from "@synara/shared/codexStderr";
-import { nonEmptyTrimmed } from "@synara/shared/text";
+import { nonEmptyTrimmed, unicodeSafeEndOffset } from "@synara/shared/text";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { providerRuntimeCommandProgressKey } from "./providerRuntimeProgressCoalescing.ts";
 
@@ -117,7 +117,9 @@ function toTurnId(value: TurnId | string | undefined): TurnId | undefined {
 }
 
 function truncateDetail(value: string, limit = 180): string {
-  return value.length > limit ? `${value.slice(0, limit - 3)}...` : value;
+  return value.length > limit
+    ? `${value.slice(0, unicodeSafeEndOffset(value, limit - 3))}...`
+    : value;
 }
 
 function isPlainJsonTree(value: unknown, seen: Set<object>): boolean {
@@ -363,6 +365,14 @@ function buildToolProgressActivityPayload(
         : {}),
     },
   });
+}
+
+// A live trace must keep moving after reaching the activity budget. Avoid
+// cutting into the second half of a UTF-16 surrogate pair at the new start.
+export function liveReasoningPreview(value: string): string {
+  if (value.length <= MAX_ACTIVITY_DATA_STRING_CHARS) return value;
+  const tail = value.slice(1 - MAX_ACTIVITY_DATA_STRING_CHARS);
+  return "…" + tail.replace(/^[\uDC00-\uDFFF]/u, "");
 }
 
 export function readableReasoningDetail(value: string | undefined): string | undefined {
@@ -710,15 +720,10 @@ export function projectProviderRuntimeActivities(
         payload: toActivityPayload({
           itemType: "reasoning",
           ...(event.payload.status ? { status: event.payload.status } : {}),
-          // A live preview is rewritten every 250 ms as the trace grows, so it
-          // carries the plain activity cap; the settled row carries the whole
-          // trace once, for reading.
-          detail: truncateDetail(
-            reasoningDetail,
+          detail:
             event.payload.status === "inProgress"
-              ? MAX_ACTIVITY_DATA_STRING_CHARS
-              : MAX_REASONING_DETAIL_CHARS,
-          ),
+              ? liveReasoningPreview(reasoningDetail)
+              : truncateDetail(reasoningDetail, MAX_REASONING_DETAIL_CHARS),
           data: { toolCallId: reasoningItemId },
         }),
         turnId: toTurnId(event.turnId) ?? null,
