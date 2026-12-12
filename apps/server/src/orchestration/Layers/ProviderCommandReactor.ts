@@ -92,10 +92,12 @@ import { MATE_DELEGATION_STOP_COMMAND_PREFIX } from "../commandInvariants.ts";
 import { resolveExecutionWorkingDirectory, resolveWslWorkspace } from "@synara/shared/wslBridge";
 import {
   formatProviderDeliveryBlockDetail,
+  matchesProviderDeliveryBlockDetail,
   PROVIDER_DELIVERY_BLOCK_SUMMARY,
 } from "@synara/shared/providerDeliveryBlock";
 import { buildStalePendingRequestFailureDetail } from "@synara/shared/threadSummary";
 import {
+  isRetryableTurnRejection,
   QUIT_RESUME_INTERRUPT_COMMAND_PREFIX,
   resolveTurnResumeTarget,
   TURN_RESUME_MESSAGE_ID_PREFIX,
@@ -740,6 +742,15 @@ const CLAUDE_COMPACTION_CANCELLATION_EVENTS = [
   "thread.conversation-rollback-requested",
   "thread.message-edit-resend-requested",
 ] as const;
+
+const stopsPendingStart = (event: OrchestrationEvent) =>
+  event.type === "thread.session-stop-requested" ||
+  event.type === "thread.archived" ||
+  event.type === "thread.deleted" ||
+  (event.type === "thread.turn-interrupt-requested" &&
+    event.payload.turnId === undefined &&
+    (event.payload.requestedBy === "user" ||
+      event.commandId?.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX) === true));
 
 const isClaudeCompactionCancellationEvent = (
   event: OrchestrationEvent,
@@ -2780,6 +2791,49 @@ const make = Effect.gen(function* () {
     clearWorkspaceIndexCache(plan.cwd);
   });
 
+  // Stop can follow the start it must cancel in the same FIFO lane.
+  const pendingAntigravityStarts = new Map<
+    ThreadId,
+    { sourceEventSequence: number; cancellation: Deferred.Deferred<void> }
+  >();
+  const pendingStartStop = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sourceEventSequence: number,
+  ) {
+    // Read through the durable high water, even if admission lags behind Stop.
+    const unavailable = () =>
+      new ProviderAdapterValidationError({
+        provider: "antigravity",
+        operation: "session/start",
+        issue: "Could not check for a stop request. The message was not sent.",
+      });
+    const through = yield* orchestrationEngine.getEventHighWaterSequence.pipe(
+      Effect.mapError(unavailable),
+    );
+    if (through <= sourceEventSequence) return;
+    const stop = yield* orchestrationEngine
+      .readThreadEventsThrough(threadId, sourceEventSequence, through, [
+        "thread.turn-interrupt-requested",
+        "thread.session-stop-requested",
+        "thread.archived",
+        "thread.deleted",
+      ])
+      .pipe(Stream.filter(stopsPendingStart), Stream.runHead, Effect.mapError(unavailable));
+    return Option.getOrUndefined(stop);
+  });
+
+  const requireAntigravitySendActive = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sourceEventSequence: number,
+  ) {
+    if (yield* pendingStartStop(threadId, sourceEventSequence))
+      return yield* new ProviderAdapterValidationError({
+        provider: "antigravity",
+        operation: "session/start.cancelled",
+        issue: "Stopped before sending the message.",
+      });
+  });
+
   const ensureSessionForThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
     createdAt: string,
@@ -2787,6 +2841,7 @@ const make = Effect.gen(function* () {
       readonly modelSelection?: ModelSelection;
       readonly providerOptions?: ProviderStartOptions;
       readonly enableComputerControl?: boolean;
+      readonly sourceEventSequence?: number;
       /** The ordinary chat can proceed with the existing tools while Claude is busy. */
       readonly deferChatComputerEnable?: boolean;
       readonly runtimeMode?: RuntimeMode;
@@ -3061,9 +3116,17 @@ const make = Effect.gen(function* () {
             ? { pendingTaskReconciliations: pendingReconciliations }
             : {}),
         };
+        const pending =
+          preferredProvider === "antigravity" && options?.sourceEventSequence !== undefined
+            ? {
+                sourceEventSequence: options.sourceEventSequence,
+                cancellation: yield* Deferred.make<void>(),
+              }
+            : undefined;
         const startEffect = providerService.startSessionWithOutcome
           ? providerService.startSessionWithOutcome(threadId, startInput, {
               registerPriorTranscriptBootstrapOnFreshStart,
+              ...(pending ? { freshStartCancellation: pending.cancellation } : {}),
               ...(startsStoredProvider ? { abandonOtherProviderContinuation: true } : {}),
               ...(options?.providerHandoff ? { startFreshForAccountHandoff: true } : {}),
             })
@@ -3075,7 +3138,19 @@ const make = Effect.gen(function* () {
                 priorTranscriptBootstrapPending: registerPriorTranscriptBootstrapOnFreshStart,
               })),
             );
-        return yield* startEffect;
+        if (!pending) return yield* startEffect;
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => pendingAntigravityStarts.set(threadId, pending)),
+          () =>
+            requireAntigravitySendActive(threadId, pending.sourceEventSequence).pipe(
+              Effect.andThen(startEffect),
+            ),
+          () =>
+            Effect.sync(() => {
+              if (pendingAntigravityStarts.get(threadId) === pending)
+                pendingAntigravityStarts.delete(threadId);
+            }),
+        );
       });
 
     const bindSessionToThread = (session: ProviderSession) =>
@@ -4128,6 +4203,7 @@ const make = Effect.gen(function* () {
         }
       : yield* awaitClaudeCompactionPreparation(
           ensureSessionForThread(input.threadId, input.createdAt, {
+            sourceEventSequence: executingIntentSequence,
             ...(sessionModelSelection !== undefined
               ? { modelSelection: sessionModelSelection }
               : {}),
@@ -4682,6 +4758,9 @@ const make = Effect.gen(function* () {
               });
             }
           }
+          if (selectedProvider === "antigravity") {
+            yield* requireAntigravitySendActive(input.threadId, executingIntentSequence);
+          }
           const turnInput = {
             ...providerTurnInput,
             ...(messageText ? { input: messageText } : {}),
@@ -4949,6 +5028,7 @@ const make = Effect.gen(function* () {
         pendingContextBootstrapAttempts.set(input.threadId, pendingContextBootstrapAttempt);
       }
       const ensureSessionForStaleRetry = ensureSessionForThread(input.threadId, input.createdAt, {
+        sourceEventSequence: executingIntentSequence,
         ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
         ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
         enableComputerControl,
@@ -5899,10 +5979,12 @@ const make = Effect.gen(function* () {
                   failure instanceof ProviderAdapterValidationError &&
                   failure.operation === "startClaudeCompaction.cancelled";
                 const detail = Cause.pretty(cause);
-                const rejectedNativeSubagentSteer =
-                  (thread.creationSource === "provider_native" ||
-                    thread.id.startsWith("subagent:")) &&
+                const rejected =
                   classifyProviderAttemptOutcome(Exit.failCause(cause))._tag === "rejected";
+                const rejectedNativeSubagentSteer =
+                  rejected &&
+                  (thread.creationSource === "provider_native" ||
+                    thread.id.startsWith("subagent:"));
                 const failedAntigravitySteer =
                   isNativeSteer && liveSession?.provider === "antigravity";
                 if (event.payload.initialGoalStartedAt !== undefined) {
@@ -5911,19 +5993,50 @@ const make = Effect.gen(function* () {
                     expectedGoalStartedAt: event.payload.initialGoalStartedAt,
                   });
                 }
+                // The ordered Stop owns session and queue cleanup. Draining now
+                // could start the next message before that Stop takes effect.
+                if (
+                  cause.reasons.length === 1 &&
+                  failure instanceof ProviderAdapterValidationError &&
+                  failure.operation === "session/start.cancelled"
+                ) {
+                  // An interrupt can settle a stale turn without ever reaching
+                  // session-stop cleanup. Retire only pre-Stop promotions, while
+                  // the current reservation still prevents another drain.
+                  yield* pendingStartStop(
+                    event.payload.threadId,
+                    deliveryEventSequence ?? event.sequence,
+                  ).pipe(
+                    Effect.flatMap((stop) =>
+                      stop
+                        ? queuedTurnPromotions.cancelThread({
+                            threadId: event.payload.threadId,
+                            beforeEventSequence: stop.sequence,
+                            updatedAt: new Date().toISOString(),
+                          })
+                        : Effect.void,
+                    ),
+                    // Prevent the orphan cleanup from draining on a storage error.
+                    Effect.ensuring(clearPendingQueuedDispatch),
+                  );
+                  return yield* Effect.failCause(cause);
+                }
                 if (!cancelledCompaction)
                   yield* appendProviderFailureActivity({
                     threadId: event.payload.threadId,
                     kind: "provider.turn.start.failed",
+                    ...(cause.reasons.length === 1 &&
+                    failure instanceof ProviderAdapterProcessError &&
+                    failure.reason === "startup-failed"
+                      ? { messageId: message.id, settlementStatus: "retryable" as const }
+                      : {}),
                     summary: failedAntigravitySteer
                       ? "Antigravity could not deliver the steering message."
                       : "Provider turn start failed",
                     detail: rejectedNativeSubagentSteer
                       ? `Your message was not sent to the subagent. ${failure instanceof Error ? failure.message : detail}`
                       : detail,
-                    ...(rejectedNativeSubagentSteer || failedAntigravitySteer
-                      ? { messageId: message.id }
-                      : {}),
+                    ...(rejected || failedAntigravitySteer ? { messageId: message.id } : {}),
                     turnId: null,
                     createdAt: event.payload.createdAt,
                   });
@@ -6362,6 +6475,7 @@ const make = Effect.gen(function* () {
           eventSequence: attempt.compactionResponseEventSequence,
           expectedState: delivery.value.state,
           outcome: "accepted",
+          replaySkipped: false,
           reconciledBy: "claude-compaction-terminal",
           note: "The matching native compaction terminal event confirms that the operation was accepted.",
         });
@@ -7267,43 +7381,63 @@ const make = Effect.gen(function* () {
       return;
     }
     const target = resolveTurnResumeTarget(detail.value.thread);
-    if (target === null) {
+    // A confirmed resend cannot become a continuation or select a newer draft.
+    const resend = target?.kind === "resend" ? target : undefined;
+    if (
+      target === null ||
+      event.payload.expectedMessageId !== resend?.messageId ||
+      event.payload.expectedRejectionSequence !== resend?.rejectionSequence
+    ) {
       return;
     }
     if (target.kind === "resend") {
-      // Re-request the turn for the stored message: the normal send path
-      // delivers it and links it to the turn it starts, so it is never resent
-      // twice and the chat gains no new message.
-      const message = detail.value.thread.messages.find(
-        (candidate) => candidate.id === target.messageId,
-      );
-      // The newest request for the message carries what the stored row does not:
-      // the plan it implements, a native review target, and its computer access.
-      const original = yield* orchestrationEngine
-        .readThreadEventsThrough(threadId, 0, event.sequence, [
+      // Another client can change the account after the confirmation dialog.
+      // Carry the reviewed route into the new request so a later switch cannot redirect it.
+      const expected = event.payload.expectedModelSelection;
+      const selected = thread.modelSelection;
+      if (
+        expected === undefined ||
+        expected.provider !== selected.provider ||
+        (expected.instanceId ?? expected.provider) !== (selected.instanceId ?? selected.provider) ||
+        expected.model !== selected.model
+      )
+        return;
+      // Quit and crash records identify a turn, never a message to resend.
+      if (event.payload.resumePrompt !== undefined || target.rejectionSequence >= event.sequence)
+        return;
+      const rejection = yield* readOrchestrationEventAtSequence(target.rejectionSequence);
+      if (
+        rejection?.type !== "thread.activity-appended" ||
+        rejection.payload.threadId !== threadId ||
+        !rejection.commandId?.startsWith("server:provider-failure-activity:") ||
+        !isRetryableTurnRejection(rejection.payload.activity, target.messageId)
+      )
+        return;
+      // A retry reuses the original message. Its previous rejection cannot
+      // authorize another send once a newer request has entered the journal.
+      const through = yield* orchestrationEngine.getEventHighWaterSequence;
+      const latest = yield* orchestrationEngine
+        .readThreadEventsThrough(threadId, 0, through, [
           "thread.turn-start-requested",
           "thread.turn-queued",
+          "thread.message-edit-resend-requested",
         ])
-        .pipe(
-          Stream.filter(
-            (candidate) =>
-              (candidate.type === "thread.turn-start-requested" ||
-                candidate.type === "thread.turn-queued") &&
-              candidate.payload.messageId === target.messageId,
-          ),
-          Stream.runLast,
-          Effect.map((last) =>
-            Option.isSome(last) &&
-            (last.value.type === "thread.turn-start-requested" ||
-              last.value.type === "thread.turn-queued")
-              ? last.value.payload
-              : undefined,
-          ),
-        );
+        .pipe(Stream.runLast, Effect.map(Option.getOrUndefined));
+      if (
+        latest?.type !== "thread.turn-start-requested" ||
+        latest.payload.messageId !== target.messageId ||
+        latest.sequence >= target.rejectionSequence ||
+        latest.payload.dispatchMode === "steer" ||
+        latest.payload.initialGoalStartedAt !== undefined ||
+        latest.payload.usageLimitRecovery !== undefined ||
+        (latest.payload.dispatchOrigin ?? "user") !== "user"
+      )
+        return;
+      const original = latest.payload;
       // Computer access needs the resuming person's current generation, the
       // same consent a fresh send gives (Stop bumps it, so a stale grant from
       // the original request cannot revive control). No consent: off.
-      const originalComputerMode = original?.computerControlMode ?? "off";
+      const originalComputerMode = original.computerControlMode ?? "off";
       const consentGeneration = event.payload.resumeComputerControlGeneration;
       const computerFields =
         originalComputerMode !== "off" && consentGeneration !== undefined
@@ -7316,25 +7450,23 @@ const make = Effect.gen(function* () {
       yield* orchestrationEngine
         .dispatch({
           type: "thread.turn.dispatch-queued",
-          // Keyed by the session state it saw: a doubled Resume that reaches this
-          // point before the first request is projected hits the same command id
-          // and is dropped instead of sending the message twice. A later retry
-          // sees a newer session, so it gets a new id.
+          // Only a new rejected attempt can authorize a new resend.
           commandId: CommandId.makeUnsafe(
-            `server:turn-resume-resend:${threadId}:${target.messageId}:${thread.session?.updatedAt ?? "none"}`,
+            `server:turn-resume-resend:${threadId}:${target.messageId}:${latest.sequence}`,
           ),
           threadId,
           messageId: target.messageId,
+          modelSelection: selected,
           ...computerFields,
-          ...(original?.sourceProposedPlan !== undefined
+          ...(original.sourceProposedPlan !== undefined
             ? { sourceProposedPlan: original.sourceProposedPlan }
             : {}),
-          ...(original?.reviewTarget !== undefined ? { reviewTarget: original.reviewTarget } : {}),
-          ...(original?.assistantDeliveryMode !== undefined
+          ...(original.reviewTarget !== undefined ? { reviewTarget: original.reviewTarget } : {}),
+          ...(original.assistantDeliveryMode !== undefined
             ? { assistantDeliveryMode: original.assistantDeliveryMode }
             : {}),
           dispatchMode: "queue",
-          dispatchOrigin: original?.dispatchOrigin ?? message?.dispatchOrigin ?? "user",
+          dispatchOrigin: "user",
           runtimeMode: thread.runtimeMode,
           interactionMode: thread.interactionMode,
           createdAt: event.payload.createdAt,
@@ -9736,6 +9868,10 @@ const make = Effect.gen(function* () {
           return Effect.void;
         }
         return Effect.gen(function* () {
+          const startup = pendingAntigravityStarts.get(event.payload.threadId);
+          if (startup && event.sequence > startup.sourceEventSequence && stopsPendingStart(event)) {
+            yield* Deferred.succeed(startup.cancellation, undefined);
+          }
           const preparation = pendingClaudeCompactionPreparations.get(event.payload.threadId);
           if (preparation) {
             if (event.sequence <= preparation.sourceEventSequence) return;
@@ -10092,15 +10228,16 @@ const make = Effect.gen(function* () {
       );
     };
 
-    // The "Unblock thread" action only renders for the block-detail contract.
-    // Merge its current reason over the durable session without flattening a
-    // live turn, and lose the conditional write if another session moved on.
+    // Preserve live turns and lose the conditional write if the session moved on.
     const surfaceQuarantinedThreadBlock = Effect.fnUntraced(function* (input: {
       readonly threadId: ThreadId;
       readonly detail: string;
     }) {
       if (!(yield* resolveThreadShell(input.threadId))) return;
-      const detail = formatProviderDeliveryBlockDetail(input.detail);
+      const detail = sanitizeUserFacingErrorMessage(
+        formatProviderDeliveryBlockDetail(input.detail),
+        PROVIDER_DELIVERY_BLOCK_SUMMARY,
+      );
       const session = yield* readLatestThreadSession(input.threadId);
       const createdAt = new Date().toISOString();
       if (session === null) {
@@ -10224,7 +10361,10 @@ const make = Effect.gen(function* () {
             threadId: event.payload.threadId,
             kind: "provider.turn.start.failed",
             summary: PROVIDER_DELIVERY_BLOCK_SUMMARY,
-            detail: `The message was not sent to the provider. Blocking failure: ${blockerDetail}`,
+            detail:
+              "The message was not sent to the provider. Check the previous message before sending this one.",
+            messageId: event.payload.messageId,
+            settlementStatus: "retryable",
             turnId: null,
             createdAt,
           });
@@ -10953,6 +11093,7 @@ const make = Effect.gen(function* () {
     });
 
     const resumeRetryableDelivery = Effect.fnUntraced(function* (input: {
+      readonly replaySkipped?: boolean;
       readonly eventSequence: number;
       readonly threadId: string;
     }) {
@@ -10966,6 +11107,7 @@ const make = Effect.gen(function* () {
         );
       }
       yield* processClaimedProviderIntentWithRecovery(event);
+      if (!input.replaySkipped) return;
       const delivery = yield* deliveryRepository.getDelivery({
         consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
         eventSequence: input.eventSequence,
@@ -10994,7 +11136,9 @@ const make = Effect.gen(function* () {
               if (
                 Option.isNone(delivery) ||
                 delivery.value.threadId !== input.threadId ||
-                delivery.value.state !== input.expectedState
+                delivery.value.state !== input.expectedState ||
+                (input.expectedAttemptCount !== undefined &&
+                  delivery.value.attemptCount !== input.expectedAttemptCount)
               )
                 return null;
               const reconciledEvent = yield* readProviderIntentEvent(input.eventSequence);
@@ -11024,6 +11168,7 @@ const make = Effect.gen(function* () {
                 eventSequence: input.eventSequence,
                 threadId: input.threadId,
                 expectedState: input.expectedState,
+                expectedAttemptCount: delivery.value.attemptCount,
                 outcome: input.outcome,
                 reconciledBy: input.reconciledBy,
                 ...(input.note === undefined ? {} : { note: input.note }),
@@ -11061,6 +11206,10 @@ const make = Effect.gen(function* () {
               }
 
               if (input.outcome === "safe_retry") {
+                const retry = resumeRetryableDelivery({
+                  ...input,
+                  replaySkipped: input.replaySkipped !== false,
+                });
                 if (reconciledEvent.type === "thread.claude-cache-response-requested") {
                   const previousWorker = pendingClaudeCacheResponses.get(input.eventSequence);
                   if (previousWorker)
@@ -11069,12 +11218,10 @@ const make = Effect.gen(function* () {
                   awaitCacheRetry = Deferred.await(settled);
                   yield* runClaudeCacheResponseDelivery(
                     reconciledEvent,
-                    resumeRetryableDelivery(input).pipe(
-                      Effect.onExit((exit) => Deferred.done(settled, exit)),
-                    ),
+                    retry.pipe(Effect.onExit((exit) => Deferred.done(settled, exit))),
                   ).pipe(Scope.provide(providerIntentScope));
                 } else {
-                  yield* resumeRetryableDelivery(input);
+                  yield* retry;
                 }
               } else {
                 quarantinedThreads.delete(input.threadId);
@@ -11086,7 +11233,7 @@ const make = Effect.gen(function* () {
                   currentReview?.reviewId !== reconciledEvent.payload.review.reviewId;
                 // Settling a cancelled control is not permission to retry other
                 // sends that were rejected while this thread was quarantined.
-                if (!revokedCompaction) {
+                if (!revokedCompaction && input.replaySkipped !== false) {
                   yield* replayQuarantinedThreadSideEffects({
                     threadId: input.threadId,
                     afterSequence: input.eventSequence,
@@ -11104,12 +11251,15 @@ const make = Effect.gen(function* () {
                   });
                 } else {
                   const session = yield* readLatestThreadSession(input.threadId);
-                  const reconciledDetail = formatProviderDeliveryBlockDetail(
-                    delivery.value.lastError ?? "an earlier provider command failed",
-                  );
                   // Reconciliation only owns this block's error. A replay or
                   // another session writer may already have supplied a newer one.
-                  if (session?.lastError === reconciledDetail) {
+                  if (
+                    session &&
+                    matchesProviderDeliveryBlockDetail(
+                      session.lastError,
+                      delivery.value.lastError ?? "an earlier provider command failed",
+                    )
+                  ) {
                     const createdAt = new Date().toISOString();
                     yield* setThreadSession({
                       threadId: input.threadId,
@@ -11244,6 +11394,76 @@ const make = Effect.gen(function* () {
         );
     });
 
+    // Older Antigravity builds journaled a timeout creating the first ACP
+    // session as uncertain. The prompt is sent only after session/new returns.
+    // Require the original fresh start, never a resume, edit, or second attempt.
+    const freshAntigravityTimeout = Effect.fnUntraced(function* (
+      blocker: ProviderBlockingDeliveryEvidence,
+    ) {
+      if (
+        blocker.eventType !== "thread.turn-start-requested" ||
+        blocker.state !== "uncertain" ||
+        blocker.attemptCount !== 1 ||
+        blocker.lastReconciliationOutcome !== null ||
+        blocker.lastReconciledAt !== null ||
+        !blocker.lastError
+      )
+        return null;
+      const [summary, ...trace] = blocker.lastError.split("\n");
+      const timeout = "ACP agent did not respond to session/new within 20s.";
+      if (
+        summary !==
+          `Error: Provider adapter request failed (antigravity) for session/start: ${timeout}` ||
+        trace.some(
+          (line) =>
+            line.trim() !== "" &&
+            !line.startsWith("    at ") &&
+            line.trim() !== `[cause]: Error: ${timeout}` &&
+            !line.startsWith("      at ") &&
+            line !== "}",
+        )
+      )
+        return null;
+      const event = yield* readOrchestrationEventAtSequence(blocker.eventSequence);
+      if (
+        event?.type !== "thread.turn-start-requested" ||
+        event.eventId !== blocker.eventId ||
+        event.payload.threadId !== blocker.threadId ||
+        event.payload.dispatchMode === "steer" ||
+        event.payload.initialGoalStartedAt !== undefined ||
+        event.payload.usageLimitRecovery !== undefined ||
+        (event.payload.dispatchOrigin ?? "user") !== "user"
+      )
+        return null;
+      const owner = yield* resolveDeliverySessionThread(blocker.threadId);
+      if (
+        owner?.id !== blocker.threadId ||
+        (event.payload.modelSelection ?? owner.modelSelection).provider !== "antigravity" ||
+        (yield* hasUnsettledProviderWork(blocker.threadId))
+      )
+        return null;
+      if (
+        providerService.hasLiveRuntimeTasks &&
+        (yield* providerService.hasLiveRuntimeTasks({ threadId: blocker.threadId }))
+      )
+        return null;
+      if (
+        providerService.listRetainedSessions &&
+        (yield* providerService.listRetainedSessions()).some(
+          (session) => session.threadId === blocker.threadId,
+        )
+      )
+        return null;
+      const previous = yield* orchestrationEngine
+        .readThreadEventsThrough(blocker.threadId, 0, blocker.eventSequence - 1, [
+          "thread.turn-start-requested",
+          "thread.message-edit-resend-requested",
+          "thread.session-set",
+        ])
+        .pipe(Stream.runHead);
+      return Option.isNone(previous) ? event : null;
+    });
+
     // Recover only proven pre-write failures, quit interrupts whose provider
     // had already stopped, and interrupts whose claim expired with an earlier
     // process. Exit-unproven failures remain quarantined.
@@ -11268,6 +11488,7 @@ const make = Effect.gen(function* () {
             ))
           )
             continue;
+          const freshStart = yield* freshAntigravityTimeout(blocker);
           const settledQuit = yield* isSettledQuitInterruptBlocker(blocker);
           // Every claim in a blocker found at startup belonged to an earlier
           // process, so an expired interrupt claim targeted a dead binding.
@@ -11283,11 +11504,10 @@ const make = Effect.gen(function* () {
             !settledQuit &&
             !expiredInterrupt &&
             !expiredSend &&
+            !freshStart &&
             !isSafeLegacyProviderBlocker(blocker.lastError)
           ) {
-            // A surviving blocker keeps the thread quarantined across the
-            // restart; without this the "Unblock thread" contract only appears
-            // after another message is skipped. Surface it once per thread.
+            // Surface unresolved delivery once, before another message is skipped.
             if (!startupRecoverySurfacedThreads.has(blocker.threadId)) {
               startupRecoverySurfacedThreads.add(blocker.threadId);
               yield* surfaceQuarantinedThreadBlock({
@@ -11310,6 +11530,7 @@ const make = Effect.gen(function* () {
             eventSequence: blocker.eventSequence,
             threadId: blocker.threadId,
             expectedState: blocker.state,
+            expectedAttemptCount: blocker.attemptCount,
             outcome: "abandon",
             reconciledBy: "system:provider-command-reactor",
             note: settledQuit
@@ -11324,7 +11545,7 @@ const make = Effect.gen(function* () {
           if (Option.isNone(reconciled)) continue;
 
           quarantinedThreads.delete(blocker.threadId);
-          if (settledQuit || expiredInterrupt || expiredSend) {
+          if (blocker.lastError !== null) {
             // Clear the block banner this blocker put on the session, and only
             // that one: an expired interrupt's banner can sit on a session in
             // any status, so leave the status alone unless it is the error the
@@ -11334,13 +11555,20 @@ const make = Effect.gen(function* () {
               threadId: blocker.threadId,
             });
             const session = (yield* resolveThreadShell(blocker.threadId))?.session;
+            // A recovered fresh start owns the optimistic starting row it left:
+            // no runtime was retained and no turn is unsettled, so nothing is
+            // starting and every later Resume would be refused as pending.
+            const abandonedStart =
+              freshStart !== null &&
+              session?.status === "starting" &&
+              session.activeTurnId === null;
             if (
               Option.isNone(remaining) &&
               session != null &&
-              (session.status === "error" || expiredInterrupt || expiredSend) &&
+              (session.status === "error" || expiredInterrupt || expiredSend || abandonedStart) &&
               session.activeTurnId === null &&
-              blocker.lastError !== null &&
-              session.lastError === formatProviderDeliveryBlockDetail(blocker.lastError)
+              (abandonedStart ||
+                matchesProviderDeliveryBlockDetail(session.lastError, blocker.lastError))
             ) {
               const createdAt = new Date().toISOString();
               yield* setThreadSession({
@@ -11348,7 +11576,7 @@ const make = Effect.gen(function* () {
                 expectedSession: session,
                 session: {
                   ...session,
-                  status: session.status === "error" ? "stopped" : session.status,
+                  status: session.status === "error" || abandonedStart ? "stopped" : session.status,
                   lastError: null,
                   updatedAt: createdAt,
                 },
@@ -11361,22 +11589,35 @@ const make = Effect.gen(function* () {
               threadId: blocker.threadId,
               afterSequence: blocker.eventSequence,
             });
-            if (expiredSend || skippedPromptCount > 0) {
+            if (expiredSend || freshStart || skippedPromptCount > 0) {
               const single = skippedPromptCount === 1;
               const createdAt = new Date().toISOString();
               const skippedDetail =
                 skippedPromptCount > 0
-                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped while the thread was blocked. Resend ${single ? "it" : "them"} to continue.`
+                  ? `${skippedPromptCount} ${single ? "message was" : "messages were"} skipped. Review before sending.`
                   : "";
               yield* appendProviderFailureActivity({
                 threadId: blocker.threadId,
                 kind: "provider.turn.start.failed",
                 summary: expiredSend
                   ? "Previous message delivery is uncertain"
-                  : "Previous messages were not sent",
+                  : freshStart
+                    ? "Message not sent"
+                    : "Previous messages were not sent",
+                ...(freshStart
+                  ? {
+                      messageId: freshStart.payload.messageId,
+                      settlementStatus: "retryable" as const,
+                    }
+                  : {}),
                 detail: (expiredSend
                   ? [EXPIRED_SEND_RECOVERY_DETAIL, skippedDetail]
-                  : [skippedDetail]
+                  : freshStart
+                    ? [
+                        "Antigravity did not finish starting. You can send this message again.",
+                        skippedDetail,
+                      ]
+                    : [skippedDetail]
                 )
                   .filter(Boolean)
                   .join(" "),
@@ -11863,6 +12104,7 @@ const make = Effect.gen(function* () {
               eventSequence: review.compactionResponseEventSequence,
               expectedState: delivery.value.state,
               outcome: "abandon",
+              replaySkipped: false,
               reconciledBy: "claude-compaction-recovery",
               note: LOST_CLAUDE_COMPACTION_ERROR,
             });

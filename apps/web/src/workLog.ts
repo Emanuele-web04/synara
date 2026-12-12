@@ -49,6 +49,7 @@ import {
   MATE_RULE_ALLOWED_ACTIVITY_KIND,
   MateCardOutcome,
 } from "@synara/contracts";
+import { PROVIDER_DELIVERY_BLOCK_SUMMARY } from "@synara/shared/providerDeliveryBlock";
 import { PROVIDER_DESCRIPTORS } from "@synara/shared/providerMetadata";
 import {
   deriveReadableToolTitle,
@@ -86,6 +87,8 @@ export type WorkLogRequestKind = ApprovalRequestKind;
 // apps/server/src/orchestration/commandInvariants.ts, which the web app cannot
 // import.
 const CHECKPOINT_REVERT_FAILED_ACTIVITY_KIND = "checkpoint.revert.failed";
+const EARLIER_DELIVERY_UNKNOWN = "Previous message delivery is uncertain";
+const EARLIER_MESSAGES_UNSENT = "Previous messages were not sent";
 export const PROVIDER_CONTEXT_LIFECYCLE_ACTIVITY_KIND = "provider.context.changed";
 const SESSION_CONTEXT_RECAP_PREVIEW_MAX_CHARS = 600;
 // Cached titles remain English source data for command classification.
@@ -1639,11 +1642,13 @@ function shouldKeepActivityForWorkLog(
   // visible even when the transcript has turn-scoped assistant messages.
   if (activity.kind === "auth.status") return true;
 
-  // A rejected child steer has no new provider turn. Its accepted user message
-  // still needs delivery feedback after the child's previous turn completes.
+  // Sends can fail before a turn exists. Older delivery notices have no message id.
   if (
     activity.kind === "provider.turn.start.failed" &&
-    asTrimmedString(asRecord(activity.payload)?.messageId)
+    (asTrimmedString(asRecord(activity.payload)?.messageId) ||
+      activity.summary === PROVIDER_DELIVERY_BLOCK_SUMMARY ||
+      activity.summary === EARLIER_DELIVERY_UNKNOWN ||
+      activity.summary === EARLIER_MESSAGES_UNSENT)
   ) {
     return true;
   }
@@ -2347,6 +2352,25 @@ function toPublicWorkLogEntry(derived: DerivedWorkLogEntry, translate: typeof t)
       completed: taskListProgress.completed,
       count: taskListProgress.total,
     });
+  if (entry.activityKind === "provider.turn.start.failed" && labelTranslation) {
+    // Work rows prefer the tool title over the label. Keep the original detail in diagnostics.
+    entry.displayToolTitle = entry.label;
+    if (entry.detail && derived.label === PROVIDER_DELIVERY_BLOCK_SUMMARY) {
+      entry.detail = entry.detail.replace(
+        /^The message was not sent to the provider\. Blocking failure: /,
+        "",
+      );
+    }
+    if (
+      entry.detail &&
+      (derived.label === EARLIER_DELIVERY_UNKNOWN || derived.label === EARLIER_MESSAGES_UNSENT)
+    ) {
+      entry.detail = entry.detail.replace(
+        / while the thread was blocked\. Resend (?:it|them) to continue\.$/,
+        `. ${translate("chat:deliveryCopySkipped")}`,
+      );
+    }
+  }
   if (entry.subagentAction)
     entry.subagentAction = {
       ...entry.subagentAction,
@@ -2412,6 +2436,21 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
       ? { toolDeclined: true as const }
       : {}),
   };
+  if (activity.kind === "provider.turn.start.failed") {
+    if (
+      payload?.settlementStatus === "uncertain" ||
+      activity.summary === EARLIER_DELIVERY_UNKNOWN
+    ) {
+      entry.labelTranslation = { message: "chat:deliveryUnconfirmed" };
+    } else if (activity.summary === PROVIDER_DELIVERY_BLOCK_SUMMARY) {
+      entry.labelTranslation = { message: "chat:deliverySkipped" };
+    } else if (activity.summary === EARLIER_MESSAGES_UNSENT) {
+      entry.labelTranslation = { message: "chat:deliveryMessagesNotSent" };
+    } else if (payload?.settlementStatus === "retryable" && asTrimmedString(payload?.messageId)) {
+      entry.labelTranslation = { message: "chat:deliveryNotSent" };
+    }
+    if (entry.labelTranslation) entry.tone = "info";
+  }
   const itemType = extractWorkLogItemType(payload);
   const requestKind = extractWorkLogRequestKind(payload);
   if (payload && typeof payload.detail === "string" && payload.detail.length > 0) {

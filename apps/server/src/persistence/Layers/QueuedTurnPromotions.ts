@@ -162,6 +162,7 @@ const make = Effect.gen(function* () {
       SET state = 'cancelled', claim_owner = NULL, claimed_at = NULL,
           claim_expires_at = NULL, updated_at = ${input.updatedAt}
       WHERE thread_id = ${input.threadId} AND state IN ('queued', 'promoting')
+        ${input.beforeEventSequence === undefined ? sql`` : sql`AND queued_event_sequence < ${input.beforeEventSequence}`}
     `.pipe(
       Effect.asVoid,
       Effect.mapError(toPersistenceSqlError("QueuedTurnPromotion.cancelThread")),

@@ -36,6 +36,7 @@ import { createActiveTrailStore, deriveMessageTrailItems } from "./messageTrail.
 import { createThreadFindHighlightStore, type ThreadFindHighlightStore } from "./threadFind.logic";
 import { AgentActivityDetailView } from "./AgentActivityDetailView";
 import type { AgentActivityDetail } from "./agentActivity.logic";
+import type { DeliveryNotice } from "../../hooks/useThreadUnblock";
 import { ThreadErrorBanner } from "./ThreadErrorBanner";
 import { SubagentRunningChip } from "./SubagentRunningChip";
 import { SubagentThreadIntro } from "./SubagentThreadIntro";
@@ -150,7 +151,8 @@ interface ChatTranscriptPaneProps {
   onChangeRecoveryModel?: () => void;
   unblockingThread?: boolean;
   onDismissThreadError?: () => void;
-  onUnblockThread?: () => void;
+  deliveryNotice?: DeliveryNotice | undefined;
+  onUnblockThread?: (() => void) | undefined;
   workspaceRoot: string | undefined;
   keybindings?: ComponentProps<typeof MessagesTimeline>["keybindings"];
   availableEditors?: ComponentProps<typeof MessagesTimeline>["availableEditors"];
@@ -249,6 +251,7 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
   turnRecoveryDisabled,
   onContinueFailedTurn,
   onChangeRecoveryModel,
+  deliveryNotice,
   unblockingThread,
   onDismissThreadError,
   onUnblockThread,
@@ -378,9 +381,10 @@ export const ChatTranscriptPane = memo(function ChatTranscriptPane({
         <div className="flex shrink-0 justify-center px-3 pt-2">
           <ThreadErrorBanner
             error={threadError}
+            deliveryNotice={deliveryNotice}
             unblocking={unblockingThread === true}
             {...(onDismissThreadError ? { onDismiss: onDismissThreadError } : {})}
-            {...(onUnblockThread ? { onUnblock: onUnblockThread } : {})}
+            onUnblock={onUnblockThread}
           />
         </div>
       ) : null}

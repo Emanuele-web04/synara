@@ -3339,8 +3339,7 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           detail: refusal,
         });
       }
-      // The provider reactor reads the linked transcript and picks the target:
-      // resend a request that never started a turn, or continue the latest one.
+      // The reactor checks the confirmation against the linked transcript under the lease.
       return {
         ...withEventBase({
           aggregateKind: "thread",
@@ -3353,6 +3352,15 @@ const decideCommand = Effect.fn("decideOrchestrationCommand")(function* ({
           threadId: command.threadId,
           goalStartedAt: null,
           trigger: "manual-resume",
+          ...(command.expectedMessageId !== undefined
+            ? { expectedMessageId: command.expectedMessageId }
+            : {}),
+          ...(command.expectedModelSelection !== undefined
+            ? { expectedModelSelection: command.expectedModelSelection }
+            : {}),
+          ...(command.expectedRejectionSequence !== undefined
+            ? { expectedRejectionSequence: command.expectedRejectionSequence }
+            : {}),
           ...(thread.latestTurn !== null ? { sourceTurnId: thread.latestTurn.turnId } : {}),
           ...(command.continuationPrompt !== undefined
             ? { resumePrompt: command.continuationPrompt }

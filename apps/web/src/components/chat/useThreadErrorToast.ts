@@ -32,11 +32,10 @@ function isThreadVisible(threadId: ThreadId): boolean {
 export function buildThreadErrorToastOptions(input: {
   error: string;
   onClose: () => void;
-  onUnblock: () => void;
   threadId: ThreadId;
-  unblocking: boolean;
+  onUnblock?: () => void;
+  unblocking?: boolean;
 }): ThreadErrorToastOptions {
-  const canUnblock = isProviderDeliveryBlockDetail(input.error);
   return {
     id: threadErrorToastId(input.threadId),
     type: "error",
@@ -45,15 +44,6 @@ export function buildThreadErrorToastOptions(input: {
     priority: "high",
     onClose: input.onClose,
     data: { copyText: input.error, threadId: input.threadId },
-    ...(canUnblock
-      ? {
-          actionProps: {
-            children: input.unblocking ? "Unblocking…" : "Unblock thread",
-            disabled: input.unblocking,
-            onClick: input.onUnblock,
-          },
-        }
-      : {}),
   };
 }
 
@@ -71,7 +61,7 @@ export function decideThreadErrorToastAction(input: {
   readonly liveToastOpen: boolean;
   readonly threadVisible: boolean;
 }): ThreadErrorToastAction {
-  if (input.threadVisible) {
+  if (input.threadVisible || isProviderDeliveryBlockDetail(input.error)) {
     return "none";
   }
   if (input.previous !== undefined && input.previous !== input.error) {
@@ -113,14 +103,10 @@ export function useThreadErrorToast(input: {
   /** The thread this chat surface is rendering; its errors stay inline. */
   threadId: ThreadId | null;
   onDismiss: (threadId: ThreadId) => void;
-  onUnblock: (threadId: ThreadId) => void;
-  /** Thread whose unblock recovery is in flight, if any. */
-  unblockingThreadId: ThreadId | null;
 }): void {
-  const { onDismiss, onUnblock, threadId, unblockingThreadId } = input;
-  const callbacksRef = useRef({ onDismiss, onUnblock });
+  const { onDismiss, threadId } = input;
+  const onDismissRef = useRef(onDismiss);
   const closingSilentlyRef = useRef(false);
-  const unblockingThreadIdRef = useRef(unblockingThreadId);
   // Per-thread observation state: the first error seen for a thread is the
   // hydrated/stored one (inline surface only); a value that changes afterwards
   // is a live event and earns a toast when the thread is off screen.
@@ -128,12 +114,8 @@ export function useThreadErrorToast(input: {
   const liveToastThreadRef = useRef(new Set<ThreadId>());
 
   useEffect(() => {
-    callbacksRef.current = { onDismiss, onUnblock };
-  }, [onDismiss, onUnblock]);
-
-  useEffect(() => {
-    unblockingThreadIdRef.current = unblockingThreadId;
-  }, [unblockingThreadId]);
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   // Declared before the observation effect so a thread registered as visible in
   // the same commit is never toasted.
@@ -158,7 +140,9 @@ export function useThreadErrorToast(input: {
     const reconcile = (errors: Map<ThreadId, string | null>): void => {
       const previousByThread = lastErrorByThreadRef.current;
       for (const [observedThreadId, error] of errors) {
-        if (!error) {
+        // Delivery decisions belong to the open chat. Retire any older error card.
+        if (previousByThread.get(observedThreadId) === error) continue;
+        if (!error || isProviderDeliveryBlockDetail(error)) {
           liveToastThreadRef.current.delete(observedThreadId);
           closeSilently(observedThreadId, closingSilentlyRef);
           continue;
@@ -172,9 +156,6 @@ export function useThreadErrorToast(input: {
         if (action === "toast") {
           liveToastThreadRef.current.add(observedThreadId);
         }
-        // Re-add under the same id while a live toast is open so the card
-        // refreshes in place (e.g. the "Unblocking…" action state) without a
-        // re-animation.
         if (action === "none") {
           continue;
         }
@@ -182,14 +163,12 @@ export function useThreadErrorToast(input: {
           buildThreadErrorToastOptions({
             error,
             threadId: observedThreadId,
-            unblocking: unblockingThreadIdRef.current === observedThreadId,
             onClose: () => {
               if (closingSilentlyRef.current) return;
               liveToastThreadRef.current.delete(observedThreadId);
-              callbacksRef.current.onDismiss(observedThreadId);
-            },
-            onUnblock: () => {
-              callbacksRef.current.onUnblock(observedThreadId);
+              if (useStore.getState().threadShellById?.[observedThreadId]?.error === error) {
+                onDismissRef.current(observedThreadId);
+              }
             },
           }),
         );

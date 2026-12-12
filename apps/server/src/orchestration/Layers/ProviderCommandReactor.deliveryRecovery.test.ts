@@ -21,6 +21,7 @@ import {
   isProviderDeliveryBlockDetail,
   PROVIDER_DELIVERY_BLOCK_SUMMARY,
 } from "@synara/shared/providerDeliveryBlock";
+import { resolveTurnResumeTarget } from "@synara/shared/turnResume";
 import { Duration, Deferred, Effect, Exit, Option, Scope, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -3074,7 +3075,7 @@ describe("ProviderCommandReactor", () => {
         ? null
         : scenario === "another blocker"
           ? formatProviderDeliveryBlockDetail("Acceptance unknown")
-          : sessionError,
+          : sessionError.split("\n")[0],
     );
     expect(
       thread?.activities.some((activity) => activity.summary === "Previous messages were not sent"),
@@ -3090,6 +3091,106 @@ describe("ProviderCommandReactor", () => {
         outcome: "abandon",
         note: expect.stringContaining("without replay"),
       });
+  });
+
+  it("recovers a legacy Antigravity session/new timeout so the reviewed resend reaches the provider", async () => {
+    const modelSelection = { provider: "antigravity" as const, model: "Gemini 3.5 Flash" };
+    const harness = await createHarness({
+      startReactor: false,
+      threadModelSelection: modelSelection,
+    });
+    const threadId = ThreadId.makeUnsafe("thread-1");
+    const createdAt = "2026-09-07T14:00:00.000Z";
+    const timeout = "ACP agent did not respond to session/new within 20s.";
+    const requested = await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.start",
+        commandId: CommandId.makeUnsafe("agy-legacy-start"),
+        threadId,
+        message: {
+          messageId: asMessageId("agy-unsent"),
+          role: "user",
+          text: "Fix the settings page",
+          attachments: [],
+        },
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdAt,
+      }),
+    );
+    await Effect.runPromise(
+      harness.deliveryRepository.claim({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: requested.sequence,
+        threadId,
+        claimOwner: "old-process",
+        claimedAt: createdAt,
+        claimExpiresAt: createdAt,
+      }),
+    );
+    await Effect.runPromise(
+      harness.deliveryRepository.markTerminalFailure({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: requested.sequence,
+        expectedClaimOwner: "old-process",
+        state: "uncertain",
+        error: `Error: Provider adapter request failed (antigravity) for session/start: ${timeout}\n    at dispatch`,
+        updatedAt: createdAt,
+      }),
+    );
+    for (const event of await Effect.runPromise(Stream.runCollect(harness.engine.readEvents(0)))) {
+      await Effect.runPromise(
+        harness.deliveryRepository.advanceCursor({
+          consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+          eventSequence: event.sequence,
+          updatedAt: createdAt,
+        }),
+      );
+    }
+    await harness.startReactor();
+    await harness.drain();
+
+    const delivery = await Effect.runPromise(
+      harness.deliveryRepository.getDelivery({
+        consumerName: PROVIDER_COMMAND_REACTOR_CONSUMER,
+        eventSequence: requested.sequence,
+      }),
+    );
+    expect(Option.getOrThrow(delivery).state).toBe("succeeded");
+    const thread = await readHarnessThread(harness);
+    expect(thread?.session).toMatchObject({ status: "stopped", lastError: null });
+    const rejection = thread?.activities.find(
+      (activity) =>
+        activity.kind === "provider.turn.start.failed" && activity.summary === "Message not sent",
+    );
+    expect(rejection?.payload).toMatchObject({
+      messageId: "agy-unsent",
+      settlementStatus: "retryable",
+    });
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    // The composer offers Resume for exactly this projected rejection.
+    expect(resolveTurnResumeTarget(thread!)).toEqual({
+      kind: "resend",
+      messageId: MessageId.makeUnsafe("agy-unsent"),
+      rejectionSequence: rejection!.sequence,
+    });
+
+    await Effect.runPromise(
+      harness.engine.dispatch({
+        type: "thread.turn.resume",
+        commandId: CommandId.makeUnsafe("agy-reviewed-resend"),
+        threadId,
+        expectedMessageId: MessageId.makeUnsafe("agy-unsent"),
+        expectedRejectionSequence: rejection!.sequence,
+        expectedModelSelection: modelSelection,
+        createdAt: "2026-09-07T14:00:10.000Z",
+      }),
+    );
+    await harness.drain();
+
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+    expect(harness.sendTurn.mock.calls[0]?.[0].input).toContain("Fix the settings page");
   });
 
   // Threads quarantined by an older build stay blocked across every boot

@@ -64,6 +64,8 @@ export interface ProviderCommandReactorShape {
     readonly expectedState: "dead" | "uncertain";
     readonly outcome: ProviderDeliveryReconciliationOutcome;
     readonly reconciledBy: string;
+    readonly expectedAttemptCount?: number | undefined;
+    readonly replaySkipped?: boolean;
     readonly note?: string | undefined;
   }) => Effect.Effect<ProviderDeliveryReconciliationResult | null, unknown>;
 

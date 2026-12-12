@@ -110,9 +110,7 @@ describe("ChatComposerFooter stop control", () => {
       const stop = page.getByRole("button", { name: "Stop generation" });
       await expect.element(stop).toBeVisible();
       await expect.element(stop).toHaveAttribute("type", "button");
-      await expect
-        .element(stop)
-        .toHaveAttribute("title", "Stop the provider runtime before unblocking this thread.");
+      await expect.element(stop).toHaveAttribute("title", "Stop the current session.");
       expect(document.querySelector('button[aria-label="Send message"]')).toBeNull();
       await stop.click();
       expect(onInterrupt).toHaveBeenCalledOnce();

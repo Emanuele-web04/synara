@@ -1,16 +1,17 @@
 // FILE: threadUnblock.test.ts
-// Purpose: Guards the "Unblock thread" recovery flow against reconciliation regressions.
+// Purpose: Guards reviewed delivery recovery against reconciliation regressions.
 // Layer: Web orchestration helper tests
 // Depends on: threadUnblock helpers with a stubbed orchestration API.
 
 import type { OrchestrationListProviderDeliveryBlockersResult } from "@synara/contracts";
+import { formatProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { ThreadId } from "@synara/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   isProviderDeliveryReconciliationConflict,
   PROVIDER_DELIVERY_RECONCILIATION_CONFLICT_CODE,
-  resolveThreadUnblockTarget,
+  readThreadDelivery,
   unblockThreadFromClient,
 } from "./threadUnblock";
 
@@ -45,130 +46,79 @@ function conflictError() {
 }
 
 describe("unblockThreadFromClient", () => {
-  it("abandons every blocker oldest-first", async () => {
-    const listProviderDeliveryBlockers = vi.fn(async () => [
-      blocker({ eventSequence: 42, state: "dead" }),
-      blocker({ eventSequence: 17, state: "uncertain" }),
-    ]);
-    const reconcileProviderDelivery = vi.fn(async (input: { eventSequence: number }) => ({
-      eventSequence: input.eventSequence,
-      threadId,
-      outcome: "abandon" as const,
-      state: "succeeded" as const,
-      reconciledAt: "2026-07-26T10:01:00.000Z",
-    }));
+  const reviewed = {
+    ...blocker({ eventSequence: 17, state: "uncertain" }),
+    canSetAside: true as const,
+  };
+  const detail = formatProviderDeliveryBlockDetail(reviewed.lastError!);
 
-    const result = await unblockThreadFromClient(
-      {
-        listProviderDeliveryBlockers,
-        reconcileProviderDelivery,
-      } as never,
+  it("sets aside only the reviewed attempt, leaving later blockers for review", async () => {
+    const api = {
+      listProviderDeliveryBlockers: vi.fn(async () => [
+        reviewed,
+        blocker({ eventSequence: 42, state: "dead" }),
+      ]),
+      reconcileProviderDelivery: vi.fn(),
+    };
+    const row = await readThreadDelivery(api, threadId, detail);
+    expect(row).toEqual(reviewed);
+    expect(api.listProviderDeliveryBlockers).toHaveBeenCalledWith({ threadId, limit: 1 });
+    await unblockThreadFromClient(api, threadId, reviewed);
+    expect(api.reconcileProviderDelivery).toHaveBeenCalledExactlyOnceWith({
       threadId,
-    );
-
-    expect(result).toEqual({ kind: "unblocked", reconciledCount: 2 });
-    expect(listProviderDeliveryBlockers).toHaveBeenCalledWith({ threadId });
-    expect(
-      reconcileProviderDelivery.mock.calls.map(
-        ([input]) => (input as never as { eventSequence: number }).eventSequence,
-      ),
-    ).toEqual([17, 42]);
-    expect(reconcileProviderDelivery.mock.calls[0]?.[0]).toMatchObject({
-      threadId,
+      eventSequence: 17,
+      expectedAttemptCount: 1,
       expectedState: "uncertain",
       outcome: "abandon",
+      note: expect.any(String),
     });
-    expect(reconcileProviderDelivery.mock.calls[1]?.[0]).toMatchObject({ expectedState: "dead" });
   });
 
   it("reports an already-clear thread without reconciling anything", async () => {
-    const reconcileProviderDelivery = vi.fn();
-
-    const result = await unblockThreadFromClient(
-      {
-        listProviderDeliveryBlockers: vi.fn(async () => []),
-        reconcileProviderDelivery,
-      } as never,
-      threadId,
-    );
-
-    expect(result).toEqual({ kind: "already-clear" });
-    expect(reconcileProviderDelivery).not.toHaveBeenCalled();
+    const api = {
+      listProviderDeliveryBlockers: vi.fn(async () => []),
+      reconcileProviderDelivery: vi.fn(),
+    };
+    expect(await readThreadDelivery(api, threadId, detail)).toBeNull();
+    await unblockThreadFromClient(api, threadId);
+    expect(api.reconcileProviderDelivery).not.toHaveBeenCalled();
   });
 
-  it("treats a reconciliation conflict as settled elsewhere", async () => {
-    const result = await unblockThreadFromClient(
-      {
-        listProviderDeliveryBlockers: vi.fn(async () => [
-          blocker({ eventSequence: 17, state: "uncertain" }),
-        ]),
-        reconcileProviderDelivery: vi.fn(async () => {
-          throw conflictError();
-        }),
-      } as never,
-      threadId,
-    );
-
-    expect(result).toEqual({ kind: "resolved-elsewhere" });
+  it("surfaces a reconciliation conflict for a fresh review", async () => {
+    const api = {
+      listProviderDeliveryBlockers: vi.fn(),
+      reconcileProviderDelivery: vi.fn().mockRejectedValue(conflictError()),
+    };
+    await expect(unblockThreadFromClient(api, threadId, reviewed)).rejects.toMatchObject({
+      code: PROVIDER_DELIVERY_RECONCILIATION_CONFLICT_CODE,
+    });
+    expect(api.reconcileProviderDelivery).toHaveBeenCalledTimes(1);
   });
 
-  it("still unblocks when only a later blocker conflicts", async () => {
-    let call = 0;
-    const result = await unblockThreadFromClient(
-      {
-        listProviderDeliveryBlockers: vi.fn(async () => [
-          blocker({ eventSequence: 17, state: "uncertain" }),
-          blocker({ eventSequence: 42, state: "uncertain" }),
-        ]),
-        reconcileProviderDelivery: vi.fn(async () => {
-          call += 1;
-          if (call === 2) throw conflictError();
-          return {
-            eventSequence: 17,
-            threadId,
-            outcome: "abandon" as const,
-            state: "succeeded" as const,
-            reconciledAt: "2026-07-26T10:01:00.000Z",
-          };
-        }),
-      } as never,
-      threadId,
-    );
-
-    expect(result).toEqual({ kind: "unblocked", reconciledCount: 1 });
+  it("never authorizes a later blocker or a server that replays skipped work", async () => {
+    const later = blocker({ eventSequence: 42, state: "dead" });
+    const api = {
+      listProviderDeliveryBlockers: vi.fn(async () => [later]),
+      reconcileProviderDelivery: vi.fn(),
+    };
+    expect(
+      await readThreadDelivery(
+        api,
+        threadId,
+        formatProviderDeliveryBlockDetail("A different request"),
+      ),
+    ).toBe("changed");
+    await unblockThreadFromClient(api, threadId, later);
+    await unblockThreadFromClient(api, ThreadId.makeUnsafe("other"), reviewed);
+    expect(api.reconcileProviderDelivery).not.toHaveBeenCalled();
   });
 
   it("propagates unexpected reconciliation failures", async () => {
-    await expect(
-      unblockThreadFromClient(
-        {
-          listProviderDeliveryBlockers: vi.fn(async () => [
-            blocker({ eventSequence: 17, state: "uncertain" }),
-          ]),
-          reconcileProviderDelivery: vi.fn(async () => {
-            throw new Error("Socket closed");
-          }),
-        } as never,
-        threadId,
-      ),
-    ).rejects.toThrow("Socket closed");
-  });
-});
-
-describe("resolveThreadUnblockTarget", () => {
-  it("keeps a real thread id target", () => {
-    expect(resolveThreadUnblockTarget(threadId, null)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(threadId, ThreadId.makeUnsafe("other"))).toBe(threadId);
-  });
-
-  it("falls back to the bound thread when a click event arrives instead", () => {
-    // A `() => void` prop wired straight into `onClick` delivers the DOM event
-    // as the first argument; it must never reach the server as a thread id.
-    const clickEventLike = { type: "click", nativeEvent: {}, target: {} };
-    expect(resolveThreadUnblockTarget(clickEventLike, threadId)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(clickEventLike, null)).toBeNull();
-    expect(resolveThreadUnblockTarget(undefined, threadId)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(null, threadId)).toBe(threadId);
+    const api = {
+      listProviderDeliveryBlockers: vi.fn(),
+      reconcileProviderDelivery: vi.fn().mockRejectedValue(new Error("Socket closed")),
+    };
+    await expect(unblockThreadFromClient(api, threadId, reviewed)).rejects.toThrow("Socket closed");
   });
 });
 

@@ -91,7 +91,7 @@ describe("ThreadErrorBanner", () => {
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("only offers existing unblock recovery for quarantine and never resends errors", async () => {
+  it("keeps uncertain requests visible and lets the user set them aside without retrying", async () => {
     const onUnblock = vi.fn();
     const onDismiss = vi.fn();
     const screen = await render(
@@ -101,24 +101,29 @@ describe("ThreadErrorBanner", () => {
       .element(page.getByRole("button", { name: "Retry", exact: true }))
       .not.toBeInTheDocument();
     await expect
-      .element(page.getByRole("button", { name: "Unblock thread" }))
+      .element(page.getByRole("button", { name: "Set aside without retrying" }))
       .not.toBeInTheDocument();
 
     const quarantine = formatProviderDeliveryBlockDetail("Acceptance is uncertain");
     await screen.rerender(
       <ThreadErrorBanner error={quarantine} onUnblock={onUnblock} onDismiss={onDismiss} />,
     );
-    await page.getByRole("button", { name: "Unblock thread" }).click();
+    await page.getByRole("button", { name: "Set aside without retrying" }).click();
     expect(onUnblock).toHaveBeenCalledExactlyOnceWith();
     await screen.rerender(
       <ThreadErrorBanner error={quarantine} onUnblock={onUnblock} unblocking />,
     );
-    await expect.element(page.getByRole("button", { name: "Unblocking…" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Setting aside…" })).toBeDisabled();
 
     await screen.rerender(<ThreadErrorBanner error={quarantine} onDismiss={onDismiss} />);
     await expect
-      .element(page.getByRole("button", { name: "Unblock thread" }))
+      .element(page.getByRole("button", { name: "Set aside without retrying" }))
       .not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Dismiss error" }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByText("Checking delivery…")).toBeVisible();
+    await screen.rerender(<ThreadErrorBanner error={LONG_ERROR} onDismiss={onDismiss} />);
     await page.getByRole("button", { name: "Dismiss error" }).click();
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(onUnblock).toHaveBeenCalledTimes(1);

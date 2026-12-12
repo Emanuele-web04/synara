@@ -4,6 +4,7 @@
 // Exports: dispatchQueuedComposerTurnHeadless
 
 import type { AssistantDeliveryMode, MessageId, ThreadId } from "@synara/contracts";
+import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 
 import {
   persistModelSelectionBeforeRuntimeMode,
@@ -74,7 +75,12 @@ async function dispatchQueuedComposerTurnOnce(
   }
 
   const thread = getThreadFromState(useStore.getState(), input.threadId);
-  if (!thread || thread.claudeCacheReview != null || thread.usageLimitRecovery != null) {
+  if (
+    !thread ||
+    isProviderDeliveryBlockDetail(thread.error) ||
+    thread.claudeCacheReview != null ||
+    thread.usageLimitRecovery != null
+  ) {
     return false;
   }
 

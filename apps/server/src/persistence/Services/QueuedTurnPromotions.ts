@@ -92,6 +92,7 @@ export interface QueuedTurnPromotionRepositoryShape {
    */
   readonly cancelThread: (input: {
     readonly threadId: string;
+    readonly beforeEventSequence?: number;
     readonly updatedAt: string;
   }) => Effect.Effect<void, PersistenceSqlError>;
   readonly hasPendingMessage: (input: {

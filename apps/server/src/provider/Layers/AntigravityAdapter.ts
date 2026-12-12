@@ -32,6 +32,7 @@ import {
 import { unsupportedAutoRuntimeModeMessage } from "@synara/shared/runtimeMode";
 import {
   Cause,
+  Clock,
   DateTime,
   Deferred,
   Effect,
@@ -64,6 +65,7 @@ import {
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { ServerConfig, type ServerConfigShape } from "../../config.ts";
 import {
+  ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
@@ -111,7 +113,7 @@ import {
   findSessionConfigOption,
   parsePermissionRequest,
 } from "../acp/AcpRuntimeModel.ts";
-import { type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
+import { isAcpStartupTimeoutError, type AcpSessionRuntimeShape } from "../acp/AcpSessionRuntime.ts";
 import {
   isAcpTurnProgressEventTag,
   type TurnIdlePolicy,
@@ -170,6 +172,9 @@ import { type EventNdjsonLogger } from "./EventNdjsonLogger.ts";
 
 const PROVIDER = "antigravity" as const;
 const ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS = 30_000;
+// A cold session/new can outlast the shared 20s setup limit. Bound both
+// attempts together and leave time for cleanup before ProviderService's 60s limit.
+const ANTIGRAVITY_FRESH_START_TIMEOUT_MS = 45_000;
 const ANTIGRAVITY_STARTUP_CONFIG_MAX_WAIT_MS = 3_000;
 const ANTIGRAVITY_MODEL_DISCOVERY_TIMEOUT_MS = 30_000;
 // Thinking levels of every model, read together; a model whose reply crossed with another is
@@ -314,11 +319,14 @@ export function isAntigravityDaemonToolCall(toolCall: AcpToolCallState): boolean
   return isRecord(rawInput) && rawInput.IsDaemon === true;
 }
 
-function antigravityAcpTimeoutError(method: string): ProviderAdapterRequestError {
+function antigravityAcpTimeoutError(
+  method: string,
+  timeoutMs = ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS,
+): ProviderAdapterRequestError {
   return new ProviderAdapterRequestError({
     provider: PROVIDER,
     method,
-    detail: `Antigravity ACP did not respond to ${method} within ${ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS / 1000}s.`,
+    detail: `Antigravity ACP did not respond to ${method} within ${timeoutMs / 1000}s.`,
   });
 }
 
@@ -860,9 +868,11 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         yield* settleTurn(ctx, turnId, outcome);
       });
 
-    const startSession: AntigravityAdapterShape["startSession"] = (input) =>
-      withThreadLock(
-        input.threadId,
+    const startAttempt = (
+      input: Parameters<AntigravityAdapterShape["startSession"]>[0],
+      freshBudgetMs: number,
+    ) =>
+      Effect.scoped(
         Effect.gen(function* () {
           if (input.provider !== undefined && input.provider !== PROVIDER) {
             return yield* new ProviderAdapterValidationError({
@@ -879,6 +889,16 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             });
           }
           yield* sessionTeardownGate.awaitPending(input.threadId);
+          const resumeSessionId = readAntigravityResumeSessionId(input.resumeCursor);
+          const cancellation =
+            resumeSessionId === undefined ? input.freshStartCancellation : undefined;
+          const stopped = () =>
+            new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "session/start.cancelled",
+              issue: "Stopped before sending the message.",
+            });
+          if (cancellation && (yield* Deferred.isDone(cancellation))) return yield* stopped();
           const cwd = resolveAntigravitySessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
@@ -969,7 +989,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               }),
             );
 
-          const resumeSessionId = readAntigravityResumeSessionId(input.resumeCursor);
           const antigravitySettings = {
             ...(providerOptions?.binaryPath ? { binaryPath: providerOptions.binaryPath } : {}),
             baseEnvironment,
@@ -981,7 +1000,9 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             ...(input.additionalDirectories !== undefined
               ? { additionalDirectories: input.additionalDirectories }
               : {}),
-            ...(resumeSessionId ? { resumeSessionId } : {}),
+            ...(resumeSessionId
+              ? { resumeSessionId }
+              : { startupTimeouts: { sessionSetupMs: ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS } }),
             // Antigravity asks clarifying questions as ACP form elicitations when
             // the client supports them, and as plain chat text otherwise.
             clientCapabilities: { elicitation: { form: {} } },
@@ -1144,15 +1165,47 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             }),
           );
 
-          const started = yield* acp.start().pipe(
-            Effect.mapError((cause) =>
-              mapAcpToAdapterError(PROVIDER, input.threadId, "session/start", cause),
-            ),
-            Effect.timeoutOption(ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS),
+          const startupTimeoutMs = resumeSessionId
+            ? ANTIGRAVITY_ACP_REQUEST_TIMEOUT_MS
+            : freshBudgetMs;
+          const handshake = acp
+            .start()
+            .pipe(
+              Effect.mapError((cause) =>
+                mapAcpToAdapterError(PROVIDER, input.threadId, "session/start", cause),
+              ),
+            );
+          // The ordered Stop cannot run until this command settles. Cancel only
+          // the handshake while its child and gateway lease still belong to this scope.
+          const started = yield* (
+            cancellation
+              ? Effect.raceFirst(
+                  handshake,
+                  Deferred.await(cancellation).pipe(Effect.flatMap(() => Effect.fail(stopped()))),
+                )
+              : handshake
+          ).pipe(
+            Effect.timeoutOption(startupTimeoutMs),
             Effect.flatMap(
               Option.match({
-                onNone: () => Effect.fail(antigravityAcpTimeoutError("session/start")),
+                onNone: () =>
+                  Effect.fail(antigravityAcpTimeoutError("session/start", startupTimeoutMs)),
                 onSome: Effect.succeed,
+              }),
+            ),
+            Effect.catchTag("ProviderAdapterRequestError", (error) =>
+              Effect.gen(function* () {
+                // A fresh ACP session has received no prompt. Only classify the failure
+                // as rejected after its owned process tree has been proven stopped.
+                if (resumeSessionId !== undefined) return yield* error;
+                yield* Scope.close(sessionScope, Exit.fail(error));
+                return yield* new ProviderAdapterProcessError({
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  reason: "startup-failed",
+                  detail: error.detail,
+                  cause: error,
+                });
               }),
             ),
           );
@@ -1525,7 +1578,34 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             Effect.forkIn(sessionScope),
           );
           return session;
-        }).pipe(Effect.scoped),
+        }),
+      );
+
+    const startSession: AntigravityAdapterShape["startSession"] = (input) =>
+      withThreadLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const deadline = (yield* Clock.currentTimeMillis) + ANTIGRAVITY_FRESH_START_TIMEOUT_MS;
+          return yield* startAttempt(input, ANTIGRAVITY_FRESH_START_TIMEOUT_MS).pipe(
+            Effect.catchTag("ProviderAdapterProcessError", (failure) =>
+              Effect.gen(function* () {
+                // startAttempt has already closed the failed child and released its gateway lease.
+                // Keep this single retry under the same thread lock, before any prompt can be sent.
+                const request = failure.cause;
+                if (
+                  failure.reason !== "startup-failed" ||
+                  !(request instanceof ProviderAdapterRequestError) ||
+                  !isAcpStartupTimeoutError(request.cause) ||
+                  request.cause.data.step !== "session/new"
+                )
+                  return yield* failure;
+                const remaining = deadline - (yield* Clock.currentTimeMillis);
+                if (remaining <= 0) return yield* failure;
+                return yield* startAttempt(input, remaining);
+              }),
+            ),
+          );
+        }),
       );
 
     const failTurnAsTimedOut = (ctx: AntigravitySessionContext, turnId: TurnId, idleMs: number) =>

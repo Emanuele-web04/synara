@@ -2000,10 +2000,14 @@ const makeWsRpcHandlersLayer = () =>
         },
         [ORCHESTRATION_WS_METHODS.listProviderDeliveryBlockers]: (input) =>
           rpcEffect(
-            providerCommandReactor.listBlockingDeliveries({
-              ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-              limit: input.limit ?? 50,
-            }),
+            providerCommandReactor
+              .listBlockingDeliveries({
+                ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                limit: input.limit ?? 50,
+              })
+              .pipe(
+                Effect.map((rows) => rows.map((row) => ({ ...row, canSetAside: true as const }))),
+              ),
             "Failed to load provider delivery blockers",
           ),
         [ORCHESTRATION_WS_METHODS.prepareQuitResume]: (input) =>
@@ -2029,6 +2033,10 @@ const makeWsRpcHandlersLayer = () =>
                 threadId: input.threadId,
                 expectedState: input.expectedState,
                 outcome: input.outcome,
+                // The reviewed request does not authorize sending later drafts.
+                replaySkipped: false,
+                // Legacy clients cannot distinguish a later attempt of the same event.
+                expectedAttemptCount: input.expectedAttemptCount ?? 1,
                 reconciledBy: `${principal.ownerKind}:${principal.ownerId}`,
                 ...(input.note === undefined ? {} : { note: input.note }),
               });

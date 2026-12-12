@@ -145,7 +145,9 @@ export interface ProviderContinuationLaunchRequirements {
 }
 
 export type ProviderAdapterSessionStartInput = ProviderSessionStartInput &
-  ProviderContinuationLaunchRequirements;
+  ProviderContinuationLaunchRequirements & {
+    readonly freshStartCancellation?: Deferred.Deferred<void>;
+  };
 /**
  * Server-internal: an external import whose copy continues with another account
  * is copied inside the account whose store holds the original. Never part of the

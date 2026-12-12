@@ -70,9 +70,9 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useIsMobile } from "~/hooks/useMediaQuery";
 import { useComputerPreviewBudgetPx } from "~/hooks/useComputerPreviewBudgetPx";
 import { useNewChatDefault } from "~/hooks/useNewChatDefault";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRefreshProviderStatusesNow } from "~/hooks/useProviderStatusRefresh";
 import { useRepoDiffTotals } from "~/hooks/useRepoDiffTotals";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { closeDockTerminalPane } from "~/hooks/useTerminalSurfaceController";
 import { useThreadRecap } from "~/hooks/useThreadRecap";
 import { useComposerPrediction } from "~/hooks/useComposerPrediction";
@@ -103,7 +103,10 @@ import {
 } from "~/lib/icons";
 import { getLocalFolderBrowseRootPath } from "~/lib/localFolderMentions";
 import { findProviderStatus, resolveVoiceTranscriptionTarget } from "~/lib/providerAvailability";
-import { resolveProviderInstanceLabel } from "~/lib/providerInstancePresentation";
+import {
+  providerAccountQualifiedLabel,
+  resolveProviderInstanceLabel,
+} from "~/lib/providerInstancePresentation";
 import { holdQueuedComposerTurnsForStop } from "~/lib/queuedComposerDrain";
 import { resolveAuxiliaryTextGenerationSelection } from "~/lib/textGenerationCapabilities";
 import { cn, isMacNavigatorPlatform, newCommandId, newThreadId, randomUUID } from "~/lib/utils";
@@ -2082,7 +2085,14 @@ export default function ChatView({
   const isWorking =
     hasLiveTurn || isSendBusy || isConnecting || isRevertingCheckpoint || isAwaitingTurnStart;
   // The failed turn the transcript offers to continue, and when that offer is disabled.
-  const recoverableTurnId = activeLatestTurnState === "error" ? activeLatestTurnId : null;
+  const deliveryPending = isProviderDeliveryBlockDetail(activeThread?.error);
+  // Send reads the live delivery state at click time. A derived value in a manual
+  // dependency array is not compiler-preservable (chatHotPath.compiler.test.ts).
+  const deliveryIsPending = useStableCallback(() =>
+    isProviderDeliveryBlockDetail(activeThread?.error),
+  );
+  const recoverableTurnId =
+    !deliveryPending && activeLatestTurnState === "error" ? activeLatestTurnId : null;
   const turnRecoveryDisabled =
     isSendBusy ||
     isConnecting ||
@@ -5105,6 +5115,13 @@ export default function ChatView({
     onImplementPlanInNewThread,
   } = useChatTurnFollowUps({
     threadId,
+    resendConfirmation: t("chat:confirmMessageResend", {
+      account: providerAccountQualifiedLabel(
+        PROVIDER_DISPLAY_NAMES[selectedProvider] ?? selectedProvider,
+        selectedProviderInstanceLabel,
+      ),
+      model: resolveApiModelId(selectedModelSelection),
+    }),
     activeThread,
     isServerThread,
     isConnecting,
@@ -5210,20 +5227,21 @@ export default function ChatView({
     shouldOfferComposerResume({
       isServerThread,
       messages: activeThread?.messages ?? EMPTY_MESSAGES,
+      activities: activeThread?.activities,
       latestTurn: activeLatestTurn,
       hasLiveWork: isWorking,
       hasPendingRequests: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
       hasUsageLimitRecovery: activeThread?.usageLimitRecovery != null,
       hasQueuedTurns: visibleQueuedComposerTurns.length > 0,
       hasCacheReview: activeThread?.claudeCacheReview != null,
-      deliveryBlocked: isProviderDeliveryBlockDetail(activeThread?.error),
+      deliveryBlocked: deliveryPending,
     });
   const onResumeFromComposer = useCallback(() => {
     void onResumeTurn();
   }, [onResumeTurn]);
   const onSend = useCallback(
     async (...args: Parameters<typeof submitComposerTurn>) => {
-      if (isNativeSubagentMessagingUnavailable) {
+      if (deliveryIsPending() || isNativeSubagentMessagingUnavailable) {
         args[0]?.preventDefault();
         return false;
       }
@@ -5245,6 +5263,7 @@ export default function ChatView({
     [
       claudeSwitchKey,
       composerReply,
+      deliveryIsPending,
       isNativeSubagentMessagingUnavailable,
       onResumeTurn,
       showComposerResume,
@@ -5952,23 +5971,14 @@ export default function ChatView({
     },
     [setThreadError],
   );
-  const clearThreadErrorAfterUnblock = useCallback(
-    (unblockedThreadId: ThreadId) => {
-      setThreadError(unblockedThreadId, null);
-    },
-    [setThreadError],
-  );
-  const { unblockThread, unblockingThreadId } = useThreadUnblock({
-    threadId: activeThread?.id ?? null,
-    onUnblocked: clearThreadErrorAfterUnblock,
+  const deliveryReview = useThreadUnblock({
+    threadId: serverThread?.id ?? null,
+    detail: serverThread?.error ?? null,
+    updatedAt: serverThread?.session?.updatedAt,
   });
-  const unblockingActiveThread =
-    activeThread !== undefined && unblockingThreadId === activeThread.id;
   useThreadErrorToast({
     threadId: activeThread?.id ?? null,
     onDismiss: dismissThreadError,
-    onUnblock: unblockThread,
-    unblockingThreadId,
   });
   const dismissActiveProviderHealthBanner = useCallback(() => {
     if (!activeProviderHealthBannerDismissalKey) return;
@@ -6792,7 +6802,7 @@ export default function ChatView({
               onEdit={onEditQueuedComposerTurn}
               pause={queuePause}
               onResume={onResumeQueuedComposerTurns}
-              resumeDisabled={activeThread?.usageLimitRecovery != null}
+              resumeDisabled={deliveryPending || activeThread?.usageLimitRecovery != null}
               onEditPaused={onEditPausedQueuedComposerTurn}
               cwd={threadWorkspaceCwd ?? undefined}
             />
@@ -7196,7 +7206,7 @@ export default function ChatView({
                   submission={{
                     phase,
                     steerInFlight,
-                    recoveryStopAvailable: isProviderDeliveryBlockDetail(activeThread?.error),
+                    recoveryStopAvailable: deliveryPending,
                     usageLimitStopAvailable:
                       activeThread?.usageLimitRecovery != null && phase !== "running",
                     busy: isSendBusy,
@@ -7523,8 +7533,9 @@ export default function ChatView({
                       <ThreadErrorBanner
                         error={activeThread.error}
                         onDismiss={dismissActiveThreadError}
-                        onUnblock={unblockThread}
-                        unblocking={unblockingActiveThread}
+                        deliveryNotice={deliveryReview?.notice}
+                        onUnblock={deliveryReview?.unblockThread}
+                        unblocking={deliveryReview?.unblocking === true}
                       />
                     </div>
                   ) : null}
@@ -7552,8 +7563,9 @@ export default function ChatView({
                       onRetryThreadDetailSync: handleRetryThreadDetailSync,
                       threadError: activeThread?.error ?? null,
                       onDismissThreadError: dismissActiveThreadError,
-                      onUnblockThread: unblockThread,
-                      unblockingThread: unblockingActiveThread,
+                      deliveryNotice: deliveryReview?.notice,
+                      onUnblockThread: deliveryReview?.unblockThread,
+                      unblockingThread: deliveryReview?.unblocking === true,
                       recoverableTurnId,
                       turnRecoveryDisabled,
                       onContinueFailedTurn: onResumeTurn,
@@ -7634,9 +7646,10 @@ export default function ChatView({
                       turnRecoveryDisabled={turnRecoveryDisabled}
                       onContinueFailedTurn={onResumeTurn}
                       onChangeRecoveryModel={handleOpenRecoveryModelPicker}
-                      unblockingThread={unblockingActiveThread}
+                      deliveryNotice={deliveryReview?.notice}
+                      unblockingThread={deliveryReview?.unblocking === true}
                       onDismissThreadError={dismissActiveThreadError}
-                      onUnblockThread={unblockThread}
+                      onUnblockThread={deliveryReview?.unblockThread}
                       onOpenTurnDiff={onOpenTurnDiff}
                       onOpenThread={onNavigateToThread}
                       onOpenAutomation={onOpenAutomation}
@@ -7647,7 +7660,7 @@ export default function ChatView({
                       onUndoTurnFiles={onUndoTurnFiles}
                       onEditUserMessage={onEditUserMessage}
                       onRespondToAsyncUserInput={onRespondToAsyncUserInput}
-                      editableUserMessageId={editableUserMessageId}
+                      editableUserMessageId={deliveryPending ? null : editableUserMessageId}
                       isRevertingCheckpoint={isRevertingCheckpoint}
                       onExpandTimelineImage={onExpandTimelineImage}
                       // End-follow belongs to the reader, including the gaps

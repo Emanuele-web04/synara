@@ -1,5 +1,5 @@
 // FILE: useThreadErrorToast.test.ts
-// Purpose: Guards the thread error toast payload and its quarantine recovery action.
+// Purpose: Guards the thread error toast payload and review-only delivery notices.
 // Layer: Chat status presentation tests
 // Depends on: the toast option builder and the provider-delivery block format.
 
@@ -43,15 +43,28 @@ describe("buildThreadErrorToastOptions", () => {
     });
   });
 
-  it("offers the unblock action for a provider-delivery quarantine", () => {
-    expect(build(blockedError).actionProps).toMatchObject({ children: "Unblock thread" });
+  it("keeps delivery review in the chat even when a previous toast is open", () => {
+    expect(build(blockedError).actionProps).toBeUndefined();
+    expect(
+      decideThreadErrorToastAction({
+        previous: "Network error",
+        error: blockedError,
+        liveToastOpen: true,
+        threadVisible: false,
+      }),
+    ).toBe("none");
   });
 
-  it("disables the action while unblocking", () => {
-    expect(build(blockedError, true).actionProps).toMatchObject({
-      children: "Unblocking…",
-      disabled: true,
-    });
+  it("does not expose a second action while a request is being set aside", () => {
+    expect(build(blockedError, true).actionProps).toBeUndefined();
+    expect(
+      decideThreadErrorToastAction({
+        previous: null,
+        error: blockedError,
+        liveToastOpen: false,
+        threadVisible: false,
+      }),
+    ).toBe("none");
   });
 
   it("hides the action for unrelated thread errors", () => {

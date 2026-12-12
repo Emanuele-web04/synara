@@ -128,12 +128,12 @@ export function ChatComposerFooter({
   const row = (layoutProp ?? "block") === "row";
   const voiceActive = voice.recording || voice.transcribing;
   const showStop =
-    (submission.phase === "running" ||
+    submission.recoveryStopAvailable === true ||
+    ((submission.phase === "running" ||
       submission.steerInFlight === true ||
       submission.connecting ||
-      submission.recoveryStopAvailable === true ||
       submission.usageLimitStopAvailable === true) &&
-    !(submission.sendsWhileRunning === true && submission.hasContent);
+      !(submission.sendsWhileRunning === true && submission.hasContent));
   const showResume = submission.onResume !== undefined && !submission.hasContent;
   const stopLeftAtRef = useRef<number | null>(null);
   const previousShowStopRef = useRef(showStop);
@@ -253,7 +253,7 @@ export function ChatComposerFooter({
             }}
           />
         ) : null}
-        {pendingInput?.progress ? (
+        {pendingInput?.progress && !submission.recoveryStopAvailable ? (
           row ? (
             // The single-row composer keeps its round send button; the question card above
             // spells out what Enter does.

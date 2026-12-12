@@ -315,7 +315,7 @@ describe("ChatTranscriptPane", () => {
     }
   });
 
-  it("lets the inline thread error Dismiss and Unblock controls receive clicks", async () => {
+  it("keeps delivery review and ordinary dismissal clickable", async () => {
     // The overlay wrapper is pointer-events-none so its margins do not swallow
     // transcript clicks; the banner must re-enable events itself or the
     // buttons can never be pressed.
@@ -325,7 +325,7 @@ describe("ChatTranscriptPane", () => {
 
     const onDismissThreadError = vi.fn();
     const onUnblockThread = vi.fn();
-    const screen = await render(
+    const pane = (threadError: string) => (
       <ChatTranscriptPane
         activeThreadId="thread-error-overlay"
         activeTurnInProgress={false}
@@ -359,7 +359,7 @@ describe("ChatTranscriptPane", () => {
         revertTurnCountByUserMessageId={EMPTY_REVERT_COUNTS}
         scrollButtonVisible={false}
         terminalWorkspaceTerminalTabActive={false}
-        threadError="Thread is blocked by an earlier provider failure: provider adapter request failed (codex): connect ETIMEDOUT"
+        threadError={threadError}
         unblockingThread={false}
         onDismissThreadError={onDismissThreadError}
         onUnblockThread={onUnblockThread}
@@ -367,17 +367,24 @@ describe("ChatTranscriptPane", () => {
         timestampFormat="locale"
         turnDiffSummaryByAssistantMessageId={EMPTY_TURN_DIFFS}
         workspaceRoot={undefined}
-      />,
+      />
+    );
+    const screen = await render(
+      pane(
+        "Thread is blocked by an earlier provider failure: provider adapter request failed (codex): connect ETIMEDOUT",
+      ),
       { container: host },
     );
     try {
-      const unblockButton = page.getByRole("button", { name: "Unblock thread" });
+      const unblockButton = page.getByRole("button", { name: "Set aside without retrying" });
       await expect.element(unblockButton).toBeInTheDocument();
       await unblockButton.click();
       expect(onUnblockThread).toHaveBeenCalledTimes(1);
       expect(onUnblockThread).toHaveBeenCalledWith();
 
       const dismissButton = page.getByRole("button", { name: "Dismiss error" });
+      await expect.element(dismissButton).not.toBeInTheDocument();
+      await screen.rerender(pane("Connection closed"));
       await expect.element(dismissButton).toBeInTheDocument();
       await dismissButton.click();
       expect(onDismissThreadError).toHaveBeenCalledTimes(1);
