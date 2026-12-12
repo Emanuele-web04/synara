@@ -49,6 +49,11 @@ When workspace-managed configuration prevents isolated Codex title generation,
 Synara derives the automatic chat title locally from the task in the first
 message. That fallback uses no extra model request.
 
+Agents can rename a chat with `synara_set_thread_title`, for example when you ask
+for a new title after the conversation's goal changes. Without `threadId` it renames
+the agent's own chat; renaming a chat on another computer still needs `threadId`.
+Automatic titling does not overwrite a title set this way.
+
 Codex text generation (chat titles, recaps, composer predictions, branch names,
 commit messages and PR text) runs `codex exec` with every tool switched off, both
 through `--config` and in a private `config.toml`. Codex 0.177 refuses unknown
