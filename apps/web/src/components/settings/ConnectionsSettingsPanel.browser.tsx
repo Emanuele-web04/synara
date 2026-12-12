@@ -533,6 +533,29 @@ describe("Connections settings", () => {
     await expect.element(dialog.getByRole("button", { name: "Set up build-box" })).toBeEnabled();
   });
 
+  it("uses a typed user@host through SSH probe, copy, and setup", async () => {
+    const dialog = await openAddSshHost();
+    const input = dialog.getByRole("textbox", { name: "Other alias or host name" });
+    await input.fill("-option@192.0.2.10");
+    await expect
+      .element(dialog.getByRole("button", { name: "Set up", exact: true }))
+      .toBeDisabled();
+
+    const target = "deploy@192.0.2.10";
+    await input.fill(target);
+    await dialog.getByRole("button", { name: `Set up ${target}` }).click();
+
+    await expect
+      .poll(() => fixture.request.mock.calls.map(([request]) => request))
+      .toEqual(
+        expect.arrayContaining([
+          { operation: "probe-ssh-host", alias: target },
+          { operation: "copy-ssh-runtime", alias: target },
+          { operation: "add-ssh-host", alias: target },
+        ]),
+      );
+  });
+
   function registerConnectedWorkspace() {
     fixture.state.connected = true;
     const session = addWorkspaceSession({

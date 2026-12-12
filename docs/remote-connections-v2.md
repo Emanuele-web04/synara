@@ -60,8 +60,10 @@ publish no SSH runtime to copy.
 In **Settings → Connections → SSH**, the **SSH hosts** card lists the SSH hosts this
 installation has paired. **Add host** opens a picker of the concrete aliases in `~/.ssh/config`
 and the files it `Include`s, each with the destination `ssh -G` resolves for it, or accepts an
-alias typed in. Set up the host key and your SSH key or agent in OpenSSH first: Synara runs
-OpenSSH in batch mode, so `ssh <alias>` must work without a password or passphrase prompt.
+alias, hostname, or direct destination such as `deploy@192.0.2.10`. Use an OpenSSH alias for
+IPv6 literals or non-default ports. Set up the host key and your SSH key or agent in OpenSSH
+first: Synara runs OpenSSH in batch mode, so `ssh <destination>` must work without a password
+or passphrase prompt.
 Synara uses OpenSSH's configured identity and jump hosts, requires a known host key and
 disables agent forwarding.
 
@@ -113,7 +115,7 @@ the running version is not recorded.
 Cancelling during the probe or the runtime copy stops setup with nothing recorded. Because
 nothing is linked to the account, a cancelled or failed setup leaves no account state behind.
 
-Synara keeps the SSH alias on the controlling installation. The runtime binds its server and
+Synara keeps the SSH destination on the controlling installation. The runtime binds its server and
 SSH ingress to loopback, accepts only capability-authenticated sessions on the ingress, and
 starts no Remote v2 ingress or Cloudflare connector. Disconnecting leaves the host runtime and
 its work running so reconnecting can recover the same workspace. Use **Add host** again from

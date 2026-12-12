@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Duplex } from "node:stream";
 import { spawnProcess } from "@synara/shared/processRuntime";
-import { SshHostAlias, type SshHostEntry } from "@synara/contracts";
+import { SshHostAlias, type SshHostEntry, SshHostTarget } from "@synara/contracts";
 import { Effect, Schema } from "effect";
 import { writeFileStringAtomically } from "../atomicWrite";
 import { isServerBetaFeatureEnabled, SERVER_DESKTOP_FLAVOR } from "../betaFeatureGate";
@@ -171,7 +171,7 @@ export async function listSshHosts(
 }
 
 export const SshRoute = Schema.Struct({
-  alias: SshHostAlias,
+  alias: SshHostTarget,
   port: Schema.Int.check(Schema.isBetween({ minimum: 49152, maximum: 65535 })),
   version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/)),
 });
@@ -197,7 +197,7 @@ const sshOptions = [
 ] as const;
 
 export function spawnSsh(alias: string, args: readonly string[], command?: string) {
-  const host = Schema.decodeUnknownSync(SshHostAlias)(alias);
+  const host = Schema.decodeUnknownSync(SshHostTarget)(alias);
   return spawnProcess("ssh", [...sshOptions, ...args, "--", host, ...(command ? [command] : [])], {
     requireExecutable: true,
   });
