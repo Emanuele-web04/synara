@@ -22,8 +22,14 @@ export const useRemoteProjectSpacesStore = create<RemoteProjectSpacesState>()(
       togglePin: (key, spaceId) =>
         set((state) => {
           const pinnedSpaceByCheckout = { ...state.pinnedSpaceByCheckout };
-          if (pinnedSpaceByCheckout[key] === spaceId) delete pinnedSpaceByCheckout[key];
-          else {
+          if (pinnedSpaceByCheckout[key] === spaceId) {
+            delete pinnedSpaceByCheckout[key];
+            // Clear the explicit "unassigned" the pin wrote, or the checkout keeps it forever.
+            if (state.spaceByCheckout[key] !== null) return { pinnedSpaceByCheckout };
+            const spaceByCheckout = { ...state.spaceByCheckout };
+            delete spaceByCheckout[key];
+            return { pinnedSpaceByCheckout, spaceByCheckout };
+          } else {
             pinnedSpaceByCheckout[key] = spaceId;
             // Keep a pinned unassigned checkout visible when its last chat closes.
             if (spaceId === null && state.spaceByCheckout[key] === undefined) {

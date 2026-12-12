@@ -56,12 +56,23 @@ export const usePinnedProjectsStore = create<PinnedProjectsStoreState>()(
       unpinProject: (projectId) => {
         if (projectId.length === 0) return;
         set((state) => {
+          // Unpinning is global: the all-projects view shows space pins too, so a
+          // project unpinned there must not come back pinned inside its space.
           const result = unpinId(state.pinnedProjectIds, projectId);
-          if (!result.changed) {
+          let pinnedBySpace = state.pinnedBySpace;
+          for (const [key, pins] of Object.entries(state.pinnedBySpace)) {
+            const kept = unpinId(pins, projectId);
+            if (!kept.changed) continue;
+            if (pinnedBySpace === state.pinnedBySpace) pinnedBySpace = { ...state.pinnedBySpace };
+            if (kept.pinnedIds.length) pinnedBySpace[key] = kept.pinnedIds;
+            else delete pinnedBySpace[key];
+          }
+          if (!result.changed && pinnedBySpace === state.pinnedBySpace) {
             return state;
           }
           return {
             pinnedProjectIds: result.pinnedIds,
+            pinnedBySpace,
           };
         });
       },

@@ -589,7 +589,7 @@ import {
 import { useThreadActionShortcuts } from "../hooks/useThreadActionShortcuts";
 import { usePinnedProjectAgentsStore } from "../pinnedProjectAgentsStore";
 import { usePinnedProjectsStore } from "../pinnedProjectsStore";
-import { reconcileOptimisticPinState } from "../pinning.logic";
+import { reconcileOptimisticPinState, unionPinnedProjectIds } from "../pinning.logic";
 import { useThreadDetailPrewarm } from "../threadDetailPrewarm";
 import { hasThreadDetailResumeCursor } from "../threadDetailResumeCursors";
 import { retainThreadDetailSubscription } from "../threadDetailSubscriptionRetention";
@@ -1593,8 +1593,16 @@ export default function Sidebar() {
     getActiveComposerSendThreadIds,
   );
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
-  const persistedPinnedProjectIds = usePinnedProjectsStore((store) =>
-    allProjects ? store.pinnedProjectIds : store.pinnedBySpace[spaceKey(activeSpaceId)],
+  const persistedGlobalPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
+  const persistedSpacePinnedById = usePinnedProjectsStore((store) => store.pinnedBySpace);
+  // All-projects mode reads every pin: a project pinned inside a space must stay
+  // pinned when spaces are turned off, or the section contradicts "shows all projects".
+  const persistedPinnedProjectIds = useMemo(
+    () =>
+      allProjects
+        ? unionPinnedProjectIds(persistedGlobalPinnedProjectIds, persistedSpacePinnedById)
+        : persistedSpacePinnedById[spaceKey(activeSpaceId)],
+    [activeSpaceId, allProjects, persistedGlobalPinnedProjectIds, persistedSpacePinnedById],
   );
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
   const unpinProject = usePinnedProjectsStore((store) => store.unpinProject);
@@ -2695,7 +2703,10 @@ export default function Sidebar() {
         return;
       }
       const optimisticPinned = optimisticPinnedStateByProjectIdRef.current.get(projectId);
-      const locallyPinned = usePinnedProjectsStore.getState().pinnedProjectIds.includes(projectId);
+      const pinnedState = usePinnedProjectsStore.getState();
+      const locallyPinned =
+        pinnedState.pinnedProjectIds.includes(projectId) ||
+        Object.values(pinnedState.pinnedBySpace).some((pins) => pins.includes(projectId));
       const serverPinned = projectByIdRef.current.get(projectId)?.isPinned === true;
       const isPinned = optimisticPinned ?? (locallyPinned || serverPinned);
       void setProjectPinned(projectId, !isPinned).catch((error) => {
