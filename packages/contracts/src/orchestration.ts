@@ -79,7 +79,6 @@ export const ORCHESTRATION_WS_METHODS = {
   listProviderDeliveryBlockers: "orchestration.listProviderDeliveryBlockers",
   reconcileProviderDelivery: "orchestration.reconcileProviderDelivery",
   prepareQuitResume: "orchestration.prepareQuitResume",
-  startParallelRun: "orchestration.startParallelRun",
   subscribeShell: "orchestration.subscribeShell",
   unsubscribeShell: "orchestration.unsubscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -1178,12 +1177,6 @@ export const OrchestrationStartParallelRunInput = Schema.Struct({
   ),
 });
 export type OrchestrationStartParallelRunInput = typeof OrchestrationStartParallelRunInput.Type;
-export const OrchestrationStartParallelRunResult = Schema.Struct({
-  threadIds: Schema.Array(ThreadId),
-  baseCommit: TrimmedNonEmptyString,
-});
-export type OrchestrationStartParallelRunResult = typeof OrchestrationStartParallelRunResult.Type;
-
 /** Independent attempts share a frozen base, never a provider session or worktree. */
 export const ParallelRunAttempt = Schema.Struct({
   request: Schema.optional(OrchestrationStartParallelRunInput),
@@ -3627,10 +3620,6 @@ export const OrchestrationRpcSchemas = {
   reconcileProviderDelivery: {
     input: OrchestrationReconcileProviderDeliveryInput,
     output: OrchestrationReconcileProviderDeliveryResult,
-  },
-  startParallelRun: {
-    input: OrchestrationStartParallelRunInput,
-    output: OrchestrationStartParallelRunResult,
   },
   prepareQuitResume: {
     input: OrchestrationPrepareQuitResumeInput,
