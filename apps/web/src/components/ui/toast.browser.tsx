@@ -34,13 +34,13 @@ const TIMED_TOAST_DATA = {
   dismissAfterVisibleMs: 1_000,
 };
 
-function addTimedToast(onClose: () => void, pauseOnHover = false) {
+function addTimedToast(onClose: () => void, showCountdown = false) {
   flushSync(() =>
     toastManager.add({
       title: "Thread notice",
       timeout: 0,
       onClose,
-      data: { ...TIMED_TOAST_DATA, pauseOnHover },
+      data: { ...TIMED_TOAST_DATA, showCountdown },
     }),
   );
 }
@@ -102,13 +102,23 @@ describe("toast focus and visible lifetime", () => {
     const onClose = vi.fn();
     addTimedToast(onClose, true);
     const toast = dismissButton().closest<HTMLElement>("[data-position]")!;
+    const ring = toast.querySelector<SVGElement>('[data-slot="toast-countdown"]')!;
+    const centerX = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.x + box.width / 2;
+    };
+    expect(getComputedStyle(ring).animationName).toBe("toast-countdown");
+    expect(getComputedStyle(ring).animationDuration).toBe("1s");
+    expect(Math.abs(centerX(ring) - centerX(dismissButton()))).toBeLessThan(1.5);
     toast.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    expect(getComputedStyle(ring).animationPlayState).toBe("paused");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onClose).not.toHaveBeenCalled();
 
     host
       .querySelector<HTMLButtonElement>('button[data-testid="outside"]')!
       .dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    expect(getComputedStyle(ring).animationPlayState).toBe("running");
     // A tap must not re-hold it: touch has no pointer to leave with.
     toast.dispatchEvent(new PointerEvent("pointermove", { pointerType: "touch", bubbles: true }));
     await vi.advanceTimersByTimeAsync(1_000);
@@ -118,6 +128,7 @@ describe("toast focus and visible lifetime", () => {
   it("keeps counting for a toast that did not ask to pause", async () => {
     const onClose = vi.fn();
     addTimedToast(onClose);
+    expect(document.querySelector('[data-slot="toast-countdown"]')).toBeNull();
     dismissButton().dispatchEvent(
       new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }),
     );

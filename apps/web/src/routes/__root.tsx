@@ -928,7 +928,7 @@ function ProviderUpdateNotifications({
       },
       data: {
         dismissAfterVisibleMs: 5_000,
-        pauseOnHover: true,
+        showCountdown: true,
         secondaryActionProps: {
           children: t("common:providerUpdateAll"),
           onClick: () => {

@@ -65,8 +65,8 @@ type ThreadToastData = {
   threadId?: ThreadId | null;
   tooltipStyle?: boolean;
   dismissAfterVisibleMs?: number;
-  /** Hold the visible timer while the pointer rests over the toast. */
-  pauseOnHover?: boolean;
+  /** Drain a countdown ring on the close button, and hold the timer while the pointer rests. */
+  showCountdown?: boolean;
   /** Compact Undo toast for chat actions. Archive links to Settings; Done and snooze pass a message. */
   archiveUndo?: {
     onUndo: () => boolean | Promise<boolean>;
@@ -219,7 +219,7 @@ function ThreadToastVisibleAutoDismiss({
   // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
   const readToastElement = useEffectEvent(() => toast.ref?.current);
   const onNoUndo = toast.data?.archiveUndo?.onNoUndo;
-  const pauseOnHover = toast.data?.pauseOnHover === true;
+  const showCountdown = toast.data?.showCountdown === true;
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -243,6 +243,14 @@ function ThreadToastVisibleAutoDismiss({
       return Boolean(toastElement && activeElement && toastElement.contains(activeElement));
     };
 
+    // The ring's own CSS animation is the countdown: pausing and resuming it with
+    // the timer keeps it in step without a second clock.
+    const syncRing = (running: boolean) => {
+      const ring = readToastElement()?.querySelector<HTMLElement>('[data-slot="toast-countdown"]');
+      if (!ring) return;
+      ring.style.animationPlayState = running ? "running" : "paused";
+    };
+
     const closeToast = () => {
       if (closed) return;
       closed = true;
@@ -256,6 +264,7 @@ function ThreadToastVisibleAutoDismiss({
       remainingMs = Math.max(0, remainingMs - (Date.now() - startedAtMs));
       startedAtMs = null;
       clearTimer();
+      syncRing(false);
       threadToastVisibleTimeoutRemainingMs.set(toastId, remainingMs);
     };
 
@@ -267,6 +276,7 @@ function ThreadToastVisibleAutoDismiss({
       }
       startedAtMs = Date.now();
       clearTimer();
+      syncRing(true);
       timeoutId = window.setTimeout(() => {
         remainingMs = 0;
         startedAtMs = null;
@@ -302,7 +312,7 @@ function ThreadToastVisibleAutoDismiss({
       hovered = inside;
       syncTimer();
     };
-    if (pauseOnHover) document.addEventListener("pointermove", onPointerMove);
+    if (showCountdown) document.addEventListener("pointermove", onPointerMove);
 
     syncTimer();
     document.addEventListener("visibilitychange", syncTimer);
@@ -313,7 +323,7 @@ function ThreadToastVisibleAutoDismiss({
 
     return () => {
       disposed = true;
-      if (pauseOnHover) document.removeEventListener("pointermove", onPointerMove);
+      if (showCountdown) document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", syncTimer);
       document.removeEventListener("focusin", syncTimerAfterFocusChange);
       document.removeEventListener("focusout", syncTimerAfterFocusChange);
@@ -322,7 +332,7 @@ function ThreadToastVisibleAutoDismiss({
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, pauseOnHover]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, showCountdown]);
 
   return null;
 }
@@ -409,10 +419,13 @@ function ToastActions({
 
 function ToastCloseButton({
   compact: compactProp,
+  countdownMs,
   disabled,
   onClose,
 }: {
   compact?: boolean;
+  /** Drained by the toast's visible timer when the toast counts down. */
+  countdownMs?: number | undefined;
   disabled?: boolean;
   onClose?: (() => void) | undefined;
 }) {
@@ -435,6 +448,21 @@ function ToastCloseButton({
       }}
       title={t("common:toast_dismissToast")}
     >
+      {countdownMs ? (
+        <svg
+          aria-hidden="true"
+          data-slot="toast-countdown"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          className="pointer-events-none absolute size-5 -rotate-90 motion-reduce:hidden"
+          style={{ animation: `toast-countdown ${countdownMs}ms linear both` }}
+        >
+          <circle cx="12" cy="12" r="10" opacity="0.2" />
+          <circle cx="12" cy="12" r="10" pathLength="100" strokeDasharray="100" />
+        </svg>
+      ) : null}
       <XIcon className={compact ? "size-3" : "size-3.5"} />
     </Toast.Close>
   );
@@ -634,7 +662,11 @@ function ToastSurface({
           {toast.actionProps.children}
         </Toast.Action>
       ) : null}
-      <ToastCloseButton compact={compact} onClose={toast.data?.onClose} />
+      <ToastCloseButton
+        compact={compact}
+        countdownMs={toast.data?.showCountdown ? toast.data.dismissAfterVisibleMs : undefined}
+        onClose={toast.data?.onClose}
+      />
     </Toast.Content>
   );
 }
