@@ -168,6 +168,72 @@ describe("superviseHostConnectivity", () => {
     expect(start).toHaveBeenCalledTimes(2);
   });
 
+  async function loggedRefusalSupervisor(code: "subscription_required") {
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "performance"],
+    });
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    cleanups.push(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+    const dir = await tempDir();
+    await writeAccountCredentials(dir, LINKED);
+    const logs: string[] = [];
+    const start = vi.fn<() => Promise<() => void>>(async () => {
+      throw new AccountApiError({
+        status: 403,
+        code,
+        message: "Remote access requires an active Synara Alto subscription",
+      });
+    });
+    const supervisor = await superviseHostConnectivity({
+      baseDir: dir,
+      start,
+      debounceMs: 20,
+      pollIntervalMs: 1_000,
+      log: (message) => logs.push(String(message)),
+    });
+    cleanups.push(() => supervisor.stop());
+    const step = async (ms: number) => {
+      await realWait();
+      await vi.advanceTimersByTimeAsync(ms);
+      await realWait();
+    };
+    await step(0);
+    return { dir, logs, start, supervisor, step };
+  }
+
+  it("clears a pending refusal instead of skipping an unlinked host", async () => {
+    const { dir, start, step } = await loggedRefusalSupervisor("subscription_required");
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // The refusal retry is still pending when the host is unlinked.
+    await writeAccountCredentials(dir, BASE);
+    await step(50);
+    // Nothing to connect: no second attempt.
+    expect(start).toHaveBeenCalledTimes(1);
+
+    // Unlinking must have cleared the refusal; relinking the same host starts
+    // at once, without waiting out a backoff that describes a different state.
+    await writeAccountCredentials(dir, LINKED);
+    await step(50);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs an unchanged subscription refusal once across repeated retries", async () => {
+    const { logs, start, step } = await loggedRefusalSupervisor("subscription_required");
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(logs.filter((line) => line.includes("paused"))).toHaveLength(1);
+
+    // Three more retries of the same unchanged refusal, no new log line.
+    await step(2_200);
+    await step(4_200);
+    expect(start.mock.calls.length).toBeGreaterThan(2);
+    expect(logs.filter((line) => line.includes("paused"))).toHaveLength(1);
+    expect(logs.filter((line) => line.includes("did not start"))).toHaveLength(0);
+  });
+
   /** Fake timers for the supervisor, real time for its file I/O and watcher. */
   async function refusedSupervisor(code: "not_host_owner" | "subscription_required") {
     vi.useFakeTimers({
