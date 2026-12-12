@@ -134,8 +134,8 @@ jobs:
 
   # Use three independent server runners, each with one Vitest worker per CPU.
   # The measured native 3-way split lowers the slowest shard without changing
-  # collected tests. Tests import @synara/contracts from source (its ESM export),
-  # so no package build precedes them; every lane starts at the test files.
+  # collected tests. Server and web unit jobs pre-bundle the contracts from
+  # source in each Vitest invocation, without a separate package build.
   unit:
     name: Unit Tests (${{ matrix.pkg }})
     runs-on: ubuntu-24.04
@@ -166,18 +166,18 @@ jobs:
           # Server lane tests the CLI package (package name @synara/cli).
           - pkg: server 1/3
             filters: "--filter=@synara/cli"
-            test-args: "--shard=1/3"
+            test-args: "--config=vitest.unit.ci.config.ts --shard=1/3"
             scope: "server"
             save-modules: "true"
             budget: 210
           - pkg: server 2/3
             filters: "--filter=@synara/cli"
-            test-args: "--shard=2/3"
+            test-args: "--config=vitest.unit.ci.config.ts --shard=2/3"
             scope: "server"
             budget: 210
           - pkg: server 3/3
             filters: "--filter=@synara/cli"
-            test-args: "--shard=3/3"
+            test-args: "--config=vitest.unit.ci.config.ts --shard=3/3"
             scope: "server"
             budget: 210
     steps:
@@ -199,7 +199,7 @@ jobs:
           web-transform-cache: ${{ matrix.web-transform-cache || '' }}
 
       - name: Verify Linux terminal PTY native dependency
-        if: steps.changes.outputs.code == 'true' && matrix.filters == '--filter=@synara/cli' && matrix.test-args == '--shard=1/3'
+        if: steps.changes.outputs.code == 'true' && matrix.filters == '--filter=@synara/cli' && matrix.pkg == 'server 1/3'
         run: node scripts/node-pty-smoke.mjs
 
       # Core already installs the Web dependencies and can run the long

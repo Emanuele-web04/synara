@@ -1116,7 +1116,7 @@ test("measured critical-path distribution stays three-way and skips redundant ap
     jobs.unit.strategy.matrix.include
       .filter((lane) => lane.filters === "--filter=@synara/cli")
       .map((lane) => lane["test-args"]),
-    ["--shard=1/3", "--shard=2/3", "--shard=3/3"],
+    [1, 2, 3].map((index) => `--config=vitest.unit.ci.config.ts --shard=${index}/3`),
   );
   // Pinned placement only moves whole files between shards; each shard runs
   // its files on every core of its runner.

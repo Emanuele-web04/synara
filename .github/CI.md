@@ -33,15 +33,15 @@ One run holds 18 runners against the account's 20 concurrent jobs, so
 overlapping runs queue; every runner-second a lane gives back shortens that
 queue.
 
-- **Server shards** keep Vitest's native file hashing and move
-  `ProviderCommandReactor.test.ts` and `accountLiveActivityReporter.test.ts`
-  from shard 3 to 2 (`apps/server/vitest.shards.ts`; native medians were
-  400 / 207 / 559 s, slowest 388 s after the move). They use
-  `os.availableParallelism()` workers with one worker per file, so a shard is
-  bounded by its slowest file (`ProviderCommandReactor`, 150–167 s serially).
+- **Server shards** use Vitest's native hashing with the file placements in
+  `apps/server/vitest.shards.ts`. Each shard uses one worker per core. PR CI
+  builds an Effect and contracts bundle for each shard, including the Node
+  platform bindings and imports from the renderer transport tests. The guard
+  rejects loading a second copy from source. The release suite still exercises
+  direct source imports. Both use the same test files and worker isolation.
 - **Web Unit** runs `inbox.logic.test.ts` (it changes `process.env.TZ`) in a
   fork and the rest in threads, and loads Effect and `@synara/contracts` from an
-  optimizer bundle rebuilt every run (`apps/web/scripts/unit-test-deps.ts`;
+  optimizer bundle rebuilt every run (`vitest.unit-deps.ts`;
   `force: true` because the optimizer hash ignores linked workspace source).
   Local: 36–39 s → 27–29 s.
 - **Browser**: every job runs two Chromium processes with their own port and
