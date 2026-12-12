@@ -289,20 +289,18 @@ async function readBoundedFile(
         path: filePath,
       });
     }
-    if (stat.size > maxBytes) {
-      throw new SkillOperationError("TOO_LARGE", `${context} is larger than ${maxBytes} bytes`, {
-        path: filePath,
-      });
-    }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let chunkSize = stat.size > 0 ? Math.min(stat.size, 64 * 1024) : 64 * 1024;
-    while (true) {
-      if (total > maxBytes) {
+    const checkSize = (size: number) => {
+      if (size > maxBytes) {
         throw new SkillOperationError("TOO_LARGE", `${context} is larger than ${maxBytes} bytes`, {
           path: filePath,
         });
       }
+    };
+    checkSize(stat.size);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let chunkSize = stat.size > 0 ? Math.min(stat.size, 64 * 1024) : 64 * 1024;
+    while (true) {
       const chunk = Buffer.alloc(Math.max(1, Math.min(chunkSize, maxBytes + 1 - total)));
       let bytesRead: number;
       try {
@@ -312,11 +310,7 @@ async function readBoundedFile(
       }
       if (bytesRead === 0) break;
       total += bytesRead;
-      if (total > maxBytes) {
-        throw new SkillOperationError("TOO_LARGE", `${context} is larger than ${maxBytes} bytes`, {
-          path: filePath,
-        });
-      }
+      checkSize(total);
       chunks.push(chunk.subarray(0, bytesRead));
       chunkSize = 64 * 1024;
     }
