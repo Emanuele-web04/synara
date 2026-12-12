@@ -840,6 +840,7 @@ export function MessageList({
             <ThreadErrorBanner
               error={slot.threadError}
               copyable={false}
+              deliveryNotice={slot.deliveryNotice}
               unblocking={slot.unblockingThread}
               onDismiss={slot.onDismissThreadError}
               onUnblock={slot.onUnblockThread}

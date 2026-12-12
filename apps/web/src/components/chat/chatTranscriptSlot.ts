@@ -16,6 +16,7 @@ import type {
   UserInputQuestion,
 } from "@synara/contracts";
 
+import type { DeliveryNotice } from "../../hooks/useThreadUnblock";
 import type { PendingUserInputDraftAnswer, PendingUserInputProgress } from "../../pendingUserInput";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import type { ThreadDetailHydration } from "../ChatView.logic";
@@ -27,10 +28,11 @@ export interface ChatTranscriptSlotInput {
   /** "ready" once the thread's history has loaded: an empty thread before that is not new. */
   readonly threadDetailHydration: ThreadDetailHydration;
   readonly onRetryThreadDetailSync: () => void;
-  /** The thread's live error (the main transcript's banner), with Dismiss and Unblock. */
+  /** The thread's live error and any request waiting for review. */
   readonly threadError: string | null;
   readonly onDismissThreadError: () => void;
-  readonly onUnblockThread: () => void;
+  readonly deliveryNotice?: DeliveryNotice | undefined;
+  readonly onUnblockThread: (() => void) | undefined;
   readonly unblockingThread: boolean;
   /** A failed turn that Continue can resume (only the latest), and when it cannot right now. */
   readonly recoverableTurnId: TurnId | null;

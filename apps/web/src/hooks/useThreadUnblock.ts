@@ -1,91 +1,114 @@
 // FILE: useThreadUnblock.ts
-// Purpose: Drives the "Unblock thread" recovery action for provider-delivery quarantines.
+// Purpose: Review one unconfirmed request in the open chat.
 // Layer: Web chat recovery hook
-// Exports: useThreadUnblock
 
-import type { ThreadId } from "@synara/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ProviderDeliveryBlockingEvidence, ThreadId } from "@synara/contracts";
+import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
+import { useEffect, useState } from "react";
 
-import { toastManager } from "../components/ui/toast";
 import {
-  describeThreadUnblockResult,
-  resolveThreadUnblockTarget,
+  isProviderDeliveryReconciliationConflict,
+  readThreadDelivery,
   unblockThreadFromClient,
 } from "../lib/threadUnblock";
 import { readNativeApi } from "../nativeApi";
+import { useStore } from "../store";
+import { getThreadFromState } from "../threadDerivation";
+import { retryThreadDetailSync } from "../threadDetailSyncRetry";
 import { useTranslation } from "~/i18n";
 
-async function unblockThreadWithNativeApi(threadId: ThreadId, notConnectedMessage: string) {
-  const api = readNativeApi();
-  if (!api) throw new Error(notConnectedMessage);
-  return unblockThreadFromClient(api.orchestration, threadId);
-}
+export type DeliveryNotice = { message: string; onCheck?: () => void };
 
-/**
- * Reconciles the blocking deliveries of `threadId` and reports the outcome.
- * `onUnblocked` clears the thread-level error the quarantine left behind: the
- * server only republishes a session update when a skipped command is replayed,
- * so the banner would otherwise linger after a no-op recovery.
- */
+type Review = {
+  threadId: ThreadId;
+  detail: string;
+  updatedAt: string | undefined;
+  notice: DeliveryNotice;
+  unblockThread?: () => void;
+  unblocking?: boolean;
+};
+
 export function useThreadUnblock(input: {
-  readonly threadId: ThreadId | null;
-  readonly onUnblocked: (threadId: ThreadId) => void;
-}): {
-  readonly unblockThread: (targetThreadId?: ThreadId) => void;
-  readonly unblocking: boolean;
-  readonly unblockingThreadId: ThreadId | null;
-} {
-  const { t } = useTranslation();
-
-  const { threadId, onUnblocked } = input;
-  const [unblockingThreadId, setUnblockingThreadId] = useState<ThreadId | null>(null);
-  const inFlightThreadIdRef = useRef<ThreadId | null>(null);
-  const mountedRef = useRef(true);
+  threadId: ThreadId | null;
+  detail: string | null;
+  updatedAt: string | undefined;
+}) {
+  const { t, formatLocale } = useTranslation();
+  const { threadId, detail, updatedAt } = input;
+  const [review, setReview] = useState<Review | null>(null);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+    if (!threadId || !detail || !isProviderDeliveryBlockDetail(detail)) return;
+    const target = { threadId, detail, updatedAt };
+    let active = true;
+    let busy = false;
+    const current = () => {
+      const thread = getThreadFromState(useStore.getState(), threadId);
+      return active && thread?.error === detail && thread.session?.updatedAt === updatedAt;
     };
-  }, []);
+    const offerCheck = (message: string) => {
+      busy = false;
+      if (current()) setReview({ ...target, notice: { message, onCheck: check } });
+    };
 
-  const unblockThread = useCallback(
-    (targetThreadId?: ThreadId) => {
-      const resolvedThreadId = resolveThreadUnblockTarget(targetThreadId, threadId);
-      if (!resolvedThreadId || inFlightThreadIdRef.current !== null) return;
-      inFlightThreadIdRef.current = resolvedThreadId;
-      setUnblockingThreadId(resolvedThreadId);
-      // `.finally` instead of try/finally, and the throwing call at module scope:
-      // React Compiler skips hooks that use either inside a try.
-      void (async () => {
-        try {
-          const result = await unblockThreadWithNativeApi(
-            resolvedThreadId,
-            t("common:notConnectedToTheSynaraServer"),
-          );
-          onUnblocked(resolvedThreadId);
-          toastManager.add(describeThreadUnblockResult(result));
-        } catch (error) {
-          toastManager.add({
-            type: "error",
-            title: t("common:couldNotUnblockThread"),
-            description:
-              error instanceof Error
-                ? error.message
-                : t("common:anUnexpectedErrorOccurredWhileClearingTheProviderFailure"),
-          });
+    const setAside = async (row: ProviderDeliveryBlockingEvidence, notice: DeliveryNotice) => {
+      if (busy || !current()) return;
+      const api = readNativeApi();
+      if (!api) return offerCheck(t("common:notConnectedToTheSynaraServer"));
+      busy = true;
+      setReview({ ...target, notice, unblocking: true });
+      try {
+        await unblockThreadFromClient(api.orchestration, threadId, row);
+      } catch (error) {
+        if (!isProviderDeliveryReconciliationConflict(error)) {
+          const code = typeof error === "object" && error && "code" in error && error.code;
+          const needsStop =
+            code === "PROVIDER_DELIVERY_STOP_REQUIRED" ||
+            code === "PROVIDER_DELIVERY_STOP_UNCONFIRMED";
+          return offerCheck(t(needsStop ? "chat:deliveryStop" : "chat:deliveryCheckFailed"));
         }
-      })().finally(() => {
-        inFlightThreadIdRef.current = null;
-        if (mountedRef.current) setUnblockingThreadId(null);
-      });
-    },
-    [onUnblocked, threadId, t],
-  );
+      }
+      // A concurrent decision can expose another request, even with the same text.
+      busy = false;
+      await check();
+    };
 
-  return {
-    unblockThread,
-    unblocking: threadId !== null && unblockingThreadId === threadId,
-    unblockingThreadId,
-  };
+    async function check(): Promise<void> {
+      if (busy || !current()) return;
+      const api = readNativeApi();
+      if (!api) return offerCheck(t("common:notConnectedToTheSynaraServer"));
+      busy = true;
+      try {
+        const row = await readThreadDelivery(api.orchestration, target.threadId, target.detail);
+        if (!current()) return;
+        if (!row || row === "changed") {
+          await retryThreadDetailSync(target.threadId);
+          if (!current()) return;
+          if (row === "changed") return offerCheck(t("chat:deliveryChanged"));
+          useStore.getState().setError(target.threadId, null);
+          return;
+        }
+        if (row.canSetAside !== true) return offerCheck(t("chat:deliveryUpdate"));
+        const notice = {
+          message: t(
+            row.state === "uncertain" ? "chat:deliveryReview" : "chat:deliveryNotCompleted",
+            { time: new Date(row.occurredAt).toLocaleString(formatLocale) },
+          ),
+        };
+        busy = false;
+        setReview({ ...target, notice, unblockThread: () => void setAside(row, notice) });
+      } catch {
+        offerCheck(t("chat:deliveryCheckFailed"));
+      }
+    }
+
+    void check();
+    return () => {
+      active = false;
+    };
+  }, [threadId, detail, updatedAt, formatLocale, t]);
+
+  return review?.threadId === threadId && review.detail === detail && review.updatedAt === updatedAt
+    ? review
+    : null;
 }

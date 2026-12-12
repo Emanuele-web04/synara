@@ -4,12 +4,12 @@
 // Exports: ThreadErrorBanner
 //
 // Live session errors sit above the transcript; durable turn failures reuse
-// the same banner inside the timeline. Threads off screen still toast live
-// session errors via useThreadErrorToast.
+// the same banner inside the timeline. Delivery decisions stay in the chat.
 
 import { isProviderDeliveryBlockDetail } from "@synara/shared/providerDeliveryBlock";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
+import type { DeliveryNotice } from "../../hooks/useThreadUnblock";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { CopyTextButton } from "../ui/copyTextButton";
@@ -26,8 +26,8 @@ type ThreadErrorBannerProps = {
   onChangeModel?: () => void;
   recoveryDisabled?: boolean;
   onDismiss?: () => void;
-  /** Recovery action offered only when the error is a provider-delivery quarantine. */
-  onUnblock?: () => void;
+  deliveryNotice?: DeliveryNotice | undefined;
+  onUnblock?: (() => void) | undefined;
   unblocking?: boolean;
   /** Offer "Copy error" (default true). */
   copyable?: boolean;
@@ -47,6 +47,7 @@ function ThreadErrorBannerContent({
   onChangeModel,
   recoveryDisabled,
   onDismiss,
+  deliveryNotice,
   onUnblock,
   unblocking,
   copyable = true,
@@ -58,36 +59,50 @@ function ThreadErrorBannerContent({
   const [clamped, setClamped] = useState(false);
   const textRef = useRef<HTMLParagraphElement>(null);
   const detailsId = useId();
-  // Offer "Show details" only when the collapsed text actually hides something.
+  const delivery = isProviderDeliveryBlockDetail(error);
+  const showDetails = delivery || clamped || expanded;
+  // Delivery diagnostics always start hidden. Measure ordinary errors for truncation.
   useLayoutEffect(() => {
     const node = textRef.current;
-    if (!node || expanded) return;
+    if (!node || expanded || delivery) return;
     const measure = () => setClamped(node.scrollHeight > node.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [error, expanded]);
-  const canUnblock = onUnblock !== undefined && isProviderDeliveryBlockDetail(error);
+  }, [delivery, error, expanded]);
   return (
-    <Alert variant="error" className={cn("w-full max-w-[36rem] shadow-sm", className)}>
+    <Alert
+      variant={delivery ? "default" : "error"}
+      role={delivery ? "status" : "alert"}
+      className={cn(
+        "w-full min-w-0 max-w-[36rem] shadow-sm",
+        delivery && "max-h-[50dvh] overflow-y-auto [overflow-wrap:anywhere]",
+        className,
+      )}
+    >
       <CircleAlertIcon />
-      {title ? <AlertTitle>{title}</AlertTitle> : null}
+      {delivery ? (
+        <AlertTitle>{t("chat:deliveryTitle")}</AlertTitle>
+      ) : title ? (
+        <AlertTitle>{title}</AlertTitle>
+      ) : null}
       <AlertDescription className="min-w-0">
+        {delivery ? <p>{deliveryNotice?.message ?? t("chat:deliveryChecking")}</p> : null}
         <p
           ref={textRef}
           id={detailsId}
           className={cn(
             "whitespace-pre-wrap [overflow-wrap:anywhere]",
-            expanded ? "max-h-60 overflow-y-auto" : "line-clamp-3",
+            expanded ? "max-h-60 overflow-y-auto" : delivery ? "hidden" : "line-clamp-3",
           )}
           tabIndex={expanded ? 0 : undefined}
         >
           {error}
         </p>
-        {clamped || expanded || copyable || onContinue || canUnblock ? (
+        {showDetails || copyable || onContinue ? (
           <div className="flex flex-wrap items-center gap-1">
-            {clamped || expanded ? (
+            {showDetails ? (
               <Button
                 size="xs"
                 variant="ghost"
@@ -99,8 +114,10 @@ function ThreadErrorBannerContent({
                 {expanded ? t("chat:hideDetails") : t("chat:showDetails")}
               </Button>
             ) : null}
-            {copyable ? <CopyTextButton text={error} label={t("common:error")} /> : null}
-            {onContinue ? (
+            {copyable ? (
+              <CopyTextButton text={error} label={t("common:error")} iconOnly={delivery} />
+            ) : null}
+            {!delivery && onContinue ? (
               <Button
                 size="xs"
                 variant="destructive-outline"
@@ -110,7 +127,7 @@ function ThreadErrorBannerContent({
                 {t("chat:continueTask")}
               </Button>
             ) : null}
-            {onContinue && onChangeModel ? (
+            {!delivery && onContinue && onChangeModel ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -120,20 +137,25 @@ function ThreadErrorBannerContent({
                 {t("chat:providerModelPicker_changeModel")}
               </Button>
             ) : null}
-            {canUnblock ? (
+            {delivery && (onUnblock || unblocking || deliveryNotice?.onCheck) ? (
               <Button
                 size="xs"
-                variant="destructive-outline"
+                variant="outline"
+                className="h-auto max-w-full whitespace-normal py-1 sm:h-auto"
                 disabled={unblocking}
-                onClick={() => onUnblock?.()}
+                onClick={() => (onUnblock ?? deliveryNotice?.onCheck)?.()}
               >
-                {unblocking ? t("chat:unblocking") : t("chat:unblockThread")}
+                {unblocking
+                  ? t("chat:settingAside")
+                  : onUnblock
+                    ? t("chat:setAsideRequest")
+                    : t("chat:deliveryCheckAgain")}
               </Button>
             ) : null}
           </div>
         ) : null}
       </AlertDescription>
-      {onDismiss ? (
+      {onDismiss && !delivery ? (
         <AlertAction className="items-center">
           <IconButton
             label={t("chat:threadError_dismissError")}
