@@ -553,25 +553,19 @@ it
         .fill("Named remote project");
       await page.getByRole("button", { name: /^Project computer:/ }).click();
       await page.getByRole("menuitem", { name: /This computer/ }).click();
-      await page
-        .getByRole("textbox", { name: "Project folder path" })
-        .fill("/must-not-follow-the-computer");
+      await page.getByLabel("Project folder path").fill("/must-not-follow-the-computer");
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /E2E host/ }).click();
-      expect(await page.getByRole("textbox", { name: "Project folder path" }).inputValue()).toBe(
-        "",
-      );
+      expect(await page.getByLabel("Project folder path").inputValue()).toBe("");
       if (process.env.SYNARA_E2E_EVIDENCE)
         await page.getByRole("dialog", { name: "Create project", exact: true }).screenshot({
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
         });
       await page.getByRole("button", { name: "Source folder", exact: true }).click();
-      await page.getByRole("textbox", { name: "Folder path", exact: true }).fill(addedRoot);
+      await page.getByLabel("Folder path", { exact: true }).fill(addedRoot);
       await page.getByRole("button", { name: "Go", exact: true }).click();
       await expect
-        .poll(async () =>
-          page.getByRole("textbox", { name: "Folder path", exact: true }).inputValue(),
-        )
+        .poll(async () => page.getByLabel("Folder path", { exact: true }).inputValue())
         .toBe(addedRoot);
       await page.getByRole("button", { name: "Use folder", exact: true }).click();
       await page.getByRole("button", { name: "Create project", exact: true }).click();
@@ -764,7 +758,7 @@ it
       await remotePage.locator('[contenteditable="true"]').first().focus();
       for (let index = 0; index < 10 && new URL(page.url()).pathname !== `/${threadId}`; index++) {
         const before = page.url();
-        await page.keyboard.press("Meta+Shift+]");
+        await page.keyboard.press(`${modifier}+Shift+]`);
         await expect.poll(() => page.url()).not.toBe(before);
       }
       expect(new URL(page.url()).pathname).toBe(`/${threadId}`);
