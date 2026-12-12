@@ -147,9 +147,18 @@ const DisabledSkillNames = Schema.Array(Schema.String.check(Schema.isMaxLength(2
 );
 
 // User-level skill toggles. Skills are keyed by lowercased name because the
-// unified catalog dedupes provider copies of the same skill by name.
+// unified catalog dedupes provider copies of the same skill by name. Project
+// entries are keyed by the canonical project cwd so a worktree keeps its own
+// overrides without changing global visibility.
 export const SkillsServerSettings = Schema.Struct({
   disabled: DisabledSkillNames,
+  // Record values are explicitly undefined-able: a `withDecodingDefault` over an
+  // index signature must not expose a bare `optionalKey` value, which Effect
+  // Schema rejects when the struct is flipped for encoding.
+  projectDisabled: Schema.Record(
+    Schema.String.check(Schema.isMaxLength(4096)),
+    Schema.UndefinedOr(DisabledSkillNames),
+  ).pipe(Schema.withDecodingDefault(() => ({}))),
 });
 export type SkillsServerSettings = typeof SkillsServerSettings.Type;
 
@@ -329,6 +338,12 @@ export const ServerSettingsPatch = Schema.Struct({
   skills: Schema.optionalKey(
     Schema.Struct({
       disabled: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(256)))),
+      projectDisabled: Schema.optionalKey(
+        Schema.Record(
+          Schema.String.check(Schema.isMaxLength(4096)),
+          Schema.UndefinedOr(Schema.Array(Schema.String.check(Schema.isMaxLength(256)))),
+        ),
+      ),
     }),
   ),
   newThreadDefaults: Schema.optionalKey(

@@ -673,6 +673,27 @@ describe("wsNativeApi", () => {
     expect(api.hosts).not.toHaveProperty("checkReachability");
   });
 
+  it("exposes and forwards the complete skills namespace", async () => {
+    requestMock.mockResolvedValue(undefined);
+    const { createWsNativeApi } = await import("./wsNativeApi");
+
+    const api = createWsNativeApi();
+    const target = { scope: "global" as const, relativePath: "alpha" };
+    const calls = [
+      ["getInventory", WS_METHODS.skillsGetInventory, {}],
+      ["read", WS_METHODS.skillsRead, { path: "/tmp/.synara/skills/alpha/SKILL.md" }],
+      ["write", WS_METHODS.skillsWrite, { target, contents: "# alpha\n" }],
+      ["create", WS_METHODS.skillsCreate, { target, contents: "# alpha\n" }],
+      ["delete", WS_METHODS.skillsDelete, { target }],
+      ["import", WS_METHODS.skillsImport, { sourcePath: "/tmp/source", target }],
+    ] as const;
+
+    for (const [method, wsMethod, input] of calls) {
+      await api.skills[method](input as never);
+      expect(requestMock).toHaveBeenLastCalledWith(wsMethod, input);
+    }
+  });
+
   it("uses websocket RPC for external MCP management in packaged and browser builds", async () => {
     requestMock
       .mockResolvedValueOnce([])

@@ -20,6 +20,7 @@ import {
   resolveProviderInstance,
 } from "@synara/shared/providerInstances";
 import { expandHomePath } from "@synara/shared/synaraHome";
+import { canonicalSkillProjectCwd } from "../skillsProjectCwd.ts";
 import { Effect, Exit, Layer, Option, Queue, Schema, SchemaIssue } from "effect";
 
 import { ServerConfig } from "../../config.ts";
@@ -47,7 +48,7 @@ import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { OPENCODE_CLI_SPEC } from "../opencodeRuntime.ts";
 import {
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   mergeSkillsIntoCatalog,
 } from "../skillsCatalog.ts";
 
@@ -328,7 +329,15 @@ const make = Effect.gen(function* () {
           synaraBaseDir: serverConfig.baseDir,
           provider: resolved.provider,
           ...(parsed.forceReload !== undefined ? { forceReload: parsed.forceReload } : {}),
-          ...(parsed.agentDir !== undefined ? { agentDir: parsed.agentDir } : undefined),
+          ...(resolved.provider === "pi" && resolved.agentDir
+            ? { piAgentDir: expandHomePath(resolved.agentDir, serverConfig.homeDir) }
+            : {}),
+          ...(resolved.provider === "omp" && resolved.agentDir
+            ? { ompAgentDir: expandHomePath(resolved.agentDir, serverConfig.homeDir) }
+            : {}),
+          ...(resolved.provider === "codex" && resolved.homePath
+            ? { codexHomePath: expandHomePath(resolved.homePath, serverConfig.homeDir) }
+            : {}),
         }),
       ).pipe(
         Effect.catchCause((cause) =>
@@ -345,8 +354,11 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => gateBetaOnlyProviders(DEFAULT_SERVER_SETTINGS)),
       );
+      const projectCwd = yield* Effect.promise(() =>
+        canonicalSkillProjectCwd(parsed.cwd, settings.skills.projectDisabled),
+      );
       return {
-        skills: filterDisabledSkills(merged, settings.skills.disabled),
+        skills: filterHiddenSkills(merged, { settings: settings.skills, cwd: projectCwd }),
         source: nativeResult?.source ? `${nativeResult.source}+synara.catalog` : "synara.catalog",
         cached: nativeResult?.cached ?? false,
       } satisfies ProviderListSkillsResult;

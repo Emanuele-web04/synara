@@ -16,6 +16,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { makeKeyedDrainableWorker } from "@synara/shared/KeyedDrainableWorker";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
+import { isSkillHiddenForPick, skillHasGlobalCopy } from "@synara/shared/skills";
 import { makeKeyedLock } from "../../provider/keyedLock.ts";
 import { reportReliabilityIssue } from "../../reliability";
 
@@ -139,9 +140,10 @@ import {
 } from "../../provider/promptSkillReferences.ts";
 import {
   discoverSkillsCatalog,
-  filterDisabledSkills,
+  filterHiddenSkills,
   skillNameKey,
 } from "../../provider/skillsCatalog.ts";
+import { canonicalSkillProjectCwd } from "../../provider/skillsProjectCwd.ts";
 import {
   PROVIDER_DEBUG_MODE_PROMPT_PREFIX,
   withProviderDebugModePrompt,
@@ -1392,13 +1394,34 @@ const make = Effect.gen(function* () {
     readonly attached: ReadonlyArray<ProviderSkillReference> | undefined;
     readonly resolveTypedSkills: boolean;
   }): Effect.fn.Return<ReadonlyArray<ProviderSkillReference> | undefined> {
+    if (!input.resolveTypedSkills && !input.attached?.length) return undefined;
+    // A queued turn or steer can outlive a settings change. Recheck even
+    // explicit menu picks before passing their file references to a provider.
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!settings) return undefined;
+    const instance = resolveProviderInstance(settings, {
+      provider: input.provider,
+      instanceId: input.instanceId,
+    });
+    if (!instance?.enabled || instance.driver !== input.provider) return undefined;
+    const projectCwd = yield* Effect.promise(() =>
+      canonicalSkillProjectCwd(input.cwd, settings.skills.projectDisabled),
+    );
+    // A pick carries the scope it was attached with, so it is re-checked by the same
+    // rule the catalog answers: a hide for this project always refuses it, and a
+    // global name only hides it while a global copy of that name still exists.
+    const attached = input.attached?.filter(
+      (skill) =>
+        !isSkillHiddenForPick(settings.skills, projectCwd, skill.name, skillHasGlobalCopy(skill)),
+    );
+
     // Automatic discovery needs the active profile's native catalog. Other
     // providers still get their exact references from explicit menu selections.
     if (
       !input.resolveTypedSkills ||
       (input.provider !== "codex" && input.provider !== "claudeAgent")
     ) {
-      return input.attached;
+      return attached?.length ? attached : undefined;
     }
     let available: ReadonlyArray<ProviderSkillDescriptor>;
     if (input.provider === "codex" && input.cwd !== undefined) {
@@ -1419,7 +1442,7 @@ const make = Effect.gen(function* () {
           ),
         );
     } else {
-      const catalog = yield* Effect.tryPromise(() =>
+      available = yield* Effect.tryPromise(() =>
         discoverSkillsCatalog({
           cwd: input.cwd ?? null,
           homeDir: serverConfig.homeDir,
@@ -1435,18 +1458,13 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as([])),
         ),
       );
-      const disabledSkills = yield* serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.skills.disabled),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
-      available = filterDisabledSkills(catalog, disabledSkills);
     }
     const resolved = resolvePromptSkillReferences({
       text: input.messageText,
-      attached: input.attached,
-      available,
+      attached,
+      available: filterHiddenSkills(available, { settings: settings.skills, cwd: projectCwd }),
     });
-    return resolved.length > 0 ? resolved : input.attached;
+    return resolved.length > 0 ? resolved : undefined;
   });
   const editResendTurnStartKeys = new Set<string>();
   const quarantinedThreads = new Set<string>();

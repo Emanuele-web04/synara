@@ -23,6 +23,8 @@ import { superviseHostConnections } from "./hostConnections/supervisor";
 import { remoteConnectionsUnavailableReason } from "./remoteFeaturePolicy";
 import { accountStateDirectory } from "./accountAuth";
 import { REMOTE_NATIVE_UNAVAILABLE } from "@synara/shared/remoteCapabilities";
+import { expandHomePath } from "@synara/shared/synaraHome";
+import { providerStartOptionsFromServerSettings } from "@synara/shared/serverSettings";
 import { AuthControlPlane } from "./auth/Services/AuthControlPlane";
 import { RemoteDeviceTrustRepository } from "./persistence/Services/RemoteDeviceTrust";
 import { makeRemoteAccessManagement, remotePairingChannel } from "./remotePairing/management";
@@ -61,6 +63,7 @@ import {
   WS_METHODS,
   WsBootstrapRpcGroup,
   WsCompatibilityError,
+  DEFAULT_SERVER_SETTINGS,
   WsComputerRpcGroup,
   WsDeviceRpcGroup,
   WsMatesRpcGroup,
@@ -90,6 +93,7 @@ import {
   type ServerDiagnosticsResult,
   type ServerLifecycleStreamEvent,
   type ServerSettings,
+  type SkillTarget,
 } from "@synara/contracts";
 import { clamp } from "effect/Number";
 import {
@@ -251,7 +255,21 @@ import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnap
 import { shouldPublishThreadShellForEvent } from "./orchestration/threadShellEvents";
 import { draftSessionStartInput } from "./provider/draftSessionPrewarm";
 import { ProviderDiscoveryService } from "./provider/Services/ProviderDiscoveryService";
-import { discoverSkillsCatalog, synaraSkillsDir } from "./provider/skillsCatalog";
+import {
+  discoverSkillsCatalog,
+  invalidateSkillsCatalogCache,
+  synaraSkillsDir,
+} from "./provider/skillsCatalog";
+import { buildSkillsInventory } from "./provider/skillsInventory";
+import {
+  createSkill,
+  deleteSkill,
+  importSkill,
+  readSkillAtPath,
+  SkillOperationError,
+  writeSkill,
+} from "./provider/skillsManager";
+import { requireRegisteredSkillWorkspace, validateProjectSkillRoot } from "./provider/skillsPaths";
 import { recoverUnregisteredGitHubCheckout } from "./project/githubProjectRegistration";
 import { ProviderAdapterRegistry } from "./provider/Services/ProviderAdapterRegistry";
 import { ProviderHealth } from "./provider/Services/ProviderHealth";
@@ -453,6 +471,14 @@ function readDescendantProcesses(rootPid: number): Promise<ProcessTableRow[]> {
 export function toWsRpcError(cause: unknown, fallbackMessage: string) {
   if (Schema.is(WsRpcError)(cause)) {
     return cause;
+  }
+  if (cause instanceof SkillOperationError) {
+    return new WsRpcError({
+      message: cause.message,
+      code: `SKILL_${cause.code}`,
+      retryable: cause.code === "IO",
+      cause,
+    });
   }
   if (cause instanceof ProviderDeliveryRecoveryError) {
     return new WsRpcError({
@@ -1033,6 +1059,90 @@ const makeWsRpcHandlersLayer = () =>
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+      });
+      const resolveSkillEnvironment = Effect.fnUntraced(function* () {
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+        );
+        const startOptions = providerStartOptionsFromServerSettings(settings);
+        const claudeHome = startOptions.claudeAgent?.homePath?.trim();
+        const codexHome = startOptions.codex?.homePath?.trim();
+        const piAgentDir = startOptions.pi?.agentDir?.trim();
+        const ompAgentDir = startOptions.omp?.agentDir?.trim();
+        return {
+          settings,
+          ...(claudeHome
+            ? {
+                claudeConfigDir: path.join(expandHomePath(claudeHome, config.homeDir), ".claude"),
+              }
+            : {}),
+          ...(codexHome ? { codexHomePath: expandHomePath(codexHome, config.homeDir) } : {}),
+          ...(piAgentDir ? { piAgentDir: expandHomePath(piAgentDir, config.homeDir) } : {}),
+          ...(ompAgentDir ? { ompAgentDir: expandHomePath(ompAgentDir, config.homeDir) } : {}),
+        };
+      });
+      // The four optional provider homes travel with every skills call that reads
+      // or installs files; one builder keeps them from drifting apart.
+      const skillEnvironmentArgs = Effect.fnUntraced(function* () {
+        const environment = yield* resolveSkillEnvironment();
+        return {
+          settings: environment.settings,
+          overrides: {
+            ...(environment.claudeConfigDir
+              ? { claudeConfigDir: environment.claudeConfigDir }
+              : {}),
+            ...(environment.codexHomePath ? { codexHomePath: environment.codexHomePath } : {}),
+            ...(environment.piAgentDir ? { piAgentDir: environment.piAgentDir } : {}),
+            ...(environment.ompAgentDir ? { ompAgentDir: environment.ompAgentDir } : {}),
+          },
+        };
+      });
+      const canonicalSkillWorkspace = Effect.fnUntraced(function* (requested: string) {
+        const cwd = yield* canonicalizeProjectWorkspaceRoot(requested);
+        const registeredRoots = yield* Effect.gen(function* () {
+          const exact = yield* projectionReadModelQuery.getActiveProjectByWorkspaceRoot(cwd);
+          if (Option.isSome(exact)) return [exact.value.workspaceRoot];
+          const snapshot = yield* projectionReadModelQuery.getShellSnapshot();
+          return [
+            ...snapshot.projects.map((project) => project.workspaceRoot),
+            ...snapshot.threads.flatMap((thread) =>
+              [thread.worktreePath, thread.associatedWorktreePath].filter(
+                (workspace): workspace is string => typeof workspace === "string",
+              ),
+            ),
+          ];
+        }).pipe(
+          Effect.mapError((cause) => toWsRpcError(cause, "Failed to read registered workspaces")),
+        );
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const registered = await requireRegisteredSkillWorkspace(cwd, registeredRoots);
+            await validateProjectSkillRoot(registered);
+            return registered;
+          },
+          catch: (cause) => toWsRpcError(cause, "Failed to resolve the project skills workspace"),
+        });
+      });
+      const canonicalSkillTarget = Effect.fnUntraced(function* (target: SkillTarget) {
+        if (target.scope !== "project") return target;
+        if (!target.cwd) {
+          return yield* new WsRpcError({
+            message: "A project skill needs an open project folder.",
+          });
+        }
+        return { ...target, cwd: yield* canonicalSkillWorkspace(target.cwd) };
+      });
+      // One promise-to-WsRpcError bridge for every skills handler.
+      const skillOperation = <A>(run: () => Promise<A>, failure: string) =>
+        Effect.tryPromise({ try: run, catch: (cause) => toWsRpcError(cause, failure) });
+      // Every skills write names the same manager inputs; only the operation differs.
+      const skillMutationArgs = Effect.fnUntraced(function* (target: SkillTarget) {
+        return {
+          baseDir: config.baseDir,
+          homeDir: config.homeDir,
+          target: yield* canonicalSkillTarget(target),
+          onChanged: invalidateSkillsCatalogCache,
+        };
       });
       // One mkdir loop shared by every container kind; the relative directory set is the
       // only thing that varies (general chats scaffold work/outputs, Studio mirrors the
@@ -3383,6 +3493,90 @@ const makeWsRpcHandlersLayer = () =>
             ),
             "Failed to list the skills catalog",
           ),
+        [WS_METHODS.skillsGetInventory]: (input) =>
+          Effect.gen(function* () {
+            const environment = yield* skillEnvironmentArgs();
+            const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
+            const disabled = {
+              global: environment.settings.skills.disabled,
+              project: cwd ? (environment.settings.skills.projectDisabled[cwd] ?? []) : [],
+            };
+            return yield* skillOperation(
+              () =>
+                buildSkillsInventory({
+                  cwd,
+                  homeDir: config.homeDir,
+                  synaraBaseDir: config.baseDir,
+                  ...environment.overrides,
+                  ...(input.provider ? { provider: input.provider } : {}),
+                  ...(input.instanceId ? { providerInstanceId: input.instanceId } : {}),
+                  disabled,
+                }),
+              "Failed to load skills",
+            );
+          }),
+        [WS_METHODS.skillsRead]: (input) =>
+          Effect.gen(function* () {
+            const environment = yield* skillEnvironmentArgs();
+            const cwd = input.cwd ? yield* canonicalSkillWorkspace(input.cwd) : null;
+            return yield* skillOperation(
+              () =>
+                readSkillAtPath({
+                  baseDir: config.baseDir,
+                  homeDir: config.homeDir,
+                  cwd,
+                  path: input.path,
+                  ...environment.overrides,
+                }),
+              "Failed to read skill",
+            );
+          }),
+        [WS_METHODS.skillsWrite]: (input) =>
+          Effect.gen(function* () {
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
+                writeSkill({
+                  ...args,
+                  contents: input.contents,
+                  ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
+                }),
+              "Failed to write skill",
+            );
+          }),
+        [WS_METHODS.skillsCreate]: (input) =>
+          Effect.gen(function* () {
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () => createSkill({ ...args, contents: input.contents }),
+              "Failed to create skill",
+            );
+          }),
+        [WS_METHODS.skillsDelete]: (input) =>
+          Effect.gen(function* () {
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
+                deleteSkill({
+                  ...args,
+                  ...(input.expectedVersion ? { expectedVersion: input.expectedVersion } : {}),
+                }),
+              "Failed to delete skill",
+            );
+          }),
+        [WS_METHODS.skillsImport]: (input) =>
+          Effect.gen(function* () {
+            const args = yield* skillMutationArgs(input.target);
+            return yield* skillOperation(
+              () =>
+                importSkill({
+                  ...args,
+                  sourcePath: input.sourcePath,
+                  ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
+                }),
+              "Failed to import skill",
+            );
+          }),
         [WS_METHODS.providerListPlugins]: (input) =>
           rpcEffect(providerDiscoveryService.listPlugins(input), "Failed to list plugins"),
         [WS_METHODS.providerReadPlugin]: (input) =>

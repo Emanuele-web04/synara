@@ -8,6 +8,7 @@
 
 import type { ProviderSkillDescriptor, ProviderSkillReference } from "@synara/contracts";
 import { isBuiltInComposerSlashCommandName } from "@synara/shared/composerSlashCommands";
+import { skillReferenceForPick } from "@synara/shared/skills";
 
 import { skillNameKey } from "./skillsCatalog.ts";
 
@@ -60,7 +61,7 @@ export function resolvePromptSkillReferences(input: {
     const skill = availableByName.get(key);
     if (!skill || seen.has(key)) continue;
     seen.add(key);
-    resolved.push({ name: skill.name, path: skill.path });
+    resolved.push(skillReferenceForPick(skill));
   }
   return resolved;
 }

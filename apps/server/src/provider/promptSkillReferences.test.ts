@@ -120,17 +120,19 @@ describe("shared skills across providers", () => {
     const portable = await writeSkill(".synara", "portable");
     const text = "/shared then /claude-only, /codex-only and $portable";
 
+    // A resolved reference carries the root it came from, so a later hide check can
+    // tell a project copy from a global one.
     expect(await resolveFor("claudeAgent", text)).toEqual([
-      { name: "shared", path: claudeShared },
-      { name: "claude-only", path: claudeOnly },
-      { name: "codex-only", path: codexOnly },
-      { name: "portable", path: portable },
+      { name: "shared", path: claudeShared, scope: "claude" },
+      { name: "claude-only", path: claudeOnly, scope: "claude" },
+      { name: "codex-only", path: codexOnly, scope: "codex" },
+      { name: "portable", path: portable, scope: "synara" },
     ]);
     expect(await resolveFor("codex", text)).toEqual([
-      { name: "shared", path: codexShared },
-      { name: "claude-only", path: claudeOnly },
-      { name: "codex-only", path: codexOnly },
-      { name: "portable", path: portable },
+      { name: "shared", path: codexShared, scope: "codex" },
+      { name: "claude-only", path: claudeOnly, scope: "claude" },
+      { name: "codex-only", path: codexOnly, scope: "codex" },
+      { name: "portable", path: portable, scope: "synara" },
     ]);
   });
 });

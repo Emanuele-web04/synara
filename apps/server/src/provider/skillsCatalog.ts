@@ -6,13 +6,20 @@
 //          the active provider.
 // Layer: Server provider discovery helper
 // Exports: parseSkillFrontmatter, collectSkillsFromRoots, discoverSkillsCatalog,
-//          mergeSkillsIntoCatalog, filterDisabledSkills, ensureSynaraSkillsDir
+//          mergeSkillsIntoCatalog, filterHiddenSkills, ensureSynaraSkillsDir
 
 import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import * as nodePath from "node:path";
 
-import type { ProviderKind, ProviderSkillDescriptor } from "@synara/contracts";
+import type {
+  ProviderKind,
+  ProviderSkillDescriptor,
+  SkillsServerSettings,
+} from "@synara/contracts";
+import { isSkillHiddenForPick, skillHasGlobalCopy } from "@synara/shared/skills";
+
+import { resolveRealPathWithinRoot } from "../workspace/realPathContainment.ts";
 import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 
 let cachedYaml: typeof import("yaml") | undefined;
@@ -31,6 +38,10 @@ type FrontmatterValue = string | boolean;
 export interface SkillRoot {
   readonly path: string;
   readonly scope: string;
+  /** Native origin (synara, codex, claude, ...). Project roots keep their origin. */
+  readonly origin?: string;
+  readonly kind?: "home" | "project" | "plugin";
+  readonly writable?: boolean;
   readonly includeMarkdownFiles?: boolean;
   /** Prefix used by plugin-provided skills whose native invocation is namespaced. */
   readonly namespace?: string;
@@ -197,6 +208,7 @@ async function isWalkableSkillDirectory(
 async function isReadableMarkdownFile(
   parentPath: string,
   dirent: import("node:fs").Dirent,
+  followSymlinks: boolean,
 ): Promise<boolean> {
   if (!dirent.name.toLowerCase().endsWith(".md") || dirent.name.toLowerCase() === "skill.md") {
     return false;
@@ -204,15 +216,34 @@ async function isReadableMarkdownFile(
   if (dirent.isFile()) {
     return true;
   }
-  if (!dirent.isSymbolicLink()) {
-    return false;
-  }
+  return (
+    followSymlinks &&
+    dirent.isSymbolicLink() &&
+    isLinkedSkillMarkdown(parentPath, nodePath.join(parentPath, dirent.name))
+  );
+}
+
+async function isLinkedSkillMarkdown(root: string, file: string): Promise<boolean> {
   try {
-    return (await fs.stat(nodePath.join(parentPath, dirent.name))).isFile();
+    const target = await resolveRealPathWithinRoot(root, file);
+    return (
+      target !== null && target.toLowerCase().endsWith(".md") && (await fs.stat(target)).isFile()
+    );
   } catch {
     return false;
   }
 }
+
+// App-managed trash and tooling directories must never become skill roots.
+// `.system` stays scanned because Codex keeps built-in skills there.
+const SKILL_WALK_SKIP_DIR_NAMES = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".trash",
+  "node_modules",
+  "__MACOSX",
+]);
 
 export async function collectSkillMarkdownPaths(
   rootPath: string,
@@ -224,9 +255,13 @@ export async function collectSkillMarkdownPaths(
   async function visit(dir: string, depth: number): Promise<string[]> {
     const skillPath = nodePath.join(dir, "SKILL.md");
     try {
-      const stat =
-        options?.followSymlinks === false ? await fs.lstat(skillPath) : await fs.stat(skillPath);
-      if (stat.isFile()) {
+      const stat = await fs.lstat(skillPath);
+      if (
+        stat.isFile() ||
+        (stat.isSymbolicLink() &&
+          options?.followSymlinks !== false &&
+          (await isLinkedSkillMarkdown(rootPath, skillPath)))
+      ) {
         return [skillPath];
       }
     } catch {
@@ -244,7 +279,11 @@ export async function collectSkillMarkdownPaths(
             await Promise.all(
               dirents.map(async (dirent) => ({
                 name: dirent.name,
-                isMarkdownFile: await isReadableMarkdownFile(dir, dirent),
+                isMarkdownFile: await isReadableMarkdownFile(
+                  dir,
+                  dirent,
+                  options?.followSymlinks !== false,
+                ),
               })),
             )
           )
@@ -266,6 +305,7 @@ export async function collectSkillMarkdownPaths(
     )
       .filter((entry) => entry.isDirectory)
       .map((entry) => entry.name)
+      .filter((name) => !SKILL_WALK_SKIP_DIR_NAMES.has(name))
       .sort();
     const nested = await Promise.all(
       subdirNames.map((name) => visit(nodePath.join(dir, name), depth + 1)),
@@ -276,9 +316,21 @@ export async function collectSkillMarkdownPaths(
   return visit(rootPath, 0);
 }
 
+export function skillInvocationName(
+  skillPath: string,
+  frontmatter: Record<string, FrontmatterValue>,
+  namespace?: string,
+): string {
+  const file = nodePath.parse(skillPath);
+  const fallback = file.base.toLowerCase() === "skill.md" ? nodePath.basename(file.dir) : file.name;
+  const name = readStringField(frontmatter, ["name"]) ?? fallback;
+  return namespace && !name.includes(":") ? `${namespace}:${name}` : name;
+}
+
 export async function readSkillDescriptor(input: {
   readonly skillPath: string;
   readonly scope: string;
+  readonly origin?: string;
   readonly namespace?: string;
 }): Promise<ProviderSkillDescriptor | null> {
   let raw: string;
@@ -289,16 +341,7 @@ export async function readSkillDescriptor(input: {
   }
 
   const frontmatter = parseSkillFrontmatter(raw);
-  const skillFilename = nodePath.basename(input.skillPath);
-  const fallbackName =
-    skillFilename.toLowerCase() === "skill.md"
-      ? nodePath.basename(nodePath.dirname(input.skillPath))
-      : nodePath.basename(input.skillPath, nodePath.extname(input.skillPath));
-  const unqualifiedName = readStringField(frontmatter, ["name"]) ?? fallbackName;
-  const name =
-    input.namespace && !unqualifiedName.includes(":")
-      ? `${input.namespace}:${unqualifiedName}`
-      : unqualifiedName;
+  const name = skillInvocationName(input.skillPath, frontmatter, input.namespace);
   const description = readStringField(frontmatter, ["description"]);
   const displayName = readStringField(frontmatter, ["display-name", "displayName", "title"]);
   const shortDescription = readStringField(frontmatter, [
@@ -315,6 +358,7 @@ export async function readSkillDescriptor(input: {
     path: input.skillPath,
     enabled: !disabled,
     scope: input.scope,
+    ...(input.origin ? { origin: input.origin } : {}),
     ...(displayName || shortDescription
       ? {
           interface: {
@@ -349,6 +393,7 @@ async function collectSkillDescriptorsFromRoots(
           readSkillDescriptor({
             skillPath,
             scope: root.scope,
+            ...(root.origin ? { origin: root.origin } : {}),
             ...(root.namespace ? { namespace: root.namespace } : {}),
           }),
         ),
@@ -368,8 +413,16 @@ export async function collectSkillsFromRoots(
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of allSkills) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Project roots are scanned first, so a project copy wins the dedupe and the
+    // global copy behind it leaves the list. The fact that it exists is part of the
+    // name's visibility, so the survivor has to carry it out of here.
+    if (survivor.scope === "project" && skill.scope !== "project") {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
@@ -391,8 +444,12 @@ export interface SkillsCatalogDiscoveryInput {
   readonly includeDuplicateOrigins?: boolean;
   /** Bypass the short-lived discovery cache. */
   readonly forceReload?: boolean;
-  /** Provider-configured agent dir (pi/omp) — overrides the default profile root. */
-  readonly agentDir?: string | null;
+  /** Codex home override; skills live in `{codexHomePath}/skills`. */
+  readonly codexHomePath?: string | null;
+  /** Provider-configured Pi agent dir; skills live in `{piAgentDir}/skills`. */
+  readonly piAgentDir?: string | null;
+  /** Provider-configured Oh My Pi agent dir; skills live in `{ompAgentDir}/skills`. */
+  readonly ompAgentDir?: string | null;
 }
 
 export interface SkillsCatalogRootInput extends SkillsCatalogDiscoveryInput {
@@ -428,11 +485,22 @@ interface SkillsCatalogCacheEntry {
 const skillsCatalogCache = new Map<string, SkillsCatalogCacheEntry>();
 const skillsCatalogInflight = new Map<string, Promise<ReadonlyArray<ProviderSkillDescriptor>>>();
 const ensuredSynaraSkillsDirs = new Set<string>();
+let skillsCatalogGeneration = 0;
 
 export function clearSkillsCatalogCacheForTests(): void {
+  skillsCatalogGeneration += 1;
   skillsCatalogCache.clear();
   skillsCatalogInflight.clear();
   ensuredSynaraSkillsDirs.clear();
+}
+
+/** Drop cached scans after a skill file changes. In-flight scans cannot repopulate stale data. */
+export function invalidateSkillsCatalogCache(): void {
+  skillsCatalogGeneration += 1;
+  skillsCatalogCache.clear();
+  // A scan that started before the write would otherwise keep serving its
+  // pre-write promise to the next caller for the same key.
+  skillsCatalogInflight.clear();
 }
 
 export function synaraSkillsDir(synaraBaseDir: string): string {
@@ -469,7 +537,12 @@ const SKILL_ORIGIN_ROOTS = {
   codex: {
     // Keep Synara's existing Codex-local root. Official Codex discovery uses
     // `.agents/skills`, which is represented separately by the shared origin.
-    homeRoots: (input) => [nodePath.join(input.homeDir, ".codex", "skills")],
+    homeRoots: (input) => [
+      nodePath.join(
+        input.codexHomePath?.trim() || nodePath.join(input.homeDir, ".codex"),
+        "skills",
+      ),
+    ],
     projectRootNames: [".codex"],
   },
   claude: {
@@ -499,7 +572,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   pi: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".pi", "agent"), "skills"),
+      nodePath.join(
+        input.piAgentDir?.trim() || nodePath.join(input.homeDir, ".pi", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".pi"],
   },
@@ -523,7 +599,10 @@ const SKILL_ORIGIN_ROOTS = {
   },
   omp: {
     homeRoots: (input) => [
-      nodePath.join(input.agentDir ?? nodePath.join(input.homeDir, ".omp", "agent"), "skills"),
+      nodePath.join(
+        input.ompAgentDir?.trim() || nodePath.join(input.homeDir, ".omp", "agent"),
+        "skills",
+      ),
     ],
     projectRootNames: [".omp"],
   },
@@ -594,11 +673,14 @@ function rootsForOrderedOrigins(
   orderedOrigins: ReadonlyArray<SkillsHomeOrigin>,
 ): SkillRoot[] {
   const homeRoots = orderedOrigins.flatMap((origin) =>
-    homeRootsForOrigin(origin, input).map((path) =>
-      origin === "pi" || origin === "omp"
-        ? { path, scope: origin, includeMarkdownFiles: true }
-        : { path, scope: origin },
-    ),
+    homeRootsForOrigin(origin, input).map((path) => ({
+      path,
+      scope: origin,
+      origin,
+      kind: "home" as const,
+      writable: origin === "synara",
+      ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+    })),
   );
   const homeRootPaths = new Set(homeRoots.map((root) => nodePath.resolve(root.path)));
   // A profile override replaces the default Claude home even if its path is
@@ -626,17 +708,86 @@ function rootsForOrderedOrigins(
           if (homeRootPaths.has(nodePath.resolve(rootPath))) {
             continue;
           }
-          projectRoots.push(
-            origin === "pi" || origin === "omp"
-              ? { path: rootPath, scope: "project", includeMarkdownFiles: true }
-              : { path: rootPath, scope: "project" },
-          );
+          projectRoots.push({
+            path: rootPath,
+            scope: "project",
+            origin,
+            kind: "project",
+            writable: origin === "synara",
+            ...(origin === "pi" || origin === "omp" ? { includeMarkdownFiles: true } : {}),
+          });
         }
       }
     }
   }
 
   return [...projectRoots, ...homeRoots];
+}
+
+/**
+ * Every skill root on disk — provider homes, project ancestors and Claude plugins —
+ * deduped by resolved path. Both the inventory and the manager read roots here so
+ * the writability rule below can never be written twice.
+ */
+export async function collectSkillRoots(input: {
+  cwd?: string | null;
+  homeDir: string;
+  synaraBaseDir: string;
+  provider?: ProviderKind | null;
+  claudeConfigDir?: string | undefined;
+  codexHomePath?: string | null;
+  piAgentDir?: string | null;
+  ompAgentDir?: string | null;
+}): Promise<SkillRoot[]> {
+  const roots = skillsCatalogRoots({
+    cwd: input.cwd ?? null,
+    homeDir: input.homeDir,
+    synaraBaseDir: input.synaraBaseDir,
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+    ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
+    ...(input.piAgentDir ? { piAgentDir: input.piAgentDir } : {}),
+    ...(input.ompAgentDir ? { ompAgentDir: input.ompAgentDir } : {}),
+    includeDuplicateOrigins: true,
+  });
+  const pluginRoots = (
+    await discoverClaudePluginSkillRoots({
+      homeDir: input.homeDir,
+      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+    })
+  ).map((root) => ({
+    ...root,
+    origin: "claudePlugin" as const,
+    kind: "plugin" as const,
+    writable: false,
+  }));
+  const seen = new Set<string>();
+  const collected: SkillRoot[] = [];
+  for (const root of [...roots, ...pluginRoots]) {
+    const resolvedPath = nodePath.resolve(root.path);
+    if (seen.has(resolvedPath)) continue;
+    seen.add(resolvedPath);
+    collected.push({ ...root, path: resolvedPath });
+  }
+  return collected;
+}
+
+/**
+ * Only Synara-owned roots take writes. Ancestor project roots are readable context,
+ * so a project root is writable only when it is the open project's own `.synara/skills`.
+ */
+export function skillRootWritable(
+  root: Pick<SkillRoot, "scope" | "origin" | "path" | "writable">,
+  cwd: string | null | undefined,
+): boolean {
+  if (root.scope !== "project") return root.writable === true;
+  return (
+    root.origin === "synara" &&
+    cwd !== undefined &&
+    cwd !== null &&
+    nodePath.resolve(root.path) === nodePath.resolve(cwd, ".synara", "skills")
+  );
 }
 
 export function skillsCatalogRoots(input: SkillsCatalogRootInput): SkillRoot[] {
@@ -659,7 +810,9 @@ export async function discoverSkillsCatalog(
     input.homeDir,
     input.claudeConfigDir ?? "",
     input.synaraBaseDir,
-    input.agentDir?.trim() ?? "",
+    input.codexHomePath?.trim() ?? "",
+    input.piAgentDir?.trim() ?? "",
+    input.ompAgentDir?.trim() ?? "",
     input.includeDuplicateOrigins ? "all-origins" : "deduped",
   ].join("\u0000");
 
@@ -675,20 +828,31 @@ export async function discoverSkillsCatalog(
     return [...(await inflight)];
   }
 
+  const scanGeneration = skillsCatalogGeneration;
   const scan = (async () => {
     await ensureSynaraSkillsDir(input.synaraBaseDir);
     const roots = [
       ...skillsCatalogRoots(input),
-      ...(await discoverClaudePluginSkillRoots({
-        homeDir: input.homeDir,
-        ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-        ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(
+        await discoverClaudePluginSkillRoots({
+          homeDir: input.homeDir,
+          ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+          ...(input.cwd ? { cwd: input.cwd } : {}),
+        })
+      ).map((root) => ({
+        ...root,
+        origin: "claudePlugin",
+        kind: "plugin" as const,
+        writable: false,
       })),
     ];
     const skills = input.includeDuplicateOrigins
       ? await collectSkillDescriptorsFromRoots(roots)
       : await collectSkillsFromRoots(roots);
 
+    if (scanGeneration !== skillsCatalogGeneration) {
+      return skills;
+    }
     skillsCatalogCache.delete(cacheKey);
     skillsCatalogCache.set(cacheKey, { at: Date.now(), skills });
     while (skillsCatalogCache.size > SKILLS_CATALOG_CACHE_MAX_ENTRIES) {
@@ -717,20 +881,56 @@ export function mergeSkillsIntoCatalog(input: {
   const byName = new Map<string, ProviderSkillDescriptor>();
   for (const skill of [...input.native, ...input.catalog]) {
     const key = skillNameKey(skill.name);
-    if (!byName.has(key)) {
+    const survivor = byName.get(key);
+    if (!survivor) {
       byName.set(key, skill);
+      continue;
+    }
+    // Same rule as collectSkillsFromRoots: a dropped copy of another scope still
+    // counts as a copy of that name existing.
+    if (
+      survivor.scope === "project" &&
+      survivor.hasGlobalCopy !== true &&
+      (skill.scope !== "project" || skill.hasGlobalCopy === true)
+    ) {
+      byName.set(key, { ...survivor, hasGlobalCopy: true });
     }
   }
   return [...byName.values()];
 }
 
-export function filterDisabledSkills(
+/**
+ * The one rule that decides whether a discovered skill is offered: a copy is hidden
+ * by its own scope's list, and a global name only reaches project copies while a
+ * global copy of that name still exists. `skillsInventory.groupCopies` applies the
+ * same rule to on-disk copies, and `isSkillHiddenForPick` is the same rule for an
+ * explicit pick, so Settings, the menu, and invocation cannot disagree.
+ *
+ * `skills` holds one entry per name, so a project copy can stand for a name that
+ * also has a global copy the dedupe dropped; `hasGlobalCopy` is what keeps that
+ * copy from reading as a project-only skill whose global hide went stale.
+ */
+export function filterHiddenSkills(
   skills: ReadonlyArray<ProviderSkillDescriptor>,
-  disabledNames: ReadonlyArray<string>,
+  input: { settings: SkillsServerSettings; cwd: string | null | undefined },
 ): ProviderSkillDescriptor[] {
-  if (disabledNames.length === 0) {
-    return [...skills];
-  }
-  const disabled = new Set(disabledNames.map((name) => skillNameKey(name)));
-  return skills.filter((skill) => !disabled.has(skillNameKey(skill.name)));
+  const globalNames = new Set(input.settings.disabled.map((name) => skillNameKey(name)));
+  const projectNames = new Set(
+    (input.cwd ? (input.settings.projectDisabled[input.cwd] ?? []) : []).map((name) =>
+      skillNameKey(name),
+    ),
+  );
+  if (globalNames.size === 0 && projectNames.size === 0) return [...skills];
+  const namesWithGlobalCopy = new Set(
+    skills.filter((skill) => skillHasGlobalCopy(skill)).map((skill) => skillNameKey(skill.name)),
+  );
+  return skills.filter(
+    (skill) =>
+      !isSkillHiddenForPick(
+        input.settings,
+        input.cwd,
+        skill.name,
+        namesWithGlobalCopy.has(skillNameKey(skill.name)),
+      ),
+  );
 }

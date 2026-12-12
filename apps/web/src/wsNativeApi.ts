@@ -939,6 +939,14 @@ export function createWsNativeApi(): NativeApi {
       listModels: (input) => executionRequest(WS_METHODS.providerListModels, input),
       listAgents: (input) => executionRequest(WS_METHODS.providerListAgents, input),
     },
+    skills: {
+      getInventory: (input) => executionRequest(WS_METHODS.skillsGetInventory, input),
+      read: (input) => executionRequest(WS_METHODS.skillsRead, input),
+      write: (input) => executionRequest(WS_METHODS.skillsWrite, input),
+      create: (input) => executionRequest(WS_METHODS.skillsCreate, input),
+      delete: (input) => executionRequest(WS_METHODS.skillsDelete, input),
+      import: (input) => executionRequest(WS_METHODS.skillsImport, input),
+    },
     orchestration: {
       supportsSidechatSourceTranscript: () =>
         transport
