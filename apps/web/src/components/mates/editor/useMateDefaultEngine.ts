@@ -11,8 +11,7 @@ import { economyModelSlug } from "@synara/shared/mates";
 import { getDefaultModel } from "@synara/shared/model";
 import { useMemo } from "react";
 
-import { useAppSettings } from "~/appSettings";
-import { useNewChatDefault } from "~/hooks/useNewChatDefault";
+import { resolveNewChatDefault, useAppSettings } from "~/appSettings";
 import { useProviderModelCatalog } from "~/hooks/useProviderModelCatalog";
 import { useProviderStatusesForLocalConfig } from "~/hooks/useProviderStatusesForLocalConfig";
 import { resolveDraftFallbackModelSelection } from "~/lib/draftFallbackModelSelection";
@@ -22,7 +21,7 @@ import { newMateEngineProvider } from "./newMate.logic";
 
 export function useMateDefaultEngine(): ModelSelection {
   const { settings } = useAppSettings();
-  const newChatDefault = useNewChatDefault(settings);
+  const newChatDefault = resolveNewChatDefault(settings);
   const statuses = useProviderStatusesForLocalConfig();
   const fallback = useMemo(() => {
     const preferred = resolveDraftFallbackModelSelection({ projectDefault: null, newChatDefault });

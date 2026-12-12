@@ -31,11 +31,13 @@ it("keeps custom provider instances distinct while restoring and changing a scra
       model: "gpt-5.4",
       options: { reasoningEffort: "high" },
     });
-  const hook = await renderHook(() =>
-    useScratchComposerDraft({
-      newChatDefault: { defaultProvider: "claudeAgent", defaultProviderInstanceId: null },
-      settings,
-    }),
+  const hook = await renderHook(
+    (current: Parameters<typeof useScratchComposerDraft>[0]["settings"] = settings) =>
+      useScratchComposerDraft({
+        newChatDefault: { defaultProvider: "claudeAgent", defaultProviderInstanceId: null },
+        settings: current,
+      }),
+    { initialProps: settings },
   );
   try {
     expect(hook.result.current).toMatchObject({
@@ -44,6 +46,13 @@ it("keeps custom provider instances distinct while restoring and changing a scra
       selectedModel: "gpt-5.4",
       selectedProviderModelOptions: { reasoningEffort: "high" },
     });
+    // A temporarily missing account must not select a billable sibling.
+    await hook.rerender({
+      ...settings,
+      providerInstances: { codex_personal: settings.providerInstances.codex_personal },
+    });
+    expect(hook.result.current.selectedProviderInstanceId).toBe("codex_work");
+    await hook.rerender(settings);
     flushSync(() =>
       hook.result.current.handleProviderModelChange("codex", "gpt-5.4-mini", "codex_personal"),
     );
