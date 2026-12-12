@@ -262,7 +262,7 @@ export async function resolveProviderAuthenticationLaunch(input: {
   const printOnly = instance.driver === "antigravity" ? antigravityPrintOnlySignIn(env) : null;
   return {
     command: profile.targetPath,
-    args,
+    args: [...(profile.targetArgs ?? []), ...args],
     env:
       printOnly ??
       (await withUserHomeBrowserOpeners({

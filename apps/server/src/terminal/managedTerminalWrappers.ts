@@ -34,6 +34,7 @@ export interface ManagedTerminalProfile {
   readonly instanceId?: string;
   readonly commandName: string;
   readonly targetPath: string;
+  readonly targetArgs?: ReadonlyArray<string>;
   readonly environment: Readonly<Record<string, string>>;
   readonly isolateEnvironment: boolean;
   readonly omittedSensitiveEnvironmentNames?: ReadonlyArray<string>;
@@ -295,6 +296,7 @@ export function buildProviderProfileProcessEnv(
 }
 
 export function buildProviderProfileWrapperScript(profile: ManagedTerminalProfile): string {
+  const target = [profile.targetPath, ...(profile.targetArgs ?? [])].map(shellQuote).join(" ");
   const fixedEnvironment = Object.entries(profile.environment).toSorted(([left], [right]) =>
     left.localeCompare(right),
   );
@@ -307,11 +309,11 @@ export function buildProviderProfileWrapperScript(profile: ManagedTerminalProfil
         ...fixedEnvironment.map(([name, value]) =>
           [`  ${name}=${shellQuote(value)} `, "\\"].join(""),
         ),
-        `  ${shellQuote(profile.targetPath)} \"$@\"`,
+        `  ${target} \"$@\"`,
       ]
     : [
         ...fixedEnvironment.map(([name, value]) => `export ${name}=${shellQuote(value)}`),
-        `exec ${shellQuote(profile.targetPath)} \"$@\"`,
+        `exec ${target} \"$@\"`,
       ];
   return [
     "#!/bin/sh",

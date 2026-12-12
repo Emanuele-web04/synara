@@ -4,7 +4,7 @@
 
 import path from "node:path";
 
-import type { ProviderKind, ServerSettings } from "@synara/contracts";
+import type { ServerSettings } from "@synara/contracts";
 import {
   PROVIDER_CLI_COMMAND_BY_KIND,
   providerCliCommandName,
@@ -17,6 +17,7 @@ import {
 import { buildCodexProcessEnv } from "../codexProcessEnv.ts";
 import { resolveExecutable } from "../executableLookup.ts";
 import { expandProviderAccountHomePath } from "../providerAccountHomePath.ts";
+import { buildCursorAgentCommand } from "../provider/acp/CursorAcpCommand.ts";
 import { buildClaudeInstanceProcessEnv } from "../provider/claudeEnvironment.ts";
 import { buildProviderProcessEnv } from "../provider/providerProcessEnv.ts";
 import type { ManagedTerminalProfile } from "./managedTerminalWrappers.ts";
@@ -93,15 +94,6 @@ function selectedProfileEnvironment(
   );
 }
 
-function binaryPathForProvider(
-  provider: ProviderKind,
-  config: Readonly<Record<string, unknown>>,
-  baseEnv: NodeJS.ProcessEnv,
-): string | null {
-  const configured = readConfigString(config, "binaryPath");
-  return resolveExecutable(configured ?? PROVIDER_CLI_COMMAND_BY_KIND[provider], { env: baseEnv });
-}
-
 export async function deriveManagedTerminalProfiles(input: {
   readonly settings: ServerSettings;
   readonly onlyInstanceId?: string;
@@ -123,7 +115,13 @@ export async function deriveManagedTerminalProfiles(input: {
       config: instance.config,
     });
     if (commandNames.has(commandName)) continue;
-    const targetPath = binaryPathForProvider(instance.driver, instance.config, input.baseEnv);
+    // Match ACP and health checks. Grok can own the legacy bare `agent` command.
+    const configured = readConfigString(instance.config, "binaryPath");
+    const launch =
+      instance.driver === "cursor"
+        ? buildCursorAgentCommand(configured, [], { env: input.baseEnv })
+        : { command: configured ?? PROVIDER_CLI_COMMAND_BY_KIND[instance.driver], args: [] };
+    const targetPath = resolveExecutable(launch.command, { env: input.baseEnv });
     if (!targetPath) continue;
 
     const configuredEnvironment = configuredProfileEnvironment(
@@ -227,6 +225,7 @@ export async function deriveManagedTerminalProfiles(input: {
       instanceId: instance.instanceId,
       commandName,
       targetPath,
+      ...(launch.args.length > 0 ? { targetArgs: launch.args } : {}),
       environment,
       isolateEnvironment: isolated,
       omittedSensitiveEnvironmentNames: input.includeSensitiveEnvironment
