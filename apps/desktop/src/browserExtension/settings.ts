@@ -67,7 +67,14 @@ export type SiteDecision =
 export function decideSite(settings: BrowserExtensionSettings, url: string): SiteDecision {
   let host: string;
   try {
-    host = new URL(url).hostname;
+    const parsed = new URL(url);
+    if (url !== "about:blank" && parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { allowed: false, reason: "Synara Browser only controls web pages and about:blank." };
+    }
+    if (parsed.username || parsed.password) {
+      return { allowed: false, reason: "Remove the credentials from the web address." };
+    }
+    host = parsed.hostname;
   } catch {
     return { allowed: false, reason: "That is not an address this browser can open." };
   }

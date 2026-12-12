@@ -5,6 +5,8 @@
 //          and idle cleanup; every call is answered with the tab it acted on.
 // Layer: Desktop browser extension relay
 
+import { setTimeout as delay } from "node:timers/promises";
+
 import {
   captureScreenshot,
   clickElement,
@@ -73,6 +75,11 @@ export interface TabSummary {
   readonly group: string;
   readonly profileId: string;
   readonly lent: boolean;
+}
+
+interface ActionResult extends TabSummary {
+  readonly urlChanged: boolean;
+  readonly loading: boolean;
 }
 
 export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected";
@@ -331,7 +338,7 @@ export class BrowserExtensionController {
     if (!decision.allowed) throw new BrowserExtensionError("SiteBlocked", decision.reason, tabId);
   }
 
-  private async assertCurrentTabSite(link: ExtensionLink, tabId: number): Promise<void> {
+  private async assertCurrentTabSite(link: ExtensionLink, tabId: number) {
     const location = await link
       .call<{ url?: string; pendingUrl?: string }>("tabs.inspect", { tabId })
       .catch((error: unknown) => {
@@ -350,9 +357,10 @@ export class BrowserExtensionController {
     for (const url of urls) {
       if (url !== "about:blank") this.assertSite(url, tabId);
     }
+    return location;
   }
 
-  private guardedCdp(link: ExtensionLink): CdpLink {
+  private guardedCdp(link: ExtensionLink, signal?: AbortSignal): CdpLink {
     return {
       sendCdp: async <T>(
         tabId: number,
@@ -360,7 +368,9 @@ export class BrowserExtensionController {
         params?: Record<string, unknown>,
         timeoutMs?: number,
       ) => {
+        signal?.throwIfAborted();
         await this.assertCurrentTabSite(link, tabId);
+        signal?.throwIfAborted();
         return await link.sendCdp<T>(tabId, method, params, timeoutMs);
       },
     };
@@ -397,21 +407,10 @@ export class BrowserExtensionController {
     }
   }
 
-  status(): ReturnType<BrowserExtensionRelay["status"]> & {
+  status(context: BrowserExtensionContext = {}): ReturnType<BrowserExtensionRelay["status"]> & {
     readonly agentTabs: readonly TabSummary[];
   } {
-    const status = this.relay.status();
-    return {
-      ...status,
-      agentTabs: [...this.tabs.values()].map((tab) => ({
-        tabId: tab.tabId,
-        url: tab.url,
-        title: tab.title,
-        group: tab.group,
-        profileId: tab.profileId,
-        lent: tab.lent,
-      })),
-    };
+    return { ...this.relay.status(), agentTabs: this.list(context) };
   }
 
   /** Opens a tab the agent owns, in the agents' group, and attaches to it. */
@@ -541,28 +540,112 @@ export class BrowserExtensionController {
   }
 
   async navigate(
-    input: { readonly tabId?: number | undefined; readonly url: string },
+    input:
+      | { readonly tabId: number; readonly url: string }
+      | { readonly tabId: number; readonly action: "back" | "forward" | "reload" },
     context: BrowserExtensionContext,
-  ): Promise<TabSummary> {
+    signal?: AbortSignal,
+  ): Promise<ActionResult> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
-    this.assertSite(input.url, tab.tabId);
+    if ("url" in input) this.assertSite(input.url, tab.tabId);
     await this.ensureAttached(link, tab);
-    const page = await navigate(this.guardedCdp(link), tab.tabId, input.url).catch(
-      (error: unknown) => {
-        throw toBrowserActionError(error, tab.tabId);
-      },
-    );
+    const cdp = this.guardedCdp(link, signal);
+    try {
+      const page =
+        "url" in input
+          ? await navigate(cdp, tab.tabId, input.url)
+          : await this.navigateHistory(cdp, tab.tabId, input.action);
+      return await this.actionResult(link, tab, context, page, signal);
+    } catch (error) {
+      throw toBrowserActionError(error, tab.tabId);
+    }
+  }
+
+  private async navigateHistory(
+    cdp: CdpLink,
+    tabId: number,
+    action: "back" | "forward" | "reload",
+  ) {
+    const deadline = Date.now() + 30_000;
+    let committed: () => Promise<boolean>;
+    if (action === "reload") {
+      const loader = async () => {
+        const { frameTree } = await cdp.sendCdp<{ frameTree: { frame: { loaderId: string } } }>(
+          tabId,
+          "Page.getFrameTree",
+        );
+        return frameTree.frame.loaderId;
+      };
+      const loaderId = await loader();
+      await cdp.sendCdp(tabId, "Page.reload", { loaderId });
+      committed = async () => (await loader()) !== loaderId;
+    } else {
+      const history = () =>
+        cdp.sendCdp<{
+          currentIndex: number;
+          entries: { id: number; url: string }[];
+        }>(tabId, "Page.getNavigationHistory");
+      const { entries, currentIndex } = await history();
+      const target = entries[currentIndex + (action === "back" ? -1 : 1)];
+      if (!target)
+        throw new BrowserExtensionError(
+          "BrowserActionFailed",
+          `No page to go ${action} to.`,
+          tabId,
+        );
+      // Target the exact entry we checked, even if the page changes its history.
+      this.assertSite(target.url, tabId);
+      await cdp.sendCdp(tabId, "Page.navigateToHistoryEntry", { entryId: target.id });
+      committed = async () => {
+        const next = await history();
+        return next.entries[next.currentIndex]?.id === target.id;
+      };
+    }
+    // Chrome can acknowledge the command while the old document still reports "complete".
+    while (!(await committed())) {
+      if (Date.now() >= deadline)
+        throw new Error("Navigation did not finish. Read the tab before trying again.");
+      await delay(100);
+    }
+    await waitForLoad(cdp, tabId, deadline - Date.now());
+    return await currentPage(cdp, tabId);
+  }
+
+  private async actionResult(
+    link: ExtensionLink,
+    tab: AgentTab,
+    context: BrowserExtensionContext,
+    page: { readonly url: string; readonly title: string; readonly readyState?: string },
+    signal?: AbortSignal,
+  ): Promise<ActionResult> {
+    const { tabId } = tab;
+    let location = await this.assertCurrentTabSite(link, tabId);
+    // A click or submit can start loading before Chrome replaces the old document.
+    if (location.pendingUrl || location.url !== page.url || page.readyState === "loading") {
+      const deadline = Date.now() + 10_000;
+      while (location.pendingUrl && Date.now() < deadline) {
+        await delay(100, undefined, { signal });
+        location = await this.assertCurrentTabSite(link, tabId);
+      }
+      const cdp = this.guardedCdp(link, signal);
+      await waitForLoad(cdp, tabId, deadline - Date.now());
+      page = await currentPage(cdp, tabId);
+    }
+    this.assertSite(page.url, tabId);
+    const urlChanged = tab.url !== page.url;
     this.touch(tab, context);
     tab.url = page.url;
     tab.title = page.title;
     return {
-      tabId: tab.tabId,
+      tabId,
       url: page.url,
       title: page.title,
       group: tab.group,
       profileId: tab.profileId,
       lent: tab.lent,
+      urlChanged,
+      loading: Boolean(location.pendingUrl || (page.readyState && page.readyState !== "complete")),
     };
   }
 
@@ -574,7 +657,7 @@ export class BrowserExtensionController {
       readonly text?: string | undefined;
     },
     context: BrowserExtensionContext,
-  ): Promise<TabSummary> {
+  ): Promise<ActionResult> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
     if (input.ref === undefined && input.selector === undefined && input.text === undefined) {
@@ -592,17 +675,7 @@ export class BrowserExtensionController {
     }).catch((error: unknown) => {
       throw toBrowserActionError(error, tab.tabId);
     });
-    this.touch(tab, context);
-    tab.url = page.url;
-    tab.title = page.title;
-    return {
-      tabId: tab.tabId,
-      url: page.url,
-      title: page.title,
-      group: tab.group,
-      profileId: tab.profileId,
-      lent: tab.lent,
-    };
+    return await this.actionResult(link, tab, context, page);
   }
 
   async type(
@@ -615,7 +688,7 @@ export class BrowserExtensionController {
       readonly submit?: boolean | undefined;
     },
     context: BrowserExtensionContext,
-  ): Promise<TabSummary & { readonly value: string }> {
+  ): Promise<ActionResult & { readonly value: string }> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
     if (input.ref === undefined && input.selector === undefined) {
@@ -635,18 +708,7 @@ export class BrowserExtensionController {
     ).catch((error: unknown) => {
       throw toBrowserActionError(error, tab.tabId);
     });
-    this.touch(tab, context);
-    tab.url = page.url;
-    tab.title = page.title;
-    return {
-      tabId: tab.tabId,
-      url: page.url,
-      title: page.title,
-      group: tab.group,
-      profileId: tab.profileId,
-      lent: tab.lent,
-      value: page.value,
-    };
+    return { ...(await this.actionResult(link, tab, context, page)), value: page.value };
   }
 
   async screenshot(

@@ -291,6 +291,8 @@ export class FakeBrowser {
           return { __error: "Debugger is not attached to the tab." };
         }
         const cdp = String(params.method ?? "");
+        if (cdp === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } };
+        if (cdp === "Page.createIsolatedWorld") return { executionContextId: 1 };
         if (cdp === "Runtime.evaluate") {
           const expression = String(
             (params.params as { expression?: unknown } | undefined)?.expression ?? "",

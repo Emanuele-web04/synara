@@ -189,6 +189,67 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       const signedIn = await call({ name: "browser_ext_read", arguments: { tabId } });
       expect(String(signedIn.text)).toContain("Signed in as agent@example.com");
 
+      // A page update must not redirect an earlier ref to another control.
+      type Controls = Array<{ ref: string; name: string }>;
+      const controls = signedIn.elements as Controls;
+      const email = controls.find((item) => item.name === "Email")!.ref;
+      const signIn = controls.find((item) => item.name === "Sign in")!.ref;
+      const accountPage = context.pages().find((item) => item.url() === account.url)!;
+      await accountPage.evaluate(`
+        document.body.insertAdjacentHTML("afterbegin", "<button>Sign in</button>");
+        document.elementFromPoint = () => document.querySelector("button");
+      `);
+      const updated = await call({ name: "browser_ext_read", arguments: { tabId } });
+      expect((updated.elements as Controls).map((item) => item.ref)).toEqual([
+        expect.any(String),
+        email,
+        signIn,
+      ]);
+      await expect(
+        call({ name: "browser_ext_click", arguments: { tabId, ref: link?.ref } }),
+      ).rejects.toThrow(/stale.*browser_ext_read/);
+      await expect(
+        call({ name: "browser_ext_click", arguments: { tabId, text: "Sign in" } }),
+      ).rejects.toThrow(/multiple matches/);
+      await call({
+        name: "browser_ext_type",
+        arguments: { tabId, ref: email, text: "updated@example.test", clear: true },
+      });
+      await call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } });
+      expect(await accountPage.locator("#status").textContent()).toBe(
+        "Signed in as updated@example.test",
+      );
+
+      await accountPage.evaluate(`
+        const input = document.querySelector("#email");
+        input.replaceWith(input.cloneNode());
+        document.body.insertAdjacentHTML("beforeend", '<div id="overlay" style="position:fixed;inset:0;z-index:1"></div>');
+      `);
+      await expect(
+        call({ name: "browser_ext_type", arguments: { tabId, ref: email, text: "wrong" } }),
+      ).rejects.toThrow(/stale.*browser_ext_read/);
+      await expect(
+        call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } }),
+      ).rejects.toThrow(/covered/);
+      await accountPage.evaluate(`
+        delete document.elementFromPoint;
+        document.getElementById("overlay").remove();
+        document.getElementById("signin").textContent = "Sign out";
+      `);
+      await expect(
+        call({ name: "browser_ext_click", arguments: { tabId, ref: signIn } }),
+      ).rejects.toThrow(/stale.*browser_ext_read/);
+      const refreshed = await call({ name: "browser_ext_read", arguments: { tabId } });
+      const replacementEmail = (refreshed.elements as Controls).find(
+        (item) => item.name === "Email",
+      )!.ref;
+      expect(replacementEmail).not.toBe(email);
+      await call({
+        name: "browser_ext_type",
+        arguments: { tabId, ref: replacementEmail, text: "recovered", clear: true },
+      });
+      expect(await accountPage.locator("#email").inputValue()).toBe("recovered");
+
       // 4. Screenshots are real PNG bytes from the person's tab.
       const shot = await call({ name: "browser_ext_screenshot", arguments: { tabId } });
       const bytes = Buffer.from(String(shot.data), "base64");
@@ -196,6 +257,75 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       );
       expect(bytes.byteLength).toBeGreaterThan(1_000);
+
+      // Navigation stays on the named tab. Another thread cannot see or use it.
+      expect(account.urlChanged).toBe(true);
+      const otherThread = (input: ToolCall) =>
+        host.execute({ ...input, threadId: "thread-2", timeoutMs: 30_000 });
+      await expect(
+        otherThread({ name: "browser_ext_status", arguments: {} }),
+      ).resolves.toMatchObject({ agentTabs: [] });
+      await expect(
+        otherThread({ name: "browser_ext_reload", arguments: { tabId } }),
+      ).rejects.toMatchObject({ code: "TabNotOwned" });
+      await expect(call({ name: "browser_ext_back", arguments: {} })).rejects.toMatchObject({
+        code: "TabNotFound",
+      });
+      await expect(
+        call({ name: "browser_ext_reload", arguments: { tabId } }),
+      ).resolves.toMatchObject({
+        tabId,
+        title: "Account",
+        urlChanged: false,
+        loading: false,
+      });
+      const reloaded = await call({ name: "browser_ext_read", arguments: { tabId } });
+      expect(String(reloaded.text)).toContain("Not signed in");
+
+      // Use two names for the loopback fixture to test both direct and history policy.
+      const local = new URL(site.origin);
+      local.hostname = "localhost";
+      const visit = (url: string) =>
+        call({ name: "browser_ext_navigate", arguments: { tabId, url } });
+      await expect(visit("file:///")).rejects.toMatchObject({ code: "SiteBlocked" });
+      await expect(visit(local.href)).resolves.toMatchObject({
+        tabId,
+        title: "Synara fixture",
+        url: local.href,
+        urlChanged: true,
+        loading: false,
+      });
+      host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
+      await expect(visit(site.origin)).rejects.toMatchObject({ code: "SiteBlocked" });
+      await expect(call({ name: "browser_ext_back", arguments: { tabId } })).rejects.toMatchObject({
+        code: "SiteBlocked",
+      });
+      await expect(call({ name: "browser_ext_read", arguments: { tabId } })).resolves.toMatchObject(
+        { url: local.href },
+      );
+      host.updateSettings({ blockedHosts: [] });
+      await expect(call({ name: "browser_ext_back", arguments: { tabId } })).resolves.toMatchObject(
+        {
+          tabId,
+          url: `${site.origin}/account`,
+          title: "Account",
+          urlChanged: true,
+        },
+      );
+      await expect(
+        call({ name: "browser_ext_forward", arguments: { tabId } }),
+      ).resolves.toMatchObject({
+        tabId,
+        url: local.href,
+        title: "Synara fixture",
+        urlChanged: true,
+      });
+      await expect(call({ name: "browser_ext_forward", arguments: { tabId } })).rejects.toThrow(
+        /No page to go forward/,
+      );
+      await expect(call({ name: "browser_ext_status", arguments: {} })).resolves.toMatchObject({
+        agentTabs: [{ tabId, url: local.href, title: "Synara fixture" }],
+      });
 
       // 5. A login wall is handed to the person, who signs in and presses Continue.
       const loginOpened = await call({
@@ -229,6 +359,13 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       // 6. The next action alone picks the tab back up: no resume verb, no controller.
       const after = await call({ name: "browser_ext_read", arguments: { tabId: loginTabId } });
       expect(String(after.text)).toContain("Welcome, person@example.com");
+      expect(JSON.stringify(after.elements)).not.toContain("not-a-real-password");
+      await expect(
+        call({
+          name: "browser_ext_type",
+          arguments: { tabId: loginTabId, selector: "#person-password", text: "blocked" },
+        }),
+      ).rejects.toThrow(/browser_ext_handoff/);
       const clicked = await call({
         name: "browser_ext_click",
         arguments: { tabId: loginTabId, selector: "#person-go" },
@@ -309,7 +446,7 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
         tabId,
       });
 
-      host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
+      host.updateSettings({ blockedHosts: [local.hostname] });
       await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(
         /blocked in Synara Browser settings/,
       );

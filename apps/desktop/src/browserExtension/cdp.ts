@@ -4,6 +4,7 @@
 //          debugger attachment, so it acts on the real page the user sees.
 // Layer: Desktop browser extension relay
 
+import { base64url, randomBytes } from "./crypto.ts";
 import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 
 export type CdpLink = Pick<ExtensionLink, "sendCdp">;
@@ -49,7 +50,7 @@ export async function evaluate<T>(
   link: CdpLink,
   tabId: number,
   expression: string,
-  options: { readonly awaitPromise?: boolean } = {},
+  options: { readonly awaitPromise?: boolean; readonly contextId?: number } = {},
 ): Promise<T> {
   const response = await link
     .sendCdp<{
@@ -57,6 +58,7 @@ export async function evaluate<T>(
       exceptionDetails?: { text?: string; exception?: { description?: string } };
     }>(tabId, "Runtime.evaluate", {
       expression,
+      ...(options.contextId === undefined ? {} : { contextId: options.contextId }),
       returnByValue: true,
       awaitPromise: options.awaitPromise !== false,
       userGesture: true,
@@ -74,42 +76,77 @@ export async function evaluate<T>(
   return response.result?.value as T;
 }
 
-const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
-  const refs = (window.__synaraRefs instanceof Map ? window.__synaraRefs : new Map());
-  window.__synaraRefs = refs;
-  refs.clear();
-  let counter = 0;
+// A named world survives repeated reads of a document. The page cannot edit its
+// refs or replace the DOM methods we use to resolve them.
+async function elementContext(link: CdpLink, tabId: number): Promise<number> {
+  const { frameTree } = await link.sendCdp<{ frameTree: { frame: { id: string } } }>(
+    tabId,
+    "Page.getFrameTree",
+  );
+  const { executionContextId } = await link.sendCdp<{ executionContextId: number }>(
+    tabId,
+    "Page.createIsolatedWorld",
+    { frameId: frameTree.frame.id, worldName: "synara-browser" },
+  );
+  if (!Number.isInteger(executionContextId)) throw new Error("Cannot inspect this document.");
+  return executionContextId;
+}
+
+const ELEMENT_SCRIPT = `
+  const key = Symbol.for("synara.browser.refs");
   const visible = (element) => {
     const rect = element.getBoundingClientRect();
     const style = window.getComputedStyle(element);
-    return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    return rect.width > 0 && rect.height > 0 && style.visibility === "visible";
   };
-  const name = (element) =>
-    (element.getAttribute("aria-label") ||
-      element.innerText ||
-      element.value ||
+  const disabled = (element) => element.matches(":disabled") || !!element.closest('[inert],[aria-disabled="true"]');
+  const name = (element) => {
+    const labelledBy = element.getAttribute("aria-labelledby")?.split(/\\s+/)
+      .map((id) => document.getElementById(id)?.textContent).join(" ").trim();
+    return (labelledBy || element.getAttribute("aria-label") ||
+      element.labels?.[0]?.innerText ||
+      (element.matches("input[type=button],input[type=submit],input[type=reset]") ? element.value : "") ||
+      (element.matches("input,textarea,select") || element.isContentEditable ? "" : element.innerText) ||
       element.getAttribute("placeholder") ||
       element.getAttribute("alt") ||
       element.getAttribute("title") ||
-      "").trim().replace(/\\s+/g, " ").slice(0, 120);
+      element.getAttribute("name") ||
+      "").trim().replace(/\\s+/g, " ");
+  };
+  const identity = (element, label = name(element)) => JSON.stringify([element.id, element.type,
+    element.getAttribute("role"), element.getAttribute("name"), element.href, label]);
+`;
+
+const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
+  ${ELEMENT_SCRIPT}
+  // Keep a reverse lookup for this read only. DOM order never determines identity.
+  const state = globalThis[key] ??= { ids: new WeakMap(), refs: new Map() };
+  state.refs.clear();
+  let counter = 0;
   const selector = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=true]";
   const elements = [];
   let truncated = false;
   for (const element of document.querySelectorAll(selector)) {
     if (elements.length >= ${elementLimit}) { truncated = true; break; }
     if (!visible(element)) continue;
-    counter += 1;
-    const ref = "e" + counter;
-    refs.set(ref, element);
+    const label = name(element);
+    const signature = identity(element, label);
+    let entry = state.ids.get(element);
+    if (!entry || entry.signature !== signature) {
+      entry = { ref: "e${base64url(randomBytes(6))}-" + ++counter, signature };
+      state.ids.set(element, entry);
+    }
+    const { ref } = entry;
+    state.refs.set(ref, element);
     const tag = element.tagName.toLowerCase();
     const role = element.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : undefined);
     elements.push({
       ref,
       tag,
       ...(role ? { role } : {}),
-      name: name(element),
+      name: label.slice(0, 120),
       ...(tag === "a" && element.href ? { href: element.href } : {}),
-      ...(element.disabled ? { disabled: true } : {}),
+      ...(disabled(element) ? { disabled: true } : {}),
     });
   }
   const body = document.body;
@@ -147,6 +184,7 @@ export async function readPage(
       options.textLimit ?? DEFAULT_READ_TEXT_LIMIT,
       options.elementLimit ?? DEFAULT_READ_ELEMENT_LIMIT,
     ),
+    { contextId: await elementContext(link, tabId) },
   );
   return {
     url: value.url,
@@ -169,36 +207,60 @@ export async function currentPage(
   );
 }
 
+interface ElementTarget {
+  readonly ref?: string | undefined;
+  readonly selector?: string | undefined;
+  readonly text?: string | undefined;
+}
+
+const TARGET_SCRIPT = (target: ElementTarget) => `
+  ${ELEMENT_SCRIPT}
+  const target = ${JSON.stringify(target)};
+  let element;
+  if (target.ref) {
+    const state = globalThis[key];
+    element = state?.refs.get(target.ref);
+    if (!element?.isConnected || element.ownerDocument !== document ||
+        state.ids.get(element)?.signature !== identity(element)) {
+      return { error: "stale element ref. Call browser_ext_read again and use the new ref." };
+    }
+  } else {
+    const selector = target.selector || "a,button,[role=button],[role=link],input[type=submit]";
+    let matches = Array.from(document.querySelectorAll(selector)).filter(visible);
+    if (!target.selector) {
+      const wanted = target.text.trim().toLowerCase();
+      const label = (item) => (item.innerText || name(item)).trim().toLowerCase();
+      const exact = matches.filter((item) => label(item) === wanted);
+      matches = exact.length ? exact : matches.filter((item) => label(item).includes(wanted));
+    }
+    if (matches.length !== 1) return { error: (matches.length ? "multiple matches" : "no matching element") +
+      ". Call browser_ext_read and use a unique ref." };
+    element = matches[0];
+  }
+  if (!visible(element)) return { error: "element is not visible" };
+  if (disabled(element)) return { error: "element is disabled" };
+`;
+
 /** Dispatches a trusted mouse click at the element's centre. */
 export async function clickElement(
   link: CdpLink,
   tabId: number,
-  target: {
-    readonly ref?: string | undefined;
-    readonly selector?: string | undefined;
-    readonly text?: string | undefined;
-  },
+  target: ElementTarget,
 ): Promise<{ url: string; title: string }> {
-  const select = JSON.stringify(target);
+  const contextId = await elementContext(link, tabId);
   const box = await evaluate<{ x: number; y: number } | { error: string }>(
     link,
     tabId,
     `(() => {
-      const target = ${select};
-      let element;
-      if (target.ref) element = window.__synaraRefs instanceof Map ? window.__synaraRefs.get(target.ref) : undefined;
-      else if (target.selector) element = document.querySelector(target.selector);
-      else if (target.text) {
-        const wanted = target.text.trim().toLowerCase();
-        element = Array.from(document.querySelectorAll("a,button,[role=button],[role=link],input[type=submit]"))
-          .find((candidate) => ((candidate.innerText || candidate.value || "").trim().toLowerCase().includes(wanted)));
-      }
-      if (!element) return { error: "no matching element" };
+      ${TARGET_SCRIPT(target)}
       element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const rect = element.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return { error: "element is not visible" };
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+      const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+      if (!element.contains(document.elementFromPoint(x, y))) return { error: "element is covered" };
+      return { x, y };
     })()`,
+    { contextId },
   );
   if ("error" in box) throw new Error(`Cannot click: ${box.error}`);
   await link.sendCdp(tabId, "Input.dispatchMouseEvent", {
@@ -206,6 +268,19 @@ export async function clickElement(
     x: box.x,
     y: box.y,
   });
+  // Hover can reveal a menu or replace the control. Never press through it.
+  const check = await evaluate<{ error?: string }>(
+    link,
+    tabId,
+    `(() => {
+      ${TARGET_SCRIPT(target)}
+      const { x, y } = ${JSON.stringify(box)};
+      return element.contains(document.elementFromPoint(x, y))
+        ? {} : { error: "element moved or is covered. Call browser_ext_read again." };
+    })()`,
+    { contextId },
+  );
+  if (check.error) throw new Error(`Cannot click: ${check.error}`);
   await link.sendCdp(tabId, "Input.dispatchMouseEvent", {
     type: "mousePressed",
     x: box.x,
@@ -231,26 +306,50 @@ export async function typeInto(
   text: string,
   options: { readonly clear?: boolean | undefined; readonly submit?: boolean | undefined } = {},
 ): Promise<{ url: string; title: string; value: string }> {
-  const focus = await evaluate<{ ok: true; value: string } | { error: string }>(
+  const contextId = await elementContext(link, tabId);
+  const field = `
+    ${TARGET_SCRIPT(target)}
+    const sensitive = /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i;
+    if (element.type === "password" || sensitive.test(element.autocomplete)) {
+      return { error: "sensitive field. Call browser_ext_handoff." };
+    }
+    const editable = element.isContentEditable || element.localName === "textarea" ||
+      (element.localName === "input" && ["text", "search", "tel", "url", "email", "number"].includes(element.type));
+    if (!editable || element.readOnly || element.getAttribute("aria-readonly") === "true")
+      return { error: "field is not editable" };
+  `;
+  const focus = await evaluate<{ error?: string }>(
     link,
     tabId,
     `(() => {
-      const target = ${JSON.stringify(target)};
-      const element = target.ref
-        ? (window.__synaraRefs instanceof Map ? window.__synaraRefs.get(target.ref) : undefined)
-        : document.querySelector(target.selector);
-      if (!element) return { error: "no matching element" };
+      ${field}
       element.focus();
+      if (document.activeElement !== element) return { error: "field lost focus. Call browser_ext_read again." };
       if (${options.clear === true ? "true" : "false"}) {
-        if ("value" in element) element.value = "";
-        else if (element.isContentEditable) element.textContent = "";
+        if (element.isContentEditable) window.getSelection().selectAllChildren(element);
+        else element.select();
       }
-      return { ok: true, value: "value" in element ? String(element.value ?? "") : "" };
+      return {};
     })()`,
+    { contextId },
   );
-  if ("error" in focus) throw new Error(`Cannot type: ${focus.error}`);
+  if (focus.error) throw new Error(`Cannot type: ${focus.error}`);
   await link.sendCdp(tabId, "Input.insertText", { text });
+  const result = await evaluate<{ value?: string; error?: string }>(
+    link,
+    tabId,
+    `(() => {
+      ${field}
+      if (document.activeElement !== element) return { error: "field lost focus" };
+      return { value: element.isContentEditable ? element.innerText : element.value };
+    })()`,
+    { contextId },
+  ).catch((error: unknown) => recoverCommandFailure(error, { error: "page changed", value: "" }));
   if (options.submit) {
+    if (result.error)
+      throw new Error(
+        `Text sent, Enter skipped: ${result.error}. Call browser_ext_read before continuing.`,
+      );
     for (const type of ["keyDown", "keyUp"]) {
       await link.sendCdp(tabId, "Input.dispatchKeyEvent", {
         type,
@@ -263,18 +362,7 @@ export async function typeInto(
     }
   }
   const page = await currentPage(link, tabId);
-  const value = await evaluate<string>(
-    link,
-    tabId,
-    `(() => {
-      const target = ${JSON.stringify(target)};
-      const element = target.ref
-        ? (window.__synaraRefs instanceof Map ? window.__synaraRefs.get(target.ref) : undefined)
-        : document.querySelector(target.selector);
-      return element && "value" in element ? String(element.value ?? "") : "";
-    })()`,
-  ).catch((error: unknown) => recoverCommandFailure(error, ""));
-  return { ...page, value: typeof value === "string" ? value : "" };
+  return { ...page, value: result.value ?? "" };
 }
 
 export async function captureScreenshot(

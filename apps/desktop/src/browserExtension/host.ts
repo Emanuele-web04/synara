@@ -190,7 +190,7 @@ export class BrowserExtensionHost {
     const work = (async (): Promise<unknown> => {
       switch (input.name) {
         case "browser_ext_status":
-          return controller.status();
+          return controller.status(context);
         case "browser_ext_open":
           return await controller.open(
             {
@@ -200,6 +200,30 @@ export class BrowserExtensionHost {
             },
             context,
           );
+        case "browser_ext_navigate":
+        case "browser_ext_back":
+        case "browser_ext_forward":
+        case "browser_ext_reload": {
+          const tabId = numberArgument(args, "tabId");
+          if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
+            throw new BrowserExtensionError("TabNotFound", "Name the existing tab to navigate.");
+          }
+          const navigationSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+          if (input.name === "browser_ext_navigate") {
+            const url = stringArgument(args, "url")?.trim();
+            if (!url)
+              throw new BrowserExtensionError("BrowserActionFailed", "Supply a URL.", tabId);
+            return await controller.navigate({ tabId, url }, context, navigationSignal);
+          }
+          const action = (
+            {
+              browser_ext_back: "back",
+              browser_ext_forward: "forward",
+              browser_ext_reload: "reload",
+            } as const
+          )[input.name];
+          return await controller.navigate({ tabId, action }, context, navigationSignal);
+        }
         case "browser_ext_read":
           return await controller.read(
             {
