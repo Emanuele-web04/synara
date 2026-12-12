@@ -643,6 +643,33 @@ describe("importSkill", () => {
   });
 });
 
+describe("skill name validation", () => {
+  const invalidNames = ["MySkill", "my skill", "_lead", "-lead", "", "team/My Skill", "../escape"];
+
+  it("refuses an invalid name on create without touching the filesystem", async () => {
+    for (const name of invalidNames) {
+      await expectSkillError(createGlobal(env, name, SKILL_MARKDOWN), "INVALID");
+    }
+    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
+  });
+
+  it("refuses an invalid name on import without creating a folder", async () => {
+    const source = nodePath.join(env.root, "external", "good-source");
+    await writeSkillFixture(source);
+    for (const name of invalidNames) {
+      await expectSkillError(importGlobal(env, source, name), "INVALID");
+    }
+    expect(await fs.readdir(env.skillsRoot).catch(() => [])).toEqual([]);
+  });
+
+  it("accepts the contract's edge cases", async () => {
+    for (const name of ["a", "a-b", "my--skill", "my-skill-", "9lives"]) {
+      const result = await createGlobal(env, name, SKILL_MARKDOWN);
+      expect(await fs.readFile(result.path, "utf8")).toBe(SKILL_MARKDOWN);
+    }
+  });
+});
+
 describe("readSkillAtPath", () => {
   it("reads a provider skill by absolute path without making it writable", async () => {
     const directory = nodePath.join(env.homeDir, ".claude", "skills", "gamma");

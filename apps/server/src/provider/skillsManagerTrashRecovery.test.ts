@@ -75,7 +75,7 @@ it("removes an uncommitted trash entry when moving the skill fails", async () =>
 });
 
 describe("installSkillFolder overwrite recovery", () => {
-  it("rejects concurrent imports of names that differ only in case", async () => {
+  it("rejects concurrent imports of one skill name", async () => {
     const root = await fs.mkdtemp(nodePath.join(os.tmpdir(), "synara-skills-import-"));
     tempDirs.push(root);
     const baseDir = nodePath.join(root, "synara");
@@ -91,7 +91,7 @@ describe("installSkillFolder overwrite recovery", () => {
     const firstCommitting = Promise.withResolvers<void>();
     const releaseFirst = Promise.withResolvers<void>();
     failure.beforeStageRename = async (destination) => {
-      if (nodePath.basename(destination) === "Alpha") {
+      if (nodePath.basename(destination) === "alpha") {
         firstCommitting.resolve();
         await releaseFirst.promise;
       }
@@ -100,7 +100,7 @@ describe("installSkillFolder overwrite recovery", () => {
       baseDir,
       homeDir,
       sourcePath: firstSource,
-      target: { scope: "global", relativePath: "Alpha" },
+      target: { scope: "global", relativePath: "alpha" },
     });
 
     await Promise.race([firstCommitting.promise, first]);
@@ -109,7 +109,6 @@ describe("installSkillFolder overwrite recovery", () => {
       homeDir,
       sourcePath: secondSource,
       target: { scope: "global", relativePath: "alpha" },
-      overwrite: true,
     });
     const outcomes = Promise.allSettled([first, second]);
     try {
@@ -130,8 +129,10 @@ describe("installSkillFolder overwrite recovery", () => {
     const [firstResult, secondResult] = await outcomes;
     expect(firstResult).toMatchObject({ status: "fulfilled" });
     expect(secondResult).toMatchObject({ status: "rejected", reason: { code: "CONFLICT" } });
-    expect(await fs.readdir(skillsRoot)).toEqual(["Alpha"]);
-    expect(await fs.readFile(nodePath.join(skillsRoot, "Alpha", "SKILL.md"), "utf8")).toBe(
+    // The loser of the race must not tear the winner's folder, and the case-alias
+    // collision itself is covered by skillsManager.test.ts.
+    expect(await fs.readdir(skillsRoot)).toEqual(["alpha"]);
+    expect(await fs.readFile(nodePath.join(skillsRoot, "alpha", "SKILL.md"), "utf8")).toBe(
       OLD_MARKDOWN,
     );
   }, 15_000);

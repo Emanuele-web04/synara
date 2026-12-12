@@ -15,6 +15,7 @@ import * as nodePath from "node:path";
 import {
   SKILL_FILE_MAX_BYTES,
   SKILL_IMPORT_MAX_BYTES,
+  SkillNamePattern,
   SKILL_IMPORT_MAX_DEPTH,
   SKILL_IMPORT_MAX_FILES,
   type SkillCreateResult,
@@ -453,6 +454,21 @@ async function moveEntryToTrash(input: {
   return { entryDirectory, movedPath };
 }
 
+/**
+ * The contract's name rule, enforced before any filesystem effect. Only writers
+ * that create a skill folder call this: discovery still lists and reads skills
+ * from foreign roots, whose names the manager does not own.
+ */
+function assertValidSkillName(relativePath: string): void {
+  const name = relativePath.split(supportsPosixPermissions() ? /\//u : /[\\/]/u).at(-1) ?? "";
+  if (SkillNamePattern.test(name)) return;
+  throw new SkillOperationError(
+    "INVALID",
+    `Skill name "${name}" must use lowercase letters, numbers, and dashes`,
+    { path: relativePath },
+  );
+}
+
 // ── Read ─────────────────────────────────────────────────────────────
 
 export interface SkillReadAtPathInput {
@@ -652,6 +668,7 @@ export async function writeSkill(input: SkillWriteOperationInput): Promise<Skill
 // ── Create ───────────────────────────────────────────────────────────
 
 export async function createSkill(input: SkillCreateOperationInput): Promise<SkillCreateResult> {
+  assertValidSkillName(input.target.relativePath);
   const target = resolveSkillTarget(input);
   const bytes = assertContentsSize(input.contents);
   const realRoot = await ensureRootDirectory(target);
@@ -1160,6 +1177,7 @@ async function installSkillFolder(input: {
 }
 
 export async function importSkill(input: SkillImportOperationInput): Promise<SkillImportResult> {
+  assertValidSkillName(input.target.relativePath);
   const sourceDirectory = await resolveSkillSourceDirectory(input.sourcePath);
   const target = resolveSkillTarget(input);
   const installed = await installSkillFolder({

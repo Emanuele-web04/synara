@@ -217,6 +217,22 @@ describe("buildSkillsInventory", () => {
     ]);
   });
 
+  it("still lists and reads a foreign skill whose name the manager would refuse to create", async () => {
+    const directory = path.join(homeDir, ".claude", "skills", "My_Skill");
+    await writeSkill(directory, "My_Skill", "Foreign");
+
+    const inventory = await buildSkillsInventory({ homeDir, synaraBaseDir });
+    expect(inventory.entries.map((entry) => entry.name)).toContain("My_Skill");
+
+    const read = await readSkillAtPath({
+      baseDir: synaraBaseDir,
+      homeDir,
+      path: path.join(directory, "SKILL.md"),
+    });
+    expect(read.contents).toContain("My_Skill");
+    expect(read.writable).toBe(false);
+  });
+
   it("marks a symlinked provider skill without following it into the inventory path", async () => {
     const realDirectory = path.join(root, "linked", "linked-skill");
     await writeSkill(realDirectory, "linked-skill", "Linked");
