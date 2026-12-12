@@ -133,7 +133,7 @@ export function SettingsSidebarNav(props: {
       <div className="mb-3 px-1">
         <SearchInput
           shape="capsule"
-          className="has-focus-visible:outline-2 has-focus-visible:-outline-offset-1 has-focus-visible:outline-[color:var(--color-border-focus)] [&>[data-slot=input]]:h-auto [&>[data-slot=input]]:self-stretch [&>[data-slot=input]:focus-visible]:ring-0"
+          className="outline-0 has-focus-visible:outline-2 has-focus-visible:-outline-offset-1 has-focus-visible:outline-[color:var(--color-border-focus)] [&>[data-slot=input]]:h-auto [&>[data-slot=input]]:self-stretch [&>[data-slot=input]:focus-visible]:ring-0"
           value={query}
           spellCheck={false}
           autoCorrect="off"
