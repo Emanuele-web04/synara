@@ -139,23 +139,19 @@ export function makeAgentGatewayMcpTransport(input: {
   readonly computerControlCapability?: AgentGatewayCapability;
 }): AgentGatewayShape["handleMcpPost"] {
   const toolsByName = new Map(input.tools.map((tool) => [tool.definition.name, tool]));
-  // The catalog is immutable after construction, so the sanitized `tools/list`
-  // definitions (a recursive schema walk plus JSON clone per tool) are computed
-  // once here instead of on every request.
-  const servedDefinitionByToolName = new Map<string, ToolEntry["definition"]>();
-  for (const tool of input.tools) {
-    servedDefinitionByToolName.set(tool.definition.name, {
-      ...tool.definition,
-      // SAFETY: ToolEntry.inputSchema is typed Record<string, unknown>; the sanitizer
-      // returns a fresh object for object input, so this restores the static type.
-      inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
-    });
-  }
-  const servedDefinition = (tool: ToolEntry): ToolEntry["definition"] =>
-    servedDefinitionByToolName.get(tool.definition.name) ?? {
-      ...tool.definition,
-      inputSchema: sanitizeToolInputSchema(tool.definition.inputSchema) as Record<string, unknown>,
+  // Code-mode lists and fuzzy searches need no schemas. Only prepare immutable
+  // definitions that are actually returned, and recheck visibility on each request.
+  const servedDefinitions = new Map<ToolEntry["definition"], ToolEntry["definition"]>();
+  const servedDefinition = (definition: ToolEntry["definition"]): ToolEntry["definition"] => {
+    const cached = servedDefinitions.get(definition);
+    if (cached) return cached;
+    const served = {
+      ...definition,
+      inputSchema: sanitizeToolInputSchema(definition.inputSchema) as Record<string, unknown>,
     };
+    servedDefinitions.set(definition, served);
+    return served;
+  };
   // Both discovery methods honor caller visibility and current host entitlements.
   // Agent programs can also discover tools omitted from older catalogs.
   const listableDefinitions = (context: Omit<ToolContext, "jsonRpcRequestId">) =>
@@ -169,7 +165,7 @@ export function makeAgentGatewayMcpTransport(input: {
         tool.advertisedTo
           ? tool.advertisedTo(context).pipe(Effect.orElseSucceed(() => false))
           : Effect.succeed(true),
-    ).pipe(Effect.map((tools) => tools.map(servedDefinition)));
+    ).pipe(Effect.map((tools) => tools.map((tool) => tool.definition)));
   const findTools = Effect.fnUntraced(function* (
     args: Record<string, unknown>,
     context: Omit<ToolContext, "jsonRpcRequestId">,
@@ -194,7 +190,7 @@ export function makeAgentGatewayMcpTransport(input: {
           })),
         });
       }
-      const { name, description, inputSchema } = exact;
+      const { name, description, inputSchema } = servedDefinition(exact);
       const fields = asRecord(inputSchema.properties) ?? {};
       const field = typeof args.field === "string" ? args.field.trim() : "";
       if (field) {
@@ -226,7 +222,7 @@ export function makeAgentGatewayMcpTransport(input: {
     const tools = matchToolsForQuery(definitions, query).map((definition) => ({
       name: definition.name,
       description: definition.description,
-      inputSchema: definition.inputSchema,
+      inputSchema: servedDefinition(definition).inputSchema,
     }));
     return tools.length > 0
       ? mcpToolResultJson({ tools })
@@ -266,7 +262,7 @@ export function makeAgentGatewayMcpTransport(input: {
             tools: input.agentCodeMode
               ? CODE_MODE_TOOL_DEFINITIONS
               : [
-                  ...(yield* listableDefinitions(context)),
+                  ...(yield* listableDefinitions(context)).map(servedDefinition),
                   // Clients that drop large tools get the find-and-call fallback.
                   ...(advertisesToolFallback(context.callerProvider)
                     ? TOOL_FALLBACK_DEFINITIONS

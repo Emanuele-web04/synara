@@ -4,7 +4,6 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@synara/contracts";
 import { Effect } from "effect";
-import { Host, Runtime } from "psychoscript";
 
 import { type McpToolCallResult, type McpToolDefinition, mcpToolResultError } from "./protocol.ts";
 import { errorText } from "./toolInput.ts";
@@ -45,19 +44,20 @@ export function compactCodeModeReply(
   // Attach only images the program explicitly returns, in result order and once each.
   // The VM holds opaque per-run references, never the image bytes.
   const selected = new Set<ToolImage>();
-  const text = JSON.stringify(value, (_key, item: unknown) => {
-    if (
-      images &&
-      typeof item === "object" &&
-      item !== null &&
-      "imageId" in item &&
-      typeof item.imageId === "string"
-    ) {
-      const image = images.get(item.imageId);
-      if (image) selected.add(image);
-    }
-    return item;
-  });
+  const text = images?.size
+    ? JSON.stringify(value, (_key, item: unknown) => {
+        if (
+          typeof item === "object" &&
+          item !== null &&
+          "imageId" in item &&
+          typeof item.imageId === "string"
+        ) {
+          const image = images.get(item.imageId);
+          if (image) selected.add(image);
+        }
+        return item;
+      })
+    : JSON.stringify(value);
   if (Buffer.byteLength(text, "utf8") > MAX_REPLY_BYTES) {
     return mcpToolResultError("Result exceeded 8 KiB. Return only the fields needed.");
   }
@@ -72,10 +72,15 @@ function decodeToolText(text: string): unknown {
   }
 }
 
-function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unknown {
+function toolResultValue(result: McpToolCallResult): unknown {
+  if (result.structuredContent != null) return result.structuredContent;
   const content = result.content.flatMap((entry) =>
     entry.type === "text" ? [decodeToolText(entry.text)] : [],
   );
+  return content.length === 1 ? content[0] : content;
+}
+
+function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unknown {
   const references = [];
   let bytes = images.bytes;
   for (const entry of result.content) {
@@ -103,7 +108,7 @@ function prepareToolValue(result: McpToolCallResult, images: ProgramImages): unk
   }
   const value = {
     ok: result.isError !== true,
-    value: result.structuredContent ?? (content.length === 1 ? content[0] : content),
+    value: toolResultValue(result),
     ...(references.length ? { images: references.map(({ metadata }) => metadata) } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_TOOL_RESULT_BYTES) {
@@ -143,6 +148,8 @@ export function executeGatewayCode(input: {
   const runProgram = (pendingCalls: Set<Promise<McpToolCallResult>>, cleanupSignal: AbortSignal) =>
     Effect.tryPromise({
       try: async (signal) => {
+        const { Host, Runtime } = await import("psychoscript");
+        signal.throwIfAborted();
         let calls = 0;
         const images: ProgramImages = { byId: new Map(), bytes: 0 };
         const dispatch = async (

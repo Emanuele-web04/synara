@@ -51,7 +51,6 @@ import {
 } from "../designCanvasRead";
 import { settleTurnStateFromSession } from "../orchestration/turnLifecycle";
 import { mcpToolResultError, mcpToolResultJson, type McpToolCallResult } from "./protocol";
-import { sanitizeToolInputSchema } from "./sanitizeToolInputSchema";
 import { errorText } from "./toolInput";
 import {
   GatewayToolError,
@@ -602,7 +601,7 @@ export function makeCanvasLibraryTools(input: {
     ) => Promise<unknown>,
     format: (result: unknown) => McpToolCallResult = mcpToolResultJson,
   ): ToolEntry => {
-    const document = Schema.toJsonSchemaDocument(schema);
+    let inputSchema: Record<string, unknown> | undefined;
     return {
       requiredCapability: write ? "thread:write" : "thread:read",
       ...(write ? { requiresActiveTurn: true } : {}),
@@ -610,15 +609,16 @@ export function makeCanvasLibraryTools(input: {
       definition: {
         name,
         description,
-        // Every provider requires an object schema; an empty Struct derives to
-        // `anyOf: [object, array]`, which Claude rejects along with the whole server.
-        inputSchema:
-          (document.schema as { type?: unknown }).type === "object"
-            ? (sanitizeToolInputSchema({
-                ...document.schema,
-                $defs: document.definitions,
-              }) as Record<string, unknown>)
-            : { type: "object", properties: {}, additionalProperties: false },
+        get inputSchema() {
+          if (inputSchema) return inputSchema;
+          const document = Schema.toJsonSchemaDocument(schema);
+          // An empty Struct derives to anyOf: [object, array], which Claude rejects.
+          inputSchema =
+            (document.schema as { type?: unknown }).type === "object"
+              ? { ...document.schema, $defs: document.definitions }
+              : { type: "object", properties: {}, additionalProperties: false };
+          return inputSchema;
+        },
         annotations: write ? WRITE_TOOL_ANNOTATIONS : READ_ONLY_TOOL_ANNOTATIONS,
       },
       handler: (args, context) =>

@@ -14,22 +14,20 @@ import {
   type CodeModeSubscribeInput,
   type CodeModeValue,
 } from "@synara/contracts";
-import { Runtime, fromBytes, toBytes } from "psychoscript";
-import type { Diagnostic, Json } from "psychoscript";
+import type { Diagnostic, Json, Runtime, toBytes } from "psychoscript";
 
 import { CodeModeApprovals } from "./approvals.ts";
+import { CODE_MODE_HOST_FUNCTIONS } from "./catalog.ts";
 import {
   CodeModeHostCallError,
   CodeModeRunCancelledError,
   CodeModeRunNotFoundError,
   CodeModeRunStateError,
 } from "./errors.ts";
-import {
-  buildCodeModeGlobals,
-  CODE_MODE_HOST_FUNCTIONS,
-  type CodeModeHostCallEvent,
-  type CodeModeHostDeps,
-  type CodeModeHostRuntime,
+import type {
+  CodeModeHostCallEvent,
+  CodeModeHostDeps,
+  CodeModeHostRuntime,
 } from "./hostFunctions.ts";
 import { CodeModeRunStore, type PersistedCodeModeRun } from "./runStore.ts";
 import { codeModeTerminalJobId, CodeModeTerminalJobs } from "./terminalJob.ts";
@@ -257,6 +255,8 @@ export class CodeModeService {
       if (Buffer.byteLength(input.code, "utf8") > CODEMODE_PROGRAM_MAX_BYTES) {
         throw new CodeModeRunStateError(`The program exceeds ${CODEMODE_PROGRAM_MAX_BYTES} bytes.`);
       }
+      const controller = new AbortController();
+      const runtime = await this.makeRuntime(id, workspaceRoot, controller.signal);
       const createdAt = this.timestamp();
       const record: PersistedCodeModeRun = {
         id,
@@ -283,8 +283,6 @@ export class CodeModeService {
       this.stateFor(record);
       this.emit({ type: "run-changed", run: this.toView(record) });
 
-      const controller = new AbortController();
-      const runtime = this.makeRuntime(id, workspaceRoot, controller.signal);
       const compiled = runtime.compile(code);
       if (!compiled.ok) {
         const failed: PersistedCodeModeRun = {
@@ -333,7 +331,8 @@ export class CodeModeService {
         interruptedHostCall: null,
       };
       const controller = new AbortController();
-      const runtime = this.makeRuntime(runId, workspaceRoot, controller.signal);
+      const runtime = await this.makeRuntime(runId, workspaceRoot, controller.signal);
+      const { fromBytes } = await import("psychoscript");
       let program: Program;
       try {
         program = runtime.resume(fromBytes(bytes) as SuspendedState);
@@ -586,7 +585,15 @@ export class CodeModeService {
     return this.options.suspendMaxBytes ?? CODEMODE_RESUME_MAX_BYTES;
   }
 
-  private makeRuntime(runId: string, workspaceRoot: string, signal: AbortSignal): Runtime {
+  private async makeRuntime(
+    runId: string,
+    workspaceRoot: string,
+    signal: AbortSignal,
+  ): Promise<Runtime> {
+    const [{ Runtime }, { buildCodeModeGlobals }] = await Promise.all([
+      import("psychoscript"),
+      import("./hostFunctions.ts"),
+    ]);
     return Runtime.make({
       limits: { timeoutMs: 60_000, maxOutputBytes: 256 * 1024 },
       translate: { functions: "drop", promises: "await" },
@@ -717,6 +724,7 @@ export class CodeModeService {
   ): Promise<void> {
     const state = this.states.get(runId);
     if (!state) return;
+    const { toBytes } = await import("psychoscript");
     const bytes = toBytes(snapshot);
     // Suspension detaches an in-flight host call. Its write may already be
     // visible, so commit the outcome before making the snapshot resumable.
