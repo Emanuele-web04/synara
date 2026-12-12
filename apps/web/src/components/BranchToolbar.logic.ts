@@ -11,14 +11,25 @@ export const EnvMode = Schema.Literals(["local", "worktree"]);
 export type EnvMode = typeof EnvMode.Type;
 
 export function resolveBranchToolbarUsageAccount(
-  session: Pick<ThreadSession, "provider" | "providerInstanceId"> | null,
+  session:
+    | (Pick<ThreadSession, "provider" | "providerInstanceId"> &
+        Partial<Pick<ThreadSession, "orchestrationStatus">>)
+    | null,
   selection: Pick<ModelSelection, "provider" | "instanceId"> | undefined,
 ) {
-  const provider = session?.provider ?? selection?.provider ?? null;
+  // A running turn belongs to its runtime. Idle chats follow the selected account.
+  const runtime =
+    session?.orchestrationStatus &&
+    selection &&
+    session.orchestrationStatus !== "running" &&
+    session.orchestrationStatus !== "starting"
+      ? null
+      : session;
+  const provider = runtime?.provider ?? selection?.provider ?? null;
   return {
     provider,
     instanceId:
-      session?.providerInstanceId ??
+      runtime?.providerInstanceId ??
       (selection?.provider === provider ? selection.instanceId : undefined) ??
       (provider === null ? undefined : defaultInstanceIdForProvider(provider)),
   };
