@@ -1,4 +1,5 @@
-import { RuntimeRequestId, TurnId } from "@synara/contracts";
+import { RuntimeRequestId, ThreadId, TurnId, type ProviderRuntimeEvent } from "@synara/contracts";
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,6 +7,7 @@ import {
   makeAcpContentDeltaEvent,
   makeAcpPlanUpdatedEvent,
   makeAcpRequestOpenedEvent,
+  makeAcpSessionEvents,
   makeAcpRequestResolvedEvent,
   makeAcpToolCallEvent,
   stampAcpRuntimeEventLifecycleGeneration,
@@ -73,6 +75,42 @@ describe("AcpCoreRuntimeEvents", () => {
         });
         expect(state.title).not.toContain("private clipboard value");
       }
+    },
+  );
+
+  it.each(["droid", "omp"] as const)(
+    "keeps completed %s tasks closed after late progress",
+    async (provider) => {
+      const turnId = TurnId.makeUnsafe("turn-1");
+      const ctx = {
+        threadId: ThreadId.makeUnsafe("thread-1"),
+        activeTurnId: turnId,
+        lastPlanFingerprint: undefined,
+        nestedTaskLifecycleByToolCallId: new Map<string, "active" | "completed">(),
+      };
+      const events: ProviderRuntimeEvent[] = [];
+      const { emitNestedTaskLifecycle } = makeAcpSessionEvents(provider, undefined, (_, event) =>
+        Effect.sync(() => {
+          events.push(event);
+        }),
+      );
+      for (const status of [
+        "pending",
+        "inProgress",
+        "completed",
+        "inProgress",
+        "completed",
+      ] as const) {
+        await Effect.runPromise(
+          emitNestedTaskLifecycle(
+            ctx,
+            { toolCallId: "task-1", title: "Task", status, data: {} },
+            turnId,
+          ),
+        );
+      }
+      expect(events.map((event) => event.type)).toEqual(["task.started", "task.completed"]);
+      expect(ctx.nestedTaskLifecycleByToolCallId.get("task-1")).toBe("completed");
     },
   );
 

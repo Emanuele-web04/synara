@@ -16,7 +16,6 @@ import { join } from "node:path";
 
 import {
   ApprovalRequestId,
-  EventId,
   type ProviderApprovalDecision,
   type ProviderComposerCapabilities,
   type ProviderInteractionMode,
@@ -32,7 +31,6 @@ import {
 import { unsupportedAutoRuntimeModeMessage } from "@synara/shared/runtimeMode";
 import {
   Cause,
-  DateTime,
   Deferred,
   Effect,
   Exit,
@@ -41,7 +39,6 @@ import {
   Layer,
   Option,
   PubSub,
-  Random,
   Scope,
   Stream,
 } from "effect";
@@ -62,7 +59,8 @@ import {
   withAgentGatewayTurnCancellation,
 } from "../../agentGateway/sessionLease.ts";
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
-import { ServerConfig, type ServerConfigShape } from "../../config.ts";
+import { isObject } from "effect/Predicate";
+import { ServerConfig } from "../../config.ts";
 import {
   ProviderAdapterRequestError,
   ProviderAdapterSessionNotFoundError,
@@ -86,6 +84,7 @@ import {
   finalizeAcpActiveTurnCost,
   forkAcpAdapterTurnIdleWatchdog,
   makeAcpThreadLock,
+  makeAcpSessionLookup,
   recordAcpSessionCost,
   resolveAcpSessionCwd,
   scopeAcpRuntimeItemIdForTurn,
@@ -102,6 +101,7 @@ import {
   makeAcpRequestResolvedEvent,
   makeAcpTokenUsageEvent,
   makeAcpToolCallEvent,
+  makeAcpSessionEvents,
   stampAcpRuntimeEventLifecycleGeneration,
 } from "../acp/AcpCoreRuntimeEvents.ts";
 import { makeAcpNativeLoggers } from "../acp/AcpNativeLogging.ts";
@@ -286,32 +286,15 @@ type TurnOutcome = {
   readonly item: unknown;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function trim(value: string | null | undefined): string | undefined {
   const result = value?.trim();
   return result ? result : undefined;
 }
 
-export function resolveAntigravitySessionCwd(
-  inputCwd: string | undefined,
-  serverConfig: ServerConfigShape,
-  sessionCwd?: string,
-): string | undefined {
-  return resolveAcpSessionCwd({
-    inputCwd,
-    sessionCwd,
-    serverCwd: serverConfig.cwd,
-    homeDir: serverConfig.homeDir,
-  });
-}
-
 /** Daemons (dev servers, watchers) run until stopped; a turn must not wait on them. */
 export function isAntigravityDaemonToolCall(toolCall: AcpToolCallState): boolean {
   const rawInput = toolCall.data.rawInput;
-  return isRecord(rawInput) && rawInput.IsDaemon === true;
+  return isObject(rawInput) && rawInput.IsDaemon === true;
 }
 
 function antigravityAcpTimeoutError(method: string): ProviderAdapterRequestError {
@@ -394,10 +377,6 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
       PROVIDER_ADAPTER_RUNTIME_EVENT_BUFFER_CAPACITY,
     );
 
-    const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-    const nextEventId = Effect.map(Random.nextUUIDv4, (id) => EventId.makeUnsafe(id));
-    const makeEventStamp = () => Effect.all({ eventId: nextEventId, createdAt: nowIso });
-
     const offerRuntimeEvent = (
       lifecycleGeneration: string | undefined,
       event: ProviderRuntimeEvent,
@@ -407,38 +386,13 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
         stampAcpRuntimeEventLifecycleGeneration(event, lifecycleGeneration),
       ).pipe(Effect.asVoid);
 
-    const logNative = (threadId: ThreadId, method: string, payload: unknown) =>
-      Effect.gen(function* () {
-        if (!nativeEventLogger) return;
-        const observedAt = new Date().toISOString();
-        yield* nativeEventLogger.write(
-          {
-            observedAt,
-            event: {
-              id: crypto.randomUUID(),
-              kind: "notification",
-              provider: PROVIDER,
-              createdAt: observedAt,
-              method,
-              threadId,
-              payload,
-            },
-          },
-          threadId,
-        );
-      });
+    const { nowIso, makeEventStamp, logNative } = makeAcpSessionEvents<AntigravitySessionContext>(
+      PROVIDER,
+      nativeEventLogger,
+      (ctx, event) => offerRuntimeEvent(ctx.lifecycleGeneration, event),
+    );
 
-    const requireSession = (
-      threadId: ThreadId,
-    ): Effect.Effect<AntigravitySessionContext, ProviderAdapterSessionNotFoundError> => {
-      const ctx = sessions.get(threadId);
-      if (!ctx || ctx.stopped) {
-        return Effect.fail(
-          new ProviderAdapterSessionNotFoundError({ provider: PROVIDER, threadId }),
-        );
-      }
-      return Effect.succeed(ctx);
-    };
+    const requireSession = makeAcpSessionLookup(PROVIDER, sessions);
 
     const stopSessionInternal = (
       ctx: AntigravitySessionContext,
@@ -879,7 +833,7 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
             });
           }
           yield* sessionTeardownGate.awaitPending(input.threadId);
-          const cwd = resolveAntigravitySessionCwd(input.cwd, serverConfig);
+          const cwd = resolveAcpSessionCwd(input.cwd, serverConfig);
           if (cwd === undefined) {
             return yield* new ProviderAdapterValidationError({
               provider: PROVIDER,
