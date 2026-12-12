@@ -65,15 +65,14 @@ export function useScratchComposerDraft(input: {
     providerInstances.find((instance) => instance.instanceId === activeProviderInstanceId)
       ?.provider ??
     input.newChatDefault.defaultProvider;
+  // A saved account pick stays even when it is missing from settings.
   const selectedProviderInstanceId: ProviderInstanceId =
     activeSelection?.instanceId ??
-    (activeProviderInstanceId
-      ? null
-      : newChatDefaultInstanceIdFor(input.newChatDefault, selectedProvider, null)) ??
     resolveSelectableProviderInstanceId(
       input.settings,
       selectedProvider,
       activeProviderInstanceId ??
+        newChatDefaultInstanceIdFor(input.newChatDefault, selectedProvider, null) ??
         Object.values(scratchDraft.modelSelectionByProvider).find(
           (selection) => selection?.provider === selectedProvider,
         )?.instanceId ??

@@ -170,12 +170,12 @@ export function useChatProviderModels({
     : undefined;
   // Legacy drafts can have only a provider key. An account pick, including the
   // default account, must reach the send check even when it is no longer listed.
-  const pinnedInstanceId = draftSelection
-    ? draftSelection.instanceId
-    : (draftInstanceId ?? (threadProvider === selectedProvider ? threadInstanceId : undefined));
+  const pinnedInstanceId =
+    draftSelection?.instanceId ??
+    draftInstanceId ??
+    (threadProvider === selectedProvider ? threadInstanceId : undefined);
   const configuredInstanceId =
-    pinnedInstanceId ??
-    resolveSelectableProviderInstanceId(settings, selectedProvider, draftInstanceId);
+    pinnedInstanceId ?? resolveSelectableProviderInstanceId(settings, selectedProvider);
   const usableFallback =
     providerStatusesReconciled && !pinnedInstanceId
       ? findUsableProviderStatus(
