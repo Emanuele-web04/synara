@@ -538,13 +538,11 @@ it
       await page.getByRole("button", { name: /^Project computer:/ }).click();
       await page.getByRole("menuitem", { name: /This computer/ }).click();
       await page
-        .getByRole("textbox", { name: "Project folder path" })
+        .getByLabel("Project folder path", { exact: true })
         .fill("/must-not-follow-the-computer");
       await page.getByRole("button", { name: "Project computer: This computer" }).click();
       await page.getByRole("menuitem", { name: /E2E host/ }).click();
-      expect(await page.getByRole("textbox", { name: "Project folder path" }).inputValue()).toBe(
-        "",
-      );
+      expect(await page.getByLabel("Project folder path", { exact: true }).inputValue()).toBe("");
       if (process.env.SYNARA_E2E_EVIDENCE)
         await page.getByRole("dialog", { name: "Create project", exact: true }).screenshot({
           path: path.join(process.env.SYNARA_E2E_EVIDENCE, "create-project-computer.png"),
