@@ -46,8 +46,7 @@ import {
   type ResolvedSkillRoot,
   type ResolvedSkillTarget,
 } from "./skillsPaths.ts";
-import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
-import { parseSkillFrontmatter, skillsCatalogRoots } from "./skillsCatalog.ts";
+import { collectSkillRoots, parseSkillFrontmatter, skillRootWritable } from "./skillsCatalog.ts";
 
 export { SkillOperationError } from "./skillsPaths.ts";
 
@@ -481,7 +480,7 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
       path: lexicalPath,
     });
   }
-  const roots = skillsCatalogRoots({
+  const roots = await collectSkillRoots({
     cwd: input.cwd ?? null,
     homeDir: input.homeDir,
     synaraBaseDir: input.baseDir,
@@ -489,16 +488,8 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
     ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
     ...(input.piAgentDir ? { piAgentDir: input.piAgentDir } : {}),
     ...(input.ompAgentDir ? { ompAgentDir: input.ompAgentDir } : {}),
-    includeDuplicateOrigins: true,
   });
-  const pluginRoots = await discoverClaudePluginSkillRoots({
-    homeDir: input.homeDir,
-    ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-    ...(input.cwd ? { cwd: input.cwd } : {}),
-  });
-  const matchingRoot = [...roots, ...pluginRoots].find((root) =>
-    isContainedPath(nodePath.resolve(root.path), lexicalPath),
-  );
+  const matchingRoot = roots.find((root) => isContainedPath(root.path, lexicalPath));
   if (!matchingRoot) {
     throw new SkillOperationError("FORBIDDEN", "Skill file is outside the known skill folders", {
       path: lexicalPath,
@@ -537,13 +528,7 @@ export async function readSkillAtPath(input: SkillReadAtPathInput): Promise<Skil
   const directoryStat = await lstatOrNull(directory);
   const link: SkillLinkState =
     fileStat.isSymbolicLink() || directoryStat?.isSymbolicLink() === true ? "symlink" : "real";
-  const rootWritable =
-    matchingRoot.scope !== "project"
-      ? "writable" in matchingRoot && matchingRoot.writable === true
-      : matchingRoot.origin === "synara" &&
-        input.cwd !== undefined &&
-        input.cwd !== null &&
-        nodePath.resolve(matchingRoot.path) === nodePath.resolve(input.cwd, ".synara", "skills");
+  const rootWritable = skillRootWritable(matchingRoot, input.cwd);
   return {
     path: lexicalPath,
     directory,

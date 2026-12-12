@@ -710,6 +710,72 @@ function rootsForOrderedOrigins(
   return [...projectRoots, ...homeRoots];
 }
 
+/**
+ * Every skill root on disk — provider homes, project ancestors and Claude plugins —
+ * deduped by resolved path. Both the inventory and the manager read roots here so
+ * the writability rule below can never be written twice.
+ */
+export async function collectSkillRoots(input: {
+  cwd?: string | null;
+  homeDir: string;
+  synaraBaseDir: string;
+  provider?: ProviderKind | null;
+  claudeConfigDir?: string | undefined;
+  codexHomePath?: string | null;
+  piAgentDir?: string | null;
+  ompAgentDir?: string | null;
+}): Promise<SkillRoot[]> {
+  const roots = skillsCatalogRoots({
+    cwd: input.cwd ?? null,
+    homeDir: input.homeDir,
+    synaraBaseDir: input.synaraBaseDir,
+    ...(input.provider ? { provider: input.provider } : {}),
+    ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+    ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
+    ...(input.piAgentDir ? { piAgentDir: input.piAgentDir } : {}),
+    ...(input.ompAgentDir ? { ompAgentDir: input.ompAgentDir } : {}),
+    includeDuplicateOrigins: true,
+  });
+  const pluginRoots = (
+    await discoverClaudePluginSkillRoots({
+      homeDir: input.homeDir,
+      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+    })
+  ).map((root) => ({
+    ...root,
+    origin: "claudePlugin" as const,
+    kind: "plugin" as const,
+    writable: false,
+  }));
+  const seen = new Set<string>();
+  const collected: SkillRoot[] = [];
+  for (const root of [...roots, ...pluginRoots]) {
+    const resolvedPath = nodePath.resolve(root.path);
+    if (seen.has(resolvedPath)) continue;
+    seen.add(resolvedPath);
+    collected.push({ ...root, path: resolvedPath });
+  }
+  return collected;
+}
+
+/**
+ * Only Synara-owned roots take writes. Ancestor project roots are readable context,
+ * so a project root is writable only when it is the open project's own `.synara/skills`.
+ */
+export function skillRootWritable(
+  root: Pick<SkillRoot, "scope" | "origin" | "path" | "writable">,
+  cwd: string | null | undefined,
+): boolean {
+  if (root.scope !== "project") return root.writable === true;
+  return (
+    root.origin === "synara" &&
+    cwd !== undefined &&
+    cwd !== null &&
+    nodePath.resolve(root.path) === nodePath.resolve(cwd, ".synara", "skills")
+  );
+}
+
 export function skillsCatalogRoots(input: SkillsCatalogRootInput): SkillRoot[] {
   return rootsForOrderedOrigins(
     input,

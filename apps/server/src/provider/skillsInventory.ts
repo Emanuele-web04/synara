@@ -22,14 +22,13 @@ import type {
 } from "@synara/contracts";
 import { SKILL_FILE_MAX_BYTES, SKILL_INLINE_MAX_BYTES } from "@synara/contracts";
 
-import { discoverClaudePluginSkillRoots } from "./claudePluginSkills.ts";
 import {
   collectSkillMarkdownPaths,
+  collectSkillRoots,
   parseSkillFrontmatter,
   skillInvocationName,
   skillNameKey,
-  skillsCatalogRoots,
-  type SkillRoot,
+  skillRootWritable,
 } from "./skillsCatalog.ts";
 
 export interface SkillsInventoryInput {
@@ -119,60 +118,22 @@ function issue(input: {
 }
 
 async function buildRoots(input: SkillsInventoryInput): Promise<InventoryRoot[]> {
-  const roots = skillsCatalogRoots({
-    cwd: input.cwd ?? null,
-    homeDir: input.homeDir,
-    synaraBaseDir: input.synaraBaseDir,
-    ...(input.provider ? { provider: input.provider } : {}),
-    ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-    ...(input.codexHomePath ? { codexHomePath: input.codexHomePath } : {}),
-    ...(input.piAgentDir ? { piAgentDir: input.piAgentDir } : {}),
-    ...(input.ompAgentDir ? { ompAgentDir: input.ompAgentDir } : {}),
-    includeDuplicateOrigins: true,
-  });
-  const pluginRoots = (
-    await discoverClaudePluginSkillRoots({
-      homeDir: input.homeDir,
-      ...(input.claudeConfigDir ? { claudeConfigDir: input.claudeConfigDir } : {}),
-      ...(input.cwd ? { cwd: input.cwd } : {}),
-    })
-  ).map((root) => ({
-    ...root,
-    origin: "claudePlugin" as const,
-    kind: "plugin" as const,
-    writable: false,
-  }));
-  const allRoots: SkillRoot[] = [...roots, ...pluginRoots];
-  const seen = new Set<string>();
-  const inventory: InventoryRoot[] = [];
-  for (const root of allRoots) {
-    const resolvedPath = nodePath.resolve(root.path);
-    if (seen.has(resolvedPath)) continue;
-    seen.add(resolvedPath);
+  const allRoots = await collectSkillRoots(input);
+  return allRoots.map((root) => {
     const origin = (root.origin ?? root.scope ?? "project") as SkillRootOrigin;
     const scope = root.scope === "project" ? "project" : "global";
-    // Ancestor project roots are readable context, not write targets. Only the
-    // open project's own `.synara/skills` maps to the manager's project target.
-    const writable =
-      scope === "global"
-        ? root.writable === true
-        : origin === "synara" &&
-          input.cwd !== undefined &&
-          input.cwd !== null &&
-          resolvedPath === nodePath.resolve(input.cwd, ".synara", "skills");
-    inventory.push({
-      id: rootId({ scope, origin, path: resolvedPath }),
-      path: resolvedPath,
+    return {
+      id: rootId({ scope, origin, path: root.path }),
+      path: root.path,
       scope,
       origin,
       kind: root.kind ?? (root.scope === "project" ? "project" : "home"),
-      writable,
+      writable: skillRootWritable(root, input.cwd),
       includeMarkdownFiles: root.includeMarkdownFiles === true,
       followSymlinks: root.followSymlinks !== false,
       ...(root.namespace ? { namespace: root.namespace } : {}),
-    });
-  }
-  return inventory;
+    };
+  });
 }
 
 async function skillVersion(contents: string): Promise<string> {
