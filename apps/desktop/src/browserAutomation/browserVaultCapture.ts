@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { installVaultCapture } from "betterwright/capture";
+import type { installVaultCapture } from "betterwright/capture";
 import type { BrowserAutomationVisibleRuntime } from "../browserManager";
 import { BROWSER_VAULT_PROMPT_TTL_MS, BrowserVault } from "./browserVault";
 
@@ -95,6 +95,10 @@ export class BrowserVaultCapture {
         // The public API requires a full Playwright context. Our narrower
         // Electron adapter is exercised against the actual upstream sensor in
         // browserVaultCapture.runtime.test.ts and the Electron smoke test.
+        const { installVaultCapture } = await import("betterwright/capture");
+        // Consent or the lock state can change while the module loads.
+        const current = await this.vault.snapshot();
+        if (this.disposed || !current.settings.offerSave || current.protection.locked) return;
         const context = this.context();
         this.capture = installVaultCapture(context as unknown as CaptureInstallationContext, {
           sessionForPage: (page) => page as unknown as NativeCapturePage,

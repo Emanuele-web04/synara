@@ -5873,7 +5873,8 @@ function registerIpcHandlers(waitForBrowserSessionReady?: () => Promise<void>): 
     const accelerators = resolveReportedMenuAccelerators(rawShortcuts, process.platform);
     if (!accelerators || sameDesktopMenuAccelerators(accelerators, desktopMenuAccelerators)) return;
     desktopMenuAccelerators = accelerators;
-    if (app.isReady()) configureApplicationMenu();
+    // Shell setup installs the latest bindings once the window paints.
+    if (desktopShellSetupStarted) configureApplicationMenu();
   });
 
   // Beta: SynMate's mates that need the user join the Dock badge. Stable ignores the report.
@@ -6995,17 +6996,22 @@ async function runBrowserSessionOperation(
 
 let deferredStartupWorkStarted = false;
 
-// Schedules non-critical desktop setup after the renderer has received its initial
-// static assets so Menu.setApplicationMenu (~33 ms) and Undici (~40 ms) do not
-// contend with synara://app protocol responses during first paint.
+// ready-to-show follows the renderer's first paint. Let the existing show
+// handler run first, then install shortcuts without guessing how long paint takes.
 function scheduleDeferredDesktopStartupWork(): void {
-  if (deferredStartupWorkStarted || isQuitting) {
+  if (deferredStartupWorkStarted || isQuitting) return;
+  const window = mainWindow;
+  if (!window || window.isDestroyed() || window.isVisible()) {
+    setImmediate(startDeferredDesktopStartupWork);
     return;
   }
-  const timer = setTimeout(() => {
-    startDeferredDesktopStartupWork();
-  }, 250);
-  timer.unref();
+  // Keep the menu and updater available even if the first renderer stalls.
+  const fallback = setTimeout(startDeferredDesktopStartupWork, 1500);
+  fallback.unref();
+  window.once("ready-to-show", () => {
+    clearTimeout(fallback);
+    setImmediate(startDeferredDesktopStartupWork);
+  });
 }
 
 function startDeferredDesktopStartupWork(): void {
@@ -7040,6 +7046,7 @@ function startDesktopShellSetup(): void {
   }
   desktopShellSetupStarted = true;
 
+  configureApplicationMenu();
   configureAboutPanel();
   if (process.platform === "win32") {
     try {
@@ -7054,7 +7061,6 @@ function startDesktopShellSetup(): void {
   applyInitialMacDockIcon();
   registerMacAppearanceIconSync();
   refreshMacIconCacheOnVersionChange();
-  configureApplicationMenu();
   startBundleSwapWatcher();
 
   // Install the maintained Undici dispatcher before starting services that may fetch.
