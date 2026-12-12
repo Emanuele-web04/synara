@@ -289,6 +289,7 @@ import {
 import { useWorkflowRunUiStore } from "../workflowRunUiStore";
 import { useWorkspacePathsStore } from "../workspacePathsStore";
 import BranchToolbar, { RuntimeUsageControls } from "./BranchToolbar";
+import { resolveBranchToolbarUsageAccount } from "./BranchToolbar.logic";
 import {
   ACTIVE_TURN_LAYOUT_SETTLE_DELAY_MS,
   DISMISSED_PROVIDER_HEALTH_BANNERS_KEY,
@@ -587,13 +588,13 @@ function getProviderHealthBannerDismissalKey(status: ServerProviderStatus | null
 
 function getRateLimitBannerDismissalKey(
   status: RateLimitStatus | null,
-  threadId: Thread["id"] | null,
+  quotaKey: string | null,
 ): string | null {
-  if (!status || !threadId) {
+  if (!status || !quotaKey) {
     return null;
   }
   return [
-    threadId,
+    quotaKey,
     status.status,
     status.resetsAt ?? "",
     typeof status.utilization === "number" ? String(Math.round(status.utilization * 100)) : "",
@@ -1248,27 +1249,6 @@ export default function ChatView({
     [threadActivities],
   );
   const threadProvider = activeThread?.session?.provider ?? activeThread?.modelSelection.provider;
-  const quotaInstanceId =
-    activeThread?.session?.providerInstanceId ??
-    activeThread?.modelSelection.instanceId ??
-    threadProvider;
-  const activeRateLimitStatus = useRateLimitStatus(
-    threadActivities,
-    threadProvider,
-    quotaInstanceId,
-  );
-  const enabledRateLimitStatus =
-    activeRateLimitStatus?.status === "allowed_warning" && !settings.showRateLimitWarnings
-      ? null
-      : activeRateLimitStatus;
-  const activeRateLimitBannerDismissalKey = useMemo(
-    () => getRateLimitBannerDismissalKey(activeRateLimitStatus, activeThread?.id ?? null),
-    [activeRateLimitStatus, activeThread?.id],
-  );
-  const visibleActiveRateLimitStatus =
-    activeRateLimitBannerDismissalKey === dismissedRateLimitBannerKey
-      ? null
-      : enabledRateLimitStatus;
   const latestTurnSettledByProvider = isLatestTurnSettled(
     activeLatestTurn,
     activeThread?.session ?? null,
@@ -1654,6 +1634,32 @@ export default function ChatView({
     // changes engine in place (the mate keeps its one chat), so it may pick any provider.
     allowProviderHandoff: isServerThread && (!isCoordinatorConversation || mateEngineSwitchable),
   });
+  const usageAccount = resolveBranchToolbarUsageAccount(
+    activeThread?.session ?? null,
+    selectedModelSelection,
+  );
+  const quotaProvider = usageAccount.provider ?? selectedProvider;
+  const quotaInstanceId = usageAccount.instanceId ?? quotaProvider;
+  const quotaKey = activeThread
+    ? JSON.stringify([activeThread.id, quotaProvider, quotaInstanceId])
+    : null;
+  const activeRateLimitStatus = useRateLimitStatus(
+    threadActivities,
+    quotaProvider,
+    quotaInstanceId,
+  );
+  const enabledRateLimitStatus =
+    activeRateLimitStatus?.status === "allowed_warning" && !settings.showRateLimitWarnings
+      ? null
+      : activeRateLimitStatus;
+  const activeRateLimitBannerDismissalKey = useMemo(
+    () => getRateLimitBannerDismissalKey(activeRateLimitStatus, quotaKey),
+    [activeRateLimitStatus, quotaKey],
+  );
+  const visibleActiveRateLimitStatus =
+    activeRateLimitBannerDismissalKey === dismissedRateLimitBannerKey
+      ? null
+      : enabledRateLimitStatus;
   useLiveThreadModelSelection({
     threadId,
     serverModelSelection: mateEngine ? mateEngine.modelSelection : serverThread?.modelSelection,
@@ -1712,13 +1718,17 @@ export default function ChatView({
   const showDebugTaskBanner = import.meta.env.DEV && featureFlags["show-debug-task-banner"];
 
   const phase = derivePhase(activeThread?.session ?? null);
+  const recovery = activeThread?.usageLimitRecovery;
   const usageLimitInputs = {
     rateLimitStatus: enabledRateLimitStatus,
-    recovery: phase !== "running" ? (activeThread?.usageLimitRecovery ?? null) : null,
+    recovery:
+      phase !== "running" &&
+      recovery?.provider === quotaProvider &&
+      recovery.providerInstanceId === quotaInstanceId
+        ? recovery
+        : null,
   };
-  const activeUsageLimitCardKey = activeThread
-    ? usageLimitCardKey(activeThread.id, usageLimitInputs)
-    : null;
+  const activeUsageLimitCardKey = quotaKey ? usageLimitCardKey(quotaKey, usageLimitInputs) : null;
   const usageLimitCardOpen =
     activeUsageLimitCardKey !== null && activeUsageLimitCardKey !== collapsedUsageLimitCardKey;
   const isConnecting = phase === "connecting";
@@ -3162,9 +3172,14 @@ export default function ChatView({
     terminalWorkspaceTerminalTabActive && terminalState.workspaceLayout === "terminal-only"
   );
   const usageSelection = {
-    provider: selectedProvider,
-    instanceId: selectedProviderInstanceId,
-    model: selectedModelSelection.model,
+    provider: quotaProvider,
+    instanceId: quotaInstanceId,
+    model:
+      (activeThread?.session?.orchestrationStatus === "running" ||
+        activeThread?.session?.orchestrationStatus === "starting") &&
+      activeThread.modelSelection.provider === quotaProvider
+        ? activeThread.modelSelection.model
+        : selectedModelSelection.model,
   };
   usePublishUsageSelection(
     isFocusedPane && shouldRenderChatPaneContent && !!activeThread,
@@ -6478,9 +6493,7 @@ export default function ChatView({
   const warningInEnvironment =
     environmentEnabled &&
     settings.usageLocation === "environment" &&
-    settings.usageScope === "active" &&
-    threadProvider === selectedProvider &&
-    quotaInstanceId === selectedProviderInstanceId;
+    settings.usageScope === "active";
   const environmentPanelProps: Omit<EnvironmentPanelProps, "open" | "variant"> = {
     gitCwd: threadWorkspaceCwd,
     openInTarget: threadWorkspaceCwd,
@@ -6490,9 +6503,9 @@ export default function ChatView({
     keybindings,
     availableEditors,
     activeThreadId: activeThread.id,
-    activeProvider: selectedProvider,
-    activeProviderInstanceId: selectedProviderInstanceId,
-    activeModel: selectedModelSelection.model,
+    activeProvider: quotaProvider,
+    activeProviderInstanceId: quotaInstanceId,
+    activeModel: usageSelection.model,
     rateLimitStatus: warningInEnvironment ? enabledRateLimitStatus : null,
     checkpointBaselineUnavailable:
       Boolean(activeLatestTurnId) &&
@@ -6897,7 +6910,7 @@ export default function ChatView({
               <div className="pb-2">
                 <ComposerUsageLimitCard
                   {...usageLimitInputs}
-                  provider={threadProvider}
+                  provider={quotaProvider}
                   instanceId={quotaInstanceId}
                   onCollapse={() => setCollapsedUsageLimitCardKey(activeUsageLimitCardKey)}
                   onCancelRecovery={onInterruptFromStopControl}

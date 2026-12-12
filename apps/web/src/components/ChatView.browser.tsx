@@ -5624,6 +5624,61 @@ describe("ChatView transcript geometry (full app)", () => {
       };
     }
 
+    it.each(["ready", "running"] as const)(
+      "scopes quota to the account that owns the next turn (%s)",
+      async (sessionStatus) => {
+        const snapshot = createSnapshotForTargetUser({
+          targetMessageId: MessageId.makeUnsafe("quota-handoff"),
+          targetText: "Continue",
+          sessionStatus,
+        });
+        const thread = snapshot.threads[0]!;
+        const mounted = await mountWithCapturedCommands({
+          ...snapshot,
+          threads: [
+            {
+              ...thread,
+              modelSelection: { provider: "claudeAgent", model: "claude-sonnet-4-6" },
+              session: {
+                ...thread.session!,
+                providerName: "claudeAgent",
+                providerInstanceId: "claudeAgent",
+              },
+              activities: [
+                {
+                  id: EventId.makeUnsafe("quota-handoff-limit"),
+                  kind: "account.rate-limited",
+                  summary: "Rate limited",
+                  tone: "error",
+                  createdAt: NOW_ISO,
+                  turnId: null,
+                  payload: {
+                    provider: "claudeAgent",
+                    providerInstanceId: "claudeAgent",
+                    status: "rejected",
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        try {
+          const card = page.getByTestId("composer-usage-limit-card");
+          await expect.element(card).toBeVisible();
+          useComposerDraftStore
+            .getState()
+            .setModelSelection(THREAD_ID, { provider: "codex", model: "gpt-5.3-codex" });
+          await expect.element(page.getByTestId("composer-claude-model-switch-note")).toBeVisible();
+          const name = sessionStatus === "running" ? /^Claude usage:/ : /^Codex usage:/;
+          await expect.element(page.getByRole("button", { name })).toBeVisible();
+          if (sessionStatus === "running") await expect.element(card).toBeVisible();
+          else await expect.element(card).not.toBeInTheDocument();
+        } finally {
+          await mounted.cleanup();
+        }
+      },
+    );
+
     it.each([
       {
         provider: "claudeAgent" as const,
