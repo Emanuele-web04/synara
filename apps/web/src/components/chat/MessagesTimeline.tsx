@@ -196,7 +196,6 @@ import {
   getChatTranscriptUserMessageTextStyle,
   USER_MESSAGE_BUBBLE_BACKGROUND_CLASS_NAME,
   USER_MESSAGE_BUBBLE_MULTILINE_RADIUS_CLASS_NAME,
-  USER_MESSAGE_BUBBLE_RADIUS_CLASS_NAME,
   USER_MESSAGE_BUBBLE_SHELL_CHROME_CLASS_NAME,
   USER_INPUT_EXCHANGE_BUBBLE_CLASS_NAME,
   userMessageBubbleBorderClassName,
@@ -237,8 +236,12 @@ const MAX_VISIBLE_CHANGED_FILES = 5;
 // The composer overlaps the transcript by design, so the list needs extra tail
 // space beyond the overlap to keep final cards from sitting flush against it.
 const BOTTOM_CONTENT_INSET_PX = 64;
+const WORK_TOGGLE_CLASS_NAME = cn(
+  "leading-5 rounded-sm transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 motion-reduce:transition-none pointer-coarse:min-h-10",
+  MUTED_LABEL_TEXT_CLASS_NAME,
+);
 const MESSAGE_HOVER_REVEAL_CLASS_NAME =
-  "opacity-0 transition-opacity pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto";
+  "opacity-0 transition-opacity pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:pointer-events-auto motion-reduce:transition-none";
 // How long a jumped-to message keeps its highlight tint before fading back out.
 const JUMP_HIGHLIGHT_DURATION_MS = 1200;
 const FIND_FINE_SCROLL_RETRY_TIMEOUT_MS = 900;
@@ -320,8 +323,8 @@ function UserDispatchModeChip({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-1.5 self-end px-0 text-ui-sm font-normal tracking-[0.01em] text-[var(--color-text-foreground-tertiary)]",
-        hasLeadingMedia ? "mb-3" : "mb-1.5",
+        "inline-flex items-center gap-1 self-end text-ui-sm font-normal text-[var(--color-text-foreground-tertiary)]",
+        hasLeadingMedia ? "mb-2" : "mb-1",
       )}
     >
       <Icon className="size-3 shrink-0 text-[var(--color-text-foreground-tertiary)]" />
@@ -1669,7 +1672,6 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       return (
         <div
           key={`${keyPrefix}:narration:${row.message.id}:${item.id}`}
-          // The stack's 14px gap is the same step a live turn gives text.
           className={cn("first:pt-0.5", MUTED_LABEL_TEXT_CLASS_NAME)}
           data-chat-find-narration-id={item.message.id}
           data-chat-find-document-id={item.message.id}
@@ -1759,7 +1761,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       <CollapsibleTrigger
                         // ChatView's click anchor preserves this trigger's screen position
                         // while the disclosure height animates, so opening it should not tail-scroll.
-                        className="inline-flex min-w-0 items-center text-left transition-colors duration-200 hover:text-foreground"
+                        className="inline-flex min-w-0 items-center rounded-sm text-left transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 motion-reduce:transition-none pointer-coarse:min-h-10"
                       >
                         {content}
                       </CollapsibleTrigger>
@@ -1780,7 +1782,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 </CollapsiblePanel>
                 {/* The hairline closes "Worked for"; a resumed turn's line stands alone. */}
                 {row.turnHeader.resumedBy?.length ? null : (
-                  <div className="h-px w-full bg-border" />
+                  <div className="h-px w-full bg-[var(--color-border-light)]" />
                 )}
               </Collapsible>
             ) : showsHeaderWithoutWork ? (
@@ -1833,24 +1835,23 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       className={cn(
         CHAT_COLUMN_FRAME_CLASS_NAME,
         "px-1 transition-colors duration-500",
-        // The live tail keeps one 14px work-row step above "Thinking" (pb-3 plus the
-        // assistant body's 2px bottom padding), the same rhythm tool rows keep.
+        // Leave more space around prose than between consecutive work rows.
         row.kind === "working"
           ? "pb-1"
           : isWorkRowYieldedToLiveToolCall(row, liveToolCallClaim)
             ? null
-            : row.kind === "message" &&
-                row.message.role === "assistant" &&
-                row.assistantTurnInProgress &&
-                row.id === tailContentRowId
+            : row.kind === "message-segment" ||
+                (row.kind === "message" &&
+                  row.message.role === "assistant" &&
+                  row.assistantTurnInProgress &&
+                  row.id === tailContentRowId)
               ? "pb-3"
-              : row.kind === "work" || row.kind === "message-segment"
-                ? "pb-3.5"
-                : row.kind === "working-header" ||
-                    (row.kind === "message" && row.message.role === "assistant") ||
-                    row.kind === "inline-visual"
-                  ? "pb-2"
-                  : "pb-4",
+              : row.kind === "work" ||
+                  row.kind === "working-header" ||
+                  (row.kind === "message" && row.message.role === "assistant") ||
+                  row.kind === "inline-visual"
+                ? "pb-2"
+                : "pb-4",
         row.kind === "message" && row.message.role === "assistant" ? "group/assistant" : null,
         (row.kind === "message" || row.kind === "message-segment") &&
           row.message.id === highlightedMessageId
@@ -1994,10 +1995,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   <div className="py-0.5">
                     <button
                       type="button"
-                      className={cn(
-                        "leading-5 transition-colors duration-150 hover:text-foreground",
-                        MUTED_LABEL_TEXT_CLASS_NAME,
-                      )}
+                      className={WORK_TOGGLE_CLASS_NAME}
                       style={{ fontSize: `${normalizedChatFontSizePx}px` }}
                       onClick={() => handleToggleWorkGroup(groupId)}
                     >
@@ -2026,10 +2024,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <div className="py-0.5">
                   <button
                     type="button"
-                    className={cn(
-                      "leading-5 transition-colors duration-150 hover:text-foreground",
-                      MUTED_LABEL_TEXT_CLASS_NAME,
-                    )}
+                    className={WORK_TOGGLE_CLASS_NAME}
                     style={{ fontSize: `${normalizedChatFontSizePx}px` }}
                     onClick={() => handleToggleWorkGroup(groupId)}
                   >
@@ -2237,7 +2232,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             );
           }
           return (
-            <div className="flex w-full flex-col gap-3">
+            <div className="flex w-full flex-col gap-1">
               {showCrossTaskOrigin ? (
                 <CrossTaskOriginLabel
                   origin={crossTaskOrigin}
@@ -2248,7 +2243,9 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 <div
                   className={cn(
                     "group flex flex-col items-end gap-px",
-                    isEditingThisMessage ? "w-full max-w-full" : "max-w-[80%]",
+                    isEditingThisMessage
+                      ? "w-full max-w-full"
+                      : "min-w-0 max-w-[clamp(75%,24rem,88%)]",
                   )}
                 >
                   {/* Keep user-message chrome outside the bubble so the message reads as one simple block. */}
@@ -2672,14 +2669,10 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               display.visibleRenderableToolEntries.length > 0;
             const showStatusBlock = !hasCollapsedWork && display.statusEntries.length > 0;
             if (!showSummaryBlock && !showToolBlock && !showStatusBlock) return null;
-            // Tool rows and status rows (subagents, notices) read as one stack of
-            // 24px rows 14px apart; the text around the stack keeps the same 14px.
+            // Give prose a little more space than adjacent activity rows.
             return (
               <div
-                className={cn(
-                  WORK_ROW_STACK_CLASS_NAME,
-                  placement === "leading" ? "mb-3.5" : "mt-3.5",
-                )}
+                className={cn(WORK_ROW_STACK_CLASS_NAME, placement === "leading" ? "mb-3" : "mt-3")}
               >
                 {showSummaryBlock && (
                   <div className={WORK_ROW_STACK_CLASS_NAME}>
@@ -2715,10 +2708,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       <div className="py-0.5">
                         <button
                           type="button"
-                          className={cn(
-                            "leading-5 transition-colors duration-150 hover:text-foreground",
-                            MUTED_LABEL_TEXT_CLASS_NAME,
-                          )}
+                          className={WORK_TOGGLE_CLASS_NAME}
                           style={{ fontSize: `${normalizedChatFontSizePx}px` }}
                           onClick={() => handleToggleWorkGroup(display.toolGroupId!)}
                         >
@@ -2741,10 +2731,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                       <div className="py-0.5">
                         <button
                           type="button"
-                          className={cn(
-                            "leading-5 transition-colors duration-150 hover:text-foreground",
-                            MUTED_LABEL_TEXT_CLASS_NAME,
-                          )}
+                          className={WORK_TOGGLE_CLASS_NAME}
                           style={{ fontSize: `${normalizedChatFontSizePx}px` }}
                           onClick={() => handleToggleWorkGroup(display.toolGroupId!)}
                         >
@@ -3067,7 +3054,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                 })()}
                 {pinnedSubagentEntries.length > 0 && !conversationOnly ? (
                   <div
-                    className={cn(WORK_ROW_STACK_CLASS_NAME, "mt-3.5")}
+                    className={cn(WORK_ROW_STACK_CLASS_NAME, "mt-3")}
                     data-pinned-subagent-runs="true"
                   >
                     {pinnedSubagentEntries.map((workEntry) => (
@@ -3211,7 +3198,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         row.turnEndMarker !== undefined &&
         !conversationOnly && (
           <div
-            className={cn("-ml-0.5 pt-1", MUTED_LABEL_TEXT_CLASS_NAME)}
+            className={cn("pt-1", MUTED_LABEL_TEXT_CLASS_NAME)}
             style={{ fontSize: chatTypographyStyle.fontSize }}
             data-stopped-turn={row.turnEndMarker.outcome === "stopped" ? "true" : undefined}
             data-interrupted-turn={row.turnEndMarker.outcome === "interrupted" ? "true" : undefined}
@@ -3256,7 +3243,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
               className={cn(
                 // The 24px tool row shape (py-0.5 + leading-5), so it stacks like one
                 // and keeps its height whichever line it wears.
-                "flex w-fit max-w-full items-center gap-1.5 py-0.5 leading-5 font-system-ui",
+                "flex w-fit max-w-full items-center gap-2 py-0.5 leading-5 font-system-ui",
                 shimmers ? "shimmer-group" : null,
                 // A failed call stays muted; only its "Failed" word is red.
                 MUTED_LABEL_TEXT_CLASS_NAME,
