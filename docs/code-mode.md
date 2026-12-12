@@ -9,29 +9,27 @@ The REPL at `/code` saves interactive runs, approvals, and logs on the Synara ho
 
 ## Code mode in agent chats
 
-Provider sessions that connect to the Synara agent gateway receive three compact tools.
-`synara_find_tools` searches the authorized catalog. An exact name returns the input
-schema, and `field` pares a large schema down to one argument.
-`synara_run_code` composes calls inside one program and returns the value it explicitly
-selects. `synara_call_tool` makes a direct call when the provider needs an image result or
-an individual operation.
+The Synara gateway advertises one tool, `synara_run_code`. Pass JavaScript in `code`.
+Use `await tools.find("task")` to search up to five authorized operations. An exact
+name returns the schema or a field list for large schemas. To inspect one argument,
+use `await tools.find("name", "field")`. Call an operation by its exact name.
 
 ```js
 const result = await tools.call("synara_list_projects", {});
-if (!result.ok) return result.value;
+if (!result.ok) return result.error ?? result.value;
 return result.value.projects.map(({ id, title }) => ({ id, title }));
 ```
 
-Each call goes through the authenticated gateway for the current turn. It uses the
-called tool's capabilities, availability, approvals, and audit trail. Ending the
-turn or revoking its credential cancels the program. The gateway exposes only its
-existing agent tools to the program. The REPL's workspace and shell globals belong
-to interactive REPL runs.
+Each operation uses the current turn's capabilities, availability checks, approvals
+and audit path. Ending the turn or revoking its credential cancels the program.
+Check what ran before retrying a failed program. Completed actions can persist.
+The interactive REPL's workspace and shell globals stay separate.
 
-Searches return up to five brief matches. Programs allow up to 24 calls, 16 KiB
-of source, and 8 KiB of model-facing result. A tool can return up to 128 KiB to
-the program for local filtering. Console logs stay out of the agent result. For
-image results, use the direct call.
+A program has 60 seconds, 24 searches and calls combined, 16 KiB of source and 8 KiB
+of JSON output. Each call can return up to 128 KiB of text for local filtering.
+Console logs stay private to the program. Image bytes stay outside the interpreter.
+Return `result.images` or the full call result to attach those images to the reply.
+The program can collect up to 20 images totaling 10 MiB.
 
 ## REPL host functions
 
@@ -54,6 +52,9 @@ a prompt; mutating functions publish an approval card before they touch anything
 the program runs.
 
 ### What is and is not confined
+
+A new run saves its workspace root. An omitted root selects the server checkout.
+Unknown roots fail, and resuming requires the original workspace to remain available.
 
 Files are confined: paths resolve inside the run's workspace, symlinks are followed and re-checked,
 and a write can be made conditional on the version a read returned.
@@ -91,8 +92,10 @@ jobs/<jobId>/              a terminal job: job.json (pid), stdout.log, stderr.lo
 ```
 
 - **Graceful stop.** `CodeModeService.shutdown()` suspends every live run and writes its snapshot;
-  the record becomes `interrupted` with `resumable: true`. On the next boot `initialize()` reconciles
-  records left `running`/`waiting` into `interrupted` and reports whether a snapshot survived.
+  the record becomes `interrupted` with `resumable: true`. After a restart, reading a run left
+  `running` or `waiting` reports it as `interrupted` and checks whether a snapshot survived.
+  Unanswered approvals expire when execution stops. Resuming asks again for unanswered calls.
+  Replaying a thread creation uses the same thread and command ids.
 - **Resume.** `codeMode.resume(runId)` loads the snapshot and re-enters the exact host call the
   program was waiting on. An idempotent call (every read, and `files.write` with the same content)
   simply runs again; a `terminal.run` is a `Host.durableFn` whose `wait` re-reads the job's files, so

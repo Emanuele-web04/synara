@@ -249,7 +249,7 @@ jobs:
             projectB: chat-follow
             sliceB: "2/2"
             shardB: 1/1
-            budget: 315
+            budget: 285
           - name: chat-projects
             cache: chat-projects
             projectA: chat-projects
@@ -413,7 +413,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     env:
-      CI_JOB_BUDGET_SECONDS: "330"
+      CI_JOB_BUDGET_SECONDS: "285"
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:

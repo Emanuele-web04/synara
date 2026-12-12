@@ -66,6 +66,28 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .split("\n")
       .filter((line) => line.includes('"kind":"completed"')).length;
   const completedBefore = await completedTurns();
+  const canvasTools = [
+    "synara_canvas_guide",
+    "synara_put_canvas_view",
+    "synara_edit_design_layers",
+    "synara_screenshot_canvas",
+    "synara_list_canvas_comments",
+    "synara_reply_canvas_comment",
+    "synara_add_canvas_font",
+  ];
+  const discoverCanvas = {
+    name: "synara_run_code",
+    arguments: {
+      code: `
+        const names = [];
+        for (const name of ${JSON.stringify(canvasTools)}) {
+          const found = await tools.find(name);
+          names.push(found.value.tools[0].name);
+        }
+        return names;
+      `,
+    },
+  };
   let turns = 0;
   /** One real agent turn whose fixture provider calls the given MCP tools in order. */
   const turn = async (steps: Step[]): Promise<McpResult[]> => {
@@ -79,6 +101,7 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
         completeTurn: true,
         steps: [
           { method: "tools/list", params: {} },
+          ...(turns === 0 ? [discoverCanvas] : []),
           ...steps.map(({ name, arguments: args }) => ({ name, arguments: args })),
         ],
       }),
@@ -115,18 +138,14 @@ async function startAgentThread(rpc: WorkspaceRpc, home: string) {
       .poll(completedTurns, { timeout: 15_000 })
       .toBeGreaterThanOrEqual(completedBefore + turns);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    if (turns === 1) {
+      const [discovery] = results.splice(1, 1);
+      expect(discovery!.status).toBe(200);
+      expect(discovery!.body.result.isError, JSON.stringify(discovery!.body)).not.toBe(true);
+      expect(json(discovery!).value).toEqual(canvasTools);
+    }
     expect(results).toHaveLength(steps.length + 1);
-    expect(results[0]!.body.result.tools!.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining([
-        "synara_canvas_guide",
-        "synara_put_canvas_view",
-        "synara_edit_design_layers",
-        "synara_screenshot_canvas",
-        "synara_list_canvas_comments",
-        "synara_reply_canvas_comment",
-        "synara_add_canvas_font",
-      ]),
-    );
+    expect(results[0]!.body.result.tools!.map((tool) => tool.name)).toEqual(["synara_run_code"]);
     for (const [index, step] of steps.entries()) {
       const result = results[index + 1]!;
       expect(result.status).toBe(200);
@@ -752,8 +771,18 @@ it.skipIf(!origin)(
         },
         { name: "synara_read_design_layers", arguments: { ...page, frameId: "card" } },
         {
-          name: "synara_screenshot_canvas",
-          arguments: { ...page, frameId: "card", layerId: primary.id, scale: 2 },
+          name: "synara_run_code",
+          arguments: {
+            code: `
+              const shot = await tools.call("synara_screenshot_canvas", ${JSON.stringify({
+                ...page,
+                frameId: "card",
+                layerId: primary.id,
+                scale: 2,
+              })});
+              return shot.images;
+            `,
+          },
         },
       ]);
       const treeOf = (result: McpResult) => result.body.result.content[0]!.text!;
@@ -773,6 +802,13 @@ it.skipIf(!origin)(
       expect(json(edited[4]!)).toMatchObject({ revision: 3, createdNodeIds: [], dropped: [] });
       const image = edited[6]!.body.result.content.find((item) => item.type === "image");
       expect(image?.data?.length ?? 0).toBeGreaterThan(500);
+      expect(json(edited[6]!).value).toEqual([
+        {
+          imageId: expect.any(String),
+          mimeType: "image/png",
+          byteLength: Buffer.byteLength(image!.data!, "base64"),
+        },
+      ]);
       await fs.writeFile(
         path.join(home, "golden-primary@2x.png"),
         Buffer.from(image!.data!, "base64"),

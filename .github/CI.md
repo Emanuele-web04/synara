@@ -85,14 +85,12 @@ in the change that makes its job faster; raise one only with a fresh
 | Static Checks (typecheck)        |        135 |
 | Unit Tests (core, web)           |        240 |
 | Unit Tests (server, each)        |        210 |
-| Browser (chat-follow)            |        315 |
+| Browser (chat-follow)            |        285 |
 | Browser (chat-projects)          |        315 |
 | Browser (chat-workflows, -mixed) |        405 |
 | Browser (components, each)       |        330 |
-| Desktop Build                    |        330 |
+| Desktop Build                    |        285 |
 | Windows Process Regression       |        195 |
-
-A 40-run `ci-audit.mjs` measurement on December 10, 2026 put chat-follow at p95 total 286 s (observed budget failure at 288 s) and Desktop Build at p95 total 292 s (observed budget failures at 290 s and 307 s), so those two ceilings moved to 315 s and 330 s.
 
 ## Install scopes
 
