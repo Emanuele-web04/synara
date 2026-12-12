@@ -46,6 +46,7 @@ const CREDIT_LIST_PRICE_USD = 0.04;
 const WINDOW_LABELS_BY_MINS: ReadonlyMap<number, string> = new Map([
   [300, "5h"],
   [10_080, "Weekly"],
+  [43_200, "Monthly"],
 ]);
 
 interface CodexOAuthState {
@@ -177,11 +178,9 @@ export function parseCodexUsage(input: { json: unknown; nowMs: number }) {
 
   const credits = asRecord(rateLimit?.credits);
   const balance = asFiniteNumber(credits?.balance);
-  if (
-    balance !== undefined &&
-    credits?.unlimited !== true &&
-    (credits?.hasCredits !== false || balance > 0)
-  ) {
+  if (credits?.unlimited === true) {
+    usageLines.push({ label: "Credits", value: "Unlimited", kind: "unlimited" });
+  } else if (balance !== undefined && (credits?.hasCredits !== false || balance > 0)) {
     const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(balance);
     const estimate = formatUsd(balance * CREDIT_LIST_PRICE_USD);
     usageLines.push({ label: "Credits", value: `${count} remaining (≈ ${estimate})` });
