@@ -26,7 +26,7 @@ const INPUT_CONTROL_BASE_CLASS_NAME =
 
 const INPUT_CONTROL_SIZE_CLASS_NAMES: Record<InputControlSize, string> = {
   xs: "min-h-7 rounded-sm text-ui-sm sm:min-h-6 sm:text-ui-sm",
-  sm: "min-h-8 sm:min-h-7",
+  sm: "min-h-8 rounded-md sm:min-h-7",
   default: "",
   lg: "min-h-10 sm:min-h-9",
 };
@@ -36,7 +36,7 @@ const INPUT_CONTROL_SIZE_CLASS_NAMES: Record<InputControlSize, string> = {
  * (the canvas inspector's dense fields). Focus still draws the control's focus border.
  */
 const INPUT_CONTROL_FILLED_CLASS_NAME =
-  "border-transparent bg-[var(--color-background-button-secondary)] transition-colors hover:bg-[var(--color-background-button-secondary-hover)] dark:bg-[var(--color-background-button-secondary)]";
+  "border-transparent bg-[var(--color-background-button-secondary)] motion-safe:transition-colors hover:bg-foreground/8 dark:bg-[var(--color-background-button-secondary)]";
 
 /**
  * The input control's chrome (border, fill, focus and disabled states) at one of its sizes, for
@@ -80,9 +80,10 @@ const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     // The ring sits on the field itself: the wrapper's border tint alone reads under 3:1.
     !unstyled &&
       "focus-visible:ring-2 focus-visible:ring-[color:var(--color-border-focus)] focus-visible:ring-inset",
+    !unstyled && size === "default" && "sm:py-1",
     size === "xs" && "px-2 py-0.5 text-ui-sm sm:text-ui-sm",
     size === "sm" && "px-2.5 py-1 text-ui-sm sm:text-ui-sm",
-    size === "lg" && "px-3.5 py-2",
+    size === "lg" && "px-3.5 py-2 sm:py-1.5",
     shape === "capsule" && "px-4",
     props.type === "search" &&
       "[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none [&::-webkit-search-results-button]:appearance-none [&::-webkit-search-results-decoration]:appearance-none",
