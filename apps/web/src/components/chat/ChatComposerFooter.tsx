@@ -94,7 +94,7 @@ function SendButtonSpinner() {
       height="12"
       viewBox="0 0 14 14"
       fill="none"
-      className="animate-spin"
+      className="animate-spin motion-reduce:animate-none"
       aria-hidden="true"
     >
       <circle
@@ -141,6 +141,10 @@ export function ChatComposerFooter({
     if (previousShowStopRef.current && !showStop) stopLeftAtRef.current = performance.now();
     previousShowStopRef.current = showStop;
   }, [showStop]);
+  const leadingActionClassName = cn(
+    "shrink-0 whitespace-nowrap text-ui-sm sm:text-ui-sm font-normal",
+    row ? COMPOSER_ACTION_CIRCLE_CLASS_NAME : "h-8 px-2 sm:h-8",
+  );
   const onResumeClick = () => {
     const stopLeftAt = stopLeftAtRef.current;
     if (stopLeftAt !== null && performance.now() - stopLeftAt < STOP_LANDED_RESUME_GUARD_MS) {
@@ -157,7 +161,7 @@ export function ChatComposerFooter({
           : [
               "@container",
               COMPOSER_FOOTER_ROW_CLASS_NAME,
-              isComposerFooterCompact ? "gap-1.5" : "flex-wrap gap-1.5 sm:flex-nowrap sm:gap-0",
+              isComposerFooterCompact ? "gap-1" : "flex-wrap gap-1 sm:flex-nowrap",
             ],
       )}
     >
@@ -166,12 +170,13 @@ export function ChatComposerFooter({
         className={cn(
           "flex items-center",
           row
-            ? "col-start-1 row-start-1 shrink-0 gap-0.5"
+            ? "col-start-1 row-start-1 shrink-0 gap-1"
             : voiceActive
               ? "min-w-0 shrink-0 gap-1"
-              : isComposerFooterCompact
-                ? "min-w-0 flex-1 gap-1 overflow-hidden"
-                : "min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:min-w-max sm:overflow-visible",
+              : [
+                  "min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  !isComposerFooterCompact && "sm:min-w-max sm:overflow-visible",
+                ],
         )}
       >
         {leadingControls}
@@ -181,7 +186,7 @@ export function ChatComposerFooter({
             {interactionMode !== "default" ? (
               <Button
                 variant="ghost"
-                className="shrink-0 whitespace-nowrap px-2 text-ui-sm sm:text-ui-sm font-normal text-muted-foreground hover:bg-[var(--color-background-button-secondary-hover)] hover:text-[var(--color-text-foreground)] sm:px-3"
+                className={leadingActionClassName}
                 size="sm"
                 type="button"
                 onClick={resetInteractionMode}
@@ -203,10 +208,7 @@ export function ChatComposerFooter({
             {sidebarAction ? (
               <Button
                 variant="ghost"
-                className={cn(
-                  "shrink-0 whitespace-nowrap text-ui-sm sm:text-ui-sm font-normal",
-                  row ? COMPOSER_ACTION_CIRCLE_CLASS_NAME : "px-2 sm:px-3",
-                )}
+                className={leadingActionClassName}
                 size="sm"
                 type="button"
                 onClick={sidebarAction.onClick}
@@ -227,7 +229,7 @@ export function ChatComposerFooter({
         data-chat-composer-actions="right"
         data-chat-composer-footer={row ? "true" : undefined}
         className={cn(
-          "flex items-center gap-2",
+          "flex items-center gap-1",
           row
             ? voiceActive
               ? "col-start-2 col-end-4 row-start-1 min-w-0"
