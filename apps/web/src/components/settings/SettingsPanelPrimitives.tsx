@@ -1,5 +1,5 @@
 // FILE: SettingsPanelPrimitives.tsx
-// Purpose: Shared settings section card and row primitives (Codex-style bordered groups).
+// Purpose: Shared settings groups and rows.
 // Layer: Settings UI components
 // Exports: SettingsCard, SettingsSectionShell, SettingsSection, SettingsEmptyState,
 //          SettingsListRow, SettingsRow, SettingsSelectPopup
@@ -13,18 +13,14 @@ import {
   SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME,
   SETTINGS_CARD_ROW_TITLE_CLASS_NAME,
   SETTINGS_EMPTY_STATE_CLASS_NAME,
+  SETTINGS_PANEL_HEADING_CLASS_NAME,
   SETTINGS_PANEL_SECTION_CLASS_NAME,
-  SETTINGS_SECTION_LABEL_CLASS_NAME,
   SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME,
 } from "~/settingsPanelStyles";
 import { SelectPopup } from "~/components/ui/select";
 import { composerPickerMenuShellClassName } from "~/components/chat/composerPickerSize";
 
-/**
- * Grouped settings card. Children stack as rows separated by hairlines; pass
- * `divided={false}` for a card that draws its own internal structure (the theme editor's
- * header/body split) and `className` for one that adds layout to the card itself.
- */
+/** Settings rows share hairlines. Standalone panels with their own layout keep a frame. */
 export function SettingsCard({
   divided: dividedProp,
   className,
@@ -38,8 +34,8 @@ export function SettingsCard({
   return (
     <div
       className={cn(
-        SETTINGS_CARD_CLASS_NAME,
-        divided && SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME,
+        "min-w-0",
+        divided ? SETTINGS_STACKED_ROWS_DIVIDER_CLASS_NAME : SETTINGS_CARD_CLASS_NAME,
         className,
       )}
     >
@@ -74,12 +70,12 @@ export function SettingsSectionShell({
   return (
     <section id={id} className={cn(SETTINGS_PANEL_SECTION_CLASS_NAME, id && "scroll-mt-24")}>
       {action != null ? (
-        <div className="flex items-center justify-between gap-2">
-          <h2 className={SETTINGS_SECTION_LABEL_CLASS_NAME}>{translateTitle ? t(title) : title}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 pr-3">
+          <h2 className={SETTINGS_PANEL_HEADING_CLASS_NAME}>{translateTitle ? t(title) : title}</h2>
           {action}
         </div>
       ) : (
-        <h2 className={SETTINGS_SECTION_LABEL_CLASS_NAME}>{translateTitle ? t(title) : title}</h2>
+        <h2 className={SETTINGS_PANEL_HEADING_CLASS_NAME}>{translateTitle ? t(title) : title}</h2>
       )}
       {children}
     </section>
@@ -110,9 +106,12 @@ export function SettingsSection({
 export function SettingsToggleGroup({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useTranslation();
   return (
-    <div className={SETTINGS_CARD_ROW_CLASS_NAME} data-slot="settings-toggle-group">
+    <div
+      className={cn(SETTINGS_CARD_ROW_CLASS_NAME, "@container/toggles")}
+      data-slot="settings-toggle-group"
+    >
       <h3 className="text-ui-sm text-muted-foreground">{t(title)}</h3>
-      <div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2">{children}</div>
+      <div className="mt-2 grid gap-x-6 gap-y-1 @lg/toggles:grid-cols-2">{children}</div>
     </div>
   );
 }
@@ -137,10 +136,10 @@ export function SettingsToggleItem({
     <div
       id={id}
       title={t(description)}
-      className="flex min-h-8 scroll-mt-24 items-center justify-between gap-3"
+      className="flex min-h-8 scroll-mt-24 items-center justify-between gap-3 pointer-coarse:min-h-11"
       data-slot="settings-toggle"
     >
-      <span className="min-w-0 truncate text-ui text-foreground">{t(title)}</span>
+      <span className="min-w-0 text-ui text-foreground wrap-anywhere">{t(title)}</span>
       {control}
     </div>
   );
@@ -237,17 +236,17 @@ export function SettingsListRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-2.5 sm:flex-row sm:justify-between",
-          align === "start" ? "sm:items-start" : "sm:items-center",
+          "flex flex-wrap justify-between gap-x-4 gap-y-2",
+          align === "start" ? "items-start" : "items-center",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
           {leading != null ? (
             <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
               {leading}
             </span>
           ) : null}
-          <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="min-w-0 flex-1 space-y-1">
             <div className={cn(SETTINGS_CARD_ROW_TITLE_CLASS_NAME, "truncate")}>{title}</div>
             {description != null ? (
               <div className={SETTINGS_CARD_ROW_DESCRIPTION_CLASS_NAME}>{description}</div>
@@ -255,7 +254,7 @@ export function SettingsListRow({
           </div>
         </div>
         {actions != null ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
             {actions}
           </div>
         ) : null}
@@ -293,13 +292,13 @@ export function SettingsRow({
     >
       <div
         className={cn(
-          "flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between",
+          "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
           onClick && "cursor-pointer",
         )}
         onClick={onClick}
       >
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="flex min-h-5 items-center gap-1.5">
+        <div className="min-w-0 flex-[1_1_14rem] space-y-1">
+          <div className="flex min-h-5 items-center gap-1">
             <h3 id={id ? `${id}-title` : undefined} className={SETTINGS_CARD_ROW_TITLE_CLASS_NAME}>
               {typeof title === "string" ? t(title) : title}
             </h3>
@@ -311,7 +310,7 @@ export function SettingsRow({
           {status ? <div className="pt-1 text-ui-sm text-muted-foreground">{status}</div> : null}
         </div>
         {control ? (
-          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 has-[>[data-slot=switch]]:w-auto sm:w-auto sm:justify-end">
             {control}
           </div>
         ) : null}

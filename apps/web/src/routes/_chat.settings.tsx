@@ -262,7 +262,7 @@ function SettingsRouteView() {
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto">
             <div
               className={cn(
-                "mx-auto w-full px-6 py-8",
+                "mx-auto w-full px-3 pt-12 pb-8 sm:px-6",
                 activeSection === "connectors" || activeSection === "usage"
                   ? "max-w-4xl"
                   : activeSection === "profile"
@@ -272,9 +272,9 @@ function SettingsRouteView() {
             >
               <SettingsComputerPicker section={activeSection} />
               {activeSection !== "profile" ? (
-                <div className="mb-8 flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <h1 className="flex items-center gap-2 text-xl font-medium tracking-tight text-foreground">
+                <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 px-3">
+                  <div className="min-w-0 flex-[1_1_16rem]">
+                    <h1 className="flex flex-wrap items-center gap-2 text-xl font-medium tracking-tight text-foreground wrap-anywhere">
                       {t(activeSectionItem.label)}
                       {activeSectionItem.badge ? (
                         <Badge
@@ -285,7 +285,7 @@ function SettingsRouteView() {
                         </Badge>
                       ) : null}
                     </h1>
-                    <p className="mt-1.5 text-ui leading-relaxed text-muted-foreground">
+                    <p className="mt-1 text-ui leading-relaxed text-muted-foreground">
                       {t(activeSectionItem.description)}
                     </p>
                   </div>
