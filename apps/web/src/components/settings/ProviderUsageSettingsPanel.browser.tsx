@@ -6,7 +6,7 @@ import { page } from "vitest/browser";
 import { expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
-import { serverQueryKeys } from "~/lib/serverReactQuery";
+import { serverQueryKeys, setProviderUsageQueryData } from "~/lib/serverReactQuery";
 import { ProviderUsageSettingsPanel } from "./ProviderUsageSettingsPanel";
 
 const updateSettings = vi.hoisted(() => vi.fn());
@@ -16,7 +16,10 @@ vi.mock("~/appSettings", () => ({
       disabledProviders: ["codex", "claudeAgent", "cursor", "antigravity"],
       railUsageProviders: ["codex", "claudeAgent", "cursor", "antigravity"],
       railUsageInstanceIds: null,
-      railUsageWindow: "both",
+      usageLocation: "sidebar",
+      usageScope: "selected",
+      usageAppearance: "percentage",
+      usageDisplay: "remaining",
     },
     updateSettings,
   }),
@@ -25,18 +28,27 @@ vi.mock("~/appSettings", () => ({
 it("keeps disabled sidebar preferences when selecting another provider", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   client.setQueryData(serverQueryKeys.settings(), DEFAULT_SERVER_SETTINGS);
-  client.setQueryData(serverQueryKeys.allProviderUsage(), []);
+  setProviderUsageQueryData(client, []);
   await render(
     <QueryClientProvider client={client}>
       <ProviderUsageSettingsPanel />
     </QueryClientProvider>,
   );
-  await page
-    .getByRole("switch", { name: "Show OpenCode usage at the bottom of the sidebar" })
-    .click();
+  await page.getByRole("switch", { name: "Show OpenCode usage" }).click();
   expect(updateSettings).toHaveBeenCalledWith({
     railUsageInstanceIds: ["codex", "claudeAgent", "cursor", "antigravity", "opencode"],
   });
+  for (const [label, option, patch] of [
+    ["Appearance", "Compact bars", { usageAppearance: "bars" }],
+    ["Display", "Used", { usageDisplay: "used" }],
+    ["Scope", "Active account", { usageScope: "active" }],
+    ["Location", "Composer", { usageLocation: "composer" }],
+  ] as const) {
+    await page.getByRole("combobox", { name: label }).click();
+    await page.getByRole("option", { name: option, exact: true }).click();
+    expect(updateSettings).toHaveBeenLastCalledWith(patch);
+  }
+  client.clear();
 });
 
 it("shows remote provider usage without editing this app's usage preferences", async () => {
@@ -44,9 +56,11 @@ it("shows remote provider usage without editing this app's usage preferences", a
   const frameElement = vi.spyOn(window, "frameElement", "get").mockReturnValue(frame);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   client.setQueryData(serverQueryKeys.settings(), DEFAULT_SERVER_SETTINGS);
-  client.setQueryData(serverQueryKeys.allProviderUsage(), [
+  setProviderUsageQueryData(client, [
     {
       provider: "opencode",
+      updatedAt: "2026-10-01T12:00:00.000Z",
+      source: "test",
       status: "ok",
       limits: [],
       usageLines: [{ label: "Remote provider allowance", value: "7 credits" }],
@@ -61,6 +75,7 @@ it("shows remote provider usage without editing this app's usage preferences", a
     await expect.element(page.getByText("Remote provider allowance")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Refresh" })).toBeVisible();
     expect(page.getByRole("switch").query()).toBeNull();
+    expect(page.getByRole("combobox").query()).toBeNull();
   } finally {
     frameElement.mockRestore();
     client.clear();

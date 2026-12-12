@@ -6,16 +6,7 @@
 // Layer: Inbox route surface
 // Exports: InboxView (default)
 
-import type {
-  SavedInboxRecap,
-  ServerProviderUsageSnapshot,
-  StatsGetRecapResult,
-  ThreadId,
-} from "@synara/contracts";
-import {
-  providerUsageDisplayName,
-  selectVisibleProviderUsageSnapshots,
-} from "@synara/shared/providerUsage";
+import type { SavedInboxRecap, StatsGetRecapResult, ThreadId } from "@synara/contracts";
 import { pluralize } from "~/i18n/pluralize";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -25,26 +16,16 @@ import { useAppSettings } from "~/appSettings";
 import { ACCOUNT_INBOX_ON, INBOX_ON } from "~/betaFeatures";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
-import { resolveProviderUsageSummary } from "~/hooks/useProviderUsageSummary";
 import { useActivityThreads } from "~/hooks/useActivityThreads";
 import { useDismissedThreadStatusKeys } from "~/hooks/useDismissedThreadStatusKeys";
 import { useNowMs } from "~/hooks/useNowMs";
 import { githubInboxReviewBadgeQueryOptions } from "~/lib/pullRequestReactQuery";
-import {
-  deriveProviderUsageDisplayRows,
-  providerUsageProgressTrackProps,
-} from "~/lib/providerUsageDisplay";
-import { deriveAccountRateLimits, rateLimitWindowDisplayLabel } from "~/lib/rateLimits";
-import {
-  serverAllProviderUsageQueryOptions,
-  serverRecapQueryOptions,
-} from "~/lib/serverReactQuery";
+import { serverRecapQueryOptions } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { ensureNativeApi } from "~/nativeApi";
 import { automationAttentionCount, automationQueryKey } from "~/routes/-automations.shared";
 import { SETTINGS_PAGE_BACKGROUND_CLASS_NAME } from "~/settingsPanelStyles";
 import { useStore } from "~/store";
-import { createAccountRateLimitThreadsSelector } from "~/storeSelectors";
 import { useTasksSurfaceEnabled } from "~/tasksSurface";
 import type { Project } from "~/types";
 import { formatNumber } from "@synara/profile-ui/formatting";
@@ -61,7 +42,6 @@ import {
 import { TaskCardSurface, useTaskSelection } from "../tasks/TaskCardSurface";
 import { toLocalDueDate } from "../tasks/tasks.logic";
 import { useTaskRows, useTodoList, useTodoMutations } from "../tasks/useTodos";
-import { UsageProgressTrack } from "../UsageProgressTrack";
 import {
   groupInboxThreads,
   recapBucketsByStart,
@@ -83,7 +63,6 @@ import {
   type DigestPart,
   type DigestSentence,
   type InboxIcon,
-  type InboxQuotaSummary,
   type InboxTaskCounts,
   type InboxTile,
   type InboxTone,
@@ -371,50 +350,15 @@ function CompactTile({
         </span>
         {visual}
       </span>
-      <span className="flex min-w-0 items-center gap-2">
-        {tile.track ? (
-          <UsageProgressTrack
-            {...tile.track}
-            className="h-1 w-14 shrink-0 bg-foreground/8"
-            markerGapClassName="bg-muted"
-          />
-        ) : null}
-        <span
-          className={cn(
-            "truncate text-ui-sm",
-            tile.detailTone ? TONE_CLASS_NAME[tile.detailTone] : "text-muted-foreground",
-          )}
-        >
-          {tile.detail}
-        </span>
+      <span
+        className={cn(
+          "truncate text-ui-sm",
+          tile.detailTone ? TONE_CLASS_NAME[tile.detailTone] : "text-muted-foreground",
+        )}
+      >
+        {tile.detail}
       </span>
     </Tile>
-  );
-}
-
-function useQuotaSummaries(snapshots: readonly ServerProviderUsageSnapshot[]): InboxQuotaSummary[] {
-  const { t } = useTranslation();
-  // Rate-limit activities only: this stays put while other activities stream in.
-  const threads = useStore(useMemo(() => createAccountRateLimitThreadsSelector(), []));
-  const accountRateLimits = useMemo(() => deriveAccountRateLimits(threads), [threads]);
-  return useMemo(
-    () =>
-      snapshots.flatMap((snapshot) => {
-        const summary = resolveProviderUsageSummary({
-          provider: snapshot.provider,
-          accountRateLimits,
-          authoritativeLiveSnapshot: snapshot,
-        });
-        return deriveProviderUsageDisplayRows(summary.rateLimits, t).map((row) => ({
-          provider: snapshot.provider,
-          name: providerUsageDisplayName(snapshot.provider),
-          window: rateLimitWindowDisplayLabel(row.label, t),
-          remainingPercent: row.remainingPercent,
-          resetText: row.resetText,
-          track: providerUsageProgressTrackProps(row),
-        }));
-      }),
-    [accountRateLimits, snapshots, t],
   );
 }
 
@@ -436,7 +380,6 @@ function RecapDigest({
   nowMs,
   recap,
   previousRecap,
-  quota,
   tasks,
   projectById,
 }: {
@@ -444,7 +387,6 @@ function RecapDigest({
   nowMs: number;
   recap: StatsGetRecapResult;
   previousRecap: StatsGetRecapResult | undefined;
-  quota: readonly InboxQuotaSummary[];
   tasks: InboxTaskCounts | undefined;
   projectById: ReadonlyMap<string, Project>;
 }) {
@@ -459,7 +401,7 @@ function RecapDigest({
     : null;
   const input = { recap, previousRecap, yesterdaySoFar, slots, tasks, formatLocale };
   const sentences = buildInboxDigest(input);
-  const tiles = buildInboxTiles({ ...input, quota });
+  const tiles = buildInboxTiles({ ...input, quota: [] });
   const bucketByStart = recapBucketsByStart(recap);
   const todayHourly = day.hours
     .filter((hour) => hour.fromMs <= nowMs)
@@ -652,15 +594,6 @@ export default function InboxView() {
     queryFn: () => ensureNativeApi().automation.list({}),
     enabled: inboxAvailable,
   });
-  const usageQuery = useQuery(serverAllProviderUsageQueryOptions(inboxAvailable));
-  const quotaSnapshots = useMemo(
-    () =>
-      selectVisibleProviderUsageSnapshots(usageQuery.data ?? []).filter(
-        (snapshot) => (snapshot.status ?? "ok") === "ok",
-      ),
-    [usageQuery.data],
-  );
-  const quota = useQuotaSummaries(quotaSnapshots);
 
   const reviewRequestBadge = resolvePullRequestReviewBadge(reviewRequestQuery.data);
   const reviewRequests =
@@ -827,7 +760,6 @@ export default function InboxView() {
                     nowMs={nowMs}
                     recap={recapQuery.data}
                     previousRecap={previousRecapQuery.data}
-                    quota={quota}
                     tasks={taskCounts}
                     projectById={projectById}
                   />

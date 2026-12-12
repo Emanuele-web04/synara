@@ -237,7 +237,14 @@ export function parseDevinUsage(input: { json: unknown; nowMs: number }) {
   const acuConsumed = asNonNegativeNumber(pickNumber(planStatus, "acuConsumed", "acu_consumed"));
   const acuLimit = asNonNegativeNumber(pickNumber(planStatus, "acuLimit", "acu_limit"));
   if (acuConsumed !== undefined) {
-    usageLines.push({ label: "ACU", value: formatAcu(acuConsumed, acuLimit) });
+    usageLines.push({
+      label: "ACU",
+      value: formatAcu(acuConsumed, acuLimit),
+      kind: "credits",
+      ...(acuLimit && acuLimit > 0
+        ? { usedPercent: clampPercent((acuConsumed / acuLimit) * 100) }
+        : {}),
+    });
   } else if (acuLimit !== undefined && acuLimit > 0) {
     usageLines.push({ label: "ACU", value: `${formatCreditAmount(acuLimit)} ACU limit` });
   }

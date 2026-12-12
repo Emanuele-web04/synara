@@ -9,6 +9,9 @@ import type {
   ServerCodexResetCredits,
   ServerGetProviderUsageSnapshotResult,
 } from "@synara/contracts";
+import { useEffect, useState } from "react";
+import { deriveProviderUsageOverview } from "~/lib/providerUsageDisplay";
+import type { t } from "~/i18n";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -98,6 +101,52 @@ export function resolveProviderUsageSummary(input: {
         ? input.authoritativeLiveSnapshot.resetCredits
         : undefined,
   };
+}
+
+// A cached snapshot can outlive its quota window. Pass time explicitly to
+// the selectors so memoized results also expire without a network update.
+export function useUsageWindowClock(
+  snapshots: readonly (ServerGetProviderUsageSnapshotResult | undefined)[],
+) {
+  const [nowMs, setNowMs] = useState(Date.now);
+  let nextReset = Infinity;
+  for (const snapshot of snapshots) {
+    for (const limit of snapshot?.limits ?? []) {
+      if (!limit.resetsAt) continue;
+      const reset = Date.parse(limit.resetsAt);
+      if (reset > nowMs && reset < nextReset) nextReset = reset;
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(nextReset)) return;
+    const timer = setTimeout(
+      () => setNowMs(Date.now()),
+      Math.min(2_147_483_647, Math.max(0, nextReset - Date.now()) + 1),
+    );
+    return () => clearTimeout(timer);
+  }, [nextReset, nowMs]);
+  return nowMs;
+}
+
+// A live account snapshot must never inherit unscoped thread or archive balances.
+export function resolveAccountUsage(
+  provider: ProviderKind,
+  snapshot: ServerGetProviderUsageSnapshotResult | undefined,
+  translate: typeof t,
+  nowMs: number,
+  model?: string | undefined,
+) {
+  const summary = resolveProviderUsageSummary({
+    provider,
+    accountRateLimits: [],
+    authoritativeLiveSnapshot: snapshot ?? null,
+  });
+  const overview = deriveProviderUsageOverview(
+    { provider, snapshot, model, rateLimits: summary.rateLimits, usageLines: summary.usageLines },
+    translate,
+    nowMs,
+  );
+  return { summary, overview };
 }
 
 export function useProviderUsageSummary(input: {

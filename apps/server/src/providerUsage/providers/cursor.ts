@@ -125,6 +125,8 @@ export function parseCursorUsage(input: {
         : undefined;
     usageLines.push({
       label: "On-demand",
+      kind: "spending",
+      ...(used !== undefined ? { usedPercent: clampPercent((used / individualLimit) * 100) } : {}),
       value:
         used !== undefined
           ? `${formatUsd(used / 100)} of ${formatUsd(individualLimit / 100)}`
@@ -137,10 +139,17 @@ export function parseCursorUsage(input: {
     const totalCents = asFiniteNumber(credits.totalCents);
     const usedCents = asFiniteNumber(credits.usedCents);
     if (totalCents !== undefined && totalCents > 0) {
-      const remaining = usedCents !== undefined ? Math.max(0, totalCents - usedCents) : totalCents;
+      const total = formatUsd(totalCents / 100);
       usageLines.push({
         label: "Credits",
-        value: `${formatUsd(remaining / 100)} of ${formatUsd(totalCents / 100)} remaining`,
+        kind: "credits",
+        ...(usedCents !== undefined
+          ? { usedPercent: clampPercent((usedCents / totalCents) * 100) }
+          : {}),
+        value:
+          usedCents !== undefined
+            ? `${formatUsd(Math.max(0, totalCents - usedCents) / 100)} of ${total} remaining`
+            : `${total} limit`,
       });
     }
   }

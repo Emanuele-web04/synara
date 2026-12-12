@@ -12,14 +12,17 @@ import {
 import { providerUsageLabel } from "@synara/shared/providerUsage";
 
 import { useAppSettings } from "~/appSettings";
-import { ExternalLinkIcon, TriangleAlertIcon } from "~/lib/icons";
+import { ExternalLinkIcon } from "~/lib/icons";
 import type { OpenUsageUsageLine } from "~/lib/openUsageRateLimits";
 import {
   deriveProviderUsageLearnMoreHref,
   deriveRateLimitLearnMoreHref,
   type ProviderRateLimit,
 } from "~/lib/rateLimits";
-import { deriveProviderUsageDisplayRows } from "~/lib/providerUsageDisplay";
+import {
+  deriveProviderUsageDisplayRows,
+  type ProviderUsageDisplayRow,
+} from "~/lib/providerUsageDisplay";
 import { cn } from "~/lib/utils";
 
 import { ProviderUsageLimitRows } from "./ProviderUsageLimitRows";
@@ -34,6 +37,7 @@ export { providerUsageLabel };
 export function ProviderUsagePanelContent(props: {
   provider: ProviderKind | null | undefined;
   rateLimits: ReadonlyArray<ProviderRateLimit>;
+  rows?: readonly ProviderUsageDisplayRow[] | undefined;
   usageLines?: ReadonlyArray<OpenUsageUsageLine> | undefined;
   notice?: string | null | undefined;
   emptyMessage?: string | null | undefined;
@@ -49,7 +53,7 @@ export function ProviderUsagePanelContent(props: {
   const { t } = useTranslation();
 
   const { settings, updateSettings } = useAppSettings();
-  const visibleRows = deriveProviderUsageDisplayRows(props.rateLimits, t);
+  const visibleRows = props.rows ?? deriveProviderUsageDisplayRows(props.rateLimits, t);
   const learnMoreHref =
     props.learnMoreHref ??
     deriveRateLimitLearnMoreHref(props.rateLimits) ??
@@ -79,17 +83,14 @@ export function ProviderUsagePanelContent(props: {
   return (
     <div className={cn("space-y-2", props.className)}>
       {props.showTitle !== false ? (
-        <div className="text-chat-meta font-medium text-muted-foreground">
+        <div className="text-ui-sm font-medium text-muted-foreground">
           {props.provider
             ? t("common:providerUsageTitle", { provider: PROVIDER_DISPLAY_NAMES[props.provider] })
             : t("chat:general_usage")}
         </div>
       ) : null}
       {props.notice ? (
-        <p className="flex items-start gap-1.5 text-chat-meta leading-relaxed text-amber-600 dark:text-amber-300/90">
-          <TriangleAlertIcon className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-          <span>{props.notice}</span>
-        </p>
+        <p className="text-ui-sm leading-snug text-muted-foreground">{props.notice}</p>
       ) : null}
       <ProviderUsageLimitRows rows={visibleRows} surface="popover" />
       {collapseDetails ? (
@@ -99,7 +100,7 @@ export function ProviderUsagePanelContent(props: {
               type="button"
               aria-expanded={detailsOpen}
               onClick={() => updateSettings({ usageDetailsDefaultOpen: !detailsOpen })}
-              className="flex items-center gap-1 text-chat-meta text-muted-foreground transition-colors hover:text-foreground"
+              className="flex items-center gap-1 text-ui-sm text-muted-foreground transition-colors hover:text-foreground"
             >
               <DisclosureChevron open={detailsOpen} className="size-3" />
               {t("common:detail_details")}
@@ -114,12 +115,12 @@ export function ProviderUsagePanelContent(props: {
         <>
           {resetCredits}
           {usageLines ??
-            (props.isLoading ? (
-              <p className="text-chat-meta leading-relaxed text-muted-foreground">
+            (props.resetCredits?.availableCount ? null : props.isLoading ? (
+              <p className="text-ui-sm leading-relaxed text-muted-foreground">
                 {t("common:scanningLocalUsageDataForTheSelectedProvider")}
               </p>
             ) : (
-              <p className="text-chat-meta leading-relaxed text-muted-foreground">
+              <p className="text-ui-sm leading-relaxed text-muted-foreground">
                 {props.emptyMessage ??
                   (props.provider
                     ? t("common:noLocalUsageDataWasFoundYetForThe")
@@ -133,7 +134,7 @@ export function ProviderUsagePanelContent(props: {
           href={learnMoreHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-1 pt-0.5 text-chat-meta text-muted-foreground transition-colors hover:text-foreground"
+          className="flex items-center gap-1 pt-0.5 text-ui-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           {t("common:learnMore")}
           <ExternalLinkIcon className="size-3" />

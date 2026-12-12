@@ -129,14 +129,12 @@ export function ProviderUsageResetCredits({
   } else if (credits === undefined && availableCount > 0) rows.push(undefined);
   const busy = consumeMutation.isPending || confirming;
   const compact = surface === "popover";
-  const rowClass = `flex items-center justify-between gap-2 ${compact ? "text-chat-meta leading-tight" : "text-ui leading-snug"}`;
+  const rowClass = `flex items-center justify-between gap-2 ${compact ? "text-ui-sm leading-snug" : "text-ui leading-snug"}`;
   const subtitleClass = compact
-    ? "text-chat-meta leading-tight text-[var(--color-text-foreground-tertiary)]"
-    : "text-ui-sm text-[var(--color-text-foreground-tertiary)]";
+    ? "text-ui-xs leading-snug text-muted-foreground"
+    : "text-ui-sm text-muted-foreground";
   return (
-    <div
-      className={`space-y-0.5 border-t border-[color:var(--color-border)] ${compact ? "pt-2" : "pt-3"}`}
-    >
+    <div className="space-y-1">
       <div className={rowClass}>
         <span className="font-medium text-foreground">{t("common:bankedResets")}</span>
         <span className="text-right tabular-nums text-muted-foreground">

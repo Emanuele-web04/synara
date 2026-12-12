@@ -84,7 +84,7 @@ describe("parseCodexUsage", () => {
     expect(limit(snapshot, "5h")).toBeUndefined();
   });
 
-  it("omits an unknown plan and unlimited credits", () => {
+  it("omits an unknown plan and reports unlimited credits without a numeric balance", () => {
     const snapshot = parseCodexUsage({
       json: {
         rateLimits: {
@@ -95,7 +95,11 @@ describe("parseCodexUsage", () => {
       nowMs: NOW_MS,
     });
     expect(snapshot.planName).toBeUndefined();
-    expect(usageLine(snapshot, "Credits")).toBeUndefined();
+    expect(usageLine(snapshot, "Credits")).toEqual({
+      label: "Credits",
+      kind: "unlimited",
+      value: "Unlimited",
+    });
   });
 });
 

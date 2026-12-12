@@ -2872,11 +2872,10 @@ describe("ChatView transcript geometry (full app)", () => {
     async (attribution) => {
       const editor = attribution === "editor" || attribution === "editor-hidden";
       const warningsHidden = attribution === "hidden" || attribution === "editor-hidden";
-      if (warningsHidden)
-        localStorage.setItem(
-          "synara:app-settings:v1",
-          JSON.stringify({ showRateLimitWarnings: false }),
-        );
+      localStorage.setItem(
+        "synara:app-settings:v1",
+        JSON.stringify({ usageLocation: "environment", showRateLimitWarnings: !warningsHidden }),
+      );
       const base = createSnapshotWithInlineToolOverflow({ active: false });
       const thread = base.threads[0]!;
       const turnId = thread.latestTurn!.turnId;
@@ -5670,6 +5669,8 @@ describe("ChatView transcript geometry (full app)", () => {
             .getState()
             .setModelSelection(THREAD_ID, { provider: "codex", model: "gpt-5.3-codex" });
           await expect.element(page.getByTestId("composer-claude-model-switch-note")).toBeVisible();
+          const name = sessionStatus === "running" ? /^Claude usage:/ : /^Codex usage:/;
+          await expect.element(page.getByRole("button", { name })).toBeVisible();
           if (sessionStatus === "running") await expect.element(card).toBeVisible();
           else await expect.element(card).not.toBeInTheDocument();
         } finally {
@@ -6694,6 +6695,60 @@ describe("ChatView transcript geometry (full app)", () => {
       }
     },
   );
+
+  it("shows the active account quota once beside the composer and opens all limits", async () => {
+    const mounted = await mountChatView({
+      viewport: { ...DEFAULT_VIEWPORT, width: 980 },
+      snapshot: createSnapshotForTargetUser({
+        modelSelection: { provider: "codex", model: "gpt-5" },
+        targetMessageId: MessageId.makeUnsafe("usage-placement"),
+        targetText: "Review my changes",
+      }),
+    });
+    try {
+      const { setProviderUsageQueryData } = await import("~/lib/serverReactQuery");
+      setProviderUsageQueryData(mounted.router.options.context.queryClient, [
+        {
+          provider: "codex",
+          source: "test",
+          status: "ok",
+          updatedAt: new Date().toISOString(),
+          usageLines: [],
+          limits: [
+            {
+              window: "5h",
+              usedPercent: 28,
+              resetsAt: new Date(Date.now() + 8100000).toISOString(),
+            },
+            {
+              window: "Weekly",
+              usedPercent: 62,
+              resetsAt: new Date(Date.now() + 259200000).toISOString(),
+            },
+            {
+              window: "Monthly",
+              usedPercent: 14,
+              resetsAt: new Date(Date.now() + 1209600000).toISOString(),
+            },
+          ],
+        },
+      ]);
+      const trigger = page.getByRole("button", { name: /^Codex usage:/ });
+      await expect.element(trigger).toHaveTextContent("38%");
+      expect(trigger.elements()).toHaveLength(1);
+      const model = page
+        .getByRole("button", { name: "Change model and reasoning" })
+        .element()
+        .getBoundingClientRect();
+      const quota = trigger.element().getBoundingClientRect();
+      expect(quota.left).toBeGreaterThanOrEqual(model.right - 1);
+      expect(Math.abs(quota.top + quota.height / 2 - model.top - model.height / 2)).toBeLessThan(4);
+      await trigger.click();
+      await expect.element(page.getByText("86% left", { exact: true })).toBeVisible();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
 
   it("[geometry:linux] keeps part of a long model name visible in a narrow composer", async () => {
     const model = "fixture-model-with-a-deliberately-long-name-".repeat(4) + "v1";

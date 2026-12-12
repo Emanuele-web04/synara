@@ -7,12 +7,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { serverQueryKeys } from "~/lib/serverReactQuery";
+import { serverQueryKeys, setProviderUsageQueryData } from "~/lib/serverReactQuery";
 import { ProviderUsageSettingsPanel } from "./ProviderUsageSettingsPanel";
 
 const appSettings = vi.hoisted(() => ({
   disabledProviders: [] as string[],
   railUsageProviders: [] as string[],
+  usageLocation: "sidebar",
+  usageAppearance: "percentage",
+  usageDisplay: "remaining",
+  usageScope: "selected",
 }));
 vi.mock("~/appSettings", () => ({
   useAppSettings: () => ({
@@ -39,7 +43,7 @@ function render(
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   if (settings) queryClient.setQueryData(serverQueryKeys.settings(), settings);
-  queryClient.setQueryData(serverQueryKeys.allProviderUsage(), snapshots);
+  setProviderUsageQueryData(queryClient, snapshots);
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
       <ProviderUsageSettingsPanel />
@@ -54,9 +58,7 @@ describe("ProviderUsageSettingsPanel", () => {
     appSettings.railUsageProviders = saved;
     try {
       const markup = render([]);
-      const switchMarkup = markup.match(
-        /<[^>]+aria-label="Show OpenCode usage at the bottom of the sidebar"[^>]*>/u,
-      )?.[0];
+      const switchMarkup = markup.match(/<[^>]+aria-label="Show OpenCode usage"[^>]*>/u)?.[0];
       expect(switchMarkup).toBeDefined();
       expect(switchMarkup).not.toMatch(/\sdata-disabled=/u);
       expect(appSettings.railUsageProviders).toEqual(saved);
@@ -72,9 +74,9 @@ describe("ProviderUsageSettingsPanel", () => {
       const markup = render([
         snapshot({ usageLines: [{ label: "Disabled usage", value: "7 credits" }] }),
       ]);
-      expect(markup).not.toContain("Show Codex usage at the bottom of the sidebar");
+      expect(markup).not.toContain("Show Codex usage");
       expect(markup).not.toContain("Disabled usage");
-      expect(markup).toContain("Show Claude usage at the bottom of the sidebar");
+      expect(markup).toContain("Show Claude usage");
     } finally {
       appSettings.disabledProviders = [];
     }
@@ -213,8 +215,8 @@ describe("ProviderUsageSettingsPanel", () => {
 
     expect(markup).toContain("Work account");
     expect(markup).toContain("Research account");
-    expect(markup).toContain("Show Claude · Default account usage at the bottom of the sidebar");
-    expect(markup).toContain("Show Claude · Research account usage at the bottom of the sidebar");
+    expect(markup).toContain("Show Claude · Default account usage");
+    expect(markup).toContain("Show Claude · Research account usage");
     expect(markup.indexOf("Work account")).toBeLessThan(markup.indexOf("Research account"));
     expect(markup.match(/Personal allowance/g)).toHaveLength(1);
     expect(markup.match(/Company allowance/g)).toHaveLength(1);

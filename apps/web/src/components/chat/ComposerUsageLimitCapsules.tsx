@@ -35,7 +35,7 @@ import { formatRateLimitResetCountdown } from "~/lib/rateLimits";
 import { serverAllProviderUsageQueryOptions } from "~/lib/serverReactQuery";
 import { cn } from "~/lib/utils";
 import { formatShortTimestamp } from "~/timestampFormat";
-import { useProviderUsageMenuModel } from "../ProviderUsageMenuControl";
+import { resolveAccountUsage, useUsageWindowClock } from "~/hooks/useProviderUsageSummary";
 import { ProviderUsageLimitRows } from "../ProviderUsageLimitRows";
 import { IconButton } from "../ui/icon-button";
 import { LiveStatusSpinner } from "../ui/spinner";
@@ -491,7 +491,11 @@ function UsageLimitWindows({
   provider: ProviderKind;
   instanceId: string | undefined;
 }): ReactNode {
-  const usageQuery = useQuery(serverAllProviderUsageQueryOptions());
+  const usageQuery = useQuery(
+    serverAllProviderUsageQueryOptions({
+      scope: provider === "antigravity" ? "antigravity" : "other",
+    }),
+  );
   // The thread can outlive its settings entry. Keep its quota scoped to the
   // original account while settings load or after an account is removed.
   const usageInstanceId = instanceId ?? provider;
@@ -499,10 +503,13 @@ function UsageLimitWindows({
     (entry) =>
       entry.provider === provider && (entry.instanceId ?? entry.provider) === usageInstanceId,
   );
-  const model = useProviderUsageMenuModel(provider, {
-    instanceId: usageInstanceId,
-    providerSnapshot: snapshot,
-  });
+  const { t } = useTranslation();
+  const { overview: model } = resolveAccountUsage(
+    provider,
+    snapshot,
+    t,
+    useUsageWindowClock([snapshot]),
+  );
   if (model.rows.length === 0) return null;
   return (
     <div className="mt-3 pl-[26px]">

@@ -1,6 +1,5 @@
 // FILE: BranchToolbar.tsx
-// Purpose: Renders the chat thread's compact workspace controls, including the
-// local usage popover, inline workspace handoff actions, and runtime access toggle.
+// Purpose: Renders workspace handoff actions and the runtime access toggle.
 import type {
   ProviderKind,
   ProviderModelDescriptor,
@@ -11,12 +10,11 @@ import type {
 import { ChevronDownIcon, WorktreeIcon } from "~/lib/icons";
 import { HiOutlineHandRaised } from "react-icons/hi2";
 import { CentralIcon } from "~/lib/central-icons";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 
 import { newCommandId, cn } from "../lib/utils";
 import { readNativeApi } from "../nativeApi";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { useProviderUsageSummary } from "../hooks/useProviderUsageSummary";
 import { resolveThreadEnvironmentPresentation } from "../lib/threadEnvironment";
 import { runtimeModePresentation, providerModelSupportsAutoRuntimeMode } from "../lib/runtimeMode";
 import { useStore } from "../store";
@@ -27,7 +25,6 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveFixedLocalWorkspacePatch,
-  resolveBranchToolbarUsageAccount,
 } from "./BranchToolbar.logic";
 import {
   BranchToolbarBranchSelector,
@@ -43,20 +40,10 @@ import {
   EnvironmentRowBody,
 } from "./chat/environment/EnvironmentRow";
 import type { ContextWindowSnapshot } from "../lib/contextWindow";
-import { ProviderUsagePanelContent } from "./ProviderUsagePanelContent";
 import { ComposerPickerMenuPopup } from "./chat/ComposerPickerMenuPopup";
 import { ComposerEnvironmentPicker } from "./chat/ComposerEnvironmentPicker";
 import { Button } from "./ui/button";
-import { Collapsible, CollapsiblePanel } from "./ui/collapsible";
-import { DisclosureChevron } from "./ui/DisclosureChevron";
-import {
-  Menu,
-  MenuItem,
-  MenuRadioGroup,
-  MenuRadioItem,
-  MenuSeparator,
-  MenuTrigger,
-} from "./ui/menu";
+import { Menu, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
 import type { ThreadWorkspacePatch } from "../types";
 import { useTranslation } from "~/i18n";
 
@@ -279,8 +266,6 @@ export default function BranchToolbar({
   showEnvironmentPicker: showEnvironmentPickerProp,
   fixedLocalWorkspaceCwd,
 }: BranchToolbarProps) {
-  const { t } = useTranslation();
-
   const handoffBusy = handoffBusyProp ?? false;
   const variant = variantProp ?? "toolbar";
   const showBranchSelector = showBranchSelectorProp ?? true;
@@ -289,7 +274,6 @@ export default function BranchToolbar({
   const setThreadWorkspaceAction = useStore((store) => store.setThreadWorkspace);
   const draftThread = useComposerDraftStore((store) => store.getDraftThread(threadId));
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
-
   // Settings and session only, never the transcript: subscribing to the whole thread
   // re-rendered the toolbar for every streamed token.
   const serverThread = useStore(
@@ -311,10 +295,6 @@ export default function BranchToolbar({
   const activeWorkingDirectory = hasServerThread
     ? (serverThread.workingDirectory ?? null)
     : (draftThread?.workingDirectory ?? null);
-  const usageAccount = resolveBranchToolbarUsageAccount(
-    serverThreadSession,
-    serverThread?.modelSelection,
-  );
   const usesFixedLocalWorkspace = fixedLocalWorkspaceCwd !== undefined;
   const branchCwd = usesFixedLocalWorkspace
     ? fixedLocalWorkspaceCwd
@@ -474,12 +454,6 @@ export default function BranchToolbar({
   );
   const showEnvPicker = effectiveEnvMode === "local" || canSwitchToLocal;
 
-  const usageSummary = useProviderUsageSummary({
-    ...usageAccount,
-    fetchOpenUsageData: false,
-  });
-  const [rateLimitsOpen, setRateLimitsOpen] = useState(true);
-
   if (!activeThreadId || !activeProject) return null;
 
   return (
@@ -503,39 +477,7 @@ export default function BranchToolbar({
             onHandoffToWorktree={onHandoffToWorktree}
             handoffBusy={handoffBusy}
             isPanel={isPanel}
-          >
-            {/* Rate limits are noise while drafting a new chat — no session has run yet. */}
-            {hasServerThread ? (
-              <>
-                <MenuSeparator />
-
-                <Collapsible open={rateLimitsOpen} onOpenChange={setRateLimitsOpen}>
-                  <MenuItem closeOnClick={false} onClick={() => setRateLimitsOpen((open) => !open)}>
-                    <CentralIcon name="clock" className="size-3.5 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {t("common:rateLimitsRemaining")}
-                    </span>
-                    <DisclosureChevron open={rateLimitsOpen} className="text-muted-foreground" />
-                  </MenuItem>
-                  <CollapsiblePanel>
-                    <ProviderUsagePanelContent
-                      provider={usageAccount.provider}
-                      rateLimits={usageSummary.rateLimits}
-                      usageLines={usageSummary.usageLines}
-                      notice={usageSummary.usageNotice}
-                      isLoading={usageSummary.isLoading}
-                      resetCredits={usageSummary.resetCredits}
-                      resetCreditsSurface="popover"
-                      learnMoreHref={usageSummary.learnMoreHref}
-                      showTitle={false}
-                      showLearnMore={true}
-                      className="px-2 pb-1 pt-1"
-                    />
-                  </CollapsiblePanel>
-                </Collapsible>
-              </>
-            ) : null}
-          </ComposerEnvironmentPicker>
+          />
         ) : isPanel ? (
           <div className={cn(ENVIRONMENT_ROW_CLASS_NAME, "cursor-default hover:bg-transparent")}>
             <EnvironmentRowBody
