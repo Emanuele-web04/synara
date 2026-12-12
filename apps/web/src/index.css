@@ -894,9 +894,9 @@
   --font-chat-code-family: var(--theme-font-code-family, var(--font-mono-family));
   --terminal-font-family: "JetBrainsMono NFM", "JetBrainsMono NF", "JetBrains Mono", monospace;
   --app-shell-background: transparent;
-  /* Width of the rail layout's fixed icon column (see AppRail): 36px buttons with 7.5px
+  /* Width of the rail layout's fixed icon column (see AppRail): 44px buttons with 6px
      either side. */
-  --app-rail-width: calc(3.25rem - 1px);
+  --app-rail-width: 3.5rem;
   /* Short vertical hairline marking a boundary inside a top bar: the rail header divider
      and the dividers between surface tabs share it so they read as the same mark. */
   --app-chrome-divider-height: 1.25rem;

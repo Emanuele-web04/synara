@@ -366,9 +366,9 @@ export function useTaskRows(todos: readonly Todo[], now?: Date): TaskRowModel[] 
   );
 }
 
-/** How many to-dos sit in "Needs you" — the Tasks nav badge. */
-export function useTasksNeedingAttentionCount(enabled = true): number {
+/** Share the same tasks between the rail badge and its preview. */
+export function useTasksNeedingAttention(enabled = true) {
   const { todos } = useTodoList(enabled);
   const rows = useTaskRows(todos);
-  return rows.filter((row) => isTaskNeedingAttention(row.status)).length;
+  return rows.filter((row) => isTaskNeedingAttention(row.status));
 }

@@ -58,6 +58,7 @@ export type SidebarIconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement
   // native `title` instead for row hover actions that should not pop a tooltip.
   tooltip?: ReactNode;
   tooltipSide?: TooltipSide;
+  tooltipClassName?: string;
   // Swap the underlying interactive element (e.g. `<MenuTrigger />`). Defaults
   // to a plain `<button type="button" />`. The icon is injected as its child.
   render?: ReactElement;
@@ -72,6 +73,7 @@ export function SidebarIconButton({
   size: sizeProp,
   tooltip,
   tooltipSide: tooltipSideProp,
+  tooltipClassName,
   render,
   className,
   children,
@@ -103,7 +105,9 @@ export function SidebarIconButton({
   return (
     <Tooltip>
       <TooltipTrigger render={cloneElement(trigger, mergedProps)}>{iconNode}</TooltipTrigger>
-      <TooltipPopup side={tooltipSide}>{tooltip}</TooltipPopup>
+      <TooltipPopup side={tooltipSide} className={tooltipClassName}>
+        {tooltip}
+      </TooltipPopup>
     </Tooltip>
   );
 }

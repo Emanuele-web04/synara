@@ -80,7 +80,7 @@ import {
   resolvePrStatePresentation,
 } from "~/components/pullRequest/pullRequestStatePresentation";
 import { PinStatusIcon, pinActionLabel } from "~/lib/pin";
-import { useTasksNeedingAttentionCount, useTodoEventSubscription } from "./tasks/useTodos";
+import { useTasksNeedingAttention, useTodoEventSubscription } from "./tasks/useTodos";
 import { THREAD_CONTEXT_MENU_ICONS } from "~/lib/contextMenuIcons";
 import {
   getActiveComposerSendThreadIds,
@@ -211,7 +211,9 @@ import {
 import { derivePendingApprovals, derivePendingUserInputs } from "../session-logic";
 import { useActivityThreads } from "../hooks/useActivityThreads";
 import { useCommittedPathname } from "../hooks/useCommittedPathname";
-import { countNeedsYouActions } from "./inbox/inbox.logic";
+import { ProviderIcon } from "./ProviderIcon";
+import { resolveThreadDisplayProvider } from "~/lib/threadDisplayProvider";
+import { countNeedsYouActions, groupInboxThreads } from "./inbox/inbox.logic";
 import {
   resolveThreadPullRequestFallback,
   type ThreadPullRequest,
@@ -232,6 +234,7 @@ import {
   resolveNewThreadTarget,
 } from "../lib/projectShortcutTargets";
 import {
+  githubInboxListQueryOptions,
   githubInboxQueryKeys,
   githubInboxReviewBadgeQueryOptions,
   pullRequestQueryKeys,
@@ -283,6 +286,7 @@ import {
   railItemGlyphs,
   railProjectGlyphs,
   type AppRailItem,
+  type RailPreviewRow,
   useAppRailSlot,
 } from "./AppRail";
 import {
@@ -1096,6 +1100,7 @@ function SidebarHelpMenu({
           {...(inRail
             ? {
                 tooltipSide: "right" as const,
+                tooltipClassName: "transition-none",
                 iconClassName: APP_RAIL_GLYPH_CLASS_NAME,
                 className: appRailButtonClassName(false),
               }
@@ -1635,7 +1640,8 @@ export default function Sidebar() {
   // Subscribe to Tasks unless the connected server has refused it.
   const tasksSurfaceEnabled = useTasksSurfaceEnabled();
   useTodoEventSubscription(tasksSurfaceEnabled);
-  const tasksNeedingAttentionCount = useTasksNeedingAttentionCount(tasksSurfaceEnabled);
+  const tasksNeedingAttention = useTasksNeedingAttention(tasksSurfaceEnabled);
+  const tasksNeedingAttentionCount = tasksNeedingAttention.length;
   const tasksAttentionBadge = useMemo(
     () =>
       tasksNeedingAttentionCount > 0
@@ -8164,8 +8170,75 @@ export default function Sidebar() {
     ),
   );
   const railItemLabel = (id: RailOrderableItemId): string => t(APP_RAIL_LABEL_KEYS[id]);
+  const railPreviews: Partial<Record<RailOrderableItemId, AppRailItem["preview"]>> = {
+    home: () =>
+      standardProjects
+        .slice(0, 3)
+        .map((project) => ({ id: project.id, content: resolveSidebarProjectRowLabel(project) })),
+    spaces: () => spaces.slice(0, 3).map((space) => ({ id: space.id, content: space.name })),
+    studio: () =>
+      groupProjects
+        .slice(0, 3)
+        .map((project) => ({ id: project.id, content: resolveSidebarProjectRowLabel(project) })),
+    mates: () => matesMates.slice(0, 3).map((mate) => ({ id: mate.id, content: mate.name })),
+    automations: () =>
+      automationListQuery.data?.definitions
+        .slice(0, 3)
+        .map((entry) => ({ id: entry.id, content: entry.name })) ?? [],
+    tasks: () =>
+      tasksNeedingAttention.slice(0, 3).map(({ todo }) => ({ id: todo.id, content: todo.title })),
+    pullRequests: () => {
+      const { queryKey } = githubInboxListQueryOptions("open", appSettings.githubInboxSort);
+      return (
+        queryClient
+          .getQueryData(queryKey)
+          ?.items.slice(0, 3)
+          .map((item) => ({ id: item.url, content: `#${item.number} ${item.title}` })) ?? []
+      );
+    },
+    inbox: () => {
+      const groups = groupInboxThreads(
+        visibleNonGroupSidebarThreads.filter((thread) => thread.id !== activeSidebarThreadId),
+        dismissedThreadStatusKeyByThreadId,
+      );
+      const rows: RailPreviewRow[] = [];
+      for (const [status, threads] of [
+        [t("workspace:needsYou"), groups.needsYou.map(({ thread }) => thread)],
+        [t("chat:runStatus_failed"), groups.failed],
+        [t("git:readyForReview"), groups.finished],
+        [t("common:inProgress"), groups.working],
+      ] as const) {
+        for (const thread of threads) {
+          rows.push({
+            id: thread.id,
+            content: (
+              <div className="flex items-center gap-2">
+                <ProviderIcon
+                  provider={resolveThreadDisplayProvider(thread)}
+                  className="size-4 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="truncate" dir="auto">
+                    {thread.title || t("chat:sections_newThread")}
+                  </div>
+                  <div className="text-ui-sm text-muted-foreground">{status}</div>
+                </div>
+              </div>
+            ),
+          });
+          if (rows.length === 3) return rows;
+        }
+      }
+      return rows;
+    },
+  };
   const railItemFor = (id: RailOrderableItemId): AppRailItem => {
-    const base = { id, glyphs: railItemGlyphs(id), label: railItemLabel(id) };
+    const base = {
+      id,
+      glyphs: railItemGlyphs(id),
+      label: railItemLabel(id),
+      preview: railPreviews[id],
+    };
     if (id === "home" || id === "spaces") {
       return {
         ...base,
