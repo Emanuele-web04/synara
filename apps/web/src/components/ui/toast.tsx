@@ -65,6 +65,7 @@ type ThreadToastData = {
   threadId?: ThreadId | null;
   tooltipStyle?: boolean;
   dismissAfterVisibleMs?: number;
+  showCountdown?: boolean;
   /** Compact Undo toast for chat actions. Archive links to Settings; Done and snooze pass a message. */
   archiveUndo?: {
     onUndo: () => boolean | Promise<boolean>;
@@ -217,11 +218,20 @@ function ThreadToastVisibleAutoDismiss({
   // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
   const readToastElement = useEffectEvent(() => toast.ref?.current);
   const onNoUndo = toast.data?.archiveUndo?.onNoUndo;
+  const countdownRef = toast.data?.showCountdown ? toast.ref : null;
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
     let remainingMs = threadToastVisibleTimeoutRemainingMs.get(toastId) ?? dismissAfterVisibleMs;
+    const element = countdownRef?.current;
+    const ring = element?.querySelector('[data-slot="toast-countdown"]');
+    const animation = ring?.animate([{ strokeDashoffset: "0" }, { strokeDashoffset: "100" }], {
+      duration: dismissAfterVisibleMs,
+      fill: "both",
+    });
+    animation?.pause();
+    let hovered = element?.matches(":hover") ?? false;
     let startedAtMs: number | null = null;
     let timeoutId: number | null = null;
     let closed = false;
@@ -252,6 +262,7 @@ function ThreadToastVisibleAutoDismiss({
       remainingMs = Math.max(0, remainingMs - (Date.now() - startedAtMs));
       startedAtMs = null;
       clearTimer();
+      animation?.pause();
       threadToastVisibleTimeoutRemainingMs.set(toastId, remainingMs);
     };
 
@@ -260,6 +271,10 @@ function ThreadToastVisibleAutoDismiss({
       if (remainingMs <= 0) {
         closeToast();
         return;
+      }
+      if (animation) {
+        animation.currentTime = dismissAfterVisibleMs - remainingMs;
+        animation.play();
       }
       startedAtMs = Date.now();
       clearTimer();
@@ -275,7 +290,7 @@ function ThreadToastVisibleAutoDismiss({
       // cleaned up by navigation or an in-flight Undo changing `paused`.
       if (disposed) return;
       const shouldRun = shouldRunVisibleToastAutoDismiss({
-        paused,
+        paused: paused || hovered,
         documentVisible: document.visibilityState === "visible",
         windowFocused: document.hasFocus(),
         toastFocused: toastHasFocus(),
@@ -290,6 +305,13 @@ function ThreadToastVisibleAutoDismiss({
       window.queueMicrotask(syncTimer);
     };
 
+    const onHover = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      hovered = event.type === "pointerenter";
+      syncTimer();
+    };
+    element?.addEventListener("pointerenter", onHover);
+    element?.addEventListener("pointerleave", onHover);
     syncTimer();
     document.addEventListener("visibilitychange", syncTimer);
     document.addEventListener("focusin", syncTimerAfterFocusChange);
@@ -299,15 +321,18 @@ function ThreadToastVisibleAutoDismiss({
 
     return () => {
       disposed = true;
+      element?.removeEventListener("pointerenter", onHover);
+      element?.removeEventListener("pointerleave", onHover);
       document.removeEventListener("visibilitychange", syncTimer);
       document.removeEventListener("focusin", syncTimerAfterFocusChange);
       document.removeEventListener("focusout", syncTimerAfterFocusChange);
       window.removeEventListener("focus", syncTimer);
       window.removeEventListener("blur", syncTimer);
       pause();
+      animation?.cancel();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, countdownRef]);
 
   return null;
 }
@@ -393,11 +418,13 @@ function ToastActions({
 }
 
 function ToastCloseButton({
+  countdown,
   compact: compactProp,
   disabled,
   onClose,
 }: {
   compact?: boolean;
+  countdown?: boolean | undefined;
   disabled?: boolean;
   onClose?: (() => void) | undefined;
 }) {
@@ -420,7 +447,28 @@ function ToastCloseButton({
       }}
       title={t("common:toast_dismissToast")}
     >
-      <XIcon className={compact ? "size-3" : "size-3.5"} />
+      {countdown && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          className="pointer-events-none absolute size-5 -rotate-90 motion-reduce:hidden"
+        >
+          <circle cx="12" cy="12" r="10" opacity="0.2" />
+          <circle
+            data-slot="toast-countdown"
+            cx="12"
+            cy="12"
+            r="10"
+            pathLength="100"
+            strokeDasharray="100"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+      <XIcon className={compact || countdown ? "size-3" : "size-3.5"} />
     </Toast.Close>
   );
 }
@@ -619,7 +667,11 @@ function ToastSurface({
           {toast.actionProps.children}
         </Toast.Action>
       ) : null}
-      <ToastCloseButton compact={compact} onClose={toast.data?.onClose} />
+      <ToastCloseButton
+        compact={compact}
+        countdown={toast.data?.showCountdown}
+        onClose={toast.data?.onClose}
+      />
     </Toast.Content>
   );
 }
@@ -789,6 +841,7 @@ function Toasts({ position: positionProp }: { position: ToastPosition }) {
                 <>
                   <ThreadToastVisibleAutoDismiss
                     dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}
+                    paused={toast.data?.showCountdown && hideCollapsedContent}
                     toast={toast}
                   />
                   <ToastSurface
