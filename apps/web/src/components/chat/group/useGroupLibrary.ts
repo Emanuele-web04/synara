@@ -334,29 +334,31 @@ export function useGroupLibrary(input: {
   };
 }
 
-// A directory refresh invalidates every page. Bind results to the exact
-// listing and query, including during the debounce and while paging.
+// Results belong to one project and query. A directory refresh re-runs the search in the
+// background and swaps the result in when it lands, covering as many rows as were loaded,
+// so the visible results and the pages already fetched survive it.
 export function useLibrarySearch(
   projectId: ProjectId | null,
   query: string,
   listing: ReadonlyMap<string, readonly LibraryEntry[]>,
 ) {
   const api = readNativeApi()?.projectAgent.library;
-  const [page, setPage] = useState<{
+  type SearchPage = {
     projectId: ProjectId;
     query: string;
-    listing: typeof listing;
     entries: readonly LibraryEntry[];
     cursor: number | null;
     partial: boolean;
     legacy: boolean;
     error: boolean;
     busy: boolean;
-  } | null>(null);
-  const current =
-    page && page.projectId === projectId && page.query === query && page.listing === listing
-      ? page
-      : null;
+  };
+  const [page, setPage] = useState<SearchPage | null>(null);
+  const current = page && page.projectId === projectId && page.query === query ? page : null;
+  const latest = useRef<SearchPage | null>(null);
+  useEffect(() => {
+    latest.current = page;
+  }, [page]);
   const generation = useRef(0);
   useEffect(() => {
     const request = ++generation.current;
@@ -364,34 +366,48 @@ export function useLibrarySearch(
       setPage(null);
       return;
     }
-    const owner = { projectId, query, listing };
+    const owner = { projectId, query };
+    const shown = () => {
+      const page = latest.current;
+      return page && page.projectId === projectId && page.query === query ? page : null;
+    };
     const timer = window.setTimeout(() => {
-      void api.list({ projectId, query }).then(
-        (result) => {
-          if (generation.current === request)
-            setPage({
-              ...owner,
-              entries: result.entries,
-              cursor: result.nextCursor ?? null,
-              partial: result.truncated === true,
-              legacy: result.nextCursor === undefined,
-              error: false,
-              busy: false,
-            });
-        },
-        () => {
-          if (generation.current === request)
-            setPage({
-              ...owner,
-              entries: [],
-              cursor: null,
-              partial: false,
-              legacy: true,
-              error: true,
-              busy: false,
-            });
-        },
-      );
+      void (async () => {
+        const wanted = shown()?.entries.length ?? 0;
+        const found = new Map<string, LibraryEntry>();
+        let cursor: number | null | undefined;
+        let partial = false;
+        do {
+          const result = await api.list(
+            typeof cursor === "number" ? { projectId, query, cursor } : { projectId, query },
+          );
+          if (generation.current !== request) return;
+          for (const entry of result.entries) found.set(entry.relativePath, entry);
+          partial = partial || result.truncated === true;
+          cursor = result.nextCursor;
+        } while (typeof cursor === "number" && found.size < wanted);
+        setPage({
+          ...owner,
+          entries: [...found.values()],
+          cursor: cursor ?? null,
+          partial,
+          legacy: cursor === undefined,
+          error: false,
+          busy: false,
+        });
+      })().catch(() => {
+        // A failed background refresh leaves the results already on screen alone.
+        if (generation.current !== request || shown()) return;
+        setPage({
+          ...owner,
+          entries: [],
+          cursor: null,
+          partial: false,
+          legacy: true,
+          error: true,
+          busy: false,
+        });
+      });
     }, 250);
     return () => {
       ++generation.current;
@@ -400,15 +416,16 @@ export function useLibrarySearch(
   }, [projectId, query, listing, api]);
   const more = async () => {
     if (!projectId || !api || !current || current.busy || current.cursor === null) return;
-    const request = ++generation.current;
-    setPage({ ...current, busy: true });
+    const busy = { ...current, busy: true };
+    setPage(busy);
+    // Applied only while this exact page is still shown: a refresh that landed meanwhile wins.
+    const settle = (next: SearchPage) => setPage((shown) => (shown === busy ? next : shown));
     await api.list({ projectId, query, cursor: current.cursor }).then(
       (result) => {
-        if (request !== generation.current) return;
         const unique = new Map(
           [...current.entries, ...result.entries].map((entry) => [entry.relativePath, entry]),
         );
-        setPage({
+        settle({
           ...current,
           entries: [...unique.values()],
           cursor: result.nextCursor ?? null,
@@ -417,9 +434,7 @@ export function useLibrarySearch(
           partial: current.partial || result.truncated === true,
         });
       },
-      () => {
-        if (request === generation.current) setPage({ ...current, busy: false, error: true });
-      },
+      () => settle({ ...current, busy: false, error: true }),
     );
   };
   return { page: current, more };
