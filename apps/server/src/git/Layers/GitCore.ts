@@ -1529,9 +1529,11 @@ export const makeGitCore = (options?: { executeOverride?: GitCoreShape["execute"
         },
       ).pipe(Effect.map((result) => result.code === 0));
 
+    // Only a proven absence may read as "no origin": an unanswered probe must
+    // never promote another remote, because callers then target it for fetch.
     const originRemoteExists = (cwd: string): Effect.Effect<boolean, GitCommandError> =>
       remotePresence(cwd, "origin", "GitCore.originRemoteExists").pipe(
-        Effect.map((presence) => presence === "present"),
+        Effect.map((presence) => presence !== "missing"),
       );
 
     const listRemoteNames = (cwd: string): Effect.Effect<ReadonlyArray<string>, GitCommandError> =>
