@@ -25,7 +25,7 @@ import {
 } from "effect";
 
 import { CheckpointInvariantError, type CheckpointStoreError } from "../Errors.ts";
-import { GitCommandError } from "../../git/Errors.ts";
+import { GitCommandError, isMissingGitCwdError } from "../../git/Errors.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { CheckpointStore, type CheckpointStoreShape } from "../Services/CheckpointStore.ts";
 import { CheckpointRef } from "@synara/contracts";
@@ -175,10 +175,19 @@ const makeCheckpointStore = Effect.gen(function* () {
         operation: "CheckpointStore.isGitRepository",
         cwd,
         args: ["rev-parse", "--is-inside-work-tree"],
+        // Keep Git's messages in English so the "not a git repository" match
+        // below holds under any user locale.
+        env: { LC_ALL: "C" },
         allowNonZeroExit: true,
       })
       .pipe(
+        // A working folder that no longer exists (a removed worktree) is not a
+        // repository, as GitCore's status probe also treats it.
+        Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)),
         Effect.flatMap((result) => {
+          if (result === null) {
+            return Effect.succeed(false);
+          }
           if (result.code === 0) {
             return Effect.succeed(result.stdout.trim() === "true");
           }

@@ -774,6 +774,68 @@ describe("CheckpointStoreLive", () => {
       rmSync(cwd, { recursive: true, force: true });
     }
   });
+
+  it("treats a working folder that no longer exists as no repository", async () => {
+    // A thread whose worktree was removed must not get a probe-failure notice
+    // on every turn; GitCore's status probe treats the same case as absence.
+    const cwd = mkdtempSync(join(tmpdir(), "synara-checkpoint-probe-missing-"));
+    try {
+      runtime = ManagedRuntime.make(
+        CheckpointStoreLive.pipe(
+          Layer.provide(
+            GitCoreLive.pipe(
+              Layer.provide(
+                ServerConfig.layerTest(cwd, { prefix: "synara-checkpoint-probe-missing-" }),
+              ),
+            ),
+          ),
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+
+      const outcome = await runtime.runPromise(
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore;
+          return yield* Effect.exit(store.isGitRepository(join(cwd, "removed-worktree")));
+        }),
+      );
+
+      expect(outcome).toEqual(Exit.succeed(false));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("runs the probe with Git's messages in English", async () => {
+    // The not-a-repository match reads Git's fatal line, which a localized Git
+    // would translate and turn every plain folder into a probe failure.
+    const execute = vi.fn<GitCoreShape["execute"]>(() =>
+      Effect.succeed({
+        code: 128,
+        stdout: "",
+        stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+      }),
+    );
+    const layer = CheckpointStoreLive.pipe(
+      Layer.provide(Layer.succeed(GitCore, { execute } as unknown as GitCoreShape)),
+      Layer.provide(NodeServices.layer),
+    );
+    runtime = ManagedRuntime.make(layer);
+
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const store = yield* CheckpointStore;
+        return yield* store.isGitRepository("/plain");
+      }),
+    );
+
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "CheckpointStore.isGitRepository",
+        env: expect.objectContaining({ LC_ALL: "C" }),
+      }),
+    );
+  });
 });
 
 const diffedPaths = (diff: string) =>

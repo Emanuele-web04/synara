@@ -18,6 +18,17 @@ export class GitCommandError extends Schema.TaggedErrorClass<GitCommandError>()(
 /**
  * GitCheckoutDirtyWorktreeError - Checkout would overwrite local files.
  */
+/** True when a Git command failed because its working folder does not exist. */
+export function isMissingGitCwdError(error: GitCommandError): boolean {
+  const normalized = `${error.detail}\n${error.message}`.toLowerCase();
+  return (
+    normalized.includes("no such file or directory") ||
+    normalized.includes("notfound: filesystem.access") ||
+    normalized.includes("enoent") ||
+    normalized.includes("not a directory")
+  );
+}
+
 export class GitCheckoutDirtyWorktreeError extends Schema.TaggedErrorClass<GitCheckoutDirtyWorktreeError>()(
   "GitCheckoutDirtyWorktreeError",
   {
