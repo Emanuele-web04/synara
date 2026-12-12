@@ -5,8 +5,8 @@
 //          instead of leaving them somewhere the agent cannot name.
 // Layer: Desktop browser extension relay
 
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 
 const MAX_DOWNLOADS_PER_TAB = 20;
 const DOWNLOAD_SETTLE_MS = 15_000;
@@ -35,12 +35,26 @@ function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
 }
 
-/** Where this thread's downloads land: its own workspace, never the person's Downloads. */
+/**
+ * Where this thread's downloads land: its own workspace, never the person's
+ * Downloads. This is the one directory the adapter writes to, so it is proved the
+ * way an attach path is: the real workspace, a real directory, and containment.
+ * A `downloads` symlink out of the workspace would otherwise redirect every file
+ * the agent saves, so an unprovable directory is no directory at all.
+ */
 export async function downloadDirectory(root: unknown): Promise<string | null> {
-  if (typeof root !== "string" || root === "") return null;
-  const directory = join(root, "downloads");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  return directory;
+  if (typeof root !== "string" || !isAbsolute(root)) return null;
+  const realRoot = await realpath(root).catch(() => null);
+  if (realRoot === null) return null;
+  const directory = join(realRoot, "downloads");
+  // Not recursive: an existing entry — a file, or a link — must not be followed.
+  await mkdir(directory, { mode: 0o700 }).catch(() => undefined);
+  const real = await realpath(directory).catch(() => null);
+  if (real === null) return null;
+  const inside = relative(realRoot, real);
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return null;
+  const info = await stat(real).catch(() => null);
+  return info?.isDirectory() === true ? real : null;
 }
 
 /**
