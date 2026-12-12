@@ -211,6 +211,8 @@ const isStoppedRun = (
 ) =>
   item.recapSettledAt !== undefined &&
   (!latestTurn || !(Date.parse(latestTurn.requestedAt) > Date.parse(item.recapSettledAt)));
+/** How many interrupted turns' Stop answers a server remembers; the oldest unused goes first. */
+const SETTLED_TURN_STOPS_MAX = 1_000;
 /** Saved but never delivered: sent without a start, or still waiting for the user's Start. */
 /** The delegations a thread's event concerns: those to or from it; all of them for a sweep. */
 const relevantTo = (records: readonly MateDelegationRecord[], threadId: ThreadId | undefined) =>
@@ -2023,27 +2025,62 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.orElseSucceed(() => null));
 
   /**
+   * What `userStoppedTurns` found per interrupted turn (`threadId` NUL `turnId`): when the user
+   * pressed Stop, or null when they did not. A user's Stop is projected before the turn it
+   * interrupts ends, and an interrupted turn never runs again, so the answer cannot change once
+   * read. Remembering it keeps every sweep and every turn's context from reloading the whole
+   * thread for a turn already looked at. Bounded; a restart reads each turn once more.
+   */
+  const settledTurnStops = new Map<string, string | null>();
+  const rememberSettledTurnStop = (key: string, stoppedAt: string | null) => {
+    settledTurnStops.delete(key);
+    settledTurnStops.set(key, stoppedAt);
+    if (settledTurnStops.size > SETTLED_TURN_STOPS_MAX) {
+      const oldest = settledTurnStops.keys().next();
+      if (!oldest.done) settledTurnStops.delete(oldest.value);
+    }
+  };
+
+  /**
    * When the user pressed Stop on each of `turnIds` in `threadId`, from the thread's projected
-   * activities (so it holds after a restart or a replay). Read only for turns that ended
-   * interrupted: a turn that ended on its own needs no look.
+   * activities (so it holds after a restart or a replay). Only for turns that ended interrupted:
+   * a turn that ended on its own needs no look, and the answer for one that was interrupted is
+   * remembered, so its thread is read once.
    */
   const userStoppedTurns = (threadId: ThreadId, turnIds: ReadonlySet<string>) =>
-    turnIds.size === 0
-      ? Effect.succeed(new Map<string, string>())
-      : snapshotQuery.getThreadDetailById(threadId).pipe(
-          Effect.map((detail) => {
-            const stopped = new Map<string, string>();
-            if (Option.isNone(detail)) return stopped;
-            for (const activity of detail.value.activities) {
-              const turnId = userStoppedTurnId(activity);
-              if (turnId !== null && turnIds.has(turnId) && !stopped.has(turnId)) {
-                stopped.set(turnId, activity.createdAt);
-              }
-            }
-            return stopped;
-          }),
-          Effect.orElseSucceed(() => new Map<string, string>()),
-        );
+    Effect.gen(function* () {
+      const stopped = new Map<string, string>();
+      const unread = new Set<string>();
+      for (const turnId of turnIds) {
+        const key = `${threadId}\u0000${turnId}`;
+        const known = settledTurnStops.get(key);
+        if (known === undefined) {
+          unread.add(turnId);
+          continue;
+        }
+        rememberSettledTurnStop(key, known);
+        if (known !== null) stopped.set(turnId, known);
+      }
+      if (unread.size === 0) return stopped;
+      // A failed or empty read remembers nothing: the next call looks again.
+      const detail = yield* snapshotQuery
+        .getThreadDetailById(threadId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(detail)) return stopped;
+      const found = new Map<string, string>();
+      for (const activity of detail.value.activities) {
+        const turnId = userStoppedTurnId(activity);
+        if (turnId !== null && unread.has(turnId) && !found.has(turnId)) {
+          found.set(turnId, activity.createdAt);
+        }
+      }
+      for (const turnId of unread) {
+        const stoppedAt = found.get(turnId) ?? null;
+        rememberSettledTurnStop(`${threadId}\u0000${turnId}`, stoppedAt);
+        if (stoppedAt !== null) stopped.set(turnId, stoppedAt);
+      }
+      return stopped;
+    });
 
   /**
    * Saves that the user stopped a task at `at` (its `recapSettledAt`), the way Stop all marks a
