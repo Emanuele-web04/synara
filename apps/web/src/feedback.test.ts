@@ -1,139 +1,73 @@
-import { describe, expect, it } from "vitest";
-import { APP_VERSION } from "./branding";
-import {
-  buildFeedbackSubmission,
-  formatFeedbackSummary,
-  type FeedbackDiagnostics,
-  type FeedbackThreadContext,
-} from "./feedback";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-const CONTEXT: FeedbackThreadContext = {
-  provider: "codex",
-  model: "gpt-5.6-sol",
-  projectKind: "project",
-  environmentMode: "worktree",
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  sessionStatus: "running",
-  latestTurnState: "error",
-  messageCount: 12,
-  activityCount: 8,
-  hasPendingApproval: false,
-  hasPendingUserInput: true,
-  hasThreadError: true,
-};
+import { submitFeedback } from "./feedback";
 
-const DIAGNOSTICS: FeedbackDiagnostics = {
-  ...CONTEXT,
-  appVersion: "0.5.1",
-  submittedAt: "2026-07-15T18:00:00.000Z",
-  userAgent: "Synara test agent",
-  platform: "MacIntel",
-  language: "en-US",
-  viewport: "1440x900",
-};
-
-describe("formatFeedbackSummary", () => {
-  it("falls back to a neutral opening and omits fields the session never set", () => {
-    const summary = formatFeedbackSummary({
-      category: null,
-      diagnostics: {
-        ...DIAGNOSTICS,
-        projectKind: null,
-        environmentMode: null,
-        sessionStatus: null,
-        latestTurnState: null,
-        hasPendingApproval: false,
-        hasPendingUserInput: false,
-        hasThreadError: false,
-      },
-    });
-
-    expect(summary).toContain(
-      "I have some feedback in Synara 0.5.1, using codex with gpt-5.6-sol.",
-    );
-    expect(summary).toContain("Report type: Unspecified");
-    expect(summary).toContain("At submission: nothing pending.");
-    expect(summary).not.toContain("Screenshot:");
-    expect(summary).not.toContain("Project kind:");
-    expect(summary).not.toContain("Session status:");
-  });
-
-  it("describes feedback sent outside an active chat without inventing provider context", () => {
-    const summary = formatFeedbackSummary({
-      category: "other",
-      diagnostics: {
-        ...DIAGNOSTICS,
-        provider: null,
-        model: null,
-        projectKind: null,
-        environmentMode: null,
-        runtimeMode: null,
-        interactionMode: null,
-        sessionStatus: null,
-        latestTurnState: null,
-      },
-    });
-
-    expect(summary).toContain("I have some feedback in Synara 0.5.1 outside an active chat.");
-    expect(summary).not.toContain("Provider:");
-    expect(summary).not.toContain("Model:");
-  });
+afterEach(() => {
+  vi.useRealTimers();
 });
 
-describe("buildFeedbackSubmission", () => {
-  it("adds useful runtime diagnostics without adding project or conversation content", () => {
-    const submission = buildFeedbackSubmission({
-      category: "bug",
-      details: "  The composer stopped responding.  ",
-      context: CONTEXT,
-      now: new Date("2026-07-15T18:00:00.000Z"),
-      userAgent: "Synara test agent",
-      platform: "MacIntel",
-      language: "en-US",
-      viewport: { width: 1_440, height: 900 },
-    });
+describe("submitFeedback", () => {
+  it("sends only the selected category and sanitized text, even with extra fields", async () => {
+    const fetchFeedback = vi.fn<typeof fetch>(async () => Response.json({ ok: true }));
+    const secret = "ghp_0123456789abcdefghijklmnopqrst";
+    const legacyReport = {
+      category: "bug" as const,
+      details: `  Synthetic report with ${secret}.  `,
+      summary: "synthetic summary",
+      diagnostics: { provider: "synthetic provider" },
+    };
 
-    expect(submission).toMatchObject({
-      category: "bug",
-      details: "The composer stopped responding.",
-      diagnostics: {
-        provider: "codex",
-        model: "gpt-5.6-sol",
-        submittedAt: "2026-07-15T18:00:00.000Z",
-        userAgent: "Synara test agent",
-        platform: "MacIntel",
-        language: "en-US",
-        viewport: "1440x900",
-      },
+    await submitFeedback(legacyReport, fetchFeedback);
+
+    expect(fetchFeedback).toHaveBeenCalledOnce();
+    expect(fetchFeedback.mock.calls[0]?.[1]).toMatchObject({
+      method: "POST",
+      headers: { "content-type": "application/json", "x-synara-feedback": "1" },
     });
-    expect(submission.summary).toBe(
-      [
-        `I ran into a bug in Synara ${APP_VERSION}, using codex with gpt-5.6-sol.`,
-        "",
-        "Report type: Bug",
-        `App version: ${APP_VERSION}`,
-        "Provider: codex",
-        "Model: gpt-5.6-sol",
-        "Project kind: project",
-        "Environment mode: worktree",
-        "Runtime mode: full-access",
-        "Interaction mode: default",
-        "Session status: running",
-        "Latest turn state: error",
-        "Thread size: 12 messages, 8 activities",
-        "At submission: the thread was in an error state, the agent was waiting for input.",
-        "Platform: MacIntel, viewport 1440x900",
-        "Language: en-US",
-        "User agent: Synara test agent",
-        "Submitted at: 2026-07-15T18:00:00.000Z",
-      ].join("\n"),
+    expect(JSON.parse(String(fetchFeedback.mock.calls[0]?.[1]?.body))).toEqual({
+      category: "bug",
+      details: "Synthetic report with [redacted].",
+    });
+  });
+
+  it.each([
+    ["an HTML response", () => new Response("<!doctype html><title>Welcome</title>")],
+    ["a negative acknowledgment", () => Response.json({ ok: false })],
+    ["a string acknowledgment", () => Response.json({ ok: "true" })],
+  ])("rejects an HTTP success with %s", async (_description, response) => {
+    const fetchFeedback = vi.fn<typeof fetch>(async () => response());
+
+    await expect(
+      submitFeedback({ category: null, details: "Synthetic report." }, fetchFeedback),
+    ).rejects.toThrow("Feedback could not be delivered.");
+  });
+
+  it("keeps the existing delivery failure message", async () => {
+    const fetchFeedback = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: "Feedback could not be delivered." }, { status: 502 }),
     );
-    expect(submission.summary).not.toContain("The composer stopped responding.");
-    expect(submission).not.toHaveProperty("screenshot");
-    expect(submission.diagnostics).not.toHaveProperty("projectPath");
-    expect(submission.diagnostics).not.toHaveProperty("threadTitle");
-    expect(submission.diagnostics).not.toHaveProperty("messages");
-    expect(submission.diagnostics).not.toHaveProperty("logs");
+
+    await expect(
+      submitFeedback({ category: null, details: "Synthetic report." }, fetchFeedback),
+    ).rejects.toThrow("Feedback could not be delivered.");
+  });
+
+  it("aborts a timed-out request", async () => {
+    vi.useFakeTimers();
+    const fetchFeedback = vi.fn<typeof fetch>(
+      (_url, options) =>
+        new Promise((_, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
+            once: true,
+          });
+        }),
+    );
+
+    const result = submitFeedback({ category: null, details: "Synthetic report." }, fetchFeedback);
+    const failure = expect(result).rejects.toThrow(
+      "Feedback delivery timed out. Please try again.",
+    );
+    await vi.advanceTimersByTimeAsync(20_000);
+    await failure;
   });
 });

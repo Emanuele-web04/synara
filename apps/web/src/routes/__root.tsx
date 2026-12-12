@@ -95,7 +95,6 @@ import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { useFeatureFlags } from "../featureFlags";
 import { useFocusedChatContext } from "../focusedChatContext";
 import { useFeedbackDialogStore } from "../feedbackDialogStore";
-import type { FeedbackThreadContext } from "../feedback";
 import { invalidateAccountStatus } from "../lib/accountReactQuery";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
@@ -116,7 +115,6 @@ import {
 } from "../composerDraftStore";
 import { useStore, type AppState } from "../store";
 import { EMPTY_THREAD_IDS } from "../storeState";
-import { createThreadSelector } from "../storeSelectors";
 import { selectThreadTerminalState, useTerminalStateStore } from "../terminalStateStore";
 import { terminalActivityFromEvent } from "../terminalActivity";
 import { withWorkspaceKeybindings } from "../lib/hosts/workspaceKeybindings";
@@ -1001,30 +999,9 @@ function GlobalShortcutsDialog() {
 }
 
 function GlobalFeedbackDialog() {
-  const { activeProject, focusedThreadId } = useFocusedChatContext();
   const isOpen = useFeedbackDialogStore((state) => state.isOpen);
-  // The report describes the live thread, transcript counts included; only follow it while
-  // the dialog is open so a closed dialog does not re-render for every streamed token.
-  const activeThread = useStore(
-    useMemo(() => createThreadSelector(isOpen ? focusedThreadId : null), [focusedThreadId, isOpen]),
-  );
-  const requestedContext = useFeedbackDialogStore((state) => state.context);
+  const initialCategory = useFeedbackDialogStore((state) => state.initialCategory);
   const setOpen = useFeedbackDialogStore((state) => state.setOpen);
-  const context: FeedbackThreadContext = requestedContext ?? {
-    provider: activeThread?.modelSelection.provider ?? null,
-    model: activeThread?.modelSelection.model ?? null,
-    projectKind: activeProject?.kind ?? null,
-    environmentMode: activeThread?.envMode ?? null,
-    runtimeMode: activeThread?.runtimeMode ?? null,
-    interactionMode: activeThread?.interactionMode ?? null,
-    sessionStatus: activeThread?.session?.status ?? null,
-    latestTurnState: activeThread?.latestTurn?.state ?? null,
-    messageCount: activeThread?.messages.length ?? 0,
-    activityCount: activeThread?.activities.length ?? 0,
-    hasPendingApproval: activeThread?.hasPendingApprovals === true,
-    hasPendingUserInput: activeThread?.hasPendingUserInput === true,
-    hasThreadError: Boolean(activeThread?.error),
-  };
 
   const [hasOpened, setHasOpened] = useState(false);
   if (isOpen && !hasOpened) setHasOpened(true);
@@ -1033,7 +1010,7 @@ function GlobalFeedbackDialog() {
 
   return (
     <Suspense fallback={null}>
-      <FeedbackDialog open={isOpen} context={context} onOpenChange={setOpen} />
+      <FeedbackDialog open={isOpen} initialCategory={initialCategory} onOpenChange={setOpen} />
     </Suspense>
   );
 }

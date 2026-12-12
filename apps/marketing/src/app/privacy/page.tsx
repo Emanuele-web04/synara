@@ -207,15 +207,13 @@ export default function PrivacyPage() {
 
         <Section title="Feedback you choose to send">
           <p>
-            The in-app <strong>Feedback Synara</strong> dialog sends only when you press Submit. It
-            includes the text you wrote, app version, operating system, provider and model, runtime
-            modes, and session/turn status so we can understand the conditions around a problem.
+            The in-app <strong>Feedback Synara</strong> dialog sends your selected category and the
+            details you enter only when you press Submit.
           </p>
           <p>
-            Feedback context excludes chat messages, prompts, project paths, repository contents,
-            session logs and screenshots. Feedback reports are delivered through our website and
-            email provider to the Synara maintainer for support and product improvement, rather than
-            being added to an analytics profile.
+            Feedback reports are delivered through our website and email provider to the Synara
+            maintainer for support and product improvement, rather than being added to an analytics
+            profile.
           </p>
         </Section>
 

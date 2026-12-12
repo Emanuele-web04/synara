@@ -261,14 +261,6 @@ export interface DiagnosticsRedactionOptions {
 }
 
 const REDACTED = "[redacted]";
-/**
- * Sensitive key detection runs inside a replacer over whole key tokens, not as
- * wildcards around the alternation — greedy `*` on both sides of a group is
- * quadratic on adversarial input.
- */
-const SENSITIVE_KEY =
-  /token|secret|password|api[_-]?key|auth|cookie|session|credential|key|sess|sid/i;
-
 /** URL schemes that address this machine or the app bundle, never a remote org. */
 const LOCAL_URL_SCHEME =
   /^(?:file|synara(?:-[a-z]+)?|node|electron|devtools|chrome|chrome-extension)$/i;
@@ -282,12 +274,20 @@ interface Replacement {
  * Ordered replacement rules. Order matters: PEM blocks and git remotes run
  * before the generic email/URL rules so their `@`s and blocks are not picked
  * apart first; the caller's home directory is collapsed before the generic
- * user-directory patterns; key/value rules run last-ish so query strings and
- * headers are already gone.
+ * user-directory patterns. Handle structured secrets before standalone token shapes.
  */
 // PEM blocks are replaced before input truncation so a key split across the
 // maxLength boundary never leaks material.
-const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
+const PEM_BLOCK =
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi;
+
+// Match the key before consuming its value so "config: token=…" still masks the token.
+// Keep key scans bounded on long inputs. Authorization headers get their own rule.
+const SENSITIVE_ASSIGNMENT =
+  /\b(?!authorization[\t\p{Zs}]*[:=])(?=[\w-]{0,63}(?:token|secret|pwd|pass(?:word|wd|phrase)|api[_-]?key|auth|cookie|session|credential|key|sess|sid))[\w-]{1,64}["']?[\t\p{Zs}]*[:=]\s*/u;
+const SENSITIVE_FLAG = /--(?:api[_-]?key|password|passphrase|(?:access-)?token|secret)[\t\p{Zs}]+/u;
+const SENSITIVE_VALUE =
+  /"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|(?=[\r\n]|$))|'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|(?=[\r\n]|$))|(?:(?:basic|bearer)[\t\p{Zs}]+)?[^\s,;&]+/u;
 
 const RULES: ReadonlyArray<Replacement> = [
   // Git remotes carry org/repo names: ssh://git@host/org/repo and the
@@ -333,20 +333,39 @@ const RULES: ReadonlyArray<Replacement> = [
     pattern: /(~|<user>)[\\/](?:[^\r\n'"()\\/]+[\\/])*([^\s'"()\\/]+)/g,
     replace: (_match, _prefix, basename) => `~/…/${basename}`,
   },
-  // Bearer tokens and Authorization header values.
+  // Digest credentials contain several comma-separated, often quoted fields.
   {
-    pattern: /\bBearer\s+\S+/gi,
-    replace: "Bearer [redacted]",
-  },
-  {
-    pattern: /\bAuthorization\s*[:=]\s*\S+(\s+\S+)?/gi,
-    replace: `Authorization: ${REDACTED}`,
+    pattern: /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*Digest\b[^\r\n]*/giu,
+    replace: "Authorization: [redacted]",
   },
   // A Cookie/Set-Cookie header value is replaced whole — the individual
   // name=value pairs inside it are never kept.
   {
     pattern: /\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*/gi,
     replace: (_match, header) => `${header}: ${REDACTED}`,
+  },
+  // Match only sensitive assignments and flags, before replacing Bearer tokens.
+  // This keeps quotes and neighboring fields intact in pasted JSON.
+  {
+    pattern: new RegExp(
+      `(${SENSITIVE_FLAG.source}|${SENSITIVE_ASSIGNMENT.source})(${SENSITIVE_VALUE.source})`,
+      "giu",
+    ),
+    replace: (_match, prefix, value) => {
+      const quote = String(value)[0];
+      const redacted = quote === '"' || quote === "'" ? quote + REDACTED + quote : REDACTED;
+      return String(prefix) + redacted;
+    },
+  },
+  // A repeated pass must leave report text after an already masked header intact.
+  {
+    pattern:
+      /\bAuthorization[\t\p{Zs}]*[:=][\t\p{Zs}]*(?:\[redacted\](?=$|[\s\p{P}])|["'][^\r\n]*|\S+(?:[\t\p{Zs}]+\S+)?)/giu,
+    replace: "Authorization: [redacted]",
+  },
+  {
+    pattern: /\bBearer[\t\p{Zs}]+\S+/giu,
+    replace: "Bearer [redacted]",
   },
   // Known token shapes.
   { pattern: /\bsk-ant-[A-Za-z0-9_-]+/g, replace: REDACTED },
@@ -360,22 +379,6 @@ const RULES: ReadonlyArray<Replacement> = [
   {
     pattern: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: REDACTED,
-  },
-  // key=value / key: value / "key": "value" for sensitive keys. The key match
-  // is a single bounded token ({1,64} keeps backtracking linear on long
-  // alphanumeric runs); sensitivity is decided in the replacer.
-  {
-    pattern: /\b(["']?)([A-Za-z0-9_-]{1,64})(["']?)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g,
-    replace: (match, openQ, key, closeQ, separator, value) => {
-      if (typeof key !== "string" || !SENSITIVE_KEY.test(key)) return match;
-      const v = String(value);
-      const redacted = v.startsWith('"')
-        ? `"${REDACTED}"`
-        : v.startsWith("'")
-          ? `'${REDACTED}'`
-          : REDACTED;
-      return `${openQ}${key}${closeQ}${separator}${redacted}`;
-    },
   },
   // IPv4 addresses.
   { pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replace: "<ip>" },

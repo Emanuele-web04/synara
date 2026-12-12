@@ -1101,7 +1101,7 @@
   "synaraSwitchedBranchesAndKeptYourChangesInA": "Synara switched branches and kept your changes in a stash because they could not be restored onto this branch cleanly.",
   "alreadyExistsCloseAnyRunningGitOperationRemoveThe": "{{value0}} already exists. Close any running Git operation, remove the stale lock file if none is running, then retry.",
   "theLinkMayBeIncompleteExpiredOrAlreadyUsed": "The link may be incomplete, expired, or already used. Generate a new pairing link from the Synara server and try again.",
-  "diagnosticsIncludeAppVersionOSProviderModelModesAnd": "Diagnostics include app version, OS, provider/model, modes, and session state — never prompts, messages, paths, or logs.",
+  "feedbackSendsCategoryAndDetails": "Synara sends your selected category and the details you enter.",
   "useOneCodexResetThisSpendsOneBankedReset": "Use one Codex reset?\nThis spends one banked reset and cannot be undone. Synara will check your current account and usage first.",
   "theCaptureIsAttachedButSynaraCouldNotVerify": "The capture is attached, but Synara could not verify its draft metadata. If it is missing after a reload, Synara will attach it again.",
   "nameTheGroupThatHoldsProjectsYouHavenT": "Name the group that holds projects you haven't filed into a space. This is a local preference — the projects in it stay where they are.",
