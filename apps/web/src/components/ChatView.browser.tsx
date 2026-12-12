@@ -1539,6 +1539,7 @@ const turnStartText = (request: (typeof wsRequests)[number]): string | null =>
     : null;
 
 function installDeterministicSendNativeApi(options?: {
+  duplicateThreadCreate?: boolean;
   rejectTurnStart?: boolean;
   beforeWorktreeCreation?: () => Promise<void>;
   beforeTurnStart?: () => Promise<void>;
@@ -1607,6 +1608,13 @@ function installDeterministicSendNativeApi(options?: {
             await options?.beforeTurnStart?.();
           if (options?.rejectTurnStart && command.type === "thread.turn.start") {
             throw new Error("Turn start failed for test.");
+          }
+          if (options?.duplicateThreadCreate && command.type === "thread.create") {
+            // Another client promoted the draft before the send reached the server.
+            fixture.snapshot = addThreadToSnapshot(fixture.snapshot, command.threadId);
+            throw new Error(
+              `Orchestration command invariant failed (thread.create): Thread '${command.threadId}' already exists and cannot be created twice.`,
+            );
           }
           if (options?.projectThreadCommands && command.type === "thread.create") {
             const snapshot = addThreadToSnapshot(fixture.snapshot, command.threadId);
@@ -13988,6 +13996,35 @@ describe("ChatView transcript geometry (full app)", () => {
       await expect
         .element(page.getByText("Turn start failed for test.", { exact: true }))
         .toBeVisible();
+    } finally {
+      restoreNativeApi();
+      await mounted.cleanup();
+    }
+  });
+
+  it("preserves an existing chat after a rejected first send recovers a duplicate create", async () => {
+    const restoreNativeApi = installDeterministicSendNativeApi({
+      duplicateThreadCreate: true,
+      rejectTurnStart: true,
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_ID, THREAD_ID);
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createDraftOnlySnapshot(),
+    });
+    try {
+      const prompt = "Keep the chat promoted by another client";
+      await page.getByTestId("composer-editor").fill(prompt);
+      const sendButton = await waitForSendButton();
+      await vi.waitFor(() => expect(sendButton.disabled).toBe(false));
+      sendButton.click();
+      await vi.waitFor(() => {
+        expect(hasDispatchedCommandType("thread.create")).toBe(true);
+        expect(hasDispatchedCommandType("thread.turn.start")).toBe(true);
+        expect(hasActiveComposerSend(THREAD_ID)).toBe(false);
+        expect(useComposerDraftStore.getState().draftsByThreadId[THREAD_ID]?.prompt).toBe(prompt);
+      });
+      expect(hasDispatchedCommandType("thread.delete")).toBe(false);
     } finally {
       restoreNativeApi();
       await mounted.cleanup();
