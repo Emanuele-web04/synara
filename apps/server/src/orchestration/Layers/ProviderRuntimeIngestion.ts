@@ -2565,7 +2565,6 @@ const make = Effect.gen(function* () {
   // rows only after the batch commits, and a restart can tell how much of an
   // unacknowledged batch reached the projection.
   const liveAssistantBatchStateByKey = new Map<string, LiveAssistantBatchState>();
-  const liveAssistantBatchOrder: string[] = [];
   // Keys with text waiting to be committed. Most runtime events arrive while
   // nothing is buffered (tool rows, reasoning, completions of other threads),
   // so the flush decision must not walk the whole state map: the pending set is
@@ -2593,17 +2592,14 @@ const make = Effect.gen(function* () {
     if (existing) return { key, state: existing };
     if (liveAssistantBatchStateByKey.size >= LIVE_ASSISTANT_BATCH_STATE_CAPACITY) {
       // Only settled entries are evictable: a pending batch is unflushed text.
-      const evictable = liveAssistantBatchOrder.findIndex(
-        (candidate) => liveAssistantBatchStateByKey.get(candidate)?.pending == null,
-      );
-      if (evictable >= 0) {
-        const [evictedKey] = liveAssistantBatchOrder.splice(evictable, 1);
-        if (evictedKey !== undefined) liveAssistantBatchStateByKey.delete(evictedKey);
+      for (const [oldestKey, batch] of liveAssistantBatchStateByKey) {
+        if (batch.pending) continue;
+        liveAssistantBatchStateByKey.delete(oldestKey);
+        break;
       }
     }
     const state: LiveAssistantBatchState = { deliveredThroughSequence: 0, pending: null };
     liveAssistantBatchStateByKey.set(key, state);
-    liveAssistantBatchOrder.push(key);
     return { key, state };
   };
 
@@ -2613,8 +2609,6 @@ const make = Effect.gen(function* () {
     // the next boundary flush commits it like any other late streamed text.
     if (liveAssistantBatchStateByKey.get(key)?.pending) return;
     liveAssistantBatchStateByKey.delete(key);
-    const index = liveAssistantBatchOrder.indexOf(key);
-    if (index >= 0) liveAssistantBatchOrder.splice(index, 1);
   };
 
   const hasPendingLiveAssistantBatch = () => pendingLiveAssistantBatchKeys.size > 0;
@@ -2728,7 +2722,7 @@ const make = Effect.gen(function* () {
     rebuildAccepted: boolean;
   }) =>
     Effect.gen(function* () {
-      const { state } = liveAssistantBatchState(input.threadId, input.messageId);
+      const { key, state } = liveAssistantBatchState(input.threadId, input.messageId);
       const appliedThrough = Math.max(
         state.deliveredThroughSequence,
         state.pending?.lastSequence ?? 0,
@@ -2761,13 +2755,11 @@ const make = Effect.gen(function* () {
             ? { segmentSequence: input.segmentSequence }
             : {}),
         };
-        pendingLiveAssistantBatchKeys.add(
-          assistantMessageSegmentKey(input.threadId, input.messageId),
-        );
+        pendingLiveAssistantBatchKeys.add(key);
         yield* Queue.offer(liveTextFlushWakeups, state.pending.openedAtMs);
       }
       if ((state.pending?.text.length ?? 0) >= LIVE_ASSISTANT_BATCH_MAX_CHARS) {
-        yield* flushLiveAssistantBatch(assistantMessageSegmentKey(input.threadId, input.messageId));
+        yield* flushLiveAssistantBatch(key);
       }
     });
 
