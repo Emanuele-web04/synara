@@ -22,6 +22,7 @@ import {
   DEFAULT_RELAY_PORT,
   EXTENSION_PATH,
   EXTENSION_PROTOCOL_VERSION,
+  PING_TIMEOUT_MS,
   VERSION_PATH,
 } from "./wire.ts";
 
@@ -96,6 +97,8 @@ export class BrowserExtensionRelay {
   private readonly options: BrowserExtensionRelayOptions;
   private readonly log: RelayLog;
   private readonly links = new Map<string, ExtensionLink>();
+  // A reconnecting worker sends its tab inventory before it can take new work.
+  private readonly syncing = new WeakSet<ExtensionLink>();
   private readonly audit: RelayAuditEntry[] = [];
   private readonly listeners = new Set<(link: ExtensionLink | null) => void>();
   private readonly eventListeners = new Set<LinkEventListener>();
@@ -162,6 +165,11 @@ export class BrowserExtensionRelay {
     // socket whose browser went away without closing it.
     this.keepalive = setInterval(() => {
       for (const link of [...this.links.values()]) {
+        if (this.syncing.has(link)) {
+          if (Date.now() - link.connectedAt >= PING_TIMEOUT_MS)
+            link.close(4003, "Tab inventory timed out");
+          continue;
+        }
         void link.ping().catch(() => {
           if (this.links.get(link.profileId) === link) {
             this.links.delete(link.profileId);
@@ -203,12 +211,13 @@ export class BrowserExtensionRelay {
   }
 
   linksSnapshot(): readonly ExtensionLink[] {
-    return [...this.links.values()];
+    return [...this.links.values()].filter((link) => link.isOpen && !this.syncing.has(link));
   }
 
   link(profileId?: string): ExtensionLink | undefined {
-    if (profileId !== undefined) return this.links.get(profileId);
-    return this.links.values().next().value;
+    if (profileId === undefined) return this.linksSnapshot()[0];
+    const link = this.links.get(profileId);
+    return link?.isOpen && !this.syncing.has(link) ? link : undefined;
   }
 
   subscribe(listener: (link: ExtensionLink | null) => void): () => void {
@@ -250,7 +259,7 @@ export class BrowserExtensionRelay {
 
   status(): RelayStatus {
     const browsers: RelayBrowserStatus[] = [];
-    for (const link of this.links.values()) {
+    for (const link of this.linksSnapshot()) {
       browsers.push({
         profileId: link.profileId,
         name: link.displayName,
@@ -262,7 +271,7 @@ export class BrowserExtensionRelay {
       });
     }
     for (const entry of this.pairing.list()) {
-      if (this.links.has(entry.profileId)) continue;
+      if (this.link(entry.profileId)) continue;
       browsers.push({
         profileId: entry.profileId,
         name: entry.name ?? entry.profileName ?? "Chrome",
@@ -274,7 +283,7 @@ export class BrowserExtensionRelay {
       relay: this.running ? "running" : "stopped",
       port: this.running ? this.boundPort : null,
       protocolVersion: EXTENSION_PROTOCOL_VERSION,
-      connected: this.links.size > 0,
+      connected: browsers.some((browser) => browser.connected),
       browsers,
       pairingPending: this.pairing.hasPendingCodes(),
       settings: this.settings.get(),
@@ -359,11 +368,13 @@ export class BrowserExtensionRelay {
           this.emit(null);
         }
         this.links.set(link.profileId, link);
+        if (link.profile.capabilities.has("tab-inventory")) this.syncing.add(link);
         link.subscribe((source, event) => {
           this.record("extension.event", { method: event.method });
           for (const listener of this.eventListeners) listener(source, event);
+          if (event.method === "ready" && this.syncing.delete(source)) this.emit(source);
         });
-        this.emit(link);
+        if (!this.syncing.has(link)) this.emit(link);
       },
       onClosed: (link) => {
         link.close();

@@ -102,7 +102,14 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
     const site = await serve();
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-browser-e2e-"));
     const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "synara-chrome-profile-"));
-    const host = new BrowserExtensionHost({ dataDir, port: 0 });
+    let connections = 0;
+    const host = new BrowserExtensionHost({
+      dataDir,
+      port: 0,
+      log: (event) => {
+        if (event === "extension.connected") connections++;
+      },
+    });
     let restarted: BrowserExtensionHost | undefined;
     const call = (input: ToolCall): Promise<Record<string, unknown>> =>
       host.execute({ ...input, threadId: THREAD, timeoutMs: 60_000 }) as Promise<
@@ -133,7 +140,9 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await options.goto(`chrome-extension://${extensionId}/options.html`);
       await options.fill("#relayPort", String(minted.port));
       const wrongCode = `${minted.formatted.startsWith("A") ? "B" : "A"}${minted.formatted.slice(1)}`;
-      await options.fill("#code", wrongCode);
+      // Type across a two-second status refresh. It must not overwrite the custom port.
+      await options.locator("#code").pressSequentially(wrongCode, { delay: 300 });
+      expect(await options.inputValue("#relayPort")).toBe(String(minted.port));
       await options.click("#pair");
       await expect
         .poll(async () => options.locator("#error").textContent(), { timeout: 10_000 })
@@ -263,6 +272,42 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await expect(
         call({ name: "browser_ext_read", arguments: { tabId: clickedTabId } }),
       ).rejects.toThrow(/not an agent tab/);
+
+      // 9. A reconnect must not reclaim a returned tab or repeat an open.
+      const pageCount = context.pages().length;
+      const beforeReconnect = connections;
+      await options.click("#reconnect");
+      await expect
+        .poll(
+          () => connections > beforeReconnect && host.getPairingStatus().browsers[0]?.connected,
+          {
+            timeout: 10_000,
+          },
+        )
+        .toBe(true);
+      expect(host.list(THREAD).some((tab) => tab.tabId === clickedTabId)).toBe(false);
+      expect(host.list(THREAD).some((tab) => tab.tabId === tabId)).toBe(true);
+
+      // Terminate just this profile's extension worker. The options poll wakes a new one.
+      const session = await context.newCDPSession(options);
+      const targets = await session.send("Target.getTargets");
+      const target = targets.targetInfos.find(
+        (candidate) => candidate.type === "service_worker" && candidate.url === worker.url(),
+      );
+      expect(target).toBeDefined();
+      const beforeRestart = connections;
+      await session.send("Target.closeTarget", { targetId: target!.targetId });
+      await session.detach();
+      await expect
+        .poll(() => connections > beforeRestart && host.getPairingStatus().browsers[0]?.connected, {
+          timeout: 15_000,
+        })
+        .toBe(true);
+      expect(context.pages()).toHaveLength(pageCount);
+      expect(host.list(THREAD).some((tab) => tab.tabId === clickedTabId)).toBe(false);
+      expect(await call({ name: "browser_ext_read", arguments: { tabId } })).toMatchObject({
+        tabId,
+      });
 
       host.updateSettings({ blockedHosts: [new URL(site.origin).hostname] });
       await expect(call({ name: "browser_ext_read", arguments: { tabId } })).rejects.toThrow(

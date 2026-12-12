@@ -3,10 +3,13 @@
 //          and the explanation of what the extension is allowed to do.
 // Layer: Synara Browser extension
 
+import { normalizePairingCode } from "./pairing";
+
 interface StatusReply {
   readonly connected: boolean;
   readonly port: number;
   readonly paired: boolean;
+  readonly pairing: boolean;
   readonly pairingError: string;
   readonly agentTabs: readonly number[];
   readonly version: string;
@@ -27,6 +30,7 @@ const error = element<HTMLParagraphElement>("error");
 const code = element<HTMLInputElement>("code");
 const relayPort = element<HTMLInputElement>("relayPort");
 let validationError = "";
+let editingPort = false;
 
 async function readStatus(): Promise<StatusReply | undefined> {
   try {
@@ -43,17 +47,19 @@ function render(reply: StatusReply | undefined): void {
     error.textContent = validationError;
     return;
   }
-  dot.className = `dot ${reply.connected ? "on" : reply.paired ? "wait" : ""}`;
+  dot.className = `dot ${reply.connected ? "on" : reply.paired || reply.pairing ? "wait" : ""}`;
   state.textContent = reply.connected
     ? "Connected to Synara"
     : reply.paired
       ? "Paired, waiting for Synara"
-      : "Not paired";
+      : reply.pairing
+        ? "Waiting for Synara"
+        : "Not paired";
   portCell.textContent = String(reply.port);
   versionCell.textContent = reply.version;
   tabsCell.textContent = reply.agentTabs.length === 0 ? "None" : String(reply.agentTabs.length);
   error.textContent = validationError || (!reply.connected ? reply.pairingError : "");
-  if (document.activeElement !== relayPort) relayPort.value = String(reply.port);
+  if (!editingPort && document.activeElement !== relayPort) relayPort.value = String(reply.port);
 }
 
 async function refresh(): Promise<void> {
@@ -65,6 +71,7 @@ code.addEventListener("input", () => {
   error.textContent = "";
 });
 relayPort.addEventListener("input", () => {
+  editingPort = true;
   validationError = "";
   error.textContent = "";
 });
@@ -72,15 +79,15 @@ relayPort.addEventListener("input", () => {
 element<HTMLButtonElement>("pair").addEventListener("click", async () => {
   validationError = "";
   error.textContent = "";
-  const typed = code.value.trim();
-  if (!/^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(typed)) {
+  const typed = normalizePairingCode(code.value);
+  if (!typed) {
     validationError = "A pairing code is eight characters, like ABCD-EFGH.";
     error.textContent = validationError;
     return;
   }
   const typedPort = relayPort.value.trim();
-  const port = typedPort === "" ? Number.NaN : Number.parseInt(typedPort, 10);
-  if (typedPort !== "" && (!Number.isInteger(port) || port < 1024 || port > 65535)) {
+  const port = relayPort.valueAsNumber;
+  if (!relayPort.validity.valid || (typedPort !== "" && !Number.isInteger(port))) {
     validationError = "Use a relay port from 1024 through 65535.";
     error.textContent = validationError;
     return;
@@ -90,6 +97,7 @@ element<HTMLButtonElement>("pair").addEventListener("click", async () => {
     code: typed,
     ...(Number.isInteger(port) ? { port } : {}),
   });
+  editingPort = false;
   code.value = "";
   await new Promise((resolve) => setTimeout(resolve, 900));
   await refresh();
