@@ -60,7 +60,7 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
     }
 
     disposingThreadIdsRef.current.add(temporaryThreadId);
-    void disposeTemporaryThread({
+    void disposeTemporaryThreadWithRetry({
       temporaryThreadId,
       isThreadActive: () => previousThreadStateRef.current.threadId === temporaryThreadId,
       disposingThreadIds: disposingThreadIdsRef.current,
@@ -68,7 +68,14 @@ export function useTemporaryThreadLifecycle(activeThreadId: ThreadId | null): vo
       clearTerminalState,
       removeThreadFromSplitViews,
       clearTemporaryThread,
-    });
+    }).then(
+      (disposal) => reportUnfinishedDisposal(temporaryThreadId, disposal),
+      (error: unknown) =>
+        console.warn("[temporary-thread] Temporary thread disposal threw", {
+          threadId: temporaryThreadId,
+          error,
+        }),
+    );
   }, [
     activeThreadId,
     clearDraftThread,
@@ -87,6 +94,18 @@ export type TemporaryThreadDisposal =
       readonly disposed: false;
       readonly reason: "preserved" | "pending-create-timeout" | "delete-failed";
     };
+
+type PendingThreadCreate = NonNullable<ReturnType<typeof readPendingThreadCreate>>;
+
+interface TemporaryThreadDisposalInput {
+  readonly temporaryThreadId: ThreadId;
+  readonly isThreadActive: () => boolean;
+  readonly disposingThreadIds: Set<ThreadId>;
+  readonly clearDraftThread: (threadId: ThreadId) => void;
+  readonly clearTerminalState: (threadId: ThreadId) => void;
+  readonly removeThreadFromSplitViews: (threadId: ThreadId) => void;
+  readonly clearTemporaryThread: (threadId: ThreadId) => void;
+}
 
 /**
  * A provider promise that never settles must not strand the lifecycle, and a
@@ -107,15 +126,14 @@ async function settleWithin<T>(promise: Promise<T>, fallback: T): Promise<T> {
 // Module-level so the try/finally stays outside the compiled hook body —
 // React Compiler does not yet support try/finally and would otherwise skip
 // optimizing the whole hook.
-export async function disposeTemporaryThread(input: {
-  temporaryThreadId: ThreadId;
-  isThreadActive: () => boolean;
-  disposingThreadIds: Set<ThreadId>;
-  clearDraftThread: (threadId: ThreadId) => void;
-  clearTerminalState: (threadId: ThreadId) => void;
-  removeThreadFromSplitViews: (threadId: ThreadId) => void;
-  clearTemporaryThread: (threadId: ThreadId) => void;
-}): Promise<TemporaryThreadDisposal> {
+export async function disposeTemporaryThread(
+  input: TemporaryThreadDisposalInput & {
+    // A retry carries the create its first attempt already waited on: the
+    // in-flight record is gone once that promise settles, so re-reading it
+    // would answer "no create" for a create that did land.
+    readonly pendingCreate?: PendingThreadCreate;
+  },
+): Promise<TemporaryThreadDisposal> {
   const { temporaryThreadId } = input;
   try {
     const api = readNativeApi();
@@ -133,7 +151,7 @@ export async function disposeTemporaryThread(input: {
     // The create acknowledgment proves the thread exists before its shell
     // snapshot arrives. Rejection alone does not give permission to delete it.
     const confirmPendingCreate = () =>
-      readPendingThreadCreate(temporaryThreadId)?.then(
+      (input.pendingCreate ?? readPendingThreadCreate(temporaryThreadId))?.then(
         (result) => result === "created" || result === "exists",
         () => false,
       );
@@ -178,7 +196,7 @@ export async function disposeTemporaryThread(input: {
         .close({ threadId: temporaryThreadId, deleteHistory: true })
         .catch(() => undefined);
 
-      if (!canDispose()) return { disposed: false, reason: "pending-create-timeout" };
+      if (!canDispose()) return { disposed: false, reason: "preserved" };
       // An asynchronous send can reach thread creation after the route has left.
       const lateCreate = confirmPendingCreate();
       if (lateCreate) {
@@ -234,4 +252,48 @@ export async function disposeTemporaryThread(input: {
   } finally {
     input.disposingThreadIds.delete(temporaryThreadId);
   }
+}
+
+/**
+ * Someone has to act on the disposal result: a create that missed the deadline
+ * is retried the moment it settles, because that settlement is the only event
+ * that can answer what the deadline left open.
+ */
+export async function disposeTemporaryThreadWithRetry(
+  input: TemporaryThreadDisposalInput,
+): Promise<TemporaryThreadDisposal> {
+  const pendingCreate = readPendingThreadCreate(input.temporaryThreadId);
+  const firstAttempt = await disposeTemporaryThread({
+    ...input,
+    ...(pendingCreate ? { pendingCreate } : {}),
+  });
+  if (
+    pendingCreate === undefined ||
+    firstAttempt.disposed ||
+    firstAttempt.reason !== "pending-create-timeout"
+  ) {
+    return firstAttempt;
+  }
+  await pendingCreate.then(
+    () => undefined,
+    () => undefined,
+  );
+  input.disposingThreadIds.add(input.temporaryThreadId);
+  return disposeTemporaryThread({ ...input, pendingCreate });
+}
+
+/** A cleanup that ends without disposing the thread leaves no other trace. */
+function reportUnfinishedDisposal(
+  temporaryThreadId: ThreadId,
+  disposal: TemporaryThreadDisposal,
+): void {
+  // Preserved is a decision, not a failure: the reader is still on the thread.
+  if (disposal.disposed || disposal.reason === "preserved") return;
+  // A thread that kept its temporary marker is disposed again when the reader
+  // leaves it; only a thread with no marker left has nothing coming back for it.
+  if (useTemporaryThreadStore.getState().temporaryThreadIds[temporaryThreadId] === true) return;
+  console.warn("[temporary-thread] Temporary thread disposal did not complete", {
+    threadId: temporaryThreadId,
+    reason: disposal.reason,
+  });
 }

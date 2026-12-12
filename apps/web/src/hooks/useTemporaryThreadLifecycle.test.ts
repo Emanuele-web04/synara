@@ -132,6 +132,7 @@ describe("useTemporaryThreadLifecycle", () => {
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
     useTemporaryThreadStore.setState(useTemporaryThreadStore.getInitialState(), true);
     vi.resetAllMocks();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -357,6 +358,58 @@ describe("useTemporaryThreadLifecycle", () => {
     // temporary thread: no marker, no draft claiming to be one.
     expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
     expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+  });
+
+  it("records a temporary thread it could not delete while leaving it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    restorePersistedTemporaryThread();
+    api.orchestration.dispatchCommand.mockReturnValueOnce(
+      Promise.reject(new Error("delete failed")),
+    );
+
+    renderThread(threadId);
+    renderThread(nextThreadId);
+
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "[temporary-thread] Temporary thread disposal did not complete",
+        { threadId, reason: "delete-failed" },
+      ),
+    );
+    // The marker is gone, so nothing will try again: the log is the only record.
+    expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
+  });
+
+  it("retries disposal when the create it timed out on finally settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const create = startPromotion();
+    try {
+      renderThread(threadId);
+      renderThread(nextThreadId);
+      await vi.advanceTimersByTimeAsync(TEMPORARY_THREAD_DECISION_TIMEOUT_MS);
+
+      // The deadline passed while the create was in flight: nothing is deleted yet.
+      expect(api.orchestration.dispatchCommand).toHaveBeenCalledTimes(1);
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)?.isTemporary).toBe(true);
+
+      create.acknowledge();
+      await expect(create.promotion).resolves.toBe("created");
+      // The retry settles through several linked promises before it clears the draft.
+      for (let turn = 0; turn < 60; turn += 1) {
+        if (useComposerDraftStore.getState().getDraftThread(threadId) === null) break;
+        await Promise.resolve();
+      }
+
+      expect(api.orchestration.dispatchCommand).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "thread.delete", threadId }),
+      );
+      expect(useComposerDraftStore.getState().getDraftThread(threadId)).toBeNull();
+      expect(useTemporaryThreadStore.getState().temporaryThreadIds[threadId]).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cleans up the local draft without deleting an unconfirmed server thread", async () => {
