@@ -288,6 +288,13 @@ rerun the producer, or intentionally bump the `cua-v1` key schema when invalidat
 the whole cache. Never edit provenance to make a hit pass. Packaging re-signs a
 separate staged copy, preserving cached bytes.
 
+The same default-branch workflow prepares the ad-hoc signed AppSnap helper
+on each Mac architecture. Its exact cache key covers Swift sources, build
+scripts, the cache action, architecture, Xcode, Swift and SDK build. A miss
+compiles locally without consulting retained artifacts. A hit must pass
+checksum, build fingerprint, code signature and architecture checks before
+staging. Packaging signs the staged copy with the release identity.
+
 Portable JavaScript, the icon catalog, quality checks and every packaging leg
 start after exact-source preflight. Each macOS and Linux packaging runner
 restores or builds its exact Cua helper beside its workspace install and

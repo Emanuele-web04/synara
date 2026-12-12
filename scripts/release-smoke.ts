@@ -670,6 +670,28 @@ async function verifyReleaseWorkflowSafety(): Promise<void> {
     throw new Error(
       "Cua must provision beside the workspace install and join before the prepare phase.",
     );
+  const appsnap = stepById("appsnap");
+  const appsnapJoin = nativeSteps.indexOf(joinsOf("appsnap")[0]!);
+  if (
+    appsnap.uses !== "./.github/actions/appsnap-helper" ||
+    appsnap.with?.["save-cache"] !== undefined ||
+    appsnap.background !== true ||
+    joinsOf("appsnap").length !== 1 ||
+    !(nativeSteps.indexOf(lookup) < nativeSteps.indexOf(appsnap)) ||
+    !(nativeSteps.indexOf(appsnap) < nativeSteps.indexOf(install!)) ||
+    !(verifyIndex < appsnapJoin && appsnapJoin < prepareIndex)
+  )
+    throw new Error("The read-only Swift helper restore must finish before staging.");
+  for (const os of ["mac", "linux", "win"])
+    for (const artifact_id of ["", "42"])
+      if (
+        evaluate(appsnap.if, {
+          inputs: { platform: os },
+          steps: { checkpoint_lookup: { outputs: { artifact_id } } },
+        }) !== (os === "mac" && artifact_id === "")
+      )
+        throw new Error(`Incorrect Swift helper restore for ${os} / ${artifact_id}.`);
+
   // The prepare phase overlaps the input waits, so it reads no signing input,
   // and packaging continues from it after both imports.
   const prepareJoinIndex = nativeSteps.indexOf(joinsOf("prepare_stage")[0]!);

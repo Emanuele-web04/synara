@@ -143,6 +143,12 @@ jobs:
           echo "DEVELOPER_DIR=$native_developer_dir" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$native_developer_dir" xcodebuild -version
 
+      - name: Restore the release Swift helper
+        id: appsnap
+        if: inputs.platform == 'mac' && steps.checkpoint_lookup.outputs.artifact_id == ''
+        background: true
+        uses: ./.github/actions/appsnap-helper
+
       # Source verifiers reuse shared runtime code even when packaging is restored.
       # Install locked dependencies without lifecycle scripts before reading a checkpoint.
       - name: Setup Bun
@@ -195,6 +201,9 @@ jobs:
 
       - name: Wait for Cua provisioning
         wait: cua
+
+      - name: Wait for the Swift helper cache
+        wait: appsnap
 
       # Stages everything the build reads besides the portable outputs, the
       # icon catalog and signing inputs (scripts/build-desktop-artifact.ts

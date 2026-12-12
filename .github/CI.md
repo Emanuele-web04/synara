@@ -128,7 +128,7 @@ Since then only `main` writes the large archives:
 | Chromium shell (108 MB)       | `bun.lock`                     | `chat-follow` on a push to `main`                                      |
 | Turbo outputs                 | Per commit, restored by prefix | Push to `main`, pruned to that build's tasks (`prune-turbo-cache.mjs`) |
 | Compiler transforms, per lane | Compiler fingerprint           | See [Pull request transform deltas](#pull-request-transform-deltas)    |
-| Release Cua, icon catalog     | Exact build key                | `cua-release-cache.yml` on `main`                                      |
+| Release Cua, icon, AppSnap    | Exact build key                | `cua-release-cache.yml` on `main`                                      |
 
 Every consumer restores. A pull request that changes install inputs installs
 fresh on each run; a missed Electron download costs about 1.7 s and a missed
@@ -278,7 +278,10 @@ In [run 48770029769](https://github.com/Emanuele-web04/synara/actions/runs/48770
 the Windows leg spent 147 s waiting for portable outputs, then 49 s installing
 production dependencies. The split lets those operations overlap. Compiling the AppSnap Swift helper beside the install instead was tried
 and removed: on the Intel runner it took 184 s there against 59 s in the
-prepare phase and moved the start of packaging by 8 s.
+prepare phase and moved the start of packaging by 8 s. The [December 11 rehearsal](https://github.com/Emanuele-web04/synara/actions/runs/48873067482)
+spent 70 s compiling that helper on Intel. The default-branch Cua producer
+now prepares it for each Mac architecture. Only an exact, verified cache hit
+replaces that compile. A miss keeps the serial build inside the stage.
 
 ### Startup smoke in the packaging job
 
