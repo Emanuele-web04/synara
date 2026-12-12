@@ -68,37 +68,31 @@ export const ORIGIN_SECTION_ORDER = [
   "agents",
   "project",
 ] as const;
+// One origin table for the whole surface, keyed by the contract's SkillRootOrigin
+// (packages/contracts/src/skills.ts). The provider column matches the server's
+// providerForOrigin in skillsInventory.ts, so factory skills report the Droid CLI.
+const ORIGIN_META: Readonly<Record<SkillRootOrigin, SkillOriginInfo>> = {
+  synara: { label: "Synara", provider: null },
+  codex: { label: PROVIDER_DISPLAY_NAMES.codex, provider: "codex" },
+  claude: { label: PROVIDER_DISPLAY_NAMES.claudeAgent, provider: "claudeAgent" },
+  cursor: { label: PROVIDER_DISPLAY_NAMES.cursor, provider: "cursor" },
+  grok: { label: PROVIDER_DISPLAY_NAMES.grok, provider: "grok" },
+  factory: { label: "Factory", provider: "droid" },
+  opencode: { label: PROVIDER_DISPLAY_NAMES.opencode, provider: "opencode" },
+  pi: { label: PROVIDER_DISPLAY_NAMES.pi, provider: "pi" },
+  devin: { label: PROVIDER_DISPLAY_NAMES.devin, provider: "devin" },
+  omp: { label: PROVIDER_DISPLAY_NAMES.omp, provider: "omp" },
+  agents: { label: "Shared (.agents)", provider: null },
+  claudePlugin: { label: "Claude plugins", provider: "claudeAgent" },
+  project: { label: "Project", provider: null },
+};
+
+/** Catalog scopes arrive as plain strings, so unknown values keep their raw label. */
 export function skillOriginInfo(scope: string | undefined): SkillOriginInfo {
-  switch (scope) {
-    case "synara":
-      return { label: "Synara", provider: null };
-    case "codex":
-      return { label: PROVIDER_DISPLAY_NAMES.codex, provider: "codex" };
-    case "claude":
-      return { label: PROVIDER_DISPLAY_NAMES.claudeAgent, provider: "claudeAgent" };
-    case "cursor":
-      return { label: PROVIDER_DISPLAY_NAMES.cursor, provider: "cursor" };
-    case "devin":
-      return { label: PROVIDER_DISPLAY_NAMES.devin, provider: "devin" };
-    case "antigravity":
-      return { label: PROVIDER_DISPLAY_NAMES.antigravity, provider: "antigravity" };
-    case "grok":
-      return { label: PROVIDER_DISPLAY_NAMES.grok, provider: "grok" };
-    case "droid":
-      return { label: PROVIDER_DISPLAY_NAMES.droid, provider: "droid" };
-    case "opencode":
-      return { label: PROVIDER_DISPLAY_NAMES.opencode, provider: "opencode" };
-    case "pi":
-      return { label: PROVIDER_DISPLAY_NAMES.pi, provider: "pi" };
-    case "omp":
-      return { label: PROVIDER_DISPLAY_NAMES.omp, provider: "omp" };
-    case "agents":
-      return { label: "Shared (.agents)", provider: null };
-    case "project":
-      return { label: "Project", provider: null };
-    default:
-      return { label: scope ?? "Personal", provider: null };
+  if (scope !== undefined && Object.hasOwn(ORIGIN_META, scope)) {
+    return ORIGIN_META[scope as SkillRootOrigin];
   }
+  return { label: scope ?? "Personal", provider: null };
 }
 
 export function providersForSkillOrigin(origin: string): ProviderKind[] {
@@ -329,34 +323,7 @@ export interface SkillIssueSummaryItem {
 }
 
 export function formatSkillOriginLabel(origin: SkillRootOrigin): string {
-  switch (origin) {
-    case "synara":
-      return "Synara";
-    case "codex":
-      return PROVIDER_DISPLAY_NAMES.codex;
-    case "claude":
-      return PROVIDER_DISPLAY_NAMES.claudeAgent;
-    case "cursor":
-      return PROVIDER_DISPLAY_NAMES.cursor;
-    case "grok":
-      return PROVIDER_DISPLAY_NAMES.grok;
-    case "factory":
-      return "Factory";
-    case "opencode":
-      return PROVIDER_DISPLAY_NAMES.opencode;
-    case "pi":
-      return PROVIDER_DISPLAY_NAMES.pi;
-    case "devin":
-      return PROVIDER_DISPLAY_NAMES.devin;
-    case "omp":
-      return PROVIDER_DISPLAY_NAMES.omp;
-    case "agents":
-      return "Shared (.agents)";
-    case "claudePlugin":
-      return "Claude plugins";
-    case "project":
-      return "Project";
-  }
+  return ORIGIN_META[origin].label;
 }
 
 export function formatSkillRootLabel(root: Pick<SkillRootStatus, "origin" | "scope">): string {
