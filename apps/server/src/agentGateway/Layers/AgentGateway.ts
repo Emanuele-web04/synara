@@ -182,6 +182,12 @@ const providerInstanceAvailability = (
 const AGENT_GATEWAY_INSTRUCTIONS =
   "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_open for Synara's shared in-app browser. Follow <synara_host_context>.";
 
+// The kill switch removes synara_run_code from the catalog, so the same
+// initialize payload must not name it: a session told to call it fails as
+// Unknown-tool on its first Synara call.
+const AGENT_GATEWAY_INSTRUCTIONS_WITHOUT_CODE_MODE =
+  "Synara tools are thread-scoped. Call each tool directly by name. Use browser_open for Synara's shared in-app browser. Follow <synara_host_context>.";
+
 function readThreadGoalArg(args: Record<string, unknown>): string {
   if (!("goal" in args)) {
     throw new ToolInputError(`Missing required argument "goal".`);
@@ -2004,6 +2010,9 @@ export const makeAgentGateway = Effect.gen(function* () {
         .map((tool) => tool.definition.name),
     );
 
+    // One read per transport: the catalog and the instructions it ships with
+    // must agree for the life of the session.
+    const agentCodeMode = isServerCodeModeEnabled();
     const handleMcpPost = makeAgentGatewayMcpTransport({
       credentials,
       snapshotQuery,
@@ -2040,8 +2049,10 @@ export const makeAgentGateway = Effect.gen(function* () {
       isComputerToolName: (toolName) =>
         computerToolNames.has(toolName) || isSynaraComputerToolFamilyName(toolName),
       computerControlCapability: COMPUTER_CONTROL_CAPABILITY,
-      instructions: AGENT_GATEWAY_INSTRUCTIONS,
-      agentCodeMode: isServerCodeModeEnabled(),
+      instructions: agentCodeMode
+        ? AGENT_GATEWAY_INSTRUCTIONS
+        : AGENT_GATEWAY_INSTRUCTIONS_WITHOUT_CODE_MODE,
+      agentCodeMode,
       requireThreadShell,
     });
 

@@ -2451,6 +2451,8 @@ describe("AgentGateway", () => {
       assert.isString(initResult.instructions);
       assert.isBelow(String(initResult.instructions).length, 200);
       assert.notInclude(String(initResult.instructions), "[Synara harness policy");
+      // Code Mode is on here, so the instructions may name the one tool it lists.
+      assert.include(String(initResult.instructions), "synara_run_code");
 
       const list = yield* harness.postRaw({
         authorizationHeader: "Bearer token-parent",
@@ -2636,6 +2638,24 @@ describe("AgentGateway", () => {
     const { gatewayLayer, makeHarness } = makeHarnessLayer(baseThreads);
     return Effect.gen(function* () {
       const harness = yield* makeHarness;
+      // The instructions must describe the catalog this host actually serves:
+      // naming synara_run_code here would make every first call Unknown-tool.
+      const init = yield* harness.postRaw({
+        authorizationHeader: "Bearer token-parent",
+        body: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18" },
+        },
+      });
+      const instructions = String(
+        (init.body as { result: { instructions?: unknown } }).result.instructions,
+      );
+      assert.notInclude(instructions, "synara_run_code");
+      assert.notInclude(instructions, "tools.find");
+      assert.include(instructions, "browser_open");
+
       const list = yield* harness.postRaw({
         authorizationHeader: "Bearer token-parent",
         body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
