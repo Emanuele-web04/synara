@@ -63,11 +63,3 @@ export async function unblockThreadFromClient(
     note: "User set aside the reviewed request without retrying it.",
   });
 }
-
-/** A click event must never be interpreted as a thread id. */
-export function resolveThreadUnblockTarget(
-  targetThreadId: unknown,
-  fallbackThreadId: ThreadId | null,
-): ThreadId | null {
-  return typeof targetThreadId === "string" ? (targetThreadId as ThreadId) : fallbackThreadId;
-}

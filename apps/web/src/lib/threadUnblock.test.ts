@@ -12,7 +12,6 @@ import {
   isProviderDeliveryReconciliationConflict,
   PROVIDER_DELIVERY_RECONCILIATION_CONFLICT_CODE,
   readThreadDelivery,
-  resolveThreadUnblockTarget,
   unblockThreadFromClient,
 } from "./threadUnblock";
 
@@ -120,23 +119,6 @@ describe("unblockThreadFromClient", () => {
       reconcileProviderDelivery: vi.fn().mockRejectedValue(new Error("Socket closed")),
     };
     await expect(unblockThreadFromClient(api, threadId, reviewed)).rejects.toThrow("Socket closed");
-  });
-});
-
-describe("resolveThreadUnblockTarget", () => {
-  it("keeps a real thread id target", () => {
-    expect(resolveThreadUnblockTarget(threadId, null)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(threadId, ThreadId.makeUnsafe("other"))).toBe(threadId);
-  });
-
-  it("falls back to the bound thread when a click event arrives instead", () => {
-    // A `() => void` prop wired straight into `onClick` delivers the DOM event
-    // as the first argument; it must never reach the server as a thread id.
-    const clickEventLike = { type: "click", nativeEvent: {}, target: {} };
-    expect(resolveThreadUnblockTarget(clickEventLike, threadId)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(clickEventLike, null)).toBeNull();
-    expect(resolveThreadUnblockTarget(undefined, threadId)).toBe(threadId);
-    expect(resolveThreadUnblockTarget(null, threadId)).toBe(threadId);
   });
 });
 
