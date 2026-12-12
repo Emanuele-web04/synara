@@ -29,13 +29,18 @@ function dismissButton(): HTMLButtonElement {
   return document.querySelector<HTMLButtonElement>('[data-slot="toast-close"]')!;
 }
 
-function addTimedToast(onClose: () => void) {
+const TIMED_TOAST_DATA = {
+  threadId: ThreadId.makeUnsafe("toast-thread"),
+  dismissAfterVisibleMs: 1_000,
+};
+
+function addTimedToast(onClose: () => void, pauseOnHover = false) {
   flushSync(() =>
     toastManager.add({
       title: "Thread notice",
       timeout: 0,
       onClose,
-      data: { threadId: ThreadId.makeUnsafe("toast-thread"), dismissAfterVisibleMs: 1_000 },
+      data: { ...TIMED_TOAST_DATA, pauseOnHover },
     }),
   );
 }
@@ -90,6 +95,33 @@ describe("toast focus and visible lifetime", () => {
     await vi.advanceTimersByTimeAsync(599);
     expect(onClose).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("holds the visible lifetime while the pointer is over the toast", async () => {
+    const onClose = vi.fn();
+    addTimedToast(onClose, true);
+    const toast = dismissButton().closest<HTMLElement>("[data-position]")!;
+    toast.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    host
+      .querySelector<HTMLButtonElement>('button[data-testid="outside"]')!
+      .dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    // A tap must not re-hold it: touch has no pointer to leave with.
+    toast.dispatchEvent(new PointerEvent("pointermove", { pointerType: "touch", bubbles: true }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps counting for a toast that did not ask to pause", async () => {
+    const onClose = vi.fn();
+    addTimedToast(onClose);
+    dismissButton().dispatchEvent(
+      new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(onClose).toHaveBeenCalledOnce();
   });
 

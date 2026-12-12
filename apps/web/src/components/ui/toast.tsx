@@ -65,6 +65,8 @@ type ThreadToastData = {
   threadId?: ThreadId | null;
   tooltipStyle?: boolean;
   dismissAfterVisibleMs?: number;
+  /** Hold the visible timer while the pointer rests over the toast. */
+  pauseOnHover?: boolean;
   /** Compact Undo toast for chat actions. Archive links to Settings; Done and snooze pass a message. */
   archiveUndo?: {
     onUndo: () => boolean | Promise<boolean>;
@@ -217,11 +219,13 @@ function ThreadToastVisibleAutoDismiss({
   // Read when the timer runs, not during render: `toast.ref` is a DOM ref.
   const readToastElement = useEffectEvent(() => toast.ref?.current);
   const onNoUndo = toast.data?.archiveUndo?.onNoUndo;
+  const pauseOnHover = toast.data?.pauseOnHover === true;
   useEffect(() => {
     if (!dismissAfterVisibleMs || dismissAfterVisibleMs <= 0) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
     let remainingMs = threadToastVisibleTimeoutRemainingMs.get(toastId) ?? dismissAfterVisibleMs;
+    let hovered = false;
     let startedAtMs: number | null = null;
     let timeoutId: number | null = null;
     let closed = false;
@@ -275,7 +279,7 @@ function ThreadToastVisibleAutoDismiss({
       // cleaned up by navigation or an in-flight Undo changing `paused`.
       if (disposed) return;
       const shouldRun = shouldRunVisibleToastAutoDismiss({
-        paused,
+        paused: paused || hovered,
         documentVisible: document.visibilityState === "visible",
         windowFocused: document.hasFocus(),
         toastFocused: toastHasFocus(),
@@ -290,6 +294,16 @@ function ThreadToastVisibleAutoDismiss({
       window.queueMicrotask(syncTimer);
     };
 
+    // The toast's element is not mounted when this effect first runs, so read it per event.
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const inside = readToastElement()?.contains(event.target as Node) ?? false;
+      if (inside === hovered) return;
+      hovered = inside;
+      syncTimer();
+    };
+    if (pauseOnHover) document.addEventListener("pointermove", onPointerMove);
+
     syncTimer();
     document.addEventListener("visibilitychange", syncTimer);
     document.addEventListener("focusin", syncTimerAfterFocusChange);
@@ -299,6 +313,7 @@ function ThreadToastVisibleAutoDismiss({
 
     return () => {
       disposed = true;
+      if (pauseOnHover) document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("visibilitychange", syncTimer);
       document.removeEventListener("focusin", syncTimerAfterFocusChange);
       document.removeEventListener("focusout", syncTimerAfterFocusChange);
@@ -307,7 +322,7 @@ function ThreadToastVisibleAutoDismiss({
       pause();
       clearTimer();
     };
-  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused]);
+  }, [dismissAfterVisibleMs, onNoUndo, toastId, paused, pauseOnHover]);
 
   return null;
 }
