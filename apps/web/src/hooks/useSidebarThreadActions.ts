@@ -906,6 +906,28 @@ export function useSidebarThreadActions(input: {
     [navigate, t],
   );
 
+  /**
+   * Restores an archived thread from the sidebar's Archived section. Unlike the undo
+   * toast this never navigates, and success is reported the same way Settings reports
+   * it, so both restore entry points read alike. The undo path owns the pending flag,
+   * cleanup cancellation, and restore errors.
+   */
+  const restoreArchivedThread = useCallback(
+    async (threadId: ThreadId): Promise<void> => {
+      const restored = await restoreArchivedThreadFromToast({
+        threadId,
+        returnToThreadOnUndo: false,
+      });
+      if (!restored) return;
+      toastManager.add({
+        type: "success",
+        title: t("settings:archived_threadRestored"),
+        description: t("settings:theThreadHasBeenMovedBackToTheSidebar"),
+      });
+    },
+    [restoreArchivedThreadFromToast, t],
+  );
+
   const showArchiveUndoToast = useCallback(
     (threadId: ThreadId, archiveSequence: number, options?: { returnToThreadOnUndo?: boolean }) => {
       toastManager.add({
@@ -1189,6 +1211,7 @@ export function useSidebarThreadActions(input: {
     archiveThread,
     archiveThreadWithUndo,
     confirmAndArchiveThread,
+    restoreArchivedThread,
     archiveAllThreadsInProject,
     deleteProjectThreads,
   } as const;

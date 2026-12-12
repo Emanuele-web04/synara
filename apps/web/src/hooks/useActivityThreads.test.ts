@@ -120,6 +120,9 @@ it("updates Home candidates when a repository thread becomes a hub member", () =
   expect(before.visibleNonGroupThreads).toEqual([worker, ordinary]);
   harness.summaries = new Map([[hubId, { memberThreadIds: [worker.id] }]]);
   const after = useActivityThreads({ hideAutomationRunThreads: true });
+  // The archived sidebar shelf uses this broad display list precisely because it
+  // still carries hub members after Activity partitions them away.
+  expect(after.displaySidebarThreads).toEqual([worker, ordinary]);
   expect(after.visibleNonGroupThreads).toEqual([ordinary]);
   expect(after.activityNonGroupThreads).toEqual([ordinary]);
   expect(after.groupThreads).toEqual([worker]);
