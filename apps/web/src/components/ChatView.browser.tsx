@@ -5589,6 +5589,13 @@ describe("ChatView transcript geometry (full app)", () => {
         >[0],
       ) => void,
       respondDelayMs = 50,
+      // When set, holds the server reaction until the returned promise settles instead of
+      // waiting respondDelayMs, so a test can release it at a known point.
+      respondAfter?: (
+        command: Parameters<
+          NonNullable<typeof window.nativeApi>["orchestration"]["dispatchCommand"]
+        >[0],
+      ) => Promise<void>,
     ) {
       const mounted = await mountChatView({
         viewport: DEFAULT_VIEWPORT,
@@ -5601,7 +5608,10 @@ describe("ChatView transcript geometry (full app)", () => {
       const dispatchCommand = vi.fn(
         async (command: Parameters<typeof api.orchestration.dispatchCommand>[0]) => {
           commands.push(command);
-          if (respond) setTimeout(() => respond(command), respondDelayMs);
+          if (respond) {
+            if (respondAfter) void respondAfter(command).then(() => respond(command));
+            else setTimeout(() => respond(command), respondDelayMs);
+          }
           return { sequence: fixture.snapshot.snapshotSequence };
         },
       );
@@ -6123,24 +6133,38 @@ describe("ChatView transcript geometry (full app)", () => {
       "checks plan follow-up handoffs before saving settings (%s)",
       async (outcome) => {
         const snapshot = createSnapshotWithSettledPlanAwaitingFollowUp();
-        const mounted = await mountWithCapturedCommands(snapshot, respondToHandoff(outcome));
+        // Hold the simulated server reply until the handoff is dispatched, so the wait below
+        // starts from a known point instead of racing the upload/provider-check chain.
+        const handoffDispatched = deferred<void>();
+        const serverReply = deferred<void>();
+        const mounted = await mountWithCapturedCommands(
+          snapshot,
+          respondToHandoff(outcome),
+          undefined,
+          async (command) => {
+            if (command.type === "thread.meta.update" && command.providerHandoff === true) {
+              handoffDispatched.resolve();
+            }
+            await serverReply.promise;
+          },
+        );
         try {
           useComposerDraftStore.getState().setModelSelectionAndSticky(THREAD_ID, {
             provider: "claudeAgent",
             model: "claude-sonnet-4-6",
           });
           await page.getByRole("button", { name: "Implement", exact: true }).click();
+          await handoffDispatched.promise;
+          serverReply.resolve();
           if (outcome === "blocked") {
             await expect.element(page.getByTestId("blocked-handoff-notice")).toBeVisible();
             expect(document.body.textContent ?? "").not.toContain("cannot switch to Claude yet.");
             expect(mounted.commands).toHaveLength(1);
           } else {
-            await vi.waitFor(
-              () =>
-                expect(
-                  mounted.commands.some((command) => command.type === "thread.turn.start"),
-                ).toBe(true),
-              { timeout: 8_000, interval: 16 },
+            await vi.waitFor(() =>
+              expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
+                true,
+              ),
             );
           }
           expect(mounted.commands[0]).toMatchObject({
@@ -6149,6 +6173,7 @@ describe("ChatView transcript geometry (full app)", () => {
             modelSelection: { provider: "claudeAgent" },
           });
         } finally {
+          serverReply.resolve();
           await mounted.cleanup();
         }
       },
@@ -6159,7 +6184,21 @@ describe("ChatView transcript geometry (full app)", () => {
       attachmentUploadBarrier = new Promise<void>((resolve) => {
         releaseUpload = resolve;
       });
-      const mounted = await mountWithCapturedCommands(undefined, respondToHandoff("completed"));
+      // Hold the simulated server reply until the handoff is dispatched, so the wait below
+      // starts after the upload reply and provider check instead of racing them.
+      const handoffDispatched = deferred<void>();
+      const serverReply = deferred<void>();
+      const mounted = await mountWithCapturedCommands(
+        undefined,
+        respondToHandoff("completed"),
+        undefined,
+        async (command) => {
+          if (command.type === "thread.meta.update" && command.providerHandoff === true) {
+            handoffDispatched.resolve();
+          }
+          await serverReply.promise;
+        },
+      );
       try {
         useComposerDraftStore.getState().addImage(
           THREAD_ID,
@@ -6191,12 +6230,12 @@ describe("ChatView transcript geometry (full app)", () => {
           ).toContain("5.5"),
         );
         releaseUpload();
-        await vi.waitFor(
-          () =>
-            expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
-              true,
-            ),
-          { timeout: 8_000, interval: 16 },
+        await handoffDispatched.promise;
+        serverReply.resolve();
+        await vi.waitFor(() =>
+          expect(mounted.commands.some((command) => command.type === "thread.turn.start")).toBe(
+            true,
+          ),
         );
         expect(
           mounted.commands.find(
@@ -6211,6 +6250,7 @@ describe("ChatView transcript geometry (full app)", () => {
         ).toMatchObject({ modelSelection: { provider: "claudeAgent" } });
       } finally {
         releaseUpload();
+        serverReply.resolve();
         attachmentUploadBarrier = null;
         await mounted.cleanup();
       }
@@ -12515,6 +12555,15 @@ describe("ChatView transcript geometry (full app)", () => {
       });
 
       await searchInput.fill("oth");
+      // The picker filters on a deferred copy of the query, so Enter would act on the stale
+      // unfiltered list until React commits the filtered one. Wait for that list first.
+      await vi.waitFor(() => {
+        const optionLabels = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-slot="combobox-item"]'),
+        ).map((item) => item.textContent?.trim());
+        expect(optionLabels[0]).toBe("other");
+        expect(optionLabels).not.toContain("project");
+      });
       await userEvent.keyboard("{ArrowDown}{Enter}");
 
       await vi.waitFor(() => {
