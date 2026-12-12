@@ -100,7 +100,7 @@ export interface WorkspaceNavigation {
     workspaceRoot: string;
     additionalFolders?: ReadonlyArray<string>;
     createIfMissing: boolean;
-  }): Promise<{ projectId: ProjectId; path: string }>;
+  }): Promise<{ projectId: ProjectId; path: string; created?: boolean }>;
   /** Present only when this host advertises GitHub provisioning. Credentials stay on that host. */
   cloneGitHubProject?(
     input: Pick<

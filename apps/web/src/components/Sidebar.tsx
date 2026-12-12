@@ -159,7 +159,6 @@ import { useTasksSurfaceEnabled } from "../tasksSurface";
 import {
   buildRailItemOrder,
   isRailItemAvailable,
-  buildRailSpacesSections,
   normalizeHiddenRailItems,
   normalizeRailItemOrder,
   railItemCanHide,
@@ -323,7 +322,7 @@ import {
 } from "./SidebarActivityView";
 import { DesktopUpdateRailButton } from "./DesktopUpdateRailButton";
 import { SidebarIconButton, sidebarIconButtonSlotClass } from "./SidebarIconButton";
-import { SidebarLeadingIcon } from "./SidebarLeadingIcon";
+import { useSpacesEnabled } from "../hooks/useSpacesEnabled";
 import { SidebarPrimaryAction } from "./SidebarPrimaryAction";
 import { SIDEBAR_PANEL_TITLE_CLASS_NAME, SidebarPanelTitle } from "./SidebarPanelTitle";
 import { SidebarMetaChipStack } from "./SidebarMetaChip";
@@ -629,7 +628,12 @@ import {
   SIDEBAR_CONTEXT_MENU_PANEL_CLASS_NAME,
   SidebarContextMenuIcon,
 } from "./sidebarContextMenuStyles";
-import { spaceDisplayIcon, spaceDisplayName, resolveActiveSpaceId } from "../lib/spaceGrouping";
+import {
+  spaceDisplayIcon,
+  spaceDisplayName,
+  resolveActiveSpaceId,
+  spaceKey,
+} from "../lib/spaceGrouping";
 import { isSidechatThread } from "@synara/shared/sidechatThread";
 import { t, useTranslation } from "~/i18n";
 
@@ -1541,11 +1545,16 @@ export default function Sidebar() {
   const projects = useStore((store) => store.projects);
   const spaces = useStore((store) => store.spaces);
   // Selection state only; the handlers and sync effects live in useSpacesController.
+  const spacesEnabled = useSpacesEnabled();
+  const showAllProjects = useSpacesUiStore((store) => store.allProjects);
+  const allProjects = !spacesEnabled || showAllProjects;
   const storedActiveSpaceId = useSpacesUiStore((store) => store.activeSpaceId);
   const pendingActiveSpaceId = useSpacesUiStore(
     (store) => store.pendingActiveSpace?.spaceId ?? null,
   );
-  const activeSpaceId = resolveActiveSpaceId(storedActiveSpaceId, spaces, pendingActiveSpaceId);
+  const activeSpaceId = allProjects
+    ? null
+    : resolveActiveSpaceId(storedActiveSpaceId, spaces, pendingActiveSpaceId);
   const threadsHydrated = useStore((store) => store.threadsHydrated);
   // Nav destinations live in the rail (portaled next to this panel) and the panel shows
   // Home or Spaces.
@@ -1584,7 +1593,9 @@ export default function Sidebar() {
     getActiveComposerSendThreadIds,
   );
   const temporaryThreadIds = useTemporaryThreadStore((store) => store.temporaryThreadIds);
-  const persistedPinnedProjectIds = usePinnedProjectsStore((store) => store.pinnedProjectIds);
+  const persistedPinnedProjectIds = usePinnedProjectsStore((store) =>
+    allProjects ? store.pinnedProjectIds : store.pinnedBySpace[spaceKey(activeSpaceId)],
+  );
   const pinProjectLocally = usePinnedProjectsStore((store) => store.pinProject);
   const unpinProject = usePinnedProjectsStore((store) => store.unpinProject);
   const prunePinnedProjects = usePinnedProjectsStore((store) => store.prunePinnedProjects);
@@ -1854,7 +1865,7 @@ export default function Sidebar() {
     window.addEventListener(OPEN_CREATE_PROJECT_EVENT, open);
     return () => window.removeEventListener(OPEN_CREATE_PROJECT_EVENT, open);
   }, [setCreateProjectDialogOpen]);
-  const [createProjectSpaceId, setCreateProjectSpaceId] = useState<SpaceId | null | undefined>();
+
   const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
   const [automationCreateOpen, setAutomationCreateOpen] = useState(false);
   // Match the dialog's previous panel-local lifetime when leaving Automations.
@@ -2311,7 +2322,7 @@ export default function Sidebar() {
     activeSplitView,
     appSettings,
     clearTerminalState,
-    filterThreadsToActiveSpace,
+    ...(!allProjects ? { filterThreadsToActiveSpace } : {}),
     handleNewChat,
     projectById,
     routeSplitViewId: routeSearch.splitViewId ?? null,
@@ -2336,16 +2347,19 @@ export default function Sidebar() {
   const snoozedSidebarThreads = useMemo(
     () =>
       buildActivityViewModel({
-        threads: filterSidebarThreadsBySpace({
-          threads: activityNonGroupSidebarThreads,
-          projectById,
-          spaceId: activeSpaceId,
-          paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
-        }),
+        threads: allProjects
+          ? activityNonGroupSidebarThreads
+          : filterSidebarThreadsBySpace({
+              threads: activityNonGroupSidebarThreads,
+              projectById,
+              spaceId: activeSpaceId,
+              paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
+            }),
         pinnedThreadIdSet,
       }).snoozed,
     [
       activeSpaceId,
+      allProjects,
       activityNonGroupSidebarThreads,
       chatWorkspaceRoot,
       groupsWorkspaceRoot,
@@ -2451,14 +2465,17 @@ export default function Sidebar() {
   // pinned lists on every render (hooks can't be conditional, but the inputs can be).
   const activeSpaceNonGroupSidebarTreeThreads = useMemo(
     () =>
-      filterSidebarThreadsBySpace({
-        threads: nonGroupSidebarTreeThreads,
-        projectById,
-        spaceId: activeSpaceId,
-        paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
-      }),
+      allProjects
+        ? nonGroupSidebarTreeThreads
+        : filterSidebarThreadsBySpace({
+            threads: nonGroupSidebarTreeThreads,
+            projectById,
+            spaceId: activeSpaceId,
+            paths: { homeDir, chatWorkspaceRoot, studioWorkspaceRoot, groupsWorkspaceRoot },
+          }),
     [
       activeSpaceId,
+      allProjects,
       chatWorkspaceRoot,
       groupsWorkspaceRoot,
       homeDir,
@@ -2578,6 +2595,13 @@ export default function Sidebar() {
     },
     [],
   );
+  const showProjectPinLimit = useCallback(() => {
+    toastManager.add({
+      type: "warning",
+      title: t("workspace:toast_projectPinLimitReached"),
+      description: t("workspace:youCanPinUpToProjects", { value0: MAX_PINNED_PROJECTS }),
+    });
+  }, [t]);
   const setProjectPinned = useCallback(
     async (projectId: ProjectId, isPinned: boolean) => {
       const api = readNativeApi();
@@ -2595,13 +2619,7 @@ export default function Sidebar() {
         const accepted = pinProjectLocally(projectId);
         if (!accepted) {
           clearOptimisticProjectPinned(projectId);
-          toastManager.add({
-            type: "warning",
-            title: t("workspace:toast_projectPinLimitReached"),
-            description: t("workspace:youCanPinUpToProjects", {
-              value0: MAX_PINNED_PROJECTS,
-            }),
-          });
+          showProjectPinLimit();
           return;
         }
       } else {
@@ -2637,11 +2655,45 @@ export default function Sidebar() {
       pinProjectLocally,
       setOptimisticProjectPinned,
       unpinProject,
-      t,
+      showProjectPinLimit,
     ],
+  );
+  const toggleScopedProjectPin = useCallback(
+    (target: { projectId: ProjectId } | { checkout: string }) => {
+      const local = usePinnedProjectsStore.getState();
+      const remote = useRemoteProjectSpacesStore.getState();
+      const localPins = local.pinnedBySpace[spaceKey(activeSpaceId)] ?? [];
+      const pinned =
+        "projectId" in target
+          ? localPins.includes(target.projectId)
+          : remote.pinnedSpaceByCheckout[target.checkout] === activeSpaceId;
+      if (!pinned) {
+        let count = localPins.length;
+        for (const session of workspaceSessions) {
+          const environmentId = session.host.executionScope.environmentId;
+          for (const project of session.summary?.projects ?? []) {
+            const key = checkoutKey({ environmentId, projectId: project.id });
+            if (remote.pinnedSpaceByCheckout[key] === activeSpaceId) count++;
+          }
+        }
+        if (count >= MAX_PINNED_PROJECTS) return showProjectPinLimit();
+      }
+      if ("projectId" in target) {
+        local.toggleSpaceProjectPin(activeSpaceId, target.projectId);
+      } else {
+        remote.togglePin(target.checkout, activeSpaceId);
+      }
+    },
+    [activeSpaceId, showProjectPinLimit, workspaceSessions],
   );
   const toggleProjectPinned = useCallback(
     (projectId: ProjectId) => {
+      if (!allProjects) {
+        const project = projectByIdRef.current.get(projectId);
+        if (!project || (project.spaceId ?? null) !== activeSpaceId) return;
+        toggleScopedProjectPin({ projectId });
+        return;
+      }
       const optimisticPinned = optimisticPinnedStateByProjectIdRef.current.get(projectId);
       const locallyPinned = usePinnedProjectsStore.getState().pinnedProjectIds.includes(projectId);
       const serverPinned = projectByIdRef.current.get(projectId)?.isPinned === true;
@@ -2660,7 +2712,7 @@ export default function Sidebar() {
         });
       });
     },
-    [setProjectPinned, t],
+    [activeSpaceId, allProjects, setProjectPinned, toggleScopedProjectPin, t],
   );
   useEffect(() => {
     if (optimisticPinnedStateByProjectId.size === 0) {
@@ -3219,8 +3271,11 @@ export default function Sidebar() {
   }, [setCreateProjectDialogOpen]);
 
   const activeSpaceProjects = useMemo(
-    () => ordinarySpaceProjects.filter((project) => (project.spaceId ?? null) === activeSpaceId),
-    [activeSpaceId, ordinarySpaceProjects],
+    () =>
+      allProjects
+        ? ordinarySpaceProjects
+        : ordinarySpaceProjects.filter((project) => (project.spaceId ?? null) === activeSpaceId),
+    [activeSpaceId, allProjects, ordinarySpaceProjects],
   );
   const currentProjectShortcutTargetId = useMemo(
     () => resolveCurrentProjectTargetId(activeSpaceProjects, focusedProjectId),
@@ -4555,8 +4610,7 @@ export default function Sidebar() {
     handleSelectSpace,
     handleSelectSpaceForIncomingProject,
     handleReorderSpaces,
-    handleRenameSpace,
-    handleRenameVoid,
+    handleSelectAllProjects,
     resetVoidSpace,
     handleDeleteSpace,
     handleMoveProjectToSpace,
@@ -4680,8 +4734,7 @@ export default function Sidebar() {
     ],
   );
 
-  // Tab index 0 is Void, then spaces in strip order — the same mapping the
-  // space.jump.N dispatch below uses, surfaced in each tab's tooltip.
+  // Keep numbered shortcuts in dropdown order.
   const jumpShortcutLabelForSpaceTab = useCallback(
     (tabIndex: number) => {
       const command = spaceJumpCommandForIndex(tabIndex);
@@ -4877,12 +4930,31 @@ export default function Sidebar() {
     }),
   );
   const projectCollisionDetection = useCallback<CollisionDetection>((args) => {
-    const pointerCollisions = pointerWithin(args);
+    // The portalled menu opens during a drag, after the initial measurement.
+    const point = args.pointerCoordinates;
+    if (point) {
+      const space = args.droppableContainers.find(({ id, node }) => {
+        if (!String(id).startsWith("space:")) return false;
+        const rect = node.current?.getBoundingClientRect();
+        return (
+          rect &&
+          point.x >= rect.left &&
+          point.x <= rect.right &&
+          point.y >= rect.top &&
+          point.y <= rect.bottom
+        );
+      });
+      if (space) return [{ id: space.id }];
+    }
+    const pointerCollisions = pointerWithin(args).filter(
+      ({ id }) => !String(id).startsWith("space:"),
+    );
     if (pointerCollisions.length > 0) {
       return pointerCollisions;
     }
 
-    return closestCorners(args);
+    // A near miss must never file a project into another space.
+    return closestCorners(args).filter((item) => !String(item.id).startsWith("space"));
   }, []);
 
   const handleProjectDragStart = useCallback(
@@ -5140,9 +5212,10 @@ export default function Sidebar() {
             ? section !== "studio"
             : section === undefined ||
               section === "studio" ||
-              (remoteProjectSpaces.get(
-                checkoutKey({ environmentId, projectId: thread.projectId }),
-              ) ?? null) !== activeSpaceId)
+              (!allProjects &&
+                (remoteProjectSpaces.get(
+                  checkoutKey({ environmentId, projectId: thread.projectId }),
+                ) ?? null) !== activeSpaceId))
         )
           return [];
         return [
@@ -5154,13 +5227,21 @@ export default function Sidebar() {
         ];
       });
     });
-  }, [activeSpaceId, isOnGroups, remoteProjectSpaces, workspaceSessions]);
+  }, [activeSpaceId, allProjects, isOnGroups, remoteProjectSpaces, workspaceSessions]);
   const localEnvironmentId = readExecutionContext()?.controller.environmentId ?? "local";
-  const [workspaceProjectOrder, setWorkspaceProjectOrder] = useLocalStorage(
+  const [globalProjectOrder, setGlobalProjectOrder] = useLocalStorage(
     executionKey("sidebar-project-order:v1"),
     [] as readonly string[],
     Schema.Array(Schema.String),
   );
+  const [spaceProjectOrders, setSpaceProjectOrders] = useLocalStorage(
+    executionKey("sidebar-space-project-orders:v1"),
+    {} as Readonly<Record<string, readonly string[]>>,
+    Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  );
+  const workspaceProjectOrder = allProjects
+    ? globalProjectOrder
+    : (spaceProjectOrders[spaceKey(activeSpaceId)] ?? globalProjectOrder);
   const [collapsedWorkspaceProjects, setCollapsedWorkspaceProjects] = useLocalStorage(
     executionKey("sidebar-collapsed-projects:v1"),
     [] as readonly string[],
@@ -5177,16 +5258,21 @@ export default function Sidebar() {
     () => remoteSidebarProjects(workspaceSessions, "projects", remoteProjectSpaces),
     [remoteProjectSpaces, workspaceSessions],
   );
+  const remoteSpacePins = useRemoteProjectSpacesStore((state) => state.pinnedSpaceByCheckout);
   const remoteProjectsBySpace = useMemo(() => {
     const projectsBySpace = new Map<SpaceId | null, WorkspaceProjectEntry[]>();
     for (const entry of remoteProjects) {
       const spaceId = remoteProjectSpaces.get(entry.key) ?? null;
+      const scoped = {
+        ...entry,
+        project: { ...entry.project, isPinned: remoteSpacePins[entry.key] === spaceId },
+      };
       const entries = projectsBySpace.get(spaceId);
-      if (entries) entries.push(entry);
-      else projectsBySpace.set(spaceId, [entry]);
+      if (entries) entries.push(scoped);
+      else projectsBySpace.set(spaceId, [scoped]);
     }
     return projectsBySpace;
-  }, [remoteProjects, remoteProjectSpaces]);
+  }, [remoteProjects, remoteProjectSpaces, remoteSpacePins]);
   const remoteGroupProjects = useMemo(
     () => remoteSidebarProjects(workspaceSessions, "studio"),
     [workspaceSessions],
@@ -5473,6 +5559,7 @@ export default function Sidebar() {
       completed: 1,
     };
     const activity = new Map<SpaceId | null, SpaceActivityTone>();
+    if (!spacesEnabled) return activity;
     for (const project of allStandardProjectsBase) {
       const status = resolveProjectStatusIndicator(
         (statusThreadsByProjectId.get(project.id) ?? []).map(resolveThreadStatusForSidebar),
@@ -5494,20 +5581,32 @@ export default function Sidebar() {
       }
     }
     return activity;
-  }, [allStandardProjectsBase, resolveThreadStatusForSidebar, statusThreadsByProjectId]);
+  }, [
+    spacesEnabled,
+    allStandardProjectsBase,
+    resolveThreadStatusForSidebar,
+    statusThreadsByProjectId,
+  ]);
   const standardProjectsBase = useMemo(
-    () => allStandardProjectsBase.filter((project) => (project.spaceId ?? null) === activeSpaceId),
-    [activeSpaceId, allStandardProjectsBase],
-  );
-  const pinnedProjectIds = useMemo(
     () =>
-      derivePinnedProjectIdsForSidebar({
-        projects: standardProjectsBase,
-        persistedPinnedProjectIds,
-        optimisticPinnedStateByProjectId,
-      }),
-    [optimisticPinnedStateByProjectId, persistedPinnedProjectIds, standardProjectsBase],
+      allProjects
+        ? allStandardProjectsBase
+        : allStandardProjectsBase.filter((project) => (project.spaceId ?? null) === activeSpaceId),
+    [activeSpaceId, allProjects, allStandardProjectsBase],
   );
+  const pinnedProjectIds = useMemo(() => {
+    if (!allProjects) return persistedPinnedProjectIds ?? [];
+    return derivePinnedProjectIdsForSidebar({
+      projects: standardProjectsBase,
+      persistedPinnedProjectIds: persistedPinnedProjectIds ?? [],
+      optimisticPinnedStateByProjectId,
+    });
+  }, [
+    allProjects,
+    optimisticPinnedStateByProjectId,
+    persistedPinnedProjectIds,
+    standardProjectsBase,
+  ]);
   const pinnedProjectIdSet = useMemo(() => new Set(pinnedProjectIds), [pinnedProjectIds]);
   const pinnedProjectAgentIdSet = useMemo(
     () => new Set(pinnedProjectAgentIds),
@@ -5526,7 +5625,7 @@ export default function Sidebar() {
           isPinned: pinnedProjectIdSet.has(project.id),
         })),
         threads: sidebarThreads,
-        remote: remoteProjectsBySpace.get(activeSpaceId) ?? [],
+        remote: allProjects ? remoteProjects : (remoteProjectsBySpace.get(activeSpaceId) ?? []),
         sortOrder: appSettings.sidebarProjectSortOrder,
         preferredOrder: workspaceProjectOrder,
       }),
@@ -5536,10 +5635,26 @@ export default function Sidebar() {
       pinnedProjectIdSet,
       sidebarThreads,
       activeSpaceId,
+      allProjects,
+      remoteProjects,
       remoteProjectsBySpace,
       appSettings.sidebarProjectSortOrder,
       workspaceProjectOrder,
     ],
+  );
+  const moveRemoteProject = useCallback(
+    (key: string, spaceId: SpaceId | null) => {
+      const entry = remoteProjects.find((item) => item.key === key);
+      if (!entry?.session || entry.project.section !== "projects") return;
+      useRemoteProjectSpacesStore.getState().assignSpace(
+        {
+          environmentId: entry.session.host.executionScope.environmentId,
+          projectId: entry.project.id,
+        },
+        spaceId,
+      );
+    },
+    [remoteProjects],
   );
   const handleProjectDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -5550,13 +5665,25 @@ export default function Sidebar() {
         event.active.id === event.over.id
       )
         return;
+      const destination = event.over.data.current?.spaceId;
+      if (spacesEnabled && destination !== undefined) {
+        const entry = workspaceProjects.find((item) => item.key === event.active.id);
+        if (!entry) return;
+        if (entry.session) moveRemoteProject(entry.key, destination);
+        else void handleMoveProjectToSpace(entry.project.id, destination);
+        return;
+      }
       const keys = workspaceProjects.map((entry) => entry.key);
       const from = keys.indexOf(String(event.active.id));
       const to = keys.indexOf(String(event.over.id));
       if (from < 0 || to < 0) return;
       const [key] = keys.splice(from, 1);
       keys.splice(to, 0, key!);
-      setWorkspaceProjectOrder(keys);
+      if (!allProjects) {
+        setSpaceProjectOrders((orders) => ({ ...orders, [spaceKey(activeSpaceId)]: keys }));
+        return;
+      }
+      setGlobalProjectOrder(keys);
       const source = workspaceProjects[from]!;
       const target = workspaceProjects[to]!;
       if (!source.session && !target.session) reorderProjects(source.project.id, target.project.id);
@@ -5564,8 +5691,14 @@ export default function Sidebar() {
     [
       appSettings.sidebarProjectSortOrder,
       workspaceProjects,
-      setWorkspaceProjectOrder,
+      allProjects,
+      activeSpaceId,
+      setSpaceProjectOrders,
+      setGlobalProjectOrder,
       reorderProjects,
+      spacesEnabled,
+      moveRemoteProject,
+      handleMoveProjectToSpace,
     ],
   );
   const toggleWorkspaceProject = (key: string) =>
@@ -5733,37 +5866,6 @@ export default function Sidebar() {
       ),
     [workspaceProjects, collapsedWorkspaceProjectKeys, projectById],
   );
-  // Rail layout Spaces panel: every ordinary project grouped by Space (level 1), and the
-  // drill-in project's rows (level 2). The drill-in always lists the project's threads,
-  // whatever its folder state in the Home tree, so it derives as expanded.
-  const railSpacesSections = useMemo(
-    () =>
-      buildRailSpacesSections(
-        {
-          items: [
-            ...allStandardProjectsBase.map((project) => ({ kind: "local" as const, project })),
-            ...remoteProjects.map((entry) => ({ kind: "remote" as const, entry })),
-          ],
-          spaces,
-          activeSpaceId,
-          spaceIdOf: (item) =>
-            item.kind === "local"
-              ? (item.project.spaceId ?? null)
-              : (remoteProjectSpaces.get(item.entry.key) ?? null),
-          voidSpace,
-        },
-        t,
-      ),
-    [
-      activeSpaceId,
-      allStandardProjectsBase,
-      remoteProjects,
-      remoteProjectSpaces,
-      spaces,
-      voidSpace,
-      t,
-    ],
-  );
   // Rail layout: Spaces and single projects the user added to the rail from its "…" menu.
   const railShortcuts = useMemo(
     () =>
@@ -5771,8 +5873,8 @@ export default function Sidebar() {
         keys: appSettings.railShortcuts,
         spaceIds: new Set(spaces.map((space) => space.id)),
         projectIds: new Set(allStandardProjectsBase.map((project) => project.id)),
-      }),
-    [allStandardProjectsBase, appSettings.railShortcuts, spaces],
+      }).filter((shortcut) => spacesEnabled || shortcut.kind !== "space"),
+    [allStandardProjectsBase, appSettings.railShortcuts, spaces, spacesEnabled],
   );
   const railSpacesProject =
     railSpacesProjectId !== null ? (projectById.get(railSpacesProjectId) ?? null) : null;
@@ -5827,10 +5929,14 @@ export default function Sidebar() {
     if (!shouldPrunePinnedThreads({ threadsHydrated })) {
       return;
     }
-    prunePinnedProjects(allStandardProjectsBase.map((project) => project.id));
+    prunePinnedProjects(
+      allStandardProjectsBase.map((project) => project.id),
+      projectById,
+    );
     prunePinnedProjectAgents(projects.map((project) => project.id));
   }, [
     allStandardProjectsBase,
+    projectById,
     projects,
     prunePinnedProjectAgents,
     prunePinnedProjects,
@@ -5929,7 +6035,11 @@ export default function Sidebar() {
   // SynMate owns the panel on its page: the mate list replaces the threads.
   const showRailMatesPanel = isOnMates;
   const showRailSpacesPanel =
-    railPanelView === "spaces" && !isOnGroups && !isOnSettings && !activityViewEnabled;
+    railPanelView === "spaces" &&
+    !!railSpacesProjectSidebarData &&
+    !isOnGroups &&
+    !isOnSettings &&
+    !activityViewEnabled;
   const workspaceProjectThreadData = useMemo(
     () =>
       new Map(
@@ -5995,20 +6105,8 @@ export default function Sidebar() {
       }
       return rows;
     }
-    if (showRailSpacesPanel) {
-      if (railSpacesProjectSidebarData) {
-        for (const entry of railSpacesProjectSidebarData.visibleEntries) add(entry.rowId, null);
-      } else {
-        for (const section of railSpacesSections) {
-          for (const item of section.items) {
-            if (item.kind !== "remote" || collapsedWorkspaceProjectKeys.has(item.entry.key))
-              continue;
-            for (const child of workspaceProjectThreadData.get(item.entry.key)?.visibleEntries ??
-              [])
-              add(child.row.thread.id, item.entry.session);
-          }
-        }
-      }
+    if (showRailSpacesPanel && railSpacesProjectSidebarData) {
+      for (const entry of railSpacesProjectSidebarData.visibleEntries) add(entry.rowId, null);
       return rows;
     }
     for (const entry of visiblePinnedEntries) add(entry.rowId, null);
@@ -6064,7 +6162,6 @@ export default function Sidebar() {
     workspaceActivity,
     showRailSpacesPanel,
     railSpacesProjectSidebarData,
-    railSpacesSections,
     visiblePinnedEntries,
     remotePinnedThreads,
     groupProjectSidebarDataById,
@@ -7032,7 +7129,7 @@ export default function Sidebar() {
               )}
               {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.attributes : {})}
               {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.listeners : {})}
-              {...(!isManualProjectSorting && spaces.length > 0
+              {...(spacesEnabled && !isManualProjectSorting && spaces.length > 0
                 ? {
                     // Native drag-to-file: drop the row on a space tab to move the
                     // project. Manual sort mode is excluded because dnd-kit owns the
@@ -7181,8 +7278,13 @@ export default function Sidebar() {
       <WorkspaceProjectItem
         entry={entry}
         threadRows={threadRows}
+        {...(!allProjects && entry.project.section === "projects"
+          ? {
+              onToggleSpacePin: () => toggleScopedProjectPin({ checkout: entry.key }),
+            }
+          : {})}
         spaceMenu={
-          entry.project.section === "projects" ? (
+          spacesEnabled && entry.project.section === "projects" ? (
             <MoveProjectToSpaceMenu
               spaceId={remoteProjectSpaces.get(entry.key) ?? null}
               spaces={spaces}
@@ -7216,46 +7318,7 @@ export default function Sidebar() {
     );
   }
 
-  // Rail layout Spaces panel, level 1 row: opens the project's drill-in on click and keeps
-  // the tree's project context menu.
-  function renderRailSpacesProjectRow(project: (typeof sortedProjects)[number]) {
-    const isProjectRunning = isSidebarProjectRunning(project.id);
-    return (
-      <SidebarMenuItem key={project.id}>
-        <SidebarMenuButton
-          size="sm"
-          className={cn(
-            SIDEBAR_HEADER_ROW_CLASS_NAME,
-            SIDEBAR_ROW_IDLE_TEXT_CLASS_NAME,
-            SIDEBAR_ROW_HOVER_CLASS_NAME,
-          )}
-          onClick={() => openRailSpacesProject(project.id)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            void handleProjectContextMenu(project.id, {
-              x: event.clientX,
-              y: event.clientY,
-            });
-          }}
-        >
-          <SidebarLeadingIcon size="sm" tone={SIDEBAR_ROW_LABEL_TEXT_CLASS_NAME}>
-            <ProjectSidebarIcon
-              cwd={project.cwd}
-              expanded={false}
-              appearance={project.appearance}
-            />
-          </SidebarLeadingIcon>
-          <span className={SIDEBAR_PROJECT_NAME_CLASS_NAME}>
-            {resolveSidebarProjectRowLabel(project)}
-          </span>
-          {isProjectRunning ? <ProjectRunIndicatorDot /> : null}
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    );
-  }
-
-  // Rail layout Spaces panel: level 1 lists every Space with its projects; level 2 is one
-  // project's threads, opened from level 1 without leaving the current route.
+  // Pinned project shortcuts still open their thread list directly.
   function renderRailSpacesPanel() {
     if (railSpacesProject && railSpacesProjectSidebarData) {
       return (
@@ -7263,10 +7326,13 @@ export default function Sidebar() {
           <div className="my-1 flex h-7 min-w-0 items-center gap-1.5 ps-1 pe-1.5">
             <SidebarIconButton
               icon={BackArrowIcon}
-              label={t("workspace:backToSpaces")}
-              tooltip={t("workspace:backToSpaces")}
+              label={t("workspace:backToProjects")}
+              tooltip={t("workspace:backToProjects")}
               tooltipSide="bottom"
-              onClick={closeRailSpacesProject}
+              onClick={() => {
+                closeRailSpacesProject();
+                selectRailPanelItem("home");
+              }}
             />
             <span className={SIDEBAR_PROJECT_NAME_CLASS_NAME}>
               {resolveSidebarProjectRowLabel(railSpacesProject)}
@@ -7293,50 +7359,7 @@ export default function Sidebar() {
         </SidebarGroup>
       );
     }
-    return (
-      <SidebarGroup className="px-1.5 py-1.5">
-        {threadsHydrated
-          ? railSpacesSections.map((section) => (
-              <div key={section.key}>
-                {renderListSectionHeader(
-                  section.name,
-                  <SidebarIconButton
-                    icon={AddPlusIcon}
-                    label={t("workspace:sections_addProject")}
-                    onClick={() => {
-                      setCreateProjectSpaceId(section.spaceId);
-                      setCreateProjectDialogOpen(true);
-                    }}
-                    tooltip={t("workspace:sections_addProject")}
-                    tooltipSide="right"
-                  />,
-                )}
-                {section.items.length > 0 ? (
-                  <SidebarMenu className="gap-0.5">
-                    {section.items.map((item) =>
-                      item.kind === "local" ? (
-                        renderRailSpacesProjectRow(item.project)
-                      ) : (
-                        <SidebarMenuItem key={item.entry.key}>
-                          {renderWorkspaceProject(item.entry, null)}
-                        </SidebarMenuItem>
-                      ),
-                    )}
-                  </SidebarMenu>
-                ) : (
-                  <SpaceEmptyState
-                    space={spaces.find((space) => space.id === section.spaceId) ?? null}
-                    hasProjectsElsewhere={allStandardProjectsBase.length > 0}
-                    onMoveProjects={() => {
-                      if (section.spaceId !== null) openSpaceProjectPicker(section.spaceId);
-                    }}
-                  />
-                )}
-              </div>
-            ))
-          : null}
-      </SidebarGroup>
-    );
+    return null;
   }
 
   const handleProjectTitleClick = useCallback(
@@ -7492,35 +7515,20 @@ export default function Sidebar() {
         });
         return;
       }
-      if (command === "space.previous" || command === "space.next") {
-        if (!isProjectsSidebarSurface({ isOnSettings, isOnGroups })) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const orderedSpaceIds: ReadonlyArray<SpaceId | null> = [
-          null,
-          ...spaces.map((space) => space.id),
-        ];
-        const currentIndex = Math.max(0, orderedSpaceIds.indexOf(activeSpaceId));
-        const offset = command === "space.previous" ? -1 : 1;
-        const nextIndex = (currentIndex + offset + orderedSpaceIds.length) % orderedSpaceIds.length;
-        handleSelectSpace(orderedSpaceIds[nextIndex] ?? null);
-        return;
-      }
       const spaceJumpIndex = spaceJumpIndexFromCommand(command ?? "");
-      if (spaceJumpIndex !== null) {
-        if (!isProjectsSidebarSurface({ isOnSettings, isOnGroups })) return;
-        // Index 0 is Void, then spaces in strip order — the chord addresses what you see.
-        const orderedSpaceIds: ReadonlyArray<SpaceId | null> = [
-          null,
-          ...spaces.map((space) => space.id),
-        ];
-        if (spaceJumpIndex >= orderedSpaceIds.length) return;
+      if (command === "space.previous" || command === "space.next" || spaceJumpIndex !== null) {
+        if (!spacesEnabled || !isProjectsSidebarSurface({ isOnSettings, isOnGroups })) return;
+        const count = spaces.length + 2;
+        const index = allProjects ? 0 : spaces.findIndex((space) => space.id === activeSpaceId) + 2;
+        const next =
+          spaceJumpIndex ?? (index + (command === "space.previous" ? -1 : 1) + count) % count;
+        if (next >= count) return;
         event.preventDefault();
         event.stopPropagation();
-        const targetSpaceId = orderedSpaceIds[spaceJumpIndex] ?? null;
-        if (targetSpaceId !== activeSpaceId) {
-          handleSelectSpace(targetSpaceId);
-        }
+        selectRailPanelItem("home");
+        setActivityViewEnabledSmoothly(false);
+        if (next === 0) handleSelectAllProjects();
+        else handleSelectSpace(spaces[next - 2]?.id ?? null);
         return;
       }
       const jumpIndex = threadJumpIndexFromCommand(command ?? "");
@@ -7606,6 +7614,10 @@ export default function Sidebar() {
     activeSidebarThreadId,
     visualActiveSidebarThreadId,
     activeSpaceId,
+    allProjects,
+    spacesEnabled,
+    handleSelectAllProjects,
+    selectRailPanelItem,
     activityViewEnabled,
     handleSelectSpace,
     handleSidebarViewChange,
@@ -7760,17 +7772,28 @@ export default function Sidebar() {
         appearance: project.appearance ?? null,
         cwd: project.cwd,
         // Containers (Chats, Groups) are reachable from every Space, so they search as "Global".
-        spaceName: isOrdinarySpaceProject(project, {
-          homeDir,
-          chatWorkspaceRoot,
-          studioWorkspaceRoot,
-        })
-          ? spaceDisplayName(project.spaceId, spaces, voidSpace, t)
-          : "Global",
+        spaceName: !spacesEnabled
+          ? ""
+          : isOrdinarySpaceProject(project, {
+                homeDir,
+                chatWorkspaceRoot,
+                studioWorkspaceRoot,
+              })
+            ? spaceDisplayName(project.spaceId, spaces, voidSpace, t)
+            : "Global",
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
       })),
-    [chatWorkspaceRoot, homeDir, projects, spaces, studioWorkspaceRoot, voidSpace, t],
+    [
+      chatWorkspaceRoot,
+      homeDir,
+      projects,
+      spaces,
+      spacesEnabled,
+      studioWorkspaceRoot,
+      voidSpace,
+      t,
+    ],
   );
   const searchPaletteActions = useMemo<SidebarSearchAction[]>(
     () => [
@@ -7839,8 +7862,17 @@ export default function Sidebar() {
       },
       // Space jumps ride the palette so keyboard users can reach any space by name
       // without learning the previous/next-space chords.
-      ...(spaces.length > 0
+      ...(spacesEnabled
         ? [
+            {
+              id: "switch-all-projects",
+              label: t("workspace:allProjects"),
+              description: t("workspace:showAllProjects"),
+              keywords: ["space", "switch", "all"],
+              requiresQuery: true,
+              run: () => handleSelectAllProjects(),
+              icon: FolderOpenIcon,
+            } satisfies SidebarSearchAction,
             {
               id: "switch-space-void",
               label: t("workspace:switchTo", { value0: voidSpace.name }),
@@ -7854,32 +7886,34 @@ export default function Sidebar() {
                 <SpaceIcon icon={voidSpace.icon} className={className} />
               ),
             } satisfies SidebarSearchAction,
+            ...spaces.map(
+              (space) =>
+                ({
+                  id: `switch-space-${space.id}`,
+                  label: t("workspace:switchTo", { value0: space.name }),
+                  description: t("workspace:jumpToThisSpaceAndRestoreItsLastContext"),
+                  keywords: ["space", "switch", space.name],
+                  requiresQuery: true,
+                  run: () => handleSelectSpace(space.id),
+                  icon: ({ className }: { className?: string }) => (
+                    <SpaceIcon icon={space.icon} className={className} />
+                  ),
+                }) satisfies SidebarSearchAction,
+            ),
+            {
+              id: "new-space",
+              label: t("workspace:newSpace"),
+              description: t("workspace:groupProjectsIntoAFocusedWorkContext"),
+              keywords: ["space", "create", "new", "group", "workspace"],
+              run: () => openSpaceCreator(),
+              icon: AddPlusIcon,
+            } satisfies SidebarSearchAction,
           ]
         : []),
-      ...spaces.map(
-        (space) =>
-          ({
-            id: `switch-space-${space.id}`,
-            label: t("workspace:switchTo", { value0: space.name }),
-            description: t("workspace:jumpToThisSpaceAndRestoreItsLastContext"),
-            keywords: ["space", "switch", space.name],
-            requiresQuery: true,
-            run: () => handleSelectSpace(space.id),
-            icon: ({ className }: { className?: string }) => (
-              <SpaceIcon icon={space.icon} className={className} />
-            ),
-          }) satisfies SidebarSearchAction,
-      ),
-      {
-        id: "new-space",
-        label: t("workspace:newSpace"),
-        description: t("workspace:groupProjectsIntoAFocusedWorkContext"),
-        keywords: ["space", "create", "new", "group", "workspace"],
-        run: () => openSpaceCreator(),
-        icon: AddPlusIcon,
-      },
     ],
     [
+      spacesEnabled,
+      handleSelectAllProjects,
       addProjectShortcutLabel,
       handleSelectSpace,
       handleStartAddProject,
@@ -8138,7 +8172,9 @@ export default function Sidebar() {
     activeItem: railActiveItem,
     activeSpaceId,
     spacesProjectId: railSpacesProjectId,
-    shortcuts: railShortcuts,
+    shortcuts: allProjects
+      ? railShortcuts.filter((shortcut) => shortcut.kind === "project")
+      : railShortcuts,
   });
   // Groups sits in the "…" menu and, when the user adds it from Customize, in the rail too.
   // The rail item keeps its stored id "studio" so saved rail orders stay valid.
@@ -8170,7 +8206,9 @@ export default function Sidebar() {
       return {
         ...base,
         badge: null,
-        active: railActiveItem === id && activeRailShortcutKey === null,
+        active:
+          (railActiveItem === id || (railActiveItem === "spaces" && id === "home")) &&
+          activeRailShortcutKey === null,
         onSelect: () => {
           // Home is the threads panel, so it keeps the Activity view the user chose;
           // only the Spaces drill-in replaces it.
@@ -8230,7 +8268,7 @@ export default function Sidebar() {
     hidden: hiddenRailItems,
     activeItem: railSlotActiveItem,
     ...railAvailability,
-  });
+  }).filter((id) => id !== "spaces");
   const railItems: AppRailItem[] = railVisibleItemIds.map(railItemFor);
   const searchPaletteNavigationActions: SidebarSearchAction[] = (
     ["inbox", "mates", "kanban", "studio", "automations"] as const
@@ -8305,7 +8343,8 @@ export default function Sidebar() {
             selectRailPanelItem("home");
             // Switching Space already lands on its last thread; the same Space only needs
             // the thread view back when another section is open.
-            if (shortcut.spaceId !== activeSpaceId) handleSelectSpace(shortcut.spaceId);
+            if (allProjects || shortcut.spaceId !== activeSpaceId)
+              handleSelectSpace(shortcut.spaceId);
             else if (!isOnThreadsSection) handleSidebarViewChange("threads");
           },
         },
@@ -8331,10 +8370,14 @@ export default function Sidebar() {
   });
   const railMoreMenu = (
     <AppRailMoreMenu
-      spaces={[null, ...spaces.map((space) => space.id)].map((spaceId) => ({
-        key: railSpaceShortcutKey(spaceId),
-        label: spaceDisplayName(spaceId, spaces, voidSpace, t),
-      }))}
+      spaces={
+        spacesEnabled
+          ? [null, ...spaces.map((space) => space.id)].map((spaceId) => ({
+              key: railSpaceShortcutKey(spaceId),
+              label: spaceDisplayName(spaceId, spaces, voidSpace, t),
+            }))
+          : []
+      }
       projects={allStandardProjectsBase.map((project) => ({
         key: railProjectShortcutKey(project.id),
         label: resolveSidebarProjectRowLabel(project),
@@ -8354,7 +8397,7 @@ export default function Sidebar() {
   // Customize rows: the rail popover lists the rail's own items (Groups only while its
   // section is enabled, Inbox only where it ships), then its Space/project shortcuts.
   const railCustomizeItems: SidebarCustomizeItem[] = railItemOrder
-    .filter((id) => isRailItemAvailable(id, railAvailability))
+    .filter((id) => id !== "spaces" && isRailItemAvailable(id, railAvailability))
     .map((id) => ({
       id,
       icon: railItemGlyphs(id).idle,
@@ -8727,78 +8770,83 @@ export default function Sidebar() {
                     renderRailSpacesPanel()
                   ) : (
                     <SidebarGroup className="px-1.5 py-1.5">
-                      <SpaceSwitcher
-                        spaces={spaces}
-                        activeSpaceId={activeSpaceId}
-                        activityBySpaceId={spaceActivityById}
-                        voidSpace={voidSpace}
-                        onSelect={handleSelectSpace}
-                        onCreate={() => openSpaceCreator()}
-                        onEdit={(space) => openSpaceEditor(space.id)}
-                        onDelete={(space) => void handleDeleteSpace(space.id)}
-                        onReorder={handleReorderSpaces}
-                        onRenameSpace={(space, name) => void handleRenameSpace(space, name)}
-                        onEditVoid={openVoidEditor}
-                        onRenameVoid={handleRenameVoid}
-                        onResetVoid={resetVoidSpace}
-                        onDropProject={(projectId, spaceId) =>
-                          void handleMoveProjectToSpace(projectId, spaceId)
-                        }
-                        jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
-                      />
                       {renderPinnedThreadsSection()}
-                      {renderListSectionHeader(
-                        t("workspace:sections_projects"),
-                        <>
-                          {workspaceProjects.length > 0 ? (
-                            <SidebarIconButton
-                              icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
-                              label={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              className="disabled:cursor-default disabled:opacity-45"
-                              onClick={handleToggleProjects}
-                              tooltip={
-                                allProjectsExpanded
-                                  ? focusedProjectId
-                                    ? t("workspace:collapseAllProjectsExceptTheActiveChatSProject")
-                                    : t("workspace:collapse_collapseAllProjects")
-                                  : t("workspace:collapse_expandAllProjects")
-                              }
-                              tooltipSide="bottom"
+                      <DndContext
+                        sensors={projectDnDSensors}
+                        collisionDetection={projectCollisionDetection}
+                        modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+                        onDragStart={handleProjectDragStart}
+                        onDragEnd={handleProjectDragEnd}
+                        onDragCancel={handleProjectDragCancel}
+                      >
+                        {spacesEnabled && (
+                          <SpaceSwitcher
+                            allProjects={allProjects}
+                            onSelectAllProjects={handleSelectAllProjects}
+                            onDropRemoteProject={moveRemoteProject}
+                            spaces={spaces}
+                            activeSpaceId={activeSpaceId}
+                            activityBySpaceId={spaceActivityById}
+                            voidSpace={voidSpace}
+                            onSelect={handleSelectSpace}
+                            onCreate={() => openSpaceCreator()}
+                            onEdit={(space) => openSpaceEditor(space.id)}
+                            onDelete={(space) => void handleDeleteSpace(space.id)}
+                            onReorder={handleReorderSpaces}
+                            onEditVoid={openVoidEditor}
+                            onResetVoid={resetVoidSpace}
+                            onDropProject={(projectId, spaceId) =>
+                              void handleMoveProjectToSpace(projectId, spaceId)
+                            }
+                            jumpShortcutLabelForTab={jumpShortcutLabelForSpaceTab}
+                          />
+                        )}
+                        {renderListSectionHeader(
+                          t("workspace:sections_projects"),
+                          <>
+                            {workspaceProjects.length > 0 ? (
+                              <SidebarIconButton
+                                icon={allProjectsExpanded ? CollapseAllIcon : ExpandAllIcon}
+                                label={
+                                  allProjectsExpanded
+                                    ? focusedProjectId
+                                      ? t("workspace:collapseAllProjectsExceptTheActiveProject")
+                                      : t("workspace:collapse_collapseAllProjects")
+                                    : t("workspace:collapse_expandAllProjects")
+                                }
+                                className="disabled:cursor-default disabled:opacity-45"
+                                onClick={handleToggleProjects}
+                                tooltip={
+                                  allProjectsExpanded
+                                    ? focusedProjectId
+                                      ? t(
+                                          "workspace:collapseAllProjectsExceptTheActiveChatSProject",
+                                        )
+                                      : t("workspace:collapse_collapseAllProjects")
+                                    : t("workspace:collapse_expandAllProjects")
+                                }
+                                tooltipSide="bottom"
+                              />
+                            ) : null}
+                            <ProjectSortMenu
+                              projectSortOrder={appSettings.sidebarProjectSortOrder}
+                              onProjectSortOrderChange={(sortOrder) => {
+                                updateSettings({ sidebarProjectSortOrder: sortOrder });
+                              }}
+                              {...threadSortMenuProps}
                             />
-                          ) : null}
-                          <ProjectSortMenu
-                            projectSortOrder={appSettings.sidebarProjectSortOrder}
-                            onProjectSortOrderChange={(sortOrder) => {
-                              updateSettings({ sidebarProjectSortOrder: sortOrder });
-                            }}
-                            {...threadSortMenuProps}
-                          />
-                          <SidebarIconButton
-                            icon={AddPlusIcon}
-                            label={t("workspace:sections_addProject")}
-                            onClick={handleStartAddProject}
-                            tooltip={t("workspace:sections_addProject")}
-                            tooltipSide="right"
-                          />
-                        </>,
-                        { revealOnHover: false },
-                      )}
+                            <SidebarIconButton
+                              icon={AddPlusIcon}
+                              label={t("workspace:sections_addProject")}
+                              onClick={handleStartAddProject}
+                              tooltip={t("workspace:sections_addProject")}
+                              tooltipSide="right"
+                            />
+                          </>,
+                          { revealOnHover: false },
+                        )}
 
-                      {isManualProjectSorting ? (
-                        <DndContext
-                          sensors={projectDnDSensors}
-                          collisionDetection={projectCollisionDetection}
-                          modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-                          onDragStart={handleProjectDragStart}
-                          onDragEnd={handleProjectDragEnd}
-                          onDragCancel={handleProjectDragCancel}
-                        >
+                        {isManualProjectSorting ? (
                           <SidebarMenu data-testid="workspace-project-list" className="gap-3">
                             <SortableContext
                               items={workspaceProjects.map((entry) => entry.key)}
@@ -8813,21 +8861,20 @@ export default function Sidebar() {
                               ))}
                             </SortableContext>
                           </SidebarMenu>
-                        </DndContext>
-                      ) : (
-                        <SidebarMenu
-                          data-testid="workspace-project-list"
-                          ref={attachProjectListAutoAnimateRef}
-                          className="gap-3"
-                        >
-                          {workspaceProjects.map((entry) => (
-                            <SidebarMenuItem key={entry.key} className="rounded-md">
-                              {renderWorkspaceProject(entry, null)}
-                            </SidebarMenuItem>
-                          ))}
-                        </SidebarMenu>
-                      )}
-
+                        ) : (
+                          <SidebarMenu
+                            data-testid="workspace-project-list"
+                            ref={attachProjectListAutoAnimateRef}
+                            className="gap-3"
+                          >
+                            {workspaceProjects.map((entry) => (
+                              <SidebarMenuItem key={entry.key} className="rounded-md">
+                                {renderWorkspaceProject(entry, null)}
+                              </SidebarMenuItem>
+                            ))}
+                          </SidebarMenu>
+                        )}
+                      </DndContext>
                       {projectEmptyState === "loading" && (
                         <div
                           className="space-y-2 px-2 pt-4"
@@ -8848,7 +8895,10 @@ export default function Sidebar() {
                       {projectEmptyState === "empty" && (
                         <SpaceEmptyState
                           space={activeSpace}
-                          hasProjectsElsewhere={allStandardProjectsBase.length > 0}
+                          hasProjectsElsewhere={
+                            !allProjects &&
+                            (allStandardProjectsBase.length > 0 || remoteProjects.length > 0)
+                          }
                           onMoveProjects={() => {
                             if (activeSpace) openSpaceProjectPicker(activeSpace.id);
                           }}
@@ -9032,17 +9082,15 @@ export default function Sidebar() {
         open={createProjectDialogOpen}
         githubProvisioningAvailable={githubProvisioningAvailable}
         spaces={spaces}
-        activeSpaceId={createProjectSpaceId === undefined ? activeSpaceId : createProjectSpaceId}
+        activeSpaceId={activeSpaceId}
+        spacesEnabled={spacesEnabled}
         defaultCloneParent={homeDir ?? "~"}
-        onOpenChange={(open) => {
-          setCreateProjectDialogOpen(open);
-          if (!open) setCreateProjectSpaceId(undefined);
-        }}
+        onOpenChange={setCreateProjectDialogOpen}
         onSubmit={handleCreateProjectSubmit}
       />
 
       <SpaceEditorDialog
-        open={spaceEditorOpen}
+        open={spacesEnabled && spaceEditorOpen}
         mode={spaceEditorMode}
         {...(spaceEditorInitialValue ? { initialValue: spaceEditorInitialValue } : {})}
         existingNames={spaceEditorExistingNames}
@@ -9053,7 +9101,7 @@ export default function Sidebar() {
       />
 
       <SpaceProjectPickerDialog
-        open={spaceProjectPickerTarget !== null}
+        open={spacesEnabled && spaceProjectPickerTarget !== null}
         targetSpace={spaceProjectPickerTarget}
         projects={allStandardProjectsBase}
         spaces={spaces}
@@ -9162,29 +9210,31 @@ export default function Sidebar() {
                   <span>{t("workspace:project_openDevServer")}</span>
                 </MenuItem>
               ) : null}
-              <MoveProjectToSpaceMenu
-                spaceId={projectContextMenuProject.spaceId ?? null}
-                spaces={spaces}
-                voidSpace={voidSpace}
-                onMove={(spaceId) =>
-                  void handleMoveProjectToSpace(projectContextMenuProject.id, spaceId)
-                }
-              >
-                <MenuSeparator />
-                <MenuItem
-                  className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
-                  onClick={() => {
-                    const projectId = projectContextMenuProject.id;
-                    handleCloseProjectContextMenu();
-                    openSpaceCreator(projectId);
-                  }}
+              {spacesEnabled && (
+                <MoveProjectToSpaceMenu
+                  spaceId={projectContextMenuProject.spaceId ?? null}
+                  spaces={spaces}
+                  voidSpace={voidSpace}
+                  onMove={(spaceId) =>
+                    void handleMoveProjectToSpace(projectContextMenuProject.id, spaceId)
+                  }
                 >
-                  <span className={PROJECT_CONTEXT_MENU_ICON_CLASS_NAME}>
-                    <AddPlusIcon />
-                  </span>
-                  <span>{t("workspace:newSpace2")}</span>
-                </MenuItem>
-              </MoveProjectToSpaceMenu>
+                  <MenuSeparator />
+                  <MenuItem
+                    className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}
+                    onClick={() => {
+                      const projectId = projectContextMenuProject.id;
+                      handleCloseProjectContextMenu();
+                      openSpaceCreator(projectId);
+                    }}
+                  >
+                    <span className={PROJECT_CONTEXT_MENU_ICON_CLASS_NAME}>
+                      <AddPlusIcon />
+                    </span>
+                    <span>{t("workspace:newSpace2")}</span>
+                  </MenuItem>
+                </MoveProjectToSpaceMenu>
+              )}
               <MenuSeparator />
               <MenuItem
                 className={PROJECT_CONTEXT_MENU_ITEM_CLASS_NAME}

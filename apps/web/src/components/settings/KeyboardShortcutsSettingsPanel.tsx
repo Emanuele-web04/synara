@@ -39,6 +39,7 @@ import {
 } from "~/settingsPanelStyles";
 import { SettingsCard, SettingsEmptyState } from "./SettingsPanelPrimitives";
 import { ShortcutRecorderDialog, type ShortcutRecorderTarget } from "./ShortcutRecorderDialog";
+import { useSpacesEnabled } from "~/hooks/useSpacesEnabled";
 import { useTranslation } from "~/i18n";
 
 // Stable empty reference while the server config query is still loading.
@@ -48,6 +49,7 @@ const EMPTY_KEYBINDINGS: ResolvedKeybindingsConfig = [];
 function useShortcutEditor() {
   const { t } = useTranslation();
 
+  const spacesEnabled = useSpacesEnabled();
   const serverConfigQuery = useQuery(serverConfigQueryOptions());
   const queryClient = useQueryClient();
   const source: ShortcutEditorSource = {
@@ -81,7 +83,9 @@ function useShortcutEditor() {
 
   return {
     source,
-    rows: buildShortcutEditorRows(source),
+    rows: buildShortcutEditorRows(source).filter(
+      (row) => spacesEnabled || !row.id.startsWith("space."),
+    ),
     isLoading: serverConfigQuery.data === undefined,
     applyEdits,
   };

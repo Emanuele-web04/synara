@@ -301,7 +301,7 @@
   "todaySTasks": "Today’s tasks",
   "unsentDraft": "Unsent draft:",
   "providerUpdates_failed": "Update failed",
-  "voidIsEmpty": "Void is empty",
+  "voidIsEmpty": "No unassigned projects",
   "worktreeHandoff_worktreeName": "Worktree name",
   "diagnosticID": "diagnostic ID",
   "hr": "{{amount}} hr",
