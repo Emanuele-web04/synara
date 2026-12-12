@@ -23,6 +23,7 @@ import type {
   SkillWriteInput,
   SkillWriteResult,
 } from "@synara/contracts";
+import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
 
 import { ensureNativeApi } from "~/nativeApi";
@@ -98,20 +99,6 @@ export function skillTargetFor(
   return { scope: "project", cwd, relativePath };
 }
 
-const SKILL_ERROR_MESSAGES = {
-  conflict: "This skill changed on disk. Reload it and try again.",
-  forbidden: "You do not have permission to change this skill.",
-  notFound: "That skill no longer exists.",
-  tooLarge: "That skill file is too large to load.",
-  invalid: "That skill file is not valid.",
-  fallback: "The skill change did not complete.",
-} as const;
-
-// Absolute paths can appear in server messages. Strip anything that looks like a
-// path (POSIX, Windows drive, home-relative) before showing the text to the user.
-const PATH_LIKE_PATTERN = /(?:[A-Za-z]:)?[\\/][^\s"'`]*|~[\\/][^\s"'`]*/gu;
-const MAX_FALLBACK_LENGTH = 160;
-
 function readErrorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
   const code = (error as { readonly code?: unknown }).code;
@@ -125,57 +112,64 @@ function readErrorMessage(error: unknown): string {
   return typeof message === "string" ? message : "";
 }
 
-function messageMatches(message: string, pattern: RegExp): boolean {
-  return pattern.test(message);
-}
+const SKILL_ERROR_FALLBACK = "The skill change did not complete.";
 
-function sanitizedFallback(message: string): string {
-  const stripped = message.replace(PATH_LIKE_PATTERN, " ").replace(/\s+/gu, " ").trim();
-  if (stripped.length === 0) return SKILL_ERROR_MESSAGES.fallback;
-  return stripped.length > MAX_FALLBACK_LENGTH
-    ? `${stripped.slice(0, MAX_FALLBACK_LENGTH - 1).trimEnd()}\u2026`
-    : stripped;
-}
+// Host codes arrive namespaced ("SKILL_CONFLICT"), so every entry is a suffix.
+const SKILL_ERROR_CODE_MESSAGES: ReadonlyArray<readonly [string, string]> = [
+  ["CONFLICT", "This skill changed on disk. Reload it and try again."],
+  ["FORBIDDEN", "You do not have permission to change this skill."],
+  ["PERMISSION_DENIED", "You do not have permission to change this skill."],
+  ["NOT_FOUND", "That skill no longer exists."],
+  ["MISSING", "That skill no longer exists."],
+  ["TOO_LARGE", "That skill file is too large to load."],
+  ["TOO_BIG", "That skill file is too large to load."],
+  ["INVALID", "That skill file is not valid."],
+];
+
+// An older host can answer with only a message, so the wording is matched too.
+const SKILL_ERROR_MESSAGE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /\bconflict\b|changed on disk|already exists/iu,
+    "This skill changed on disk. Reload it and try again.",
+  ],
+  [
+    /forbidden|permission|denied|read-only|not writable/iu,
+    "You do not have permission to change this skill.",
+  ],
+  [/not found|no such file|does not exist|missing/iu, "That skill no longer exists."],
+  [
+    /too large|too big|maximum size|exceeds (?:the )?size/iu,
+    "That skill file is too large to load.",
+  ],
+  [/invalid|not valid|malformed|frontmatter|parse/iu, "That skill file is not valid."],
+];
+
+// Absolute paths can appear in server messages. Strip anything that looks like a
+// path (POSIX, Windows drive, home-relative) before showing the text to the user.
+const PATH_LIKE_PATTERN = /(?:[A-Za-z]:)?[\\/][^\s"'`]*|~[\\/][^\s"'`]*/gu;
+const MAX_FALLBACK_LENGTH = 160;
 
 /**
- * Short user-facing text for a failed skill operation. Codes win over messages;
- * both forms are matched because an older host can answer with only a message.
- * Returned text never includes a server path.
+ * Short user-facing text for a failed skill operation. The skill-specific codes
+ * and wording live here; first-line/stack cleanup and the empty-message fallback
+ * come from the shared helper, so this never shows a server path or a stack frame.
  */
 export function skillMutationErrorMessage(error: unknown): string {
   const code = readErrorCode(error);
-  if (code) {
-    if (code.endsWith("CONFLICT")) return SKILL_ERROR_MESSAGES.conflict;
-    if (code.endsWith("FORBIDDEN") || code.endsWith("PERMISSION_DENIED")) {
-      return SKILL_ERROR_MESSAGES.forbidden;
-    }
-    if (code.endsWith("NOT_FOUND") || code.endsWith("MISSING")) {
-      return SKILL_ERROR_MESSAGES.notFound;
-    }
-    if (code.endsWith("TOO_LARGE") || code.endsWith("TOO_BIG")) {
-      return SKILL_ERROR_MESSAGES.tooLarge;
-    }
-    if (code.endsWith("INVALID")) return SKILL_ERROR_MESSAGES.invalid;
-  }
+  const byCode = code
+    ? SKILL_ERROR_CODE_MESSAGES.find(([suffix]) => code.endsWith(suffix))?.[1]
+    : undefined;
+  if (byCode) return byCode;
 
   const message = readErrorMessage(error);
-  if (messageMatches(message, /\bconflict\b|changed on disk|already exists/iu)) {
-    return SKILL_ERROR_MESSAGES.conflict;
-  }
-  if (messageMatches(message, /forbidden|permission|denied|read-only|not writable/iu)) {
-    return SKILL_ERROR_MESSAGES.forbidden;
-  }
-  if (messageMatches(message, /not found|no such file|does not exist|missing/iu)) {
-    return SKILL_ERROR_MESSAGES.notFound;
-  }
-  if (messageMatches(message, /too large|too big|maximum size|exceeds (?:the )?size/iu)) {
-    return SKILL_ERROR_MESSAGES.tooLarge;
-  }
-  if (messageMatches(message, /invalid|not valid|malformed|frontmatter|parse/iu)) {
-    return SKILL_ERROR_MESSAGES.invalid;
-  }
+  const byMessage = SKILL_ERROR_MESSAGE_PATTERNS.find(([pattern]) => pattern.test(message))?.[1];
+  if (byMessage) return byMessage;
 
-  return sanitizedFallback(message);
+  const withoutPaths = message.replace(PATH_LIKE_PATTERN, " ").replace(/\s+/gu, " ").trim();
+  const safe = sanitizeUserFacingErrorMessage(withoutPaths, SKILL_ERROR_FALLBACK);
+  return safe.length > MAX_FALLBACK_LENGTH
+    ? `${safe.slice(0, MAX_FALLBACK_LENGTH - 1).trimEnd()}\u2026`
+    : safe;
 }
 
 // Every helper below is a plain async function, not a hook: the skill UI owns its
@@ -189,41 +183,28 @@ export async function readSkill(
   return ensureNativeApi().skills.read(input);
 }
 
-export async function writeSkill(
-  queryClient: QueryClient,
-  input: SkillWriteInput,
-): Promise<SkillWriteResult> {
-  const result = await ensureNativeApi().skills.write(input);
-  await invalidateSkillsQueries(queryClient);
-  return result;
+function skillMutation<TInput, TResult>(
+  call: (input: TInput) => Promise<TResult>,
+): (queryClient: QueryClient, input: TInput) => Promise<TResult> {
+  return async (queryClient, input) => {
+    const result = await call(input);
+    await invalidateSkillsQueries(queryClient);
+    return result;
+  };
 }
 
-export async function createSkill(
-  queryClient: QueryClient,
-  input: SkillCreateInput,
-): Promise<SkillCreateResult> {
-  const result = await ensureNativeApi().skills.create(input);
-  await invalidateSkillsQueries(queryClient);
-  return result;
-}
-
-export async function deleteSkill(
-  queryClient: QueryClient,
-  input: SkillDeleteInput,
-): Promise<SkillDeleteResult> {
-  const result = await ensureNativeApi().skills.delete(input);
-  await invalidateSkillsQueries(queryClient);
-  return result;
-}
-
-export async function importSkill(
-  queryClient: QueryClient,
-  input: SkillImportInput,
-): Promise<SkillImportResult> {
-  const result = await ensureNativeApi().skills.import(input);
-  await invalidateSkillsQueries(queryClient);
-  return result;
-}
+export const writeSkill = skillMutation((input: SkillWriteInput) =>
+  ensureNativeApi().skills.write(input),
+);
+export const createSkill = skillMutation((input: SkillCreateInput) =>
+  ensureNativeApi().skills.create(input),
+);
+export const deleteSkill = skillMutation((input: SkillDeleteInput) =>
+  ensureNativeApi().skills.delete(input),
+);
+export const importSkill = skillMutation((input: SkillImportInput) =>
+  ensureNativeApi().skills.import(input),
+);
 
 export type {
   SkillCreateInput,
