@@ -11,6 +11,10 @@ export const BROWSER_EXTENSION_TOOL_NAMES = [
   "browser_ext_forward",
   "browser_ext_reload",
   "browser_ext_read",
+  "browser_ext_select",
+  "browser_ext_press",
+  "browser_ext_wait",
+  "browser_ext_drag",
   "browser_ext_click",
   "browser_ext_type",
   "browser_ext_screenshot",
@@ -19,6 +23,18 @@ export const BROWSER_EXTENSION_TOOL_NAMES = [
 ] as const;
 
 export type BrowserExtensionToolName = (typeof BROWSER_EXTENSION_TOOL_NAMES)[number];
+
+export const BROWSER_EXTENSION_KEYS = {
+  Enter: 13,
+  Escape: 27,
+  Space: 32,
+  End: 35,
+  Home: 36,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+} as const;
 
 export function isBrowserExtensionToolName(value: unknown): value is BrowserExtensionToolName {
   return (

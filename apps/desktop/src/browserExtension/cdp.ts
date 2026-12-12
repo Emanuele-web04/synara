@@ -4,6 +4,9 @@
 //          debugger attachment, so it acts on the real page the user sees.
 // Layer: Desktop browser extension relay
 
+import { setTimeout as delay } from "node:timers/promises";
+import { BROWSER_EXTENSION_KEYS } from "@synara/shared/browserExtensionTools";
+
 import { base64url, randomBytes } from "./crypto.ts";
 import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
 
@@ -20,6 +23,20 @@ export interface PageElement {
   readonly name: string;
   readonly href?: string;
   readonly disabled?: boolean;
+  readonly options?: readonly {
+    readonly label: string;
+    readonly value: string;
+    readonly selected: boolean;
+    readonly disabled: boolean;
+  }[];
+  readonly optionsTruncated?: boolean;
+}
+
+export interface PageCondition {
+  readonly text: string | undefined;
+  readonly selector: string | undefined;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
 }
 
 export interface PageRead {
@@ -78,7 +95,7 @@ export async function evaluate<T>(
 
 // A named world survives repeated reads of a document. The page cannot edit its
 // refs or replace the DOM methods we use to resolve them.
-async function elementContext(link: CdpLink, tabId: number): Promise<number> {
+export async function elementContext(link: CdpLink, tabId: number): Promise<number> {
   const { frameTree } = await link.sendCdp<{ frameTree: { frame: { id: string } } }>(
     tabId,
     "Page.getFrameTree",
@@ -100,6 +117,8 @@ const ELEMENT_SCRIPT = `
     return rect.width > 0 && rect.height > 0 && style.visibility === "visible";
   };
   const disabled = (element) => element.matches(":disabled") || !!element.closest('[inert],[aria-disabled="true"]');
+  const protectedField = (element) => element.type === "password" || element.type === "file" ||
+    /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i.test(element.autocomplete);
   const name = (element) => {
     const labelledBy = element.getAttribute("aria-labelledby")?.split(/\\s+/)
       .map((id) => document.getElementById(id)?.textContent).join(" ").trim();
@@ -117,14 +136,20 @@ const ELEMENT_SCRIPT = `
     element.getAttribute("role"), element.getAttribute("name"), element.href, label]);
 `;
 
-const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
+const READ_SCRIPT = (textLimit: number, elementLimit: number, waitFor?: PageCondition) => `(() => {
   ${ELEMENT_SCRIPT}
+  const text = document.body?.innerText || "";
+  const expected = ${JSON.stringify(waitFor?.text ?? null)};
+  const required = ${JSON.stringify(waitFor?.selector ?? null)};
+  if (expected && !text.includes(expected)) return null;
+  if (required && !Array.from(document.querySelectorAll(required)).some(visible)) return null;
   // Keep a reverse lookup for this read only. DOM order never determines identity.
   const state = globalThis[key] ??= { ids: new WeakMap(), refs: new Map() };
   state.refs.clear();
   let counter = 0;
-  const selector = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=true]";
+  const selector = "a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[role=slider],[role=option],[role=treeitem],[role=gridcell],[draggable=true],[contenteditable=true]";
   const elements = [];
+  let remainingOptions = 100;
   let truncated = false;
   for (const element of document.querySelectorAll(selector)) {
     if (elements.length >= ${elementLimit}) { truncated = true; break; }
@@ -140,6 +165,16 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
     state.refs.set(ref, element);
     const tag = element.tagName.toLowerCase();
     const role = element.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : undefined);
+    const options = [];
+    if (tag === "select" && !protectedField(element)) {
+      for (const option of element.options) {
+        if (!remainingOptions || options.length === 50) break;
+        if (option.label.length > 120 || option.value.length > 120) continue;
+        remainingOptions--;
+        options.push({ label: option.label, value: option.value,
+          selected: option.selected, disabled: disabled(option) });
+      }
+    }
     elements.push({
       ref,
       tag,
@@ -147,10 +182,9 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
       name: label.slice(0, 120),
       ...(tag === "a" && element.href ? { href: element.href } : {}),
       ...(disabled(element) ? { disabled: true } : {}),
+      ...(tag === "select" && !protectedField(element) ? { options, optionsTruncated: options.length < element.options.length } : {}),
     });
   }
-  const body = document.body;
-  const text = body ? body.innerText || "" : "";
   return {
     url: location.href,
     title: document.title,
@@ -158,7 +192,6 @@ const READ_SCRIPT = (textLimit: number, elementLimit: number) => `(() => {
     textTruncated: text.length > ${textLimit},
     elements,
     elementsTruncated: truncated,
-    readyState: document.readyState,
   };
 })()`;
 
@@ -168,32 +201,41 @@ export async function readPage(
   options: {
     readonly textLimit?: number | undefined;
     readonly elementLimit?: number | undefined;
+    readonly waitFor?: PageCondition;
   } = {},
 ): Promise<PageRead> {
-  const value = await evaluate<{
-    url: string;
-    title: string;
-    text: string;
-    textTruncated: boolean;
-    elements: PageElement[];
-    elementsTruncated: boolean;
-  }>(
-    link,
-    tabId,
-    READ_SCRIPT(
-      options.textLimit ?? DEFAULT_READ_TEXT_LIMIT,
-      options.elementLimit ?? DEFAULT_READ_ELEMENT_LIMIT,
-    ),
-    { contextId: await elementContext(link, tabId) },
+  const { waitFor } = options;
+  const deadline = Date.now() + (waitFor?.timeoutMs ?? 0);
+  const script = READ_SCRIPT(
+    options.textLimit ?? DEFAULT_READ_TEXT_LIMIT,
+    options.elementLimit ?? DEFAULT_READ_ELEMENT_LIMIT,
+    waitFor,
   );
-  return {
-    url: value.url,
-    title: value.title,
-    text: value.text,
-    textTruncated: value.textTruncated,
-    elements: value.elements,
-    elementsTruncated: value.elementsTruncated,
-  };
+  // Only a matching read publishes refs. Never retry input while waiting for its result.
+  do {
+    try {
+      const page = await evaluate<PageRead | null>(link, tabId, script, {
+        contextId: await elementContext(link, tabId),
+      });
+      waitFor?.signal.throwIfAborted();
+      if (page) return page;
+      if (!waitFor) throw new Error("The browser did not return a page.");
+    } catch (error) {
+      if (
+        !waitFor ||
+        !(error instanceof Error) ||
+        !/Cannot find context|Execution context was destroyed|No frame for given id/i.test(
+          error.message,
+        )
+      )
+        throw error;
+    }
+    if (Date.now() >= deadline) break;
+    await delay(Math.min(150, deadline - Date.now()), undefined, { signal: waitFor.signal });
+  } while (Date.now() < deadline);
+  throw new Error(
+    "Timed out waiting for the page. Call browser_ext_read to check its current state.",
+  );
 }
 
 export async function currentPage(
@@ -213,7 +255,7 @@ interface ElementTarget {
   readonly text?: string | undefined;
 }
 
-const TARGET_SCRIPT = (target: ElementTarget) => `
+export const TARGET_SCRIPT = (target: ElementTarget) => `
   ${ELEMENT_SCRIPT}
   const target = ${JSON.stringify(target)};
   let element;
@@ -241,6 +283,158 @@ const TARGET_SCRIPT = (target: ElementTarget) => `
   if (disabled(element)) return { error: "element is disabled" };
 `;
 
+const HIT_SCRIPT = (target: ElementTarget, scroll: boolean) => `
+  ${TARGET_SCRIPT(target)}
+  if (${scroll}) element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const rect = element.getBoundingClientRect();
+  const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+  const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+  if (!element.contains(document.elementFromPoint(x, y))) return { error: "element is covered or outside the viewport" };
+`;
+
+export type ElementAction =
+  | { kind: "press"; key: string }
+  | { kind: "select"; value: string }
+  | { kind: "drag"; toRef: string };
+
+async function dispatchKey(
+  link: CdpLink,
+  release: CdpLink,
+  tabId: number,
+  code: keyof typeof BROWSER_EXTENSION_KEYS,
+): Promise<void> {
+  const key = code === "Space" ? " " : code;
+  const text = code === "Enter" ? "\r" : code === "Space" ? " " : "";
+  const event = { key, code, windowsVirtualKeyCode: BROWSER_EXTENSION_KEYS[code] };
+  await link.sendCdp(tabId, "Input.dispatchKeyEvent", {
+    ...event,
+    type: text ? "keyDown" : "rawKeyDown",
+    ...(text ? { text } : {}),
+  });
+  await release.sendCdp(tabId, "Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+}
+
+/** A single targeted input, never a shortcut or a key sent to whichever field has focus. */
+export async function actOnElement(
+  link: CdpLink,
+  release: CdpLink,
+  tabId: number,
+  ref: string,
+  action: ElementAction,
+): Promise<void> {
+  if (action.kind === "press" && !Object.hasOwn(BROWSER_EXTENSION_KEYS, action.key)) {
+    throw new Error("Unsupported key. Use a single listed key without modifiers.");
+  }
+  const contextId = await elementContext(link, tabId);
+  const run = async <T>(target: string, body: string, scroll = true) => {
+    const result = await evaluate<T & { error?: string }>(
+      link,
+      tabId,
+      `(() => {
+      ${HIT_SCRIPT({ ref: target }, scroll)}
+      if (protectedField(element)) return { error: "sensitive field. Call browser_ext_handoff." };
+      ${body}
+    })()`,
+      { contextId },
+    );
+    if (result.error) throw new Error(`Cannot ${action.kind}: ${result.error}`);
+    return result;
+  };
+  if (action.kind === "select") {
+    await run(
+      ref,
+      `
+      if (element.localName !== "select" || element.multiple) return { error: "use a single-choice dropdown" };
+      const wanted = ${JSON.stringify(action.value)};
+      const choices = Array.from(element.options).filter((item) => item.value === wanted || item.label === wanted);
+      if (choices.length !== 1) return { error: "no unique option. Check browser_ext_read for the available choices." };
+      const option = choices[0];
+      if (disabled(option) || option.closest("[hidden]") || getComputedStyle(option).display === "none")
+        return { error: "option is disabled or hidden" };
+      if (!option.selected) {
+        element.selectedIndex = option.index;
+        element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      return {};
+    `,
+    );
+    return;
+  }
+  if (action.kind === "press") {
+    await run(
+      ref,
+      `
+      element.focus();
+      return {};
+    `,
+    );
+    // A focus handler can replace the control or redirect focus before keydown.
+    await run(
+      ref,
+      `
+      if (element !== document.activeElement) return { error: "focus changed. Call browser_ext_read again." };
+      return {};
+    `,
+      false,
+    );
+    await dispatchKey(link, release, tabId, action.key as keyof typeof BROWSER_EXTENSION_KEYS);
+    return;
+  }
+
+  // Pointer drags stay in one viewport. Scrolling between endpoint checks can
+  // put an unrelated control under the pointer.
+  const point = (target: string) =>
+    run<{ x: number; y: number }>(
+      target,
+      `
+      if (element.closest("a[href],input,textarea,select,[contenteditable=true]"))
+        return { error: "use a pointer handle and a drop target" };
+      return { x, y };
+    `,
+      false,
+    );
+  const from = await point(ref);
+  const to = await point(action.toRef);
+  if (Math.hypot(to.x - from.x, to.y - from.y) < 5)
+    throw new Error("Choose separate drag endpoints to avoid a click.");
+  const mouse = (cdp: CdpLink, type: string, position: { x: number; y: number }, down: boolean) =>
+    cdp.sendCdp(tabId, "Input.dispatchMouseEvent", {
+      type,
+      ...position,
+      button: "left",
+      buttons: down ? 1 : 0,
+      clickCount: type === "mouseMoved" ? 0 : 1,
+    });
+  await mouse(link, "mouseMoved", from, false);
+  const verify = async (target: string, position: { x: number; y: number }) => {
+    const current = await point(target);
+    if (current.x !== position.x || current.y !== position.y)
+      throw new Error("Drag target moved. Call browser_ext_read again.");
+  };
+  await verify(ref, from);
+  await verify(action.toRef, to);
+  await mouse(link, "mousePressed", from, true);
+  let drop = false;
+  try {
+    for (let step = 1; step <= 5; step++) {
+      await mouse(
+        link,
+        "mouseMoved",
+        {
+          x: from.x + ((to.x - from.x) * step) / 5,
+          y: from.y + ((to.y - from.y) * step) / 5,
+        },
+        true,
+      );
+    }
+    await verify(action.toRef, to);
+    drop = true;
+  } finally {
+    await mouse(release, "mouseReleased", drop ? to : { x: -1, y: -1 }, false);
+  }
+}
+
 /** Dispatches a trusted mouse click at the element's centre. */
 export async function clickElement(
   link: CdpLink,
@@ -252,12 +446,7 @@ export async function clickElement(
     link,
     tabId,
     `(() => {
-      ${TARGET_SCRIPT(target)}
-      element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const rect = element.getBoundingClientRect();
-      const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
-      const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
-      if (!element.contains(document.elementFromPoint(x, y))) return { error: "element is covered" };
+      ${HIT_SCRIPT(target, true)}
       return { x, y };
     })()`,
     { contextId },
@@ -309,8 +498,7 @@ export async function typeInto(
   const contextId = await elementContext(link, tabId);
   const field = `
     ${TARGET_SCRIPT(target)}
-    const sensitive = /(?:^|\\s)(?:one-time-code|current-password|new-password|cc-\\S+)(?:\\s|$)/i;
-    if (element.type === "password" || sensitive.test(element.autocomplete)) {
+    if (protectedField(element)) {
       return { error: "sensitive field. Call browser_ext_handoff." };
     }
     const editable = element.isContentEditable || element.localName === "textarea" ||
@@ -350,16 +538,7 @@ export async function typeInto(
       throw new Error(
         `Text sent, Enter skipped: ${result.error}. Call browser_ext_read before continuing.`,
       );
-    for (const type of ["keyDown", "keyUp"]) {
-      await link.sendCdp(tabId, "Input.dispatchKeyEvent", {
-        type,
-        key: "Enter",
-        code: "Enter",
-        windowsVirtualKeyCode: 13,
-        nativeVirtualKeyCode: 13,
-        ...(type === "keyDown" ? { text: "\r" } : {}),
-      });
-    }
+    await dispatchKey(link, link, tabId, "Enter");
   }
   const page = await currentPage(link, tabId);
   return { ...page, value: result.value ?? "" };

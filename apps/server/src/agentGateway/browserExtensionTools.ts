@@ -18,6 +18,7 @@ import type { ToolContext, ToolEntry } from "./toolRuntime.ts";
 import type { GatewayToolError } from "./toolRuntime.ts";
 
 import {
+  BROWSER_EXTENSION_KEYS,
   BROWSER_EXTENSION_TOOL_NAMES,
   type BrowserExtensionToolName,
 } from "@synara/shared/browserExtensionTools";
@@ -46,6 +47,13 @@ const ACTIONS = BROWSER_EXTENSION_TOOL_NAMES.map((name) => name.slice("browser_e
   ", ",
 );
 
+const ACTION_TAB = {
+  type: "integer",
+  minimum: 1,
+  description: "Tab ID from browser_ext_status or browser_ext_open.",
+};
+const REF = { type: "string", description: "An element ref from browser_ext_read in this tab." };
+
 function navigationTool(title: string, needsUrl = false): ToolDoc {
   return {
     title,
@@ -53,11 +61,7 @@ function navigationTool(title: string, needsUrl = false): ToolDoc {
     inputSchema: {
       type: "object",
       properties: {
-        tabId: {
-          type: "integer",
-          minimum: 1,
-          description: "Tab ID from browser_ext_status or browser_ext_open.",
-        },
+        tabId: ACTION_TAB,
         ...(needsUrl
           ? { url: { type: "string", description: "An absolute HTTP or HTTPS address." } }
           : {}),
@@ -67,6 +71,21 @@ function navigationTool(title: string, needsUrl = false): ToolDoc {
     },
     openWorldHint: true,
     defaultTimeoutMs: 45_000,
+  };
+}
+
+function elementTool(title: string, description: string, extra: Record<string, unknown>): ToolDoc {
+  return {
+    title,
+    description: `${description} Read the tab again to verify the result. ${SHARED_GUIDANCE}`,
+    inputSchema: {
+      type: "object",
+      properties: { tabId: ACTION_TAB, ref: REF, ...extra },
+      required: ["tabId", "ref", ...Object.keys(extra)],
+      additionalProperties: false,
+    },
+    openWorldHint: true,
+    defaultTimeoutMs: 30_000,
   };
 }
 
@@ -102,7 +121,7 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
   browser_ext_reload: navigationTool("Reload the current page"),
   browser_ext_read: {
     title: "Read a page",
-    description: `Read the visible text and interactive elements of an agent tab. Each element carries a \`ref\` used by click and type. ${SHARED_GUIDANCE}`,
+    description: `Read visible text, controls, and dropdown options. Use each ref for click, type, select, press or drag. Read again after the page changes. ${SHARED_GUIDANCE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -115,6 +134,47 @@ const DOCS: Record<BrowserExtensionToolName, ToolDoc> = {
     readOnlyHint: true,
     defaultTimeoutMs: 30_000,
   },
+  browser_ext_select: elementTool(
+    "Choose an option",
+    "Select one enabled option from a native dropdown.",
+    {
+      value: {
+        type: "string",
+        description: "Exact option value or label. The match must be unique.",
+      },
+    },
+  ),
+  browser_ext_press: elementTool(
+    "Press a key",
+    "Focus the referenced control and press one key. No shortcuts.",
+    {
+      key: { type: "string", enum: Object.keys(BROWSER_EXTENSION_KEYS) },
+    },
+  ),
+  browser_ext_wait: {
+    title: "Wait for a page change",
+    description: `Wait for visible text or a visible CSS selector, then return a fresh browser_ext_read result. Supply exactly one condition. ${SHARED_GUIDANCE}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        tabId: ACTION_TAB,
+        text: { type: "string", description: "Case-sensitive text to find." },
+        selector: { type: "string", description: "CSS selector for a visible element." },
+        timeoutMs: { type: "integer", minimum: 100, maximum: 30_000, default: 10_000 },
+      },
+      required: ["tabId"],
+      additionalProperties: false,
+    },
+    readOnlyHint: true,
+    defaultTimeoutMs: 35_000,
+  },
+  browser_ext_drag: elementTool(
+    "Drag a control",
+    "Drag a pointer handle from ref to toRef. Both must be visible together in the same tab.",
+    {
+      toRef: { type: "string", description: "Destination ref from the same read." },
+    },
+  ),
   browser_ext_click: {
     title: "Click in the person's browser",
     description: `Click an element in an agent tab with a trusted mouse event. Name it by \`ref\` from browser_ext_read, by CSS \`selector\`, or by visible \`text\`. Destructive or irreversible site actions (pay, delete, send) need the person's confirmation first. ${SHARED_GUIDANCE}`,

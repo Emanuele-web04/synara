@@ -233,6 +233,67 @@ export class BrowserExtensionHost {
             },
             context,
           );
+        case "browser_ext_wait":
+        case "browser_ext_select":
+        case "browser_ext_press":
+        case "browser_ext_drag": {
+          const tabId = numberArgument(args, "tabId");
+          if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
+            throw new BrowserExtensionError("TabNotFound", "Name the existing tab to act on.");
+          }
+          const actionSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+          if (input.name === "browser_ext_wait") {
+            const text = stringArgument(args, "text");
+            const selector = stringArgument(args, "selector");
+            const timeoutMs =
+              args.timeoutMs === undefined ? 10_000 : numberArgument(args, "timeoutMs");
+            if (!!text === !!selector || !timeoutMs || timeoutMs < 100 || timeoutMs > 30_000) {
+              throw new BrowserExtensionError(
+                "BrowserActionFailed",
+                "Supply either text or a selector, and a timeout between 100 and 30000 ms.",
+                tabId,
+              );
+            }
+            return await controller.read(
+              { tabId, waitFor: { text, selector, timeoutMs, signal: actionSignal } },
+              context,
+            );
+          }
+          const ref = stringArgument(args, "ref");
+          if (!ref)
+            throw new BrowserExtensionError(
+              "BrowserActionFailed",
+              "Use a ref from browser_ext_read.",
+              tabId,
+            );
+          if (input.name === "browser_ext_select" && typeof args.value === "string") {
+            return await controller.act(
+              tabId,
+              ref,
+              { kind: "select", value: args.value },
+              context,
+              actionSignal,
+            );
+          }
+          if (input.name === "browser_ext_press" && typeof args.key === "string") {
+            return await controller.act(
+              tabId,
+              ref,
+              { kind: "press", key: args.key },
+              context,
+              actionSignal,
+            );
+          }
+          const toRef = stringArgument(args, "toRef");
+          if (input.name === "browser_ext_drag" && toRef && ref !== toRef) {
+            return await controller.act(tabId, ref, { kind: "drag", toRef }, context, actionSignal);
+          }
+          throw new BrowserExtensionError(
+            "BrowserActionFailed",
+            `Invalid arguments for ${input.name}.`,
+            tabId,
+          );
+        }
         case "browser_ext_click":
           return await controller.click(
             {

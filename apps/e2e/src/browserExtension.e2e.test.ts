@@ -67,11 +67,53 @@ const LOGIN = `<!doctype html>
   </main>
 </body></html>`;
 
+const CONTROL_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Controls</title></head>
+<body>
+  <select aria-label="Color" id="color">
+    <option value="red">Red</option>
+    <option value="blue">Blue</option>
+    <option value="gray" disabled>Gray</option>
+  </select>
+  <input aria-label="Search" id="query">
+  <input aria-label="Password" type="password">
+  <button id="handle">Move</button>
+  <button id="drop">Destination</button>
+  <span style="position:relative"><button>Covered</button><span style="position:absolute;inset:0"></span></span>
+  <p id="result">Waiting</p>
+  <output id="events"></output>
+  <script>
+    const events = document.getElementById("events");
+    const color = document.getElementById("color");
+    color.oninput = () => events.textContent += "input ";
+    color.onchange = () => events.textContent += "change-" + color.value + " ";
+    document.onkeydown = (event) => {
+      events.textContent += event.target.id + "-" + event.key + " ";
+      if (event.isTrusted && event.key === "Enter")
+        setTimeout(() => document.getElementById("result").textContent = "Ready", 250);
+    };
+    document.onkeyup = () => events.textContent += "up ";
+    document.getElementById("handle").onpointerdown = (event) => {
+      event.preventDefault();
+      events.textContent += "start ";
+    };
+    let moved = false;
+    document.onpointermove = (event) => { if (event.buttons === 1) moved = true; };
+    document.getElementById("drop").onpointerup = (event) => {
+      if (event.isTrusted && moved) events.textContent += "drop ";
+    };
+  </script>
+</body></html>`;
+
 function serve(): Promise<{ origin: string; close: () => Promise<void> }> {
+  const pages = new Map([
+    ["/account", ACCOUNT],
+    ["/login", LOGIN],
+    ["/controls", CONTROL_PAGE],
+  ]);
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const page =
-      url.pathname === "/account" ? ACCOUNT : url.pathname === "/login" ? LOGIN : FIXTURE;
+    const page = pages.get(url.pathname) ?? FIXTURE;
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(page);
   });
@@ -383,6 +425,76 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       await expect(
         call({ name: "browser_ext_read", arguments: { tabId: loginTabId } }),
       ).rejects.toThrow(/browser_ext_handoff/);
+
+      // The page records actual events, including any unintended repeats or blocked actions.
+      const controlTab = await call({
+        name: "browser_ext_open",
+        arguments: { url: `${site.origin}/controls` },
+      });
+      const act = (name: string, args: Record<string, unknown> = {}) =>
+        call({ name, arguments: { tabId: controlTab.tabId, ...args } });
+      const initial = await act("browser_ext_read");
+      const refFor = (name: string) =>
+        (initial.elements as Controls).find((item) => item.name === name)!.ref;
+      const color = refFor("Color");
+      expect(initial.elements).toContainEqual(
+        expect.objectContaining({
+          ref: color,
+          options: [
+            { label: "Red", value: "red", selected: true, disabled: false },
+            { label: "Blue", value: "blue", selected: false, disabled: false },
+            { label: "Gray", value: "gray", selected: false, disabled: true },
+          ],
+        }),
+      );
+      await expect(act("browser_ext_select", { ref: color, value: "gray" })).rejects.toThrow(
+        /disabled/i,
+      );
+      await act("browser_ext_select", { ref: color, value: "blue" });
+      const selected = await act("browser_ext_wait", {
+        selector: "#color:has(option:checked[value=blue])",
+      });
+      expect(selected.elements).toContainEqual(expect.objectContaining({ ref: color }));
+      const search = refFor("Search");
+      await expect(act("browser_ext_press", { ref: search, key: "Control+L" })).rejects.toThrow(
+        /key|shortcut/i,
+      );
+      await expect(
+        act("browser_ext_press", { ref: refFor("Password"), key: "Enter" }),
+      ).rejects.toThrow(/browser_ext_handoff/);
+      await act("browser_ext_press", { ref: search, key: "Enter" });
+      const ready = await act("browser_ext_wait", { text: "Ready", timeoutMs: 2_500 });
+      expect(String(ready.text)).toContain("Ready");
+      expect(ready.elements).toContainEqual(expect.objectContaining({ ref: search }));
+
+      const handle = refFor("Move");
+      await expect(
+        act("browser_ext_drag", { ref: handle, toRef: refFor("Covered") }),
+      ).rejects.toThrow(/covered/i);
+      await act("browser_ext_drag", { ref: handle, toRef: refFor("Destination") });
+      const controlsPage = context.pages().find((item) => item.url() === controlTab.url)!;
+      expect(await controlsPage.locator("#events").textContent()).toBe(
+        "input change-blue query-Enter up start drop ",
+      );
+      await expect(act("browser_ext_wait", { text: "Missing", timeoutMs: 500 })).rejects.toThrow(
+        /timed out|timeout/i,
+      );
+
+      const cancel = new AbortController();
+      const waiting = host.execute({
+        name: "browser_ext_wait",
+        arguments: { tabId: controlTab.tabId, text: "Missing", timeoutMs: 5_000 },
+        signal: cancel.signal,
+        threadId: THREAD,
+        timeoutMs: 10_000,
+      });
+      const timer = setTimeout(() => cancel.abort(), 100);
+      try {
+        await expect(waiting).rejects.toThrow(/abort|cancel/i);
+      } finally {
+        clearTimeout(timer);
+      }
+      await act("browser_ext_close");
 
       // 8. Outside a handoff, clicking into an agent-opened tab returns it to the person.
       const clickedOpen = await call({

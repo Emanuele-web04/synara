@@ -8,6 +8,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  type ElementAction,
+  type PageCondition,
+  actOnElement,
   captureScreenshot,
   clickElement,
   currentPage,
@@ -360,7 +363,7 @@ export class BrowserExtensionController {
     return location;
   }
 
-  private guardedCdp(link: ExtensionLink, signal?: AbortSignal): CdpLink {
+  private guardedCdp(link: ExtensionLink, signal?: AbortSignal, owner?: AgentTab): CdpLink {
     return {
       sendCdp: async <T>(
         tabId: number,
@@ -371,6 +374,13 @@ export class BrowserExtensionController {
         signal?.throwIfAborted();
         await this.assertCurrentTabSite(link, tabId);
         signal?.throwIfAborted();
+        if (owner && (this.tabs.get(tabId) !== owner || owner.paused || owner.detached)) {
+          throw new BrowserExtensionError(
+            "TabNotOwned",
+            "This tab is no longer under agent control.",
+            tabId,
+          );
+        }
         return await link.sendCdp<T>(tabId, method, params, timeoutMs);
       },
     };
@@ -512,15 +522,19 @@ export class BrowserExtensionController {
       readonly tabId?: number | undefined;
       readonly textLimit?: number | undefined;
       readonly elementLimit?: number | undefined;
+      readonly waitFor?: PageCondition;
     },
     context: BrowserExtensionContext,
   ): Promise<TabSummary & PageRead> {
     const tab = this.ownedTab(input.tabId, context);
     const link = this.link(tab.profileId);
     await this.ensureAttached(link, tab);
-    const page = await readPage(this.guardedCdp(link), tab.tabId, {
-      textLimit: input.textLimit,
-      elementLimit: input.elementLimit,
+    const page = await readPage(
+      this.guardedCdp(link, input.waitFor?.signal, tab),
+      tab.tabId,
+      input,
+    ).catch((error: unknown) => {
+      throw toBrowserActionError(error, tab.tabId);
     });
     this.touch(tab, context);
     tab.url = page.url;
@@ -647,6 +661,28 @@ export class BrowserExtensionController {
       urlChanged,
       loading: Boolean(location.pendingUrl || (page.readyState && page.readyState !== "complete")),
     };
+  }
+
+  async act(
+    tabId: number,
+    ref: string,
+    action: ElementAction,
+    context: BrowserExtensionContext,
+    signal: AbortSignal,
+  ): Promise<ActionResult> {
+    const tab = this.ownedTab(tabId, context);
+    const link = this.link(tab.profileId);
+    signal.throwIfAborted();
+    await this.ensureAttached(link, tab);
+    const cdp = this.guardedCdp(link, signal, tab);
+    // A cancelled gesture must still release a pressed key or button on the same owned tab.
+    const release = this.guardedCdp(link, undefined, tab);
+    try {
+      await actOnElement(cdp, release, tabId, ref, action);
+      return await this.actionResult(link, tab, context, await currentPage(cdp, tabId), signal);
+    } catch (error) {
+      throw toBrowserActionError(error, tabId);
+    }
   }
 
   async click(
