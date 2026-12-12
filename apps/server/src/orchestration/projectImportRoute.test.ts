@@ -455,6 +455,98 @@ describe("project import routes", () => {
     );
   });
 
+  it.each(["pi", "opencode", "opencode-legacy"] as const)(
+    "imports only visible text and follows the same %s export",
+    async (format) => {
+      const { root } = await workspace();
+      const provider = format === "pi" ? "pi" : "opencode";
+      const dir = path.join(
+        path.dirname(root),
+        "server-state",
+        "project-import",
+        provider,
+        provider,
+      );
+      await mkdir(dir, { recursive: true });
+      const time = { created: Date.parse(CREATED_AT) };
+      const answer = [
+        { type: "reasoning", text: "private" },
+        { type: "text", text: "reply" },
+        { type: "tool", text: "private" },
+      ];
+      const write = (id: string, extend = false) => {
+        const extra = extend ? ["more"] : [];
+        if (format === "pi") {
+          const message = (id: string, parentId: string, role: string, content: unknown) => ({
+            type: "message",
+            id,
+            parentId,
+            message: { role, content },
+          });
+          const entries = [
+            { type: "session", version: 3, id, cwd: root },
+            { type: "model_change", id: "a", parentId: null, provider: "test", modelId: "model" },
+            message("b", "a", "user", "hello"),
+            message("c", "b", "assistant", "abandoned branch"),
+            message("d", "b", "assistant", answer),
+            ...extra.map((text) => message("e", "d", "user", text)),
+          ];
+          return writeFile(
+            path.join(dir, "sample.jsonl"),
+            entries.map((e) => JSON.stringify({ ...e, timestamp: CREATED_AT })).join("\n"),
+          );
+        }
+        const data =
+          format === "opencode"
+            ? {
+                info: { id, location: { directory: root } },
+                messages: [
+                  { type: "user", text: "hello", time },
+                  { type: "synthetic", text: "private", time },
+                  { type: "assistant", content: answer, time },
+                  ...extra.map((text) => ({ type: "user", text, time })),
+                ],
+              }
+            : {
+                info: { id, directory: root },
+                messages: [
+                  {
+                    info: { role: "user", time },
+                    parts: [
+                      { type: "text", synthetic: true, text: "private" },
+                      { type: "text", text: "hello" },
+                    ],
+                  },
+                  { info: { role: "assistant", time }, parts: answer },
+                  ...extra.map((text) => ({
+                    info: { role: "user", time },
+                    parts: [{ type: "text", text }],
+                  })),
+                ],
+              };
+        return writeFile(path.join(dir, "sample.json"), JSON.stringify(data));
+      };
+      await write("original");
+      const test = harness({
+        root,
+        providers: [provider],
+        useProviderStore: true,
+        sync: true,
+        accounts: [{ instanceId: provider, provider, catalog: nativeCatalog(root, provider) }],
+      });
+      const result = await Effect.runPromise(test.importProject(await test.request(provider)));
+      if (provider === "pi") expect(test.threads[0]?.modelSelection?.model).toBe("test/model");
+      const contents = () => test.importedMessages.get(result.threadId!)?.map((m) => m.text);
+      expect(contents()).toEqual(["hello", "reply"]);
+      await write("replaced", true);
+      await Effect.runPromise(test.syncTranscripts());
+      expect(contents()).toEqual(["hello", "reply"]);
+      await write("original", true);
+      await Effect.runPromise(test.restart().syncTranscripts());
+      expect(contents()).toEqual(["hello", "reply", "more"]);
+    },
+  );
+
   it.each(["opencode", "cursor", "antigravity", "grok", "droid", "pi", "omp"] as const)(
     "imports and follows %s transcript files without touching the runtime",
     async (provider) => {

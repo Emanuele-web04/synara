@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import {
   IsoDateTime,
   MessageId,
@@ -29,12 +29,106 @@ const decode = Schema.decodeUnknownSync(
   }),
 );
 
+// Only visible text crosses the import boundary. Never carry tool results,
+// reasoning, provider metadata or synthetic prompts into another conversation.
+function visibleText(parts: unknown): string {
+  if (typeof parts === "string") return parts;
+  if (!Array.isArray(parts)) throw new Error();
+  return parts
+    .filter(Predicate.isObject)
+    .filter((p) => p.type === "text" && !p.synthetic && !p.ignored && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("\n");
+}
+
+function openCodeExport(input: unknown) {
+  if (!Predicate.isObject(input) || !Predicate.isObject(input.info)) return { data: decode(input) };
+  const { info, messages } = input;
+  const cwd = Predicate.isObject(info.location) ? info.location.directory : info.directory;
+  if (
+    typeof info.id !== "string" ||
+    !info.id ||
+    info.id.length > 256 ||
+    !Array.isArray(messages) ||
+    info.revert ||
+    typeof cwd !== "string" ||
+    cwd.includes("[redacted:session-directory:")
+  )
+    throw new Error();
+  const rows = [];
+  for (const item of messages) {
+    if (!Predicate.isObject(item) || item.type === "location-switched") throw new Error();
+    // Earlier exports used nested message info and parts.
+    const legacy = Predicate.isObject(item.info) ? item.info : undefined;
+    const role = legacy ? legacy.role : item.type;
+    if (role !== "user" && role !== "assistant") continue;
+    const time = (legacy ?? item).time;
+    if (!Predicate.isObject(time) || typeof time.created !== "number") throw new Error();
+    const text = visibleText(legacy ? item.parts : role === "user" ? item.text : item.content);
+    if (text.trim()) rows.push({ role, text, createdAt: new Date(time.created).toISOString() });
+  }
+  return { session: info.id, data: decode({ cwd, title: info.title ?? "", messages: rows }) };
+}
+
+function piExport(source: string) {
+  const entries = new Map<string, Record<string, unknown>>();
+  const [first, ...lines] = source.trim().split("\n");
+  const header: unknown = JSON.parse(first!);
+  if (
+    !Predicate.isObject(header) ||
+    header.type !== "session" ||
+    header.version !== 3 ||
+    typeof header.id !== "string" ||
+    !header.id ||
+    header.id.length > 256
+  )
+    throw new Error();
+  let leaf: Record<string, unknown> | undefined;
+  for (const line of lines) {
+    const entry: unknown = JSON.parse(line);
+    if (
+      !Predicate.isObject(entry) ||
+      typeof entry.id !== "string" ||
+      entries.has(entry.id) ||
+      (entry.parentId !== null &&
+        (typeof entry.parentId !== "string" || !entries.has(entry.parentId)))
+    )
+      throw new Error();
+    entries.set(entry.id, entry);
+    leaf = entry;
+  }
+  // Pi JSONL is a tree. Walk back from the active leaf, never across siblings.
+  let title: unknown;
+  let model: string | undefined;
+  const messages = [];
+  while (leaf) {
+    const entry: Record<string, unknown> = leaf;
+    leaf = typeof entry.parentId === "string" ? entries.get(entry.parentId) : undefined;
+    if (entry.type === "session_info") title ??= entry.name;
+    const msg =
+      entry.type === "message" && Predicate.isObject(entry.message) ? entry.message : undefined;
+    const selection =
+      entry.type === "model_change" ? entry : msg?.role === "assistant" ? msg : undefined;
+    const id = selection?.modelId ?? selection?.model;
+    if (typeof id === "string" && typeof selection?.provider === "string")
+      model ??= selection.provider + "/" + id;
+    if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
+    const text = visibleText(msg.content);
+    if (text.trim()) messages.push({ role: msg.role, text, createdAt: entry.timestamp });
+  }
+  return {
+    session: header.id,
+    data: decode({ cwd: header.cwd, title: title ?? "", model, messages: messages.toReversed() }),
+  };
+}
+
 // Only read a regular file directly inside the account's export inbox. A lookup
 // can be supplied by a remote client even when discovery has never run.
 async function readExport(home: string, provider: ProjectImportProvider, id: string) {
-  if (!filename.test(id)) throw new Error("Invalid transcript ID.");
+  const jsonl = provider === "pi" && id.endsWith(".jsonl");
+  if (!filename.test(jsonl ? id.slice(0, -6) : id)) throw new Error("Invalid transcript ID.");
   const file = await open(
-    path.join(home, id + ".json"),
+    path.join(home, jsonl ? id : id + ".json"),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
@@ -43,11 +137,18 @@ async function readExport(home: string, provider: ProjectImportProvider, id: str
       throw new Error("Expected a transcript of at most 4 MiB.");
     const bytes = Buffer.alloc(stat.size);
     const { bytesRead } = await file.read(bytes);
-    if (bytesRead !== stat.size)
+    const after = await file.stat();
+    if (bytesRead !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
       throw new Error("Transcript changed during import. Refresh and retry.");
     // Do not include a schema failure or the contents of an export in RPC errors.
     try {
-      const data = decode(JSON.parse(bytes.toString("utf8")));
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const result = jsonl
+        ? piExport(source)
+        : provider === "opencode"
+          ? openCodeExport(JSON.parse(source))
+          : { data: decode(JSON.parse(source)) };
+      const { data } = result;
       if (
         !path.isAbsolute(data.cwd) ||
         data.cwd.includes("\0") ||
@@ -56,9 +157,11 @@ async function readExport(home: string, provider: ProjectImportProvider, id: str
         ((provider === "pi" || provider === "omp") && !data.model?.trim())
       )
         throw new Error();
-      return data;
+      return { ...data, session: "session" in result ? result.session : undefined };
     } catch {
-      throw new Error(`Invalid transcript in ${id}.json. Check the project import format.`);
+      throw new Error(
+        `Invalid transcript in ${jsonl ? id : id + ".json"}. Check the project import format.`,
+      );
     }
   } finally {
     await file.close();
@@ -86,13 +189,15 @@ export async function discoverExportProjects(
             },
           )
         )
-          .filter(
-            (entry) =>
-              entry.isFile() &&
-              entry.name.endsWith(".json") &&
-              filename.test(entry.name.slice(0, -5)),
-          )
-          .map((entry) => entry.name.slice(0, -5))
+          .flatMap((entry) => {
+            if (!entry.isFile()) return [];
+            const { name } = entry;
+            if (provider === "pi" && name.endsWith(".jsonl") && filename.test(name.slice(0, -6)))
+              return [name];
+            return name.endsWith(".json") && filename.test(name.slice(0, -5))
+              ? [name.slice(0, -5)]
+              : [];
+          })
           .toSorted();
   for (const id of ids.slice(0, limit)) {
     const data = await readExport(sourceHome, provider, id);
@@ -123,12 +228,15 @@ export async function readExportHistory(input: {
     path.normalize(input.sourceCwd)
   )
     throw new Error("Transcript folder changed. Refresh and retry.");
+  // A replacement session may start with the same greeting. Preserve old
+  // portable file IDs but bind provider exports to their own session.
+  const identity = data.session ? [input.threadId, data.session] : [input.threadId];
   let last = -Infinity;
   const messages = data.messages.map((message, index): ThreadHandoffImportedMessage => {
     last = Math.max(last + 1, Date.parse(message.createdAt));
     const createdAt = new Date(last).toISOString();
     const id = createHash("sha256")
-      .update(JSON.stringify([input.threadId, index]))
+      .update(JSON.stringify([...identity, index]))
       .digest("hex");
     return {
       messageId: MessageId.makeUnsafe(`export-${id}`),
