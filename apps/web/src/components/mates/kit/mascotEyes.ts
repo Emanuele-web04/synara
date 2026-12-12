@@ -5,8 +5,10 @@
 //          has SynMate's eyes in the same proportions. Laid on a round head, a look to the side
 //          turns it, so the eyes narrow and lean toward its rim. Outputs SVG path data in the
 //          eye's own frame (Mascot.tsx's `translate(x y) rotate(turn)`), computed once per pose.
+//          Working's stroked eye reads around on the same head, so it bends along it too.
 // Layer: SynMate kit
-// Exports: mascotEyePath, MascotGaze, IDLE_GLANCE
+// Exports: mascotEyePath, mascotWorkingEyePath, MascotGaze, IDLE_GLANCE, WORKING_EYE_PATH,
+//          WORKING_LOOKS
 
 import { MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 
@@ -208,6 +210,11 @@ function pathData(outline: Outline): string {
   return `M${point(outline.start)}${curves}Z`;
 }
 
+function quadraticData([start, control, end]: readonly [Point, Point, Point]): string {
+  const point = ([x, y]: Point) => `${round(x)} ${round(y)}`;
+  return `M${point(start)}Q${point(control)} ${point(end)}`;
+}
+
 const cache = new Map<string, string>();
 
 /**
@@ -228,3 +235,70 @@ export function mascotEyePath(eye: MascotEye, index: 0 | 1, gaze?: MascotGaze): 
   cache.set(key, data);
   return data;
 }
+
+/** Working's eye looking ahead: a round-ended stroke, slightly bowed, in its own frame (Mascot.tsx
+ * scales it by the eye's length over 10). */
+const WORKING_EYE: readonly [Point, Point, Point] = [
+  [-0.6, -5],
+  [1.8, 0],
+  [-0.6, 5],
+];
+
+/** One of working's looks while it reads: where it looks, and the stroke its eye becomes there. */
+export interface WorkingLook {
+  readonly gaze: MascotGaze;
+  readonly stroke: readonly [Point, Point, Point];
+}
+
+/** Working's three looks, in the order holobot.css `hb-mate-work` holds them: down and to the
+ * left narrowed to a dot, nearly ahead and lower as a shorter bow, then left and a little up as a
+ * straight line. The gazes reach as far as its earlier flat slide did (8, 5 and 6 units). */
+export const WORKING_LOOKS: readonly [WorkingLook, WorkingLook, WorkingLook] = [
+  {
+    gaze: { x: -3.8, y: 3.4 },
+    stroke: [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ],
+  },
+  {
+    gaze: { x: 0.5, y: 2.4 },
+    stroke: [
+      [-0.5, -4.5],
+      [1.5, 0],
+      [-0.5, 4.5],
+    ],
+  },
+  {
+    gaze: { x: -2.9, y: -0.5 },
+    stroke: [
+      [0, -5.5],
+      [0, 0],
+      [0, 5.5],
+    ],
+  },
+];
+
+/**
+ * Working's eye at `eye` in `look` as SVG path data in the stroke's own frame (`eye`'s frame
+ * scaled by its length over 10): the look's stroke laid on the head and turned with its gaze, so
+ * it bends and narrows toward the rim instead of sliding flat. Every look has WORKING_EYE's
+ * commands, so CSS can move between them.
+ */
+export function mascotWorkingEyePath(eye: MascotEye, look: WorkingLook): string {
+  const scale = eye.ry / 10;
+  const key = `work/${eye.x}/${eye.y}/${eye.turn}/${eye.ry}/${look.gaze.x}/${look.gaze.y}/${look.stroke.join("/")}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const laid = look.stroke.map(([x, y]): Point => {
+    const [eyeX, eyeY] = toEye(eye, onHead(toFace(eye, [x * scale, y * scale]), look.gaze));
+    return [eyeX / scale, eyeY / scale];
+  }) as unknown as readonly [Point, Point, Point];
+  const data = quadraticData(laid);
+  cache.set(key, data);
+  return data;
+}
+
+/** WORKING_EYE as SVG path data, in the same commands as mascotWorkingEyePath. */
+export const WORKING_EYE_PATH = quadraticData(WORKING_EYE);

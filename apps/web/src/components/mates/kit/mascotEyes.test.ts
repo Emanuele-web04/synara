@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { IDLE_GLANCE, mascotEyePath } from "./mascotEyes";
+import {
+  IDLE_GLANCE,
+  mascotEyePath,
+  mascotWorkingEyePath,
+  WORKING_EYE_PATH,
+  WORKING_LOOKS,
+} from "./mascotEyes";
 import { MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 
-/** The path's points, taken from `eye`'s frame into the face frame. */
-function facePoints(eye: MascotEye, data: string): Array<[number, number]> {
-  const numbers = (data.match(/-?\d*\.?\d+/g) ?? []).map(Number);
+/** The path's points, taken from `eye`'s frame (scaled by `scale`) into the face frame. */
+function facePoints(eye: MascotEye, data: string, scale = 1): Array<[number, number]> {
+  const numbers = (data.match(/-?\d*\.?\d+/g) ?? []).map((value) => Number(value) * scale);
   const angle = (eye.turn * Math.PI) / 180;
   const points: Array<[number, number]> = [];
   for (let index = 0; index < numbers.length; index += 2) {
@@ -17,6 +23,11 @@ function facePoints(eye: MascotEye, data: string): Array<[number, number]> {
     ]);
   }
   return points;
+}
+
+/** The path's commands, without its numbers. */
+function commands(data: string): string {
+  return data.replace(/[-\d. ]+/g, "");
 }
 
 function horizontalExtent(points: ReadonlyArray<[number, number]>) {
@@ -54,6 +65,38 @@ describe("mascotEyePath", () => {
       expect(farAfter.left).toBeGreaterThan(farBefore.left + 2);
       expect(farAfter.left - farBefore.left).toBeLessThan(nearShift);
       expect(farAfter.width).toBeLessThan(farBefore.width * 0.98);
+    }
+  });
+});
+
+describe("mascotWorkingEyePath", () => {
+  it("keeps the ahead eye's commands in every look, so CSS can move between them", () => {
+    for (const face of Object.values(MASCOT_FACES)) {
+      for (const eye of face.eyes) {
+        for (const look of WORKING_LOOKS) {
+          expect(commands(mascotWorkingEyePath(eye, look))).toBe(commands(WORKING_EYE_PATH));
+        }
+      }
+    }
+  });
+
+  it("turns the eyes over the head as it reads aside instead of sliding them flat", () => {
+    const [dotLook] = WORKING_LOOKS;
+    for (const shape of ["synara", "circle", "triangle"] as const) {
+      const shifts = MASCOT_FACES[shape].eyes.map((eye) => {
+        const [[x, y]] = facePoints(eye, mascotWorkingEyePath(eye, dotLook), eye.ry / 10) as [
+          [number, number],
+        ];
+        return { x: x - eye.x, y: y - eye.y };
+      });
+      const [near, far] = shifts as [{ x: number; y: number }, { x: number; y: number }];
+      // Down and to the left, about as far as the flat slide it replaces (8 across, 7 down)…
+      expect(near.x).toBeLessThan(-6);
+      expect(near.y).toBeGreaterThan(5);
+      expect(Math.hypot(near.x, near.y)).toBeLessThan(12);
+      // …but on a round head: the eye nearer its middle moves further than the one by the rim.
+      expect(far.x).toBeLessThan(0);
+      expect(near.x).toBeLessThan(far.x - 0.1);
     }
   });
 });

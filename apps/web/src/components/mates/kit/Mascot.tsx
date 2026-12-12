@@ -9,7 +9,13 @@
 import type { MateMascotShape } from "@synara/contracts";
 import type { CSSProperties } from "react";
 
-import { IDLE_GLANCE, mascotEyePath } from "./mascotEyes";
+import {
+  IDLE_GLANCE,
+  mascotEyePath,
+  mascotWorkingEyePath,
+  WORKING_EYE_PATH,
+  WORKING_LOOKS,
+} from "./mascotEyes";
 import { FIGURE_DROP, FIGURE_SCALE, MASCOT_FACES, type MascotEye } from "./mascotFaces.generated";
 import { mascotImageUrl } from "./mascotImages";
 import { mascotToneKey } from "./mascotTones";
@@ -66,8 +72,30 @@ function LogoEye({
   return <path className="hb-mate__eye" d={ahead} style={style} />;
 }
 
-/** A working eye is a round-ended curve. Shortening it to a point makes a circle.
- * A happy mate also carries the ^ ^ arcs used in the intro. */
+/** A working eye is a round-ended curve looking ahead. It also carries its looks while it reads,
+ * laid on the round head (mascotEyes.ts), for holobot.css to move between: shortening it to a
+ * point makes a circle. */
+function WorkingEye({ eye }: { readonly eye: MascotEye }) {
+  const strokeWidth = (20 * eye.rx) / eye.ry;
+  const style: Record<string, string> = {
+    "--hb-mate-eye-ahead": `path("${WORKING_EYE_PATH}")`,
+    "--hb-mate-eye-stroke": `${strokeWidth}px`,
+  };
+  WORKING_LOOKS.forEach((look, index) => {
+    style[`--hb-mate-eye-look-${index + 1}`] = `path("${mascotWorkingEyePath(eye, look)}")`;
+  });
+  return (
+    <path
+      className="hb-mate__eye"
+      transform={`scale(${eye.ry / 10})`}
+      d={WORKING_EYE_PATH}
+      strokeWidth={strokeWidth}
+      style={style as CSSProperties}
+    />
+  );
+}
+
+/** A happy mate also carries the ^ ^ arcs used in the intro. */
 function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood: MascotMood }) {
   const face = MASCOT_FACES[shape] ?? MASCOT_FACES.circle;
   return (
@@ -82,12 +110,7 @@ function Face({ shape, mood }: { readonly shape: MateMascotShape; readonly mood:
               transform={`translate(${eye.x} ${eye.y}) rotate(${eye.turn})`}
             >
               {mood === "working" ? (
-                <path
-                  className="hb-mate__eye"
-                  transform={`scale(${eye.ry / 10})`}
-                  d="M -0.6 -5 Q 1.8 0 -0.6 5"
-                  strokeWidth={(20 * eye.rx) / eye.ry}
-                />
+                <WorkingEye eye={eye} />
               ) : (
                 <LogoEye eye={eye} index={index as 0 | 1} glances={mood === "idle"} />
               )}
