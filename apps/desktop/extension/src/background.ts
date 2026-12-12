@@ -752,6 +752,9 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   if (message.type === "synara.pair" && !code) return undefined;
   transition(async () => {
     try {
+      // Tell the connected desktop to forget this profile before dropping its token.
+      // Local unpairing also works when that desktop is offline.
+      send({ method: "unpair" });
       await releaseTabs();
       await chrome.storage.local.remove([TOKEN_KEY, PAIRING_CODE_KEY, PAIRING_ERROR_KEY]);
       if (code) {

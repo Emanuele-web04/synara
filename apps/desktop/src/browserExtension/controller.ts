@@ -128,6 +128,14 @@ export class BrowserExtensionController {
     link: ExtensionLink,
     event: { readonly method: string; readonly params: Record<string, unknown> },
   ): void {
+    if (event.method === "unpair") {
+      // Only the active connection may forget its own pairing.
+      if (this.relay.link(link.profileId) === link) {
+        this.relay.revoke(link.profileId);
+        this.forgetRevokedProfile(link.profileId);
+      }
+      return;
+    }
     if (event.method === "ready") {
       this.disconnected.delete(link.profileId);
       return;

@@ -105,6 +105,7 @@ export const EXTENSION_EVENTS = [
   "tabs.removed",
   "pageStatus",
   "ready",
+  "unpair",
 ] as const;
 
 /** Commands the relay may send an authenticated extension. */

@@ -285,6 +285,16 @@ it.skipIf(process.env.SYNARA_BROWSER_EXTENSION_E2E !== "1")(
       expect(reopened).toMatchObject({ profileId: browser!.profileId, existed: false });
       expect(restarted.port).toBe(minted.port);
       expect(restarted.list(THREAD)).toHaveLength(1);
+      await options.click("#unpair");
+      await expect.poll(() => restarted?.getPairingStatus().browsers).toEqual([]);
+      await expect.poll(() => options.locator("#state").textContent()).toBe("Not paired");
+
+      const replacement = await restarted.pair();
+      await options.fill("#code", replacement.formatted);
+      await options.click("#pair");
+      await expect
+        .poll(() => restarted?.getPairingStatus().browsers[0]?.connected, { timeout: 10_000 })
+        .toBe(true);
       expect(restarted.revoke(browser!.profileId)).toBe(true);
       expect(restarted.getPairingStatus().browsers).toEqual([]);
       await expect
