@@ -56,7 +56,10 @@ Automatic titling does not overwrite a title set this way.
 
 Codex text generation (chat titles, recaps, composer predictions, branch names,
 commit messages and PR text) runs `codex exec` with every tool switched off, both
-through `--config` and in a private `config.toml`. Codex 0.177 refuses unknown
+through `--config` and in a private `config.toml`. Synara writes that file after
+reading the CLI version and leaves out switches the installed CLI cannot load:
+`agents.enabled` is set only on Codex 0.145 and newer, because older CLIs read every
+`[agents]` entry as an agent role and refuse the whole config. Codex 0.177 refuses unknown
 `--config` keys, so Synara sends only keys the CLI accepts. When a newer CLI refuses
 one, Synara drops that key from the command line, keeps it in `config.toml`, and
 retries. After a Codex CLI update, run the live check to confirm the model still gets

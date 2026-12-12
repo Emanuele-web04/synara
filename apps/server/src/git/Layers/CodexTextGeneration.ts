@@ -438,7 +438,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
 
   const prepareIsolatedCodexHome = (
     operation: TextGenerationOperation,
-    config: CodexTextGenerationConfig,
     authSource: CodexPreparedAuthSource,
     selectedModel: string,
   ): Effect.Effect<
@@ -476,20 +475,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
             new TextGenerationError({
               operation,
               detail: "Failed to write the private text-only Codex model catalog.",
-              cause,
-            }),
-        ),
-      );
-
-      yield* writePrivateFileString(
-        path.join(homePath, "config.toml"),
-        buildCodexTextGenerationRuntimeConfig(config.content, modelCatalogPath),
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Failed to write private isolated Codex provider routing.",
               cause,
             }),
         ),
@@ -679,7 +664,6 @@ const makeCodexTextGeneration = Effect.gen(function* () {
           resolveCodexModel(model, modelSelection) ?? DEFAULT_GIT_TEXT_GENERATION_MODEL;
         const isolatedCodexHome = yield* prepareIsolatedCodexHome(
           operation,
-          isolatedConfig,
           authTracking.authSource,
           selectedModel,
         );
@@ -715,6 +699,25 @@ const makeCodexTextGeneration = Effect.gen(function* () {
             isolatedCodexHome.workDirectoryPath,
             env,
           );
+          // Written after the version probe, which does not read it, because
+          // some settings are only valid from a given CLI version onward.
+          yield* writePrivateFileString(
+            path.join(isolatedCodexHome.homePath, "config.toml"),
+            buildCodexTextGenerationRuntimeConfig(
+              isolatedConfig.content,
+              isolatedCodexHome.modelCatalogPath,
+              codexVersion,
+            ),
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation,
+                  detail: "Failed to write private isolated Codex provider routing.",
+                  cause,
+                }),
+            ),
+          );
           const cliKey = `${codexBinaryPath}\u0000${codexVersion}`;
           const runAttempt = (rejectedKeys: ReadonlySet<string>) =>
             Effect.gen(function* () {
@@ -728,6 +731,7 @@ const makeCodexTextGeneration = Effect.gen(function* () {
                 selectedModel,
                 ...buildCodexTextGenerationCliConfigArgs(
                   isolatedCodexHome.modelCatalogPath,
+                  codexVersion,
                   rejectedKeys,
                 ),
                 "--config",

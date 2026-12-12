@@ -41,6 +41,22 @@ import {
   prepareCodexTextGenerationAuthSnapshot,
 } from "./codexTextGenerationIsolation.ts";
 
+// The first Codex CLI whose `[agents]` table holds settings instead of roles.
+const AGENTS_SETTINGS_CODEX_VERSION = "0.145.0";
+const STRICT_CONFIG_CODEX_VERSION = "0.177.1";
+
+function readDottedConfigValue(root: Record<string, unknown>, key: string): unknown {
+  return key
+    .split(".")
+    .reduce<unknown>(
+      (table, segment) =>
+        table !== null && typeof table === "object"
+          ? (table as Record<string, unknown>)[segment]
+          : undefined,
+      root,
+    );
+}
+
 function refusal(key: string): string {
   return `Error: unknown configuration field \`${key}\` for -c/--config. Use a dedicated flag or set the key in config.toml.`;
 }
@@ -235,7 +251,7 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
   it.effect("pins a text-only tool-free catalog and highest-precedence disable overrides", () =>
     Effect.sync(() => {
       const catalogPath = "/private/isolated/models.json";
-      const args = buildCodexTextGenerationCliConfigArgs(catalogPath);
+      const args = buildCodexTextGenerationCliConfigArgs(catalogPath, STRICT_CONFIG_CODEX_VERSION);
       const overrides = args.filter((_, index) => index % 2 === 1);
       for (const expected of [
         "features.shell_tool=false",
@@ -288,6 +304,7 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
         buildCodexTextGenerationRuntimeConfig(
           buildCodexTextGenerationConfig('model="gpt-test"').content,
           catalogPath,
+          STRICT_CONFIG_CODEX_VERSION,
         ),
       ) as Record<string, unknown>;
       expect(runtime.model_catalog_json).toBe(catalogPath);
@@ -326,39 +343,78 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
     }),
   );
 
-  it.effect("keeps every droppable --config key in the private config.toml", () =>
+  it.effect("keeps every --config key Synara sends in the private config.toml", () =>
     Effect.sync(() => {
       const catalogPath = "/private/isolated/models.json";
-      const runtime = parseToml(
-        buildCodexTextGenerationRuntimeConfig(
-          buildCodexTextGenerationConfig('model="gpt-test"').content,
-          catalogPath,
-        ),
-      ) as Record<string, unknown>;
-      const cliOverrides = new Map(
-        buildCodexTextGenerationCliConfigArgs(catalogPath)
+      for (const codexVersion of ["0.105.0", "0.144.6", STRICT_CONFIG_CODEX_VERSION]) {
+        const runtime = parseToml(
+          buildCodexTextGenerationRuntimeConfig(
+            buildCodexTextGenerationConfig('model="gpt-test"').content,
+            catalogPath,
+            codexVersion,
+          ),
+        ) as Record<string, unknown>;
+        const cliOverrides = buildCodexTextGenerationCliConfigArgs(catalogPath, codexVersion)
           .filter((_, index) => index % 2 === 1)
           .map((override) => {
             const separator = override.indexOf("=");
             return [override.slice(0, separator), override.slice(separator + 1)] as const;
-          }),
-      );
-      for (const key of CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS) {
-        const value = key
-          .split(".")
-          .reduce<unknown>(
-            (table, segment) =>
-              table !== null && typeof table === "object"
-                ? (table as Record<string, unknown>)[segment]
-                : undefined,
-            runtime,
-          );
-        expect(value, key).toBeDefined();
-        const cliValue = cliOverrides.get(key);
-        if (cliValue !== undefined) expect(JSON.stringify(value), key).toBe(cliValue);
+          });
+        for (const [key, cliValue] of cliOverrides) {
+          expect(CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS.has(key), key).toBe(true);
+          expect(
+            JSON.stringify(readDottedConfigValue(runtime, key)),
+            `${codexVersion} ${key}`,
+          ).toBe(cliValue);
+        }
+        if (codexVersion === STRICT_CONFIG_CODEX_VERSION) {
+          for (const key of CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS) {
+            expect(readDottedConfigValue(runtime, key), key).toBeDefined();
+          }
+        }
       }
-      for (const key of cliOverrides.keys()) {
-        expect(CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS.has(key), key).toBe(true);
+    }),
+  );
+
+  it.effect("sets agents.enabled only for CLIs whose [agents] table holds settings", () =>
+    Effect.sync(() => {
+      const catalogPath = "/private/isolated/models.json";
+      const channels = (codexVersion: string) => ({
+        overrides: buildCodexTextGenerationCliConfigArgs(catalogPath, codexVersion).filter(
+          (_, index) => index % 2 === 1,
+        ),
+        runtime: parseToml(
+          buildCodexTextGenerationRuntimeConfig(
+            buildCodexTextGenerationConfig('model="gpt-test"').content,
+            catalogPath,
+            codexVersion,
+          ),
+        ) as Record<string, unknown>,
+      });
+
+      // Before 0.145, `[agents]` maps role names to role tables, so any
+      // `agents.enabled` value stops the CLI from loading its config.
+      for (const codexVersion of ["0.105.0", "0.144.6", "0.145.0-alpha.1"]) {
+        const { overrides, runtime } = channels(codexVersion);
+        expect(
+          overrides.some((override) => override.startsWith("agents.")),
+          codexVersion,
+        ).toBe(false);
+        expect(runtime.agents, codexVersion).toBeUndefined();
+        // The other switches load on every supported CLI and stay in place.
+        expect(overrides).toContain("tools.update_plan.enabled=false");
+        expect(overrides).toContain("cloud.skills.enabled=false");
+        expect(runtime).toMatchObject({
+          tools: { experimental_request_user_input: { enabled: false } },
+          cloud: { skills: { enabled: false } },
+          skills: { include_instructions: false },
+        });
+      }
+
+      for (const codexVersion of [AGENTS_SETTINGS_CODEX_VERSION, STRICT_CONFIG_CODEX_VERSION]) {
+        const { overrides, runtime } = channels(codexVersion);
+        expect(overrides, codexVersion).toContain("agents.enabled=false");
+        expect(runtime.agents, codexVersion).toEqual({ enabled: false });
       }
     }),
   );
@@ -367,6 +423,7 @@ it.layer(NodeServices.layer)("Codex text-generation isolation", (it) => {
     Effect.sync(() => {
       const overrides = buildCodexTextGenerationCliConfigArgs(
         "/private/isolated/models.json",
+        STRICT_CONFIG_CODEX_VERSION,
         new Set(["features.goals", "agents.enabled"]),
       ).filter((_, index) => index % 2 === 1);
       expect(overrides).not.toContain("features.goals=false");

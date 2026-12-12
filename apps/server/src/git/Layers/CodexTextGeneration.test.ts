@@ -187,7 +187,58 @@ type FakeCodexOptions = {
   strictConfigKeys?: ReadonlyArray<string>;
   /** Appends one line per `codex exec` launch. */
   launchLogPath?: string;
+  /**
+   * How the fake reads `[agents]` in `--config` and config.toml. `roles`
+   * mimics Codex before 0.145, which maps every entry to a role table and
+   * refuses to load anything else; `settings` mimics 0.177 and requires
+   * `agents.enabled = false` in both channels to turn off subagent tools.
+   */
+  agentsConfig?: "roles" | "settings";
 };
+
+// Collects every `agents.<name>` entry from both config channels, the way
+// Codex merges them, then applies the selected `[agents]` schema.
+const FAKE_CODEX_AGENTS_CONFIG_CHECK = String.raw`
+const fs = require("node:fs");
+const [schema, overrides, configPath] = process.argv.slice(2);
+const entries = [];
+for (const override of overrides.split("\n")) {
+  const match = /^agents\.([^.=]+)=(.*)$/.exec(override);
+  if (match) entries.push({ source: "-c/--config", name: match[1], value: match[2].trim() });
+}
+let table = "";
+for (const line of fs.readFileSync(configPath, "utf8").split("\n")) {
+  const header = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+  if (header) {
+    table = header[1].trim();
+    continue;
+  }
+  const assignment = /^\s*([\w.-]+)\s*=\s*(.*)$/.exec(line);
+  if (!assignment) continue;
+  const match = /^agents\.([^.]+)$/.exec(table ? table + "." + assignment[1] : assignment[1]);
+  if (match) entries.push({ source: "config.toml", name: match[1], value: assignment[2].trim() });
+}
+if (schema === "roles") {
+  const invalid = entries.find((entry) => !entry.value.startsWith("{"));
+  if (invalid) {
+    process.stderr.write(
+      "Error loading config.toml: " + invalid.source + ": invalid type: " + invalid.value +
+        ", expected struct AgentRoleToml\n",
+    );
+    process.exit(1);
+  }
+} else {
+  for (const source of ["-c/--config", "config.toml"]) {
+    const disabled = entries.some(
+      (entry) => entry.source === source && entry.name === "enabled" && entry.value === "false",
+    );
+    if (!disabled) {
+      process.stderr.write("missing agents.enabled=false in " + source + "\n");
+      process.exit(1);
+    }
+  }
+}
+`;
 
 function shellLiteral(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
@@ -199,7 +250,11 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
     const path = yield* Path.Path;
     const binDir = path.join(dir, "bin");
     const codexPath = path.join(binDir, "codex");
+    const agentsConfigCheckPath = path.join(binDir, "agents-config-check.cjs");
     yield* fs.makeDirectory(binDir, { recursive: true });
+    if (input.agentsConfig !== undefined) {
+      yield* fs.writeFileString(agentsConfigCheckPath, FAKE_CODEX_AGENTS_CONFIG_CHECK);
+    }
 
     const embeddedEnvironment = {
       SYNARA_FAKE_CODEX_VERSION_OUTPUT: input.codexVersionOutput ?? "codex-cli 0.105.0",
@@ -246,6 +301,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         ? Buffer.from(JSON.stringify(input.strictConfigKeys)).toString("base64")
         : "",
       SYNARA_FAKE_CODEX_LAUNCH_LOG: input.launchLogPath ?? "",
+      SYNARA_FAKE_CODEX_AGENTS_CONFIG: input.agentsConfig ?? "",
+      SYNARA_FAKE_CODEX_AGENTS_CONFIG_CHECK: agentsConfigCheckPath,
     };
 
     yield* fs.writeFileString(
@@ -299,6 +356,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         "fi",
         'if [ -n "$SYNARA_FAKE_CODEX_STRICT_CONFIG_KEYS_B64" ]; then',
         '  node -e \'const accepted=new Set(JSON.parse(Buffer.from(process.argv[1],"base64"))); for (const override of process.argv[2].split("\\n")) { if (!override) continue; const key=override.split("=")[0]; if (!accepted.has(key)) { process.stderr.write("Error: unknown configuration field `"+key+"` for -c/--config. Use a dedicated flag or set the key in config.toml.\\n"); process.exit(1); } }\' "$SYNARA_FAKE_CODEX_STRICT_CONFIG_KEYS_B64" "$config_overrides" || exit 1',
+        "fi",
+        'if [ -n "$SYNARA_FAKE_CODEX_AGENTS_CONFIG" ]; then',
+        '  node "$SYNARA_FAKE_CODEX_AGENTS_CONFIG_CHECK" "$SYNARA_FAKE_CODEX_AGENTS_CONFIG" "$config_overrides" "$CODEX_HOME/config.toml" || exit 1',
         "fi",
         'stdin_content="$(cat)"',
         'if [ "$SYNARA_FAKE_CODEX_REQUIRE_IMAGE" = "1" ] && [ "$seen_image" != "1" ]; then',
@@ -379,7 +439,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexOptions) {
         "  fi",
         "fi",
         'if [ "$SYNARA_FAKE_CODEX_REQUIRE_TOOL_ISOLATION" = "1" ]; then',
-        '  for required in "features.shell_tool=false" "features.unified_exec=false" "features.js_repl=false" "features.code_mode=false" "features.multi_agent=false" "features.apps=false" "features.connectors=false" "features.plugins=false" "features.tool_search=false" "web_search=\\\"disabled\\\"" "features.view_image=false" "features.goals=false" "agents.enabled=false" "tools.experimental_request_user_input.enabled=false" "features.artifact=false" "features.memory_tool=false"; do',
+        '  for required in "features.shell_tool=false" "features.unified_exec=false" "features.js_repl=false" "features.code_mode=false" "features.multi_agent=false" "features.apps=false" "features.connectors=false" "features.plugins=false" "features.tool_search=false" "web_search=\\\"disabled\\\"" "features.view_image=false" "features.goals=false" "tools.experimental_request_user_input.enabled=false" "features.artifact=false" "features.memory_tool=false"; do',
         '    printf "%s\n" "$config_overrides" | grep -F -x -- "$required" >/dev/null || { printf "%s\n" "missing tool override: $required" >&2; exit 24; }',
         "  done",
         '  node -e \'const fs=require("node:fs"); const text=fs.readFileSync(process.argv[1],"utf8"); const match=/^model_catalog_json\\s*=\\s*"([^"]+)"/m.exec(text); if(!match) process.exit(1); const model=JSON.parse(fs.readFileSync(match[1],"utf8")).models[0]; if(model.apply_patch_tool_type!==null||model.experimental_supported_tools.length!==0||JSON.stringify(model.input_modalities)!=="[\\\"text\\\"]") process.exit(2);\' "$CODEX_HOME/config.toml" || {',
@@ -1236,6 +1296,8 @@ it.layer(CodexTextGenerationTestLayer)("CodexTextGenerationLive", (it) => {
         requireAzureProviderRouting: true,
         requireNoUserExtensions: true,
         requireToolIsolation: true,
+        // Codex 0.105 reads every `[agents]` entry as a role.
+        agentsConfig: "roles",
         requireSecureIsolation: true,
         forbiddenCwd: process.cwd(),
         permissiveUmask: true,
@@ -2304,6 +2366,7 @@ it.effect("sends only --config keys Codex 0.177 accepts, in a single launch", ()
         strictConfigKeys: CODEX_0_177_ACCEPTED_CONFIG_KEYS,
         launchLogPath,
         requireToolIsolation: true,
+        agentsConfig: "settings",
       },
       Effect.gen(function* () {
         const textGeneration = yield* TextGeneration;
@@ -2314,6 +2377,40 @@ it.effect("sends only --config keys Codex 0.177 accepts, in a single launch", ()
       }),
     );
     expect(generated.title).toBe("Restore automatic chat titles");
+    expect(countLaunches(launchLogPath)).toBe(1);
+  }).pipe(
+    Effect.provide(CodexTextGenerationStrictCliTestLayer),
+    Effect.provideService(Clock.Clock, realTestClock),
+  ),
+);
+
+it.effect("keeps agents.enabled out of both config channels when [agents] holds roles", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const markerDirectory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "synara-codex-agent-roles-",
+    });
+    const launchLogPath = `${markerDirectory}/launches`;
+    const generated = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Keep titles on Codex 0.144" }),
+        // The last Codex CLI whose `[agents]` table maps role names to roles.
+        codexVersionOutput: "codex-cli 0.144.6",
+        agentsConfig: "roles",
+        launchLogPath,
+        requireToolIsolation: true,
+        // The other switches this CLI loads still reach the private config.toml.
+        codexHomeConfigMustContain: "include_instructions = false",
+      },
+      Effect.gen(function* () {
+        const textGeneration = yield* TextGeneration;
+        return yield* textGeneration.generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Why did the automatic rename stop working?",
+        });
+      }),
+    );
+    expect(generated.title).toBe("Keep titles on Codex 0.144");
     expect(countLaunches(launchLogPath)).toBe(1);
   }).pipe(
     Effect.provide(CodexTextGenerationStrictCliTestLayer),

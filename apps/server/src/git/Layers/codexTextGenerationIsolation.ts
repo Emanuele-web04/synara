@@ -15,6 +15,7 @@ import {
   type CodexPreparedAuthSource,
 } from "../../codexProcessEnv.ts";
 import { decodeJwtClaims } from "../../jwtClaims.ts";
+import { compareCodexCliVersions } from "../../provider/codexCliVersion.ts";
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -474,11 +475,25 @@ const TOOL_CONFIG_SETTINGS: ReadonlyArray<ToolConfigSetting> = [
   ["include_apply_patch_tool", false],
   ["experimental_use_freeform_apply_patch", false],
   ["experimental_use_unified_exec_tool", false],
-  // Since 0.177, `[agents].enabled` rather than `features.multi_agent` turns off subagent tools.
-  ["agents.enabled", false],
   ["cloud.skills.enabled", false],
   ["skills.include_instructions", false],
 ];
+
+/**
+ * Before Codex 0.145, `[agents]` maps role names to role tables, so
+ * `agents.enabled = false` reads as a malformed role and the CLI refuses to
+ * load its config at all. From 0.145 `[agents]` holds settings, and since 0.177
+ * its `enabled` switch, rather than `features.multi_agent`, turns off subagent
+ * tools.
+ */
+const AGENTS_SETTINGS_TABLE_MINIMUM_CODEX_VERSION = "0.145.0";
+const AGENTS_DISABLED_SETTING: ToolConfigSetting = ["agents.enabled", false];
+
+function toolConfigSettingsFor(codexVersion: string): ReadonlyArray<ToolConfigSetting> {
+  return compareCodexCliVersions(codexVersion, AGENTS_SETTINGS_TABLE_MINIMUM_CODEX_VERSION) >= 0
+    ? [...TOOL_CONFIG_SETTINGS, AGENTS_DISABLED_SETTING]
+    : TOOL_CONFIG_SETTINGS;
+}
 
 function toolConfigOverride([key, value]: ToolConfigSetting): string {
   return `${key}=${typeof value === "string" ? JSON.stringify(value) : String(value)}`;
@@ -523,28 +538,31 @@ function configOverrideKey(override: string): string {
 
 /**
  * Keys Synara may stop sending through `--config` when a stricter CLI rejects
- * them. Each one is also written to the private config.toml, so dropping it
- * from the command line keeps the same setting for any CLI that still knows it.
+ * them. For the CLI version it runs, Synara writes each one it sends to the
+ * private config.toml too, so dropping it from the command line keeps the same
+ * setting for any CLI that still knows it.
  */
 export const CODEX_TEXT_GENERATION_DROPPABLE_CLI_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...TOOL_CONFIG_SETTINGS.map(([key]) => key),
+  AGENTS_DISABLED_SETTING[0],
   ...TOOL_FEATURES_DISABLED.map((feature) => `features.${feature}`),
   "model_catalog_json",
 ]);
 
 /**
  * Every entry uses Codex's highest-precedence `--config` channel and repeats a
- * setting from the private config.toml. Keys in `rejectedKeys` are left out
- * after the installed CLI refused them. The private text-only model catalog
- * additionally prevents 0.105 model metadata from forcing apply_patch or
- * usable image reads.
+ * setting from the private config.toml built for the same `codexVersion`. Keys
+ * in `rejectedKeys` are left out after the installed CLI refused them. The
+ * private text-only model catalog additionally prevents 0.105 model metadata
+ * from forcing apply_patch or usable image reads.
  */
 export function buildCodexTextGenerationCliConfigArgs(
   modelCatalogPath: string,
+  codexVersion: string,
   rejectedKeys: ReadonlySet<string> = new Set(),
 ): ReadonlyArray<string> {
   const overrides = [
-    ...TOOL_CONFIG_SETTINGS.map(toolConfigOverride),
+    ...toolConfigSettingsFor(codexVersion).map(toolConfigOverride),
     ...TOOL_FEATURES_DISABLED.map((feature) => `features.${feature}=false`),
     `model_catalog_json=${JSON.stringify(modelCatalogPath)}`,
   ].filter((override) => {
@@ -604,15 +622,22 @@ export function buildCodexTextGenerationModelCatalog(model: string): string {
   });
 }
 
+/**
+ * `codexVersion` must come from the binary that will read this file: some
+ * settings are only valid from a given CLI version onward.
+ */
 export function buildCodexTextGenerationRuntimeConfig(
   sourceConfig: string,
   modelCatalogPath: string,
+  codexVersion: string,
 ): string {
   const parsed = parseToml(sourceConfig);
   if (!isRecord(parsed)) {
     throw new CodexTextGenerationConfigError("Isolated Codex config root is not a table.");
   }
-  for (const [key, value] of TOOL_CONFIG_SETTINGS) setDottedConfigValue(parsed, key, value);
+  for (const [key, value] of toolConfigSettingsFor(codexVersion)) {
+    setDottedConfigValue(parsed, key, value);
+  }
   parsed.model_catalog_json = modelCatalogPath;
   parsed.features = Object.fromEntries(TOOL_FEATURES_DISABLED.map((feature) => [feature, false]));
   return stringifyToml(parsed);
