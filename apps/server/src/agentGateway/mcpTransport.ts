@@ -303,9 +303,16 @@ export function makeAgentGatewayMcpTransport(input: {
             // Ordered by invocation, bounded by the interpreter's call limit.
             const toolCalls: Array<{ tool: string; status: "failed" | "completed" }> = [];
             let stopped = false;
-            const controlsInput = (name: string) =>
-              input.isComputerToolName?.(name) === true ||
-              toolsByName.get(name)?.requiredCapability === "device:control";
+            const controlsInput = (name: string) => {
+              const capability = toolsByName.get(name)?.requiredCapability;
+              // Browser reads can refresh refs or capture the result of a preceding click.
+              // Leave independent reads, including the E2E guide, outside the input queue.
+              return (
+                input.isComputerToolName?.(name) === true ||
+                capability === "device:control" ||
+                (capability === "browser:control" && name.startsWith("browser_"))
+              );
+            };
             const ordered = (name: string) =>
               controlsInput(name) ||
               toolsByName.get(name)?.definition.annotations?.readOnlyHint !== true;
@@ -362,7 +369,7 @@ export function makeAgentGatewayMcpTransport(input: {
                     },
                     (tool, failed) => {
                       // A caller lacking the capability never reached the handler.
-                      // A dispatched desktop failure invalidates later actions, even
+                      // A failed input or observation invalidates later actions, even
                       // if the script catches the failure or ignores the result.
                       if (failed && controlsInput(tool)) stopped = true;
                       if (tool.length <= 128) {

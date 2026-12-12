@@ -179,7 +179,7 @@ const providerInstanceAvailability = (
 // tool definition, so repeating the full policy here adds tens of thousands of
 // context characters per round without adding authority or safety.
 const AGENT_GATEWAY_INSTRUCTIONS =
-  "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_* only for Synara's shared in-app browser. Follow <synara_host_context>.";
+  "Synara tools are thread-scoped. Use synara_run_code with tools.find and tools.call. Use browser_open for Synara's shared in-app browser. Follow <synara_host_context>.";
 
 function readThreadGoalArg(args: Record<string, unknown>): string {
   if (!("goal" in args)) {
