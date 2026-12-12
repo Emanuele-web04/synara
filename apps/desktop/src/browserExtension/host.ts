@@ -1,0 +1,425 @@
+// FILE: browserExtension/host.ts
+// Purpose: The desktop-side owner of the extension relay: one controller per app
+//          run, started on demand, answering the `synara_browser_*` tool calls the
+//          host server sends over its private pipe.
+// Layer: Desktop browser extension relay
+
+import * as Path from "node:path";
+import type {
+  DesktopBrowserExtensionPairing,
+  DesktopBrowserExtensionSettings,
+  DesktopBrowserExtensionStatus,
+} from "@synara/contracts";
+
+import {
+  BrowserExtensionController,
+  BrowserExtensionError,
+  type BrowserExtensionContext,
+  type TabSummary,
+} from "./controller.ts";
+import { BrowserExtensionRelay, relayPaths } from "./relay.ts";
+
+export interface BrowserExtensionHostOptions {
+  /** The app's data directory; pairings live under `browser-extension/`. */
+  readonly dataDir: string;
+  readonly port?: number;
+  readonly allowedOrigins?: readonly string[];
+  readonly log?: (event: string, fields?: Record<string, unknown>) => void;
+}
+
+export interface BrowserExtensionExecuteInput {
+  readonly name: string;
+  readonly arguments: Record<string, unknown>;
+  readonly threadId?: string;
+  /** Server-resolved workspace of the caller's thread: the only file attach root. */
+  readonly workspaceRoot?: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
+function stringArgument(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+function numberArgument(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  return typeof value === "number" && Number.isInteger(value) ? value : undefined;
+}
+
+function booleanArgument(args: Record<string, unknown>, key: string): boolean | undefined {
+  const value = args[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+export class BrowserExtensionHost {
+  private readonly relay: BrowserExtensionRelay;
+  private controller: BrowserExtensionController | null = null;
+  private starting: Promise<void> | null = null;
+  private readonly shutdown = new AbortController();
+  private stopping: Promise<void> | null = null;
+
+  constructor(options: BrowserExtensionHostOptions) {
+    this.relay = new BrowserExtensionRelay({
+      dataDir: Path.join(options.dataDir, "browser-extension"),
+      ...(options.port === undefined ? {} : { port: options.port }),
+      ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
+      ...(options.log === undefined ? {} : { log: options.log }),
+    });
+  }
+
+  /** The relay's bound port, once started: what the extension's options page needs. */
+  get port(): number | null {
+    return this.relay.running ? this.relay.port : null;
+  }
+
+  get dataDir(): string {
+    return Path.dirname(this.relay.paths.pairings);
+  }
+
+  get paths(): { readonly pairings: string; readonly settings: string } {
+    return relayPaths(this.dataDir);
+  }
+
+  /** Starts the relay lazily; a failure is reported to the caller, never swallowed. */
+  async start(): Promise<void> {
+    if (this.stopping) {
+      throw new BrowserExtensionError("ExtensionNotConnected", "The relay is shutting down.");
+    }
+    if (this.controller) return;
+    if (this.starting) return await this.starting;
+    this.starting = (async () => {
+      await this.relay.start();
+      this.controller = new BrowserExtensionController(this.relay);
+    })().finally(() => {
+      this.starting = null;
+    });
+    await this.starting;
+  }
+
+  stop(): Promise<void> {
+    this.shutdown.abort();
+    this.stopping ??= this.dispose();
+    return this.stopping;
+  }
+
+  private async dispose(): Promise<void> {
+    await this.starting?.catch(() => undefined);
+    this.controller?.dispose();
+    this.controller = null;
+    await this.relay.stop();
+  }
+
+  status(): unknown {
+    if (!this.controller)
+      return { relay: "stopped", connected: false, browsers: [], agentTabs: [] };
+    return this.controller.status();
+  }
+
+  getPairingStatus(): DesktopBrowserExtensionStatus {
+    const { pairingPending, browsers, settings } = this.relay.status();
+    return {
+      pairingPending,
+      settings,
+      browsers: browsers.map(({ profileId, name, profileName, connected }) => ({
+        profileId,
+        name: profileName || name,
+        connected,
+      })),
+    };
+  }
+
+  async pair(): Promise<DesktopBrowserExtensionPairing> {
+    await this.start();
+    const { formatted, expiresAt } = await this.relay.mintPairingCode();
+    return { formatted, expiresAt, port: this.relay.port };
+  }
+
+  revoke(profileId: string): boolean {
+    const revoked = this.relay.revoke(profileId);
+    if (revoked) this.controller?.forgetRevokedProfile(profileId);
+    return revoked;
+  }
+
+  /**
+   * Writes the person's relay settings through the same store the controller reads,
+   * so the guard obeys the new values without waiting for the relay to restart.
+   */
+  updateSettings(patch: unknown): DesktopBrowserExtensionSettings {
+    return this.relay.updateSettings(patch);
+  }
+
+  // A paired extension backs off for up to 20 seconds while the app is down.
+  // Wait only before dispatch. Replaying tabs.create after a timeout can duplicate tabs.
+  private async waitForBrowser(signal: AbortSignal, remainingMs: number): Promise<void> {
+    if (this.relay.link()?.isOpen || !this.relay.status().browsers.length) return;
+    await new Promise<void>((resolve, reject) => {
+      const unsubscribe = this.relay.subscribe((link) => {
+        if (link?.isOpen) finish();
+      });
+      const timer = setTimeout(
+        () => finish("The paired browser did not reconnect in time."),
+        Math.max(0, Math.min(25_000, remainingMs)),
+      );
+      const cancel = () => finish("Browser connection cancelled.");
+      function finish(message?: string) {
+        clearTimeout(timer);
+        unsubscribe();
+        signal.removeEventListener("abort", cancel);
+        if (message) reject(new BrowserExtensionError("ExtensionNotConnected", message));
+        else resolve();
+      }
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) cancel();
+    });
+  }
+
+  /** Runs one `synara_browser_*` tool call, bounded by the caller's deadline. */
+  async execute(input: BrowserExtensionExecuteInput): Promise<unknown> {
+    const deadline = Date.now() + input.timeoutMs;
+    const signal = input.signal
+      ? AbortSignal.any([input.signal, this.shutdown.signal])
+      : this.shutdown.signal;
+    signal.throwIfAborted();
+    await this.start();
+    if (input.name === "synara_browser_open") {
+      await this.waitForBrowser(signal, deadline - Date.now());
+    }
+    signal.throwIfAborted();
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0)
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Browser call timed out before dispatch.",
+      );
+    const controller = this.controller;
+    if (!controller)
+      throw new BrowserExtensionError("ExtensionNotConnected", "The relay did not start.");
+    const args = input.arguments;
+    const context: BrowserExtensionContext = {
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+      ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
+    };
+    const work = (async (): Promise<unknown> => {
+      switch (input.name) {
+        case "synara_browser_status":
+          return controller.status(context);
+        case "synara_browser_open":
+          return await controller.open(
+            {
+              id: args.id === undefined ? undefined : (stringArgument(args, "id")?.trim() ?? ""),
+              url: stringArgument(args, "url"),
+              group: stringArgument(args, "group"),
+              keepOpen: booleanArgument(args, "keepOpen"),
+            },
+            context,
+          );
+        case "synara_browser_navigate":
+        case "synara_browser_back":
+        case "synara_browser_forward":
+        case "synara_browser_reload": {
+          const tabId = numberArgument(args, "tabId");
+          if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
+            throw new BrowserExtensionError("TabNotFound", "Name the existing tab to navigate.");
+          }
+          const navigationSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+          if (input.name === "synara_browser_navigate") {
+            const url = stringArgument(args, "url")?.trim();
+            if (!url)
+              throw new BrowserExtensionError("BrowserActionFailed", "Supply a URL.", tabId);
+            return await controller.navigate({ tabId, url }, context, navigationSignal);
+          }
+          const action = (
+            {
+              synara_browser_back: "back",
+              synara_browser_forward: "forward",
+              synara_browser_reload: "reload",
+            } as const
+          )[input.name];
+          return await controller.navigate({ tabId, action }, context, navigationSignal);
+        }
+        case "synara_browser_read":
+          return await controller.read(
+            {
+              tabId: numberArgument(args, "tabId"),
+              textLimit: numberArgument(args, "textLimit"),
+              elementLimit: numberArgument(args, "elementLimit"),
+            },
+            context,
+          );
+        case "synara_browser_wait":
+        case "synara_browser_select":
+        case "synara_browser_press":
+        case "synara_browser_drag": {
+          const tabId = numberArgument(args, "tabId");
+          if (tabId === undefined || tabId < 1 || !Number.isSafeInteger(tabId)) {
+            throw new BrowserExtensionError("TabNotFound", "Name the existing tab to act on.");
+          }
+          const actionSignal = AbortSignal.any([signal, AbortSignal.timeout(remainingMs)]);
+          if (input.name === "synara_browser_wait") {
+            const text = stringArgument(args, "text");
+            const selector = stringArgument(args, "selector");
+            const timeoutMs =
+              args.timeoutMs === undefined ? 10_000 : numberArgument(args, "timeoutMs");
+            if (!!text === !!selector || !timeoutMs || timeoutMs < 100 || timeoutMs > 30_000) {
+              throw new BrowserExtensionError(
+                "BrowserActionFailed",
+                "Supply either text or a selector, and a timeout between 100 and 30000 ms.",
+                tabId,
+              );
+            }
+            return await controller.read(
+              { tabId, waitFor: { text, selector, timeoutMs, signal: actionSignal } },
+              context,
+            );
+          }
+          const ref = stringArgument(args, "ref");
+          if (!ref)
+            throw new BrowserExtensionError(
+              "BrowserActionFailed",
+              "Use a ref from synara_browser_read.",
+              tabId,
+            );
+          if (input.name === "synara_browser_select" && typeof args.value === "string") {
+            return await controller.act(
+              tabId,
+              ref,
+              { kind: "select", value: args.value },
+              context,
+              actionSignal,
+            );
+          }
+          if (input.name === "synara_browser_press" && typeof args.key === "string") {
+            return await controller.act(
+              tabId,
+              ref,
+              { kind: "press", key: args.key },
+              context,
+              actionSignal,
+            );
+          }
+          const toRef = stringArgument(args, "toRef");
+          if (input.name === "synara_browser_drag" && toRef && ref !== toRef) {
+            return await controller.act(tabId, ref, { kind: "drag", toRef }, context, actionSignal);
+          }
+          throw new BrowserExtensionError(
+            "BrowserActionFailed",
+            `Invalid arguments for ${input.name}.`,
+            tabId,
+          );
+        }
+        case "synara_browser_network":
+          return await controller.network(
+            {
+              tabId: numberArgument(args, "tabId"),
+              limit: numberArgument(args, "limit"),
+              failedOnly: booleanArgument(args, "failedOnly"),
+            },
+            context,
+          );
+        case "synara_browser_upload_file": {
+          const paths = Array.isArray(args.paths)
+            ? args.paths.filter((path): path is string => typeof path === "string")
+            : [];
+          return await controller.upload(
+            {
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
+              paths,
+            },
+            context,
+          );
+        }
+        case "synara_browser_click":
+          return await controller.click(
+            {
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
+              text: stringArgument(args, "text"),
+            },
+            context,
+          );
+        case "synara_browser_type": {
+          const text = typeof args.text === "string" ? args.text : "";
+          if (text === "")
+            throw new BrowserExtensionError("BrowserActionFailed", "Nothing to type.");
+          return await controller.type(
+            {
+              tabId: numberArgument(args, "tabId"),
+              ref: stringArgument(args, "ref"),
+              selector: stringArgument(args, "selector"),
+              text,
+              clear: booleanArgument(args, "clear"),
+              submit: booleanArgument(args, "submit"),
+            },
+            context,
+          );
+        }
+        case "synara_browser_screenshot": {
+          // An invalid target must never turn into a screenshot of the whole viewport.
+          const { tabId, fullPage, ref, selector, clip } = args;
+          if (
+            Object.keys(args).some(
+              (key) => !["tabId", "fullPage", "ref", "selector", "clip"].includes(key),
+            ) ||
+            (tabId !== undefined &&
+              (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 1)) ||
+            (fullPage !== undefined && typeof fullPage !== "boolean") ||
+            (ref !== undefined && (typeof ref !== "string" || !ref.trim())) ||
+            (selector !== undefined && (typeof selector !== "string" || !selector.trim()))
+          ) {
+            throw new BrowserExtensionError("BrowserActionFailed", "Invalid screenshot target.");
+          }
+          return await controller.screenshot({ tabId, fullPage, ref, selector, clip }, context);
+        }
+        case "synara_browser_handoff":
+          return await controller.handoff(
+            {
+              tabId: numberArgument(args, "tabId"),
+              message: stringArgument(args, "message"),
+              timeoutMs: numberArgument(args, "timeoutMs"),
+              wait: booleanArgument(args, "wait"),
+            },
+            context,
+          );
+        case "synara_browser_close":
+          return await controller.close({ tabId: numberArgument(args, "tabId") }, context);
+        default:
+          throw new BrowserExtensionError(
+            "BrowserActionFailed",
+            `Unknown Synara Browser tool: ${input.name}`,
+          );
+      }
+    })();
+    return await this.bound(work, remainingMs, input.name);
+  }
+
+  /** A call that outlives its budget fails as a timeout; the browser keeps working. */
+  private async bound<T>(work: Promise<T>, timeoutMs: number, name: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new BrowserExtensionError(
+              "BrowserActionFailed",
+              `${name} did not finish within ${Math.round(timeoutMs / 1000)}s.`,
+            ),
+          ),
+        timeoutMs,
+      );
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  list(threadId?: string): readonly TabSummary[] {
+    return this.controller?.list(threadId ? { threadId } : {}) ?? [];
+  }
+}

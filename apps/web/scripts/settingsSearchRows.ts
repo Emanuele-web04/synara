@@ -109,6 +109,10 @@ export const SETTINGS_ROW_SOURCES: ReadonlyArray<{
     owners: { LocalComputerSettingsPanel: "computer" },
   },
   {
+    file: "src/components/settings/BrowserExtensionSettingsSection.tsx",
+    owners: { PairedBrowserSettings: "computer" },
+  },
+  {
     file: "src/components/settings/ExternalMcpSettingsPanel.tsx",
     owners: { ExternalMcpSettingsPanel: "integrations" },
     ignore: [

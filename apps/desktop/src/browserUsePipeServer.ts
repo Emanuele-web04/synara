@@ -9,12 +9,15 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 
 import type { BrowserToolName, ThreadId } from "@synara/contracts";
+import { isBrowserExtensionToolName } from "@synara/shared/browserExtensionTools";
 
 import {
   DesktopBrowserAutomationHost,
   type BrowserAutomationToolRequest,
 } from "./browserAutomation/desktopBrowserAutomationHost";
 import { BrowserAutomationHostError } from "./browserAutomation/hostErrors";
+import { BrowserExtensionError } from "./browserExtension/controller";
+import type { BrowserExtensionHost } from "./browserExtension/host";
 import type { DesktopBrowserManager } from "./browserManager";
 
 const FRAME_HEADER_BYTES = 4;
@@ -65,6 +68,8 @@ export interface BrowserHostPipeServerOptions {
   readonly platform?: NodeJS.Platform;
   readonly requestOpenPanel?: (threadId: ThreadId) => void | Promise<void>;
   readonly automationHost?: Pick<DesktopBrowserAutomationHost, "executeTool">;
+  /** The person's own browser through the Synara Browser extension, when this build ships it. */
+  readonly extensionHost?: Pick<BrowserExtensionHost, "execute" | "status" | "pair" | "revoke">;
   readonly maxInFlightRequests?: number;
   readonly maxQueuedOutputBytes?: number;
   /**
@@ -79,6 +84,10 @@ function asObject(value: unknown): Record<string, unknown> | null {
     return null;
   }
   return value as Record<string, unknown>;
+}
+
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function asString(value: unknown): string | null {
@@ -248,6 +257,9 @@ export class BrowserHostPipeServer {
   private readonly maxQueuedOutputBytes: number;
   private readonly capability: string;
   private readonly browserSessionReady: Promise<void> | undefined;
+  private readonly extensionHost:
+    | Pick<BrowserExtensionHost, "execute" | "status" | "pair" | "revoke">
+    | undefined;
   private started = false;
 
   constructor(
@@ -265,6 +277,7 @@ export class BrowserHostPipeServer {
     this.maxInFlightRequests = normalized.maxInFlightRequests ?? MAX_IN_FLIGHT_REQUESTS;
     this.maxQueuedOutputBytes = normalized.maxQueuedOutputBytes ?? MAX_QUEUED_OUTPUT_BYTES;
     this.browserSessionReady = normalized.browserSessionReady;
+    this.extensionHost = normalized.extensionHost;
     const hostOptions = {
       ...(normalized.requestOpenPanel ? { requestOpenPanel: normalized.requestOpenPanel } : {}),
       ...(normalized.vault ? { vault: normalized.vault } : {}),
@@ -432,7 +445,11 @@ export class BrowserHostPipeServer {
         error: {
           code: error instanceof BrowserAutomationHostError ? -32_010 : -32_000,
           message: error instanceof Error ? error.message : String(error),
-          ...(error instanceof BrowserAutomationHostError ? { data: error.envelope } : {}),
+          ...(error instanceof BrowserAutomationHostError
+            ? { data: error.envelope }
+            : error instanceof Error && "data" in error
+              ? { data: (error as { data?: unknown }).data }
+              : {}),
         },
       });
     } finally {
@@ -453,6 +470,19 @@ export class BrowserHostPipeServer {
         return this.getInfo(client, params);
       case "executeTool":
         return this.executeTool(client, params, signal);
+      case "executeExtensionTool":
+        return this.executeExtensionTool(client, params, signal);
+      case "extensionStatus":
+        return this.extensionHost?.status() ?? { relay: "stopped", connected: false };
+      case "extensionPair": {
+        if (!this.extensionHost) throw new Error("Synara Browser is not available in this build.");
+        return this.extensionHost.pair();
+      }
+      case "extensionRevoke": {
+        const profileId = asString(asObject(params)?.profile_id);
+        if (!profileId) throw new Error("extensionRevoke requires profile_id");
+        return { revoked: this.extensionHost?.revoke(profileId) ?? false };
+      }
       default:
         throw new Error(`No handler registered for method: ${method}`);
     }
@@ -523,6 +553,60 @@ export class BrowserHostPipeServer {
     } satisfies BrowserAutomationToolRequest;
     if (!this.browserSessionReady) return this.automationHost.executeTool(toolRequest);
     return this.browserSessionReady.then(() => this.automationHost.executeTool(toolRequest));
+  }
+
+  /**
+   * One `synara_browser_*` call. The name is checked against the known family before
+   * anything reaches the relay, and the thread on the connection is the only one
+   * the call can act for.
+   */
+  private async executeExtensionTool(
+    client: PipeClient,
+    params: unknown,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const request = asObject(params);
+    const sessionId = asString(request?.session_id);
+    const threadId = asString(request?.thread_id);
+    const name = asString(request?.name);
+    if (!sessionId || sessionId !== client.sessionId || !threadId || !name) {
+      throw new BrowserAutomationHostError({ code: "BrowserInputUnsupported" });
+    }
+    if (!isBrowserExtensionToolName(name)) {
+      throw new Error(`Unknown Synara Browser tool: ${name}`);
+    }
+    if (!this.extensionHost) throw new Error("Synara Browser is not available in this build.");
+    const workspaceRoot = asWorkspaceRoot(request?.workspace_root);
+    if (client.threadId && client.threadId !== threadId) {
+      throw new BrowserAutomationHostError({
+        code: "BrowserTabScopeViolation",
+        retryable: false,
+        phase: "routing",
+        effectMayHaveCommitted: false,
+      });
+    }
+    client.threadId = threadId as ThreadId;
+    const requested = asObject(request?.arguments);
+    const budget = asNumber(request?.timeout_ms);
+    const timeoutMs = budget === null ? 60_000 : Math.max(1_000, Math.min(budget, 30 * 60_000));
+    if (signal.aborted) throw new Error("Synara Browser call was cancelled.");
+    try {
+      return await this.extensionHost.execute({
+        name,
+        arguments: requested ?? {},
+        signal,
+        threadId,
+        ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+        timeoutMs,
+      });
+    } catch (error) {
+      if (error instanceof BrowserExtensionError) {
+        throw Object.assign(new Error(error.message), {
+          data: { code: error.code, message: error.message },
+        });
+      }
+      throw error;
+    }
   }
 
   private write(client: PipeClient, message: unknown): WriteResult {

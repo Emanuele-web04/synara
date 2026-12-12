@@ -62,6 +62,7 @@ import { SettingResetButton, SettingsSegmentedControl } from "./SettingControls"
 import { SettingsCard, SettingsRow, SettingsSectionShell } from "./SettingsPanelPrimitives";
 import { ComputerGettingStarted } from "./ComputerGettingStarted";
 import { ComputerAuditHistorySection } from "./ComputerAuditHistorySection";
+import { BrowserExtensionSettingsSection } from "./BrowserExtensionSettingsSection";
 import { useTranslation, t } from "~/i18n";
 
 /** Stable identity, so the provision hook's toast copy is not rebuilt every render. */
@@ -565,6 +566,7 @@ function LocalComputerSettingsPanel({
       </SettingsSectionShell>
 
       <ComputerGettingStarted appSnapAvailable={hasNativePermissionSetup} />
+      <BrowserExtensionSettingsSection />
       <ComputerAuditHistorySection />
 
       {/* Details stay out of the way until asked for: the per-grant checklist

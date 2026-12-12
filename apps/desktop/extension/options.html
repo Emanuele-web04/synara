@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Synara Browser</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        padding: 40px 24px;
+        background: #0b0d10;
+        color: #e9ecef;
+        font:
+          15px/1.5 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      main {
+        max-width: 620px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 0 0 4px;
+        font-weight: 650;
+      }
+      p.lede {
+        color: #a3aab4;
+        margin: 0 0 28px;
+      }
+      section {
+        background: #121519;
+        border: 1px solid #23282f;
+        border-radius: 14px;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+      }
+      h2 {
+        font-size: 14px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #8d95a1;
+        margin: 0 0 12px;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .state {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #868e96;
+      }
+      .dot.on {
+        background: #37b24d;
+      }
+      .dot.wait {
+        background: #f08c00;
+      }
+      input {
+        background: #0b0d10;
+        border: 1px solid #2b3138;
+        color: #e9ecef;
+        border-radius: 9px;
+        padding: 9px 11px;
+        font: inherit;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        width: 168px;
+      }
+      input[type="number"] {
+        width: 90px;
+        letter-spacing: 0;
+        text-transform: none;
+      }
+      button {
+        background: #1971c2;
+        color: #fff;
+        border: 0;
+        border-radius: 9px;
+        padding: 9px 14px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: #c9ced6;
+        border: 1px solid #2b3138;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 14px;
+        margin: 0;
+        color: #c9ced6;
+      }
+      dt {
+        color: #8d95a1;
+      }
+      dd {
+        margin: 0;
+      }
+      code {
+        background: #0b0d10;
+        padding: 1px 6px;
+        border-radius: 6px;
+      }
+      .note {
+        color: #8d95a1;
+        font-size: 13px;
+        margin: 10px 0 0;
+      }
+      .error {
+        color: #ff8787;
+        font-size: 13px;
+        min-height: 18px;
+        margin: 8px 0 0;
+      }
+      ul {
+        margin: 0;
+        padding-left: 18px;
+        color: #c9ced6;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Synara Browser</h1>
+      <p class="lede">Let a Synara agent work in the browser you are already signed into.</p>
+
+      <section>
+        <h2>Connection</h2>
+        <div class="state"><span class="dot" id="dot"></span><span id="state">Checking…</span></div>
+        <dl style="margin-top: 12px">
+          <dt>Relay port</dt>
+          <dd id="port">—</dd>
+          <dt>Extension</dt>
+          <dd id="version">—</dd>
+          <dt>Agent tabs</dt>
+          <dd id="tabs">—</dd>
+        </dl>
+        <div class="row" style="margin-top: 16px">
+          <button id="unpair" class="secondary">Forget this browser</button>
+          <button id="reconnect" class="secondary">Reconnect</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Pair with Synara</h2>
+        <div class="row">
+          <input
+            id="code"
+            aria-label="Pairing code"
+            placeholder="XXXX-XXXX"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="9"
+          />
+          <input
+            id="relayPort"
+            aria-label="Relay port"
+            type="number"
+            min="1024"
+            max="65535"
+            placeholder="19999"
+          />
+          <button id="pair">Pair</button>
+        </div>
+        <p class="error" id="error"></p>
+        <p class="note">
+          In Synara: Settings → Computer use → Synara Browser → Pair Extension, then enter the code
+          and port shown there.
+        </p>
+      </section>
+
+      <section>
+        <h2>What this extension does</h2>
+        <ul>
+          <li>
+            Connects only to Synara on this computer, at <code>127.0.0.1</code>. Nothing is sent to
+            a server.
+          </li>
+          <li>
+            Drives only tabs an agent opened, or that you lend by clicking the toolbar button.
+          </li>
+          <li>
+            Hands a page back to you for logins, 2FA and payments; Synara never sees your password.
+          </li>
+          <li>
+            Uses Chrome's debugger API, so a tab it drives shows the standard “being debugged”
+            banner.
+          </li>
+        </ul>
+      </section>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

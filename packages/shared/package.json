@@ -611,6 +611,10 @@
     "./sshRuntime": {
       "types": "./src/sshRuntime.ts",
       "import": "./src/sshRuntime.ts"
+    },
+    "./browserExtensionTools": {
+      "types": "./src/browserExtensionTools.ts",
+      "import": "./src/browserExtensionTools.ts"
     }
   },
   "scripts": {

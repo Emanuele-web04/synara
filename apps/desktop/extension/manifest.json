@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Synara Browser",
+  "description": "Lets a Synara agent use your own browser: open and drive tabs, take screenshots, and hand logins back to you.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAi8vQUdzEp7qQYxrZ04jfKtjfW18mF3eto29qpBLIbGzaZk0wxHN0FTZo/tTkFiO6/sYMOd+eX78vZhC8vxrJWCLqH1xn6Lgfut7tUhf1q0vWwyCgR1wpMeqX+cY0xwCfZ2vS0h3SM3mB04FruySW8yz+qpMTnY5x1Hk6F6FlNXqR/BUQ9JlvVk9tYLQFvsDtGu0r/xg84oVqi/xnIe3dOZ8EJSpVRk6VrGepgjdVKp/JvZT3NX7DxpGhEmq+yIyDwFhADcIRVmSMCbnkCQsFyy7wVOwWmOaRm9sPoZ5Ct7XbgOnJkfbhLm1RcvVJg+09b6IUrS/GNJ1bTZTXG3J7wQIDAQAB",
+  "action": {
+    "default_title": "Synara Browser · click to lend this tab"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["debugger", "tabs", "tabGroups", "storage", "alarms", "scripting"],
+  "host_permissions": ["<all_urls>"]
+}

@@ -6,6 +6,7 @@ import {
 } from "../Services/BrowserAutomationHost.ts";
 import {
   BrowserHostRpcError,
+  callBrowserHostExtension,
   callBrowserHostTool,
   resolveBrowserHostCapability,
   resolveBrowserHostPipePath,
@@ -24,6 +25,23 @@ export function makeBrowserAutomationHost(
   }
   return {
     available: pipePath !== null && capability !== null,
+    executeExtension: (input) => {
+      if (!pipePath || !capability) {
+        return Effect.fail(
+          new BrowserHostRpcError(
+            "unavailable",
+            "Synara Browser is only available in the desktop app.",
+          ),
+        );
+      }
+      return Effect.tryPromise({
+        try: (signal) => callBrowserHostExtension({ ...input, pipePath, capability, signal }),
+        catch: (error) =>
+          error instanceof BrowserHostRpcError
+            ? error
+            : new BrowserHostRpcError("transport", String(error)),
+      });
+    },
     execute: (input) => {
       if (!pipePath || !capability) {
         return Effect.fail(

@@ -1,0 +1,1245 @@
+// FILE: browserExtension/controller.ts
+// Purpose: What an agent may do with the person's own browser: open agent-owned
+//          tabs, read them, click and type in them, take a screenshot, and hand a
+//          login or payment back to the person. Owns tab ownership, the site guard
+//          and idle cleanup; every call is answered with the tab it acted on.
+// Layer: Desktop browser extension relay
+
+import { setTimeout as delay } from "node:timers/promises";
+
+import {
+  type ElementAction,
+  type PageCondition,
+  actOnElement,
+  captureScreenshot,
+  clickElement,
+  currentPage,
+  navigate,
+  readPage,
+  typeInto,
+  uploadFiles,
+  waitForLoad,
+  type CdpLink,
+  type PageRead,
+  type ScreenshotOptions,
+} from "./cdp.ts";
+import { DownloadTracker, downloadDirectory, type DownloadRecord } from "./downloads.ts";
+import { ExtensionRpcError, type ExtensionLink } from "./link.ts";
+import { resolveGrantedUploads } from "./uploads.ts";
+import { decideSite } from "./settings.ts";
+import type { BrowserExtensionRelay } from "./relay.ts";
+
+export type BrowserExtensionErrorCode =
+  | "ExtensionNotConnected"
+  | "ExtensionNotPaired"
+  | "ExtensionIncompatible"
+  | "SiteBlocked"
+  | "TabNotFound"
+  | "TabNotOwned"
+  | "HandoffTimeout"
+  | "HandoffRequired"
+  | "BrowserActionFailed";
+
+export class BrowserExtensionError extends Error {
+  readonly code: BrowserExtensionErrorCode;
+  readonly tabId?: number;
+
+  constructor(code: BrowserExtensionErrorCode, message: string, tabId?: number) {
+    super(message);
+    this.name = "BrowserExtensionError";
+    this.code = code;
+    if (tabId !== undefined) this.tabId = tabId;
+  }
+}
+
+export interface BrowserExtensionContext {
+  readonly threadId?: string;
+  /** The caller thread's workspace: the only directory files may be attached from. */
+  readonly workspaceRoot?: string;
+}
+
+interface OpenTabInput {
+  readonly id?: string | undefined;
+  readonly url?: string | undefined;
+  readonly group?: string | undefined;
+  readonly keepOpen?: boolean | undefined;
+}
+
+export interface AgentTab {
+  readonly id?: string | undefined;
+  readonly tabId: number;
+  readonly profileId: string;
+  readonly group: string;
+  keepOpen: boolean;
+  readonly openedAt: number;
+  /** A handoff released the debugger; the tab is still ours and re-attaches on the next action. */
+  detached: boolean;
+  /** Held by the person until they press Continue, including after a timeout. */
+  paused: boolean;
+  /** True for a pre-existing tab the person lent from the browser toolbar. */
+  lent: boolean;
+  pendingHandoffId: string | null;
+  lastUsedAt: number;
+  url: string;
+  title: string;
+  readonly threadIds: Set<string>;
+}
+
+export interface TabSummary {
+  readonly id?: string | undefined;
+  readonly tabId: number;
+  readonly url: string;
+  readonly title: string;
+  readonly group: string;
+  readonly profileId: string;
+  readonly lent: boolean;
+}
+
+interface ActionResult extends TabSummary {
+  readonly popup?: { readonly owned: false; readonly note: string };
+  /** Files this action produced, in the thread's workspace. */
+  readonly downloads?: readonly DownloadRecord[];
+  readonly urlChanged: boolean;
+  readonly loading: boolean;
+}
+
+export type HandoffStop = "continue" | "timeout" | "closed" | "disconnected";
+
+/** One request the tab made. Never headers, bodies, cookies or a raw URL. */
+export interface NetworkRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly status?: number;
+  readonly failure?: string;
+  readonly durationMs: number;
+}
+
+interface PendingHandoff {
+  readonly tab: AgentTab;
+  readonly settle: (stop: HandoffStop) => void;
+  readonly timer: NodeJS.Timeout;
+}
+
+const HANDOFF_DEFAULT_TIMEOUT_MS = 5 * 60_000;
+const CLEANUP_INTERVAL_MS = 60_000;
+const DEFAULT_GROUP = "Agents";
+
+function describeError(error: unknown): string {
+  if (error instanceof BrowserExtensionError) return error.message;
+  if (error instanceof ExtensionRpcError) return error.message;
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toBrowserActionError(error: unknown, tabId: number): BrowserExtensionError {
+  return error instanceof BrowserExtensionError
+    ? error
+    : new BrowserExtensionError("BrowserActionFailed", describeError(error), tabId);
+}
+
+function optionalPageResult(error: unknown): undefined {
+  if (error instanceof BrowserExtensionError) throw error;
+  return undefined;
+}
+
+export class BrowserExtensionController {
+  private readonly relay: BrowserExtensionRelay;
+  private readonly tabs = new Map<number, AgentTab>();
+  private readonly opening = new Set<string>();
+  // A disconnected tab is never actionable. Restore its thread ownership only
+  // after the same browser explicitly announces it on the new connection.
+  private readonly disconnected = new Map<string, Map<number, AgentTab>>();
+  private readonly handoffs = new Map<string, PendingHandoff>();
+  private readonly downloads = new DownloadTracker();
+  private handoffCounter = 0;
+  private cleanupTimer: NodeJS.Timeout | null = null;
+  private readonly unsubscribe: () => void;
+  private readonly unsubscribeEvents: () => void;
+
+  constructor(relay: BrowserExtensionRelay) {
+    this.relay = relay;
+    this.unsubscribe = relay.subscribe((link) => {
+      if (link === null) this.onLinkLost();
+    });
+    this.unsubscribeEvents = relay.onLinkEvent((link, event) => this.onEvent(link, event));
+  }
+
+  private onEvent(
+    link: ExtensionLink,
+    event: { readonly method: string; readonly params: Record<string, unknown> },
+  ): void {
+    if (event.method === "unpair") {
+      // Only the active connection may forget its own pairing.
+      if (this.relay.link(link.profileId) === link) {
+        this.relay.revoke(link.profileId);
+        this.forgetRevokedProfile(link.profileId);
+      }
+      return;
+    }
+    if (event.method === "ready") {
+      this.disconnected.delete(link.profileId);
+      return;
+    }
+    const tabId = typeof event.params.tabId === "number" ? event.params.tabId : undefined;
+    if (event.method === "pageStatus") {
+      const handoffId = event.params.handoffId;
+      if (typeof handoffId === "string" && event.params.state === "attached") {
+        const handoff = this.handoffs.get(handoffId);
+        if (handoff?.tab.tabId === tabId && handoff?.tab.profileId === link.profileId) {
+          this.finishHandoff(handoffId, "continue");
+        }
+      }
+      return;
+    }
+    if (tabId === undefined) return;
+    if (event.method === "debugger.event") {
+      const cdpMethod = event.params.method;
+      const cdpParams = event.params.params;
+      if (typeof cdpMethod === "string" && cdpMethod.startsWith("Browser.download")) {
+        this.downloads.record(
+          tabId,
+          cdpMethod,
+          typeof cdpParams === "object" && cdpParams !== null
+            ? (cdpParams as Record<string, unknown>)
+            : {},
+        );
+      }
+      return;
+    }
+    if (event.method === "debugger.attached") {
+      const existing = this.tabs.get(tabId);
+      if (existing && existing.profileId !== link.profileId) return;
+      const previous = this.disconnected.get(link.profileId)?.get(tabId);
+      if (event.params.agent === false) {
+        this.trackLentTab(link, tabId, existing);
+      } else if (!existing && previous && !previous.lent) {
+        this.tabs.set(tabId, previous);
+      }
+      return;
+    }
+    const tab = this.tabs.get(tabId);
+    if (tab?.profileId !== link.profileId) return;
+    if (event.method === "tabs.removed") {
+      this.endHandoffsFor(tabId, "closed");
+      this.tabs.delete(tabId);
+      this.downloads.forget(tabId);
+      return;
+    }
+    if (event.method === "debugger.detached") {
+      if (event.params.keep === true) tab.detached = true;
+      else {
+        this.endHandoffsFor(tabId, "closed");
+        this.tabs.delete(tabId);
+        this.downloads.forget(tabId);
+      }
+    }
+  }
+
+  dispose(): void {
+    this.unsubscribe();
+    this.unsubscribeEvents();
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+    this.cleanupTimer = null;
+    for (const handoff of this.handoffs.values()) {
+      clearTimeout(handoff.timer);
+      handoff.settle("disconnected");
+    }
+    this.handoffs.clear();
+  }
+
+  private get settings() {
+    return this.relay.settings.get();
+  }
+
+  private link(profileId?: string): ExtensionLink {
+    const link = this.relay.link(profileId);
+    if (!link) {
+      throw new BrowserExtensionError(
+        "ExtensionNotConnected",
+        "The Synara Browser extension is not connected. Open Chrome and make sure the extension is enabled.",
+      );
+    }
+    if (!link.compatible) {
+      throw new BrowserExtensionError(
+        "ExtensionIncompatible",
+        "The Synara Browser extension is out of date; update it on the extensions page.",
+      );
+    }
+    return link;
+  }
+
+  /** Keeps the idle sweep alive while any agent tab exists. */
+  private ensureCleanup(): void {
+    if (this.cleanupTimer) return;
+    this.cleanupTimer = setInterval(() => void this.sweepIdle(), CLEANUP_INTERVAL_MS);
+    this.cleanupTimer.unref?.();
+  }
+
+  private onLinkLost(): void {
+    for (const [id, tab] of this.tabs) {
+      if (this.relay.link(tab.profileId)) continue;
+      this.endHandoffsFor(id, "disconnected");
+      this.tabs.delete(id);
+      if (tab.lent) continue;
+      const pending = this.disconnected.get(tab.profileId) ?? new Map<number, AgentTab>();
+      pending.set(id, tab);
+      this.disconnected.set(tab.profileId, pending);
+    }
+  }
+
+  private trackLentTab(link: ExtensionLink, tabId: number, existing: AgentTab | undefined): void {
+    const now = Date.now();
+    const tab =
+      existing ??
+      ({
+        tabId,
+        profileId: link.profileId,
+        group: "Lent",
+        keepOpen: true,
+        openedAt: now,
+        lastUsedAt: now,
+        detached: false,
+        paused: false,
+        pendingHandoffId: null,
+        url: "",
+        title: "",
+        threadIds: new Set<string>(),
+        lent: true,
+      } satisfies AgentTab);
+    tab.lent = true;
+    if (!existing) this.tabs.set(tabId, tab);
+    void link
+      .call<{ url?: string }>("tabs.inspect", { tabId })
+      .then((location) => {
+        if (this.tabs.get(tabId) === tab && typeof location?.url === "string") {
+          tab.url = location.url;
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  forgetRevokedProfile(profileId: string): void {
+    this.disconnected.delete(profileId);
+    for (const [tabId, tab] of this.tabs) {
+      if (tab.profileId !== profileId) continue;
+      this.endHandoffsFor(tabId, "closed");
+      this.tabs.delete(tabId);
+    }
+  }
+
+  async sweepIdle(): Promise<void> {
+    const idleMinutes = this.settings.idleMinutes;
+    if (idleMinutes <= 0) return;
+    const deadline = Date.now() - idleMinutes * 60_000;
+    for (const tab of [...this.tabs.values()]) {
+      if (tab.lent || tab.keepOpen || tab.pendingHandoffId !== null || tab.lastUsedAt > deadline)
+        continue;
+      const link = this.relay.link(tab.profileId);
+      if (!link) continue;
+      try {
+        await link.call("tabs.remove", { tabId: tab.tabId });
+      } catch {
+        /* The tab is already gone; forget it either way. */
+      }
+      if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
+    }
+  }
+
+  private touch(tab: AgentTab, context: BrowserExtensionContext): void {
+    tab.lastUsedAt = Date.now();
+    if (context.threadId) tab.threadIds.add(context.threadId);
+    this.ensureCleanup();
+  }
+
+  /** The tab an agent names, or the only agent tab it may act on without naming one. */
+  private ownedTab(tabId: number | undefined, context: BrowserExtensionContext): AgentTab {
+    if (tabId === undefined) {
+      const candidates = [...this.tabs.values()].filter(
+        (tab) => context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId),
+      );
+      const only = candidates.length === 1 ? candidates[0] : undefined;
+      if (!only) {
+        throw new BrowserExtensionError(
+          "TabNotFound",
+          candidates.length === 0
+            ? "No agent tab is open in the browser; open one first."
+            : "Several agent tabs are open; name the tab to act on.",
+        );
+      }
+      return only;
+    }
+    const tab = this.tabs.get(tabId);
+    if (
+      !tab ||
+      (!tab.lent && context.threadId !== undefined && !tab.threadIds.has(context.threadId))
+    ) {
+      throw new BrowserExtensionError(
+        "TabNotOwned",
+        `Tab ${tabId} is not an agent tab this thread opened; Synara only drives tabs it opened or that were lent to it.`,
+        tabId,
+      );
+    }
+    return tab;
+  }
+
+  private assertSite(url: string, tabId?: number): void {
+    const decision = decideSite(this.settings, url);
+    if (!decision.allowed) throw new BrowserExtensionError("SiteBlocked", decision.reason, tabId);
+  }
+
+  private async assertCurrentTabSite(link: ExtensionLink, tabId: number) {
+    const location = await link
+      .call<{ url?: string; pendingUrl?: string; hasUnownedPopup?: boolean }>("tabs.inspect", {
+        tabId,
+      })
+      .catch((error: unknown) => {
+        throw toBrowserActionError(error, tabId);
+      });
+    const urls = [location?.url, location?.pendingUrl].filter(
+      (url): url is string => typeof url === "string" && url !== "",
+    );
+    if (urls.length === 0) {
+      throw new BrowserExtensionError(
+        "SiteBlocked",
+        "The browser did not report the tab address.",
+        tabId,
+      );
+    }
+    for (const url of urls) {
+      if (url !== "about:blank") this.assertSite(url, tabId);
+    }
+    return location;
+  }
+
+  /**
+   * The person has the tab. Nothing may read, capture or change it until they
+   * press Continue: the screen holds what they are typing into it, which is
+   * usually a password or a one-time code. Called on every page verb and again
+   * immediately before every command, so a handoff that starts while another
+   * call is in flight still stops that call.
+   */
+  private assertPageAvailable(tab: AgentTab): void {
+    if (!tab.paused) return;
+    throw new BrowserExtensionError(
+      "HandoffRequired",
+      `Tab ${tab.tabId} is with the person, so Synara will not read or change it. Call synara_browser_handoff again when they press Continue.`,
+      tab.tabId,
+    );
+  }
+
+  private guardedCdp(link: ExtensionLink, signal?: AbortSignal, owner?: AgentTab): CdpLink {
+    return {
+      sendCdp: async <T>(
+        tabId: number,
+        method: string,
+        params?: Record<string, unknown>,
+        timeoutMs?: number,
+      ) => {
+        signal?.throwIfAborted();
+        const tab = this.tabs.get(tabId);
+        if (tab) this.assertPageAvailable(tab);
+        await this.assertCurrentTabSite(link, tabId);
+        signal?.throwIfAborted();
+        if (owner && (this.tabs.get(tabId) !== owner || owner.paused || owner.detached)) {
+          throw new BrowserExtensionError(
+            "TabNotOwned",
+            "This tab is no longer under agent control.",
+            tabId,
+          );
+        }
+        return await link.sendCdp<T>(tabId, method, params, timeoutMs);
+      },
+    };
+  }
+
+  private async attach(link: ExtensionLink, tabId: number): Promise<void> {
+    await this.assertCurrentTabSite(link, tabId);
+    await link.call("debugger.attach", { tabId, agent: true });
+  }
+
+  /**
+   * Every action re-attaches a tab a handoff released. The model never has to know
+   * a second verb: it names the tab, and the tab it still owns is driven.
+   */
+  private async ensureAttached(link: ExtensionLink, tab: AgentTab): Promise<void> {
+    this.assertPageAvailable(tab);
+    if (!tab.detached) return;
+    try {
+      await this.attach(link, tab.tabId);
+      tab.detached = false;
+    } catch (error) {
+      if (error instanceof BrowserExtensionError) throw error;
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        `Could not pick tab ${tab.tabId} back up after the handoff: ${describeError(error)}`,
+        tab.tabId,
+      );
+    }
+  }
+
+  /**
+   * A download needs somewhere to land that the agent can name, and the person's
+   * own Downloads folder is not it. Arming is best effort: an action must still
+   * run when there is no workspace, only without download reporting.
+   */
+  private async armDownloads(
+    link: ExtensionLink,
+    tab: AgentTab,
+    context: BrowserExtensionContext,
+  ): Promise<number | null> {
+    if (tab.paused) return null;
+    const directory = await downloadDirectory(context.workspaceRoot).catch(() => null);
+    if (directory === null) return null;
+    const ticket = this.downloads.begin(tab.tabId);
+    const armed = await link
+      .call("downloads.arm", { tabId: tab.tabId, directory })
+      .then(() => true)
+      .catch(() => false);
+    return armed ? ticket : null;
+  }
+
+  /** Runs one action with download capture, and reports what it produced. */
+  private async withDownloads<T extends ActionResult>(
+    link: ExtensionLink,
+    tab: AgentTab,
+    context: BrowserExtensionContext,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const ticket = await this.armDownloads(link, tab, context);
+    if (ticket === null) return await work();
+    try {
+      const result = await work();
+      const downloads = await this.downloads.settled(tab.tabId, ticket, (ms) => delay(ms));
+      return downloads.length === 0 ? result : ({ ...result, downloads } as T);
+    } finally {
+      await link.call("downloads.disarm", { tabId: tab.tabId }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Attaches files the thread workspace already holds to the field the page uses.
+   * The paths are resolved here against that workspace: a path anywhere else is
+   * an error to the agent, never a fallback to some other directory.
+   */
+  async upload(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly ref?: string | undefined;
+      readonly selector?: string | undefined;
+      readonly paths: readonly string[];
+    },
+    context: BrowserExtensionContext,
+  ): Promise<ActionResult & { readonly files: readonly string[] }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    if (input.ref === undefined && input.selector === undefined) {
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Name the file input to attach to.",
+        tab.tabId,
+      );
+    }
+    this.assertPageAvailable(tab);
+    const files = await resolveGrantedUploads(context.workspaceRoot, input.paths).catch(
+      (error: unknown) => {
+        throw new BrowserExtensionError("BrowserActionFailed", describeError(error), tab.tabId);
+      },
+    );
+    await this.ensureAttached(link, tab);
+    const cdp = this.guardedCdp(link);
+    const applied = await uploadFiles(
+      cdp,
+      tab.tabId,
+      { ref: input.ref, selector: input.selector },
+      files.map((file) => file.path),
+    ).catch((error: unknown) => {
+      throw toBrowserActionError(error, tab.tabId);
+    });
+    const result = await this.actionResult(link, tab, context, await currentPage(cdp, tab.tabId));
+    return { ...result, files: applied.names };
+  }
+
+  status(context: BrowserExtensionContext = {}): ReturnType<BrowserExtensionRelay["status"]> & {
+    readonly agentTabs: readonly TabSummary[];
+  } {
+    return { ...this.relay.status(), agentTabs: this.list(context) };
+  }
+
+  async open(
+    input: OpenTabInput,
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & { readonly existed: boolean }> {
+    const { id } = input;
+    const { threadId } = context;
+    if (id === undefined) return await this.createTab(input, context);
+    if (!threadId || !/^[a-z][a-z0-9-]{0,63}$/.test(id)) {
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "A named tab needs a thread and a lowercase id like work-mail.",
+      );
+    }
+    const key = JSON.stringify([threadId, id]);
+    if (this.opening.has(key)) {
+      throw new BrowserExtensionError("BrowserActionFailed", "This tab is already being opened.");
+    }
+    const matches = (tab: AgentTab) => !tab.lent && tab.id === id && tab.threadIds.has(threadId);
+    const tab = [...this.tabs.values()].find(matches);
+    if (tab) {
+      const link = this.link(tab.profileId);
+      await this.ensureAttached(link, tab);
+      const page = await currentPage(this.guardedCdp(link), tab.tabId).catch((error: unknown) => {
+        throw toBrowserActionError(error, tab.tabId);
+      });
+      const result = await this.actionResult(link, tab, context, page);
+      if (input.keepOpen !== undefined && input.keepOpen !== tab.keepOpen) {
+        await link.call("tabs.keepOpen", { tabId: tab.tabId, keepOpen: input.keepOpen });
+        tab.keepOpen = input.keepOpen;
+      }
+      return { ...result, id, existed: true };
+    }
+    // A reconnect can still restore the original tab. Never replace it in another profile.
+    for (const pending of this.disconnected.values()) {
+      if ([...pending.values()].some(matches)) {
+        throw new BrowserExtensionError(
+          "ExtensionNotConnected",
+          "The named tab's browser is reconnecting.",
+        );
+      }
+    }
+    this.opening.add(key);
+    try {
+      return await this.createTab(input, context);
+    } finally {
+      this.opening.delete(key);
+    }
+  }
+
+  /** Opens a tab the agent owns, in the agents' group, and attaches to it. */
+  private async createTab(
+    input: OpenTabInput,
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & { readonly existed: boolean }> {
+    const link = this.link();
+    const requested = input.url?.trim() ?? "";
+    if (requested !== "") this.assertSite(requested);
+    const group = input.group?.trim() || DEFAULT_GROUP;
+    const created = await link.call<{ tabId?: number }>("tabs.create", {
+      url: requested === "" ? "about:blank" : requested,
+      group,
+      agent: true,
+      ...(input.keepOpen === true ? { keepOpen: true } : {}),
+    });
+    const tabId = created?.tabId;
+    if (typeof tabId !== "number") {
+      throw new BrowserExtensionError("BrowserActionFailed", "The browser opened no tab.");
+    }
+    if (this.tabs.has(tabId)) {
+      await link.call("tabs.remove", { tabId }).catch(() => undefined);
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "The browser reused a tracked tab ID.",
+      );
+    }
+    try {
+      await this.attach(link, tabId);
+    } catch (error) {
+      await link.call("tabs.remove", { tabId }).catch(() => undefined);
+      if (error instanceof BrowserExtensionError) throw error;
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        `Could not attach to the new tab: ${describeError(error)}`,
+        tabId,
+      );
+    }
+    const now = Date.now();
+    const tab: AgentTab = {
+      id: input.id,
+      tabId,
+      profileId: link.profileId,
+      group,
+      keepOpen: input.keepOpen === true,
+      openedAt: now,
+      lastUsedAt: now,
+      detached: false,
+      paused: false,
+      pendingHandoffId: null,
+      url: requested === "" ? "about:blank" : requested,
+      title: "",
+      threadIds: new Set(context.threadId ? [context.threadId] : []),
+      lent: false,
+    };
+    this.tabs.set(tabId, tab);
+    this.ensureCleanup();
+    // The tab is opened at its URL but has not landed yet; callers act on the
+    // document, so wait for it the way navigate does.
+    const cdp = this.guardedCdp(link);
+    await waitForLoad(cdp, tabId, undefined, requested !== "" && requested !== "about:blank").catch(
+      optionalPageResult,
+    );
+    const page = await currentPage(cdp, tabId).catch(optionalPageResult);
+    if (page) {
+      tab.url = page.url;
+      tab.title = page.title;
+    }
+    return {
+      tabId,
+      url: tab.url,
+      title: tab.title,
+      group,
+      profileId: tab.profileId,
+      lent: false,
+      ...(tab.id ? { id: tab.id } : {}),
+      existed: false,
+    };
+  }
+
+  list(context: BrowserExtensionContext): readonly TabSummary[] {
+    return [...this.tabs.values()]
+      .filter(
+        (tab) => context.threadId === undefined || tab.lent || tab.threadIds.has(context.threadId),
+      )
+      .map((tab) => ({
+        id: tab.lent ? undefined : tab.id,
+        tabId: tab.tabId,
+        url: tab.url,
+        title: tab.title,
+        group: tab.group,
+        profileId: tab.profileId,
+        lent: tab.lent,
+      }));
+  }
+
+  async read(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly textLimit?: number | undefined;
+      readonly elementLimit?: number | undefined;
+      readonly waitFor?: PageCondition;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & PageRead> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    await this.ensureAttached(link, tab);
+    const page = await readPage(
+      this.guardedCdp(link, input.waitFor?.signal, tab),
+      tab.tabId,
+      input,
+    ).catch((error: unknown) => {
+      throw toBrowserActionError(error, tab.tabId);
+    });
+    this.touch(tab, context);
+    tab.url = page.url;
+    tab.title = page.title;
+    return {
+      tabId: tab.tabId,
+      url: page.url,
+      title: page.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      text: page.text,
+      textTruncated: page.textTruncated,
+      elements: page.elements,
+      elementsTruncated: page.elementsTruncated,
+    };
+  }
+
+  /**
+   * What the tab's last requests did, so an agent can see the request that failed
+   * instead of inferring it from a blank page. The relay keeps the bounded,
+   * redacted summary; the agent never receives headers, bodies or cookies.
+   */
+  async network(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly limit?: number | undefined;
+      readonly failedOnly?: boolean | undefined;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & { readonly requests: readonly NetworkRequest[] }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    this.assertPageAvailable(tab);
+    const answer = await link
+      .call<{ requests?: readonly NetworkRequest[] }>("network.list", {
+        tabId: tab.tabId,
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+        ...(input.failedOnly === true ? { failedOnly: true } : {}),
+      })
+      .catch((error: unknown) => {
+        throw toBrowserActionError(error, tab.tabId);
+      });
+    this.touch(tab, context);
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      requests: answer.requests ?? [],
+    };
+  }
+
+  async navigate(
+    input:
+      | { readonly tabId: number; readonly url: string }
+      | { readonly tabId: number; readonly action: "back" | "forward" | "reload" },
+    context: BrowserExtensionContext,
+    signal?: AbortSignal,
+  ): Promise<ActionResult> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    if ("url" in input) this.assertSite(input.url, tab.tabId);
+    await this.ensureAttached(link, tab);
+    try {
+      return await this.withDownloads(link, tab, context, async () => {
+        const cdp = this.guardedCdp(link, signal);
+        const page =
+          "url" in input
+            ? await navigate(cdp, tab.tabId, input.url)
+            : await this.navigateHistory(cdp, tab.tabId, input.action);
+        return await this.actionResult(link, tab, context, page, signal);
+      });
+    } catch (error) {
+      throw toBrowserActionError(error, tab.tabId);
+    }
+  }
+
+  private async navigateHistory(
+    cdp: CdpLink,
+    tabId: number,
+    action: "back" | "forward" | "reload",
+  ) {
+    const deadline = Date.now() + 30_000;
+    let committed: () => Promise<boolean>;
+    if (action === "reload") {
+      const loader = async () => {
+        const { frameTree } = await cdp.sendCdp<{ frameTree: { frame: { loaderId: string } } }>(
+          tabId,
+          "Page.getFrameTree",
+        );
+        return frameTree.frame.loaderId;
+      };
+      const loaderId = await loader();
+      await cdp.sendCdp(tabId, "Page.reload", { loaderId });
+      committed = async () => (await loader()) !== loaderId;
+    } else {
+      const history = () =>
+        cdp.sendCdp<{
+          currentIndex: number;
+          entries: { id: number; url: string }[];
+        }>(tabId, "Page.getNavigationHistory");
+      const { entries, currentIndex } = await history();
+      const target = entries[currentIndex + (action === "back" ? -1 : 1)];
+      if (!target)
+        throw new BrowserExtensionError(
+          "BrowserActionFailed",
+          `No page to go ${action} to.`,
+          tabId,
+        );
+      // Target the exact entry we checked, even if the page changes its history.
+      this.assertSite(target.url, tabId);
+      await cdp.sendCdp(tabId, "Page.navigateToHistoryEntry", { entryId: target.id });
+      committed = async () => {
+        const next = await history();
+        return next.entries[next.currentIndex]?.id === target.id;
+      };
+    }
+    // Chrome can acknowledge the command while the old document still reports "complete".
+    // During a renderer swap Chrome can briefly have no active page. Poll only
+    // the read. Replaying the navigation itself could skip a history entry.
+    const hasCommitted = () =>
+      committed().catch((error: unknown) => {
+        if (
+          error instanceof ExtensionRpcError &&
+          error.message.includes("Not attached to an active page")
+        )
+          return false;
+        throw error;
+      });
+    while (!(await hasCommitted())) {
+      if (Date.now() >= deadline)
+        throw new Error("Navigation did not finish. Read the tab before trying again.");
+      await delay(100);
+    }
+    await waitForLoad(cdp, tabId, deadline - Date.now());
+    return await currentPage(cdp, tabId);
+  }
+
+  // Chrome can omit openerTabId. Observe a window request only on the approved source tab.
+  private async observePopup<T>(
+    link: ExtensionLink,
+    tabId: number,
+    act: (cdp: CdpLink) => Promise<T>,
+  ) {
+    const cdp = this.guardedCdp(link);
+    await cdp.sendCdp(tabId, "Page.enable");
+    let popupRequested = false;
+    const unsubscribe = link.subscribe((_, event) => {
+      if (
+        event.method === "debugger.event" &&
+        event.params.tabId === tabId &&
+        event.params.method === "Page.windowOpen"
+      )
+        popupRequested = true;
+    });
+    try {
+      const result = await act(cdp);
+      return { ...result, popupRequested };
+    } finally {
+      unsubscribe();
+      // The gesture may already have completed when the tab closes or changes site.
+      await cdp.sendCdp(tabId, "Page.disable").catch(() => undefined);
+    }
+  }
+
+  private async actionResult(
+    link: ExtensionLink,
+    tab: AgentTab,
+    context: BrowserExtensionContext,
+    page: {
+      readonly url: string;
+      readonly title: string;
+      readonly readyState?: string;
+      readonly popupRequested?: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<ActionResult> {
+    const { tabId } = tab;
+    const popupRequested = page.popupRequested;
+    let location = await this.assertCurrentTabSite(link, tabId);
+    // A click or submit can start loading before Chrome replaces the old document.
+    if (location.pendingUrl || location.url !== page.url || page.readyState === "loading") {
+      const deadline = Date.now() + 10_000;
+      while (location.pendingUrl && Date.now() < deadline) {
+        await delay(100, undefined, { signal });
+        location = await this.assertCurrentTabSite(link, tabId);
+      }
+      const cdp = this.guardedCdp(link, signal);
+      await waitForLoad(cdp, tabId, deadline - Date.now());
+      page = await currentPage(cdp, tabId);
+    }
+    this.assertSite(page.url, tabId);
+    if (this.tabs.get(tabId) !== tab || tab.paused) {
+      throw new BrowserExtensionError(
+        "TabNotOwned",
+        "The tab is no longer available to the agent.",
+        tabId,
+      );
+    }
+    const urlChanged = tab.url !== page.url;
+    this.touch(tab, context);
+    tab.url = page.url;
+    tab.title = page.title;
+    return {
+      tabId,
+      ...(location.hasUnownedPopup || popupRequested
+        ? {
+            popup: {
+              owned: false as const,
+              note: "A popup was requested. If it opened, ask the person to lend it from the toolbar.",
+            },
+          }
+        : {}),
+      url: page.url,
+      title: page.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      urlChanged,
+      loading: Boolean(location.pendingUrl || (page.readyState && page.readyState !== "complete")),
+    };
+  }
+
+  async act(
+    tabId: number,
+    ref: string,
+    action: ElementAction,
+    context: BrowserExtensionContext,
+    signal: AbortSignal,
+  ): Promise<ActionResult> {
+    const tab = this.ownedTab(tabId, context);
+    const link = this.link(tab.profileId);
+    signal.throwIfAborted();
+    await this.ensureAttached(link, tab);
+    const cdp = this.guardedCdp(link, signal, tab);
+    // A cancelled gesture must still release a pressed key or button on the same owned tab.
+    const release = this.guardedCdp(link, undefined, tab);
+    try {
+      return await this.withDownloads(link, tab, context, async () => {
+        await actOnElement(cdp, release, tabId, ref, action);
+        return await this.actionResult(link, tab, context, await currentPage(cdp, tabId), signal);
+      });
+    } catch (error) {
+      throw toBrowserActionError(error, tabId);
+    }
+  }
+
+  async click(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly ref?: string | undefined;
+      readonly selector?: string | undefined;
+      readonly text?: string | undefined;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<ActionResult> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    if (input.ref === undefined && input.selector === undefined && input.text === undefined) {
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Name the element to click.",
+        tab.tabId,
+      );
+    }
+    await this.ensureAttached(link, tab);
+    try {
+      return await this.withDownloads(link, tab, context, async () => {
+        const page = await this.observePopup(link, tab.tabId, (cdp) =>
+          clickElement(cdp, tab.tabId, {
+            ref: input.ref,
+            selector: input.selector,
+            text: input.text,
+          }),
+        );
+        return await this.actionResult(link, tab, context, page);
+      });
+    } catch (error) {
+      throw toBrowserActionError(error, tab.tabId);
+    }
+  }
+
+  async type(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly ref?: string | undefined;
+      readonly selector?: string | undefined;
+      readonly text: string;
+      readonly clear?: boolean | undefined;
+      readonly submit?: boolean | undefined;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<ActionResult & { readonly value: string }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    if (input.ref === undefined && input.selector === undefined) {
+      throw new BrowserExtensionError(
+        "BrowserActionFailed",
+        "Name the field to type into.",
+        tab.tabId,
+      );
+    }
+    await this.ensureAttached(link, tab);
+    const type = (cdp: CdpLink) =>
+      typeInto(cdp, tab.tabId, { ref: input.ref, selector: input.selector }, input.text, {
+        clear: input.clear,
+        submit: input.submit,
+      });
+    try {
+      return await this.withDownloads(link, tab, context, async () => {
+        const page = await (input.submit
+          ? this.observePopup(link, tab.tabId, type)
+          : type(this.guardedCdp(link)));
+        return { ...(await this.actionResult(link, tab, context, page)), value: page.value };
+      });
+    } catch (error) {
+      throw toBrowserActionError(error, tab.tabId);
+    }
+  }
+
+  async screenshot(
+    input: ScreenshotOptions & { readonly tabId?: number | undefined },
+    context: BrowserExtensionContext,
+  ): Promise<TabSummary & { readonly data: string }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    await this.ensureAttached(link, tab);
+    const cdp = this.guardedCdp(link);
+    const shot = await captureScreenshot(cdp, tab.tabId, input).catch((error: unknown) => {
+      throw toBrowserActionError(error, tab.tabId);
+    });
+    this.touch(tab, context);
+    const page = await currentPage(cdp, tab.tabId).catch(optionalPageResult);
+    if (page) {
+      tab.url = page.url;
+      tab.title = page.title;
+    }
+    return {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      data: shot.data,
+    };
+  }
+
+  /**
+   * Hands the tab to the person: the debugger detaches so their own typing works,
+   * an in-page card explains what is needed, and the call returns when they press
+   * Continue. The agent gets the page back on resume.
+   */
+  async handoff(
+    input: {
+      readonly tabId?: number | undefined;
+      readonly message?: string | undefined;
+      readonly timeoutMs?: number | undefined;
+      readonly wait?: boolean | undefined;
+    },
+    context: BrowserExtensionContext,
+  ): Promise<
+    TabSummary & {
+      readonly handoffId: string;
+      readonly resumed: boolean;
+      readonly timedOut: boolean;
+      readonly closed: boolean;
+      readonly stopped: HandoffStop | "pending";
+      readonly note?: string;
+    }
+  > {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    await this.assertCurrentTabSite(link, tab.tabId);
+    if (tab.pendingHandoffId !== null) {
+      throw new BrowserExtensionError(
+        "HandoffRequired",
+        "This tab already has a pending handoff.",
+        tab.tabId,
+      );
+    }
+    this.handoffCounter += 1;
+    const handoffId = `handoff-${this.handoffCounter}-${tab.tabId}`;
+    tab.pendingHandoffId = handoffId;
+    tab.paused = true;
+    const message =
+      input.message?.trim() ||
+      "Finish signing in here. Synara will pick up again when you press Continue.";
+    // Registered before the card is drawn: a person can press Continue the instant
+    // it appears, and that must resolve this handoff rather than be dropped.
+    const pending = this.waitForHandoff(
+      handoffId,
+      tab,
+      input.timeoutMs ?? HANDOFF_DEFAULT_TIMEOUT_MS,
+    );
+    try {
+      await link.call("debugger.detach", { tabId: tab.tabId, keep: true });
+      tab.detached = true;
+      await this.assertCurrentTabSite(link, tab.tabId);
+      await link.call("pageStatus.set", {
+        tabId: tab.tabId,
+        state: "waiting",
+        handoffId,
+        message: message.slice(0, 300),
+      });
+    } catch (error) {
+      this.finishHandoff(handoffId, "closed");
+      tab.pendingHandoffId = null;
+      throw toBrowserActionError(error, tab.tabId);
+    }
+    this.touch(tab, context);
+    const summary = {
+      tabId: tab.tabId,
+      url: tab.url,
+      title: tab.title,
+      group: tab.group,
+      profileId: tab.profileId,
+      lent: tab.lent,
+      handoffId,
+    };
+    const settled = pending.then(async (stop) => {
+      if (stop === "timeout" || stop === "disconnected") {
+        await this.assertCurrentTabSite(link, tab.tabId)
+          .then(() =>
+            link.call("pageStatus.set", {
+              tabId: tab.tabId,
+              state: "expired",
+              handoffId,
+              message: "This handoff expired.",
+            }),
+          )
+          .catch(() => undefined);
+      }
+      tab.paused = stop !== "continue";
+      tab.pendingHandoffId = null;
+      return {
+        ...summary,
+        resumed: stop === "continue",
+        timedOut: stop === "timeout",
+        closed: stop === "closed",
+        stopped: stop,
+        ...(stop === "continue"
+          ? { note: "The tab is still yours: call synara_browser_read to see what the person did." }
+          : {}),
+      };
+    });
+    if (input.wait === false) {
+      return {
+        ...summary,
+        resumed: false,
+        timedOut: false,
+        closed: false,
+        stopped: "pending" as const,
+      };
+    }
+    return await settled;
+  }
+
+  private waitForHandoff(
+    handoffId: string,
+    tab: AgentTab,
+    timeoutMs: number,
+  ): Promise<HandoffStop> {
+    return new Promise<HandoffStop>((resolve) => {
+      const timer = setTimeout(
+        () => this.finishHandoff(handoffId, "timeout"),
+        Math.max(1_000, Math.min(timeoutMs, 30 * 60_000)),
+      );
+      timer.unref?.();
+      this.handoffs.set(handoffId, { tab, timer, settle: resolve });
+    });
+  }
+
+  private finishHandoff(handoffId: string, stop: HandoffStop): void {
+    const handoff = this.handoffs.get(handoffId);
+    if (!handoff) return;
+    this.handoffs.delete(handoffId);
+    clearTimeout(handoff.timer);
+    handoff.settle(stop);
+  }
+
+  /** A close ends any handoff waiting on that tab, so its caller is not held for minutes. */
+  private endHandoffsFor(tabId: number, stop: HandoffStop): void {
+    for (const [id, handoff] of this.handoffs) {
+      if (handoff.tab.tabId === tabId) this.finishHandoff(id, stop);
+    }
+  }
+
+  async close(
+    input: { readonly tabId?: number | undefined },
+    context: BrowserExtensionContext,
+  ): Promise<{ readonly tabId: number; readonly closed: boolean }> {
+    const tab = this.ownedTab(input.tabId, context);
+    const link = this.link(tab.profileId);
+    this.endHandoffsFor(tab.tabId, "closed");
+    await this.assertCurrentTabSite(link, tab.tabId)
+      .then(() =>
+        link.call("pageStatus.set", {
+          tabId: tab.tabId,
+          state: "cancelled",
+          handoffId: "",
+          message: "This page was handed back.",
+        }),
+      )
+      .catch(() => undefined);
+    try {
+      await link.call("tabs.remove", { tabId: tab.tabId });
+    } catch {
+      /* Already closed by the person. */
+    }
+    if (this.tabs.get(tab.tabId) === tab) this.tabs.delete(tab.tabId);
+    return { tabId: tab.tabId, closed: true };
+  }
+}
