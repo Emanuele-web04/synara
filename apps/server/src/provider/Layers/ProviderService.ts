@@ -3486,6 +3486,11 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
                 });
                 const resolvedAdapterStartInput = {
                   ...adapterStartInput,
+                  ...(resolved.instance.driver === "antigravity" &&
+                  !hasResumeCursor(effectiveResumeCursor) &&
+                  outcomeOptions?.freshStartCancellation
+                    ? { freshStartCancellation: outcomeOptions.freshStartCancellation }
+                    : {}),
                   provider: resolved.instance.driver,
                   providerInstanceId: resolved.instance.instanceId,
                   enableComputerControl: effectiveComputerControl,

@@ -743,6 +743,15 @@ const CLAUDE_COMPACTION_CANCELLATION_EVENTS = [
   "thread.message-edit-resend-requested",
 ] as const;
 
+const stopsPendingStart = (event: OrchestrationEvent) =>
+  event.type === "thread.session-stop-requested" ||
+  event.type === "thread.archived" ||
+  event.type === "thread.deleted" ||
+  (event.type === "thread.turn-interrupt-requested" &&
+    event.payload.turnId === undefined &&
+    (event.payload.requestedBy === "user" ||
+      event.commandId?.startsWith(QUIT_RESUME_INTERRUPT_COMMAND_PREFIX) === true));
+
 const isClaudeCompactionCancellationEvent = (
   event: OrchestrationEvent,
 ): event is Extract<
@@ -2782,6 +2791,49 @@ const make = Effect.gen(function* () {
     clearWorkspaceIndexCache(plan.cwd);
   });
 
+  // Stop can follow the start it must cancel in the same FIFO lane.
+  const pendingAntigravityStarts = new Map<
+    ThreadId,
+    { sourceEventSequence: number; cancellation: Deferred.Deferred<void> }
+  >();
+  const pendingStartStop = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sourceEventSequence: number,
+  ) {
+    // Read through the durable high water, even if admission lags behind Stop.
+    const unavailable = () =>
+      new ProviderAdapterValidationError({
+        provider: "antigravity",
+        operation: "session/start",
+        issue: "Could not check for a stop request. The message was not sent.",
+      });
+    const through = yield* orchestrationEngine.getEventHighWaterSequence.pipe(
+      Effect.mapError(unavailable),
+    );
+    if (through <= sourceEventSequence) return;
+    const stop = yield* orchestrationEngine
+      .readThreadEventsThrough(threadId, sourceEventSequence, through, [
+        "thread.turn-interrupt-requested",
+        "thread.session-stop-requested",
+        "thread.archived",
+        "thread.deleted",
+      ])
+      .pipe(Stream.filter(stopsPendingStart), Stream.runHead, Effect.mapError(unavailable));
+    return Option.getOrUndefined(stop);
+  });
+
+  const requireAntigravitySendActive = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sourceEventSequence: number,
+  ) {
+    if (yield* pendingStartStop(threadId, sourceEventSequence))
+      return yield* new ProviderAdapterValidationError({
+        provider: "antigravity",
+        operation: "session/start.cancelled",
+        issue: "Stopped before sending the message.",
+      });
+  });
+
   const ensureSessionForThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
     createdAt: string,
@@ -2789,6 +2841,7 @@ const make = Effect.gen(function* () {
       readonly modelSelection?: ModelSelection;
       readonly providerOptions?: ProviderStartOptions;
       readonly enableComputerControl?: boolean;
+      readonly sourceEventSequence?: number;
       /** The ordinary chat can proceed with the existing tools while Claude is busy. */
       readonly deferChatComputerEnable?: boolean;
       readonly runtimeMode?: RuntimeMode;
@@ -3063,9 +3116,17 @@ const make = Effect.gen(function* () {
             ? { pendingTaskReconciliations: pendingReconciliations }
             : {}),
         };
+        const pending =
+          preferredProvider === "antigravity" && options?.sourceEventSequence !== undefined
+            ? {
+                sourceEventSequence: options.sourceEventSequence,
+                cancellation: yield* Deferred.make<void>(),
+              }
+            : undefined;
         const startEffect = providerService.startSessionWithOutcome
           ? providerService.startSessionWithOutcome(threadId, startInput, {
               registerPriorTranscriptBootstrapOnFreshStart,
+              ...(pending ? { freshStartCancellation: pending.cancellation } : {}),
               ...(startsStoredProvider ? { abandonOtherProviderContinuation: true } : {}),
               ...(options?.providerHandoff ? { startFreshForAccountHandoff: true } : {}),
             })
@@ -3077,7 +3138,19 @@ const make = Effect.gen(function* () {
                 priorTranscriptBootstrapPending: registerPriorTranscriptBootstrapOnFreshStart,
               })),
             );
-        return yield* startEffect;
+        if (!pending) return yield* startEffect;
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => pendingAntigravityStarts.set(threadId, pending)),
+          () =>
+            requireAntigravitySendActive(threadId, pending.sourceEventSequence).pipe(
+              Effect.andThen(startEffect),
+            ),
+          () =>
+            Effect.sync(() => {
+              if (pendingAntigravityStarts.get(threadId) === pending)
+                pendingAntigravityStarts.delete(threadId);
+            }),
+        );
       });
 
     const bindSessionToThread = (session: ProviderSession) =>
@@ -4130,6 +4203,7 @@ const make = Effect.gen(function* () {
         }
       : yield* awaitClaudeCompactionPreparation(
           ensureSessionForThread(input.threadId, input.createdAt, {
+            sourceEventSequence: executingIntentSequence,
             ...(sessionModelSelection !== undefined
               ? { modelSelection: sessionModelSelection }
               : {}),
@@ -4684,6 +4758,9 @@ const make = Effect.gen(function* () {
               });
             }
           }
+          if (selectedProvider === "antigravity") {
+            yield* requireAntigravitySendActive(input.threadId, executingIntentSequence);
+          }
           const turnInput = {
             ...providerTurnInput,
             ...(messageText ? { input: messageText } : {}),
@@ -4951,6 +5028,7 @@ const make = Effect.gen(function* () {
         pendingContextBootstrapAttempts.set(input.threadId, pendingContextBootstrapAttempt);
       }
       const ensureSessionForStaleRetry = ensureSessionForThread(input.threadId, input.createdAt, {
+        sourceEventSequence: executingIntentSequence,
         ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
         ...(input.providerOptions !== undefined ? { providerOptions: input.providerOptions } : {}),
         enableComputerControl,
@@ -5914,6 +5992,34 @@ const make = Effect.gen(function* () {
                     threadId: event.payload.threadId,
                     expectedGoalStartedAt: event.payload.initialGoalStartedAt,
                   });
+                }
+                // The ordered Stop owns session and queue cleanup. Draining now
+                // could start the next message before that Stop takes effect.
+                if (
+                  cause.reasons.length === 1 &&
+                  failure instanceof ProviderAdapterValidationError &&
+                  failure.operation === "session/start.cancelled"
+                ) {
+                  // An interrupt can settle a stale turn without ever reaching
+                  // session-stop cleanup. Retire only pre-Stop promotions, while
+                  // the current reservation still prevents another drain.
+                  yield* pendingStartStop(
+                    event.payload.threadId,
+                    deliveryEventSequence ?? event.sequence,
+                  ).pipe(
+                    Effect.flatMap((stop) =>
+                      stop
+                        ? queuedTurnPromotions.cancelThread({
+                            threadId: event.payload.threadId,
+                            beforeEventSequence: stop.sequence,
+                            updatedAt: new Date().toISOString(),
+                          })
+                        : Effect.void,
+                    ),
+                    // Prevent the orphan cleanup from draining on a storage error.
+                    Effect.ensuring(clearPendingQueuedDispatch),
+                  );
+                  return yield* Effect.failCause(cause);
                 }
                 if (!cancelledCompaction)
                   yield* appendProviderFailureActivity({
@@ -9762,6 +9868,10 @@ const make = Effect.gen(function* () {
           return Effect.void;
         }
         return Effect.gen(function* () {
+          const startup = pendingAntigravityStarts.get(event.payload.threadId);
+          if (startup && event.sequence > startup.sourceEventSequence && stopsPendingStart(event)) {
+            yield* Deferred.succeed(startup.cancellation, undefined);
+          }
           const preparation = pendingClaudeCompactionPreparations.get(event.payload.threadId);
           if (preparation) {
             if (event.sequence <= preparation.sourceEventSequence) return;

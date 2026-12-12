@@ -70,6 +70,8 @@ export interface ProviderSessionStartOutcome {
 }
 
 export interface ProviderSessionStartOutcomeOptions {
+  /** Signal Stop while a fresh handshake is pending. Never interrupts binding publication. */
+  readonly freshStartCancellation?: Deferred.Deferred<void>;
   /**
    * Persist a pending transcript bootstrap when this start cannot restore
    * provider-native context, even if no native resume was attempted. A failed
