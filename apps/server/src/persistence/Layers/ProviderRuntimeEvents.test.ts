@@ -858,6 +858,90 @@ layer("ProviderRuntimeEventRepository", (it) => {
     }),
   );
 
+  it.effect("preserves compacted optional details in journal order and on duplicate append", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      // The 64 KiB compaction boundary lands on two spaces after a UTF-8 prefix.
+      const compactedDetail = "é".repeat(32_767);
+      const detail = compactedDetail + "  " + "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES);
+      const request = {
+        ...runtimeEvent("runtime-event-large-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail,
+          args: { command: "  printf 'ready'  \n" },
+        },
+      } satisfies ProviderRuntimeEvent;
+      const unmapped = {
+        ...runtimeEvent("runtime-event-large-unmapped", ""),
+        type: "event.unmapped",
+        payload: { nativeType: "item/future", detail },
+      } satisfies ProviderRuntimeEvent;
+      const normal = {
+        ...unmapped,
+        eventId: EventId.makeUnsafe("runtime-event-later-unmapped"),
+        payload: { ...unmapped.payload, detail: "normal-sized detail" },
+      };
+
+      const first = yield* repository.append(request);
+      const second = yield* repository.append(unmapped);
+      const third = yield* repository.append(normal);
+      const duplicate = yield* repository.append(request);
+      assert.deepStrictEqual(duplicate, first);
+
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: first.sequence - 1,
+        throughSequenceInclusive: third.sequence,
+        limit: 4,
+      });
+      assert.deepStrictEqual(rows, [
+        {
+          sequence: first.sequence,
+          event: { ...request, payload: { ...request.payload, detail: compactedDetail } },
+        },
+        {
+          sequence: second.sequence,
+          event: { ...unmapped, payload: { ...unmapped.payload, detail: compactedDetail } },
+        },
+        third,
+      ]);
+      assert.deepStrictEqual(third.event, normal);
+    }),
+  );
+
+  it.effect("truncates an oversized approval instead of quarantining it", () =>
+    Effect.gen(function* () {
+      const repository = yield* ProviderRuntimeEventRepository;
+      const content = "x".repeat(PROVIDER_RUNTIME_EVENT_MAX_BYTES + 1);
+      const request = {
+        ...runtimeEvent("runtime-event-oversized-approval", ""),
+        type: "request.opened",
+        payload: {
+          requestType: "command_execution_approval",
+          detail: "Write the generated file",
+          args: { input: { content } },
+        },
+      } satisfies ProviderRuntimeEvent;
+
+      const appended = yield* repository.append(request);
+      const rows = yield* repository.readAfter({
+        sequenceExclusive: appended.sequence - 1,
+        throughSequenceInclusive: appended.sequence,
+        limit: 1,
+      });
+
+      // A truncated approval can still be answered; a quarantined one cannot.
+      assert.strictEqual(rows.length, 1);
+      const persisted = rows[0]!.event as Extract<ProviderRuntimeEvent, { type: "request.opened" }>;
+      assert.strictEqual(persisted.payload.detail, "Write the generated file");
+      const persistedContent = (persisted.payload.args as { input: { content: string } }).input
+        .content;
+      assert.isBelow(persistedContent.length, content.length);
+      assert.strictEqual(persistedContent, content.slice(0, persistedContent.length));
+    }),
+  );
+
   it.effect("still rejects an event whose oversized bulk is not string leaves", () =>
     Effect.gen(function* () {
       const repository = yield* ProviderRuntimeEventRepository;

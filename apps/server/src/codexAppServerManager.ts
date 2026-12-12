@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { providerProcessPriorityEnabled } from "./providerProcessPriority";
 import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import {
@@ -261,6 +261,9 @@ interface CodexSessionContext {
   collabReceiverTurns: Map<string, TurnId>;
   collabReceiverParents: Map<string, string>;
   reviewTurnIds: Set<TurnId>;
+  // Null marks a native start, "error" a fatal error awaiting a final outcome.
+  // A completion or abort stores only its frame digest.
+  recentParentTurns?: Map<TurnId, string | null>;
   taskCompleteFallback?:
     | {
         readonly turnId: TurnId;
@@ -1147,6 +1150,7 @@ const CODEX_DISCOVERY_CACHE_MAX_ENTRIES = 128;
 // their routing is kept until the child closes; cap it for sessions whose
 // children never report a close.
 const CODEX_COLLAB_RECEIVER_MAX_ENTRIES = 200;
+const CODEX_RECENT_PARENT_TURNS = 32;
 const GATEWAY_TURN_CANCELLATION_TIMEOUT_MS = 2_000;
 
 function getRecentCacheEntry<K, V>(cache: Map<K, V>, key: K): V | undefined {
@@ -1886,22 +1890,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
 
     if (serviceTier !== undefined) context.serviceTier = serviceTier;
 
-    this.updateSession(context, {
-      status: "running",
-      activeTurnId: turnId,
-      ...(normalizedModel !== undefined ? { model: normalizedModel } : {}),
-      ...(context.session.resumeCursor !== undefined
-        ? { resumeCursor: context.session.resumeCursor }
-        : {}),
-    });
-
-    return {
-      threadId: context.session.threadId,
-      turnId,
-      ...(context.session.resumeCursor !== undefined
-        ? { resumeCursor: context.session.resumeCursor }
-        : {}),
-    };
+    return this.acknowledgeTurn(context, turnId, normalizedModel);
   }
 
   async steerTurn(input: CodexAppServerSendTurnInput): Promise<ProviderTurnStartResult> {
@@ -1936,21 +1925,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     }
     const turnId = TurnId.makeUnsafe(turnIdRaw);
 
-    this.updateSession(context, {
-      status: "running",
-      activeTurnId: turnId,
-      ...(context.session.resumeCursor !== undefined
-        ? { resumeCursor: context.session.resumeCursor }
-        : {}),
-    });
-
-    return {
-      threadId: context.session.threadId,
-      turnId,
-      ...(context.session.resumeCursor !== undefined
-        ? { resumeCursor: context.session.resumeCursor }
-        : {}),
-    };
+    return this.acknowledgeTurn(context, turnId);
   }
 
   async startReview(input: ProviderStartReviewInput): Promise<ProviderTurnStartResult> {
@@ -1979,7 +1954,6 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       throw new Error("review/start response did not include a turn id.");
     }
     const turnId = TurnId.makeUnsafe(turnIdRaw);
-    context.reviewTurnIds.add(turnId);
     log.info("[codex-review] review/start acknowledged", {
       threadId: context.session.threadId,
       providerThreadId,
@@ -1987,9 +1961,20 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       target: input.target.type,
     });
 
+    if (context.recentParentTurns?.get(turnId) == null) context.reviewTurnIds.add(turnId);
+    return this.acknowledgeTurn(context, turnId);
+  }
+
+  private acknowledgeTurn(
+    context: CodexSessionContext,
+    turnId: TurnId,
+    model?: string,
+  ): ProviderTurnStartResult {
+    // One stdout read can deliver the response and completion before await resumes.
+    const settled = context.recentParentTurns?.get(turnId) != null;
     this.updateSession(context, {
-      status: "running",
-      activeTurnId: turnId,
+      ...(!settled ? { status: "running" as const, activeTurnId: turnId } : {}),
+      ...(model !== undefined ? { model } : {}),
       ...(context.session.resumeCursor !== undefined
         ? { resumeCursor: context.session.resumeCursor }
         : {}),
@@ -4508,7 +4493,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
     }
 
     if (this.isServerNotification(parsed)) {
-      this.handleServerNotification(context, parsed);
+      this.handleServerNotification(context, parsed, rawLine);
       return;
     }
 
@@ -4527,6 +4512,7 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
   private handleServerNotification(
     context: CodexSessionContext,
     notification: JsonRpcNotification,
+    rawLine?: string,
   ): void {
     const configSummary =
       notification.method === "configWarning"
@@ -4617,12 +4603,41 @@ export class CodexAppServerManager extends EventEmitter<CodexAppServerManagerEve
       (notification.method === "turn/completed" ||
         notification.method === "turn/aborted" ||
         isTerminalError);
+    // Warm resume keeps this transport and replaces its lease. A replay must
+    // neither reopen a finished turn nor retire the replacement credential.
+    let alreadySettled = false;
+    if (
+      !isChildConversation &&
+      rawRoute.turnId &&
+      (notification.method === "turn/started" || isTerminalParentTurn)
+    ) {
+      const recent = (context.recentParentTurns ??= new Map<TurnId, string | null>());
+      const previous = recent.get(rawRoute.turnId);
+      alreadySettled = previous != null && previous !== "error";
+      if (notification.method === "turn/started") {
+        if (previous !== undefined) return;
+        setRecentCacheEntry(recent, rawRoute.turnId, null, CODEX_RECENT_PARENT_TURNS);
+      } else if (notification.method === "error") {
+        // Keep the failed state across a late start acknowledgement, but still
+        // apply the final completion or abort that can follow a fatal error.
+        if (!alreadySettled) {
+          setRecentCacheEntry(recent, rawRoute.turnId, "error", CODEX_RECENT_PARENT_TURNS);
+        }
+      } else {
+        const digest = createHash("sha256")
+          .update(rawLine ?? JSON.stringify(notification))
+          .digest("hex");
+        if (previous === digest) return;
+        setRecentCacheEntry(recent, rawRoute.turnId, digest, CODEX_RECENT_PARENT_TURNS);
+      }
+    }
     const appliesToActiveTurn =
       !isTerminalParentTurn ||
-      classifyTerminalTurnApplicability({
-        activeTurnId: context.session.activeTurnId,
-        eventTurnId: rawRoute.turnId,
-      }).applicable;
+      (!alreadySettled &&
+        classifyTerminalTurnApplicability({
+          activeTurnId: context.session.activeTurnId,
+          eventTurnId: rawRoute.turnId,
+        }).applicable);
     const terminalGatewayTurnId =
       isTerminalParentTurn && appliesToActiveTurn
         ? (rawRoute.turnId ?? context.session.activeTurnId)

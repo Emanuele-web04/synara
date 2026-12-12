@@ -886,6 +886,7 @@ function createSendTurnHarness(runtimeMode: RuntimeMode = "full-access") {
     collabReceiverTurns: new Map(),
     collabReceiverParents: new Map(),
     reviewTurnIds: new Set<string>(),
+    recentParentTurns: new Map<string, string | null>(),
   };
 
   const requireSession = vi
@@ -3022,6 +3023,20 @@ describe("sendTurn", () => {
       context,
       "turn/start",
       expect.objectContaining({ model: "gpt-6.2-astra", serviceTier: "default" }),
+    );
+  });
+
+  it("does not reopen a turn that settled before its start response", async () => {
+    const { manager, context, updateSession } = createSendTurnHarness();
+    // One stdout read can deliver turn/started and turn/completed before the
+    // turn/start response resumes this call.
+    context.recentParentTurns.set("turn_1", "completion-digest");
+
+    await manager.sendTurn({ threadId: asThreadId("thread_1"), input: "Ship it" });
+
+    expect(updateSession).not.toHaveBeenCalledWith(
+      context,
+      expect.objectContaining({ status: "running" }),
     );
   });
 
