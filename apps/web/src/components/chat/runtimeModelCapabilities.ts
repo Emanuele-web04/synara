@@ -78,19 +78,21 @@ export function resolveRuntimeModelDescriptor(input: {
     return undefined;
   }
 
-  const exactMatch = runtimeModels.find((candidate) => {
-    const normalizedCandidate = normalizeModelSlug(candidate.slug, provider) ?? candidate.slug;
-    const normalizedResolvedModel =
-      normalizeModelSlug(candidate.resolvedModel, provider) ?? candidate.resolvedModel;
-    if (normalizedCandidate === normalizedModel || normalizedResolvedModel === normalizedModel) {
-      return true;
-    }
-    return (
-      provider === "cursor" &&
-      normalizeCursorModelVariantBaseId(normalizedCandidate) ===
-        normalizeCursorModelVariantBaseId(normalizedModel)
+  // A sibling variant or floating alias must never mask an exact catalog entry.
+  const exactMatch =
+    runtimeModels.find((candidate) => candidate.slug === model?.trim()) ??
+    runtimeModels.find(
+      (candidate) => normalizeModelSlug(candidate.slug, provider) === normalizedModel,
+    ) ??
+    runtimeModels.find(
+      (candidate) => normalizeModelSlug(candidate.resolvedModel, provider) === normalizedModel,
     );
-  });
+  if (!exactMatch && provider === "cursor") {
+    const base = normalizeCursorModelVariantBaseId(normalizedModel);
+    return runtimeModels.find(
+      (candidate) => normalizeCursorModelVariantBaseId(candidate.slug) === base,
+    );
+  }
   if (exactMatch || provider !== "claudeAgent" || getClaudeContextWindowSuffix(model)) {
     return exactMatch;
   }
@@ -204,67 +206,38 @@ export function getRuntimeAwareModelCapabilities(input: {
           (effort) => effort.value !== "default",
         )
       : input.runtimeModel?.supportedReasoningEfforts;
-  // Providers with dynamic catalogs, including Droid, expose model-specific effort ladders here.
-  if (
-    (input.provider !== "claudeAgent" &&
-      input.provider !== "codex" &&
-      input.provider !== "cursor" &&
-      input.provider !== "antigravity" &&
-      input.provider !== "grok" &&
-      input.provider !== "droid" &&
-      input.provider !== "opencode" &&
-      input.provider !== "pi" &&
-      input.provider !== "devin" &&
-      input.provider !== "omp") ||
-    !runtimeEfforts ||
-    (runtimeEfforts.length === 0 && input.provider !== "claudeAgent")
-  ) {
-    return {
-      ...staticCapabilities,
-      ...(optionDescriptors ? { optionDescriptors } : {}),
-      supportsFastMode,
-      supportsThinkingToggle,
-      contextWindowOptions,
-    };
+  const caps = {
+    ...staticCapabilities,
+    ...(optionDescriptors ? { optionDescriptors } : {}),
+    supportsFastMode,
+    supportsThinkingToggle,
+    contextWindowOptions,
+  };
+  // Claude publishes an empty list to disable effort. Other catalogs can
+  // be incomplete during discovery and use the known defaults until ready.
+  if (!runtimeEfforts || (!runtimeEfforts.length && input.provider !== "claudeAgent")) return caps;
+  const unique = new Map<string, (typeof runtimeEfforts)[number]>();
+  for (const effort of runtimeEfforts) {
+    if (!unique.has(effort.value)) unique.set(effort.value, effort);
   }
 
   const staticDefaultEffort = getDefaultEffort(staticCapabilities);
   const reportedDefaultEffort = trimOrNull(input.runtimeModel?.defaultReasoningEffort);
   const runtimeDefaultEffort =
-    (input.provider === "claudeAgent" && reportedDefaultEffort === "default"
-      ? null
-      : reportedDefaultEffort) ??
-    (staticDefaultEffort && runtimeEfforts.some((effort) => effort.value === staticDefaultEffort)
-      ? staticDefaultEffort
-      : null);
-
-  const runtimeOptions: EffortOption[] = runtimeEfforts.map((effort) =>
+    reportedDefaultEffort && unique.has(reportedDefaultEffort)
+      ? reportedDefaultEffort
+      : staticDefaultEffort && unique.has(staticDefaultEffort)
+        ? staticDefaultEffort
+        : null;
+  const runtimeOptions = Array.from(unique.values(), (effort) =>
     runtimeEffortOption(effort, runtimeDefaultEffort),
   );
-
-  if (input.provider === "opencode") {
-    return {
-      ...staticCapabilities,
-      ...(optionDescriptors ? { optionDescriptors } : {}),
-      variantOptions: runtimeOptions,
-      supportsThinkingToggle,
-      contextWindowOptions,
-    };
-  }
-
+  if (input.provider === "opencode") return { ...caps, variantOptions: runtimeOptions };
   return {
-    ...staticCapabilities,
-    ...(optionDescriptors
-      ? {
-          optionDescriptors:
-            input.provider === "claudeAgent"
-              ? withClaudeEffortDefault(optionDescriptors, runtimeDefaultEffort)
-              : optionDescriptors,
-        }
+    ...caps,
+    ...(input.provider === "claudeAgent" && optionDescriptors
+      ? { optionDescriptors: withClaudeEffortDefault(optionDescriptors, runtimeDefaultEffort) }
       : {}),
-    supportsFastMode,
-    supportsThinkingToggle,
-    contextWindowOptions,
     reasoningEffortLevels: runtimeOptions,
     ...(input.provider === "claudeAgent"
       ? {

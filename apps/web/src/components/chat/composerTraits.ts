@@ -16,6 +16,7 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  reasoningDescriptorId,
   resolveReasoningControl,
   trimOrNull,
 } from "@synara/shared/model";
@@ -408,14 +409,6 @@ export function hasVisibleComposerTraitControls(
   );
 }
 
-// Persisted option key for the primary effort ladder when the descriptor is missing.
-function fallbackEffortOptionId(provider: ProviderKind): string {
-  if (provider === "opencode") return "variant";
-  if (provider === "pi" || provider === "omp") return "thinkingLevel";
-  if (provider === "claudeAgent") return "effort";
-  return "reasoningEffort";
-}
-
 export type ComposerEffortChangePlan =
   // Prompt-injected levels (Claude Ultrathink) rewrite the prompt instead of the options.
   | { readonly kind: "prompt"; readonly prompt: string }
@@ -451,7 +444,7 @@ export function planComposerEffortChange(input: {
           : applyClaudePromptEffortPrefix(prompt, "ultrathink"),
     };
   }
-  const optionId = selection.primarySelectDescriptor?.id ?? fallbackEffortOptionId(provider);
+  const optionId = selection.primarySelectDescriptor?.id ?? reasoningDescriptorId(provider);
   return { kind: "options", patch: buildProviderOptionPatch(provider, optionId, nextOption.value) };
 }
 

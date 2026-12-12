@@ -1,4 +1,8 @@
-import type { ProviderModelDescriptor, ProviderOptionDescriptor } from "@synara/contracts";
+import {
+  ProviderKind,
+  type ProviderModelDescriptor,
+  type ProviderOptionDescriptor,
+} from "@synara/contracts";
 import { describe, expect, it } from "vitest";
 
 import { getModelCapabilities } from "@synara/shared/model";
@@ -22,6 +26,52 @@ it("retains saved Auto support for a floating Claude alias without live discover
       { slug: "claude-sonnet-5", name: "Sonnet 5", aliases: ["sonnet"] },
     ]),
   ).toBe(true);
+});
+
+it.each(ProviderKind.literals)(
+  "keeps one stop per advertised %s effort and uses the reported default",
+  (provider) => {
+    const runtimeModel = {
+      slug: "fixture",
+      name: "Test",
+      defaultReasoningEffort: "high",
+      supportedReasoningEfforts: [{ value: "low" }, { value: "high" }, { value: "high" }],
+    };
+    const selection = getComposerTraitSelection(
+      provider,
+      runtimeModel.slug,
+      "",
+      undefined,
+      runtimeModel,
+    );
+    expect(selection.effortLevels.map((level) => level.value)).toEqual(["low", "high"]);
+    expect(selection.defaultEffort).toBe("high");
+  },
+);
+
+it("prefers an exact Cursor variant or Claude model over earlier related entries", () => {
+  const cursor = [
+    { slug: "sample-low", name: "Low" },
+    { slug: "sample-high", name: "High" },
+  ];
+  expect(
+    resolveRuntimeModelDescriptor({
+      provider: "cursor",
+      model: "sample-high",
+      runtimeModels: cursor,
+    }),
+  ).toBe(cursor[1]);
+  const claude = [
+    { slug: "opus", name: "Alias", resolvedModel: "claude-opus-5" },
+    { slug: "claude-opus-5", name: "Pinned" },
+  ];
+  expect(
+    resolveRuntimeModelDescriptor({
+      provider: "claudeAgent",
+      model: "claude-opus-5",
+      runtimeModels: claude,
+    }),
+  ).toBe(claude[1]);
 });
 
 describe("resolveRuntimeModelDescriptor", () => {
