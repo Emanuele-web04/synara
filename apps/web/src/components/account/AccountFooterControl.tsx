@@ -70,7 +70,6 @@ function AccountStatusUnknownFooter({
   readonly unavailable: boolean;
   readonly retry: () => void;
 }) {
-  const navigate = useNavigate();
   const label = unavailable ? "Account unavailable" : "Checking your account";
 
   return (
@@ -105,14 +104,7 @@ function AccountStatusUnknownFooter({
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
       </ComposerPickerMenuPopup>
     </Menu>
@@ -228,14 +220,7 @@ function SignedInFooter() {
             <SidebarContextMenuIcon icon={GlobeIcon} />
             <span>Connections</span>
           </MenuItem>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
@@ -251,7 +236,6 @@ function SignedInFooter() {
 }
 
 function SignedOutFooter() {
-  const navigate = useNavigate();
   const openSignIn = useAccountDialogStore((state) => state.openSignIn);
 
   return (
@@ -284,16 +268,23 @@ function SignedOutFooter() {
         </MenuGroup>
         <MenuSeparator />
         <MenuGroup>
-          <MenuItem
-            className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
-            onClick={() => void navigate({ to: "/settings" })}
-          >
-            <SidebarContextMenuIcon icon={SettingsIcon} />
-            <span>Settings</span>
-            <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
-          </MenuItem>
+          <AccountSettingsMenuItem />
         </MenuGroup>
       </ComposerPickerMenuPopup>
     </Menu>
+  );
+}
+
+function AccountSettingsMenuItem() {
+  const navigate = useNavigate();
+  return (
+    <MenuItem
+      className={SIDEBAR_CONTEXT_MENU_ITEM_CLASS_NAME}
+      onClick={() => void navigate({ to: "/settings" })}
+    >
+      <SidebarContextMenuIcon icon={SettingsIcon} />
+      <span>Settings</span>
+      <MenuShortcut>{settingsShortcutLabel()}</MenuShortcut>
+    </MenuItem>
   );
 }
