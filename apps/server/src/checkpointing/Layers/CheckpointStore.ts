@@ -25,7 +25,12 @@ import {
 } from "effect";
 
 import { CheckpointInvariantError, type CheckpointStoreError } from "../Errors.ts";
-import { GitCommandError } from "../../git/Errors.ts";
+import {
+  GIT_ENGLISH_MESSAGES_ENV,
+  GitCommandError,
+  isMissingGitCwdError,
+  isNotAGitRepositoryResult,
+} from "../../git/Errors.ts";
 import { GitCore } from "../../git/Services/GitCore.ts";
 import { CheckpointStore, type CheckpointStoreShape } from "../Services/CheckpointStore.ts";
 import { CheckpointRef } from "@synara/contracts";
@@ -175,11 +180,40 @@ const makeCheckpointStore = Effect.gen(function* () {
         operation: "CheckpointStore.isGitRepository",
         cwd,
         args: ["rev-parse", "--is-inside-work-tree"],
+        // Keep Git's messages in English so the "not a git repository" match
+        // below holds under any user locale.
+        env: GIT_ENGLISH_MESSAGES_ENV,
         allowNonZeroExit: true,
       })
       .pipe(
-        Effect.map((result) => result.code === 0 && result.stdout.trim() === "true"),
-        Effect.catch(() => Effect.succeed(false)),
+        // A working folder that no longer exists (a removed worktree) is not a
+        // repository, as GitCore's status probe also treats it.
+        Effect.catchIf(isMissingGitCwdError, () => Effect.succeed(null)),
+        Effect.flatMap((result) => {
+          if (result === null) {
+            return Effect.succeed(false);
+          }
+          if (result.code === 0) {
+            return Effect.succeed(result.stdout.trim() === "true");
+          }
+          // Git reports a plain directory with exit 128 and this fatal line.
+          // Every other non-zero exit (a repository git refuses to open) is a
+          // probe failure: reporting it as absence would silently downgrade the
+          // turn's checkpoint baseline to not-applicable.
+          if (isNotAGitRepositoryResult(result)) {
+            return Effect.succeed(false);
+          }
+          return Effect.fail(
+            new GitCommandError({
+              operation: "CheckpointStore.isGitRepository",
+              command: "git rev-parse --is-inside-work-tree",
+              cwd,
+              detail:
+                result.stderr.trim() ||
+                `git rev-parse --is-inside-work-tree failed with code ${result.code}.`,
+            }),
+          );
+        }),
       );
 
   const captureCheckpointOnce: CheckpointStoreShape["captureCheckpoint"] = (input) =>

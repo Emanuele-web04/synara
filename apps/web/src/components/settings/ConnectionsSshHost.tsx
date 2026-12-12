@@ -4,8 +4,14 @@
 // Layer: Settings UI components
 // Exports: ConnectionsSshHosts
 
-import type { AccountHost, RemoteAccessResult, SshHostEntry } from "@synara/contracts";
+import {
+  type AccountHost,
+  type RemoteAccessResult,
+  type SshHostEntry,
+  SshHostTarget,
+} from "@synara/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Schema } from "effect";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useHostConnections, useHosts } from "~/hooks/useHosts";
@@ -71,7 +77,7 @@ type Phase =
 const STEPS: readonly StepId[] = ["connect", "check", "install", "open"];
 const SSH_HOSTS_QUERY_KEY = ["local-ssh-hosts"] as const;
 const SSH_HOST_VERSIONS_QUERY_KEY = ["ssh-host-versions"] as const;
-const ALIAS_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const isSshHostTarget = Schema.is(SshHostTarget);
 
 /** `only` limits `ssh -G` (which runs `Match exec` blocks) to the aliases a view shows. */
 function useLocalSshHosts(enabled: boolean, only?: readonly string[]) {
@@ -262,7 +268,7 @@ function SshHostDialog({ onClose }: { readonly onClose: () => void }) {
   const firstAlias = hosts[0]?.alias ?? null;
   const choice = selected === undefined ? firstAlias : selected;
   const alias = (choice === null ? other : choice).trim();
-  const aliasValid = ALIAS_PATTERN.test(alias);
+  const aliasValid = isSshHostTarget(alias);
 
   const problemFailure = (probe: SshProbe): Failure | undefined => {
     switch (probe.problem) {

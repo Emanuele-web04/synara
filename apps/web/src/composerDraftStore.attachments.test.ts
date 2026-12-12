@@ -5,7 +5,11 @@ import {
 } from "@synara/contracts";
 import * as Schema from "effect/Schema";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pendingComposerAttachmentSyncGenerationCount } from "./composerDraftAttachments";
+import {
+  DRAFT_ATTACHMENT_SLOT,
+  pendingComposerAttachmentSyncGenerationCount,
+  syncPersistedAttachmentsForSlot,
+} from "./composerDraftAttachments";
 import {
   captureComposerPromptHistorySavedDraft,
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -932,6 +936,24 @@ describe("composerDraftStore syncPersistedAttachments", () => {
 
   afterEach(() => {
     removeLocalStorageItem(COMPOSER_DRAFT_STORAGE_KEY);
+  });
+
+  it("releases the sync generation when staging throws before verification", async () => {
+    const before = pendingComposerAttachmentSyncGenerationCount();
+    const failure = new Error("storage unavailable");
+    await expect(
+      syncPersistedAttachmentsForSlot(
+        threadId,
+        [],
+        useComposerDraftStore.getState,
+        () => {
+          throw failure;
+        },
+        DRAFT_ATTACHMENT_SLOT,
+        vi.fn(),
+      ),
+    ).rejects.toBe(failure);
+    expect(pendingComposerAttachmentSyncGenerationCount()).toBe(before);
   });
 
   it("stages overlapping attachment syncs immediately and serializes verification", async () => {

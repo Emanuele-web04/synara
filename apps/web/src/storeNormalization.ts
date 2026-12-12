@@ -1834,6 +1834,7 @@ function normalizeLatestTurn(
     previous.startedAt === incoming.startedAt &&
     previous.completedAt === incoming.completedAt &&
     previous.assistantMessageId === incoming.assistantMessageId &&
+    (previous.pendingMessageId ?? null) === (incoming.pendingMessageId ?? null) &&
     previous.sourceProposedPlan === nextSourceProposedPlan
   ) {
     return previous;
@@ -1845,6 +1846,9 @@ function normalizeLatestTurn(
     requestedAt: incoming.requestedAt,
     startedAt: incoming.startedAt,
     completedAt: incoming.completedAt,
+    // The only link from a prompt to a turn that failed before any output;
+    // edit-and-resend reads it through failedTailTurnHintFor.
+    ...(incoming.pendingMessageId != null ? { pendingMessageId: incoming.pendingMessageId } : {}),
     assistantMessageId: incoming.assistantMessageId,
     ...(nextSourceProposedPlan ? { sourceProposedPlan: nextSourceProposedPlan } : {}),
   };

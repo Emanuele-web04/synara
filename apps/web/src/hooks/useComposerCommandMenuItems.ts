@@ -453,8 +453,23 @@ export function useComposerCommandMenuItems(input: {
     ];
   }
 
-  if (composerTrigger.kind === "slash-command") {
+  if (composerTrigger.kind === "slash-command" || composerTrigger.kind === "skill") {
     const query = normalizeProviderDiscoveryText(composerTrigger.query);
+    // `/` is the universal picker surface; provider dispatch can adapt the
+    // visible slash token to backend-specific skill syntax when needed.
+    const skillItems: ComposerCommandItem[] = rankProviderDiscoveryItems(
+      providerSkills,
+      query,
+      buildSkillSearchFields,
+    ).map((skill) => ({
+      id: `skill:${skill.path}`,
+      type: "skill" as const,
+      skill,
+      label: skill.interface?.displayName ?? skill.name,
+      description: skill.interface?.shortDescription ?? skill.description ?? skill.path,
+    }));
+    if (composerTrigger.kind === "skill") return skillItems;
+
     const availableCommands = getAvailableComposerSlashCommands({
       provider,
       supportsFastSlashCommand,
@@ -515,33 +530,7 @@ export function useComposerCommandMenuItems(input: {
         t,
       ),
     }));
-    // `/` is the universal picker surface; provider dispatch can adapt the
-    // visible slash token to backend-specific skill syntax when needed.
-    const skillItems: ComposerCommandItem[] = rankProviderDiscoveryItems(
-      providerSkills,
-      query,
-      buildSkillSearchFields,
-    ).map((skill) => ({
-      id: `skill:${skill.path}`,
-      type: "skill" as const,
-      skill,
-      label: skill.interface?.displayName ?? skill.name,
-      description: skill.interface?.shortDescription ?? skill.description ?? skill.path,
-    }));
     return [...builtInItems, ...rankedProviderCommandItems, ...skillItems];
-  }
-
-  if (composerTrigger.kind === "skill") {
-    const query = normalizeProviderDiscoveryText(composerTrigger.query);
-    return rankProviderDiscoveryItems(providerSkills, query, buildSkillSearchFields).map(
-      (skill) => ({
-        id: `skill:${skill.path}`,
-        type: "skill" as const,
-        skill,
-        label: skill.interface?.displayName ?? skill.name,
-        description: skill.interface?.shortDescription ?? skill.description ?? skill.path,
-      }),
-    );
   }
 
   return rankProviderDiscoveryItems(searchableModelOptions, composerTrigger.query, (option) => [
