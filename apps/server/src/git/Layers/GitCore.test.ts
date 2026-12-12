@@ -3939,6 +3939,58 @@ it.layer(TestLayer)("git integration", (it) => {
       }),
     );
 
+    it.effect("waits for a Git read slot before deciding that origin is missing", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir();
+        const source = yield* makeTmpDir();
+        yield* git(remote, ["init", "--bare"]);
+        yield* initRepoWithCommit(source);
+        // No origin, so the primary remote is zeta.
+        yield* git(source, ["remote", "add", "zeta", remote]);
+
+        const realGitCore = yield* GitCore;
+        const releaseReadSlots = yield* Deferred.make<void>();
+        let heldReadSlots = 0;
+        const fetchedRemotes: string[] = [];
+        const core = yield* makeIsolatedGitCore((input) => {
+          if (input.operation === "test.holdReadSlot") {
+            heldReadSlots += 1;
+            return Deferred.await(releaseReadSlots).pipe(
+              Effect.as({ code: 0, stdout: "", stderr: "" }),
+            );
+          }
+          if (input.operation === "GitCore.fetchPullRequestBranch") {
+            fetchedRemotes.push(input.args[3]!);
+            return Effect.succeed({ code: 0, stdout: "", stderr: "" });
+          }
+          return realGitCore.execute(input);
+        });
+
+        yield* Effect.gen(function* () {
+          // Other work holds every Git read slot.
+          const holders = yield* Effect.forkChild(
+            Effect.all(
+              Array.from({ length: 4 }, () =>
+                core.execute({ operation: "test.holdReadSlot", cwd: source, args: ["status"] }),
+              ),
+              { concurrency: "unbounded" },
+            ),
+          );
+          yield* Effect.promise(() => vi.waitFor(() => expect(heldReadSlots).toBe(4)));
+          const fetch = yield* Effect.forkChild(
+            core.fetchPullRequestBranch({ cwd: source, prNumber: 7, branch: "pr-7" }),
+          );
+          // The origin probe is the fetch's first Git command; let it meet the busy slots.
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
+          yield* Deferred.succeed(releaseReadSlots, undefined);
+          yield* Fiber.join(fetch);
+          yield* Fiber.join(holders);
+        }).pipe(Effect.ensuring(Deferred.succeed(releaseReadSlots, undefined)));
+
+        expect(fetchedRemotes).toEqual(["zeta"]);
+      }),
+    );
+
     it.effect("returns UI status before its background upstream refresh completes", () =>
       Effect.gen(function* () {
         const remote = yield* makeTmpDir();
