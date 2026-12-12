@@ -2344,37 +2344,17 @@ describe("resolveWorkingLabel", () => {
     expect(resolveWorkingLabel({ isSendBusy: false, turnTakenOver: false })).toBe("Thinking");
   });
 
-  it("shows Starting provider… during the connecting phase", () => {
-    expect(
-      resolveWorkingLabel({
-        isSendBusy: false,
-        turnTakenOver: false,
-        isConnecting: true,
-        providerName: "Pi",
-      }),
-    ).toBe("Starting Pi…");
-
-    expect(
-      resolveWorkingLabel({
-        isSendBusy: true,
-        turnTakenOver: false,
-        isConnecting: true,
-        providerName: "Pi",
-      }),
-    ).toBe("Loading");
-
-    expect(
-      resolveWorkingLabel({
-        isSendBusy: true,
-        turnTakenOver: true,
-        isConnecting: true,
-        providerName: "Pi",
-      }),
-    ).toBe("Starting Pi…");
-
-    expect(
-      resolveWorkingLabel({ isSendBusy: false, turnTakenOver: false, isConnecting: true }),
-    ).toBe("Thinking");
+  it("keeps routine provider startup on the ordinary working indicator", () => {
+    const starting = {
+      isSendBusy: false,
+      turnTakenOver: false,
+      isConnecting: true,
+      providerName: "OpenCode",
+    };
+    expect(resolveWorkingLabel(starting)).toBe("Thinking");
+    expect(resolveWorkingLabel({ ...starting, awaitingApproval: true })).toBe(
+      "Waiting for approval",
+    );
   });
 });
 
@@ -2395,7 +2375,7 @@ describe("resolveWorkingLabel waiting on the user", () => {
     ).toBe("Thinking");
   });
 
-  it("yields to delivery checks, the local send and provider startup", () => {
+  it("yields to delivery checks and the local send", () => {
     const waiting = { awaitingApproval: true, awaitingUserInput: true };
     expect(
       resolveWorkingLabel({
@@ -2413,10 +2393,8 @@ describe("resolveWorkingLabel waiting on the user", () => {
         ...waiting,
         isSendBusy: false,
         turnTakenOver: true,
-        isConnecting: true,
-        providerName: "Codex",
       }),
-    ).toBe("Starting Codex…");
+    ).toBe("Waiting for approval");
   });
 
   it("marks only the waiting labels as a stopped state", () => {

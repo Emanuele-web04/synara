@@ -1720,8 +1720,6 @@ export default function ChatView({
   const usageLimitCardOpen =
     activeUsageLimitCardKey !== null && activeUsageLimitCardKey !== collapsedUsageLimitCardKey;
   const isConnecting = phase === "connecting";
-  const providerDisplayName =
-    PROVIDER_DISPLAY_NAMES[activeThread?.session?.provider ?? selectedProvider];
   const {
     workLogEntries,
     subagentRunThreads,
@@ -7584,8 +7582,6 @@ export default function ChatView({
                         isSettlingTurnDispatch,
                         isSendBusy,
                         turnTakenOver,
-                        isConnecting,
-                        providerName: providerDisplayName,
                         awaitingApproval: activePendingApproval !== null,
                         awaitingUserInput: pendingUserInputs.length > 0,
                       })}

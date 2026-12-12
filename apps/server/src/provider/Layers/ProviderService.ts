@@ -3305,8 +3305,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
     const resolveRoutableSession = (input: {
       readonly threadId: ThreadId;
       readonly operation: string;
-      readonly allowRecovery: boolean;
       readonly requiresPersistedBinding?: true;
+      readonly allowRecovery: boolean;
       /** Stop/cleanup paths must still route sessions of disabled instances. */
       readonly allowDisabled?: boolean;
       /**
@@ -4865,8 +4865,8 @@ const makeProviderService = (options?: ProviderServiceLiveOptions) =>
             const routed = yield* resolveRoutableSession({
               threadId: input.threadId,
               operation: "ProviderService.steerTurn",
-              allowRecovery: options?.expectedTurnId === undefined,
               requiresPersistedBinding: true,
+              allowRecovery: options?.expectedTurnId === undefined,
             });
             if (
               !routed.adapter.steerTurn ||

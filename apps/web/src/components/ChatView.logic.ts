@@ -1721,7 +1721,6 @@ export type WorkingLabel =
   | "Loading"
   | "Thinking"
   | "Checking message delivery…"
-  | `Starting ${string}…`
   | WaitingOnUserWorkingLabel;
 
 /** Labels for a turn stopped until the user acts; they never shimmer. */
@@ -1733,25 +1732,18 @@ export function isWaitingOnUserWorkingLabel(
   return label === "Waiting for approval" || label === "Waiting for your answer";
 }
 
-// Delivery checks, the local send and provider startup come first: the turn is
-// not running yet, so nothing can be waiting on the user. Once it runs, a
-// pending approval or question stops it, and the indicator says so instead of
-// "Thinking".
+// Routine provider startup and reconnects share the ordinary turn indicator.
+// Keep uncertain delivery and requests for user action visible.
 export function resolveWorkingLabel(input: {
   isSendBusy: boolean;
   turnTakenOver: boolean;
-  isConnecting?: boolean;
   isSettlingTurnDispatch?: boolean;
-  providerName?: string;
   awaitingApproval?: boolean;
   awaitingUserInput?: boolean;
 }): WorkingLabel {
   if (input.isSettlingTurnDispatch) return "Checking message delivery…";
   if (input.isSendBusy && !input.turnTakenOver) {
     return "Loading";
-  }
-  if (input.isConnecting && input.providerName) {
-    return `Starting ${input.providerName}…`;
   }
   if (input.awaitingApproval) return "Waiting for approval";
   if (input.awaitingUserInput) return "Waiting for your answer";

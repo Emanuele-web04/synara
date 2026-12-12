@@ -2644,6 +2644,61 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService;
+      const directory = yield* ProviderSessionDirectory;
+      const threadId = asThreadId("thread-runtime-stop-replacement-fence");
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        status: "connecting",
+        createdAt: "2026-02-27T00:00:00.000Z",
+      }));
+      const observed = yield* provider.getRuntimeSessionStopTarget!({ threadId });
+      yield* provider.stopRuntimeSession!({ threadId });
+      yield* provider.startSession(threadId, {
+        provider: "codex",
+        threadId,
+        runtimeMode: "full-access",
+      });
+      routing.codex.updateSession(threadId, (session) => ({
+        ...session,
+        createdAt: observed.session!.createdAt,
+      }));
+      const replacementTarget = yield* provider.getRuntimeSessionStopTarget!({ threadId });
+      assert.equal(replacementTarget.session!.createdAt, observed.session!.createdAt);
+      assert.notEqual(replacementTarget.lifecycleGeneration, observed.lifecycleGeneration);
+      const replacement = replacementTarget.session;
+      const before = Option.getOrThrow(yield* directory.getBinding(threadId));
+      const stops = routing.codex.stopSession.mock.calls.length;
+      const stopped = yield* Effect.result(
+        provider.stopRuntimeSession!({
+          threadId,
+          expectedLifecycleGeneration: observed.lifecycleGeneration,
+        }),
+      );
+      assert.equal(routing.codex.stopSession.mock.calls.length, stops);
+      assert.equal(stopped._tag, "Failure");
+      if (stopped._tag === "Failure") {
+        assert.equal(stopped.failure._tag, "ProviderValidationError");
+        if (stopped.failure._tag === "ProviderValidationError")
+          assert.equal(stopped.failure.reason, "stale-interaction");
+      }
+      assert.isTrue(yield* routing.codex.hasSession(threadId));
+      assert.deepEqual(
+        (yield* provider.listSessions()).find((session) => session.threadId === threadId),
+        replacement,
+      );
+      assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), before);
+      yield* provider.stopSession({ threadId });
+    }),
+  );
+
   it.effect.each(["removed route", "changed profile"] as const)(
     "restores a vanished row only from the exact committed active runtime before %s",
     (invalidation) =>
@@ -2871,61 +2926,6 @@ routing.layer("ProviderServiceLive routing", (it) => {
       yield* directory.remove(threadId);
       yield* repair(target);
       assert.isTrue(Option.isNone(yield* directory.getBinding(threadId)));
-      yield* provider.stopSession({ threadId });
-    }),
-  );
-
-  it.effect("does not stop a replacement runtime even when its createdAt is unchanged", () =>
-    Effect.gen(function* () {
-      const provider = yield* ProviderService;
-      const directory = yield* ProviderSessionDirectory;
-      const threadId = asThreadId("thread-runtime-stop-replacement-fence");
-      yield* provider.startSession(threadId, {
-        provider: "codex",
-        threadId,
-        runtimeMode: "full-access",
-      });
-      routing.codex.updateSession(threadId, (session) => ({
-        ...session,
-        status: "connecting",
-        createdAt: "2026-02-27T00:00:00.000Z",
-      }));
-      const observed = yield* provider.getRuntimeSessionStopTarget!({ threadId });
-      yield* provider.stopRuntimeSession!({ threadId });
-      yield* provider.startSession(threadId, {
-        provider: "codex",
-        threadId,
-        runtimeMode: "full-access",
-      });
-      routing.codex.updateSession(threadId, (session) => ({
-        ...session,
-        createdAt: observed.session!.createdAt,
-      }));
-      const replacementTarget = yield* provider.getRuntimeSessionStopTarget!({ threadId });
-      assert.equal(replacementTarget.session!.createdAt, observed.session!.createdAt);
-      assert.notEqual(replacementTarget.lifecycleGeneration, observed.lifecycleGeneration);
-      const replacement = replacementTarget.session;
-      const before = Option.getOrThrow(yield* directory.getBinding(threadId));
-      const stops = routing.codex.stopSession.mock.calls.length;
-      const stopped = yield* Effect.result(
-        provider.stopRuntimeSession!({
-          threadId,
-          expectedLifecycleGeneration: observed.lifecycleGeneration,
-        }),
-      );
-      assert.equal(routing.codex.stopSession.mock.calls.length, stops);
-      assert.equal(stopped._tag, "Failure");
-      if (stopped._tag === "Failure") {
-        assert.equal(stopped.failure._tag, "ProviderValidationError");
-        if (stopped.failure._tag === "ProviderValidationError")
-          assert.equal(stopped.failure.reason, "stale-interaction");
-      }
-      assert.isTrue(yield* routing.codex.hasSession(threadId));
-      assert.deepEqual(
-        (yield* provider.listSessions()).find((session) => session.threadId === threadId),
-        replacement,
-      );
-      assert.deepEqual(Option.getOrThrow(yield* directory.getBinding(threadId)), before);
       yield* provider.stopSession({ threadId });
     }),
   );
