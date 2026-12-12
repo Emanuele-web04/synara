@@ -103,6 +103,28 @@ export function resolveRuntimeModelDescriptor(input: {
   );
 }
 
+/**
+ * A persisted OpenCode `variant` may predate dispatching the variant key: older
+ * catalogs listed the inner effort as the option value. Keep the saved key when
+ * it is still a real variant; otherwise map its effort back to the owning
+ * variant instead of dropping the selection. Unchanged input is returned as-is.
+ */
+export function resolveOpenCodeVariantKey(
+  variant: string | null | undefined,
+  runtimeModel: ProviderModelDescriptor | undefined,
+): string | undefined {
+  const saved = variant?.trim();
+  if (!saved) return undefined;
+  const efforts = runtimeModel?.supportedReasoningEfforts;
+  if (!efforts || efforts.length === 0) return saved;
+  // A real variant key always wins, even when another variant shares its name.
+  if (efforts.some((effort) => effort.value === saved)) return saved;
+  const matches = efforts.filter((effort) => effort.apiEffortValue === saved);
+  const match =
+    matches.find((effort) => effort.value === runtimeModel?.defaultReasoningEffort) ?? matches[0];
+  return match?.value ?? saved;
+}
+
 // Older hosts publish Claude effort descriptors without a default. Composer normalization
 // drops the default level, so without it an unset effort reads as the first level.
 function withClaudeEffortDefault(
@@ -125,6 +147,23 @@ function withClaudeEffortDefault(
   );
 }
 
+function runtimeEffortOption(
+  effort: NonNullable<ProviderModelDescriptor["supportedReasoningEfforts"]>[number],
+  defaultEffort: string | null,
+): EffortOption {
+  const description = trimOrNull(effort.description);
+  return {
+    value: effort.value,
+    label: trimOrNull(effort.label) ?? runtimeEffortLabel(effort.value),
+    ...(description ? { description } : {}),
+    ...(effort.value === defaultEffort ? { isDefault: true as const } : {}),
+    ...(effort.kind ? { kind: effort.kind } : {}),
+    ...(effort.rank !== undefined ? { rank: effort.rank } : {}),
+    ...(effort.controlSource ? { controlSource: effort.controlSource } : {}),
+    ...(effort.apiEffortValue ? { apiEffortValue: effort.apiEffortValue } : {}),
+  };
+}
+
 // Reuses static capability flags but lets runtime-discovered models override exposed effort menus.
 export function getRuntimeAwareModelCapabilities(input: {
   provider: ProviderKind;
@@ -133,6 +172,14 @@ export function getRuntimeAwareModelCapabilities(input: {
 }): ModelCapabilities {
   const staticCapabilities = getModelCapabilities(input.provider, input.model);
   // Runtime discovery is authoritative when available; the static table is only a startup fallback.
+  //
+  // Two rules, deliberately. Claude's static table owns the fact, so an omission defers to it.
+  // Codex, Cursor and Devin emit `supportsFastMode: true` only when their own discovery found a
+  // fast tier (apps/server/src/provider/codexDiscoveryCatalog.ts:399-411 and :421,
+  // apps/server/src/provider/acp/CursorAcpSupport.ts:418 and :561,
+  // apps/server/src/provider/Layers/DevinAdapter.ts:1375), so for them an omission means "no".
+  // Collapsing this to `?? static` would turn that silence into the static `true` and dispatch
+  // fast mode to a CLI that never offered it.
   const supportsFastMode =
     input.provider === "claudeAgent"
       ? (input.runtimeModel?.supportsFastMode ?? staticCapabilities.supportsFastMode)
@@ -191,15 +238,9 @@ export function getRuntimeAwareModelCapabilities(input: {
       ? staticDefaultEffort
       : null);
 
-  const runtimeOptions: EffortOption[] = runtimeEfforts.map((effort) => {
-    const description = trimOrNull(effort.description);
-    return {
-      value: effort.value,
-      label: trimOrNull(effort.label) ?? runtimeEffortLabel(effort.value),
-      ...(description ? { description } : {}),
-      ...(effort.value === runtimeDefaultEffort ? { isDefault: true as const } : {}),
-    };
-  });
+  const runtimeOptions: EffortOption[] = runtimeEfforts.map((effort) =>
+    runtimeEffortOption(effort, runtimeDefaultEffort),
+  );
 
   if (input.provider === "opencode") {
     return {

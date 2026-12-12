@@ -9,7 +9,7 @@ import {
   TurnId,
 } from "@synara/contracts";
 import { CODEX_STDERR_NATIVE_EVENT_TYPE } from "@synara/shared/codexStderr";
-import { nonEmptyTrimmed } from "@synara/shared/text";
+import { nonEmptyTrimmed, unicodeSafeEndOffset } from "@synara/shared/text";
 import { sanitizeUserFacingErrorMessage } from "@synara/shared/errorMessages";
 import { providerRuntimeCommandProgressKey } from "./providerRuntimeProgressCoalescing.ts";
 
@@ -117,7 +117,9 @@ function toTurnId(value: TurnId | string | undefined): TurnId | undefined {
 }
 
 function truncateDetail(value: string, limit = 180): string {
-  return value.length > limit ? `${value.slice(0, limit - 3)}...` : value;
+  return value.length > limit
+    ? `${value.slice(0, unicodeSafeEndOffset(value, limit - 3))}...`
+    : value;
 }
 
 function isPlainJsonTree(value: unknown, seen: Set<object>): boolean {
@@ -363,6 +365,14 @@ function buildToolProgressActivityPayload(
         : {}),
     },
   });
+}
+
+// A live trace must keep moving after reaching the activity budget. Avoid
+// cutting into the second half of a UTF-16 surrogate pair at the new start.
+export function liveReasoningPreview(value: string): string {
+  if (value.length <= MAX_ACTIVITY_DATA_STRING_CHARS) return value;
+  const tail = value.slice(1 - MAX_ACTIVITY_DATA_STRING_CHARS);
+  return "…" + tail.replace(/^[\uDC00-\uDFFF]/u, "");
 }
 
 export function readableReasoningDetail(value: string | undefined): string | undefined {
@@ -688,15 +698,12 @@ export function projectProviderRuntimeActivities(
   const commandProgressId = commandProgressKey
     ? EventId.makeUnsafe(`provider-command-progress:${commandProgressKey}`)
     : event.eventId;
-  // Claude previews are coalesced by ingestion; other providers publish their
-  // readable reasoning only at completion. Empty/encrypted boundaries stay hidden.
+  // Every provider that streams reasoning gets the same row: ingestion coalesces
+  // its deltas into a growing detail and settles it at item or turn end, so the
+  // row id is stable for the whole reasoning block. Empty/encrypted boundaries
+  // stay hidden.
   if (
-    (((event.provider === "codex" ||
-      event.provider === "antigravity" ||
-      event.provider === "opencode") &&
-      event.type === "item.completed") ||
-      (event.provider === "claudeAgent" &&
-        (event.type === "item.updated" || event.type === "item.completed"))) &&
+    (event.type === "item.updated" || event.type === "item.completed") &&
     event.payload.itemType === "reasoning" &&
     event.itemId !== undefined &&
     readableReasoningDetail(event.payload.detail) !== undefined
@@ -711,13 +718,12 @@ export function projectProviderRuntimeActivities(
         kind: "task.progress",
         summary: "Reasoning trace",
         payload: toActivityPayload({
+          itemType: "reasoning",
           ...(event.payload.status ? { status: event.payload.status } : {}),
-          detail: truncateDetail(
-            reasoningDetail,
-            event.provider === "claudeAgent"
-              ? MAX_REASONING_DETAIL_CHARS
-              : MAX_ACTIVITY_DATA_STRING_CHARS,
-          ),
+          detail:
+            event.payload.status === "inProgress"
+              ? liveReasoningPreview(reasoningDetail)
+              : truncateDetail(reasoningDetail, MAX_REASONING_DETAIL_CHARS),
           data: { toolCallId: reasoningItemId },
         }),
         turnId: toTurnId(event.turnId) ?? null,

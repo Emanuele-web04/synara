@@ -325,6 +325,10 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     (props.showEffortBars ?? true)
       ? resolveComposerOrderedEffortLadder(currentTraitSelection)
       : null;
+  // A mode or preset is not visible in the bars alone; keep its name even when
+  // the user chose bars without the effort label.
+  const activeReasoningChoice = currentTraitSelection.reasoningControl.activeKind;
+  const keepsChoiceLabel = activeReasoningChoice === "mode" || activeReasoningChoice === "preset";
 
   const visibleProviderOptions = resolveVisibleProviderOptions({
     provider: props.provider,
@@ -576,7 +580,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         accountAccentColor={activeProviderTab?.accentColor}
         modelLabel={composerModelDisplayName(activeProvider, modelLabel)}
         statusLabel={
-          effortBarsLadder && props.showEffortLabel === false
+          effortBarsLadder && props.showEffortLabel === false && !keepsChoiceLabel
             ? null
             : resolveComposerTraitStatusLabel(currentTraitSelection, t)
         }

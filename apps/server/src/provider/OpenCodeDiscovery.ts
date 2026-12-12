@@ -8,11 +8,18 @@ import type {
   ProviderListCommandsResult,
   ProviderListModelsResult,
 } from "@synara/contracts";
+
 import type { Agent, OpencodeClient } from "@opencode-ai/sdk/v2";
 
 import { type OpenCodeCliModelDescriptor, type OpenCodeRuntimeError } from "./opencodeRuntime.ts";
 import {
+  compareOpenCodeEfforts,
+  inferOpenCodeDefaultReasoningEffort,
   parseOpenCodeReasoningOptions,
+  parseOpenCodeVariants,
+  isOpenCodeVariantDisabled,
+  resolveOpenCodeVariantDefault,
+  openCodeEffortOption,
   type OpenCodeReasoningDescriptor,
 } from "./openCodeReasoningOptions.ts";
 import { positiveInteger } from "./tokenUsage.ts";
@@ -155,133 +162,6 @@ function compareOpenCodeModelDescriptors(
   );
 }
 
-function readOpenCodeInventoryVariantValue(
-  variantKey: string,
-  variant: Record<string, unknown>,
-): string | undefined {
-  const directValue =
-    trimNonEmptyString(variant.reasoningEffort) ??
-    trimNonEmptyString(variant.reasoning_effort) ??
-    trimNonEmptyString(variant.effort);
-  if (directValue) {
-    return directValue;
-  }
-
-  const thinkingConfig =
-    variant.thinkingConfig &&
-    typeof variant.thinkingConfig === "object" &&
-    !Array.isArray(variant.thinkingConfig)
-      ? (variant.thinkingConfig as Record<string, unknown>)
-      : variant.thinking_config &&
-          typeof variant.thinking_config === "object" &&
-          !Array.isArray(variant.thinking_config)
-        ? (variant.thinking_config as Record<string, unknown>)
-        : null;
-  const thinkingLevel =
-    trimNonEmptyString(thinkingConfig?.thinkingLevel) ??
-    trimNonEmptyString(thinkingConfig?.thinking_level);
-  if (thinkingLevel) {
-    return thinkingLevel;
-  }
-
-  const reasoning =
-    variant.reasoning && typeof variant.reasoning === "object" && !Array.isArray(variant.reasoning)
-      ? (variant.reasoning as Record<string, unknown>)
-      : null;
-  const reasoningConfig =
-    variant.reasoningConfig &&
-    typeof variant.reasoningConfig === "object" &&
-    !Array.isArray(variant.reasoningConfig)
-      ? (variant.reasoningConfig as Record<string, unknown>)
-      : variant.reasoning_config &&
-          typeof variant.reasoning_config === "object" &&
-          !Array.isArray(variant.reasoning_config)
-        ? (variant.reasoning_config as Record<string, unknown>)
-        : null;
-  const nestedReasoningEffort =
-    trimNonEmptyString(reasoning?.effort) ??
-    trimNonEmptyString(reasoningConfig?.maxReasoningEffort) ??
-    trimNonEmptyString(reasoningConfig?.max_reasoning_effort);
-  if (nestedReasoningEffort) {
-    return nestedReasoningEffort;
-  }
-
-  if (
-    "thinking" in variant ||
-    "thinkingConfig" in variant ||
-    "thinking_config" in variant ||
-    "reasoning" in variant ||
-    "reasoningConfig" in variant ||
-    "reasoning_config" in variant ||
-    Object.keys(variant).length === 0
-  ) {
-    return trimNonEmptyString(variantKey);
-  }
-  return undefined;
-}
-
-function normalizeOpenCodeReasoningDescriptors(input: {
-  readonly descriptors: ReadonlyArray<{
-    readonly value: string;
-    readonly label?: string;
-    readonly description?: string;
-  }>;
-  readonly defaultReasoningEffort?: string | undefined;
-}) {
-  const descriptors = Array.from(
-    new Map(
-      input.descriptors
-        .map((descriptor) => {
-          const value = descriptor.value.trim();
-          if (value.length === 0) {
-            return null;
-          }
-
-          const label = trimNonEmptyString(descriptor.label);
-          const description = trimNonEmptyString(descriptor.description);
-          return [
-            value,
-            {
-              value,
-              ...(label ? { label } : {}),
-              ...(description ? { description } : {}),
-            },
-          ] as const;
-        })
-        .filter((descriptor) => descriptor !== null),
-    ).values(),
-  );
-  const defaultReasoningEffort = trimNonEmptyString(input.defaultReasoningEffort);
-
-  return {
-    descriptors,
-    defaultReasoningEffort:
-      defaultReasoningEffort &&
-      descriptors.some((descriptor) => descriptor.value === defaultReasoningEffort)
-        ? defaultReasoningEffort
-        : undefined,
-  };
-}
-
-function inferOpenCodeDefaultReasoningEffort(
-  providerId: string,
-  descriptors: ReadonlyArray<{ readonly value: string }>,
-): string | undefined {
-  const values = descriptors.map((descriptor) => descriptor.value);
-  if (values.length === 1) {
-    return values[0];
-  }
-
-  const normalizedProviderId = providerId.trim().toLowerCase();
-  if (normalizedProviderId === "anthropic" || normalizedProviderId.startsWith("google")) {
-    return values.includes("high") ? "high" : undefined;
-  }
-  if (normalizedProviderId === "openai" || normalizedProviderId === "opencode") {
-    return values.includes("medium") ? "medium" : values.includes("high") ? "high" : undefined;
-  }
-  return undefined;
-}
-
 function resolveOpenCodeModelReasoningSupport(
   model: OpenCodeInventoryProvider["models"][string] | undefined,
 ) {
@@ -301,38 +181,21 @@ function resolveOpenCodeModelReasoningSupport(
         : model.options?.reasoning_options !== undefined
           ? model.options.reasoning_options
           : model.options?.reasoningOptions;
-  const variantDescriptors = Object.entries(model.variants ?? {}).flatMap(
-    ([variantKey, variant]) => {
-      const value = readOpenCodeInventoryVariantValue(variantKey, variant);
-      if (!value) {
-        return [];
-      }
-
-      const label = trimNonEmptyString(variant.label);
-      const description = trimNonEmptyString(variant.description);
-      return [
-        {
-          value,
-          ...(label ? { label } : {}),
-          ...(description ? { description } : {}),
-        },
-      ];
-    },
-  );
   // The server's variants include provider transport limits and user overrides.
   // An empty record can mean every variant was disabled by the user.
   const descriptors =
     model.variants !== undefined
-      ? variantDescriptors
+      ? parseOpenCodeVariants(model.variants)
       : parseOpenCodeReasoningOptions(rawReasoningOptions);
   if (descriptors.length > 0) {
-    return normalizeOpenCodeReasoningDescriptors({
-      descriptors,
-      defaultReasoningEffort:
-        trimNonEmptyString(model.options?.reasoningEffort) ??
-        trimNonEmptyString(model.options?.reasoning_effort) ??
-        trimNonEmptyString(model.options?.effort),
-    });
+    const rawDefaultEffort =
+      trimNonEmptyString(model.options?.reasoningEffort) ??
+      trimNonEmptyString(model.options?.reasoning_effort) ??
+      trimNonEmptyString(model.options?.effort);
+    return {
+      descriptors: descriptors.toSorted(compareOpenCodeEfforts),
+      defaultReasoningEffort: resolveOpenCodeVariantDefault(descriptors, rawDefaultEffort),
+    };
   }
 
   return empty;
@@ -423,7 +286,9 @@ function toOpenCodeModelDescriptor(input: {
     upstreamProviderId: input.provider.id,
     ...(upstreamProviderName.length > 0 ? { upstreamProviderName } : {}),
     ...(reasoningSupport.descriptors.length > 0
-      ? { supportedReasoningEfforts: reasoningSupport.descriptors }
+      ? {
+          supportedReasoningEfforts: reasoningSupport.descriptors.map(openCodeEffortOption),
+        }
       : {}),
     ...(reasoningSupport.defaultReasoningEffort
       ? { defaultReasoningEffort: reasoningSupport.defaultReasoningEffort }
@@ -592,6 +457,42 @@ export function buildOpenCodeModelContextLimitMap(
     }
   }
   return limits;
+}
+
+export function buildOpenCodeModelReasoningVariantMap(
+  inventory: OpenCodeModelInventory,
+): ReadonlyMap<string, ReadonlyMap<string, string | null>> {
+  const variantsBySlug = new Map<string, ReadonlyMap<string, string | null>>();
+  for (const provider of inventory.providerList.all) {
+    for (const model of Object.values(provider.models)) {
+      const { descriptors, defaultReasoningEffort } = resolveOpenCodeModelReasoningSupport(model);
+
+      const defaultVariant =
+        defaultReasoningEffort ?? inferOpenCodeDefaultReasoningEffort(provider.id, descriptors);
+      const variants = new Map<string, string | null>(
+        descriptors.map((descriptor) => [descriptor.value, descriptor.value] as const),
+      );
+      for (const descriptor of descriptors) {
+        const legacyValue = descriptor.effort;
+        // A preset can advertise an explicit inner effort even though that
+        // effort has no known rank. Older selections still used its alias.
+        if (
+          legacyValue &&
+          (!variants.has(legacyValue) ||
+            (descriptor.value === defaultVariant && variants.get(legacyValue) !== legacyValue))
+        ) {
+          variants.set(legacyValue, descriptor.value);
+        }
+      }
+      // An explicit opt-out must also block already saved keys. Unknown keys
+      // still pass through when a host only advertises part of its catalog.
+      for (const [key, variant] of Object.entries(model.variants ?? {})) {
+        if (isOpenCodeVariantDisabled(variant)) variants.set(key, null);
+      }
+      if (variants.size > 0) variantsBySlug.set(`${provider.id}/${model.id}`, variants);
+    }
+  }
+  return variantsBySlug;
 }
 
 export function flattenOpenCodeAgents(

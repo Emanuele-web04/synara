@@ -37,6 +37,7 @@ import {
 } from "effect";
 import * as Semaphore from "effect/Semaphore";
 import { makeDrainableWorker, startDrainableWorkerProducers } from "@synara/shared/DrainableWorker";
+import { unicodeSafeEndOffset } from "@synara/shared/text";
 import { isGroupContainerKind } from "@synara/shared/projectContainers";
 import { providerSupportsNativeTurnSteering } from "@synara/shared/providerMetadata";
 import { isProviderKind } from "@synara/shared/providerInstances";
@@ -121,6 +122,7 @@ import {
   type ProviderRuntimeIngestionShape,
 } from "../Services/ProviderRuntimeIngestion.ts";
 import {
+  liveReasoningPreview,
   projectProviderRuntimeActivities,
   providerActivityUpdateDedupeKey,
   providerActivityUpdateFingerprint,
@@ -279,10 +281,12 @@ type BufferedToolOutput = {
 };
 type BufferedReasoningSummary = {
   readonly parts: ReadonlyMap<number, string>;
+  readonly liveTail?: string;
   readonly sourceEvent: Extract<ProviderRuntimeEvent, { readonly type: "content.delta" }>;
   readonly createdAt: string;
   readonly sequence: number | undefined;
   readonly lastPreviewAt?: number;
+  readonly hadDurablePreview?: boolean;
   readonly appliedThroughSequence?: number;
 };
 
@@ -430,10 +434,8 @@ export function appendCappedBufferedText(existing: string, delta: string, limit:
   if (normalizedLimit <= BUFFERED_TEXT_TRUNCATION_MARKER.length) {
     return BUFFERED_TEXT_TRUNCATION_MARKER.slice(0, normalizedLimit);
   }
-  return `${next.slice(
-    0,
-    normalizedLimit - BUFFERED_TEXT_TRUNCATION_MARKER.length,
-  )}${BUFFERED_TEXT_TRUNCATION_MARKER}`;
+  const end = unicodeSafeEndOffset(next, normalizedLimit - BUFFERED_TEXT_TRUNCATION_MARKER.length);
+  return `${next.slice(0, end)}${BUFFERED_TEXT_TRUNCATION_MARKER}`;
 }
 
 /**
@@ -477,22 +479,16 @@ function reasoningSummaryBufferKey(
   event: ProviderRuntimeEvent,
   threadId = event.threadId,
 ): string | null {
-  if (
-    (event.provider !== "codex" &&
-      event.provider !== "antigravity" &&
-      event.provider !== "claudeAgent" &&
-      event.provider !== "opencode") ||
-    !event.itemId
-  ) {
+  if (!event.itemId) {
     return null;
   }
   if (
     event.type === "content.delta" &&
     (event.payload.streamKind === "reasoning_summary_text" ||
-      ((event.provider === "antigravity" ||
-        event.provider === "claudeAgent" ||
-        event.provider === "opencode") &&
-        event.payload.streamKind === "reasoning_text"))
+      // Codex streams raw reasoning content beside its own summary and keeps the
+      // raw content out of transcript rows (see `reasoningSummaryDetail` in the
+      // Codex adapter); every other provider's reasoning text is the trace.
+      (event.payload.streamKind === "reasoning_text" && event.provider !== "codex"))
   ) {
     return [threadId, event.turnId ?? "no-turn", event.itemId].join(":");
   }
@@ -1216,13 +1212,29 @@ const make = Effect.gen(function* () {
     event: ProviderRuntimeEvent,
     threadId: ThreadId,
     activity: OrchestrationThreadActivity,
+    bufferedReasoning = false,
   ) {
-    const isClaudeReasoning =
-      event.provider === "claudeAgent" &&
+    const isReasoningActivity =
       (event.type === "item.updated" || event.type === "item.completed") &&
       event.payload.itemType === "reasoning";
+    // A provider can deliver a new reasoning item after its turn has already
+    // ended. Keep buffering for a later completion, but do not open a preview
+    // that has no remaining turn terminal event to settle it.
+    if (
+      isReasoningActivity &&
+      event.payload.status === "inProgress" &&
+      activity.turnId &&
+      (yield* isTurnFinalized(threadId, activity.turnId))
+    ) {
+      return;
+    }
+    const commandId = providerCommandId(
+      event,
+      "thread-activity-append",
+      `${threadId}:${activity.kind}:${activity.id}`,
+    );
     const hasStableActivity =
-      isClaudeReasoning || providerRuntimeCommandProgressKey(event) !== undefined;
+      isReasoningActivity || providerRuntimeCommandProgressKey(event) !== undefined;
     let updatedAt: string | undefined;
     if (hasStableActivity) {
       const cached = Option.getOrUndefined(yield* Cache.getOption(stableActivityById, activity.id));
@@ -1234,15 +1246,28 @@ const make = Effect.gen(function* () {
               activityId: activity.id,
             }),
           );
+      // A preview can commit just before the journal acknowledgement fails.
+      // Its first command had no update timestamp. Replaying it against the
+      // newer durable row would change its fingerprint and quarantine it.
+      if (isReasoningActivity && durable) {
+        const receipt = yield* commandReceipts.getByCommandId({ commandId });
+        if (
+          Option.isSome(receipt) &&
+          receipt.value.status === "accepted" &&
+          receipt.value.aggregateId === threadId
+        )
+          return;
+      }
       const previous = cached ?? (durable ? stableActivityState(durable) : undefined);
       if (previous) {
         yield* Cache.set(stableActivityById, activity.id, previous);
         // Interruption/failure is final; a delayed delta must not reopen a
-        // completed block either. Completed snapshots may refine its detail.
+        // completed block either. Only a provider snapshot may refine its
+        // detail. A second buffer may contain just the late tail.
         if (
           previous.terminalStatus === "failed" ||
           (previous.terminalStatus === "completed" &&
-            asObject(activity.payload)?.status !== "completed")
+            (bufferedReasoning || asObject(activity.payload)?.status !== "completed"))
         )
           return;
         updatedAt = activity.createdAt;
@@ -1264,11 +1289,7 @@ const make = Effect.gen(function* () {
 
     yield* orchestrationEngine.dispatch({
       type: "thread.activity.append",
-      commandId: providerCommandId(
-        event,
-        "thread-activity-append",
-        `${threadId}:${activity.kind}:${activity.id}`,
-      ),
+      commandId,
       threadId,
       activity,
       createdAt: activity.createdAt,
@@ -1547,12 +1568,23 @@ const make = Effect.gen(function* () {
           0,
         );
         const partLimit = Math.max(0, MAX_BUFFERED_REASONING_SUMMARY_CHARS - otherChars);
-        if (partLimit === 0) {
-          return Effect.void;
+        // Keep the settled summary's ordered prefix. Once it fills, only
+        // the live preview needs to track incoming text beyond that cap.
+        const overflow = existingPart.length + delta.length > partLimit;
+        const liveTail =
+          overflow || existingSummary?.liveTail !== undefined
+            ? liveReasoningPreview(
+                (existingSummary?.liveTail ??
+                  joinedBufferedReasoningSummary(existingSummary) ??
+                  "") + delta,
+              )
+            : undefined;
+        if (partLimit > 0 && existingSummary?.liveTail === undefined) {
+          parts.set(summaryIndex, appendCappedBufferedText(existingPart, delta, partLimit));
         }
-        parts.set(summaryIndex, appendCappedBufferedText(existingPart, delta, partLimit));
         return Cache.set(bufferedReasoningSummaryByKey, key, {
           ...existingSummary,
+          ...(liveTail !== undefined ? { liveTail } : {}),
           parts,
           sourceEvent: event,
           createdAt: existingSummary?.createdAt ?? event.createdAt,
@@ -1565,20 +1597,25 @@ const make = Effect.gen(function* () {
   const getBufferedReasoningSummary = (key: string) =>
     Cache.getOption(bufferedReasoningSummaryByKey, key).pipe(Effect.map(Option.getOrUndefined));
 
-  // Publish one stable row while Claude thinks, without a projection write for every token.
-  // Event time keeps the same coalescing behavior when the runtime journal is replayed.
-  const publishReasoningPreview = Effect.fnUntraced(function* (key: string, threadId: ThreadId) {
+  // Publish one stable row while the agent thinks, without a projection write for
+  // every token. Event time keeps the same coalescing behavior when the runtime
+  // journal is replayed.
+  const publishReasoningPreview = Effect.fnUntraced(function* (
+    key: string,
+    threadId: ThreadId,
+    rebuildAccepted: boolean,
+  ) {
     const summary = Option.getOrUndefined(
       yield* Cache.getOption(bufferedReasoningSummaryByKey, key),
     );
-    if (!summary || summary.sourceEvent.provider !== "claudeAgent") return;
+    if (!summary) return;
     const previewAt = Date.parse(summary.sourceEvent.createdAt);
     if (
       summary.lastPreviewAt !== undefined &&
       previewAt - summary.lastPreviewAt < REASONING_PREVIEW_INTERVAL_MS
     )
       return;
-    const detail = joinedBufferedReasoningSummary(summary);
+    const detail = summary.liveTail ?? joinedBufferedReasoningSummary(summary);
     if (!detail) return;
     const event: ProviderRuntimeEvent = {
       ...summary.sourceEvent,
@@ -1586,10 +1623,23 @@ const make = Effect.gen(function* () {
       createdAt: summary.createdAt,
       payload: { itemType: "reasoning", status: "inProgress", detail },
     };
+    // Older versions accepted deltas without projecting previews. Repair those
+    // on replay, but never overwrite an existing row with intermediate text.
+    let hadDurablePreview = summary.hadDurablePreview;
     for (const activity of projectProviderRuntimeActivities(event, summary.sequence)) {
+      if (rebuildAccepted) {
+        hadDurablePreview ??= Option.isSome(
+          yield* projectionThreadActivityRepository.getById({ threadId, activityId: activity.id }),
+        );
+        if (hadDurablePreview) continue;
+      }
       yield* dispatchActivityUpdate(event, threadId, activity);
     }
-    yield* Cache.set(bufferedReasoningSummaryByKey, key, { ...summary, lastPreviewAt: previewAt });
+    yield* Cache.set(bufferedReasoningSummaryByKey, key, {
+      ...summary,
+      ...(hadDurablePreview !== undefined ? { hadDurablePreview } : {}),
+      lastPreviewAt: previewAt,
+    });
   });
 
   const settleBufferedReasoningSummaries = (
@@ -1623,10 +1673,7 @@ const make = Effect.gen(function* () {
                   ),
                   threadId,
                   type: "item.completed",
-                  ...(summary.sourceEvent.provider === "claudeAgent" ||
-                  summary.sourceEvent.provider === "opencode"
-                    ? { createdAt: summary.createdAt }
-                    : {}),
+                  createdAt: summary.createdAt,
                   payload: {
                     itemType: "reasoning",
                     status,
@@ -1637,11 +1684,8 @@ const make = Effect.gen(function* () {
                 // Consume the buffer only once its row is durable, so a retried
                 // terminal event can still settle it.
                 return Effect.forEach(
-                  projectProviderRuntimeActivities(
-                    completionEvent,
-                    summary.sourceEvent.provider === "claudeAgent" ? summary.sequence : undefined,
-                  ),
-                  (activity) => dispatchActivityUpdate(completionEvent, threadId, activity),
+                  projectProviderRuntimeActivities(completionEvent, summary.sequence),
+                  (activity) => dispatchActivityUpdate(completionEvent, threadId, activity, true),
                 ).pipe(Effect.andThen(Cache.invalidate(bufferedReasoningSummaryByKey, key)));
               }),
             ),
@@ -3435,7 +3479,7 @@ const make = Effect.gen(function* () {
       const reasoningSummaryKey = reasoningSummaryBufferKey(event, thread.id);
       if (reasoningSummaryKey && event.type === "content.delta" && event.payload.delta.length > 0) {
         yield* appendBufferedReasoningSummary(reasoningSummaryKey, event, runtimeSequence);
-        yield* publishReasoningPreview(reasoningSummaryKey, thread.id);
+        yield* publishReasoningPreview(reasoningSummaryKey, thread.id, rebuildAcceptedProgress);
       }
 
       const assistantDelta =
@@ -4057,9 +4101,8 @@ const make = Effect.gen(function* () {
       const activityEvent =
         event.type === "item.completed" && reasoningSummaryKey
           ? withBufferedReasoningSummary(
-              event.provider === "claudeAgent" && completedReasoning
-                ? { ...event, createdAt: completedReasoning.createdAt }
-                : event,
+              // The row keeps where reasoning started, not where its item closed.
+              completedReasoning ? { ...event, createdAt: completedReasoning.createdAt } : event,
               completedReasoning,
             )
           : completedToolOutputKey
@@ -4095,15 +4138,13 @@ const make = Effect.gen(function* () {
       const snapshotKey = providerRuntimeProgressKey(event);
       const activities = projectProviderRuntimeActivities(
         scopedActivityEvent,
-        event.provider === "claudeAgent"
-          ? (completedReasoning?.sequence ?? runtimeSequence)
-          : runtimeSequence,
+        completedReasoning?.sequence ?? runtimeSequence,
       );
-      if (rebuildAcceptedProgress && snapshotKey !== undefined) {
+      if (rebuildAcceptedProgress && (snapshotKey !== undefined || reasoningSummaryKey !== null)) {
         // Acknowledgement also covers suppressed snapshots. Only restore a
         // fingerprint when this activity was actually projected; otherwise a
         // failed survivor with the same payload would be skipped after restart.
-        // Task phases and reasoning sections replay through stable receipts.
+        // Reasoning snapshots also share a stable row across the whole item.
         yield* Effect.forEach(activities, (activity) =>
           Effect.gen(function* () {
             const key = providerActivityUpdateDedupeKey(activityEvent, thread.id, activity);
@@ -4124,7 +4165,15 @@ const make = Effect.gen(function* () {
       } else {
         yield* Effect.forEach(
           suppressProgressActivity && snapshotKey !== undefined ? [] : activities,
-          (activity) => dispatchActivityUpdate(activityEvent, thread.id, activity),
+          (activity) =>
+            dispatchActivityUpdate(
+              activityEvent,
+              thread.id,
+              activity,
+              completedReasoningKey !== null &&
+                event.type === "item.completed" &&
+                !readableReasoningDetail(event.payload.detail),
+            ),
         );
       }
       if (completedReasoningKey) {

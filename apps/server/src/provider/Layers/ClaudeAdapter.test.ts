@@ -7369,6 +7369,7 @@ await agent("Draft the spec", { label: "delta-agent", phase: "Two" });
           id: "autoCompactWindow",
           label: "Auto-compact",
           type: "select",
+          role: "context",
           currentValue: "auto",
           options: [
             { id: "auto", label: "Auto (Claude Code)", isDefault: true },

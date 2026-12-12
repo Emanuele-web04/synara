@@ -86,7 +86,7 @@ describe("OmpAdapter model discovery", () => {
           slug: "upstream/model",
           name: "Model",
           upstreamProviderId: "upstream",
-          supportedReasoningEfforts: [{ value: "high", label: "High" }],
+          supportedReasoningEfforts: [{ value: "high", label: "High", kind: "level", rank: 5 }],
         },
       ],
       source: "omp-cli",

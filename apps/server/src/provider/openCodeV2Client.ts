@@ -8,6 +8,7 @@ import {
   type SessionPromptInput,
 } from "@opencode/client";
 import type { OpencodeClient, PermissionRuleset } from "@opencode-ai/sdk/v2";
+import type { ParsedOpenCodeModelSlug } from "./opencodeRuntime.ts";
 import { detectOpenCodeProtocol } from "./openCodeProtocol.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -74,7 +75,7 @@ type PromptInput = NonNullable<Parameters<OpencodeClient["session"]["promptAsync
 const nativeClients = new WeakMap<
   OpencodeClient,
   {
-    readonly isV2: () => boolean;
+    readonly protocol: () => "v1" | "v2" | undefined;
     readonly outcome: (
       sessionID: string,
       signal: AbortSignal,
@@ -83,7 +84,14 @@ const nativeClients = new WeakMap<
 >();
 
 export function isOpenCodeV2Client(client: OpencodeClient): boolean {
-  return nativeClients.get(client)?.isV2() === true;
+  return nativeClients.get(client)?.protocol() === "v2";
+}
+
+// Classic hosts can expose only part of their variant catalog. Native V2
+// requires a matching advertised key, including while detecting the protocol.
+export function allowsUnlistedOpenCodeVariants(client: OpencodeClient): boolean {
+  const bridge = nativeClients.get(client);
+  return !bridge || bridge.protocol() === "v1";
 }
 
 export async function openCodeV2ExecutionOutcome(
@@ -91,7 +99,7 @@ export async function openCodeV2ExecutionOutcome(
   sessionID: string,
   signal: AbortSignal,
 ) {
-  return nativeClients.get(client)?.isV2()
+  return isOpenCodeV2Client(client)
     ? nativeClients.get(client)?.outcome(sessionID, signal)
     : undefined;
 }
@@ -107,6 +115,7 @@ export function withOpenCodeV2Client(
     readonly baseUrl: string;
     readonly directory: string;
     readonly external?: boolean;
+    readonly sessionModel?: ParsedOpenCodeModelSlug;
     readonly headers?: RequestInit["headers"];
     readonly fetch?: typeof globalThis.fetch;
   },
@@ -115,11 +124,12 @@ export function withOpenCodeV2Client(
   const location = { directory: input.directory };
   let protocol: "v1" | "v2" | undefined;
   let settledModelSignature: string | undefined;
+  let sessionModel = input.sessionModel;
   const permissions = new Map<string, string>();
   const forms = new Map<string, FormInfo>();
   const submissions = new Map<string, number>();
   nativeClients.set(legacy, {
-    isV2: () => protocol === "v2",
+    protocol: () => protocol,
     outcome: async (sessionID, signal) => {
       const submitted = submissions.get(sessionID);
       if (submitted === undefined) return undefined;
@@ -244,6 +254,8 @@ export function withOpenCodeV2Client(
   legacy.provider.list = route(
     legacy.provider.list.bind(legacy.provider),
     async (_params, options) => {
+      const requested = sessionModel;
+      sessionModel = undefined;
       const listModels = () => native.model.list({ location }, requestOptions(options));
       const listProviders = () => native.provider.list({ location }, requestOptions(options));
       let models = await listModels();
@@ -256,13 +268,23 @@ export function withOpenCodeV2Client(
         // The registry can change while the model response remains identical.
         settledModelSignature = undefined;
       }
-      if (input.external && signature && settledModelSignature === undefined) {
-        // A running external server can show readiness without the cold-start delay.
+      // A startup probe needs only the selected model. Keep full discovery's
+      // settling window for managed hosts and never cache the early probe.
+      const hasSessionModel =
+        requested &&
+        models.data.some(
+          (model) =>
+            model.enabled &&
+            model.variants.length > 0 &&
+            model.providerID === requested.providerID &&
+            model.id === requested.modelID,
+        );
+      if ((input.external || hasSessionModel) && signature && settledModelSignature === undefined) {
         const providers = await listProviders();
         const next = await listModels();
         const nextSignature = modelCatalogSignature(next.data);
         if (signature === nextSignature && modelCatalogMatchesRegistry(next.data, providers.data)) {
-          settledModelSignature = nextSignature;
+          if (input.external) settledModelSignature = nextSignature;
           return result(openCodeV2Inventory(providers.data, next.data));
         }
         models = next;
