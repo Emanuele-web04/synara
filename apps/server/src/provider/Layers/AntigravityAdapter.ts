@@ -64,6 +64,7 @@ import {
 import { buildProviderProcessEnv } from "../providerProcessEnv.ts";
 import { ServerConfig, type ServerConfigShape } from "../../config.ts";
 import {
+  ProviderAdapterProcessError,
   ProviderAdapterRequestError,
   ProviderAdapterSessionNotFoundError,
   ProviderAdapterValidationError,
@@ -1153,6 +1154,21 @@ export function makeAntigravityAdapter(dependencies: AntigravityAdapterDependenc
               Option.match({
                 onNone: () => Effect.fail(antigravityAcpTimeoutError("session/start")),
                 onSome: Effect.succeed,
+              }),
+            ),
+            Effect.catchTag("ProviderAdapterRequestError", (error) =>
+              Effect.gen(function* () {
+                // A fresh ACP session has received no prompt. Only classify the failure
+                // as rejected after its owned process tree has been proven stopped.
+                if (resumeSessionId !== undefined) return yield* error;
+                yield* Scope.close(sessionScope, Exit.fail(error));
+                return yield* new ProviderAdapterProcessError({
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                  reason: "startup-failed",
+                  detail: error.detail,
+                  cause: error,
+                });
               }),
             ),
           );
