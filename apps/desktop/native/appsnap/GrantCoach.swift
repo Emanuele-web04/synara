@@ -21,11 +21,19 @@ final class GrantCoach: NSObject {
         self.pane = pane
         super.init()
     }
+    // On 27.3 and later the host opens Privacy & Security, not the list.
+    private var opensPrivacySettings: Bool {
+        pane == "accessibility" && ProcessInfo.processInfo.isOperatingSystemAtLeast(
+            OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+        )
+    }
     private var headline: String {
-        "Turn on \(appName) in the list."
+        if opensPrivacySettings { return "Open System & App Protection Override." }
+        return "Turn on \(appName) in the list."
     }
     private var hint: String {
-        "Not listed? Press Add and choose \(appName)."
+        if opensPrivacySettings { return "Turn on \(appName). Use Add if it is not listed." }
+        return "Not listed? Press Add and choose \(appName)."
     }
     func present(onGranted: @escaping () -> Void, onDismissed: (() -> Void)? = nil) {
         self.onGranted = onGranted
@@ -94,7 +102,7 @@ final class GrantCoach: NSObject {
         }
     }
     private func build() {
-        let width: CGFloat = 360, pad: CGFloat = 16, arrow: CGFloat = 20
+        let width: CGFloat = opensPrivacySettings ? 400 : 360, pad: CGFloat = 16, arrow: CGFloat = 20
         let row: CGFloat = 20, lineGap: CGFloat = 4
         let height = pad + row + lineGap + row + pad
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),

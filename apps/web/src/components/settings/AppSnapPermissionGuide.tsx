@@ -29,12 +29,14 @@ export function AppSnapPermissionGuide(props: {
   const paneKey = computerPermissionPaneKey(permission, props.osVersion);
   const paneLabel = t(`settings:${paneKey}`);
   const opensPrivacySettings = paneKey === "systemAndAppProtectionOverride";
+  const actionClassName = "h-auto min-h-7 max-w-full whitespace-normal py-1 sm:h-auto sm:min-h-6";
   const steps = [
     <Button
       key="open-settings"
       type="button"
       size="xs"
       variant="outline"
+      className={actionClassName}
       onClick={props.onOpenSettings}
     >
       {opensPrivacySettings
@@ -63,14 +65,17 @@ export function AppSnapPermissionGuide(props: {
             >
               {index + 1}
             </span>
-            <span className="min-h-6 text-ui leading-6 text-muted-foreground">{step}</span>
+            <span className="min-h-6 min-w-0 text-ui leading-6 text-muted-foreground">{step}</span>
           </li>
         ))}
       </ol>
-      <div className="flex items-center gap-2 border-t border-[color:var(--color-border)] pt-3">
+      <div
+        role="status"
+        className="flex items-center gap-2 border-t border-[color:var(--color-border)] pt-3"
+      >
         {props.waiting ? (
           <>
-            <Spinner className="size-3.5" />
+            <Spinner aria-hidden className="size-3.5" />
             <span className="text-ui-sm text-muted-foreground">
               {t("settings:watchingForTheChangeThisPageUpdatesAutomatically")}
             </span>
@@ -84,7 +89,13 @@ export function AppSnapPermissionGuide(props: {
       <p className="text-ui-sm text-muted-foreground">
         {t("settings:stillDeniedAfterAnUpdateOrRebuildRemoveThis")}
       </p>
-      <Button type="button" size="xs" variant="outline" onClick={props.onRestart}>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className={actionClassName}
+        onClick={props.onRestart}
+      >
         {t("settings:restart", { value0: app })}
       </Button>
     </div>

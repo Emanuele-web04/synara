@@ -324,6 +324,8 @@ export function AppSnapPermissionSection({
                     type="button"
                     size="xs"
                     variant="outline"
+                    aria-expanded={guideOpen}
+                    aria-description={paneName(t, pane, osVersion)}
                     onClick={() => {
                       const nextPane = guideOpen ? null : pane;
                       onGuidePaneChange(nextPane);
