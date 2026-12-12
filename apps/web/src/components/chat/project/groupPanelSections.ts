@@ -4,9 +4,9 @@
 //          place. Threads itself is always shown, so it is not listed here.
 // Layer: Group panel shared descriptor (non-component module)
 
-import { ClockIcon, GitPullRequestIcon, PageTextIcon, type LucideIcon } from "~/lib/icons";
+import { ClockIcon, GitPullRequestIcon, type LucideIcon } from "~/lib/icons";
 
-export type GroupPanelSectionId = "pull-requests" | "automations" | "context";
+export type GroupPanelSectionId = "pull-requests" | "automations";
 
 export interface GroupPanelSectionDescriptor {
   readonly id: GroupPanelSectionId;
@@ -17,5 +17,4 @@ export interface GroupPanelSectionDescriptor {
 export const GROUP_PANEL_SECTIONS: readonly GroupPanelSectionDescriptor[] = [
   { id: "pull-requests", label: "Pull requests", icon: GitPullRequestIcon },
   { id: "automations", label: "Automations", icon: ClockIcon },
-  { id: "context", label: "Context", icon: PageTextIcon },
 ];

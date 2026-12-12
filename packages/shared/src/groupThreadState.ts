@@ -191,25 +191,22 @@ export type GroupCoordinatorStatusId = "unconfigured" | "idle" | "running" | "pa
  * still wins over liveness: a paused group must not report its coordinator as
  * running. Pending approvals and user-input requests count as running because
  * the coordinator's turn is still in flight, waiting on an answer it can
- * receive. An explicitly active goal reports "running" even without a live
- * turn, matching the established goal→status contract.
+ * receive. An active goal alone is not evidence of a live turn.
  */
 export function resolveGroupCoordinatorStatus(input: {
   readonly configured: boolean;
+  readonly hubPaused?: boolean;
   readonly goalStatus?: string | null | undefined;
   readonly thread?: GroupThreadStateThread | null | undefined;
 }): GroupCoordinatorStatusId {
   if (!input.configured) {
     return "unconfigured";
   }
-  if (input.goalStatus === "paused") {
+  if (input.hubPaused || input.goalStatus === "paused") {
     return "paused";
   }
   if (input.goalStatus === "stopped" || input.goalStatus === "cancelled") {
     return "stopped";
-  }
-  if (input.goalStatus === "active") {
-    return "running";
   }
   const thread = input.thread ?? null;
   if (thread === null || thread.archivedAt != null) {
@@ -234,8 +231,8 @@ export function resolveGroupCoordinatorStatus(input: {
 /**
  * Live-state bucket for one group thread, derived from the same inputs the
  * sidebar uses (pending request flags, session status, latest turn) plus the
- * group's task and PR data. Terminal markers (archive, finished task) win over
- * stale pending flags; an open non-draft PR only counts as "review" once the
+ * group's task and PR data. Thread archive wins over stale flags. A live request
+ * takes precedence over a historical task outcome; an open non-draft PR only counts as "review" once the
  * thread is not still producing work, and a merged/closed PR resolves the
  * thread. A "starting" session counts the same as "connecting".
  */
@@ -249,22 +246,17 @@ export function resolveGroupThreadState(input: {
   readonly pullRequest: { readonly state: string; readonly isDraft?: boolean | undefined } | null;
 }): GroupThreadSectionId {
   const { thread, task } = input;
-  if (
-    thread.archivedAt != null ||
-    input.indexArchived ||
-    task?.archivedAt != null ||
-    task?.status === "done" ||
-    task?.status === "cancelled"
-  ) {
-    return "resolved";
-  }
+  if (thread.archivedAt != null || input.indexArchived) return "resolved";
   const session = thread.session ?? null;
-  const canAnswer = canSessionAnswerPendingRequests(session);
-  const hasPendingRequest =
-    canAnswer && (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true);
-  if (hasPendingRequest || thread.needsYou === true || isGroupThreadErrored(thread)) {
-    return "waiting";
-  }
+  const taskFinished =
+    task?.archivedAt != null || task?.status === "done" || task?.status === "cancelled";
+  // Once the task is finished, only a request the session can still answer keeps the
+  // thread waiting: an old error or a leftover needs-you flag is part of the outcome.
+  const needsAttention = taskFinished
+    ? canSessionAnswerPendingRequests(session) === true &&
+      (thread.hasPendingApprovals === true || thread.hasPendingUserInput === true)
+    : groupThreadNeedsAttention(thread);
+  if (needsAttention) return "waiting";
   if (
     isThreadActivelyWorking(thread) ||
     (session != null &&
@@ -273,6 +265,7 @@ export function resolveGroupThreadState(input: {
   ) {
     return "working";
   }
+  if (taskFinished) return "resolved";
   const pullRequest = input.pullRequest;
   if (pullRequest?.state === "open" && pullRequest.isDraft !== true) {
     return "review";

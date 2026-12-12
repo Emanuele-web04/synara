@@ -31,6 +31,40 @@ describe("resolveGroupThreadState", () => {
     expect(resolveGroupThreadState({ ...baseInput({}), indexArchived: true })).toBe("resolved");
   });
 
+  it("keeps live actions visible after earlier work finished", () => {
+    const thread = { session: { status: "running" }, hasPendingApprovals: true };
+    expect(groupThreadNeedsAttention(thread)).toBe(true);
+    expect(resolveGroupThreadState({ ...baseInput(thread), task: { status: "done" } })).toBe(
+      "waiting",
+    );
+    expect(
+      resolveGroupThreadState({
+        ...baseInput({ ...thread, session: { status: "closed" } }),
+        task: { status: "done" },
+      }),
+    ).toBe("resolved");
+  });
+
+  it("resolves a finished task whose thread only carries an old error or flag", () => {
+    for (const status of ["done", "cancelled"]) {
+      expect(
+        resolveGroupThreadState({
+          ...baseInput({ session: { status: "error" } }),
+          task: { status },
+        }),
+      ).toBe("resolved");
+      expect(resolveGroupThreadState({ ...baseInput({ needsYou: true }), task: { status } })).toBe(
+        "resolved",
+      );
+    }
+    expect(
+      resolveGroupThreadState({
+        ...baseInput({ session: { status: "error" } }),
+        task: { status: "in_progress" },
+      }),
+    ).toBe("waiting");
+  });
+
   it("resolves done or cancelled tasks", () => {
     expect(resolveGroupThreadState({ ...baseInput({}), task: { status: "done" } })).toBe(
       "resolved",
@@ -185,8 +219,16 @@ describe("resolveGroupCoordinatorStatus", () => {
     ).toBe("running");
   });
 
-  it("keeps the established goal-driven mappings", () => {
-    expect(coordinatorStatus({ goalStatus: "active", thread: null })).toBe("running");
+  it("separates Hub pause, goal intent and actual activity", () => {
+    expect(
+      resolveGroupCoordinatorStatus({
+        configured: true,
+        hubPaused: true,
+        goalStatus: "active",
+        thread: { session: { status: "running" } },
+      }),
+    ).toBe("paused");
+    expect(coordinatorStatus({ goalStatus: "active", thread: null })).toBe("idle");
     expect(coordinatorStatus({ goalStatus: "draft", thread: null })).toBe("idle");
     expect(coordinatorStatus({ goalStatus: null, thread: null })).toBe("idle");
   });

@@ -2219,6 +2219,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
           true,
           goalValue?.status ?? null,
           Option.getOrNull(coordinatorShell),
+          config.value.pausedAt != null,
         ),
       };
     });
@@ -2719,6 +2720,14 @@ export const makeProjectAgentService = Effect.gen(function* () {
         .pipe(Effect.mapError(toServiceError("Failed to load hub threads.")));
       return { index, tasks, shells };
     });
+
+  // Archive membership belongs to this particular transition. Keep it with
+  // durable operation receipts so later restores need no timestamp heuristics.
+  const archiveMembershipKey = (id: ProjectId, at: string) =>
+    "hub-archive-members:" +
+    createHash("sha256")
+      .update(JSON.stringify([id, at]))
+      .digest("hex");
 
   const dispatchGroupThreadCommand = (
     threadIds: ReadonlyArray<ThreadId>,
@@ -3325,6 +3334,7 @@ export const makeProjectAgentService = Effect.gen(function* () {
                   true,
                   row.goalStatus,
                   coordinatorShellById.get(row.coordinatorThreadId) ?? null,
+                  row.pausedAt != null,
                 ),
                 revision: row.revision,
                 pausedAt: row.pausedAt,
@@ -4298,9 +4308,22 @@ export const makeProjectAgentService = Effect.gen(function* () {
           if (existingReceipt) return existingReceipt;
           yield* resolveGroupCoordinatorProject(input.projectId);
           const config = yield* requireConfig(input.projectId);
-          if (config.archivedAt === null) {
-            const disabledIds = yield* disableGroupAutomations(input.projectId);
+          if (config.archivedAt == null) {
+            const { shells } = yield* listGroupThreadShells({
+              projectId: input.projectId,
+              coordinatorThreadId: config.coordinatorThreadId,
+            });
+            const members = shells
+              .filter((shell) => shell.projectId === input.projectId && shell.archivedAt == null)
+              .map((shell) => shell.id);
             const now = isoNow();
+            yield* storeReceipt(
+              archiveMembershipKey(input.projectId, now),
+              input.projectId,
+              "hub-archive-members",
+              members,
+            );
+            const disabledIds = yield* disableGroupAutomations(input.projectId);
             const saved = yield* repository
               .saveConfig(
                 {
@@ -4316,21 +4339,8 @@ export const makeProjectAgentService = Effect.gen(function* () {
               )
               .pipe(Effect.mapError(toServiceError("Failed to archive the hub.")));
             yield* publish({ type: "config-upserted", config: saved });
-            const { shells } = yield* listGroupThreadShells({
-              projectId: input.projectId,
-              coordinatorThreadId: config.coordinatorThreadId,
-            });
-            // Only threads living IN the group project belong to the group —
-            // linked-repo workers stay untouched.
             yield* dispatchGroupThreadCommand(
-              [
-                config.coordinatorThreadId,
-                ...shells
-                  .filter(
-                    (shell) => shell.projectId === input.projectId && shell.archivedAt == null,
-                  )
-                  .map((shell) => shell.id),
-              ],
+              [config.coordinatorThreadId, ...members],
               "thread.archive",
             );
             yield* appendActivity({
@@ -4365,7 +4375,26 @@ export const makeProjectAgentService = Effect.gen(function* () {
             if (existingReceipt) return existingReceipt;
             yield* resolveGroupCoordinatorProject(input.projectId);
             const config = yield* requireConfig(input.projectId);
-            if (config.archivedAt !== null) {
+            if (config.archivedAt != null) {
+              const receipt = yield* repository
+                .getReceipt({
+                  projectId: input.projectId,
+                  requestId: archiveMembershipKey(input.projectId, config.archivedAt),
+                })
+                .pipe(
+                  Effect.mapError(toServiceError("Failed to load the archived Hub membership.")),
+                );
+              // Legacy archives have no record of which ordinary chats were
+              // already archived. Leave them available for individual restore.
+              const archivedMembers = new Set<ThreadId>(
+                Option.isSome(receipt) && receipt.value.operation === "hub-archive-members"
+                  ? (JSON.parse(receipt.value.resultJson) as ThreadId[])
+                  : [],
+              );
+              const { shells } = yield* listGroupThreadShells({
+                projectId: input.projectId,
+                coordinatorThreadId: config.coordinatorThreadId,
+              });
               // A group still paused keeps its automations off; resume is the
               // only lifecycle that restores them while pausedAt is set.
               const restoreIds = config.pausedAt === null ? (config.pausedAutomationIds ?? []) : [];
@@ -4385,16 +4414,15 @@ export const makeProjectAgentService = Effect.gen(function* () {
                 )
                 .pipe(Effect.mapError(toServiceError("Failed to unarchive the hub.")));
               yield* publish({ type: "config-upserted", config: saved });
-              const { shells } = yield* listGroupThreadShells({
-                projectId: input.projectId,
-                coordinatorThreadId: config.coordinatorThreadId,
-              });
               yield* dispatchGroupThreadCommand(
                 [
                   config.coordinatorThreadId,
                   ...shells
                     .filter(
-                      (shell) => shell.projectId === input.projectId && shell.archivedAt != null,
+                      (shell) =>
+                        shell.projectId === input.projectId &&
+                        shell.archivedAt != null &&
+                        archivedMembers.has(shell.id),
                     )
                     .map((shell) => shell.id),
                 ],
