@@ -11555,12 +11555,20 @@ const make = Effect.gen(function* () {
               threadId: blocker.threadId,
             });
             const session = (yield* resolveThreadShell(blocker.threadId))?.session;
+            // A recovered fresh start owns the optimistic starting row it left:
+            // no runtime was retained and no turn is unsettled, so nothing is
+            // starting and every later Resume would be refused as pending.
+            const abandonedStart =
+              freshStart !== null &&
+              session?.status === "starting" &&
+              session.activeTurnId === null;
             if (
               Option.isNone(remaining) &&
               session != null &&
-              (session.status === "error" || expiredInterrupt || expiredSend) &&
+              (session.status === "error" || expiredInterrupt || expiredSend || abandonedStart) &&
               session.activeTurnId === null &&
-              matchesProviderDeliveryBlockDetail(session.lastError, blocker.lastError)
+              (abandonedStart ||
+                matchesProviderDeliveryBlockDetail(session.lastError, blocker.lastError))
             ) {
               const createdAt = new Date().toISOString();
               yield* setThreadSession({
@@ -11568,7 +11576,7 @@ const make = Effect.gen(function* () {
                 expectedSession: session,
                 session: {
                   ...session,
-                  status: session.status === "error" ? "stopped" : session.status,
+                  status: session.status === "error" || abandonedStart ? "stopped" : session.status,
                   lastError: null,
                   updatedAt: createdAt,
                 },
