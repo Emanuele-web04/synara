@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { artifactAccess, handleArtifactRequest } from "../artifacts";
 import { readInlineVisual } from "../inlineVisualStore";
 import { registerProEntitlement } from "../proEntitlementRegistry";
-import { makeArtifactTools } from "./artifactTools";
+import { makeArtifactTools, convertLocalWebsite } from "./artifactTools";
+import { makeAgentGatewayInlineVisualTools } from "./inlineVisualTools";
+import type { VisualInputs } from "./visualInputs";
 import type { McpToolCallResult } from "./protocol";
 import { GatewayToolError, type ToolContext } from "./toolRuntime";
 
@@ -40,7 +42,7 @@ function resultText(result: McpToolCallResult) {
 
 function fixture() {
   const activities: OrchestrationThreadActivity[] = [];
-  const [read, write] = makeArtifactTools({
+  const inputs: VisualInputs = {
     attachmentsDir,
     activities: () => Effect.succeed(activities),
     appendVisualActivity: ({ digest, turnId, payload }) =>
@@ -55,7 +57,9 @@ function fixture() {
           payload: JSON.parse(JSON.stringify(payload)),
         });
       }),
-  });
+  };
+  const [read, write, localRead] = makeArtifactTools(inputs);
+  const [show] = makeAgentGatewayInlineVisualTools(inputs);
   const context: ToolContext = {
     principal: {
       kind: "provider-session",
@@ -85,10 +89,90 @@ function fixture() {
     };
     return { artifactId, revision };
   };
-  return { activities, context, save, create, draft, read: read!, write: write! };
+  const website = async (website = "local") => {
+    const result = await Effect.runPromise(
+      show!.handler({ title: draft.title, html: draft.source, website }, context),
+    );
+    expect(result.isError).not.toBe(true);
+    const { visualId } = JSON.parse(resultText(result)) as { visualId: string };
+    return {
+      threadId,
+      artifactId: visualId.slice(4),
+      revision: visualId,
+      action: "convert" as const,
+    };
+  };
+  return {
+    inputs,
+    website,
+    localRead: localRead!,
+    activities,
+    context,
+    save,
+    create,
+    draft,
+    read: read!,
+    write: write!,
+  };
 }
 
 describe("private artifact revisions", () => {
+  it("keeps local websites free, preserves the original and requires Alto for an explicit conversion", async () => {
+    const f = fixture();
+    pro = false;
+    const request = await f.website("share");
+    expect(f.activities[0]?.payload).toMatchObject({ format: "website", shareRequested: true });
+    const read = await Effect.runPromise(
+      f.localRead.handler({ visualId: request.revision }, f.context),
+    );
+    expect(JSON.parse(resultText(read)).html).toBe(f.draft.source);
+    const convert = () => Effect.runPromise(convertLocalWebsite(f.inputs, request));
+    await expect(convert()).rejects.toThrow();
+    expect(f.activities).toHaveLength(1);
+    pro = true;
+    await expect(
+      Effect.runPromise(convertLocalWebsite(f.inputs, { ...request, artifactId: "f".repeat(32) })),
+    ).rejects.toThrow();
+    await expect(
+      Effect.runPromise(
+        convertLocalWebsite(f.inputs, { ...request, threadId: ThreadId.makeUnsafe("elsewhere") }),
+      ),
+    ).rejects.toThrow();
+    await convert();
+    await convert();
+    expect(f.activities).toHaveLength(2);
+    expect(f.activities[1]?.payload).toMatchObject({
+      format: "artifact",
+      converted: true,
+      artifactId: request.artifactId,
+    });
+    expect(await readInlineVisual({ attachmentsDir, threadId, visualId: request.revision })).toBe(
+      f.draft.source,
+    );
+    const draft = await Effect.runPromise(
+      f.read.handler({ artifactId: request.artifactId }, f.context),
+    );
+    expect(JSON.parse(resultText(draft)).source).toBe(f.draft.source);
+  });
+  it("converts a local page by chat request and only lets its creator keep a copy after expiry", async () => {
+    const f = fixture();
+    const local = await f.website();
+    const result = await f.save({ localVisualId: local.revision });
+    expect(result.isError).not.toBe(true);
+    const target = { ...JSON.parse(resultText(result)), threadId };
+    const account = { artifactShare: vi.fn() };
+    pro = false;
+    const copy = () =>
+      handleArtifactRequest({ ...target, action: "export" }, attachmentsDir, account);
+    expect((await copy()).html).toBe(f.draft.source);
+    await expect(
+      handleArtifactRequest({ ...target, action: "publish" }, attachmentsDir, account),
+    ).rejects.toThrow();
+    userId = "someone else";
+    await expect(copy()).rejects.toThrow();
+    expect(account.artifactShare).not.toHaveBeenCalled();
+  });
+
   it("deduplicates retries, revises by ID, rejects stale edits and publishes only the chosen revision", async () => {
     const f = fixture();
     const first = await f.create();

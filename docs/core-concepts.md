@@ -302,12 +302,26 @@ visible trail no longer subscribes. First use can request macOS audio access.
 
 ### Artifacts
 
-With Synara Alto, ask a provider with Synara thread tools to “make an interactive
-artifact from this report, with tabs for results and methods.” The page opens in
-the desktop chat’s right dock. **Open** on an artifact card brings back its latest
-revision. Select **Comment on an element**, click the part you want to change,
-and choose **Add to chat**. The comment appears in the composer for you to review
-and send. Ask for revisions in that same chat.
+Ask a provider with Synara thread tools to “make a local website from this
+report, with tabs for results and methods.” A local HTML website is available
+without Alto. **Open** on the chat card previews the page in the right dock on
+desktop. Ask for changes in chat or use **Export HTML** to save a file. The
+agent can show a self-contained HTML page with `synara_show_visual` and
+`website=local`, then retrieve that copy with `synara_read_website`. Ordinary
+inline charts and workspace files keep their normal behavior.
+
+**Make artifact** copies the selected local page into a private Synara Artifact
+with Alto. You can also ask “Turn this website into an artifact so I can publish
+it.” A provider can pass the local page’s ID to `synara_write_artifact` as
+`localVisualId`. Conversion preserves the original and never publishes. Without
+Alto, the card offers **Keep local** and **Upgrade to Alto**. An explicit
+request to share without Alto can show the same local-only explanation with
+`website=share`.
+
+For a new Artifact, ask for a shareable report directly. The page opens in
+the desktop chat’s right dock. **Open** brings back its latest revision.
+Select **Comment on an element**, click the part you want to change, and choose
+**Add to chat**. The comment appears in the composer for you to review and send.
 
 The agent creates a private draft using `synara_write_artifact`. It can read the
 current revision with `synara_read_artifact` and supply that revision when editing.
@@ -327,6 +341,11 @@ Edits stay private until you choose **Update public page**, which keeps the link
 **Revoke link** disables future visits. Publishing again creates a fresh link.
 Revoke before deleting the chat, since deleting a local draft leaves the public
 snapshot online and removes the chat’s sharing controls.
+
+If Alto expires, signed-in creators can still open and export their local copy
+and revoke a link. Editing an Artifact, commenting and publishing require Alto.
+Public hosting pauses after the renewal grace period and resumes when the
+account regains access, unless the creator revoked the link.
 
 ### Inline visuals
 

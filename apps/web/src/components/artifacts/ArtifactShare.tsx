@@ -14,18 +14,11 @@ import {
   PopoverTrigger,
 } from "../ui/popover";
 
-export function ArtifactShare({
-  scope,
-  target,
-  canPublish,
-}: {
-  scope: string;
-  target: Omit<ArtifactRequest, "action">;
-  canPublish: boolean;
-}) {
-  const { t } = useTranslation();
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
+export function useArtifactPublication(
+  scope: string,
+  target: Omit<ArtifactRequest, "action">,
+  enabled: boolean,
+) {
   const queryKey = ["account", "artifactShare", scope, target.threadId, target.artifactId] as const;
   const request = async (action: "status" | "publish" | "revoke"): Promise<ArtifactShareResult> => {
     const result = await ensureNativeApi().orchestration.artifact({ ...target, action });
@@ -35,10 +28,29 @@ export function ArtifactShare({
   const status = useQuery({
     queryKey,
     queryFn: () => request("status"),
-    enabled: open,
+    enabled,
     retry: false,
     gcTime: 0,
+    staleTime: 30_000,
   });
+  return { queryKey, request, status };
+}
+
+export function ArtifactShare({
+  granted,
+  scope,
+  target,
+  canPublish,
+}: {
+  scope: string;
+  target: Omit<ArtifactRequest, "action">;
+  canPublish: boolean;
+  granted: boolean;
+}) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const { queryKey, request, status } = useArtifactPublication(scope, target, open);
   const update = useMutation({
     mutationFn: (action: "publish" | "revoke") => request(action),
     onMutate: () => client.cancelQueries({ queryKey }),
@@ -57,7 +69,7 @@ export function ArtifactShare({
         <div className="flex flex-col gap-3">
           <PopoverTitle className="text-ui-lg">{t("workspace:artifactShareTitle")}</PopoverTitle>
           <PopoverDescription className="text-ui-sm">
-            {t("workspace:artifactShareHint")}
+            {granted ? t("workspace:artifactShareHint") : t("workspace:artifactHostingHint")}
           </PopoverDescription>
           {status.isError || update.isError ? (
             <p role="alert" className="text-ui-sm text-destructive">
@@ -90,9 +102,11 @@ export function ArtifactShare({
                     />
                   </div>
                   <span className="text-ui-xs text-muted-foreground">
-                    {published.revision === target.revision
-                      ? t("workspace:artifactCurrent")
-                      : t("workspace:artifactPending")}
+                    {!granted
+                      ? t("workspace:artifactLocalCopy")
+                      : published.revision === target.revision
+                        ? t("workspace:artifactCurrent")
+                        : t("workspace:artifactPending")}
                   </span>
                 </>
               ) : !canPublish ? (

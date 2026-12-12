@@ -12,18 +12,34 @@ const isVisual = Schema.is(InlineVisualActivityPayload);
 function artifactFromActivity(activity: OrchestrationThreadActivity | undefined) {
   if (activity?.kind !== INLINE_VISUAL_ACTIVITY_KIND) return null;
   const { payload } = activity;
-  return isVisual(payload) && payload.format === "artifact" && payload.artifactId ? payload : null;
+  return isVisual(payload) &&
+    (payload.format === "artifact" || payload.format === "website") &&
+    payload.artifactId
+    ? payload
+    : null;
 }
 
+// Cards and the open dock subscribe to the same immutable thread history.
+// Only scan once per activity change, even while the response is streaming.
+const siteIndexes = new WeakMap<
+  object,
+  { ids: readonly string[]; sites: Map<string, InlineVisualActivityPayload> }
+>();
 export function latestArtifact(state: AppState, threadId: ThreadId, artifactId: string) {
   const ids = state.activityIdsByThreadId?.[threadId];
   const activities = state.activityByThreadId?.[threadId];
   if (!ids || !activities) return null;
-  for (let i = ids.length - 1; i >= 0; i--) {
-    const site = artifactFromActivity(activities[ids[i]!]);
-    if (site?.artifactId === artifactId) return site;
+  let index = siteIndexes.get(activities);
+  if (index?.ids !== ids) {
+    const sites = new Map<string, InlineVisualActivityPayload>();
+    for (const id of ids) {
+      const site = artifactFromActivity(activities[id]);
+      if (site?.artifactId) sites.set(site.artifactId, site);
+    }
+    index = { ids, sites };
+    siteIndexes.set(activities, index);
   }
-  return null;
+  return index.sites.get(artifactId) ?? null;
 }
 
 export function openArtifactPane(threadId: ThreadId, artifactId: string) {
@@ -36,7 +52,14 @@ export function createArtifactPaneOpener() {
   const surfaced = new Map<ThreadId, string>();
   return (threadId: ThreadId, activity: OrchestrationThreadActivity) => {
     const site = artifactFromActivity(activity);
-    if (!site?.artifactId || !activity.turnId || surfaced.get(threadId) === activity.turnId) return;
+    if (
+      site?.format !== "artifact" ||
+      site.converted ||
+      !site.artifactId ||
+      !activity.turnId ||
+      surfaced.get(threadId) === activity.turnId
+    )
+      return;
     if (surfaced.size >= 256) surfaced.delete(surfaced.keys().next().value!);
     surfaced.set(threadId, activity.turnId);
     openArtifactPane(threadId, site.artifactId);

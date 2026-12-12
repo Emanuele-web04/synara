@@ -6,6 +6,8 @@ import {
   type ChatRecapServiceShape,
 } from "./chatRecaps/Services/ChatRecapService";
 import { MATES_UNAVAILABLE_MESSAGE } from "./mates/matesGate";
+import { convertLocalWebsite } from "./agentGateway/artifactTools";
+import { makeVisualInputs } from "./agentGateway/visualInputs";
 import { artifactAccess, handleArtifactRequest } from "./artifacts";
 import { onProEntitlementChange } from "./proEntitlementRegistry";
 import { designCanvasAccess } from "./designCanvasAccess";
@@ -1950,16 +1952,28 @@ const makeWsRpcHandlersLayer = () =>
         [ORCHESTRATION_WS_METHODS.artifact]: (input) =>
           requireOwnerRole.pipe(
             Effect.flatMap(() =>
-              Effect.tryPromise({
-                try: () => handleArtifactRequest(input, config.attachmentsDir, accountSession),
-                catch: (cause) =>
-                  cause instanceof WsRpcError
-                    ? cause
-                    : new WsRpcError({
-                        message: "Unable to load or share this artifact.",
-                        retryable: false,
-                      }),
-              }),
+              input.action === "convert"
+                ? rpcEffect(
+                    convertLocalWebsite(
+                      makeVisualInputs(
+                        config.attachmentsDir,
+                        orchestrationEngine,
+                        projectionReadModelQuery,
+                      ),
+                      input,
+                    ),
+                    "Unable to make an artifact from this website.",
+                  )
+                : Effect.tryPromise({
+                    try: () => handleArtifactRequest(input, config.attachmentsDir, accountSession),
+                    catch: (cause) =>
+                      cause instanceof WsRpcError
+                        ? cause
+                        : new WsRpcError({
+                            message: "Unable to load or share this artifact.",
+                            retryable: false,
+                          }),
+                  }),
             ),
           ),
         [ORCHESTRATION_WS_METHODS.getInlineVisual]: (input) =>

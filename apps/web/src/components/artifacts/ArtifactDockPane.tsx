@@ -1,11 +1,11 @@
 import type { InlineVisualActivityPayload, ThreadId } from "@synara/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "~/i18n";
-import { CommentIcon, RotateCcwIcon } from "~/lib/icons";
+import { CommentIcon, DownloadIcon, RotateCcwIcon } from "~/lib/icons";
 import { isDesktopPresentation } from "~/lib/hosts/workspacePresentation";
 import { serverConfigQueryOptions } from "~/lib/serverReactQuery";
-import { ensureNativeApi } from "~/nativeApi";
+import { downloadBlob } from "~/lib/browserDownload";
 import { useStore } from "~/store";
 import { DockPaneHeader } from "../chat/DockPaneHeader";
 import { PanelStateMessage } from "../chat/PanelStateMessage";
@@ -15,6 +15,8 @@ import { useOpenSynaraPlan } from "../settings/BillingSettingsPanel";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { ArtifactShare } from "./ArtifactShare";
 import { latestArtifact } from "./artifactPane";
+import { MakeArtifactButton } from "./MakeArtifactButton";
+import { useArtifactPage } from "./useArtifactPage";
 
 export default function ArtifactDockPane({
   threadId,
@@ -37,54 +39,36 @@ export default function ArtifactDockPane({
         </PanelStateMessage>
       </>
     );
-  const granted = config.artifacts?.access === "granted";
-  const scope = config.artifacts?.scope ?? "";
   return (
     <ArtifactDocument
-      key={`${scope}:${site.visualId}:${granted}`}
-      scope={scope}
-      {...{ site, threadId, artifactId, granted, onClose }}
+      key={`${config.artifacts?.scope}:${site.visualId}:${config.artifacts?.access}`}
+      {...{ site, threadId, artifactId, onClose }}
     />
   );
 }
 
 function ArtifactDocument({
-  scope,
   site,
   threadId,
   artifactId,
-  granted,
   onClose,
 }: {
-  scope: string;
   site: InlineVisualActivityPayload;
   threadId: ThreadId;
   artifactId: string;
-  granted: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const openPlan = useOpenSynaraPlan();
-  const target = { threadId, artifactId, revision: site.visualId };
   const [commenting, setCommenting] = useState(false);
   const [generation, setGeneration] = useState(0);
-  const preview = useQuery({
-    queryKey: ["account", "artifact", scope, threadId, artifactId, site.visualId],
-    queryFn: async () => {
-      const result = await ensureNativeApi().orchestration.artifact({
-        ...target,
-        action: "preview",
-      });
-      if (!result.html) throw new Error("Missing artifact");
-      return result.html;
-    },
-    enabled: granted && isDesktopPresentation,
-    gcTime: 0,
-    staleTime: Infinity,
-    retry: false,
-  });
+  const page = useArtifactPage(threadId, artifactId, site);
+  const { target, preview, local, granted, scope, signedIn } = page;
+  const html = preview.data;
+  const editable = granted && !local;
+  const locked = !local && !signedIn;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <>
       <DockPaneHeader
         title={
           <span className="truncate" title={site.title}>
@@ -94,7 +78,7 @@ function ArtifactDocument({
         onClose={onClose}
         actions={
           <>
-            {granted && preview.data && (
+            {html && (
               <>
                 <IconButton
                   label={t("computer:panel_reload")}
@@ -107,42 +91,72 @@ function ArtifactDocument({
                   <RotateCcwIcon className="size-3.5" />
                 </IconButton>
                 <IconButton
-                  label={t("workspace:artifactComment")}
-                  tooltip={t("workspace:artifactComment")}
-                  aria-pressed={commenting}
-                  variant={commenting ? "secondary" : "chrome"}
-                  onClick={() => setCommenting((v) => !v)}
+                  label={t("workspace:artifactDownload")}
+                  tooltip={t("workspace:artifactDownload")}
+                  onClick={() =>
+                    downloadBlob(
+                      new Blob([html], { type: "text/html;charset=utf-8" }),
+                      site.title.replace(/[^\p{L}\p{N} _-]/gu, "_") + ".html",
+                    )
+                  }
                 >
-                  <CommentIcon className="size-3.5" />
+                  <DownloadIcon className="size-3.5" />
                 </IconButton>
+                {editable && (
+                  <IconButton
+                    label={t("workspace:artifactComment")}
+                    tooltip={t("workspace:artifactComment")}
+                    aria-pressed={commenting}
+                    onClick={() => setCommenting((v) => !v)}
+                  >
+                    <CommentIcon className="size-3.5" />
+                  </IconButton>
+                )}
               </>
             )}
-            <ArtifactShare
-              scope={scope}
-              target={target}
-              canPublish={granted && Boolean(preview.data)}
-            />
+            {local ? (
+              <MakeArtifactButton page={page} />
+            ) : (
+              signedIn && (
+                <ArtifactShare
+                  granted={granted}
+                  scope={scope}
+                  target={target}
+                  canPublish={editable && !!html}
+                />
+              )
+            )}
           </>
         }
       />
-      {!granted ? (
+      {locked ? (
         <PanelStateMessage fill="flex" className="flex-col gap-3">
           {t("workspace:artifactLocked")}
           <Button size="sm" onClick={openPlan}>
-            {t("workspace:canvasUpgradeToPro")}
+            {t("workspace:artifactUpgrade")}
           </Button>
         </PanelStateMessage>
       ) : !isDesktopPresentation ? (
         <PanelStateMessage fill="flex">{t("workspace:artifactDesktop")}</PanelStateMessage>
-      ) : preview.data ? (
-        <ArtifactPreview
-          key={generation}
-          {...target}
-          title={site.title}
-          html={preview.data}
-          commenting={commenting}
-          stopCommenting={() => setCommenting(false)}
-        />
+      ) : html ? (
+        <>
+          {!local && !granted && (
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-1 text-ui-xs text-muted-foreground">
+              {t("workspace:artifactReadOnly")}
+              <Button size="xs" variant="ghost" onClick={openPlan}>
+                {t("workspace:artifactUpgrade")}
+              </Button>
+            </div>
+          )}
+          <ArtifactPreview
+            key={generation}
+            {...target}
+            title={site.title}
+            html={html}
+            commenting={editable && commenting}
+            stopCommenting={() => setCommenting(false)}
+          />
+        </>
       ) : (
         <PanelStateMessage fill="flex" className="flex-col gap-2">
           {preview.isError ? (
@@ -157,6 +171,6 @@ function ArtifactDocument({
           )}
         </PanelStateMessage>
       )}
-    </div>
+    </>
   );
 }

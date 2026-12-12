@@ -41,7 +41,7 @@ export const ArtifactRequest = Schema.Struct({
   threadId: ThreadId,
   artifactId: ArtifactId,
   revision: InlineVisualId,
-  action: Schema.Literals(["preview", "status", "publish", "revoke"]),
+  action: Schema.Literals(["preview", "status", "publish", "revoke", "convert", "export"]),
 });
 export type ArtifactRequest = typeof ArtifactRequest.Type;
 export const ArtifactResult = Schema.Struct({

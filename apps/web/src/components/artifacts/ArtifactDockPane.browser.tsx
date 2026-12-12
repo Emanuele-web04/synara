@@ -5,6 +5,7 @@ import {
   ThreadId,
   TurnId,
   type ArtifactRequest,
+  type InlineVisualActivityPayload,
   type OrchestrationThreadActivity,
 } from "@synara/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import {
   extractTrailingBrowserAnnotations,
 } from "~/lib/browserAnnotations";
 import { createArtifactPaneOpener } from "./artifactPane";
+import { ArtifactTurnCard } from "./ArtifactTurnCard";
 import ArtifactDockPane from "./ArtifactDockPane";
 
 vi.mock("~/lib/hosts/workspacePresentation", async (original) => ({
@@ -29,7 +31,12 @@ vi.mock("../settings/BillingSettingsPanel", () => ({ useOpenSynaraPlan: () => ()
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("~/nativeApi", async (original) => ({
   ...(await original<typeof import("~/nativeApi")>()),
-  ensureNativeApi: () => ({ orchestration: { artifact: rpc } }),
+  ensureNativeApi: () => ({
+    orchestration: {
+      artifact: rpc,
+      getInlineVisual: async () => ({ html: "<h1>My local page</h1>" }),
+    },
+  }),
 }));
 
 const threadId = ThreadId.makeUnsafe("artifact-test");
@@ -54,7 +61,7 @@ const activity: OrchestrationThreadActivity = {
 };
 beforeEach(() => {
   rpc.mockReset().mockImplementation(async (request: ArtifactRequest) => {
-    if (request.action === "preview")
+    if (request.action === "preview" || request.action === "export")
       return {
         html: "<style>button{position:fixed;inset:0;width:100%;height:100%}</style><button>Report</button>",
       };
@@ -74,12 +81,12 @@ afterEach(() => {
   useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
   vi.restoreAllMocks();
 });
-async function mount(granted = true) {
+async function mount(granted = true, signedIn = granted) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(["server", "config"], {
-    artifacts: { access: granted ? "granted" : "locked" },
+    artifacts: { access: granted ? "granted" : "locked", signedIn },
   });
   return render(
     <QueryClientProvider client={client}>
@@ -142,4 +149,73 @@ it("keeps locked pages out of the frame", async () => {
     .toBeVisible();
   expect(rpc).not.toHaveBeenCalled();
   expect(document.querySelector("iframe")).toBeNull();
+});
+
+async function mountCard(granted: boolean, shareRequested = false) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(["server", "config"], {
+    artifacts: { access: granted ? "granted" : "locked", signedIn: true, scope: "card" },
+  });
+  const visual = {
+    ...(activity.payload as InlineVisualActivityPayload),
+    format: "website" as const,
+    shareRequested,
+  };
+  useStore.setState({
+    activityByThreadId: {
+      [threadId]: { art: { ...activity, payload: JSON.parse(JSON.stringify(visual)) } },
+    },
+  });
+  await render(
+    <QueryClientProvider client={client}>
+      <ArtifactTurnCard visual={visual} artifactId={artifactId} threadId={threadId} />
+    </QueryClientProvider>,
+  );
+  await expect.element(page.getByText("HTML · Local")).toBeVisible();
+  await expect.poll(() => document.querySelector("iframe")?.srcdoc).toContain("My local page");
+}
+it("keeps Open free and explains Alto only when asked to convert a local website", async () => {
+  await mountCard(false);
+  expect(document.body.textContent).not.toContain("Upgrade to Alto");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  expect(selectRightDockState(threadId)(useRightDockStore.getState()).open).toBe(true);
+  await page.getByRole("button", { name: "Make artifact" }).click();
+  await expect.element(page.getByText("Publish with Synara Alto")).toBeVisible();
+  await page.getByRole("button", { name: "Keep local" }).click();
+  expect(rpc).not.toHaveBeenCalled();
+});
+it("shows a local-only message after an explicit sharing request without Alto", async () => {
+  await mountCard(false, true);
+  await expect.element(page.getByText(/Your website stays local/)).toBeVisible();
+  expect(rpc).not.toHaveBeenCalled();
+});
+it("converts in place and shows published status only after Publish page", async () => {
+  await mountCard(true);
+  await page.getByRole("button", { name: "Make artifact" }).click();
+  expect(rpc).toHaveBeenCalledExactlyOnceWith({
+    threadId,
+    artifactId,
+    revision,
+    action: "convert",
+  });
+  useStore.setState({ activityByThreadId: { [threadId]: { art: activity } } });
+  await expect.element(page.getByText("Artifact · Private")).toBeVisible();
+  await page.getByRole("button", { name: "Share" }).click();
+  expect(rpc.mock.calls.some(([r]) => r.action === "publish")).toBe(false);
+  await page.getByRole("button", { name: "Publish page" }).click();
+  await expect.element(page.getByText("Artifact · Published")).toBeVisible();
+  await page.getByRole("button", { name: "Revoke link" }).click();
+  await expect.element(page.getByText("Artifact · Private")).toBeVisible();
+});
+it("allows export after expiry while disabling commenting and publication", async () => {
+  await mount(false, true);
+  await expect.element(page.getByRole("button", { name: "Export HTML" })).toBeVisible();
+  expect(rpc).toHaveBeenCalledWith({ threadId, artifactId, revision, action: "export" });
+  expect(document.body.textContent).toContain("Renew Alto");
+  expect(page.getByRole("button", { name: "Comment on an element" }).query()).toBeNull();
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect.element(page.getByText("This artifact is private.")).toBeVisible();
+  expect(page.getByRole("button", { name: "Publish page" }).query()).toBeNull();
 });

@@ -37,7 +37,7 @@ export const INLINE_VISUALS_PER_TURN_LIMIT = 6;
 const TRACKED_TURNS_MAX = 512;
 
 const DESCRIPTION = [
-  "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text. For an interactive website or shareable report, prefer synara_write_artifact when available.",
+  "Show a finished visual - stats, a chart, a table, a comparison, a checklist, a small calculator, or follow-up choices - inside your reply, as part of the answer. Use it only when a visual reads faster than text. For a standalone local website, use html with website=local. For an explicit artifact or sharing request prefer synara_write_artifact when available, otherwise use html with website=share. Website cards use their own full-page styling and open beside the chat. Never include secrets. The following inline layout guidance applies only to ordinary visuals.",
   `Call it before writing the reply. The result gives a short \`\`\`${INLINE_VISUAL_EMBED_FENCE} fenced block: write that block in your reply on its own lines exactly where the visual belongs, like a paragraph, with your text before and after it. A visual you do not place shows above the reply.`,
   "The reader sees the visual, so keep the text around it brief: state the key finding in words and do not describe the visual or say where it is.",
   // The component spec: the default.
@@ -101,6 +101,11 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
   if (hasBlocks === hasHtml) {
     throw new ToolInputError('Send exactly one of "blocks" or "html".');
   }
+  if (
+    args.website !== undefined &&
+    (hasBlocks || (args.website !== "local" && args.website !== "share"))
+  )
+    throw new ToolInputError("A local website requires HTML and website=local or share.");
   if (hasBlocks) {
     const blocks = readSpecBlocks(args.blocks);
     const source = JSON.stringify({ blocks });
@@ -123,7 +128,28 @@ function readInlineVisualDraft(args: Record<string, unknown>): InlineVisualDraft
     );
   }
   const requestedHeight = readNumberArg(args, "height");
-  return { title, format: "html", source: html, height: clampHeight(requestedHeight), byteLength };
+  if (
+    args.website &&
+    (html.includes("\0") ||
+      Buffer.byteLength(
+        JSON.stringify({
+          artifactId: "0".repeat(32),
+          title,
+          language: "html",
+          source: html.trim(),
+        }),
+      ) > INLINE_VISUAL_MAX_HTML_BYTES)
+  )
+    throw new ToolInputError(
+      "A local website must fit in 256 KiB including JSON escaping and contain no null bytes.",
+    );
+  return {
+    title,
+    format: args.website ? "website" : "html",
+    source: html,
+    height: clampHeight(requestedHeight),
+    byteLength,
+  };
 }
 
 function clampHeight(height: number | undefined): number {
@@ -316,6 +342,12 @@ export function makeAgentGatewayInlineVisualTools(
             minLength: 1,
             description: `Only when blocks cannot express the visual: one complete, self-contained HTML document, at most ${INLINE_VISUAL_MAX_HTML_BYTES / 1024} KiB.`,
           },
+          website: {
+            type: "string",
+            enum: ["local", "share"],
+            description:
+              "Use for standalone self-contained HTML websites only. local creates a local website card. share also explains how to unlock publishing when Artifacts is unavailable. Neither option uploads the page.",
+          },
           height: {
             type: "integer",
             minimum: INLINE_VISUAL_MIN_HEIGHT,
@@ -349,6 +381,7 @@ export function makeAgentGatewayInlineVisualTools(
         const sha256 = createHash("sha256").update(draft.source, "utf8").digest("hex");
         const digest = stableGatewayDigest({
           kind: "inline-visual",
+          website: args.website,
           threadId: context.callerThreadId,
           turnId,
           sha256,
@@ -394,6 +427,9 @@ export function makeAgentGatewayInlineVisualTools(
             payload: {
               visualId,
               format: draft.format,
+              ...(draft.format === "website"
+                ? { artifactId: digest, shareRequested: args.website === "share" }
+                : {}),
               title: draft.title,
               height: draft.height,
               byteLength: draft.byteLength,
@@ -412,7 +448,10 @@ export function makeAgentGatewayInlineVisualTools(
           visualId,
           title: draft.title,
           embed,
-          message: `Place the visual in your reply by writing this block on its own lines where it belongs:\n${embed}\nState the key finding in words around it; do not describe the visual or say where it is.`,
+          message:
+            draft.format === "website"
+              ? "A local website card is ready. The original stays local. Use synara_read_website to retrieve it. Only the creator can publish from Share."
+              : `Place the visual in your reply by writing this block on its own lines where it belongs:\n${embed}\nState the key finding in words around it; do not describe the visual or say where it is.`,
         });
       }).pipe(
         publicationLock.withPermit,

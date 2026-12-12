@@ -24,7 +24,7 @@ export const InlineVisualId = Schema.String.check(Schema.isPattern(/^vis_[0-9a-f
 export type InlineVisualId = typeof InlineVisualId.Type;
 
 /** How the stored source is read: a component spec as JSON, or an HTML document. */
-export const InlineVisualFormat = Schema.Literals(["components", "html", "artifact"]);
+export const InlineVisualFormat = Schema.Literals(["components", "html", "website", "artifact"]);
 export type InlineVisualFormat = typeof InlineVisualFormat.Type;
 
 /** What the `visual.shown` activity carries. The source itself is fetched separately. */
@@ -34,6 +34,10 @@ export const InlineVisualActivityPayload = Schema.Struct({
   format: Schema.optional(InlineVisualFormat),
   /** Stable across private revisions of a shareable site. */
   artifactId: Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/))),
+  /** A website made in response to an explicit request to share. */
+  shareRequested: Schema.optional(Schema.Boolean),
+  /** A desktop conversion updates the local card in place. */
+  converted: Schema.optional(Schema.Boolean),
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(INLINE_VISUAL_MAX_TITLE_LENGTH)),
   /** The agent's expected height, reserved until the page reports its own. */
   height: Schema.Int.check(

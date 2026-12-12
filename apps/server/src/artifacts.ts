@@ -27,14 +27,18 @@ export function artifactAccess(): ServerArtifactAccess {
   const owner = artifactOwner();
   const access = owner && currentProEntitlement().pro ? "granted" : "locked";
   if (!lastScope || lastScope.owner !== owner || lastScope.access.access !== access) {
-    lastScope = { owner, access: { access, scope: randomUUID() } };
+    lastScope = { owner, access: { access, signedIn: !!owner, scope: randomUUID() } };
   }
   return lastScope.access;
 }
 
-export function requireArtifactOwner(expected?: string): string {
+export function requireArtifactOwner(expected?: string, allowLocalCopy = false): string {
   const owner = artifactOwner();
-  if (!owner || (expected && owner !== expected) || !currentProEntitlement().pro) {
+  if (
+    !owner ||
+    (expected && owner !== expected) ||
+    (!allowLocalCopy && !currentProEntitlement().pro)
+  ) {
     throw new WsRpcError({ message: ARTIFACT_PRO_MESSAGE, code: "PRO_REQUIRED", retryable: false });
   }
   return owner;
@@ -46,6 +50,7 @@ export async function readArtifact(
   artifactId: string,
   revision: string,
   owner: string,
+  allowLocalCopy = false,
 ) {
   const stored = await readInlineVisual({
     attachmentsDir,
@@ -53,7 +58,7 @@ export async function readArtifact(
     visualId: revision,
     artifactOwner: owner,
   });
-  requireArtifactOwner(owner);
+  requireArtifactOwner(owner, allowLocalCopy);
   if (!stored) throw new Error("Artifact revision unavailable.");
   const draft: unknown = JSON.parse(stored);
   if (!Schema.is(ArtifactSource)(draft) || draft.artifactId !== artifactId)
@@ -74,18 +79,23 @@ export async function handleArtifactRequest(
   if (action === "status" || action === "revoke") {
     return account.artifactShare({ action, artifactId }, identity);
   }
-  const owner = requireArtifactOwner();
+  if (action === "convert") throw new Error("Conversion requires a local website.");
+  // Signed-in creators retain a local copy after expiry. This path cannot publish.
+  const localCopy = action === "export";
+  const owner = requireArtifactOwner(undefined, localCopy);
   const draft = await readArtifact(
     attachmentsDir,
     input.threadId,
     artifactId,
     input.revision,
     owner,
+    localCopy,
   );
   const { renderArtifact } = await import("./artifactRenderer");
   const html = await renderArtifact(draft);
-  requireArtifactOwner(owner);
-  if (action === "preview") return { html };
+  requireArtifactOwner(owner, localCopy);
+  if (action === "preview" || action === "export") return { html };
+  if (action !== "publish") throw new Error("Unknown artifact action.");
   return account.artifactShare(
     { action, artifactId, snapshot: { html, title: draft.title, revision: input.revision } },
     identity,

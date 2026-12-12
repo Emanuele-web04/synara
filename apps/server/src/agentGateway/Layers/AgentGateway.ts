@@ -27,7 +27,6 @@ import {
   COMPUTER_SETUP_REQUIRED_ACTIVITY_KIND,
   COMPUTER_CONTROL_DENIED_ACTIVITY_KIND,
   CommandId,
-  INLINE_VISUAL_ACTIVITY_KIND,
   CANVAS_TURN_ACTIVITY_KIND,
   EventId,
   SYNARA_GATEWAY_MAX_THREADS_PER_OPERATION,
@@ -143,11 +142,9 @@ import { makeThreadReadTools } from "../threadReadTools.ts";
 import { makeThreadDiagnosticTools } from "../threadDiagnosticTools.ts";
 import { makeAgentGatewayKanbanTools } from "../kanbanTools.ts";
 import { makeAgentGatewayTodoTools } from "../todoTools.ts";
+import { makeVisualInputs } from "../visualInputs.ts";
 import { makeArtifactTools } from "../artifactTools.ts";
-import {
-  type InlineVisualToolsInput,
-  makeAgentGatewayInlineVisualTools,
-} from "../inlineVisualTools.ts";
+import { makeAgentGatewayInlineVisualTools } from "../inlineVisualTools.ts";
 import { makeAgentGatewaySecretTools } from "../secretTools.ts";
 import { secretRequestGate } from "../../secrets/SecretRequestGate.ts";
 import { makeAgentGatewayTurnPlanTools } from "../turnPlanTools.ts";
@@ -1858,48 +1855,13 @@ export const makeAgentGateway = Effect.gen(function* () {
     requireThreadShell,
   });
 
-  const visualInputs: InlineVisualToolsInput = {
-    attachmentsDir: serverConfig.attachmentsDir,
-    appendVisualActivity: ({ threadId, turnId, digest, payload }) => {
-      const { artifactId, ...visual } = payload;
-      const createdAt = isoNow();
-      return orchestrationEngine
-        .dispatch({
-          type: "thread.activity.append",
-          commandId: CommandId.makeUnsafe(`agent:${digest}:inline-visual`),
-          threadId: ThreadId.makeUnsafe(threadId),
-          activity: {
-            id: EventId.makeUnsafe(`gateway:${digest}:inline-visual`),
-            tone: "info",
-            kind: INLINE_VISUAL_ACTIVITY_KIND,
-            summary: artifactId ? `Artifact: ${payload.title}` : `Visual: ${payload.title}`,
-            // Spelled out: the activity payload is JSON, which has no optional fields.
-            payload: {
-              ...visual,
-              format: visual.format ?? "html",
-              ...(artifactId ? { artifactId } : {}),
-            },
-            turnId: TurnId.makeUnsafe(turnId),
-            createdAt,
-          },
-          createdAt,
-        })
-        .pipe(
-          Effect.asVoid,
-          // An identical retry reuses the command id with a later timestamp. The
-          // first attempt already recorded this visual, so the retry succeeds.
-          Effect.catchTag("OrchestrationCommandIdentityCollisionError", () => Effect.void),
-        );
-    },
-  };
+  const visualInputs = makeVisualInputs(
+    serverConfig.attachmentsDir,
+    orchestrationEngine,
+    snapshotQuery,
+  );
   const inlineVisualTools = makeAgentGatewayInlineVisualTools(visualInputs);
-  const artifactTools = makeArtifactTools({
-    ...visualInputs,
-    activities: (threadId) =>
-      snapshotQuery
-        .getThreadDetailById(ThreadId.makeUnsafe(threadId))
-        .pipe(Effect.map((detail) => (Option.isSome(detail) ? detail.value.activities : []))),
-  });
+  const artifactTools = makeArtifactTools(visualInputs);
 
   const secretTools = makeAgentGatewaySecretTools({
     gate: secretRequestGate,
