@@ -85,6 +85,7 @@ import {
   type CodexTextGenerationConfig,
   CodexTextGenerationConfigError,
   CodexWorkspaceTextGenerationError,
+  parseDroppableRejectedCodexConfigKey,
   prepareCodexTextGenerationAuthSnapshot,
   writePrivateFileString,
 } from "./codexTextGenerationIsolation.ts";
@@ -411,7 +412,12 @@ const makeCodexTextGeneration = Effect.gen(function* () {
           detail: `Auxiliary Codex text generation requires Codex CLI v${MINIMUM_CODEX_TEXT_GENERATION_CLI_VERSION} or newer; found ${versionLabel}.`,
         });
       }
+      return version;
     });
+
+  // `--config` keys each installed CLI refused, keyed by binary and version, so
+  // only the first request after a Codex update pays for the extra attempts.
+  const rejectedCliConfigKeysByCli = new Map<string, ReadonlySet<string>>();
 
   const parsePreparedCodexConfig = (
     operation: TextGenerationOperation,
@@ -703,55 +709,81 @@ const makeCodexTextGeneration = Effect.gen(function* () {
                 cause,
               }),
           });
-          yield* verifyCodexTextGenerationVersion(
+          const codexVersion = yield* verifyCodexTextGenerationVersion(
             operation,
             codexBinaryPath,
             isolatedCodexHome.workDirectoryPath,
             env,
           );
-          const args = [
-            "exec",
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "-s",
-            "read-only",
-            "--model",
-            selectedModel,
-            ...buildCodexTextGenerationCliConfigArgs(isolatedCodexHome.modelCatalogPath),
-            "--config",
-            `model_reasoning_effort="${resolveCodexReasoningEffort(reasoningEffort)}"`,
-            "--output-schema",
-            schemaPath,
-            "--output-last-message",
-            outputPath,
-            "-",
-          ];
-          const child = yield* spawnProviderProcess(commandSpawner, codexBinaryPath, args, {
-            cwd: isolatedCodexHome.workDirectoryPath,
-            detached: true,
-            env,
-            killSignal: "SIGKILL",
-            stdin: {
-              stream: Stream.make(new TextEncoder().encode(prompt)),
-            },
-          }).pipe(
-            Effect.mapError((cause) =>
-              normalizeCodexError(
-                codexBinaryPath,
+          const cliKey = `${codexBinaryPath}\u0000${codexVersion}`;
+          const runAttempt = (rejectedKeys: ReadonlySet<string>) =>
+            Effect.gen(function* () {
+              const args = [
+                "exec",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                "-s",
+                "read-only",
+                "--model",
+                selectedModel,
+                ...buildCodexTextGenerationCliConfigArgs(
+                  isolatedCodexHome.modelCatalogPath,
+                  rejectedKeys,
+                ),
+                "--config",
+                `model_reasoning_effort="${resolveCodexReasoningEffort(reasoningEffort)}"`,
+                "--output-schema",
+                schemaPath,
+                "--output-last-message",
+                outputPath,
+                "-",
+              ];
+              const child = yield* spawnProviderProcess(commandSpawner, codexBinaryPath, args, {
+                cwd: isolatedCodexHome.workDirectoryPath,
+                detached: true,
+                env,
+                killSignal: "SIGKILL",
+                stdin: {
+                  stream: Stream.make(new TextEncoder().encode(prompt)),
+                },
+              }).pipe(
+                Effect.mapError((cause) =>
+                  normalizeCodexError(
+                    codexBinaryPath,
+                    operation,
+                    cause,
+                    "Failed to spawn Codex CLI process",
+                  ),
+                ),
+              );
+              return yield* collectCodexChildResult({
+                binaryPath: codexBinaryPath,
+                child,
                 operation,
-                cause,
-                "Failed to spawn Codex CLI process",
-              ),
-            ),
-          );
-          const { exitCode, stdout, stderr } = yield* collectCodexChildResult({
-            binaryPath: codexBinaryPath,
-            child,
-            operation,
-            timeoutMs: timing.requestTimeoutMs,
-            timeoutDetail: "Codex CLI request timed out.",
-          });
+                timeoutMs: timing.requestTimeoutMs,
+                timeoutDetail: "Codex CLI request timed out.",
+              });
+            }).pipe(Effect.scoped);
 
+          let rejectedKeys = rejectedCliConfigKeysByCli.get(cliKey) ?? new Set<string>();
+          let result = yield* runAttempt(rejectedKeys);
+          // A stricter CLI names one refused key per run. Each key dropped here
+          // is still set in the private config.toml, and every retry removes a
+          // key from a finite list, so the loop ends.
+          while (result.exitCode !== 0) {
+            const rejectedKey = parseDroppableRejectedCodexConfigKey(result.stderr);
+            if (rejectedKey === undefined || rejectedKeys.has(rejectedKey)) break;
+            rejectedKeys = new Set([...rejectedKeys, rejectedKey]);
+            rejectedCliConfigKeysByCli.set(cliKey, rejectedKeys);
+            yield* Effect.logWarning("codex text generation dropped a refused --config key", {
+              operation,
+              codexVersion,
+              key: rejectedKey,
+            });
+            result = yield* runAttempt(rejectedKeys);
+          }
+
+          const { exitCode, stdout, stderr } = result;
           if (exitCode !== 0) {
             const stderrDetail = stderr.trim();
             const stdoutDetail = stdout.trim();

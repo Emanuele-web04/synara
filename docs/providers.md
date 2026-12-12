@@ -49,6 +49,15 @@ When workspace-managed configuration prevents isolated Codex title generation,
 Synara derives the automatic chat title locally from the task in the first
 message. That fallback uses no extra model request.
 
+Codex text generation (chat titles, recaps, composer predictions, branch names,
+commit messages and PR text) runs `codex exec` with every tool switched off, both
+through `--config` and in a private `config.toml`. Codex 0.177 refuses unknown
+`--config` keys, so Synara sends only keys the CLI accepts. When a newer CLI refuses
+one, Synara drops that key from the command line, keeps it in `config.toml`, and
+retries. After a Codex CLI update, run the live check to confirm the model still gets
+no tools: `SYNARA_LIVE_CODEX_TEXT_GENERATION=1 bunx vitest run src/git/Layers/CodexTextGeneration.live.test.ts`
+from `apps/server`.
+
 A build that encounters a newer server settings format preserves the file and
 provider credentials. Open the same app channel on a build that supports the
 saved format.
