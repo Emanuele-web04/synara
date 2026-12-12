@@ -72,6 +72,10 @@ export interface DeleteCheckpointRefsInput {
 export interface CheckpointStoreShape {
   /**
    * Check whether cwd is inside a Git worktree.
+   *
+   * Fails when the probe itself fails (spawn error, timeout, a repository Git
+   * refuses to open) so callers can report a reason instead of treating a
+   * broken Git as an absent repository.
    */
   readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 

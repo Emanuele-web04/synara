@@ -1421,6 +1421,40 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("reports a failed git probe as an unavailable baseline, not as not applicable", async () => {
+    const probeFailure = new GitCommandError({
+      operation: "CheckpointStore.isGitRepository",
+      command: "git rev-parse --is-inside-work-tree",
+      cwd: "/tmp/provider-project",
+      detail: "git rev-parse --is-inside-work-tree timed out.",
+    });
+    const harness = await createHarness({
+      checkpointStore: {
+        isGitRepository: () => Effect.fail(probeFailure),
+        captureCheckpoint: () => Effect.die("capture must not run when the probe fails"),
+      },
+      hubOutputReactor: {
+        captureBaselineBeforeTurn: () => Effect.succeed({ status: "completed" as const }),
+        cancelPendingTurnBaseline: () => Effect.void,
+      },
+    });
+    await dispatchHarnessUserTurn(harness, {
+      messageId: "git-probe-failed",
+      text: "Continue after an unreadable workspace",
+      createdAt: new Date().toISOString(),
+    });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1, 500);
+    const notices = (await readHarnessThread(harness))?.activities.filter(
+      (activity) => activity.kind === "checkpoint.baseline.skipped",
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices?.[0]?.payload).toMatchObject({
+      checkpointBaseline: "unavailable",
+      studioPreparation: "completed",
+      detail: expect.stringContaining("timed out"),
+    });
+  });
+
   it.each(["git", "studio"] as const)(
     "continues after a slow %s baseline deadline only after capture cleanup",
     async (kind) => {
