@@ -19,6 +19,7 @@ const BUNDLE_ONLY_RESOURCE_ENTRIES = new Set([
 export const stageDesktopRuntimeResources = Effect.fn("stageDesktopRuntimeResources")(function* (
   buildResourcesDir: string,
   runtimeResourcesDir: string,
+  repositoryRoot: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -29,5 +30,9 @@ export const stageDesktopRuntimeResources = Effect.fn("stageDesktopRuntimeResour
   for (const entry of entries) {
     if (BUNDLE_ONLY_RESOURCE_ENTRIES.has(entry)) continue;
     yield* fs.copy(path.join(buildResourcesDir, entry), path.join(runtimeResourcesDir, entry));
+  }
+  // Keep the complete root notices in the packaged app's resource tree.
+  for (const notice of ["LICENSE", "ATTRIBUTION.md"]) {
+    yield* fs.copyFile(path.join(repositoryRoot, notice), path.join(runtimeResourcesDir, notice));
   }
 });

@@ -2449,6 +2449,8 @@ async function mountChatView(options: {
     import("./chat/SplitChatSurface"),
   ]);
 
+  await router.load();
+
   const host = createFullscreenTestHost();
   const probeRoute = router.routesById["/_chat/$threadId"];
   const OriginalComponent = probeRoute.options.component;

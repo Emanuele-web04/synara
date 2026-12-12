@@ -234,6 +234,26 @@ import type {
   ChatRecapsMarkReadResult,
 } from "./chatRecaps";
 import type {
+  MindAddInput,
+  MindAffirmInput,
+  MindForgetInput,
+  MindHistoryInput,
+  MindHistoryResult,
+  MindListInput,
+  MindListResult,
+  MindMemory,
+  MindProfile,
+  MindProfileGetInput,
+  MindProfileGetResult,
+  MindProfileSetInput,
+  MindProjectSettings,
+  MindProjectSettingsGetInput,
+  MindSearchInput,
+  MindSearchResult,
+  MindSetPinnedInput,
+  MindUpdateInput,
+} from "./mind";
+import type {
   GitCheckoutInput,
   GitActionProgressEvent,
   GitWorktreeSetupProgressEvent,
@@ -1849,6 +1869,20 @@ export interface NativeApi {
     update: (input: TodoUpdateInput) => Promise<Todo>;
     delete: (input: TodoDeleteInput) => Promise<void>;
     onEvent: (callback: (event: TodoStreamEvent) => void) => () => void;
+  };
+  mind: {
+    list: (input: MindListInput) => Promise<MindListResult>;
+    search: (input: MindSearchInput) => Promise<MindSearchResult>;
+    add: (input: MindAddInput) => Promise<void>;
+    forget: (input: MindForgetInput) => Promise<void>;
+    setPinned: (input: MindSetPinnedInput) => Promise<MindMemory>;
+    affirm: (input: MindAffirmInput) => Promise<MindMemory>;
+    update: (input: MindUpdateInput) => Promise<MindMemory>;
+    history: (input: MindHistoryInput) => Promise<MindHistoryResult>;
+    profileGet: (input: MindProfileGetInput) => Promise<MindProfileGetResult>;
+    profileSet: (input: MindProfileSetInput) => Promise<MindProfile>;
+    projectSettingsGet: (input: MindProjectSettingsGetInput) => Promise<MindProjectSettings>;
+    projectSettingsSet: (input: MindProjectSettings) => Promise<MindProjectSettings>;
   };
   secretRequest: {
     /** Sends a secret (or a decline) for one pending agent request. */

@@ -35,6 +35,10 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_MATES_CAPABILITY,
   WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_MIND_CAPABILITY,
+  WS_MIND_ADD_CAPABILITY,
+  MIND_RPC_FAILURE_MESSAGES,
+  type MindWsMethod,
   WsRpcError,
   type ClientOrchestrationCommand,
   type OrchestrationSettleTurnDispatchResult,
@@ -53,6 +57,7 @@ import {
   WsProjectAgentRpcGroup,
   WsMatesRpcGroup,
   WsInboxRecapsRpcGroup,
+  WsMindRpcGroup,
   type AutomationStreamEvent,
   type TodoStreamEvent,
   type MateStreamEvent,
@@ -322,7 +327,8 @@ const makeRpcClient = RpcClient.make(
     .merge(WsComputerRpcGroup)
     .merge(WsProjectAgentRpcGroup)
     .merge(WsMatesRpcGroup)
-    .merge(WsInboxRecapsRpcGroup),
+    .merge(WsInboxRecapsRpcGroup)
+    .merge(WsMindRpcGroup),
 );
 const makeBootstrapRpcClient = RpcClient.make(WsBootstrapRpcGroup);
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -1621,6 +1627,19 @@ export class WsTransport {
           this.compatibility?.capabilities,
         );
         if (inboxRecapsRefusal) throw inboxRecapsRefusal;
+        // Older hosts can tear down the shared socket on an unknown method.
+        if (
+          Object.hasOwn(MIND_RPC_FAILURE_MESSAGES, method) &&
+          (!this.compatibility?.capabilities.includes(WS_MIND_CAPABILITY) ||
+            (method === WS_METHODS.mindAdd &&
+              !this.compatibility.capabilities.includes(WS_MIND_ADD_CAPABILITY)))
+        ) {
+          throw new WsRpcError({
+            message: MIND_RPC_FAILURE_MESSAGES[method as MindWsMethod],
+            code: "FEATURE_UNAVAILABLE",
+            retryable: false,
+          });
+        }
         if (
           method === ORCHESTRATION_WS_METHODS.settleTurnDispatch &&
           !this.compatibility?.capabilities.includes(WS_TURN_DISPATCH_SETTLEMENT_CAPABILITY)

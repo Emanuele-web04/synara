@@ -9,7 +9,9 @@ import { Socket } from "effect/unstable/socket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CommandId,
+  DEFAULT_MATE_SETTINGS,
   MessageId,
+  ProjectId,
   type ClientOrchestrationCommand,
   ORCHESTRATION_WS_CHANNELS,
   ORCHESTRATION_WS_METHODS,
@@ -27,6 +29,8 @@ import {
   WS_GIT_ACTION_RECOVERY_CAPABILITY,
   WS_SERVER_RUNTIME_STATUS_CAPABILITY,
   WS_MATES_CAPABILITY,
+  WS_INBOX_CHAT_RECAPS_CAPABILITY,
+  WS_MIND_CAPABILITY,
   WsCompatibilityError,
   WsOrchestrationDispatchCommandRpc,
   WsRpcError,
@@ -4150,6 +4154,99 @@ it("does not poll server runtime status on an open socket that advertises it", a
     vi.useRealTimers();
   }
 });
+
+it.each([false, true])(
+  "isolates Mind requests on a shared socket when supported: %s",
+  async (supported) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(200, {
+          ...NEGOTIATION_RESULT,
+          capabilities: [
+            ...NEGOTIATION_RESULT.capabilities,
+            WS_MATES_CAPABILITY,
+            WS_INBOX_CHAT_RECAPS_CAPABILITY,
+            ...(supported ? [WS_MIND_CAPABILITY] : []),
+          ],
+        }),
+      ),
+    );
+    const transport = new WsTransport("ws://localhost:3020");
+    const settings = { projectId: ProjectId.makeUnsafe("fixture-project"), enabled: true };
+    const memoryList = { memories: [], count: 0, cap: 20 };
+    const recaps = { recaps: [], nextCursor: null, unreadCount: 0 };
+    const mates = { mates: [], settings: DEFAULT_MATE_SETTINGS, delegations: [], tasks: [] };
+    let pendingRecaps: string | undefined;
+    const mindFrames: string[] = [];
+
+    try {
+      await waitForSockets(1);
+      const socket = sockets[0]!;
+      const succeed = (id: string, value: unknown) =>
+        socket.receive(
+          JSON.stringify({ _tag: "Exit", requestId: id, exit: { _tag: "Success", value } }),
+        );
+      socket.onSend = (data) => {
+        const frame = JSON.parse(data);
+        if (frame._tag === "Ping") socket.receive(JSON.stringify({ _tag: "Pong" }));
+        if (frame._tag !== "Request") return;
+        if (frame.tag === WS_METHODS.inboxRecapsList) {
+          pendingRecaps = frame.id;
+        } else if (frame.tag === WS_METHODS.matesList) {
+          succeed(frame.id, mates);
+        } else if (frame.tag.startsWith("mind.")) {
+          mindFrames.push(frame.tag);
+          if (supported) {
+            succeed(frame.id, frame.tag === WS_METHODS.mindList ? memoryList : settings);
+          } else {
+            const defect = Schema.encodeSync(Schema.toCodecJson(Schema.Defect))(
+              new Error(`Unsupported RPC request: ${frame.tag}`),
+            );
+            socket.receive(JSON.stringify({ _tag: "Defect", defect }));
+          }
+        } else {
+          succeed(frame.id, null);
+        }
+      };
+      socket.open();
+      await waitUntil(() => expect(transport.getState()).toBe("open"));
+      const pending = transport
+        .request(WS_METHODS.inboxRecapsList, {})
+        .catch((error: unknown) => error);
+      await waitUntil(() => expect(pendingRecaps).toBeDefined());
+
+      if (supported) {
+        await expect(transport.request(WS_METHODS.mindList, {})).resolves.toEqual(memoryList);
+        await expect(
+          transport.request(WS_METHODS.mindProjectSettingsSet, settings),
+        ).resolves.toEqual(settings);
+        expect(mindFrames).toEqual([WS_METHODS.mindList, WS_METHODS.mindProjectSettingsSet]);
+      } else {
+        await expect(transport.request(WS_METHODS.mindList, {})).rejects.toMatchObject({
+          code: "FEATURE_UNAVAILABLE",
+          message: "Failed to list memories",
+          retryable: false,
+        });
+        await expect(
+          transport.request(WS_METHODS.mindProjectSettingsSet, settings),
+        ).rejects.toMatchObject({
+          code: "FEATURE_UNAVAILABLE",
+          message: "Failed to save project memory settings",
+          retryable: false,
+        });
+        expect(mindFrames).toEqual([]);
+      }
+      succeed(pendingRecaps!, recaps);
+      expect(await pending).toEqual(recaps);
+      await expect(transport.request(WS_METHODS.matesList)).resolves.toEqual(mates);
+      expect(transport.getState()).toBe("open");
+      expect(sockets).toHaveLength(1);
+    } finally {
+      await transport.dispose();
+    }
+  },
+);
 
 describe("terminal remote recovery", () => {
   const remoteUrl = "ws://localhost:3020/ws/remote/host/ws";

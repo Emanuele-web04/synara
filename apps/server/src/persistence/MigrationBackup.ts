@@ -268,7 +268,7 @@ export const inspectMigrationBackupPlan = Effect.gen(function* () {
   if (migration32Rename !== null) {
     inspectedNames.set(32, migration32Rename);
   }
-  for (const repair of planMigrationLineageAliasRepairs(inspectedNames)) {
+  for (const repair of planMigrationLineageAliasRepairs(inspectedNames, recordedNames)) {
     if (repair.kind === "rename") {
       inspectedNames.set(repair.migrationId, repair.name);
     } else {
@@ -1450,7 +1450,7 @@ function inspectMigrationRows(
   rows: ReadonlyArray<unknown>,
   query?: (sql: string) => Record<string, unknown>[],
 ): SqliteMigrationBackupInspection {
-  const recordedNames = new Map<number, string>();
+  const originalNamesById = new Map<number, string>();
   for (const row of rows) {
     const migration = row as { readonly migrationId?: unknown; readonly name?: unknown };
     if (
@@ -1461,10 +1461,12 @@ function inspectMigrationRows(
     ) {
       throw new Error("Migration backup has an unreadable migration tracker.");
     }
-    if (recordedNames.has(migration.migrationId)) throw new Error("Duplicate migration identity");
-    recordedNames.set(migration.migrationId, migration.name);
+    if (originalNamesById.has(migration.migrationId))
+      throw new Error("Duplicate migration identity");
+    originalNamesById.set(migration.migrationId, migration.name);
   }
 
+  const recordedNames = new Map(originalNamesById);
   const releasedMainGap = isReleasedMainMigrationGap(recordedNames);
   const accountRepair = planAccountMigrationRepair(
     [...recordedNames].map(([migration_id, name]) => ({ migration_id, name })),
@@ -1480,7 +1482,7 @@ function inspectMigrationRows(
   }
   const legacy32 = planLegacyMigration32Rename(recordedNames);
   if (legacy32) recordedNames.set(32, legacy32);
-  for (const repair of planMigrationLineageAliasRepairs(recordedNames)) {
+  for (const repair of planMigrationLineageAliasRepairs(recordedNames, originalNamesById)) {
     if (repair.kind === "rename") {
       recordedNames.set(repair.migrationId, repair.name);
     } else {
