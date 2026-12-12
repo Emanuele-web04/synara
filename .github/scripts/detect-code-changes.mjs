@@ -4,6 +4,7 @@
 // Layer: First step after checkout in every heavy ci.yml lane.
 // Usage: node .github/scripts/detect-code-changes.mjs  (writes code=true|false)
 
+import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -30,72 +31,49 @@ export function hasCodeChanges(paths) {
   return paths.length === 0 || paths.some((path) => !isDocsPath(path));
 }
 
-const PAGE = 100;
-const PULL_REQUEST_FILE_LIMIT = 3000;
-const COMPARE_FILE_LIMIT = 300;
+// Read the exact tested tree. Listing a PR through the API in 17 separate
+// jobs can observe different heads, particularly during a force push.
+export function changedPaths({ eventName, event, cwd }) {
+  const pr = eventName === "pull_request";
+  if (!pr && (eventName !== "push" || event.forced)) return null;
+  const base = pr ? event.pull_request.base.sha : event.before;
+  if (!base || /^0+$/.test(base)) return null;
 
-async function get(api, path, token) {
-  const response = await fetch(`${api}${path}`, {
-    headers: {
-      accept: "application/vnd.github+json",
-      "x-github-api-version": "2022-11-28",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  if (!response.ok) throw new Error(`GET ${path}: HTTP ${response.status}`);
-  return response.json();
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const [commit, parent, second, extra] = git("log", "-1", "--format=%H %P", "HEAD")
+    .trim()
+    .split(" ");
+  // A stale merge, missing history or multi-commit push proves nothing.
+  if (parent !== base) return null;
+  if (pr) {
+    if (!second || second !== event.pull_request.head.sha || extra) return null;
+  } else if (commit !== event.after) return null;
+
+  // Deletion and addition expose both sides of a rename. NUL separates paths
+  // even when a filename contains a newline. A Git error runs the full suite.
+  return git(
+    "diff",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    "--ignore-submodules=none",
+    "HEAD^1",
+    "HEAD",
+    "--",
+  )
+    .split("\0")
+    .filter(Boolean);
 }
 
-// A rename away from a code path is a code change, so both names count.
-const names = (files) =>
-  files.flatMap((file) =>
-    file.previous_filename ? [file.filename, file.previous_filename] : [file.filename],
-  );
-
-/**
- * Changed paths for this event, or null when the list is unavailable or may be
- * truncated. Null always runs every lane.
- */
-export async function changedPaths({ eventName, event, repository, api, token, request = get }) {
-  if (eventName === "pull_request") {
-    const paths = [];
-    for (let page = 1; page <= PULL_REQUEST_FILE_LIMIT / PAGE; page += 1) {
-      const files = await request(
-        api,
-        `/repos/${repository}/pulls/${event.pull_request.number}/files?per_page=${PAGE}&page=${page}`,
-        token,
-      );
-      paths.push(...names(files));
-      if (files.length < PAGE) return paths;
-    }
-    return null;
-  }
-  if (eventName === "push") {
-    if (!event.before || /^0+$/.test(event.before) || event.forced) return null;
-    const comparison = await request(
-      api,
-      `/repos/${repository}/compare/${event.before}...${event.after}?per_page=${PAGE}`,
-      token,
-    );
-    const files = comparison.files ?? [];
-    if (files.length >= COMPARE_FILE_LIMIT) return null;
-    return names(files);
-  }
-  return null;
-}
-
-async function main() {
+function main() {
   const env = process.env;
   let code = true;
   try {
-    const paths = await changedPaths({
+    const paths = changedPaths({
       eventName: env.GITHUB_EVENT_NAME,
       event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")),
-      repository: env.GITHUB_REPOSITORY,
-      api: env.GITHUB_API_URL ?? "https://api.github.com",
-      token: env.GITHUB_TOKEN,
     });
-    if (paths === null) console.log("Changed files unavailable or truncated: running every lane.");
+    if (paths === null) console.log("Exact parent diff unavailable: running every lane.");
     else code = hasCodeChanges(paths);
   } catch (error) {
     // Never skip validation because the file list could not be read.
@@ -105,4 +83,4 @@ async function main() {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `code=${code}\n`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();

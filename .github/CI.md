@@ -11,8 +11,12 @@ aggregates: it fails unless every lane succeeded and all lanes reported the same
 docs-only decision. No lane waits on another. Each heavy lane runs
 `.github/scripts/detect-code-changes.mjs` after checkout and skips its work on a
 docs-only change (Markdown/MDX, root `docs/`, marketing content, images under
-`.github/`). An API error, a possibly truncated file list, a forced or first push
-and any other event run every lane.
+`.github/`). Each job compares the checked-out commit with its first parent.
+The merge parents must match the PR's base and head. A push must match its
+before and after commits. Missing history, a mismatched parent, a forced or
+first push, a Git error, an empty diff and every merge group run every lane.
+This removes up to 17 independent change-list API requests per run. Enabling
+the merge queue on GitHub is a separate repository setting.
 
 | Job                               | Work                                                                                                               | Scope     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------- |
@@ -29,23 +33,24 @@ One run holds 18 runners against the account's 20 concurrent jobs, so
 overlapping runs queue; every runner-second a lane gives back shortens that
 queue.
 
-- **Server shards** keep Vitest's native file hashing and move
-  `ProviderCommandReactor.test.ts` and `accountLiveActivityReporter.test.ts`
-  from shard 3 to 2 (`apps/server/vitest.shards.ts`; native medians were
-  400 / 207 / 559 s, slowest 388 s after the move). They use
-  `os.availableParallelism()` workers with one worker per file, so a shard is
-  bounded by its slowest file (`ProviderCommandReactor`, 150–167 s serially).
+- **Server shards** use Vitest's native hashing with the file placements in
+  `apps/server/vitest.shards.ts`. Each shard uses one worker per core. PR CI
+  builds an Effect and contracts bundle for each shard, including the Node
+  platform bindings and imports from the renderer transport tests. The guard
+  rejects loading a second copy from source. The release suite still exercises
+  direct source imports. Both use the same test files and worker isolation.
 - **Web Unit** runs `inbox.logic.test.ts` (it changes `process.env.TZ`) in a
   fork and the rest in threads, and loads Effect and `@synara/contracts` from an
-  optimizer bundle rebuilt every run (`apps/web/scripts/unit-test-deps.ts`;
+  optimizer bundle rebuilt every run (`vitest.unit-deps.ts`;
   `force: true` because the optimizer hash ignores linked workspace source).
   Local: 36–39 s → 27–29 s.
 - **Browser**: every job runs two Chromium processes with their own port and
   Vite cache and a shared compiler cache. `chat-follow` runs slices 1/2 and 2/2,
   `chat-projects` and `chat-workflows` slices 1/3 and 2/3, `chat-mixed` both
   3/3 slices, and `components 1/5`–`5/5` component file shards 1/10–10/10, two
-  per job. Slices split by test name length modulo the slice count, so they are
-  complete and disjoint and a new case needs no keyword. `[geometry:linux]`
+  per job. Slices assign each test by full name length modulo a bucket count.
+  Every bucket has one owner, including for new tests. The follow, projects
+  and workflows groups use 4, 3 and 9 buckets respectively. `[geometry:linux]`
   cases run only in nightly geometry. Stable lanes install the
   headless shell only (0.65 s against 16.86 s for `--with-deps`).
   `scripts/browser-ci-partitions.test.ts` checks every case and file has
@@ -56,17 +61,21 @@ queue.
   and server performance budgets wait for the build; the performance budgets
   run last, alone.
 
-### Component shard pins
+### Browser shard balance
 
-Native hashing put `EventRouter.browser.tsx` (about 40 s of tests) on shard 9
-beside the lightest shard, 10. Eight files leave their native shard
-(`apps/web/vitest.browser.ci.config.ts`), chosen with per-file times from 11
-warm runs; a process's first file also carries about 11.2 s of startup, which
-stays with its shard. Modelled slowest component lane: 114.0 s with four pins,
-107.6 s with eight. A warm `Browser test (components k/10)` step should take
-90–100 s; re-derive the pins from fresh per-file times when one component job
-drifts about 20 s from the others. `browser-ci-partitions.test.ts` fails if a
-pin moves or another file leaves its native shard.
+Across five December 11 PRs (runs 48864735582 through 48871719331), the
+sum of per-case median test times for the three workflow slices was
+70 / 94 / 63 s. Mapping nine length buckets to those same three processes
+models 80 / 75 / 73 s. Four buckets split follow into 73 / 70 s instead of
+64 / 79 s. These estimates exclude import and setup. Projects keeps its
+existing split.
+
+Component shard 9 had 61 s of tests, including 44 s in EventRouter alone.
+CanvasDockPane, contextMenuFallback and ApprovalCard move to 7, 2 and 8,
+each with 37–39 s of tests before the move. The other eight pins stay in
+place. `browser-ci-partitions.test.ts` checks ownership for every file and
+every ChatView remainder. Recheck the distribution when any lane drifts
+about 20 s from its peers.
 
 ## Job budgets
 
@@ -119,7 +128,7 @@ Since then only `main` writes the large archives:
 | Chromium shell (108 MB)       | `bun.lock`                     | `chat-follow` on a push to `main`                                      |
 | Turbo outputs                 | Per commit, restored by prefix | Push to `main`, pruned to that build's tasks (`prune-turbo-cache.mjs`) |
 | Compiler transforms, per lane | Compiler fingerprint           | See [Pull request transform deltas](#pull-request-transform-deltas)    |
-| Release Cua, icon catalog     | Exact build key                | `cua-release-cache.yml` on `main`                                      |
+| Release Cua, icon, AppSnap    | Exact build key                | `cua-release-cache.yml` on `main`                                      |
 
 Every consumer restores. A pull request that changes install inputs installs
 fresh on each run; a missed Electron download costs about 1.7 s and a missed
@@ -263,17 +272,25 @@ tagging.
 Cua, the macOS native helpers, cloudflared and the production install (no
 portable output, icon or signing input), runs in the background after Cua, and
 is joined directly before `Build desktop artifact`, which continues from the
-stage. On the Intel leg these stages took about 117 s. Windows packages in one
-step. Compiling the AppSnap Swift helper beside the install instead was tried
+stage. On the Intel leg these stages took about 117 s. Windows uses the same split and keeps
+Bun's store on the runner temp volume shared with the checkout and stage.
+In [run 48770029769](https://github.com/Emanuele-web04/synara/actions/runs/48770029769)
+the Windows leg spent 147 s waiting for portable outputs, then 49 s installing
+production dependencies. The split lets those operations overlap. Compiling the AppSnap Swift helper beside the install instead was tried
 and removed: on the Intel runner it took 184 s there against 59 s in the
-prepare phase and moved the start of packaging by 8 s.
+prepare phase and moved the start of packaging by 8 s. The [December 11 rehearsal](https://github.com/Emanuele-web04/synara/actions/runs/48873067482)
+spent 70 s compiling that helper on Intel. The default-branch Cua producer
+now prepares it for each Mac architecture. Only an exact, verified cache hit
+replaces that compile. A miss keeps the serial build inside the stage.
 
 ### Startup smoke in the packaging job
 
 Every leg packages on a runner of its own architecture
 (`release-build-scope.test.ts`), then signs, notarizes, records provenance, runs
 Defender on Windows, smokes packaged startup and only then uploads
-`desktop-<platform>-<arch>`, which the publisher downloads. A failure after
+`desktop-<platform>-<arch>`, which the publisher downloads
+alongside its tool setup and server assets. It joins that download before
+processing updater manifests. A failure after
 provenance keeps a verified `candidate-desktop-*` checkpoint for a same-run
 retry. A cross-built x64 app would need a separate Intel job again (Rosetta
 startup took 135–180 s).

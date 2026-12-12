@@ -1,0 +1,52 @@
+name: Prepare AppSnap helper
+description: Restore an exact ad-hoc signed Swift build or leave compilation to the desktop stage
+inputs:
+  save-cache:
+    description: Only the default-branch producer may populate this cache
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Fingerprint the pinned Swift toolchain
+      id: toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$DEVELOPER_DIR" = /Applications/Xcode_16.4.app/Contents/Developer
+        {
+          xcodebuild -version
+          xcrun swiftc --version
+          xcrun --show-sdk-build-version
+        } > "$RUNNER_TEMP/appsnap-toolchain"
+        echo "digest=$(shasum -a 256 "$RUNNER_TEMP/appsnap-toolchain" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - name: Restore AppSnap helper
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        key: appsnap-v1-${{ runner.arch }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('apps/desktop/native/appsnap/*.swift', 'apps/desktop/scripts/build-appsnap-helper.mjs', 'apps/desktop/scripts/native-build-cache.mjs', '.github/actions/appsnap-helper/action.yml') }}
+        path: ${{ runner.temp }}/appsnap-release
+    - name: Select exact AppSnap build
+      if: steps.restore.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP/appsnap-release"
+        test -f helper && test ! -L helper && test -x helper || exit 1
+        test -f helper.build.json && test ! -L helper.build.json || exit 1
+        shasum -a 256 helper helper.build.json | cmp - helper.sha256
+        echo "SYNARA_APPSNAP_RELEASE_HELPER=$PWD/helper" >> "$GITHUB_ENV"
+    - name: Compile AppSnap on the default branch
+      id: compile
+      if: inputs.save-cache == 'true' && steps.restore.outputs.cache-hit != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/appsnap-release"
+        rm -rf "$dir"
+        node apps/desktop/scripts/build-appsnap-helper.mjs --release --output "$dir/helper"
+        cd "$dir"
+        shasum -a 256 helper helper.build.json > helper.sha256
+    - name: Save AppSnap build
+      if: steps.compile.outcome == 'success'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/appsnap-release
+        key: ${{ steps.restore.outputs.cache-primary-key }}

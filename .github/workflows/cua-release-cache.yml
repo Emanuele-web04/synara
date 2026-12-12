@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
     paths:
+      - apps/desktop/native/appsnap/*.swift
+      - apps/desktop/scripts/build-appsnap-helper.mjs
+      - apps/desktop/scripts/native-build-cache.mjs
+      - .github/actions/appsnap-helper/action.yml
       - packages/shared/src/cuaDriverRelease.json
       - apps/desktop/patches/cua-driver/**
       - apps/desktop/scripts/provision-cua-driver.mjs
@@ -58,6 +62,14 @@ jobs:
           path: ${{ runner.temp }}/cua-artifact
           retention-days: 30
           if-no-files-found: error
+
+      - name: Prepare the release Swift helper
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/appsnap-helper
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+        with:
+          save-cache: "true"
 
   # Release tags restore this catalog on Linux by exact key and compile on
   # macOS 26 only on a miss. The key binds the Icon Composer source bytes, the

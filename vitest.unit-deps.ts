@@ -1,4 +1,4 @@
-// Web Unit pre-bundling of Effect and @synara/contracts.
+// CI unit test pre-bundling of Effect and @synara/contracts.
 //
 // Vitest normally evaluates every Effect and contracts module separately in
 // each test file. The CI config pre-bundles them once per run instead. A module
@@ -8,17 +8,27 @@
 // guard plugin fails the importing test file whenever that would happen.
 import fs from "node:fs";
 import path from "node:path";
-import type { Plugin } from "vite";
+import type { Plugin } from "vitest/config";
 
-const repoRoot = path.resolve(import.meta.dirname, "../../..");
+const repoRoot = import.meta.dirname;
 
-// Every directory whose modules Web Unit runs through Vite. Contracts is not
+// Directories each suite imports through Vite. Contracts is not
 // listed: its source is inside the bundle.
-const scannedSourceRoots = [
+const webRoots = [
   "apps/web/src",
   "apps/web/scripts",
   "packages/shared/src",
   "packages/profile-ui/src",
+];
+const serverRoots = [
+  "apps/server/src",
+  "apps/server/scripts",
+  "apps/server/perf",
+  "apps/server/integration",
+  "apps/desktop/src",
+  // The host integration tests load the renderer transport.
+  "apps/web/src",
+  "packages/shared/src",
 ];
 
 /** Set for test files when the guard is active, so its own test can tell. */
@@ -28,7 +38,8 @@ export const BUNDLED_DEPS_GUARD_ENV = "SYNARA_BUNDLED_DEPS_GUARD";
 const guardedSpecifier = /^(?:effect|@effect\/[^/]+|@synara\/contracts)(?:\/|$)|\/contracts\/src\//;
 const sourceBesideBundle =
   /\/packages\/contracts\/src\/|\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?(?:effect|@effect\/[^/]+)\//;
-const effectSpecifier = /(?:\bfrom|\bimport|\()\s*["'](effect(?:\/[\w./-]+)?)["']/g;
+const effectSpecifier =
+  /(?:\bfrom|\bimport|\()\s*["']((?:effect|@effect\/[\w-]+)(?:\/[\w./-]+)?)["']/g;
 const sourceFile = /\.(?:[cm]?[jt]sx?)$/;
 
 /** `@synara/contracts` plus one entry per subpath in its exports map. */
@@ -41,8 +52,11 @@ export function contractsEntries(): string[] {
     .toSorted();
 }
 
-/** Every `effect` and `effect/…` specifier imported under the given roots. */
-export function effectEntriesInUse(roots: readonly string[] = scannedSourceRoots): string[] {
+/** Every Effect specifier imported under the given roots. */
+export function effectEntriesInUse(
+  roots: readonly string[] = webRoots,
+  includeScoped = false,
+): string[] {
   const found = new Set<string>(["effect"]);
   for (const root of roots) {
     const dir = path.resolve(repoRoot, root);
@@ -51,20 +65,30 @@ export function effectEntriesInUse(roots: readonly string[] = scannedSourceRoots
       if (!entry.isFile() || !sourceFile.test(entry.name)) continue;
       const text = fs.readFileSync(path.join(entry.parentPath, entry.name), "utf8");
       if (!text.includes("effect")) continue;
-      for (const match of text.matchAll(effectSpecifier)) found.add(match[1]!);
+      for (const match of text.matchAll(effectSpecifier)) {
+        const name = match[1]!;
+        if (includeScoped || !name.startsWith("@")) found.add(name);
+      }
     }
   }
   return [...found].toSorted();
 }
 
-/** The `deps.optimizer.ssr` options for the Web Unit projects. */
-export function bundledDepsOptimizer() {
+/** The `deps.optimizer.ssr` options for the CI unit projects. */
+export function bundledDepsOptimizer(project: "web" | "server" = "web") {
+  const server = project === "server";
   return {
     enabled: true,
     // Vite's optimizer hash does not cover linked workspace source, so a
     // reused bundle could serve stale contracts. Rebuild it every run.
     force: true,
-    include: [...effectEntriesInUse(), ...contractsEntries()],
+    include: [
+      ...effectEntriesInUse(server ? serverRoots : webRoots, server),
+      ...contractsEntries(),
+    ],
+    // Node must not bundle Bun's SQLite built-in. Keep the server's undici
+    // resolution separate from the version used by @effect/platform-node.
+    ...(server ? { exclude: ["bun:sqlite", "undici"] } : {}),
   };
 }
 
@@ -96,7 +120,7 @@ export function bundledDepsGuard(): Plugin {
             `${source} (imported by ${importer ?? "a test"}) resolves to ${resolved.id}, ` +
               "beside the pre-bundled Effect and @synara/contracts. A second copy would hold " +
               "separate module state. Import it through a bundled entry, or make " +
-              "apps/web/scripts/unit-test-deps.ts include it.",
+              "vitest.unit-deps.ts include it.",
           );
         }
         // Bundle files import each other without Vite's `?v=` version query.
