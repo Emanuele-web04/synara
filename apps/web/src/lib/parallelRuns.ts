@@ -3,13 +3,16 @@ import { escapeJsonForTaggedBlock } from "@synara/shared/browserAnnotationPrompt
 import { newCommandId } from "./utils";
 
 export function parallelAttemptSettled(thread: {
-  latestTurn: { state: string } | null;
+  latestTurn: { state: string; turnId?: string } | null;
   session: { activeTurnId?: unknown; status: string } | null;
 }): boolean {
   return (
     ((thread.latestTurn !== null && thread.latestTurn.state !== "running") ||
       (thread.latestTurn === null && thread.session?.status === "error")) &&
-    !thread.session?.activeTurnId &&
+    // A runtime error can retain the failed turn id for attribution.
+    (!thread.session?.activeTurnId ||
+      (thread.session.status === "error" &&
+        thread.latestTurn?.turnId === thread.session.activeTurnId)) &&
     thread.session?.status !== "starting" &&
     thread.session?.status !== "connecting" &&
     thread.session?.status !== "running"
