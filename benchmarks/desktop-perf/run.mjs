@@ -232,7 +232,7 @@ function tests(name) {
     );
   }
   if (suites.includes("window")) {
-    add("W1/cmd-w-to-hidden", data.window, (r) => r.closeMs, "ms");
+    add("W1/close-to-hidden", data.window, (r) => r.closeMs, "ms");
     add("W2/reopen-to-ready", data.window, (r) => r.reopen.readyMs, "ms");
     add("W3/cmd-q-to-exit", data.window, (r) => r.quitMs, "ms");
   }

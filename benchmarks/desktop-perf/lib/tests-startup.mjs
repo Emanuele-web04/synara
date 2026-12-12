@@ -1,5 +1,6 @@
 // Startup: spawn of the Electron process -> first paint, sidebar, transcript, typing.
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { LAST_ROUTE_THREAD } from "./builds.mjs";
 import { sleep, waitFor } from "./cdp.mjs";
 import { SELECTORS, typeCharacter } from "./drive.mjs";
@@ -126,50 +127,16 @@ async function measureReady(session, startedAt, expectTranscript, timeoutMs, mar
 }
 
 // Send only to the isolated Electron PID. Never use global keystrokes. Take the
-// timestamp in the helper immediately before dispatch, excluding osascript startup.
+// timestamp in the helper immediately before dispatch, excluding Swift startup.
 function macAction(app, action) {
   if (app.exited() || !Number.isSafeInteger(app.pid) || app.pid <= 0)
     throw new Error("benchmark process unavailable");
   const result = spawnSync(
-    "/usr/bin/osascript",
-    [
-      "-l",
-      "JavaScript",
-      "-e",
-      `
-    ObjC.import("ApplicationServices");
-    ObjC.import("AppKit");
-    function run([pidString, action]) {
-      const pid = Number(pidString);
-      if (action === "reopen") {
-        // kCoreEventClass / kAEReopenApplication, sent without waiting for a reply.
-        const target = $.NSAppleEventDescriptor.descriptorWithProcessIdentifier(pid);
-        const event = $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
-          0x61657674, 0x72617070, target, -1, 0);
-        const error = Ref();
-        const start = Date.now();
-        event.sendEventWithOptionsTimeoutError(1, 2, error);
-        if (error[0]) throw new Error(ObjC.unwrap(error[0].localizedDescription));
-        return String(start);
-      }
-      if (!$.AXIsProcessTrusted()) throw new Error("macOS Accessibility permission is required");
-      if ($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !== pid)
-        throw new Error("benchmark app is not frontmost");
-      const keys = [true, false].map(down => {
-        const key = $.CGEventCreateKeyboardEvent(null, action === "close" ? 13 : 12, down);
-        $.CGEventSetFlags(key, $.kCGEventFlagMaskCommand);
-        return key;
-      });
-      const start = Date.now();
-      keys.forEach(key => $.CGEventPostToPid(pid, key));
-      return String(start);
-    }
-  `,
-      String(app.pid),
-      action,
-    ],
-    { encoding: "utf8", timeout: 5000 },
+    "/usr/bin/swift",
+    [fileURLToPath(new URL("./window-action.swift", import.meta.url)), String(app.pid), action],
+    { encoding: "utf8", timeout: 30000 },
   );
+  if (result.error) throw result.error;
   const startedAt = Number(result.stdout);
   if (result.status !== 0 || !Number.isFinite(startedAt) || !startedAt)
     throw new Error(result.stderr || `failed to dispatch ${action}`);

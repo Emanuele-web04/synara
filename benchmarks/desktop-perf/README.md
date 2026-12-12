@@ -38,8 +38,8 @@ checks the result again after a frame. This is a rendering proxy, not a hardware
 display timestamp. Startup and idle samples use SIGTERM for shutdown.
 
 Run `node benchmarks/desktop-perf/run.mjs --build main --suites window` separately
-on an unlocked Mac with Accessibility permission. This sends Command-W directly to
-the benchmark process, waits for page visibility to become hidden, sends the macOS
+on an unlocked Mac with Accessibility permission. This presses the native close button of
+the benchmark window, waits for page visibility to become hidden, sends the macOS
 reopen event, verifies typing again, then times Command-Q until the app and its
 pre-quit process tree exit. Forced or abnormal exits invalidate the sample.
 
