@@ -91,23 +91,27 @@ describe("billing account scope", () => {
     canManage: false,
   };
 
-  it("does not return a billing response after another renderer changes the account", async () => {
-    const baseDir = makeBaseDir();
-    await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
-    const client = makeClient({
-      billingStatus: async () => {
-        await writeAccountCredentials(
-          baseDir,
-          credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
-        );
-        return billing;
-      },
-    });
-    await expect(
-      createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(),
-    ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
-    expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
-  });
+  it.each([undefined, "entitlement"] as const)(
+    "does not return a billing response after an account switch (view=%s)",
+    async (view) => {
+      const baseDir = makeBaseDir();
+      await writeAccountCredentials(baseDir, credentials({ userId: "user_1" }));
+      const client = makeClient({
+        billingStatus: async (_token, requestedView) => {
+          expect(requestedView).toBe(view);
+          await writeAccountCredentials(
+            baseDir,
+            credentials({ userId: "user_2", accessToken: "access-2", refreshToken: "refresh-2" }),
+          );
+          return billing;
+        },
+      });
+      await expect(
+        createAccountSession({ baseDir, accountUrl: ACCOUNT_URL, client }).billingStatus(view),
+      ).rejects.toBeInstanceOf(WorkspaceAccessChangedError);
+      expect((await readAccountFile(baseDir))?.userId).toBe("user_2");
+    },
+  );
 
   it("lifts a registration refusal when access becomes granted, not on every granted read", async () => {
     vi.stubEnv("SYNARA_REMOTE_CONNECTIONS", "1");

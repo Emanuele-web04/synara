@@ -997,7 +997,11 @@ export function createV1Routes(deps: {
   v1.get("/billing/status", (c) =>
     billingRequest(
       c,
-      (userId) => deps.billing?.status(userId) ?? Promise.resolve(BILLING_UNAVAILABLE),
+      (userId) =>
+        deps.billing?.status(
+          userId,
+          c.req.query("view") === "entitlement" ? "entitlement" : undefined,
+        ) ?? Promise.resolve(BILLING_UNAVAILABLE),
     ),
   );
   v1.post("/billing/checkout", (c) =>
@@ -2032,10 +2036,7 @@ export function createV1Routes(deps: {
         const denied = await requireRemoteAccess(c, host.ownerUserId);
         if (denied) return denied;
       }
-      const [turns, previews] = await Promise.all([
-        deps.liveActivities.watches(host),
-        deps.liveActivities.previewWatches(host),
-      ]);
+      const { turns, previews } = await deps.liveActivities.watches(host);
       return c.json({ turns, ...(previews.length > 0 ? { previews } : {}) });
     } catch (error) {
       return hostDomainError(c, error);

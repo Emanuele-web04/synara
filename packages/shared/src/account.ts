@@ -336,7 +336,8 @@ export interface AccountClient {
   authenticateOtp(request: OtpAuthenticateRequest): Promise<AuthTokensResponse>;
   me(token: string): Promise<AccountMe>;
   recordOpening(token: string): Promise<void>;
-  billingStatus(token: string): Promise<AccountBillingStatus>;
+  /** A background entitlement refresh skips price cards on servers that support it. */
+  billingStatus(token: string, view?: "entitlement"): Promise<AccountBillingStatus>;
   /**
    * Whether this account may use remote access now (Alto when enforced, otherwise the beta
    * allowlist). Desktop-managed SSH hosts never call the API, so their desktop asks (ADR 0017).
@@ -740,9 +741,12 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
         8_000,
       );
     },
-    billingStatus(token) {
+    billingStatus(token, view) {
+      // Older servers ignore the query and return the normal, compatible status.
       return requestJson(
-        "/api/v1/billing/status",
+        view === "entitlement"
+          ? "/api/v1/billing/status?view=entitlement"
+          : "/api/v1/billing/status",
         { method: "GET", headers: authHeaders(token) },
         AccountBillingStatus,
       );

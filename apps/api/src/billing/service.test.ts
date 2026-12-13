@@ -104,6 +104,7 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
     for (const invoke of [
       () => service.initialize(),
       () => service.status(userId),
+      () => service.status(userId, "entitlement"),
       () => service.access(userId),
       () => service.checkout(userId, "a@example.com", "month"),
       () => service.portal(userId),
@@ -320,7 +321,163 @@ describe.skipIf(!url)("sandbox billing durable PostgreSQL ledger", () => {
       { lockFree: true, checkedOut: 0 },
     ]);
   });
-  it("makes one provider call for concurrent refreshes of one user and still refreshes each status read", async () => {
+  it("refreshes background grants and revocations without consulting prices or reusing a lease", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    expect(await service.status(userId, "entitlement")).toMatchObject({
+      access: "granted",
+      canManage: true,
+      canCheckout: false,
+      plans: [],
+    });
+    states.delete(userId);
+    expect(await service.status(userId, "entitlement")).toMatchObject({
+      access: "none",
+      canManage: false,
+      canCheckout: false,
+      plans: [],
+    });
+    expect(provider.plans).not.toHaveBeenCalled();
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    expect(await service.status(userId)).toMatchObject({
+      canCheckout: true,
+      plans: [{ amountMinor: 1200 }],
+    });
+    expect(provider.plans).toHaveBeenCalledOnce();
+  });
+
+  it("combines simultaneous status reads without caching the result or sharing grants across accounts", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    const [a, b, c] = await Promise.all([
+      service.status(userId),
+      service.status(userId),
+      service.status(randomUUID()),
+    ]);
+    expect(a).toEqual(b);
+    expect(a.access).toBe("granted");
+    expect(c.access).toBe("none");
+    expect(provider.plans).toHaveBeenCalledOnce();
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    states.delete(userId);
+    vi.mocked(provider.plans).mockResolvedValueOnce([
+      { interval: "month", amountMinor: 1500, currency: "EUR" },
+    ]);
+    expect(await service.status(userId)).toMatchObject({
+      access: "none",
+      plans: [{ amountMinor: 1500 }],
+    });
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+    expect(provider.state).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets a queued status recover from the first customer or catalog lookup failing", async () => {
+    const { service, provider, paid } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("network interruption"));
+    const [first, second] = await Promise.allSettled([
+      service.status(userId, "entitlement"),
+      service.status(userId, "entitlement"),
+    ]);
+    expect(first).toMatchObject({ status: "rejected" });
+    expect(second).toMatchObject({ status: "fulfilled", value: { access: "granted" } });
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.plans).mockRejectedValueOnce(new Error("price interruption"));
+    const [a, b] = await Promise.allSettled([service.status(userId), service.status(userId)]);
+    expect(a).toMatchObject({ status: "rejected" });
+    expect(b).toMatchObject({ status: "fulfilled", value: { plans: [{ amountMinor: 1200 }] } });
+    expect(provider.plans).toHaveBeenCalledTimes(2);
+  });
+
+  it("never lets a later read skip an intervening account operation", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    await service.initialize();
+    vi.mocked(provider.portal).mockImplementationOnce(async () => {
+      states.delete(userId);
+      return "https://sandbox.polar.sh/portal";
+    });
+    const first = service.status(userId, "entitlement");
+    // Reserve the first slot before inserting the portal operation.
+    await Promise.resolve();
+    const portal = service.portal(userId);
+    const second = service.status(userId, "entitlement");
+    const results = await Promise.all([first, portal, second]);
+    expect(results[0].access).toBe("granted");
+    expect(results[2].access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(3);
+  });
+
+  it("reconciles a queued reader again when a webhook arrives during the first customer lookup", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      const snapshot = states.get(userId)!;
+      states.delete(userId);
+      await service.webhook(JSON.stringify({ eventId: randomUUID(), userId }), {});
+      return snapshot;
+    });
+    const [before, after] = await Promise.all([
+      service.status(userId, "entitlement"),
+      service.status(userId, "entitlement"),
+    ]);
+    expect(before.access).toBe("granted");
+    expect(after.access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a new reconciliation when a second read arrives during the provider call", async () => {
+    const { service, provider, paid, states } = fixture();
+    const userId = randomUUID();
+    paid(userId);
+    let subsequent!: ReturnType<typeof service.status>;
+    vi.mocked(provider.state).mockImplementationOnce(async () => {
+      const snapshot = states.get(userId)!;
+      states.delete(userId);
+      subsequent = service.status(userId, "entitlement");
+      return snapshot;
+    });
+    expect((await service.status(userId, "entitlement")).access).toBe("granted");
+    expect((await subsequent).access).toBe("none");
+    expect(provider.state).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps checkouts independent from an in-flight catalog and retries after a failed status", async () => {
+    const { service, provider } = fixture();
+    const userId = randomUUID();
+    let release!: () => void;
+    const block = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(provider.plans).mockImplementationOnce(async () => {
+      await block;
+      return [];
+    });
+    const status = service.status(userId);
+    await vi.waitFor(() => expect(provider.plans).toHaveBeenCalledOnce());
+    try {
+      await service.checkout(userId, "a@example.com", "month");
+      expect(provider.plans).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+    }
+    expect((await status).plans).toEqual([]);
+    vi.mocked(provider.state).mockClear();
+    await Promise.all([service.status(userId), service.status(userId)]);
+    expect(provider.state).toHaveBeenCalledTimes(2);
+    vi.mocked(provider.plans).mockRejectedValueOnce(new Error("offline"));
+    await expect(service.status(userId)).rejects.toThrow("offline");
+    vi.mocked(provider.state).mockRejectedValueOnce(new Error("retry"));
+    await expect(service.status(userId)).rejects.toThrow("retry");
+    expect((await service.status(userId)).plans).toHaveLength(1);
+  });
+
+  it("combines authorization refreshes but preserves each reconciliation with a pending webhook", async () => {
     const { service, provider, paid } = fixture();
     const userId = randomUUID();
     paid(userId);

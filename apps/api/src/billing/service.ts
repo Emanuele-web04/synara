@@ -314,16 +314,22 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
    * connection; they now queue here and take a connection only for their own
    * statements. The advisory lock still orders writers across processes.
    */
-  const refreshQueue = new Map<string, Promise<void>>();
-  async function oneAtATime<T>(userId: string, run: () => Promise<T>): Promise<T> {
+  type StatusBatch = { started: boolean; row?: Row };
+  const refreshQueue = new Map<string, { done: Promise<void>; status: StatusBatch | undefined }>();
+  async function oneAtATime<T>(
+    userId: string,
+    run: () => Promise<T>,
+    status?: StatusBatch,
+  ): Promise<T> {
     const previous = refreshQueue.get(userId);
     let release!: () => void;
-    const turn = new Promise<void>((resolve) => {
+    const done = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const turn = { done, status };
     refreshQueue.set(userId, turn);
     try {
-      if (previous) await previous;
+      if (previous) await previous.done;
       return await run();
     } finally {
       release();
@@ -346,21 +352,61 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
   function assertAvailable(row: Pick<Row, "deleted_at">) {
     if (row.deleted_at) throw new BillingError(409, "This account is being deleted");
   }
+  // One catalog per configured provider. Share only overlapping reads and
+  // always let checkout perform its own price validation.
+  let catalog: ReturnType<BillingProvider["plans"]> | undefined;
+  async function statusPlans() {
+    try {
+      // A follower still has its own attempt if the shared request fails.
+      if (catalog) return await catalog.catch(() => provider.plans());
+      catalog = provider.plans().finally(() => {
+        catalog = undefined;
+      });
+      return await catalog;
+    } catch (error) {
+      if (error instanceof BillingCatalogUnavailableError) return [];
+      throw error;
+    }
+  }
+
+  // Reserve a queue slot for every caller. Only adjacent reads arriving
+  // before the customer lookup starts may share its successful result.
+  // Intervening mutations break the batch. A failed leader leaves no row,
+  // so its followers still get their own reconciliation in queue order.
+  function freshStatus(userId: string): Promise<Row> {
+    const tail = refreshQueue.get(userId)?.status;
+    const batch: StatusBatch = tail && !tail.started ? tail : { started: false };
+    return oneAtATime(
+      userId,
+      async () => {
+        // A webhook, erasure or another process may have changed the ledger
+        // while the first caller was waiting for Polar. Recheck in this slot.
+        const before = await probeLedger(userId);
+        const shared = batch.row;
+        if (
+          shared &&
+          isProbeReusable(before, Date.now()) &&
+          isUnchangedSince(shared, before) &&
+          shared.access_granted === before.access_granted &&
+          shared.valid_until?.getTime() === before.valid_until?.getTime()
+        )
+          return shared;
+        delete batch.row;
+        batch.started = true;
+        const row = await refresh(userId, before, false);
+        if (!before.pending_webhook && !before.checkout_attempt_id) batch.row = row;
+        return row;
+      },
+      batch,
+    );
+  }
+
   return {
     initialize,
-    async status(userId: string): Promise<AccountBillingStatus> {
+    async status(userId: string, view?: "entitlement"): Promise<AccountBillingStatus> {
       await initialize();
-      const plans = await provider.plans().catch((error: unknown) => {
-        if (error instanceof BillingCatalogUnavailableError) return [];
-        throw error;
-      });
-      return oneAtATime(userId, async () =>
-        serialize(
-          await refresh(userId, await probeLedger(userId), false),
-          plans,
-          provider.environment,
-        ),
-      );
+      const plans = view === "entitlement" ? [] : await statusPlans();
+      return serialize(await freshStatus(userId), plans, provider.environment);
     },
     async access(userId: string): Promise<BillingAccess> {
       // Authorization needs no customer, product or checkout payload. The

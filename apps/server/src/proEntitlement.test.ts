@@ -442,11 +442,12 @@ describe("accountProBillingSource", () => {
     return baseDir;
   }
 
-  it("reads the signed-in identity and the Settings billing status for it", async () => {
+  it("reads the signed-in identity and requests only its current entitlement", async () => {
     const baseDir = await signedIn();
+    const billingStatus = vi.fn(async () => status());
     const source = accountProBillingSource({
       baseDir,
-      session: { billingStatus: async () => status() },
+      session: { billingStatus },
     });
     const identity = {
       apiIssuer: accountApiIssuer(ISSUER),
@@ -459,6 +460,7 @@ describe("accountProBillingSource", () => {
       identity,
       status: status(),
     });
+    expect(billingStatus).toHaveBeenCalledExactlyOnceWith("entitlement");
   });
 
   it("classifies sign-out, refusals and outages", async () => {

@@ -2,8 +2,8 @@
  * proEntitlement - whether the signed-in account holds Synara Pro, as this server
  * last confirmed it with the account service.
  *
- * Source: the account's billing status, the same `/billing/status` read Settings ›
- * Subscription makes. Pro means a valid answer with `available: true` and
+ * Source: the account's fresh billing status, without the Settings price cards.
+ * Pro means a valid answer with `available: true` and
  * `access: "granted"`; anything else (no answer, a refusal, a payload that does
  * not decode, an unparseable date) never grants.
  *
@@ -391,7 +391,7 @@ export function createProEntitlementMonitor(
 
 /**
  * The production source: the signed-in identity from the credential file and the
- * same billing read Settings › Usage & limits › Billing makes, through the account session.
+ * current entitlement through the account session. Older APIs also return plans.
  */
 export function accountProBillingSource(options: {
   readonly baseDir: string;
@@ -422,7 +422,7 @@ export function accountProBillingSource(options: {
       if (!before) return { kind: "signed-out" };
       let status: AccountBillingStatus;
       try {
-        status = await session.billingStatus();
+        status = await session.billingStatus("entitlement");
       } catch (error) {
         if (error instanceof SessionExpiredError) return { kind: "signed-out" };
         // A definite refusal from the service; timeouts, rate limits and 5xx say nothing.
