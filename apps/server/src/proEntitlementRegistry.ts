@@ -32,6 +32,8 @@ export interface ProEntitlement {
 
 export interface ProEntitlementSource {
   current(): ProEntitlement;
+  /** Identifies private local data. Never sent to clients. */
+  identity?(): { apiIssuer: string; userId: string; organizationId: string | null } | null;
   refresh(): Promise<void>;
   /** The local session is gone: lock now, before the refresh confirms it. */
   signedOut(): void;
@@ -49,6 +51,10 @@ const listeners = new Set<() => void>();
 export function registerProEntitlement(next: ProEntitlementSource | undefined): void {
   source = next;
   emitProEntitlementChange();
+}
+
+export function currentAccountIdentity() {
+  return source?.identity?.() ?? null;
 }
 
 export function currentProEntitlement(): ProEntitlement {

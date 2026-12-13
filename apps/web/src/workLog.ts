@@ -2582,7 +2582,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   }
   if (activity.kind === INLINE_VISUAL_ACTIVITY_KIND && INLINE_VISUALS_ON) {
     const inlineVisual = Option.getOrUndefined(decodeInlineVisualPayload(activity.payload));
-    if (inlineVisual) {
+    if (inlineVisual && !inlineVisual.converted) {
       entry.inlineVisual = inlineVisual;
     }
   }

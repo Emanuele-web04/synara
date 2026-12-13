@@ -1678,6 +1678,22 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (layerIt) => {
       assert.equal(activities.length, 2_000);
       assert.equal(activities[0]?.id, asEventId("oversized-activity-151"));
       assert.equal(activities.at(-1)?.id, asEventId("oversized-activity-2150"));
+      yield* sql`
+        INSERT INTO projection_thread_activities (
+          activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
+        ) VALUES (
+          'early-website', 'thread-oversized-turn', 'turn-oversized', 'info',
+          'visual.shown', 'Website', '{"format":"website"}', 0, '2026-02-24T00:00:00.000Z'
+        )
+      `;
+      const threadId = asThreadId("thread-oversized-turn");
+      const bounded = Option.getOrThrow(yield* snapshotQuery.getThreadDetailById(threadId));
+      assert.isFalse(bounded.activities.some((activity) => activity.id === "early-website"));
+      const websites = yield* snapshotQuery.listThreadWebsiteActivities(threadId);
+      assert.deepEqual(
+        websites.map((activity) => activity.id),
+        [asEventId("early-website")],
+      );
       // Enrich retained legacy usage without exempting accounting from the caps.
       yield* sql`UPDATE projection_thread_activities SET kind = 'context-window.updated'
         WHERE activity_id IN ('oversized-activity-1', 'oversized-activity-2000')`;

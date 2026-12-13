@@ -362,6 +362,7 @@ describe("Cloudflare account API container configuration", () => {
 
     expect(container.envVars).toMatchObject({
       NODE_ENV: "production",
+      ARTIFACT_PUBLIC_ORIGIN: "https://artifacts.trysynara.com",
       IDENTITY_PROVIDER: "workos",
       CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
       CLOUDFLARE_ZONE_ID: "b".repeat(32),

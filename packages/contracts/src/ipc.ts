@@ -401,6 +401,7 @@ import type {
   ThreadComputerState,
 } from "./computer";
 import type { ComputerGetAuditHistoryInput, ComputerGetAuditHistoryResult } from "./computerAudit";
+import type { ArtifactRequest, ArtifactResult } from "./artifact";
 import type { StudioListThreadOutputsInput, StudioListThreadOutputsResult } from "./studio";
 import type {
   OrchestrationGetInlineVisualInput,
@@ -1622,6 +1623,7 @@ export interface NativeApi {
     getFullThreadDiff: (
       input: OrchestrationGetFullThreadDiffInput,
     ) => Promise<OrchestrationGetFullThreadDiffResult>;
+    artifact: (input: ArtifactRequest) => Promise<ArtifactResult>;
     getInlineVisual: (
       input: OrchestrationGetInlineVisualInput,
     ) => Promise<OrchestrationGetInlineVisualResult>;

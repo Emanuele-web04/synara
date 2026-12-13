@@ -171,6 +171,9 @@ export function createAccountDeletionService(options: {
       await tx.delete(schema.liveActivities).where(eq(schema.liveActivities.userId, userId));
       await tx.delete(schema.devices).where(eq(schema.devices.userId, userId));
       await tx.delete(schema.hosts).where(eq(schema.hosts.ownerUserId, userId));
+      await tx
+        .delete(schema.artifactPublications)
+        .where(eq(schema.artifactPublications.userId, userId));
       await tx.delete(schema.inboxRecaps).where(eq(schema.inboxRecaps.userId, userId));
       await tx.delete(schema.usageModelStats).where(eq(schema.usageModelStats.userId, userId));
       await tx.delete(schema.usageSkillStats).where(eq(schema.usageSkillStats.userId, userId));

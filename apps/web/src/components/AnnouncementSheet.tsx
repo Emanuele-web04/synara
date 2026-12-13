@@ -2,7 +2,7 @@
 // Purpose: Shared one-time announcement sheet — a hero band with a small scene, a
 // centered title and short pitch, then dismiss/confirm.
 // Layer: Root web overlay
-// Exports: AnnouncementSheet (startup slot + dialog), AnnouncementSheetPopup (layout only)
+// Exports: AnnouncementSheet (startup slot + dialog), AnnouncementSheetPopup and FeatureAnnouncementPopup (layout only)
 //
 // The band is the same DialogHeroBand that opens Add a device, so every announcement opens
 // the same way. 420px wide; body copy and buttons follow the UI font size from Settings;
@@ -107,7 +107,7 @@ export function AnnouncementSheetPopup(props: AnnouncementSheetContent) {
 }
 
 /** A launch sheet: a full-bleed illustrated hero with its own close, then capsule actions. */
-function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
+export function FeatureAnnouncementPopup(props: AnnouncementSheetContent) {
   const sheetRef = useRef<HTMLDivElement>(null);
   return (
     <DialogPopup

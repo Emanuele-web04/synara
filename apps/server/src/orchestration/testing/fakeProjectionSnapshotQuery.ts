@@ -44,6 +44,7 @@ export function fakeProjectionSnapshotQuery(
     findSyntheticSubagentParentThread: unused,
     getThreadDetailById: unused,
     getThreadRestartContextById: unused,
+    listThreadWebsiteActivities: unused,
     getThreadDetailWithoutActivitiesById: unused,
     getThreadMentionContextById: unused,
     getThreadDetailForExportById: unused,

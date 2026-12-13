@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "synara-artifacts",
+  "account_id": "56e5b3e566be2fc8ade9b7d0eadf5e35",
+  "main": "cloudflare/artifacts.ts",
+  "compatibility_date": "2026-09-28",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  // Keep the existing custom domain and the standalone /s/ sample intact.
+  "routes": [{ "pattern": "artifacts.trysynara.com/a/*", "zone_name": "trysynara.com" }],
+  "services": [{ "binding": "ACCOUNT", "service": "synara-account-api-trial" }],
+  "ratelimits": [
+    { "name": "VIEWS", "namespace_id": "9828", "simple": { "limit": 120, "period": 60 } },
+  ],
+}

@@ -312,6 +312,8 @@ export type ApiConfigBase = {
   baseUrl: string;
   /** Exact JWT issuer and public origin for API-facing host auth. */
   apiPublicUrl: string;
+  /** Optional dedicated site for shared artifacts. */
+  artifactPublicOrigin?: string;
   /** Base64url 32-byte Ed25519 seed used for API-signed grants. */
   apiSigningKey: string;
   /** Previous seed served through JWKS during rotation, verification-only. */
@@ -550,6 +552,15 @@ export function loadApiConfig(env: Env): ApiConfig {
 
   const port = env.PORT ? Number.parseInt(env.PORT, 10) : 8788;
   const trustedProxyHops = resolveTrustedProxyHops(env.TRUSTED_PROXY_HOPS);
+  const artifactPublicOrigin = env.ARTIFACT_PUBLIC_ORIGIN;
+  if (
+    artifactPublicOrigin !== undefined &&
+    (!URL.canParse(artifactPublicOrigin) ||
+      !artifactPublicOrigin.startsWith("https://") ||
+      new URL(artifactPublicOrigin).origin !== artifactPublicOrigin)
+  ) {
+    throw new ApiConfigError("ARTIFACT_PUBLIC_ORIGIN must be an HTTPS origin without a path");
+  }
   const profileProxySecret = env.PROFILE_PROXY_SECRET?.trim() || undefined;
   const accountActivityHmacKey = env.ACCOUNT_ACTIVITY_HMAC_KEY?.trim() || undefined;
   if (accountActivityHmacKey && !/^[0-9a-f]{64}$/i.test(accountActivityHmacKey))
@@ -598,6 +609,7 @@ export function loadApiConfig(env: Env): ApiConfig {
       profileBillingEnforced,
       databaseUrl: env.DATABASE_URL as string,
       baseUrl: env.ACCOUNT_BASE_URL as string,
+      ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
       apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
       apiSigningKey,
       ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),
@@ -631,6 +643,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     profileBillingEnforced,
     databaseUrl: env.DATABASE_URL as string,
     baseUrl: env.ACCOUNT_BASE_URL as string,
+    ...(artifactPublicOrigin ? { artifactPublicOrigin } : {}),
     apiPublicUrl: (env.API_PUBLIC_URL as string).replace(/\/+$/, ""),
     apiSigningKey,
     ...(apiSigningKeyPrevious ? { apiSigningKeyPrevious } : {}),

@@ -212,6 +212,7 @@
         "css-what": "8.0.0",
         "diff": "8.0.4",
         "effect": "catalog:",
+        "esbuild": "0.28.1",
         "import-meta-resolve": "4.2.0",
         "jose": "^6.1.0",
         "mdast-util-from-markdown": "^2.0.3",

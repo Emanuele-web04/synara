@@ -196,6 +196,10 @@ const SYNARA_GATEWAY_OWNED_TOOL_NAMES = [
   "synara_update_todo",
   // Inline visuals (inlineVisualTools.ts; available in all builds)
   "synara_show_visual",
+  // Private, thread-scoped artifacts. Publishing is exclusively an owner RPC.
+  "synara_read_website",
+  "synara_read_artifact",
+  "synara_write_artifact",
   // Canvas (canvasLibraryTools.ts; Stable and Beta with Synara Pro)
   "synara_canvas_guide",
   "synara_list_canvases",

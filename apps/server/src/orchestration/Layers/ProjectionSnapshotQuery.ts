@@ -1586,6 +1586,38 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     activity_id DESC
   `);
 
+  const listThreadWebsiteActivityRows = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: ThreadId, activityId: Schema.optional(EventId) }),
+    Result: ProjectionThreadActivityDbRowSchema,
+    execute: ({ threadId, activityId }) => sql`
+      SELECT
+        activity_id AS "activityId", thread_id AS "threadId", turn_id AS "turnId",
+        tone, kind, summary, payload_json AS "payload", sequence, created_at AS "createdAt"
+      FROM projection_thread_activities
+      WHERE thread_id = ${threadId}
+        ${activityId ? sql`AND activity_id = ${activityId}` : sql` `}
+        AND EXISTS (
+          SELECT 1 FROM projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NULL
+        )
+        AND kind = 'visual.shown'
+        AND json_extract(payload_json, '$.format') IN ('website', 'artifact')
+      ORDER BY sequence ASC, created_at ASC, activity_id ASC
+    `,
+  });
+  const listThreadWebsiteActivities: ProjectionSnapshotQueryShape["listThreadWebsiteActivities"] = (
+    threadId,
+    activityId,
+  ) =>
+    listThreadWebsiteActivityRows({ threadId, ...(activityId ? { activityId } : {}) }).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.listThreadWebsiteActivities:query",
+          "ProjectionSnapshotQuery.listThreadWebsiteActivities:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map(toProjectedActivity)),
+    );
+
   const listThreadActivityRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectionThreadActivityDbRowSchema,
@@ -4879,6 +4911,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     findSyntheticSubagentParentThread,
     getThreadDetailById,
     getThreadRestartContextById,
+    listThreadWebsiteActivities,
     getThreadDetailWithoutActivitiesById,
     getThreadMentionContextById,
     getThreadDetailForExportById,

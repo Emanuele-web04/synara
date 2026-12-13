@@ -1,3 +1,4 @@
+import { bindArtifactDevice } from "../artifactSessions";
 import { bindRemoteAttachmentSession } from "../managedAttachmentPrincipal";
 import { authorizeRemoteDesktopUpdateSession } from "../desktopUpdateRpc";
 import {
@@ -59,6 +60,7 @@ export async function bridgeRemoteSocketToLocalRpc(
   let externalClosed: Error | undefined;
   let rejectSetup: ((error: Error) => void) | undefined;
   let revoked = false;
+  let unbindArtifactDevice: (() => void) | undefined;
   let unbindAttachments: (() => void) | undefined;
   let revokeDesktopUpdateAuthority: (() => void) | undefined;
   let stopResponses: (() => void) | undefined;
@@ -66,6 +68,7 @@ export async function bridgeRemoteSocketToLocalRpc(
     if (!issuedSessionId || revoked) return;
     revoked = true;
     unbindAttachments?.();
+    unbindArtifactDevice?.();
     revokeDesktopUpdateAuthority?.();
     await Effect.runPromise(options.sessions.revoke(issuedSessionId));
   };
@@ -124,6 +127,8 @@ export async function bridgeRemoteSocketToLocalRpc(
     );
     issuedSessionId = issued.sessionId;
     if (options.attachmentScope) {
+      if (peer.userId === options.attachmentScope.userId)
+        unbindArtifactDevice = bindArtifactDevice(issued.sessionId, peer.userId);
       unbindAttachments = bindRemoteAttachmentSession(issued.sessionId, options.attachmentScope);
       revokeDesktopUpdateAuthority = authorizeRemoteDesktopUpdateSession(issued.sessionId);
     }

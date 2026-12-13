@@ -1,4 +1,6 @@
 import {
+  ArtifactShareResult,
+  type ArtifactShareRequest,
   AccountBillingStatus,
   AccountBillingRedirect,
   type AccountBillingCheckoutRequest,
@@ -347,6 +349,7 @@ export interface AccountClient {
   ): Promise<AccountBillingRedirect>;
   billingPortal(token: string): Promise<AccountBillingRedirect>;
   deleteAccount(token: string, input: DeleteAccountRequest): Promise<void>;
+  artifactShare(token: string, input: ArtifactShareRequest): Promise<ArtifactShareResult>;
   saveInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<SavedInboxRecap>;
   /** Background upsert; respects deleted days instead of restoring them. */
   syncInboxRecap(token: string, request: SaveInboxRecapRequest): Promise<void>;
@@ -662,6 +665,19 @@ export function createAccountClient(options: CreateAccountClientOptions): Accoun
       );
     },
 
+    async artifactShare(token, input) {
+      return requestJson(
+        `/api/v1/artifacts/${encodeURIComponent(input.artifactId)}`,
+        input.action === "publish"
+          ? {
+              method: "PUT",
+              headers: { ...authHeaders(token), "content-type": "application/json" },
+              body: JSON.stringify(input.snapshot),
+            }
+          : { method: input.action === "status" ? "GET" : "DELETE", headers: authHeaders(token) },
+        ArtifactShareResult,
+      );
+    },
     async saveInboxRecap(token, request) {
       return requestJson(
         "/api/v1/inbox/recaps",
