@@ -173,10 +173,10 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     }
     return initialization;
   }
-  async function withAccount<T, K extends keyof Row = keyof Row>(
+  async function withAccount<T>(
     userId: string,
-    action: (client: pg.PoolClient, row: Pick<Row, K>) => Promise<T>,
-    columns?: readonly K[],
+    action: (client: pg.PoolClient, row: Row) => Promise<T>,
+    before?: LedgerProbe,
   ) {
     await initialize();
     const client = await pool.connect();
@@ -185,17 +185,32 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         `billing:${userId}`,
       ]);
-      await client.query(
-        `INSERT INTO billing_accounts(user_id,deleted_at)
-        SELECT $1, (SELECT requested_at FROM account_deletions WHERE user_id=$1)
-        ON CONFLICT(user_id) DO UPDATE SET deleted_at=coalesce(billing_accounts.deleted_at,excluded.deleted_at)`,
-        [userId],
-      );
-      const { rows } = await client.query<Pick<Row, K>>(
-        `SELECT ${columns?.join(",") ?? "*"} FROM billing_accounts WHERE user_id=$1 FOR UPDATE`,
-        [userId],
-      );
-      const result = await action(client, rows[0]!);
+      // Presence is only a hint. Recheck erasure under the same advisory lock
+      // as account deletion, even when the provider saw an active subscription.
+      let row: Row | undefined;
+      if (before?.present) {
+        const { rows } = await client.query<Row>(
+          `SELECT * FROM billing_accounts WHERE user_id=$1
+           AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id=$1)
+           FOR UPDATE`,
+          [userId],
+        );
+        row = rows[0];
+      }
+      if (!row) {
+        await client.query(
+          `INSERT INTO billing_accounts(user_id,deleted_at)
+          SELECT $1, (SELECT requested_at FROM account_deletions WHERE user_id=$1)
+          ON CONFLICT(user_id) DO UPDATE SET deleted_at=coalesce(billing_accounts.deleted_at,excluded.deleted_at)`,
+          [userId],
+        );
+        const { rows } = await client.query<Row>(
+          "SELECT * FROM billing_accounts WHERE user_id=$1 FOR UPDATE",
+          [userId],
+        );
+        row = rows[0]!;
+      }
+      const result = await action(client, row);
       await client.query("COMMIT");
       return result;
     } catch (error) {
@@ -301,12 +316,16 @@ export function createBillingService(options: { pool: pg.Pool; provider: Billing
     const state = await provider.state(userId, before.product_ids ?? []);
     // The lease evaluator and its successful check use the same API clock.
     const checkedAt = new Date();
-    return withAccount(userId, async (client, row) => {
-      assertAvailable(row);
-      return isUnchangedSince(row, before)
-        ? applySnapshot(client, userId, row, state, checkedAt)
-        : decideLocked(client, row);
-    });
+    return withAccount(
+      userId,
+      async (client, row) => {
+        assertAvailable(row);
+        return isUnchangedSince(row, before)
+          ? applySnapshot(client, userId, row, state, checkedAt)
+          : decideLocked(client, row);
+      },
+      before,
+    );
   }
   /**
    * Per-user, in-process queue for refreshes. Concurrent requests for one
