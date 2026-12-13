@@ -9,7 +9,7 @@ import nodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { makeTranscriptUsageReader } from "./transcriptUsage";
+import { defaultTranscriptRoots, makeTranscriptUsageReader } from "./transcriptUsage";
 import {
   initialCodexTranscriptState,
   parseClaudeTranscriptLine,
@@ -147,6 +147,74 @@ describe("parseCodexTranscriptLine", () => {
     });
   });
 
+  it("uses the request model and response id, ignoring snapshots until the next turn", () => {
+    const state = initialCodexTranscriptState();
+    const at = "2026-10-01T10:00:00.000Z";
+    const context = (turn_id: string) =>
+      codex("turn_context", { model: "gpt-6.2-sol", turn_id }, at);
+    const request = (response_id: string) =>
+      codex(
+        "token_usage_record",
+        {
+          model: "gpt-6.3-astra",
+          session_id: "abc",
+          response_id,
+          usage: {
+            input_tokens: 100,
+            cached_input_tokens: 70,
+            cache_write_input_tokens: 10,
+            output_tokens: 5,
+          },
+        },
+        at,
+      );
+    const records = [
+      context("a"),
+      request("1"),
+      tokenCount(100, 70, 5, at),
+      request("2"),
+      context("b"),
+      tokenCount(200, 150, 20, at),
+    ]
+      .map((line) => parseCodexTranscriptLine(line, state))
+      .filter((row) => row?.kind === "usage");
+    expect(records).toMatchObject([
+      {
+        model: "gpt-6.3-astra",
+        tokens: { inputTokens: 20, cacheReadTokens: 70, cacheWrite5mTokens: 10, outputTokens: 5 },
+      },
+      { model: "gpt-6.3-astra" },
+      { model: "gpt-6.2-sol" },
+    ]);
+    expect(records[0]?.dedupeKey).not.toBe(records[1]?.dedupeKey);
+  });
+
+  it("distinguishes equal-sized requests when cumulative usage advances", () => {
+    const state = initialCodexTranscriptState();
+    const at = "2026-10-01T10:00:00.000Z";
+    parseCodexTranscriptLine(
+      codex("turn_context", { model: "gpt-6.3-astra", turn_id: "t" }, at),
+      state,
+    );
+    const rows = [110, 110, 220].map((total_tokens) =>
+      parseCodexTranscriptLine(
+        codex(
+          "event_msg",
+          {
+            type: "token_count",
+            info: {
+              last_token_usage: { input_tokens: 100, output_tokens: 10 },
+              total_token_usage: { total_tokens },
+            },
+          },
+          at,
+        ),
+        state,
+      ),
+    );
+    expect(rows.map(Boolean)).toEqual([true, false, true]);
+  });
+
   it("drops the parent history a fork copies in at its start", () => {
     const state = initialCodexTranscriptState();
     const lines = [
@@ -170,6 +238,34 @@ describe("makeTranscriptUsageReader", () => {
     await Promise.all(
       directories.splice(0).map((path) => fs.rm(path, { recursive: true, force: true })),
     );
+  });
+
+  it("reads managed Claude projects only from the active state directory", async () => {
+    const root = await fs.mkdtemp(nodePath.join(os.tmpdir(), "accounts-"));
+    directories.push(root);
+    for (const dir of ["active", "other"]) {
+      const project = nodePath.join(
+        root,
+        dir,
+        "provider-homes",
+        "claude",
+        "instance-test",
+        ".claude",
+        "projects",
+        "app",
+      );
+      await fs.mkdir(project, { recursive: true });
+      await fs.writeFile(
+        nodePath.join(project, "session.jsonl"),
+        claudeResponse(dir, { input_tokens: 1, output_tokens: 1 }),
+      );
+    }
+    const reader = makeTranscriptUsageReader(
+      defaultTranscriptRoots(root, nodePath.join(root, "active")).filter(
+        (entry) => entry.provider === "claudeAgent" && entry.accountHomes,
+      ),
+    );
+    expect((await reader.scan(0)).files.flat()).toMatchObject([{ dedupeKey: "active:req-active" }]);
   });
 
   it("reads nested files, then only what was appended", async () => {

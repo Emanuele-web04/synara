@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite";
 import {
+  buildTranscriptRows,
   makeUsageAnalyticsQuery,
   resolveUsageAnalyticsWindow,
   UsageAnalyticsQuery,
@@ -38,7 +39,18 @@ const PRICING: UsagePricingSource = {
           cacheRead: 1e-7,
           cacheWrite: 1e-6,
           cacheWrite1h: 1e-6,
-          tiers: [],
+          tiers: [
+            {
+              aboveTokens: 200_000,
+              rates: {
+                input: 2e-6,
+                output: 2e-5,
+                cacheRead: 2e-7,
+                cacheWrite: 2e-6,
+                cacheWrite1h: 2e-6,
+              },
+            },
+          ],
           fastMultiplier: 1,
         },
       ],
@@ -322,6 +334,98 @@ describe("UsageAnalyticsQuery estimates", () => {
     `;
   });
 
+  it("keeps Codex estimates when a Claude turn loses its start link before a handoff", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedCodexWithoutCost;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO projection_turns (thread_id, turn_id, state, requested_at, checkpoint_files_json)
+        VALUES ('thread-priced', 'old', 'completed', '2026-09-30T06:00:00.000Z', '[]')
+      `;
+        yield* sql`
+        INSERT INTO projection_thread_activities
+          (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES ('old', 'thread-priced', 'old', 'info', 'turn.completed', 'done',
+          '{"provider":"claudeAgent","tokenAccountingVersion":1,"totalCostUsd":2,"modelUsage":{"claude-opus-5-5":{"totalTokens":100}}}',
+          0, '2026-09-30T06:01:00.000Z')
+      `;
+        return yield* (yield* UsageAnalyticsQuery).getUsageAnalytics(WINDOW);
+      }),
+    );
+    expect(result.turns).toMatchObject([
+      { provider: "claudeAgent", model: "claude-opus-5-5", turns: 1 },
+    ]);
+    expect(result.costs.filter((row) => row.source === "reported")).toMatchObject([
+      { provider: "claudeAgent", model: "claude-opus-5-5", costUsd: 2 },
+    ]);
+    expect(result.costs.filter((row) => row.provider === "codex").map((row) => row.source)).toEqual(
+      ["estimated", "estimated"],
+    );
+  });
+
+  it("only replaces the estimate of the reported turn, across quarter hours and model switches", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seed;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE projection_thread_activities SET payload_json =
+        '{"provider":"codex","usedTokens":50000,"cumulativeUsage":{"inputTokens":49000,"outputTokens":1000}}'
+        WHERE activity_id = 'x-c0'`;
+        yield* sql`UPDATE orchestration_events SET payload_json =
+        json_set(payload_json, '$.modelSelection.model', 'gpt-6.3-astra') WHERE event_id = 'e-c0'`;
+        yield* sql`UPDATE projection_thread_activities SET payload_json =
+        json_set(payload_json,'$.cumulativeUsage.outputTokens', CASE activity_id WHEN 'x-c1' THEN 2000 ELSE 3000 END)
+        WHERE activity_id IN ('x-c1','x-c2')`;
+        yield* sql`UPDATE projection_thread_activities SET created_at='2026-09-30T05:30:00.000Z' WHERE activity_id='d-c1'`;
+        return yield* (yield* UsageAnalyticsQuery).getUsageAnalytics({
+          ...WINDOW,
+          from: "2026-09-29T00:00:00.000Z",
+        });
+      }),
+    );
+    expect(result.tokens.map((row) => row.tokens).toSorted((a, b) => a - b)).toEqual([
+      10000, 30000, 50000,
+    ]);
+    expect(result.costs.filter((row) => row.provider === "codex")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: "reported", costUsd: 0.25 }),
+        expect.objectContaining({
+          source: "estimated",
+          costUsd: expect.closeTo(9000e-6 + 1000e-5, 10),
+        }),
+      ]),
+    );
+    expect(result.costs.filter((row) => row.provider === "codex")).toHaveLength(2);
+  });
+
+  it("uses a reconciled Claude model split exactly once and keeps incomplete totals intact", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedCodexWithoutCost;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO projection_thread_activities
+          (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES ('split', 'thread-priced', 'split', 'info', 'turn.completed', 'done',
+          '{"provider":"claudeAgent","tokenAccountingVersion":1,"totalCostUsd":2,"modelUsage":{"claude-opus-5-5":{"totalTokens":100,"costUSD":1.5},"claude-sonnet-5-5":{"totalTokens":50,"costUSD":0.5}}}',
+          3, '2026-09-30T11:01:00.000Z'),
+          ('partial', 'thread-priced', 'partial', 'info', 'turn.completed', 'done',
+          '{"provider":"claudeAgent","tokenAccountingVersion":1,"totalCostUsd":3,"modelUsage":{"claude-opus-5-5":{"totalTokens":100,"costUSD":1},"claude-sonnet-5-5":{"totalTokens":50}}}',
+          4, '2026-09-30T11:02:00.000Z')
+      `;
+        return yield* (yield* UsageAnalyticsQuery).getUsageAnalytics(WINDOW);
+      }),
+    );
+    const rows = result.costs.filter((row) => row.provider === "claudeAgent");
+    expect(Object.fromEntries(rows.map((row) => [row.model, row.costUsd]))).toEqual({
+      "claude-opus-5-5": 1.5,
+      "claude-sonnet-5-5": 0.5,
+      unknown: 3,
+    });
+    expect(rows.reduce((sum, row) => sum + row.turns, 0)).toBe(2);
+  });
+
   it("prices tokens of a provider that reports no cost", async () => {
     const result = await runTest(
       Effect.gen(function* () {
@@ -350,6 +454,32 @@ describe("UsageAnalyticsQuery estimates", () => {
         expect.objectContaining({ model: "gpt-5-codex", unpricedTokens: 0, unsplitTokens: 0 }),
       ]),
     );
+  });
+
+  it("applies the long-prompt rate per verified request, before aggregating a quarter hour", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedCodexWithoutCost;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO projection_thread_activities
+          (activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at)
+        VALUES ('short-1', 'thread-priced', 'other', 'info', 'context-window.updated', 'tokens',
+          '{"provider":"codex","totalProcessedTokens":153000,"usedTokens":150000,"cumulativeUsage":{"outputTokens":300,"cachedInputTokens":2000}}',
+          3, '2026-09-30T09:00:00.000Z'),
+          ('short-2', 'thread-priced', 'other', 'info', 'context-window.updated', 'tokens',
+          '{"provider":"codex","totalProcessedTokens":303000,"usedTokens":150000,"cumulativeUsage":{"outputTokens":300,"cachedInputTokens":2000}}',
+          4, '2026-09-30T09:01:00.000Z'),
+          ('long', 'thread-priced', 'other', 'info', 'context-window.updated', 'tokens',
+          '{"provider":"codex","totalProcessedTokens":553000,"usedTokens":250000,"cumulativeUsage":{"outputTokens":300,"cachedInputTokens":2000}}',
+          5, '2026-09-30T09:02:00.000Z')
+      `;
+        return yield* (yield* UsageAnalyticsQuery).getUsageAnalytics(WINDOW);
+      }),
+    );
+    expect(result.costs.filter((row) => row.hour === "2026-09-30T09:00:00.000Z")).toMatchObject([
+      { costUsd: expect.closeTo(300000e-6 + 250000 * 2e-6, 10) },
+    ]);
   });
 
   it("prices a single-request Codex session from its recorded session usage", async () => {
@@ -423,6 +553,10 @@ describe("UsageAnalyticsQuery estimates", () => {
       }),
     );
     expect(result.costs.reduce((sum, row) => sum + row.costUsd, 0)).toBeCloseTo(7);
+    expect(result.costs.find((row) => row.provider === "grok")).toMatchObject({
+      model: "unknown",
+      costUsd: 3,
+    });
   });
 
   it("leaves out Claude costs stored before per-turn accounting", async () => {
@@ -462,6 +596,38 @@ describe("UsageAnalyticsQuery estimates", () => {
 });
 
 describe("UsageAnalyticsQuery on this Mac", () => {
+  it("combines partial Claude blocks across files without billing cache writes twice", async () => {
+    const first = usage({
+      dedupeKey: "one",
+      tokens: {
+        inputTokens: 10,
+        cacheReadTokens: 100,
+        cacheWrite5mTokens: 50,
+        cacheWrite1hTokens: 0,
+        outputTokens: 1,
+      },
+    });
+    const last = usage({
+      dedupeKey: "one",
+      reportedCostUsd: 0.42,
+      tokens: {
+        inputTokens: 10,
+        cacheReadTokens: 0,
+        cacheWrite5mTokens: 20,
+        cacheWrite1hTokens: 30,
+        outputTokens: 25,
+      },
+    });
+    const rows = buildTranscriptRows({
+      scan: { files: [[first], [last, last]] },
+      window: WINDOW,
+      prices: await PRICING.load(),
+      projectRoots: [],
+    });
+    expect(rows.tokens).toMatchObject([{ tokens: 185, cacheReadTokens: 100 }]);
+    expect(rows.costs).toMatchObject([{ source: "reported", costUsd: 0.42 }]);
+  });
+
   it("retains Synara totals when a provider has no session records in the period", async () => {
     const result = await runTest(
       Effect.gen(function* () {
@@ -475,6 +641,14 @@ describe("UsageAnalyticsQuery on this Mac", () => {
                     provider: "codex",
                     timestampMs: Date.parse("2026-08-30T10:00:00.000Z"),
                   }),
+                  {
+                    kind: "turn",
+                    provider: "codex",
+                    model: "gpt-6.3-astra",
+                    cwd: "",
+                    dedupeKey: "t",
+                    timestampMs: NOW,
+                  },
                 ],
               ],
             }),
@@ -694,6 +868,24 @@ describe("UsageAnalyticsQuery with agy's own records", () => {
       estimatedUsd: expect.any(Number),
     });
     expect(agyTotals(result).estimatedUsd).toBeCloseTo(AGY_COST, 10);
+  });
+
+  it("keeps context counts when the only agy request predates the window", async () => {
+    const result = await runTest(
+      Effect.gen(function* () {
+        yield* seedAntigravity;
+        const query = yield* makeUsageAnalyticsQuery({
+          pricing: PRICING,
+          sessionFiles: {
+            scan: async () => ({ files: [] }),
+            readAntigravityConversations: async () =>
+              new Map([["conv-1", CONVERSATION.slice(0, 2)]]),
+          },
+        });
+        return yield* query.getUsageAnalytics(WINDOW);
+      }),
+    );
+    expect(agyTotals(result)).toEqual({ tokens: 1300, turns: 1, estimatedUsd: 0 });
   });
 
   it("keeps Synara's rows when agy has no record of the conversation", async () => {

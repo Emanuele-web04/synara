@@ -1,7 +1,14 @@
 // Anonymous usage categories shared by the snapshot producer, desktop queue and
-// analytics receiver. Only bundled catalog values may cross these boundaries.
+// analytics receiver. Only bundled categories may cross these boundaries.
 import { MODEL_CAPABILITIES_INDEX, ProviderKind } from "@synara/contracts";
 import { normalizeModelSlug, stripClaudeContextWindowSuffix } from "./model";
+
+// Dynamically discovered public models can precede the static capability catalog.
+// Keep the telemetry vocabulary finite and independent of provider defaults.
+const OBSERVED_MODELS: Readonly<Record<string, readonly string[]>> = {
+  codex: ["gpt-6.3-astra", "gpt-6.2-sol"],
+  antigravity: ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"],
+};
 
 // Also used by analytics SQL read guards; migrations freeze this vocabulary once.
 export const USAGE_ANALYTICS_VOCABULARY = {
@@ -9,7 +16,7 @@ export const USAGE_ANALYTICS_VOCABULARY = {
   models: Object.fromEntries(
     Object.entries(MODEL_CAPABILITIES_INDEX).map(([provider, models]) => [
       provider,
-      Object.keys(models),
+      [...new Set([...Object.keys(models), ...(OBSERVED_MODELS[provider] ?? [])])],
     ]),
   ) as Readonly<Record<string, readonly string[]>>,
   effort: [
@@ -52,6 +59,14 @@ function usageModelCategory(provider: string, model: unknown): string {
   const normalized = normalizeModelSlug(model, provider as ProviderKind);
   if (!normalized) return "other";
   const slug = stripClaudeContextWindowSuffix(normalized).toLowerCase();
+  if (provider === "antigravity") {
+    // The CLI has emitted both display labels and slugs. Only a fixed model
+    // and a known effort suffix can resolve to a public category.
+    const base = slug
+      .replaceAll(" ", "-")
+      .replace(/-(?:tiered-)?(?:low|medium|high|tiered|\((?:low|medium|high)\))$/u, "");
+    if (OBSERVED_MODELS.antigravity?.includes(base)) return base;
+  }
   return MODELS.get(provider)?.has(slug) ? slug : "other";
 }
 
