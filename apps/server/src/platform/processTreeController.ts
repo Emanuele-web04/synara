@@ -2,11 +2,13 @@
 // Purpose: Captures, inspects, and signals owned process trees across platforms.
 // Layer: Server platform runtime
 
+import type { ExecFileException } from "node:child_process";
 import { resolveWindowsTaskkillExecutable } from "@synara/shared/platformEnvironment";
 import {
   execProcessFile,
   signalOwnedChildProcess,
   spawnProcessSync,
+  type RuntimeExecFileOptions,
   type TerminalKillSignal,
 } from "@synara/shared/processRuntime";
 
@@ -24,7 +26,6 @@ const ASYNC_PROCESS_TREE_CAPTURE_BUDGET_MS = 4_000;
 const ASYNC_PROCESS_TREE_CAPTURE_RETRY_DELAYS_MS = [100, 250] as const;
 const ASYNC_PROCESS_TREE_MIN_SCAN_MS = 250;
 const PROCESS_TREE_SCAN_MAX_BUFFER_BYTES = 8_388_608;
-const PROCESS_COMMAND_SCAN_MAX_BUFFER_BYTES = 8_388_608;
 
 export type ProcessChildrenMap = Map<number, Array<CapturedProcess>>;
 export type ProcessIdentityMap = Map<number, CapturedProcess>;
@@ -91,6 +92,7 @@ export interface PlatformProcessTreeOptions {
   readonly platform?: NodeJS.Platform;
   readonly processTreeKiller?: ProcessTreeKiller;
   readonly captureWindowsChildren?: () => Promise<ProcessChildrenMap | null>;
+  readonly posixInspectionTimeoutMs?: number;
 }
 
 function isSignalablePid(pid: number): boolean {
@@ -140,7 +142,8 @@ export function collectDescendantProcesses(
   return descendants;
 }
 
-const PROCESS_TABLE_SCAN_ARGS = ["-eo", "pid=,ppid=,lstart=,command="] as const;
+const PROCESS_IDENTITY_FIELDS = "pid=,ppid=,lstart=,command=";
+const PROCESS_TABLE_SCAN_ARGS = ["-eo", PROCESS_IDENTITY_FIELDS] as const;
 
 function processTableScanOptions(timeoutMs: number) {
   return {
@@ -166,27 +169,31 @@ function captureProcessChildrenMapSync(): ProcessChildrenMap | null {
   }
 }
 
-// The same full process-table scan without blocking the event loop. Reading
-// every process takes tens of milliseconds on a busy machine, and teardown runs
-// for each provider probe, so a synchronous scan stalls unrelated RPCs.
-function captureProcessChildrenMap(timeoutMs: number): Promise<ProcessChildrenMap | string> {
-  return new Promise((resolve) => {
-    try {
-      execProcessFile(
-        "ps",
-        PROCESS_TABLE_SCAN_ARGS,
-        processTableScanOptions(timeoutMs),
-        (error, stdout) => {
-          if (!error) return resolve(parseProcessChildrenMap(stdout, true));
-          const reason = error.code ?? error.signal;
-          // The runtime error can include process-table stderr. Keep only the OS reason.
-          resolve(reason == null ? "ps scan failed" : `ps scan failed (${reason})`);
-        },
-      );
-    } catch {
-      resolve("ps scan could not start");
-    }
+function observePosixProcesses(args: readonly string[], options: RuntimeExecFileOptions) {
+  return new Promise<{
+    error: ExecFileException | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve) => {
+    execProcessFile("ps", args, options, (error, stdout, stderr) => {
+      resolve({ error, stdout, stderr });
+    });
   });
+}
+
+async function captureProcessChildrenMap(timeoutMs: number): Promise<ProcessChildrenMap | string> {
+  try {
+    const { error, stdout } = await observePosixProcesses(
+      PROCESS_TABLE_SCAN_ARGS,
+      processTableScanOptions(timeoutMs),
+    );
+    if (!error) return parseProcessChildrenMap(stdout, true);
+    const reason = error.code ?? error.signal;
+    // The runtime error can include process-table stderr. Keep only the OS reason.
+    return reason == null ? "ps scan failed" : `ps scan failed (${reason})`;
+  } catch {
+    return "ps scan could not start";
+  }
 }
 
 async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMap | string> {
@@ -206,18 +213,24 @@ async function captureProcessChildrenMapWithRetries(): Promise<ProcessChildrenMa
   return snapshot;
 }
 
+let queuedPosixCapture: Promise<ProcessChildrenMap | string> | undefined;
+
+function captureFreshPosixProcessTable(): Promise<ProcessChildrenMap | string> {
+  // Concurrent stops can share one observation if each requested it before
+  // `ps` starts. The original callers share its retries too, but a later
+  // caller gets a fresh batch even while this one is scanning or retrying.
+  queuedPosixCapture ??= Promise.resolve().then(() => {
+    queuedPosixCapture = undefined;
+    return captureProcessChildrenMapWithRetries();
+  });
+  return queuedPosixCapture;
+}
+
 function capturedTreeFromChildrenMap(
   rootPid: number,
   childrenByParentPid: ProcessChildrenMap | null,
 ): CapturedProcessTree {
   if (!childrenByParentPid) return { descendants: [], captureComplete: false };
-  // A root absent from the snapshot — neither a child of another process
-  // nor a parent key — is provably not running, and refusing to collect
-  // also closes the stale-pid kill path. Sparse maps may legitimately list
-  // a live root only as a parent key, so parentage alone counts as presence.
-  if (!childrenByParentPid.has(rootPid) && !processesByPid(childrenByParentPid).has(rootPid)) {
-    return { descendants: [], captureComplete: true };
-  }
   return {
     descendants: collectDescendantProcesses(rootPid, childrenByParentPid),
     captureComplete: true,
@@ -230,19 +243,33 @@ function readCurrentProcesses(pids: readonly number[]): ProcessIdentityMap | nul
   try {
     const result = spawnProcessSync(
       "ps",
-      ["-p", uniquePids.join(","), "-o", "pid=,ppid=,lstart=,command="],
-      {
-        env: { ...process.env, LC_ALL: "C" },
-        encoding: "utf8",
-        maxBuffer: PROCESS_COMMAND_SCAN_MAX_BUFFER_BYTES,
-        timeout: PROCESS_TREE_SCAN_TIMEOUT_MS,
-      },
+      ["-p", uniquePids.join(","), "-o", PROCESS_IDENTITY_FIELDS],
+      processTableScanOptions(PROCESS_TREE_SCAN_TIMEOUT_MS),
     );
     if (result.error) return null;
     // ps exits 1 when none of the requested PIDs exist; other errors are unknown.
     if (result.status !== 0 && (result.status !== 1 || result.stderr.trim().length > 0))
       return null;
     return processesByPid(parseProcessChildrenMap(result.stdout, true));
+  } catch {
+    return null;
+  }
+}
+
+async function readCurrentProcessesAsync(
+  pids: readonly number[],
+  timeoutMs: number,
+): Promise<ProcessIdentityMap | null> {
+  const uniquePids = [...new Set(pids.filter(isSignalablePid))];
+  if (uniquePids.length === 0) return new Map();
+  try {
+    const { error, stdout, stderr } = await observePosixProcesses(
+      ["-p", uniquePids.join(","), "-o", PROCESS_IDENTITY_FIELDS],
+      processTableScanOptions(timeoutMs),
+    );
+    // An empty selection exits 1 with no diagnostic. Probe failures prove nothing.
+    if (error && (error.code !== 1 || error.signal || stderr.trim().length > 0)) return null;
+    return processesByPid(parseProcessChildrenMap(stdout, true));
   } catch {
     return null;
   }
@@ -349,19 +376,10 @@ export function createProcessTreeKiller(
       if (tree.descendants.length === 0) {
         return { verified: true, survivors: [] };
       }
-      const currentProcesses = deps.readCurrentProcesses(
-        tree.descendants.map((descendant) => descendant.pid),
+      return inspectCapturedProcesses(
+        tree.descendants,
+        deps.readCurrentProcesses(tree.descendants.map((descendant) => descendant.pid)),
       );
-      if (currentProcesses === null) {
-        return { verified: false, survivors: [...tree.descendants] };
-      }
-      return {
-        verified: true,
-        survivors: tree.descendants.filter((descendant) => {
-          const current = currentProcesses.get(descendant.pid);
-          return current !== undefined && sameCapturedIdentity(descendant, current);
-        }),
-      };
     },
     signal: ({
       rootPid,
@@ -417,6 +435,20 @@ function sameCapturedIdentity(expected: CapturedProcess, current: CapturedProces
   return expected.startedAt === undefined || current.startedAt === expected.startedAt;
 }
 
+function inspectCapturedProcesses(
+  descendants: readonly CapturedProcess[],
+  currentProcesses: ProcessIdentityMap | null,
+): CapturedProcessTreeInspection {
+  if (!currentProcesses) return { verified: false, survivors: [...descendants] };
+  return {
+    verified: true,
+    survivors: descendants.filter((expected) => {
+      const current = currentProcesses.get(expected.pid);
+      return current !== undefined && sameCapturedIdentity(expected, current);
+    }),
+  };
+}
+
 /** Capture descendants using the native platform observer. */
 export async function captureProcessTree(
   rootPid: number,
@@ -428,7 +460,7 @@ export async function captureProcessTree(
   const platform = options.platform ?? process.platform;
   if (platform !== "win32") {
     if (options.processTreeKiller) return options.processTreeKiller.capture(rootPid);
-    const snapshot = await captureProcessChildrenMapWithRetries();
+    const snapshot = await captureFreshPosixProcessTable();
     return typeof snapshot === "string"
       ? { descendants: [], captureComplete: false, captureError: snapshot }
       : capturedTreeFromChildrenMap(rootPid, snapshot);
@@ -456,15 +488,15 @@ export async function isProcessRunning(
       if (snapshot === null) return false;
       return processesByPid(snapshot).has(rootPid);
     }
-    const result = spawnProcessSync("ps", ["-p", String(rootPid), "-o", "stat="], {
+    const { error, stdout } = await observePosixProcesses(["-p", String(rootPid), "-o", "stat="], {
       encoding: "utf8",
       maxBuffer: 1024,
       timeout: PROCESS_TREE_SCAN_TIMEOUT_MS,
     });
-    if (result.error || result.status !== 0) return false;
+    if (error) return false;
     // kill(pid, 0) also succeeds for zombies. Accept only live POSIX process states;
     // Z (zombie), X (dead), missing output, and unknown states cannot prove liveness.
-    return /^[RSDITUWt]/.test(result.stdout.trim());
+    return /^[RSDITUWt]/.test(stdout.trim());
   } catch {
     return false;
   }
@@ -481,25 +513,35 @@ export async function inspectProcessTree(
   if (tree.descendants.length === 0) return { verified: true, survivors: [] };
 
   const platform = options.platform ?? process.platform;
-  const killer = options.processTreeKiller ?? defaultProcessTreeKiller;
   if (platform !== "win32") {
-    return killer.inspect?.(tree) ?? { verified: false, survivors: [...tree.descendants] };
+    if (options.processTreeKiller) {
+      return (
+        options.processTreeKiller.inspect?.(tree) ?? {
+          verified: false,
+          survivors: [...tree.descendants],
+        }
+      );
+    }
+    const timeoutMs = Math.min(
+      PROCESS_TREE_SCAN_TIMEOUT_MS,
+      options.posixInspectionTimeoutMs ?? PROCESS_TREE_SCAN_TIMEOUT_MS,
+    );
+    return inspectCapturedProcesses(
+      tree.descendants,
+      await readCurrentProcessesAsync(
+        tree.descendants.map((descendant) => descendant.pid),
+        timeoutMs,
+      ),
+    );
   }
 
   const childrenByParentPid = await (
     options.captureWindowsChildren ?? captureWindowsProcessChildrenMap
   )();
-  if (!childrenByParentPid) {
-    return { verified: false, survivors: [...tree.descendants] };
-  }
-  const currentByPid = processesByPid(childrenByParentPid);
-  return {
-    verified: true,
-    survivors: tree.descendants.filter((expected) => {
-      const current = currentByPid.get(expected.pid);
-      return current !== undefined && sameCapturedIdentity(expected, current);
-    }),
-  };
+  return inspectCapturedProcesses(
+    tree.descendants,
+    childrenByParentPid ? processesByPid(childrenByParentPid) : null,
+  );
 }
 
 /** Signal an owned tree through one platform boundary (`taskkill /T` on Windows). */
