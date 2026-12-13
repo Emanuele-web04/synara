@@ -2079,8 +2079,9 @@ export default function Sidebar() {
           displaySidebarTreeThreads,
           groupProjectIdSet,
           summariesByProjectId,
+          mateProjectIds,
         ),
-      [displaySidebarTreeThreads, groupProjectIdSet, summariesByProjectId],
+      [displaySidebarTreeThreads, groupProjectIdSet, mateProjectIds, summariesByProjectId],
     );
   // Inbox is available in every build.
   const inboxAvailable = INBOX_ON;
@@ -2417,7 +2418,8 @@ export default function Sidebar() {
     );
   }, [pathname, activeWorkspaceSearch, workspaceSessions]);
   // Use the list's validated containers and member index: a hub worker's projectId
-  // points at its execution repo, which must not move its chat out of Hubs.
+  // points at its execution repo, which must not move its chat out of Hubs. A mate's task
+  // is listed in its project (Hubs does not list mates), so it opens on the Chats surface.
   const isOnGroups =
     remoteGroupActive ||
     isOnGroupsRoute ||
@@ -2426,6 +2428,7 @@ export default function Sidebar() {
       projectId: activeRouteProjectId,
       groupProjectIds: groupProjectIdSet,
       summariesByProjectId,
+      mateProjectIds,
     });
   useEffect(() => {
     reconcileRailShell({

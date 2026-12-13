@@ -1532,6 +1532,46 @@ describe("partitionSidebarThreadsByProjectIds", () => {
     expect(result.groupThreads).toEqual([worker]);
   });
 
+  it("lists a mate's task in its project once, and names it for the lists that leave it out", () => {
+    const mateId = ProjectId.makeUnsafe("mate");
+    const hubId = ProjectId.makeUnsafe("hub");
+    const repoId = ProjectId.makeUnsafe("repo");
+    const mateTask = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("task"),
+      projectId: repoId,
+    });
+    const hubWorker = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("worker"),
+      projectId: repoId,
+    });
+    const ordinary = makeSidebarThreadSummary({
+      id: ThreadId.makeUnsafe("ordinary"),
+      projectId: repoId,
+    });
+    const summaries = new Map([
+      [mateId, { memberThreadIds: [mateTask.id] }],
+      [hubId, { memberThreadIds: [hubWorker.id] }],
+    ]);
+    const threads = [mateTask, hubWorker, ordinary];
+    const result = partitionSidebarThreadsByProjectIds(
+      threads,
+      new Set([mateId, hubId]),
+      summaries,
+      new Set([mateId]),
+    );
+    expect(result.nonGroupThreads).toEqual([mateTask, ordinary]);
+    expect(result.groupThreads).toEqual([hubWorker]);
+    expect([...result.mateTaskThreadIds]).toEqual([mateTask.id]);
+    // Until the mates are known, the task stays with its Hub.
+    const unknown = partitionSidebarThreadsByProjectIds(
+      threads,
+      new Set([mateId, hubId]),
+      summaries,
+    );
+    expect(unknown.nonGroupThreads).toEqual([ordinary]);
+    expect(unknown.mateTaskThreadIds.size).toBe(0);
+  });
+
   it("ignores member indexes of projects outside the validated Hubs set", () => {
     const thread = makeSidebarThreadSummary({ id: ThreadId.makeUnsafe("ordinary") });
     const result = partitionSidebarThreadsByProjectIds(
